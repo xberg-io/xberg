@@ -26,7 +26,7 @@ fn embed_chunks(chunks: &mut [Chunk], config: &EmbeddingConfig) -> xberg::Result
         return Ok(());
     }
     let texts: Vec<String> = chunks.iter().map(|c| c.content.clone()).collect();
-    let embeddings = xberg::embed_texts(texts, config)?;
+    let embeddings = xberg::embed_texts(&texts, config, xberg::EmbedRole::Raw)?;
     for (chunk, embedding) in chunks.iter_mut().zip(embeddings) {
         chunk.embedding = Some(embedding);
     }
@@ -209,8 +209,9 @@ fn config_for_preset(preset: &EmbeddingPreset, batch_size: usize) -> EmbeddingCo
         show_download_progress: false,
         cache_dir: None,
         acceleration: None,
-        max_embed_duration_secs: None,
+        embed_timeout_secs: 0,
         max_sequence_length: None,
+        dimensions: None,
     }
 }
 

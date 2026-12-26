@@ -749,3 +749,96 @@ fn a_run_without_font_info_keeps_its_glyphs_at_their_shaped_spacing() {
         "ink spans {first}..={last}, within three em of the origin"
     );
 }
+
+fn glyph_loss_count(image: &RenderedImage) -> usize {
+    image
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.kind == crate::diagnostics::RenderDiagnosticKind::GlyphLoss)
+        .count()
+}
+
+/// A `/Font` resource that is not a dictionary loads no font, and the returned image says so.
+#[test]
+fn an_unloadable_font_is_one_glyph_loss_diagnostic_on_the_image() {
+    let doc = run_pdf("(NotAFontDict)", b"Hello");
+    let image = render_without_system_fonts(&doc);
+    assert_eq!(glyph_loss_count(&image), 1, "{:?}", image.diagnostics);
+    let diagnostic = &image.diagnostics[0];
+    assert_eq!(diagnostic.operation, Some("load_render_font"));
+    assert_eq!(diagnostic.message, "rendering text with fallback font data");
+
+    let (region, outer) = crate::diagnostics::collect(|| {
+        crate::rendering::render_page_region(&doc, 0, (0.0, 0.0, 100.0, 60.0), &RenderOptions::with_dpi(72))
+            .expect("render a region")
+    });
+    assert_eq!(glyph_loss_count(&region), 1, "{:?}", region.diagnostics);
+    assert!(
+        outer
+            .iter()
+            .any(|diagnostic| diagnostic.operation == Some("load_render_font")),
+        "a caller's own collection sees it too: {outer:?}"
+    );
+}
+
+#[test]
+fn a_clean_page_returns_no_diagnostics() {
+    let doc = run_pdf("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", b"Hello");
+    let image = render_without_system_fonts(&doc);
+    assert_eq!(image.diagnostics, []);
+}
+
+/// The `(operation, message)` of each `ImageSkipped` diagnostic of a page that runs `paint`, with
+/// `image_dict` as XObject `/Im1` over data that does not decode.
+fn skipped_images(paint: &str, image_dict: &str) -> Vec<(Option<&'static str>, String)> {
+    let content = format!("q 100 0 0 100 0 0 cm {paint} Q");
+    let objects = vec![
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+        pdf_stream(
+            &format!("/Type /XObject /Subtype /Image /Width 10 /Height 10 /Filter /FlateDecode {image_dict} "),
+            b"This is not zlib compressed data",
+        ),
+    ];
+    let doc = page_pdf_with_resources((100, 100), content.as_bytes(), objects, "/XObject << /Im1 6 0 R >>");
+    render_without_system_fonts(&doc)
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.kind == crate::diagnostics::RenderDiagnosticKind::ImageSkipped)
+        .map(|diagnostic| (diagnostic.operation, diagnostic.message))
+        .collect()
+}
+
+fn skipped(message: &str) -> Vec<(Option<&'static str>, String)> {
+    vec![(Some("render_image"), message.to_string())]
+}
+
+#[test]
+fn an_undecodable_image_xobject_is_one_image_skipped_diagnostic() {
+    assert_eq!(
+        skipped_images("/Im1 Do", "/ColorSpace /DeviceGray /BitsPerComponent 8"),
+        skipped("skipping unrenderable image XObject")
+    );
+}
+
+#[test]
+fn an_undecodable_image_mask_xobject_is_one_image_skipped_diagnostic() {
+    assert_eq!(
+        skipped_images("/Im1 Do", "/ImageMask true"),
+        skipped("skipping unrenderable ImageMask XObject")
+    );
+}
+
+#[test]
+fn an_undecodable_inline_image_is_one_image_skipped_diagnostic() {
+    let paint = "BI /W 10 /H 10 /CS /G /BPC 8 /F /Fl ID This is not zlib compressed data EI";
+    assert_eq!(skipped_images(paint, ""), skipped("skipping unrenderable inline image"));
+}
+
+#[test]
+fn an_undecodable_inline_image_mask_is_one_image_skipped_diagnostic() {
+    let paint = "BI /IM true /W 10 /H 10 /F /Fl ID This is not zlib compressed data EI";
+    assert_eq!(
+        skipped_images(paint, ""),
+        skipped("skipping unrenderable inline ImageMask")
+    );
+}

@@ -1,15 +1,13 @@
-//! The formatting-metadata pass: [`extract_rtf_formatting`] and the
-//! span-to-annotation conversion consumed by callers of the text-extraction
-//! pass in [`super::text_extract`].
+//! A standalone formatting-metadata pass, built for tests only: it is the reference the
+//! header and footer capture of [`super::text_extract`] is compared against.
 
 use super::control_word::skip_unicode_fallback;
+use super::furniture::TextCapture;
 use super::{
     FldrsltCloseState, RtfFormattingData, RtfFormattingSpan, close_fldinst_group, close_fldrslt_group,
     consume_adjacent_hex_escape, parse_font_charset_table, parse_rtf_color_table, resolve_decode_codepage,
 };
 use crate::extractors::rtf::encoding::{decode_ansi_bytes, parse_hex_byte, parse_rtf_control_word};
-use crate::types::TextAnnotation;
-use crate::types::document_structure::AnnotationKind;
 use std::collections::HashMap;
 use std::iter::Peekable;
 use std::str::Chars;
@@ -109,45 +107,6 @@ impl FieldCapture {
 }
 
 #[derive(Default)]
-struct TextCapture {
-    active: bool,
-    depth: i32,
-    /// Captured variants, each started by a header or footer control word and
-    /// separated by [`VARIANT_BREAK`].
-    text: String,
-}
-
-/// Separates the header or footer variants (`\\headerl`, `\\headerr`, ...) in a capture.
-const VARIANT_BREAK: char = '\u{1e}';
-
-impl TextCapture {
-    /// The distinct non-empty variants, in order of first appearance.
-    fn variants(&self) -> Vec<String> {
-        let mut distinct: Vec<String> = Vec::new();
-        for variant in self.text.split(VARIANT_BREAK) {
-            let variant = variant.trim();
-            if !variant.is_empty() && !distinct.iter().any(|seen| seen == variant) {
-                distinct.push(variant.to_string());
-            }
-        }
-        distinct
-    }
-
-    fn append(&mut self, text: &str) {
-        if self.active {
-            self.text.push_str(text);
-        }
-    }
-
-    /// Append a space unless the capture is empty or already ends in whitespace.
-    fn append_space(&mut self) {
-        if self.active && !self.text.is_empty() && !self.text.ends_with(char::is_whitespace) {
-            self.text.push(' ');
-        }
-    }
-}
-
-#[derive(Default)]
 struct FormattingParser {
     formatting: FormattingSpans,
     scope: FormattingScope,
@@ -181,6 +140,8 @@ const SKIP_DESTINATIONS: &[&str] = &[
     "wgrffmtfilter",
     "fcharset",
     "pgdsctbl",
+    "xe",
+    "tc",
     "colortbl",
     "pict",
 ];
@@ -350,14 +311,6 @@ impl FormattingParser {
         }
     }
 
-    fn start_furniture_capture(capture: &mut TextCapture, depth: i32) {
-        if !capture.text.is_empty() {
-            capture.text.push(VARIANT_BREAK);
-        }
-        capture.active = true;
-        capture.depth = depth;
-    }
-
     fn handle_hex_escape(&mut self, chars: &mut Peekable<Chars<'_>>) {
         chars.next();
         self.scope.expect_destination = false;
@@ -517,10 +470,10 @@ impl FormattingParser {
         }
         match word {
             "header" | "headerl" | "headerr" | "headerf" => {
-                Self::start_furniture_capture(&mut self.header, self.scope.group_depth);
+                self.header.start(self.scope.group_depth);
             }
             "footer" | "footerl" | "footerr" | "footerf" => {
-                Self::start_furniture_capture(&mut self.footer, self.scope.group_depth);
+                self.footer.start(self.scope.group_depth);
             }
             "par" | "line" => {
                 self.formatting.text_offset += 1;
@@ -535,13 +488,8 @@ impl FormattingParser {
                 }
             }
             "row" | "nestrow" => {
-                for capture in [&mut self.header, &mut self.footer] {
-                    if capture.active {
-                        let kept = capture.text.trim_end_matches('\t').len();
-                        capture.text.truncate(kept);
-                        capture.text.push('\n');
-                    }
-                }
+                self.header.end_row();
+                self.footer.end_row();
             }
             "tab" => self.emit_text("\t"),
             "bullet" => self.emit_text("\u{2022}"),
@@ -596,80 +544,6 @@ pub(crate) fn extract_rtf_formatting(content: &str) -> RtfFormattingData {
         footer_texts: parser.footer.variants(),
         hyperlinks: parser.fields.hyperlinks,
         footnotes: Vec::new(),
-    }
-}
-
-/// Convert formatting spans overlapping a paragraph into paragraph-relative annotations. ~keep
-pub(crate) fn spans_to_annotations(
-    para_start: usize,
-    para_end: usize,
-    formatting: &RtfFormattingData,
-) -> Vec<TextAnnotation> {
-    let mut annotations = Vec::new();
-    for span in &formatting.spans {
-        if span.end <= para_start || span.start >= para_end {
-            continue;
-        }
-        let start = span.start.max(para_start) - para_start;
-        let end = span.end.min(para_end) - para_start;
-        if start < end {
-            append_span_annotations(
-                &mut annotations,
-                span,
-                start as u32,
-                end as u32,
-                &formatting.color_table,
-            );
-        }
-    }
-    for (link_start, link_end, url) in &formatting.hyperlinks {
-        if *link_end <= para_start || *link_start >= para_end {
-            continue;
-        }
-        let start = (link_start.max(&para_start) - para_start) as u32;
-        let end = (link_end.min(&para_end) - para_start) as u32;
-        if start < end {
-            annotations.push(TextAnnotation {
-                start,
-                end,
-                kind: AnnotationKind::Link {
-                    url: url.clone(),
-                    title: None,
-                },
-            });
-        }
-    }
-    annotations
-}
-
-fn append_span_annotations(
-    annotations: &mut Vec<TextAnnotation>,
-    span: &RtfFormattingSpan,
-    start: u32,
-    end: u32,
-    color_table: &[String],
-) {
-    let attributes = [
-        (span.bold, AnnotationKind::Bold),
-        (span.italic, AnnotationKind::Italic),
-        (span.underline, AnnotationKind::Underline),
-        (span.strikethrough, AnnotationKind::Strikethrough),
-    ];
-    for (active, kind) in attributes {
-        if active {
-            annotations.push(TextAnnotation { start, end, kind });
-        }
-    }
-    if span.color_index > 0
-        && let Some(color) = color_table.get(span.color_index as usize)
-        && !color.is_empty()
-        && color != "#000000"
-    {
-        annotations.push(TextAnnotation {
-            start,
-            end,
-            kind: AnnotationKind::Color { value: color.clone() },
-        });
     }
 }
 

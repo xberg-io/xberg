@@ -6,7 +6,7 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 import ApiSnippetGroup from "../../../components/ApiSnippetGroup.astro";
 import { Content as Snip_wasm_getting_started_browser_file_input } from "../../../snippets/wasm/getting-started/browser-file-input.md";
 
-Extract text, metadata, and structure from 116 file formats — PDFs, Office documents, images, email, HTML, archives, and more. Single files or batches, from local paths or in-memory bytes, with per-document configuration overrides and built-in content filtering.
+Extract text, metadata, and structure from 134 file formats — PDFs, Office documents, images, email, HTML, archives, and more. Single files or batches, from local paths or in-memory bytes, with per-document configuration overrides and built-in content filtering.
 
 See the [Configuration Reference](/reference/configuration/) for all extraction settings and the [Supported Formats](/reference/formats/) reference for format-specific options.
 
@@ -378,7 +378,7 @@ let config = ExtractionConfig {
         ..Default::default()
     }),
     max_embedded_file_bytes: Some(20 * 1024 * 1024),
-    extraction_timeout_secs: Some(120),
+    extraction_timeout_secs: 120,
     ..Default::default()
 };
 
@@ -476,10 +476,10 @@ This repair is **off by default**. Enable it with
 <TabItem label="Python">
 
 ```python title="pdf_reading_order.py"
-from xberg import ExtractInput, ExtractionConfig, PdfOptions, extract
+from xberg import ExtractInput, ExtractionConfig, PdfConfig, extract
 
 config = ExtractionConfig(
-    pdf_options=PdfOptions(reading_order=True),
+    pdf_options=PdfConfig(reading_order=True),
 )
 
 output = await extract(
@@ -717,7 +717,7 @@ Use `source`, `outputs`, or `both` (the default).
 
 ## Supported Formats
 
-Xberg supports 116 file formats across 140 unique file extensions and accepts 53 compatibility MIME aliases:
+Xberg supports 134 file formats across 165 unique file extensions and accepts 66 compatibility MIME aliases:
 
 | Category          | Example extensions                                       | Notes                               |
 | ----------------- | -------------------------------------------------------- | ----------------------------------- |
@@ -824,7 +824,9 @@ for page_index in 0..count {
 }
 ```
 
-`dpi` defaults to 150 when passed `None`. `password` unlocks encrypted PDFs.
+`dpi` defaults to 150 when passed `None`. `password` unlocks encrypted PDFs. A page index past the last
+page is a validation error. Each of these functions parses the document again, so a Rust loop over many
+pages should hold one `xberg::pdf::render::PdfRenderSession` instead.
 `pdf_page_proven_source_dpi` returns the placement-proven DPI only when the page
 paints a page-covering image whose placement fixes its resolution and every such
 proven image agrees; it returns `None` for unproven pages. `PdfRenderSession`
@@ -870,7 +872,6 @@ result = await extract(
         uri="document_copy",
         mime_type="application/pdf",
     ),
-    config=config,
 )
 ```
 

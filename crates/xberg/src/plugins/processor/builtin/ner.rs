@@ -13,7 +13,8 @@ use async_trait::async_trait;
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::core::config::ner::{NerBackendKind, NerConfig};
-use crate::plugins::{Plugin, PostProcessor, ProcessingStage, register_post_processor};
+use crate::plugins::processor::replace_builtin_post_processor;
+use crate::plugins::{Plugin, PostProcessor, ProcessingStage};
 use crate::text::ner::NerBackend;
 use crate::types::ExtractedDocument;
 
@@ -58,14 +59,24 @@ impl PostProcessor for NerProcessor {
             "running NER backend"
         );
 
-        let backend = make_backend(ner_config)?;
-        let detection = backend.detect_with_custom(&result.content, &ner_config.categories, &ner_config.custom_labels);
-        #[cfg(feature = "ner-onnx")]
-        let entities = crate::text::ner::gline::with_cancel(config.cancel_token.clone(), detection).await?;
-        #[cfg(not(feature = "ner-onnx"))]
-        let entities = detection.await?;
+        let ner_config = ner_config.with_default_acceleration(config.acceleration.as_ref());
+        let backend = make_backend(&ner_config).await?;
+        let mut usages = Vec::new();
+        let detection = backend.detect_with_usage(
+            &result.content,
+            &ner_config.categories,
+            &ner_config.custom_labels,
+            &mut usages,
+        );
+        #[cfg(all(feature = "tokio-runtime", any(feature = "ner-onnx", feature = "ner-candle-backend")))]
+        let detected = crate::text::ner::with_cancel(config.runtime.cancel_token.clone(), detection).await;
+        #[cfg(not(all(feature = "tokio-runtime", any(feature = "ner-onnx", feature = "ner-candle-backend"))))]
+        let detected = detection.await;
+        if !usages.is_empty() {
+            result.llm_usage.get_or_insert_with(Vec::new).extend(usages);
+        }
 
-        result.entities = Some(entities);
+        result.entities = Some(detected?);
         Ok(())
     }
 
@@ -82,14 +93,17 @@ impl PostProcessor for NerProcessor {
     }
 }
 
-fn make_backend(config: &NerConfig) -> Result<Arc<dyn NerBackend>> {
+async fn make_backend(config: &NerConfig) -> Result<Arc<dyn NerBackend>> {
     match config.backend {
         NerBackendKind::Onnx => {
             #[cfg(feature = "ner-onnx")]
             {
-                Ok(crate::text::ner::gline::get_or_init_backend_blocking(
+                Ok(crate::text::ner::gline::get_or_init_backend(
                     config.model.as_deref(),
-                )?)
+                    config.cache_dir.as_deref(),
+                    config.acceleration.as_ref(),
+                )
+                .await?)
             }
             #[cfg(not(feature = "ner-onnx"))]
             {
@@ -117,9 +131,11 @@ fn make_backend(config: &NerConfig) -> Result<Arc<dyn NerBackend>> {
 }
 
 /// Register the default NER post-processor with the global registry.
+///
+/// Replaces any post-processor registered under the same name.
 #[cfg_attr(alef, alef(skip))]
 pub fn register() -> Result<()> {
-    register_post_processor(Arc::new(NerProcessor))
+    replace_builtin_post_processor(Arc::new(NerProcessor))
 }
 
 #[cfg(test)]
@@ -132,6 +148,110 @@ mod tests {
         let p = NerProcessor;
         assert_eq!(p.name(), "ner");
         assert_eq!(p.processing_stage(), ProcessingStage::Middle);
+    }
+
+    #[cfg(feature = "ner-onnx")]
+    #[tokio::test]
+    async fn the_ner_model_is_requested_with_its_cache_dir_and_the_extraction_acceleration() {
+        use crate::text::ner::gline::backend_requests;
+        let acceleration = crate::core::config::AccelerationConfig {
+            provider: crate::ExecutionProviderType::Cuda,
+            device_id: 5,
+        };
+        let mut result = ExtractedDocument {
+            content: "Alice works at Acme".to_string(),
+            mime_type: Cow::Borrowed("text/plain"),
+            ..Default::default()
+        };
+        let config = ExtractionConfig {
+            ner: Some(NerConfig {
+                cache_dir: Some("/srv/models".into()),
+                ..Default::default()
+            }),
+            acceleration: Some(acceleration.clone()),
+            ..Default::default()
+        };
+
+        backend_requests::arm();
+        let outcome = NerProcessor.process(&mut result, &config).await;
+
+        assert!(outcome.is_err());
+        assert_eq!(
+            backend_requests::take(),
+            vec![(Some(std::path::PathBuf::from("/srv/models")), Some(acceleration))]
+        );
+    }
+
+    #[cfg(all(
+        feature = "ner-llm",
+        not(target_arch = "wasm32"),
+        not(all(target_os = "android", target_arch = "x86_64"))
+    ))]
+    #[tokio::test]
+    async fn llm_usage_of_the_ner_request_is_recorded_on_the_document() {
+        use crate::llm::usage::test_support::{answering_once, billed_reply};
+        let (_server, llm) = answering_once(billed_reply(Some("{\"entities\":[]}"), "stop")).await;
+        let mut result = ExtractedDocument {
+            content: "Alice works at Acme".to_string(),
+            mime_type: Cow::Borrowed("text/plain"),
+            ..Default::default()
+        };
+        let config = ExtractionConfig {
+            ner: Some(NerConfig {
+                backend: NerBackendKind::Llm,
+                llm: Some(llm),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        NerProcessor
+            .process(&mut result, &config)
+            .await
+            .expect("detection succeeds");
+
+        let usage = result.llm_usage.expect("the request was billed");
+        let billed: Vec<(&str, Option<u64>)> = usage
+            .iter()
+            .map(|usage| (usage.source.as_str(), usage.total_tokens))
+            .collect();
+        assert_eq!(billed, [("ner", Some(14))]);
+    }
+
+    #[cfg(all(
+        feature = "ner-llm",
+        not(target_arch = "wasm32"),
+        not(all(target_os = "android", target_arch = "x86_64"))
+    ))]
+    #[tokio::test]
+    async fn llm_usage_of_a_failed_ner_request_is_recorded_on_the_document() {
+        use crate::llm::usage::test_support::{answering_once, billed_reply};
+        let (_server, llm) = answering_once(billed_reply(Some("not json"), "stop")).await;
+        let mut result = ExtractedDocument {
+            content: "Alice works at Acme".to_string(),
+            mime_type: Cow::Borrowed("text/plain"),
+            ..Default::default()
+        };
+        let config = ExtractionConfig {
+            ner: Some(NerConfig {
+                backend: NerBackendKind::Llm,
+                llm: Some(llm),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        NerProcessor
+            .process(&mut result, &config)
+            .await
+            .expect_err("the reply is not the requested JSON");
+
+        let usage = result.llm_usage.expect("the request was billed");
+        let billed: Vec<(&str, Option<u64>)> = usage
+            .iter()
+            .map(|usage| (usage.source.as_str(), usage.total_tokens))
+            .collect();
+        assert_eq!(billed, [("ner", Some(14))]);
     }
 
     #[test]

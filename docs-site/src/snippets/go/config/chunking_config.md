@@ -8,17 +8,17 @@ import (
 )
 
 func main() {
-	maxChars := uint(1000)
+	maxSize := uint(1000)
 	overlap := uint(200)
 	config := xberg.ExtractionConfig{
 		Chunking: &xberg.ChunkingConfig{
-			MaxCharacters: &maxChars,
+			MaxSize:       &maxSize,
 			Overlap:       &overlap,
 		},
 	}
 
-	fmt.Printf("Config: MaxCharacters=%d, Overlap=%d\n",
-		*config.Chunking.MaxCharacters, *config.Chunking.Overlap)
+	fmt.Printf("Config: MaxSize=%d, Overlap=%d\n",
+		*config.Chunking.MaxSize, *config.Chunking.Overlap)
 }
 ```
 
@@ -33,14 +33,14 @@ import (
 )
 
 func main() {
-	maxChars := uint(500)
+	maxSize := uint(500)
 	overlap := uint(50)
 	model := "Xenova/gpt-4o"
 	chunkerType := xberg.ChunkerTypeMarkdown
 
 	config := xberg.ExtractionConfig{
 		Chunking: &xberg.ChunkingConfig{
-			MaxCharacters: &maxChars,
+			MaxSize:       &maxSize,
 			Overlap:       &overlap,
 			ChunkerType:   &chunkerType,
 			Sizing:        xberg.ChunkSizingTokenizer{Model: model},
@@ -75,13 +75,13 @@ import (
 )
 
 func main() {
-	maxChars := uint(500)
+	maxSize := uint(500)
 	overlap := uint(50)
 	chunkerType := xberg.ChunkerTypeMarkdown
 
 	config := xberg.ExtractionConfig{
 		Chunking: &xberg.ChunkingConfig{
-			MaxCharacters: &maxChars,
+			MaxSize:       &maxSize,
 			Overlap:       &overlap,
 			ChunkerType:   &chunkerType,
 		},

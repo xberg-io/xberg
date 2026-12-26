@@ -30,25 +30,6 @@ pub(crate) fn page_captions<P: AsRef<[TextSpan]>>(
     captions
 }
 
-/// [`page_captions`] for a caller that has not read the page's bounds.
-#[cfg(feature = "layout-detection")]
-pub(crate) fn page_captions_of(
-    doc: &xberg_native_pdf::PdfDocument,
-    page_index: usize,
-    margins: PageMarginFractions,
-    printed: &[TextSpan],
-) -> crate::pdf::error::Result<Vec<TextSpan>> {
-    let bounds = super::text::page_vertical_bounds(doc, page_index)?;
-    Ok(page_captions(
-        doc,
-        page_index,
-        bounds,
-        margins,
-        &ExcludedLayers::new(),
-        || printed,
-    ))
-}
-
 /// Whether a page that reads `content` may read `captioned`, the same text with its captions.
 ///
 /// A page with no text of its own stays empty, so that OCR and annotation recovery still see

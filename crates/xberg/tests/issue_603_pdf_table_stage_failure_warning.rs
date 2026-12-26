@@ -77,11 +77,7 @@ use xberg::ExtractionConfig;
 #[test]
 fn should_not_emit_pdf_tables_warning_on_a_successful_extraction() {
     let path = get_test_file_path("pdf/simple.pdf");
-    if !path.exists() {
-        eprintln!(
-            "skipping: fixture not found at {} (test_documents submodule?)",
-            path.display()
-        );
+    if helpers::skip_if_missing("pdf/simple.pdf") {
         return;
     }
     let config = ExtractionConfig::default();

@@ -3,7 +3,7 @@ require 'xberg'
 
 ocr_config = Xberg::OcrConfig.new(
   backend: 'tesseract',
-  language: 'eng'
+  language: ['eng']
 )
 
 config = Xberg::ExtractionConfig.new(ocr: ocr_config)

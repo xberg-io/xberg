@@ -23,11 +23,11 @@ returned empty/garbled text from a PDF that "looks" textual.
 - You want consistent output across mixed scanned + digital PDFs.
 
 ```bash
-xberg extract scan.pdf --force-ocr=true
-xberg extract scan.pdf --ocr=true --ocr-language eng
+xberg extract scan.pdf --force-ocr
+xberg extract scan.pdf --ocr --ocr-language eng
 ```
 
-If a page has an unreliable text layer, `--force-ocr=true` re-rasterizes
+If a page has an unreliable text layer, `--force-ocr` re-rasterizes
 and runs OCR on every page.
 
 ## Backends
@@ -35,12 +35,12 @@ and runs OCR on every page.
 Tesseract is the default and ships with the CLI — no extra install. Other
 backends are opt-in:
 
-| Backend       | Flag                                  | Install                                          | Notes                                                          |
-| ------------- | ------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------- |
-| Tesseract     | `--ocr-backend tesseract` (default)   | bundled                                          | Best general-purpose, 100+ languages via tessdata.             |
-| PaddleOCR     | `--ocr-backend paddle-ocr`            | bundled (ONNX Runtime)                           | Strong on Asian scripts. Not available on WASM or Windows.     |
-| Candle VLM    | `--ocr-backend candle-trocr` (and other `candle-*`) | bundled (Candle)                  | Local vision OCR models (`candle-trocr`, `candle-paddleocr-vl`, `candle-glm-ocr`, `candle-deepseek-ocr`). |
-| VLM (hosted)  | `--ocr-backend vlm` + `--vlm-model`   | liter-llm provider (`--vlm-api-key`)             | Multimodal LLM via liter-llm. Use when OCR fails on dense or handwritten layouts. |
+| Backend      | Flag                                                | Install                               | Notes                                                                                                     |
+| ------------ | --------------------------------------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Tesseract    | `--ocr-backend tesseract` (default)                 | bundled                               | Best general-purpose, 100+ languages via tessdata.                                                        |
+| PaddleOCR    | `--ocr-backend paddle-ocr`                          | bundled (ONNX Runtime)                | Strong on Asian scripts. Not available in WASM builds or the Ruby Windows gem.                            |
+| Candle VLM   | `--ocr-backend candle-trocr` (and other `candle-*`) | bundled (Candle)                      | Local vision OCR models (`candle-trocr`, `candle-paddleocr-vl`, `candle-glm-ocr`, `candle-deepseek-ocr`). |
+| VLM (hosted) | `--ocr-backend vlm` + `--vlm-model`                 | liter-llm provider (`--api-key-file`) | Multimodal LLM via liter-llm. Use when OCR fails on dense or handwritten layouts.                         |
 
 Pick Tesseract first. Switch only when accuracy is unacceptable.
 
@@ -49,7 +49,7 @@ Pick Tesseract first. Switch only when accuracy is unacceptable.
 Tesseract uses ISO 639-2 codes. Default is `eng`. Combine with `+`:
 
 ```bash
-xberg extract menu.jpg --ocr=true --ocr-language "eng+deu"
+xberg extract menu.jpg --ocr --ocr-language "eng+deu"
 xberg extract bilingual.pdf --ocr-language "eng+jpn"
 xberg extract any.pdf --ocr-language all   # all installed packs
 ```
@@ -72,25 +72,28 @@ that is not installed. Read the error — it names the missing file.
 
 ## Useful flags
 
-- `--ocr=true` — enable OCR (auto-enabled for images and scanned PDFs).
-- `--force-ocr=true` — OCR every page even if a text layer exists.
-- `--disable-ocr=true` — never OCR; use embedded text where available. Images and image-only pages can return metadata with no recognized text.
+- `--ocr` — enable OCR (auto-enabled for images and scanned PDFs).
+- `--ocr-mode <auto|scanned-pages|force|disabled>` — when OCR runs, as one choice. It cannot be combined with
+  `--force-ocr`, `--disable-ocr`, their `--no-` forms or `--ocr-scanned-pages`.
+- `--force-ocr` — OCR every page even if a text layer exists.
+- `--disable-ocr` — never OCR; use embedded text where available. Images and image-only pages can return metadata with no recognized text.
+- `--ocr-scanned-pages` — also OCR pages that look like scans; tune with `--scanned-min-confidence`.
 - `--ocr-language <lang>` — single code or `+`-joined list, or `all`.
-- `--ocr-backend <tesseract|paddle-ocr|vlm|candle-trocr|candle-paddleocr-vl|candle-glm-ocr|candle-deepseek-ocr>` — pick backend.
-- `--ocr-auto-rotate=true` — pre-rotate via the auto-rotate model.
+- `--ocr-backend <tesseract|paddle-ocr|sceptre|vlm|candle-trocr|candle-paddleocr-vl|candle-glm-ocr|candle-deepseek-ocr>` — pick backend.
+- `--ocr-auto-rotate`, `--no-ocr-auto-rotate` — pre-rotate via the auto-rotate model, or do not.
 - `--acceleration <cpu|coreml|cuda|tensorrt|auto>` — ONNX accelerator for
   paddle-ocr / auto-rotate / layout models.
 
 ## Performance tips
 
 - Cache is on by default. Repeated extraction of the same file + config is
-  instant. Do not pass `--no-cache=true` unless you have a reason.
-- For batch OCR, use `xberg batch *.pdf --ocr=true` — internal worker
+  instant. Do not pass `--no-cache` unless you have a reason.
+- For batch OCR, use `xberg batch *.pdf --ocr` — internal worker
   pool parallelizes across CPU cores. Cap with `--max-concurrent N` if
   memory is tight.
 - Raise `--target-dpi` (default 300) only for low-resolution scans. Higher
   DPI is slower; 200 is usually enough for printed text.
-- Enable `--ocr-auto-rotate=true` only when pages may be rotated; the
+- Enable `--ocr-auto-rotate` only when pages may be rotated; the
   classifier adds latency.
 - On Apple Silicon, `--acceleration coreml` typically beats CPU for
   paddle-ocr and layout detection.
@@ -101,8 +104,7 @@ Long flag chains belong in `xberg.toml` — auto-discovered from cwd
 upward.
 
 ```toml
-force_ocr = true
-output_format = "markdown"
+ocr_mode = { mode = "force" }
 
 [ocr]
 backend = "tesseract"
@@ -120,8 +122,8 @@ xberg extract document.pdf
 
 - **"missing tessdata"** — install the language pack at OS level (see above).
 - **Empty content on a scanned PDF without `--force-ocr`** — the file has a
-  bogus zero-width text layer. Re-run with `--force-ocr=true`.
-- **OCR on a rotated page** — add `--ocr-auto-rotate=true` or pre-rotate.
+  bogus zero-width text layer. Re-run with `--force-ocr`.
+- **OCR on a rotated page** — add `--ocr-auto-rotate` or pre-rotate.
 - **Garbled CJK output** — ensure the right language pack is installed and
   passed via `--ocr-language`; consider `paddle-ocr` for Chinese/Japanese.
 

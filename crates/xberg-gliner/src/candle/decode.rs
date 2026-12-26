@@ -81,10 +81,8 @@ pub(crate) fn decode_span_scores(
         multi_label,
     } = options;
     let scores = &scorer_out.scores;
-    // Bound by the scores tensor's word dimension, not `words.len()`: when the
-    // input exceeds the encoder's position-embedding limit, `run_pipeline`
-    // truncates and the scores only cover the surviving words. Indexing by the
-    // full word list would walk off the array. ~keep
+    // Both bounds: the scores tensor is empty when there are no words, and
+    // indexing past either would panic. ~keep
     let num_words = words.len().min(scores.shape()[1]);
     let ctx = DecodeContext {
         text,
@@ -189,11 +187,10 @@ mod tests {
     }
 
     #[test]
-    fn decode_span_scores_bounds_by_scores_dim_after_truncation() {
+    fn decode_span_scores_bounds_by_the_scores_dimension() {
         use crate::Token;
-        // Three words, but the scores tensor only covers two (the pipeline
-        // truncated the third at the position-embedding limit). Decoding must
-        // stay inside the tensor instead of panicking on the third word. ~keep
+        // Three words, but the scores tensor only covers two. Decoding must stay
+        // inside the tensor instead of panicking on the third word. ~keep
         let text = "one two three";
         let words = vec![
             Token::new(0, 3, "one"),
@@ -215,7 +212,7 @@ mod tests {
                 multi_label: false,
             },
         )
-        .expect("truncated scores must bound the decode loop");
+        .expect("a short scores tensor must bound the decode loop");
         assert_eq!(out.spans[0].len(), 1);
         assert_eq!(out.spans[0][0].text(), "two");
     }

@@ -6,28 +6,46 @@ from WP 4.2 through the X-series) text extraction for
 and its document-model dependency
 [librevenge](https://wiki.documentfoundation.org/DLP/Libraries/librevenge).
 
+Implementation detail of `xberg`: no stability guarantee outside the items
+`xberg` uses.
+
 ## How it works
 
 libwpd exposes no `extract()` call. It drives librevenge's SAX-like
 `RVNGTextInterface`: the caller supplies a concrete implementation and libwpd
 invokes its callbacks. A hand-written C++ shim (`src/shim.cpp`) implements that
-interface, accumulates a text (or, via `extract_markdown`, lightly
-Markdown-marked-up) rendering, and exposes a small flat C API. `src/lib.rs`
-wraps it in a safe Rust surface:
+interface, records the document as a flat, format-agnostic model, and exposes it
+through a small C API. `src/lib.rs` decodes that model into a `WpdDocument`: an
+ordered stream of `WpdEvent`s plus `WpdMetadata`. The crate renders neither text
+nor Markdown; the caller does that from the events.
 
-```rust
-let text = xberg_libwpd::extract_text(&bytes)?;
-let markdown = xberg_libwpd::extract_markdown(&bytes)?; // headings, bold/italic, lists
-let ok = xberg_libwpd::is_supported(&bytes);
+The example is marked `ignore` because it is a fragment: `bytes` stands for a
+document the caller has read.
+
+```rust,ignore
+use xberg_libwpd::WpdEvent;
+
+if xberg_libwpd::is_supported(&bytes) {
+    let document = xberg_libwpd::extract_document(&bytes)?;
+    let mut text = String::new();
+    for event in &document.events {
+        match event {
+            WpdEvent::Text(run) => text.push_str(run),
+            WpdEvent::Space => text.push(' '),
+            WpdEvent::Tab => text.push('\t'),
+            WpdEvent::LineBreak => text.push('\n'),
+            WpdEvent::ParagraphEnd => text.push('\n'),
+            _ => {}
+        }
+    }
+    let title = document.metadata.title;
+}
 ```
 
-Footnotes, endnotes, comments, text boxes, headers and footers are never
-concatenated straight into the surrounding narrative text: each is collected
-separately and spliced back in behind a `[kind: ...]` marker (headers/footers,
-which recur on every page rather than at one point in the document, are
-exposed once at the start/end instead). Tables stay tab/newline-separated in
-both modes — WordPerfect tables can have ragged rows and merged cells that
-don't map cleanly onto Markdown's fixed-column pipe-table syntax.
+Footnotes, endnotes, comments, text boxes, headers and footers are each
+bracketed by their own start and end events, so the caller decides where they
+go. Tables keep their rows, cells, covered cells, column and row spans and
+header-row flags.
 
 ## Building
 
@@ -47,8 +65,8 @@ Nothing is downloaded and no system boost is needed. See
 ## Platform support
 
 Desktop only: Linux (glibc and musl), macOS, and Windows (MSVC). On any other
-target the crate compiles to stub functions that return
-`WpdError::UnsupportedPlatform`, so wasm/android builds pull in no C++
+target the crate compiles to stubs (`is_supported` returns `false` and
+`extract_document` returns `WpdError::UnsupportedPlatform`), so wasm/android builds pull in no C++
 toolchain.
 
 ## Licensing

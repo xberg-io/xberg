@@ -1,4 +1,4 @@
-//! End-to-end reads of a scanned page under a thin text layer, and the OCR registry the native phase sees.
+//! End-to-end reads of a scanned page under a thin text layer, and the OCR backends the native phase reads.
 
 use crate::core::config::{ExtractionConfig, OcrConfig, PdfConfig};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -100,29 +100,29 @@ fn native_page_then_scan() -> Vec<u8> {
     bytes
 }
 
-/// The native phase runs on the blocking pool. A test that scopes its own OCR registry must reach the
-/// automatic-backend check made there, or that check reads the registry of the whole process.
+/// The automatic-backend check of the native phase reads the extraction's own set. A set without an
+/// OCR backend starts no automatic OCR, although the default set holds one.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_native_pdf_phase_sees_the_ocr_registry_of_its_test_task() {
-    crate::plugins::ensure_ocr_backends_initialized();
+async fn the_native_pdf_phase_reads_the_ocr_backends_of_the_extraction() {
+    crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
     assert!(
-        crate::plugins::registry::automatic_ocr_backend_is_registered(),
-        "the process registry holds the automatic backend"
+        crate::plugins::registry::automatic_ocr_backend_is_registered(crate::plugins::set::default_plugin_set()),
+        "the default set holds the automatic backend"
     );
-    let elsewhere = StandIn::named("not-the-automatic-backend");
-    let (in_task, in_phase) = crate::plugins::registry::with_test_ocr_backend(elsewhere, async {
-        let in_task = crate::plugins::registry::automatic_ocr_backend_is_registered();
-        let in_phase =
-            super::spawn_pdf_blocking(|| Ok(crate::plugins::registry::automatic_ocr_backend_is_registered()))
-                .await
-                .unwrap();
-        (in_task, in_phase)
-    })
-    .await;
-    assert!(!in_task, "the test task sees its own registry");
-    assert!(
-        !in_phase,
-        "the native phase sees the registry of the task that started it"
+    let plugins = crate::plugins::set::PluginSet::without_ocr_backends();
+    let config = ExtractionConfig {
+        use_cache: false,
+        ..Default::default()
+    }
+    .with_plugin_set(plugins.clone());
+    let result = crate::core::extractor::extract_bytes(&native_page_then_scan(), "application/pdf", &config)
+        .await
+        .expect("the mixed PDF extracts");
+    assert!(result.content.contains(NATIVE_LINE), "page 1 keeps its text");
+    assert_eq!(
+        plugins.list_ocr_backends(),
+        Vec::<String>::new(),
+        "an OCR run would have loaded the built-in backends into the set"
     );
 }
 
@@ -140,13 +140,11 @@ async fn read_mixed(extract_annotations: Option<bool>, extract_pages: bool) -> (
         }),
         ..Default::default()
     };
+    let config = config.with_plugin_set(crate::plugins::set::PluginSet::with_only_ocr_backend(backend.clone()));
     let pdf = native_page_then_scan();
-    let result = crate::plugins::registry::with_test_ocr_backend(
-        backend.clone(),
-        crate::core::extractor::extract_bytes(&pdf, "application/pdf", &config),
-    )
-    .await
-    .expect("the mixed PDF extracts");
+    let result = crate::core::extractor::extract_bytes(&pdf, "application/pdf", &config)
+        .await
+        .expect("the mixed PDF extracts");
     (result, backend.reads.load(Ordering::SeqCst))
 }
 

@@ -85,14 +85,14 @@ Unified input for both entry points.
 
 **Fields:**
 
-| Field       | Type                     | Description                                                       |
-| ----------- | ------------------------ | ---------------------------------------------------------------- |
-| `kind`      | `"uri"` \| `"bytes"`     | Source kind. `"uri"` requires `uri`; `"bytes"` requires `bytes`. |
-| `uri`       | str \| None              | Local path, `file://` URI, or HTTP(S) URL (for `kind="uri"`).    |
-| `bytes`     | bytes \| None            | Raw bytes (for `kind="bytes"`).                                  |
-| `mime_type` | str \| None              | Optional MIME type hint.                                         |
-| `filename`  | str \| None              | Filename hint used for MIME detection and metadata.             |
-| `config`    | FileExtractionConfig \| None | Per-input extraction overrides.                              |
+| Field       | Type                         | Description                                                      |
+| ----------- | ---------------------------- | ---------------------------------------------------------------- |
+| `kind`      | `"uri"` \| `"bytes"`         | Source kind. `"uri"` requires `uri`; `"bytes"` requires `bytes`. |
+| `uri`       | str \| None                  | Local path, `file://` URI, or HTTP(S) URL (for `kind="uri"`).    |
+| `bytes`     | bytes \| None                | Raw bytes (for `kind="bytes"`).                                  |
+| `mime_type` | str \| None                  | Optional MIME type hint.                                         |
+| `filename`  | str \| None                  | Filename hint used for MIME detection and metadata.              |
+| `config`    | FileExtractionConfig \| None | Per-input extraction overrides.                                  |
 
 **Construction:**
 
@@ -115,25 +115,25 @@ Main extraction configuration. All fields are optional and use sensible defaults
 
 **Common fields:**
 
-| Field                       | Type                              | Default     | Description                                                          |
-| --------------------------- | --------------------------------- | ----------- | ------------------------------------------------------------------- |
-| `use_cache`                 | bool                              | True        | Cache extraction results to speed up repeated extractions.          |
-| `enable_quality_processing` | bool                              | True        | Quality post-processing to clean and normalize extracted text.      |
-| `ocr`                       | OcrConfig \| None                 | None        | OCR configuration. None = OCR disabled.                             |
-| `force_ocr`                 | bool                              | False       | Force OCR even for searchable PDFs that contain extractable text.   |
-| `xberg-chunking`                  | ChunkingConfig \| None            | None        | Text chunking configuration. None = disabled.                      |
-| `images`                    | ImageExtractionConfig \| None     | None        | Extract images FROM documents. None = no image extraction.         |
-| `pdf_options`               | PdfConfig \| None                 | None        | PDF-specific options.                                              |
-| `token_reduction`           | TokenReductionOptions \| None     | None        | Reduce token count in extracted content. None = no reduction.       |
-| `language_detection`        | LanguageDetectionConfig \| None   | None        | Detect document language(s).                                       |
-| `keywords`                  | KeywordConfig \| None             | None        | Keyword extraction.                                                |
-| `pages`                     | PageConfig \| None                | None        | Per-page content extraction and tracking.                          |
-| `postprocessor`             | PostProcessorConfig \| None       | None        | Post-processor pipeline configuration.                            |
-| `html_output`               | HtmlOutputConfig \| None          | None        | Styled HTML output configuration (when `output_format="html"`).    |
-| `max_concurrent_extractions`| int \| None                       | None        | Optional batch ceiling; when unset, concurrency derives from `concurrency.max_threads`. |
-| `result_format`             | `"unified"` \| `"element_based"`  | "unified"   | Result structure format.                                          |
-| `output_format`             | OutputFormat \| str              | "plain"     | Content renderer: plain, markdown, djot, HTML, JSON, DocTags, or custom. |
-| `security_limits`           | SecurityLimits \| None            | None        | Security limits for archive extraction.                            |
+| Field                        | Type                             | Default    | Description                                                                                                                                                             |
+| ---------------------------- | -------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `use_cache`                  | bool                             | False      | Cache extraction results to speed up repeated extractions.                                                                                                              |
+| `enable_quality_processing`  | bool                             | True       | Quality post-processing to clean and normalize extracted text.                                                                                                          |
+| `ocr`                        | OcrConfig \| None                | None       | OCR settings. None = defaults; `ocr_mode` still decides whether OCR runs. Use `ocr_mode="disabled"` to turn it off.                                                     |
+| `ocr_mode`                   | OcrMode \| str                   | "auto"     | When OCR runs: `"auto"`, `"force"`, `"disabled"`, or `OcrMode({"mode": "force_pages", "pages": [1, 3]})` / `OcrMode({"mode": "scanned_pages", "min_confidence": 0.7})`. |
+| `chunking`                   | ChunkingConfig \| None           | None       | Text chunking configuration. None = disabled.                                                                                                                           |
+| `images`                     | ImageExtractionConfig \| None    | None       | Extract images FROM documents. None = no image extraction.                                                                                                              |
+| `pdf_options`                | PdfConfig \| None                | None       | PDF-specific options.                                                                                                                                                   |
+| `token_reduction`            | TokenReductionOptions \| None    | None       | Reduce token count in extracted content. None = no reduction.                                                                                                           |
+| `language_detection`         | LanguageDetectionConfig \| None  | None       | Detect document language(s).                                                                                                                                            |
+| `keywords`                   | KeywordConfig \| None            | None       | Keyword extraction.                                                                                                                                                     |
+| `pages`                      | PageConfig \| None               | None       | Per-page content extraction and tracking.                                                                                                                               |
+| `postprocessor`              | PostProcessorConfig \| None      | None       | Post-processor pipeline configuration.                                                                                                                                  |
+| `html_output`                | HtmlOutputConfig \| None         | None       | Styled HTML output configuration (when `output_format="html"`).                                                                                                         |
+| `max_concurrent_extractions` | int \| None                      | None       | Optional batch ceiling; when unset, concurrency derives from the process thread budget.                                                                                 |
+| `result_format`              | `"unified"` \| `"element_based"` | "unified"  | Result structure format.                                                                                                                                                |
+| `output_format`              | OutputFormat \| str              | "markdown" | Content renderer: plain, markdown, djot, HTML, JSON, DocTags, or custom.                                                                                                |
+| `security_limits`            | SecurityLimits \| None           | None       | Security limits for archive extraction.                                                                                                                                 |
 
 **Example:**
 
@@ -145,7 +145,7 @@ config = ExtractionConfig(
     enable_quality_processing=True,
     output_format="markdown",
     ocr=OcrConfig(backend="tesseract", language=["eng"]),
-    chunking=ChunkingConfig(max_characters=1000, overlap=200),
+    chunking=ChunkingConfig(max_size=1000, overlap=200),
 )
 result = await extract(ExtractInput(uri="document.pdf"), config)
 ```
@@ -161,7 +161,7 @@ scanned = ExtractInput(
     kind="uri",
     uri="scanned.pdf",
     config=FileExtractionConfig(
-        force_ocr=True,
+        ocr_mode="force",
         ocr=OcrConfig(backend="tesseract", language=["deu"]),
     ),
 )
@@ -171,12 +171,12 @@ scanned = ExtractInput(
 
 OCR configuration for extracting text from images and scanned pages.
 
-| Field              | Type                    | Default     | Description                                                                                  |
-| ------------------ | ----------------------- | ----------- | ------------------------------------------------------------------------------------------- |
-| `enabled`          | bool                    | True        | Whether OCR is enabled.                                                                      |
-| `backend`          | str                     | `""`        | OCR backend: `"tesseract"`, `"paddleocr"`, `"paddle-ocr"`, or `"vlm"`.                       |
-| `language`         | list[str]                | `["eng"]`   | Language codes. Use multiple entries for multilingual OCR. |
-| `tesseract_config` | TesseractConfig \| None | None        | Tesseract-specific configuration.                                                            |
+| Field              | Type                    | Default       | Description                                                            |
+| ------------------ | ----------------------- | ------------- | ---------------------------------------------------------------------- |
+| `enabled`          | bool                    | True          | Whether OCR is enabled.                                                |
+| `backend`          | str                     | `"tesseract"` | OCR backend: `"tesseract"`, `"paddleocr"`, `"paddle-ocr"`, or `"vlm"`. |
+| `language`         | list[str]               | `["eng"]`     | Language codes. Use multiple entries for multilingual OCR.             |
+| `tesseract_config` | TesseractConfig \| None | None          | Tesseract-specific configuration.                                      |
 
 ```python
 from xberg import OcrConfig, TesseractConfig
@@ -190,36 +190,35 @@ OcrConfig(backend="paddleocr", language=["chinese"])
 
 Detailed Tesseract OCR tuning. Common fields:
 
-| Field                    | Type                             | Default | Description                                                                                |
-| ------------------------ | -------------------------------- | ------- | ----------------------------------------------------------------------------------------- |
-| `psm`                    | int                              | 3       | Page Segmentation Mode: 0 (detection only), 3 (auto), 6 (uniform block), 11 (sparse text). |
-| `oem`                    | int                              | 3       | OCR Engine Mode: 0 (legacy), 1 (LSTM), 2 (both), 3 (auto).                                 |
-| `min_confidence`         | float                            | 0.0     | Minimum confidence threshold (0.0–1.0).                                                    |
-| `preprocessing`          | ImagePreprocessingConfig \| None | None    | Image preprocessing before OCR.                                                            |
-| `enable_table_detection` | bool                             | True    | Detect and extract tables from OCR output.                                                 |
-| `tessedit_char_whitelist`| str                              | `""`    | Whitelist of characters to recognize (empty = all).                                        |
+| Field                     | Type  | Default | Description                                                                                |
+| ------------------------- | ----- | ------- | ------------------------------------------------------------------------------------------ |
+| `psm`                     | int   | 3       | Page Segmentation Mode: 0 (detection only), 3 (auto), 6 (uniform block), 11 (sparse text). |
+| `oem`                     | int   | 3       | OCR Engine Mode: 0 (legacy), 1 (LSTM), 2 (both), 3 (auto).                                 |
+| `min_confidence`          | float | 0.0     | Minimum confidence threshold (0.0–1.0).                                                    |
+| `enable_table_detection`  | bool  | True    | Detect and extract tables from OCR output.                                                 |
+| `tessedit_char_whitelist` | str   | `""`    | Whitelist of characters to recognize (empty = all).                                        |
 
 ```python
-from xberg import TesseractConfig, ImagePreprocessingConfig
+from xberg import OcrConfig, TesseractConfig, ImagePreprocessingConfig
 
 TesseractConfig(psm=6, oem=1, min_confidence=0.8, enable_table_detection=True)
-TesseractConfig(preprocessing=ImagePreprocessingConfig(target_dpi=300, denoise=True))
+OcrConfig(preprocessing=ImagePreprocessingConfig(target_dpi=300, denoise=True))
 ```
 
 ### ChunkingConfig
 
 Text chunking for RAG, indexing, and length-limited systems.
 
-| Field                     | Type                      | Default   | Description                                                                  |
-| ------------------------- | ------------------------- | --------- | -------------------------------------------------------------------------- |
-| `max_characters`          | int                       | 1000      | Maximum size per chunk (in units determined by `sizing`).                  |
-| `overlap`                 | int                       | 200       | Overlap between consecutive chunks.                                         |
-| `trim`                    | bool                      | True      | Trim whitespace from chunk boundaries.                                      |
-| `chunker_type`            | `"text"` \| `"markdown"` \| `"semantic"` | "text" | Chunking strategy.                                          |
-| `embedding`               | EmbeddingConfig \| None   | None      | Generate an embedding per chunk. None = no embeddings.                      |
-| `preset`                  | str \| None               | None      | Named preset (overrides individual settings if provided).                  |
+| Field          | Type                                     | Default | Description                                               |
+| -------------- | ---------------------------------------- | ------- | --------------------------------------------------------- |
+| `max_size`     | int                                      | 1000    | Maximum size per chunk (in units determined by `sizing`). |
+| `overlap`      | int                                      | 200     | Overlap between consecutive chunks.                       |
+| `trim`         | bool                                     | True    | Trim whitespace from chunk boundaries.                    |
+| `chunker_type` | `"text"` \| `"markdown"` \| `"semantic"` | "text"  | Chunking strategy.                                        |
+| `embedding`    | EmbeddingConfig \| None                  | None    | Generate an embedding per chunk. None = no embeddings.    |
+| `preset`       | str \| None                              | None    | Named preset (overrides individual settings if provided). |
 
-> **IMPORTANT:** The fields are `max_characters` and `overlap` (NOT `max_chars`/`max_overlap` or `max_chars`/`max_chars`).
+> The fields are `max_size` and `overlap`.
 
 ```python
 from xberg import ExtractionConfig, ChunkingConfig, EmbeddingConfig, EmbeddingModelType
@@ -228,13 +227,13 @@ from xberg import ExtractionConfig, ChunkingConfig, EmbeddingConfig, EmbeddingMo
 ExtractionConfig(chunking=ChunkingConfig())
 
 # Custom size and overlap
-ExtractionConfig(chunking=ChunkingConfig(max_characters=512, overlap=100))
+ExtractionConfig(chunking=ChunkingConfig(max_size=512, overlap=100))
 
 # Markdown chunker with embeddings
 ExtractionConfig(
     chunking=ChunkingConfig(
         chunker_type="markdown",
-        max_characters=512,
+        max_size=512,
         overlap=50,
         embedding=EmbeddingConfig(model=EmbeddingModelType.preset("balanced")),
     )
@@ -245,13 +244,13 @@ ExtractionConfig(
 
 Embedding generation for chunks using ONNX models.
 
-| Field                    | Type                       | Default            | Description                                              |
-| ------------------------ | -------------------------- | ------------------ | ------------------------------------------------------- |
-| `model`                  | EmbeddingModelType \| None | "balanced" preset  | The embedding model to use.                             |
-| `normalize`              | bool                       | True               | Normalize vectors to unit length (cosine similarity).  |
-| `batch_size`             | int                        | 32                 | Texts to embed per batch.                              |
-| `show_download_progress` | bool                       | False              | Show model download progress.                          |
-| `cache_dir`              | str \| None                | None               | Custom model cache directory.                          |
+| Field                    | Type                       | Default           | Description                                           |
+| ------------------------ | -------------------------- | ----------------- | ----------------------------------------------------- |
+| `model`                  | EmbeddingModelType \| None | "balanced" preset | The embedding model to use.                           |
+| `normalize`              | bool                       | True              | Normalize vectors to unit length (cosine similarity). |
+| `batch_size`             | int                        | 32                | Texts to embed per batch.                             |
+| `show_download_progress` | bool                       | False             | Show model download progress.                         |
+| `cache_dir`              | str \| None                | None              | Custom model cache directory.                         |
 
 ### EmbeddingModelType
 
@@ -284,14 +283,14 @@ Presets: `fast` (384 dims), `balanced` (768 dims), `quality` (1024 dims), `multi
 
 Keyword extraction (YAKE or RAKE).
 
-| Field          | Type                              | Default | Description                                |
-| -------------- | --------------------------------- | ------- | ------------------------------------------ |
-| `algorithm`    | KeywordAlgorithm \| str           | YAKE    | `KeywordAlgorithm.YAKE` or `.RAKE` (or `"yake"`/`"rake"`). |
-| `max_keywords` | int                               | 10      | Maximum number of keywords to extract.     |
-| `min_score`    | float                             | 0.0     | Minimum score threshold.                   |
-| `language`     | str \| None                       | "en"    | Language hint.                             |
-| `yake_params`  | YakeParams \| None                | None    | YAKE tuning (`window_size`).               |
-| `rake_params`  | RakeParams \| None                | None    | RAKE tuning (`min_word_length`, `max_words_per_phrase`). |
+| Field          | Type                    | Default | Description                                                |
+| -------------- | ----------------------- | ------- | ---------------------------------------------------------- |
+| `algorithm`    | KeywordAlgorithm \| str | YAKE    | `KeywordAlgorithm.YAKE` or `.RAKE` (or `"yake"`/`"rake"`). |
+| `max_keywords` | int                     | 10      | Maximum number of keywords to extract.                     |
+| `min_score`    | float                   | 0.0     | Minimum score threshold.                                   |
+| `language`     | str \| None             | "en"    | Language hint.                                             |
+| `yake_params`  | YakeParams \| None      | None    | YAKE tuning (`window_size`).                               |
+| `rake_params`  | RakeParams \| None      | None    | RAKE tuning (`min_word_length`, `max_words_per_phrase`).   |
 
 ```python
 from xberg import ExtractionConfig, KeywordConfig, KeywordAlgorithm, YakeParams
@@ -309,13 +308,13 @@ ExtractionConfig(
 
 ### PdfConfig
 
-| Field              | Type                    | Default | Description                                       |
-| ------------------ | ----------------------- | ------- | ------------------------------------------------- |
-| `extract_images`   | bool                    | False   | Extract images from PDF documents.                |
-| `extract_tables`   | bool                    | True    | Extract tables from PDF.                          |
-| `passwords`        | list[str] \| None       | None    | Passwords to try when opening encrypted PDFs.     |
-| `extract_metadata` | bool                    | True    | Extract PDF metadata.                             |
-| `hierarchy`        | HierarchyConfig \| None | None    | Document hierarchy detection.                     |
+| Field              | Type                    | Default | Description                                   |
+| ------------------ | ----------------------- | ------- | --------------------------------------------- |
+| `extract_images`   | bool                    | False   | Extract images from PDF documents.            |
+| `extract_tables`   | bool                    | True    | Extract tables from PDF.                      |
+| `passwords`        | list[str] \| None       | None    | Passwords to try when opening encrypted PDFs. |
+| `extract_metadata` | bool                    | True    | Extract PDF metadata.                         |
+| `hierarchy`        | HierarchyConfig \| None | None    | Document hierarchy detection.                 |
 
 ```python
 from xberg import ExtractionConfig, PdfConfig, HierarchyConfig
@@ -332,61 +331,61 @@ ExtractionConfig(
 
 ### LanguageDetectionConfig
 
-| Field             | Type  | Default | Description                                          |
-| ----------------- | ----- | ------- | ---------------------------------------------------- |
-| `enabled`         | bool  | True    | Enable language detection.                           |
-| `min_confidence`  | float | 0.8     | Minimum confidence threshold (0.0–1.0).             |
+| Field             | Type  | Default | Description                                            |
+| ----------------- | ----- | ------- | ------------------------------------------------------ |
+| `enabled`         | bool  | True    | Enable language detection.                             |
+| `min_confidence`  | float | 0.8     | Minimum confidence threshold (0.0–1.0).                |
 | `detect_multiple` | bool  | False   | Detect multiple languages instead of only the top one. |
 
 ### TokenReductionOptions
 
-| Field                      | Type | Default | Description                                                            |
-| -------------------------- | ---- | ------- | --------------------------------------------------------------------- |
-| `mode`                     | str  | `""`    | `"off"`, `"light"`, `"moderate"`, `"aggressive"`, or `"maximum"`.     |
-| `preserve_important_words` | bool | True    | Preserve capitalized words, technical terms, and proper nouns.        |
+| Field                      | Type | Default | Description                                                       |
+| -------------------------- | ---- | ------- | ----------------------------------------------------------------- |
+| `mode`                     | str  | `""`    | `"off"`, `"light"`, `"moderate"`, `"aggressive"`, or `"maximum"`. |
+| `preserve_important_words` | bool | True    | Preserve capitalized words, technical terms, and proper nouns.    |
 
 ### PageConfig
 
-| Field                 | Type | Default                                | Description                                  |
-| --------------------- | ---- | -------------------------------------- | -------------------------------------------- |
-| `extract_pages`       | bool | False                                  | Extract pages into `ExtractedDocument.pages`. |
-| `insert_page_markers` | bool | False                                  | Insert page markers into content.            |
-| `marker_format`       | str  | `"\n\n<!-- PAGE {page_num} -->\n\n"`   | Marker template containing `{page_num}`.     |
+| Field                 | Type | Default                              | Description                                   |
+| --------------------- | ---- | ------------------------------------ | --------------------------------------------- |
+| `extract_pages`       | bool | False                                | Extract pages into `ExtractedDocument.pages`. |
+| `insert_page_markers` | bool | False                                | Insert page markers into content.             |
+| `marker_format`       | str  | `"\n\n<!-- PAGE {page_num} -->\n\n"` | Marker template containing `{page_num}`.      |
 
 ### PostProcessorConfig
 
-| Field                 | Type              | Default | Description                                                 |
-| --------------------- | ----------------- | ------- | ----------------------------------------------------------- |
-| `enabled`             | bool              | True    | Enable post-processors in the extraction pipeline.          |
+| Field                 | Type              | Default | Description                                                  |
+| --------------------- | ----------------- | ------- | ------------------------------------------------------------ |
+| `enabled`             | bool              | True    | Enable post-processors in the extraction pipeline.           |
 | `enabled_processors`  | list[str] \| None | None    | Whitelist of processor names to run. None = run all enabled. |
-| `disabled_processors` | list[str] \| None | None    | Blacklist of processor names to skip.                       |
+| `disabled_processors` | list[str] \| None | None    | Blacklist of processor names to skip.                        |
 
 ### ImagePreprocessingConfig
 
 Preprocessing applied to images **before OCR** (not for extracting images from documents).
 
-| Field                 | Type | Default | Description                                       |
-| --------------------- | ---- | ------- | ------------------------------------------------- |
-| `target_dpi`          | int  | 300     | Target DPI for normalization before OCR.          |
-| `auto_rotate`         | bool | False   | Detect and correct image rotation.                |
-| `deskew`              | bool | True    | Correct skewed images.                            |
-| `denoise`             | bool | False   | Apply denoising filters.                          |
-| `contrast_enhance`    | bool | False   | Enhance contrast.                                 |
-| `binarization_method` | str  | "otsu"  | Method for black-and-white conversion.            |
-| `invert_colors`       | bool | False   | Invert colors (white text on black).              |
+| Field                 | Type | Default | Description                              |
+| --------------------- | ---- | ------- | ---------------------------------------- |
+| `target_dpi`          | int  | 300     | Target DPI for normalization before OCR. |
+| `auto_rotate`         | bool | False   | Detect and correct image rotation.       |
+| `deskew`              | bool | True    | Correct skewed images.                   |
+| `denoise`             | bool | False   | Apply denoising filters.                 |
+| `contrast_enhance`    | bool | False   | Enhance contrast.                        |
+| `binarization_method` | str  | "otsu"  | Method for black-and-white conversion.   |
+| `invert_colors`       | bool | False   | Invert colors (white text on black).     |
 
 ### ImageExtractionConfig
 
 Configuration for extracting images **from** documents.
 
-| Field                 | Type | Default | Description                                       |
-| --------------------- | ---- | ------- | ------------------------------------------------- |
-| `extract_images`      | bool | True    | Enable image extraction.                          |
-| `target_dpi`          | int  | 300     | Target DPI for image normalization.               |
-| `max_image_dimension` | int  | 4096    | Maximum width/height for extracted images.        |
-| `auto_adjust_dpi`     | bool | True    | Automatically adjust DPI by content quality.      |
-| `min_dpi`             | int  | 72      | Minimum DPI threshold.                            |
-| `max_dpi`             | int  | 600     | Maximum DPI threshold.                            |
+| Field                 | Type | Default | Description                                  |
+| --------------------- | ---- | ------- | -------------------------------------------- |
+| `extract_images`      | bool | True    | Enable image extraction.                     |
+| `target_dpi`          | int  | 300     | Target DPI for image normalization.          |
+| `max_image_dimension` | int  | 4096    | Maximum width/height for extracted images.   |
+| `auto_adjust_dpi`     | bool | True    | Automatically adjust DPI by content quality. |
+| `min_dpi`             | int  | 72      | Minimum DPI threshold.                       |
+| `max_dpi`             | int  | 600     | Maximum DPI threshold.                       |
 
 ## ExtractionResult (envelope) and ExtractedDocument
 
@@ -394,30 +393,30 @@ Configuration for extracting images **from** documents.
 
 ### ExtractionResult
 
-| Field     | Type                        | Description                                  |
-| --------- | --------------------------- | -------------------------------------------- |
-| `results` | list[ExtractedDocument]     | Extracted documents in discovery/input order. |
-| `errors`  | list[ExtractionErrorItem]   | Non-fatal per-input errors.                  |
-| `summary` | ExtractionSummary           | Aggregate counts for the operation.          |
+| Field     | Type                      | Description                                   |
+| --------- | ------------------------- | --------------------------------------------- |
+| `results` | list[ExtractedDocument]   | Extracted documents in discovery/input order. |
+| `errors`  | list[ExtractionErrorItem] | Non-fatal per-input errors.                   |
+| `summary` | ExtractionSummary         | Aggregate counts for the operation.           |
 
 `ExtractionSummary` fields: `inputs`, `results`, `errors`, `remote_urls`, `pages_crawled`, `documents_downloaded`.
 
 ### ExtractedDocument
 
-| Field                 | Type                           | Description                                                         |
-| --------------------- | ------------------------------ | ----------------------------------------------------------------- |
-| `content`             | str                            | Main extracted text in the configured `output_format`.            |
-| `mime_type`           | str                            | MIME type of the source document.                                 |
-| `metadata`            | Metadata                       | Document metadata (flat — format-specific fields at the top level). |
-| `tables`              | list[Table]                    | Extracted tables (each with `cells`; render with `table_to_markdown`). |
-| `detected_languages`  | list[str] \| None              | Detected ISO 639-1 codes (if language detection enabled).         |
-| `chunks`              | list[Chunk] \| None            | Text chunks (if chunking enabled).                               |
-| `images`              | list[ExtractedImage] \| None   | Extracted images (if enabled).                                   |
-| `pages`               | list[PageContent] \| None      | Per-page content (if page extraction enabled).                   |
-| `elements`            | list[Element] \| None          | Semantic elements (if `result_format="element_based"`).          |
-| `extracted_keywords`  | list[Keyword] \| None          | Extracted keywords (if enabled).                                 |
-| `quality_score`       | float \| None                  | Overall quality score (0.0–1.0).                                 |
-| `processing_warnings` | list[ProcessingWarning]        | Non-fatal warnings from the pipeline.                            |
+| Field                 | Type                         | Description                                                            |
+| --------------------- | ---------------------------- | ---------------------------------------------------------------------- |
+| `content`             | str                          | Main extracted text in the configured `output_format`.                 |
+| `mime_type`           | str                          | MIME type of the source document.                                      |
+| `metadata`            | Metadata                     | Document metadata (flat — format-specific fields at the top level).    |
+| `tables`              | list[Table]                  | Extracted tables (each with `cells`; render with `table_to_markdown`). |
+| `detected_languages`  | list[str] \| None            | Detected ISO 639-1 codes (if language detection enabled).              |
+| `chunks`              | list[Chunk] \| None          | Text chunks (if chunking enabled).                                     |
+| `images`              | list[ExtractedImage] \| None | Extracted images (if enabled).                                         |
+| `pages`               | list[PageContent] \| None    | Per-page content (if page extraction enabled).                         |
+| `elements`            | list[Element] \| None        | Semantic elements (if `result_format="element_based"`).                |
+| `extracted_keywords`  | list[Keyword] \| None        | Extracted keywords (if enabled).                                       |
+| `quality_score`       | float \| None                | Overall quality score (0.0–1.0).                                       |
+| `processing_warnings` | list[ProcessingWarning]      | Non-fatal warnings from the pipeline.                                  |
 
 **Example:**
 
@@ -427,7 +426,7 @@ from xberg import ExtractInput, extract, ExtractionConfig, ChunkingConfig
 
 async def main() -> None:
     config = ExtractionConfig(
-        chunking=ChunkingConfig(max_characters=512),
+        chunking=ChunkingConfig(max_size=512),
         output_format="markdown",
         language_detection=None,
     )
@@ -519,7 +518,7 @@ class WordCountProcessor:
         return "word_count"
 
     def version(self) -> str:
-        return "1.1.0"
+        return "1.0.0"
 
     def processing_stage(self) -> str:
         return "early"
@@ -551,7 +550,7 @@ class MinLengthValidator:
         return "min_length_validator"
 
     def version(self) -> str:
-        return "1.1.0"
+        return "1.0.0"
 
     def priority(self) -> int:
         return 100
@@ -578,7 +577,7 @@ class CustomJsonExtractor:
         return "custom-json-extractor"
 
     def version(self) -> str:
-        return "1.1.0"
+        return "1.0.0"
 
     def supported_mime_types(self) -> list[str]:
         return ["application/json"]
@@ -605,7 +604,7 @@ class MyEmbedder:
         return "my-embedder"
 
     def version(self) -> str:
-        return "1.1.0"
+        return "1.0.0"
 
     def dimensions(self) -> int:
         return 768
@@ -636,7 +635,7 @@ clear_validators()
 
 ### Content output format (`output_format`)
 
-`"plain"` (default), `"markdown"`, `"djot"`, `"html"`, `"json"`, `"doctags"`, or a registered custom renderer name.
+`"markdown"` (default), `"plain"`, `"djot"`, `"html"`, `"json"`, `"doctags"`, or a registered custom renderer name.
 
 ### Result format (`result_format`)
 

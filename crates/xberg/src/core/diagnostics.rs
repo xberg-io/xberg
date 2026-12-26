@@ -51,6 +51,7 @@
 
 use crate::types::ProcessingWarning;
 use std::borrow::Cow;
+use std::sync::{Mutex, PoisonError};
 
 /// Maximum number of item names embedded in a single warning message before the
 /// list is elided; keeps a warning readable for an archive with thousands of
@@ -156,13 +157,34 @@ pub(crate) fn push_warning_deduped(accumulated: &mut Vec<ProcessingWarning>, war
     }
 }
 
+/// The page-render warnings of one document's extraction. Every configuration derived for that
+/// extraction shares it, so a render under a retry, an OCR stage or a worker thread reaches the
+/// same document, and two extractions never see each other's warnings.
+#[derive(Debug, Default)]
+pub(crate) struct RenderWarnings(Mutex<Vec<ProcessingWarning>>);
+
+impl RenderWarnings {
+    /// Add `new`, collapsing repeats of the same `(source, message)` pair.
+    pub(crate) fn extend(&self, new: Vec<ProcessingWarning>) {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        for warning in new {
+            push_warning_deduped(&mut held, warning);
+        }
+    }
+
+    /// Remove and return the warnings, in the order they were first added.
+    pub(crate) fn take(&self) -> Vec<ProcessingWarning> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
 /// Append `new` warnings into `accumulated`, skipping any whose
 /// `(source, message)` pair already appears.
 ///
 /// A backend that warns about its configuration (e.g. paddle-ocr's unsupported
 /// language warning, or a per-page model degradation) emits the same warning on
 /// every page; one copy per document is enough.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(feature = "pdf")]
 pub(crate) fn dedup_extend_warnings(accumulated: &mut Vec<ProcessingWarning>, new: Vec<ProcessingWarning>) {
     for warning in new {
         push_warning_deduped(accumulated, warning);
@@ -182,6 +204,18 @@ mod convention_tests {
         assert_eq!(accumulated.len(), 1);
         assert_eq!(accumulated[0].source, "xml");
         assert_eq!(accumulated[0].message, "lost the tail");
+    }
+
+    #[test]
+    fn render_warnings_collapse_repeats_and_are_taken_once() {
+        let sink = RenderWarnings::default();
+        sink.extend(vec![warning("pdf-render", "a"), warning("pdf-render", "b")]);
+        sink.extend(vec![warning("pdf-render", "a")]);
+
+        let messages: Vec<String> = sink.take().into_iter().map(|w| w.message.into_owned()).collect();
+
+        assert_eq!(messages, ["a", "b"]);
+        assert!(sink.take().is_empty());
     }
 
     #[test]

@@ -3,7 +3,7 @@ import { ExtractInputKind, extract } from "@xberg-io/xberg";
 
 const config = {
   chunking: {
-    maxCharacters: 1000,
+    maxSize: 1000,
     overlap: 200,
   },
 };
@@ -18,7 +18,7 @@ import { ChunkerType, ExtractInputKind, extract, type ExtractionConfig } from "@
 const config: ExtractionConfig = {
   chunking: {
     chunkerType: ChunkerType.Markdown,
-    maxCharacters: 500,
+    maxSize: 500,
     overlap: 50,
     sizing: { type: "tokenizer", model: "Xenova/gpt-4o", cacheDir: "~/.cache/xberg/tokenizers" },
   },

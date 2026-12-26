@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use xberg::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
-use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend};
+use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, replace_ocr_backend};
 use xberg::types::ExtractedDocument;
 
 const TABLE: &str =
@@ -156,7 +156,6 @@ fn add_recursive_json(result: &mut ExtractedDocument, owner: &str, value: serde_
         "additional" => {
             result.metadata.additional.insert("recursive_probe".into(), value);
         }
-        "schema" => result.metadata.json_schema = Some(value),
         "element" => result
             .ocr_elements
             .get_or_insert_with(Vec::new)
@@ -254,13 +253,14 @@ fn recursive_metadata_config(pipeline: bool, owner: &str, shape: &str) -> Extrac
     };
     let options = serde_json::json!({"fixture": "recursive-metadata", "owner": owner, "shape": shape});
     let ocr = config.ocr.as_mut().unwrap();
-    ocr.backend_options = Some(options.clone());
     ocr.element_config = Some(xberg::types::OcrElementConfig {
         include_elements: true,
         ..Default::default()
     });
     if let Some(pipeline) = ocr.pipeline.as_mut() {
         pipeline.stages[0].backend_options = Some(options);
+    } else {
+        ocr.backend_options = Some(options);
     }
     config.security_limits =
         Some(serde_json::from_value(serde_json::json!({"max_nesting_depth": 4, "max_iterations": 32})).unwrap());
@@ -269,7 +269,7 @@ fn recursive_metadata_config(pipeline: bool, owner: &str, shape: &str) -> Extrac
 
 #[tokio::test]
 async fn recursive_metadata_json_matrix_rejects_unbounded_values() {
-    register_ocr_backend(Arc::new(StructuredBackend)).unwrap();
+    replace_ocr_backend(Arc::new(StructuredBackend)).unwrap();
     let mut rejected = 0;
     let mut accepted_invalid = Vec::new();
     for pipeline in [false, true] {
@@ -296,7 +296,7 @@ async fn recursive_metadata_json_matrix_rejects_unbounded_values() {
 
 #[tokio::test]
 async fn recursive_metadata_json_flat_and_boundary_controls() {
-    register_ocr_backend(Arc::new(StructuredBackend)).unwrap();
+    replace_ocr_backend(Arc::new(StructuredBackend)).unwrap();
     for pipeline in [false, true] {
         for owner in ["additional", "element"] {
             for shape in ["flat", "depth-boundary", "work-boundary"] {
@@ -345,12 +345,10 @@ async fn recursive_metadata_json_flat_and_boundary_controls() {
 
 #[tokio::test]
 async fn recursive_metadata_work_budget_is_shared_across_roots() {
-    register_ocr_backend(Arc::new(StructuredBackend)).unwrap();
+    replace_ocr_backend(Arc::new(StructuredBackend)).unwrap();
     for pipeline in [false, true] {
         for owner in [
-            "additional+schema",
             "additional+element",
-            "schema+element",
             "element+element",
             #[cfg(feature = "office")]
             "additional+docx",
@@ -375,7 +373,7 @@ async fn recursive_metadata_work_budget_is_shared_across_roots() {
 #[cfg(feature = "tree-sitter")]
 #[tokio::test]
 async fn recursive_metadata_code_tree_limits_and_controls() {
-    register_ocr_backend(Arc::new(StructuredBackend)).unwrap();
+    replace_ocr_backend(Arc::new(StructuredBackend)).unwrap();
     for pipeline in [false, true] {
         for shape in ["depth", "width", "cross-work"] {
             let error = xberg::extract(
@@ -423,7 +421,7 @@ fn config(fixture: &str) -> ExtractionConfig {
 
 #[tokio::test]
 async fn structured_ocr_handoff_string_only_remains_literal() {
-    register_ocr_backend(Arc::new(StructuredBackend)).unwrap();
+    replace_ocr_backend(Arc::new(StructuredBackend)).unwrap();
     let output = xberg::extract(
         xberg::ExtractInput::from_bytes(png(), "image/png", None),
         &config("string"),
@@ -437,7 +435,7 @@ async fn structured_ocr_handoff_string_only_remains_literal() {
 
 #[tokio::test]
 async fn structured_ocr_handoff_malformed_payloads_fail_explicitly() {
-    register_ocr_backend(Arc::new(StructuredBackend)).unwrap();
+    replace_ocr_backend(Arc::new(StructuredBackend)).unwrap();
     for fixture in [
         "parent",
         "annotation",
@@ -500,7 +498,7 @@ fn single_backend_config(fixture: &str) -> ExtractionConfig {
 
 #[tokio::test]
 async fn upstream_review_metadata_and_structured_payload_validation() {
-    register_ocr_backend(Arc::new(StructuredBackend)).unwrap();
+    replace_ocr_backend(Arc::new(StructuredBackend)).unwrap();
     for pipeline in [false, true] {
         let config = if pipeline {
             config("review-metadata")
@@ -550,7 +548,7 @@ async fn upstream_review_metadata_and_structured_payload_validation() {
 
 #[tokio::test]
 async fn upstream_review_single_backend_image_preserves_structure() {
-    register_ocr_backend(Arc::new(StructuredBackend)).unwrap();
+    replace_ocr_backend(Arc::new(StructuredBackend)).unwrap();
     for pipeline in [false, true] {
         let mut config = if pipeline {
             config("relationship-valid")
@@ -576,7 +574,7 @@ async fn upstream_review_single_backend_image_preserves_structure() {
 
 #[tokio::test]
 async fn upstream_review_fallback_distinguishes_backend_failure_from_invalid_structure() {
-    register_ocr_backend(Arc::new(StructuredBackend)).unwrap();
+    replace_ocr_backend(Arc::new(StructuredBackend)).unwrap();
     for fixture in ["review-backend-validation", "review-annotations"] {
         let mut config = config("review-metadata");
         config.ocr.as_mut().unwrap().pipeline.as_mut().unwrap().stages.insert(0,
@@ -596,7 +594,7 @@ async fn upstream_review_fallback_distinguishes_backend_failure_from_invalid_str
 
 #[tokio::test]
 async fn upstream_review_image_envelope_survives_single_and_pipeline_handoff() {
-    register_ocr_backend(Arc::new(StructuredBackend)).unwrap();
+    replace_ocr_backend(Arc::new(StructuredBackend)).unwrap();
     for pipeline in [false, true] {
         let mut config = if pipeline {
             config("relationship-valid")
@@ -639,7 +637,7 @@ async fn upstream_review_image_envelope_survives_single_and_pipeline_handoff() {
 
 #[tokio::test]
 async fn upstream_review_detached_mixed_pipeline_preserves_pdf_frame() {
-    register_ocr_backend(Arc::new(StructuredBackend)).unwrap();
+    replace_ocr_backend(Arc::new(StructuredBackend)).unwrap();
     for (pipeline, forced) in [(true, false), (false, false), (true, true), (false, true)] {
         for fixture in ["review-geometry", "review-geometry-resized"] {
             let mut config = if pipeline {
@@ -708,7 +706,7 @@ async fn upstream_review_detached_mixed_pipeline_preserves_pdf_frame() {
 
 #[tokio::test]
 async fn structured_ocr_handoff_pdf_supplied_geometry_and_missing_caption_geometry_obey_margins() {
-    register_ocr_backend(Arc::new(StructuredBackend)).unwrap();
+    replace_ocr_backend(Arc::new(StructuredBackend)).unwrap();
     let mut config = config("geometry");
     config.ocr_mode = xberg::OcrMode::Force;
     config.include_document_structure = true;
@@ -753,7 +751,7 @@ async fn structured_ocr_handoff_pdf_supplied_geometry_and_missing_caption_geomet
 
 #[tokio::test]
 async fn structured_ocr_handoff_pdf_preserves_raw_table_once() {
-    register_ocr_backend(Arc::new(StructuredBackend)).unwrap();
+    replace_ocr_backend(Arc::new(StructuredBackend)).unwrap();
     let mut config = config("structured");
     config.ocr_mode = xberg::OcrMode::Force;
     let output = xberg::extract(
@@ -772,7 +770,7 @@ async fn structured_ocr_handoff_pdf_preserves_raw_table_once() {
 
 #[tokio::test]
 async fn structured_ocr_handoff_image_preserves_raw_table_and_literal_prose() {
-    register_ocr_backend(Arc::new(StructuredBackend)).unwrap();
+    replace_ocr_backend(Arc::new(StructuredBackend)).unwrap();
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbImage::from_pixel(16, 16, image::Rgb([255, 255, 255]))
         .write_to(&mut png, image::ImageFormat::Png)

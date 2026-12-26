@@ -37,11 +37,12 @@ pub mod config_validation;
 pub(crate) mod diagnostics;
 pub mod extract;
 pub(crate) mod extractor;
-pub(crate) mod formats;
 #[cfg(feature = "image-encode")]
 pub(crate) mod image_encode;
 pub(crate) mod io;
 pub(crate) mod layout_pages;
+#[cfg(feature = "api-types")]
+pub mod mcp_config;
 pub mod mime;
 pub(crate) mod path_resolver;
 pub mod pipeline;
@@ -63,7 +64,6 @@ pub mod split;
 ))]
 pub(crate) mod worker_context;
 
-#[cfg(feature = "pdf")]
 pub use config::HierarchyConfig;
 pub use config::{
     ChunkingConfig, EmbeddingConfig, EmbeddingModelType, ExtractionConfig, ImageExtractionConfig,
@@ -73,6 +73,5 @@ pub use config::{
 #[cfg(feature = "api-types")]
 pub use server_config::ServerConfig;
 
-#[cfg(feature = "pdf")]
 pub use config::PdfConfig;
-pub use extract::{extract, extract_batch, extract_batch_with_input_options};
+pub use extract::{extract, extract_batch};

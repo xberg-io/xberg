@@ -168,7 +168,6 @@ fn automatic_page_acceptance_excludes_every_explicit_ocr_request() {
         serde_json::json!({"result_format": "element_based"}),
         serde_json::json!({"force_ocr_pages": [1]}),
         serde_json::json!({"force_ocr_pages": [2]}),
-        serde_json::json!({"ocr": {"auto_rotate": true}}),
         serde_json::json!({"ocr": {"element_config": {"include_elements": true}}}),
         serde_json::json!({"images": {"include_page_rasters": true}}),
         serde_json::json!({"ocr": {"backend": "custom"}}),
@@ -191,13 +190,21 @@ fn automatic_page_acceptance_excludes_every_explicit_ocr_request() {
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[test]
 #[serial_test::serial]
-fn automatic_page_acceptance_excludes_non_plain_renderers() {
-    for format in ["markdown", "html", "djot", "json", "doctags", "custom-renderer"] {
+fn automatic_page_acceptance_does_not_depend_on_the_output_format() {
+    for format in [
+        "plain",
+        "markdown",
+        "html",
+        "djot",
+        "json",
+        "doctags",
+        "custom-renderer",
+    ] {
         let config = serde_json::from_value(serde_json::json!({
             "ocr": {"enabled": true}, "output_format": format,
         }))
         .unwrap();
-        assert!(!super::automatic_page_acceptance_supported(&config), "{format}");
+        assert!(super::automatic_page_acceptance_supported(&config), "{format}");
     }
 }
 
@@ -505,7 +512,7 @@ fn assert_registered_backend_identity() {
         fn drop(&mut self) {
             crate::plugins::registry::get_ocr_backend_registry()
                 .write()
-                .register(self.0.clone())
+                .replace(self.0.clone())
                 .expect("restore the original built-in backend");
         }
     }
@@ -519,7 +526,7 @@ fn assert_registered_backend_identity() {
     let original = RestoreBackend(registry.read().get("tesseract").unwrap());
     registry
         .write()
-        .register(std::sync::Arc::new(
+        .replace(std::sync::Arc::new(
             crate::ocr::tesseract_backend::TesseractBackend::new(),
         ))
         .unwrap();
@@ -542,9 +549,6 @@ fn automatic_page_acceptance_handles_all_auto_rotate_states() {
             }),
             ..Default::default()
         };
-        assert_eq!(
-            super::automatic_page_acceptance_supported(&config),
-            auto_rotate != Some(true)
-        );
+        assert!(super::automatic_page_acceptance_supported(&config), "{auto_rotate:?}");
     }
 }

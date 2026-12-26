@@ -1046,3 +1046,18 @@ fn source_audit_skips_only_modules_that_exist_in_test_builds_alone() {
         );
     }
 }
+
+#[test]
+fn a_second_tiff_directory_is_seen() {
+    // Header, then a directory with no entries whose next-directory link is the last four bytes.
+    let single = b"II*\0\x08\0\0\0\0\0\0\0\0\0";
+    let double = b"II*\0\x08\0\0\0\0\0\x0e\0\0\0";
+    assert!(!super::tiff_has_more_frames(single));
+    assert!(super::tiff_has_more_frames(double));
+    assert!(!super::tiff_has_more_frames(b"not a TIFF"));
+
+    let big_single = b"II+\0\x08\0\0\0\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    let big_double = b"II+\0\x08\0\0\0\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x20\0\0\0\0\0\0\0";
+    assert!(!super::tiff_has_more_frames(big_single));
+    assert!(super::tiff_has_more_frames(big_double));
+}

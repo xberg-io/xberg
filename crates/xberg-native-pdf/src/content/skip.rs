@@ -6,7 +6,7 @@ use super::parser::{fixed_arity, is_operator_start, parse_operator_name, strict_
 use crate::lexer::skip_ws;
 use crate::object::Object;
 use crate::parser::parse_strict_object;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How far from its `(` a stop line may lie and still end an unclosed string: the PDF 1.7 limit for a string
 /// (Annex C). A stop line farther away leaves the string unclosed. An unclosed dictionary or hex string uses the
@@ -56,7 +56,11 @@ pub(super) struct StringEnds<'a> {
     unclosed: Option<UnclosedParens>,
     /// Each `<<` that a scan found never to close, with the first string of that scan that never closes.
     unclosed_dicts: BTreeMap<usize, Option<usize>>,
+    /// Each `[` that an array scan found never to close.
+    unclosed_arrays: BTreeSet<usize>,
     no_gt_from: Option<usize>,
+    /// No white space followed by the `EI` of an inline image starts at or after this offset.
+    no_ei_from: Option<usize>,
     /// The last search for a `>` that found one, with the byte it starts at: no `>` lies between the two, so
     /// a later hex string whose search starts in that range finds the same `>` without reading it again.
     gt_after: Option<(usize, usize)>,
@@ -73,7 +77,9 @@ impl<'a> StringEnds<'a> {
             data,
             unclosed: None,
             unclosed_dicts: BTreeMap::new(),
+            unclosed_arrays: BTreeSet::new(),
             no_gt_from: None,
+            no_ei_from: None,
             gt_after: None,
             recovery_scanned: 0,
             stop_lines: StopLines::default(),
@@ -310,6 +316,31 @@ impl<'a> StringEnds<'a> {
                 end
             }
         }
+    }
+
+    /// Whether an earlier scan already showed that the array that opens at `suffix`, a tail of the data, never
+    /// closes.
+    pub(super) fn is_unclosed_array(&self, suffix: &[u8]) -> bool {
+        self.unclosed_arrays.contains(&self.offset_of(suffix))
+    }
+
+    /// Record the `[` that a scan of `suffix`, a tail of the data, left open, as offsets into `suffix`.
+    pub(super) fn record_unclosed_arrays(&mut self, suffix: &[u8], openers: impl IntoIterator<Item = usize>) {
+        let offset = self.offset_of(suffix);
+        self.unclosed_arrays
+            .extend(openers.into_iter().map(|opener| offset + opener));
+    }
+
+    /// Whether an earlier search already showed that `suffix`, a tail of the data, holds no `EI` operator.
+    pub(super) fn has_no_ei(&self, suffix: &[u8]) -> bool {
+        let offset = self.offset_of(suffix);
+        self.no_ei_from.is_some_and(|from| offset >= from)
+    }
+
+    /// Record that a search of `suffix`, a tail of the data, found no `EI` operator.
+    pub(super) fn record_no_ei(&mut self, suffix: &[u8]) {
+        let offset = self.offset_of(suffix);
+        self.no_ei_from = Some(self.no_ei_from.map_or(offset, |from| from.min(offset)));
     }
 
     /// The offset of `suffix`, a tail of the data of this stream, from the start of the stream. A scanner that
@@ -605,7 +636,8 @@ fn count_scan_step() {
     SCAN_STEPS.with(|steps| steps.set(steps.get() + 1));
 }
 
-fn count_scan_steps(count: usize) {
+/// [`SCAN_STEPS`] for a scan that knows how many bytes it read.
+pub(super) fn count_scan_steps(count: usize) {
     #[cfg(test)]
     SCAN_STEPS.with(|steps| steps.set(steps.get() + count));
     #[cfg(not(test))]

@@ -53,7 +53,7 @@ use once_cell::sync::OnceCell;
 #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
 use std::sync::Arc;
 
-pub mod config;
+pub use crate::core::config::keywords as config;
 pub mod processor;
 pub mod types;
 
@@ -77,6 +77,9 @@ pub use types::{Keyword, KeywordAlgorithm};
 ///
 /// This is the unified entry point for keyword extraction. The algorithm
 /// used is determined by `config.algorithm`.
+///
+/// Stopwords are those of `config.language`; a `language` of `None` means English, as does
+/// a code with no stopword list.
 ///
 /// # Arguments
 ///
@@ -177,12 +180,17 @@ pub(crate) fn extract_keywords_with_coverage(
         #[cfg(feature = "keywords-yake")]
         KeywordAlgorithm::Yake => yake::extract_keywords_yake(scored, config),
 
+        #[cfg(not(feature = "keywords-yake"))]
+        KeywordAlgorithm::Yake => Err(crate::XbergError::validation(
+            "the `yake` keyword algorithm requires a build with the `keywords-yake` feature",
+        )),
+
         #[cfg(feature = "keywords-rake")]
         KeywordAlgorithm::Rake => rake::extract_keywords_rake(scored, config),
 
-        #[cfg(not(any(feature = "keywords-yake", feature = "keywords-rake")))]
-        _ => Err(crate::XbergError::Other(
-            "No keyword extraction algorithm feature enabled".to_string(),
+        #[cfg(not(feature = "keywords-rake"))]
+        KeywordAlgorithm::Rake => Err(crate::XbergError::validation(
+            "the `rake` keyword algorithm requires a build with the `keywords-rake` feature",
         )),
     };
 
@@ -212,10 +220,8 @@ static PROCESSOR_INITIALIZED: OnceCell<()> = OnceCell::new();
 ///
 /// The `OnceCell` alone is not enough: `get_or_try_init` never re-runs its
 /// closure once the cell is filled, so anything that later wipes the global
-/// post-processor registry (such as
-/// `plugins::registry::test_support::PostProcessorRegistryGuard`, whose
-/// `acquire`/`drop` both call `clear_post_processors`) would otherwise leave
-/// the keyword processor permanently missing for the rest of the process.
+/// post-processor registry (`plugins::clear_post_processors`) would otherwise
+/// leave the keyword processor permanently missing for the rest of the process.
 /// Checking the registry directly and re-registering when the entry is gone
 /// makes this self-healing, mirroring `extractors::ensure_initialized`.
 #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
@@ -289,14 +295,14 @@ mod tests {
 
     #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
     #[test]
-    fn keyword_processor_recovers_after_a_post_processor_registry_guard_cycle() {
-        run_global_registry_child("keyword_processor_recovers_after_a_post_processor_registry_guard_cycle_child");
+    fn keyword_processor_recovers_after_the_post_processor_registry_is_cleared() {
+        run_global_registry_child("keyword_processor_recovers_after_the_post_processor_registry_is_cleared_child");
     }
 
     #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
     #[test]
-    #[ignore = "run in an isolated subprocess by the registry guard cycle test"]
-    fn keyword_processor_recovers_after_a_post_processor_registry_guard_cycle_child() {
+    #[ignore = "run in an isolated subprocess by the registry clear test"]
+    fn keyword_processor_recovers_after_the_post_processor_registry_is_cleared_child() {
         if crate::utils::test_support::child_test_root(GLOBAL_REGISTRY_CHILD_ROOT).is_none() {
             return;
         }
@@ -306,16 +312,13 @@ mod tests {
             "keyword processor must be present immediately after ensure_initialized"
         );
 
-        {
-            use crate::plugins::registry::test_support::PostProcessorRegistryGuard;
-            let _guard = PostProcessorRegistryGuard::acquire();
-        }
+        crate::plugins::clear_post_processors().unwrap();
 
         ensure_initialized().expect("ensure_initialized must remain Ok once already initialized");
 
         assert!(
             post_processor_registry_lists("keyword-extraction"),
-            "keyword processor must still be registered after a PostProcessorRegistryGuard cycle"
+            "keyword processor must be registered again after the registry is cleared"
         );
     }
 
@@ -446,11 +449,32 @@ mod tests {
         configs
     }
 
-    /// RAKE orders equal-score keywords by hash order, so compare by text with no top-N cut.
+    /// Sorted by text, so that only the keywords and their scores are compared.
     #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
     fn by_text(mut keywords: Vec<Keyword>) -> Vec<Keyword> {
         keywords.sort_by(|a, b| a.text.cmp(&b.text));
         keywords
+    }
+
+    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
+    #[test]
+    fn should_read_an_unset_language_as_english() {
+        let (text, _) = multi_part_text();
+        for config in budget_configs() {
+            let unset = KeywordConfig {
+                language: None,
+                ..config.clone()
+            };
+            let english = KeywordConfig {
+                language: Some("en".to_string()),
+                ..config
+            };
+
+            assert_eq!(
+                by_text(extract_keywords(&text, &unset).unwrap()),
+                by_text(extract_keywords(&text, &english).unwrap())
+            );
+        }
     }
 
     #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
@@ -542,7 +566,7 @@ mod tests {
             ..Default::default()
         };
         KeywordExtractor.process(&mut result, &config).await.unwrap();
-        assert!(result.extracted_keywords.is_some());
+        assert!(!result.extracted_keywords.is_empty());
         let warning = result
             .processing_warnings
             .iter()

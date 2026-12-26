@@ -72,34 +72,6 @@ fn timed_xberg_pipeline_configs_disable_extraction_cache() {
             "timed pipeline {} must measure extraction rather than a cache hit",
             pipeline.name()
         );
-
-        let Some(ocr) = config.ocr.as_ref() else {
-            continue;
-        };
-        // An explicit preset's `tesseract_config` must disable its result cache; a pipeline that
-        // leaves it implicit (auto-PSM) must keep it absent, since its presence switches xberg
-        // off the default OCR route.
-        if let Some(ocr_pipeline) = ocr.pipeline.as_ref() {
-            for stage in &ocr_pipeline.stages {
-                if stage.backend == "tesseract"
-                    && let Some(tesseract_config) = stage.tesseract_config.as_ref()
-                {
-                    assert!(
-                        !tesseract_config.use_cache,
-                        "timed Tesseract stage in {} must disable its result cache",
-                        pipeline.name()
-                    );
-                }
-            }
-        } else if ocr.backend == "tesseract"
-            && let Some(tesseract_config) = ocr.tesseract_config.as_ref()
-        {
-            assert!(
-                !tesseract_config.use_cache,
-                "timed pipeline {} must disable the Tesseract result cache",
-                pipeline.name()
-            );
-        }
     }
 }
 
@@ -125,10 +97,6 @@ fn finalize_disables_cache_without_materializing_implicit_tesseract_stages() {
     assert!(!config.use_cache, "request-level use_cache=false keeps OCR cold");
     let stages = &config.ocr.unwrap().pipeline.unwrap().stages;
     let explicit = stages[0].tesseract_config.as_ref().unwrap();
-    assert!(
-        !explicit.use_cache,
-        "an already-configured stage must disable its cache"
-    );
     assert_eq!(
         explicit.psm,
         Some(6),
@@ -165,7 +133,6 @@ fn finalize_preserves_explicit_bare_tesseract_psm() {
         language: vec!["eng".to_string()],
         tesseract_config: Some(xberg::TesseractConfig {
             psm: Some(6),
-            use_cache: true,
             ..Default::default()
         }),
         ..Default::default()
@@ -179,7 +146,6 @@ fn finalize_preserves_explicit_bare_tesseract_psm() {
 
     assert!(!config.use_cache);
     let tesseract = config.ocr.unwrap().tesseract_config.unwrap();
-    assert!(!tesseract.use_cache);
     assert_eq!(
         tesseract.psm,
         Some(6),

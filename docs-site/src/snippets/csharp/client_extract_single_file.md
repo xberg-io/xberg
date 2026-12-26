@@ -11,7 +11,7 @@ using (var fileStream = File.OpenRead("document.pdf"))
     {
         content.Add(new StreamContent(fileStream), "files", "document.pdf");
 
-        var response = await client.PostAsync("http://localhost:8000/extract", content);
+        var response = await client.PostAsync("http://localhost:8000/v2/extract", content);
         var json = await response.Content.ReadAsStringAsync();
 
         Console.WriteLine(json);

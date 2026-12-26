@@ -23,11 +23,8 @@ use helpers::extract_bytes_document_blocking;
 use std::sync::{Arc, Mutex};
 use xberg::ExtractedDocument;
 use xberg::core::config::{ExtractionConfig, OcrConfig, OcrPipelineConfig, OcrPipelineStage};
-use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, replace_ocr_backend, unregister_ocr_backend};
 use xberg::types::{ImagePreprocessingConfig, TesseractConfig};
-
-/// The `backend_options` key that tells Tesseract the page is a known full-page scan.
-const KNOWN_SCAN_OPTION: &str = "known_full_page_scan";
 
 /// Page size in points.
 const PAGE_PT: u32 = 200;
@@ -45,6 +42,7 @@ const FIGURE_RECT: ImageRect = (10, 10, 40, 40);
 #[derive(Clone)]
 struct RecordedCall {
     tesseract_config: Option<TesseractConfig>,
+    preprocessing: Option<ImagePreprocessingConfig>,
     known_scan: bool,
     size: Option<(u32, u32)>,
 }
@@ -83,12 +81,8 @@ impl OcrBackend for RecordingBackend {
     async fn process_image(&self, image_bytes: &[u8], config: &OcrConfig) -> xberg::Result<ExtractedDocument> {
         self.calls.lock().expect("calls lock").push(RecordedCall {
             tesseract_config: config.tesseract_config.clone(),
-            known_scan: config
-                .backend_options
-                .as_ref()
-                .and_then(|options| options.get(KNOWN_SCAN_OPTION))
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false),
+            preprocessing: config.preprocessing.clone(),
+            known_scan: config.call_context.known_full_page_scan(),
             size: png_size(image_bytes),
         });
         Ok(ExtractedDocument::default())
@@ -160,6 +154,7 @@ fn whole_document_config(tesseract_config: Option<TesseractConfig>) -> Extractio
             backend: "tesseract".to_string(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
@@ -189,7 +184,7 @@ fn record_calls(pdf: &[u8], config: &ExtractionConfig) -> (Vec<RecordedCall>, Ve
     );
     let calls = Arc::new(Mutex::new(Vec::new()));
     let _ = unregister_ocr_backend("tesseract");
-    register_ocr_backend(Arc::new(RecordingBackend { calls: calls.clone() })).expect("the stub backend registers");
+    replace_ocr_backend(Arc::new(RecordingBackend { calls: calls.clone() })).expect("the stub backend registers");
     let result = extract_bytes_document_blocking(pdf, "application/pdf", config);
     unregister_ocr_backend("tesseract").expect("the stub backend unregisters");
     result.expect("OCR of the fixture must not error");
@@ -211,7 +206,7 @@ fn psm(call: &RecordedCall) -> Option<i32> {
 }
 
 fn preprocessing(call: &RecordedCall) -> Option<&ImagePreprocessingConfig> {
-    call.tesseract_config.as_ref().and_then(|c| c.preprocessing.as_ref())
+    call.preprocessing.as_ref()
 }
 
 /// A scan page's retry takes the whole-image mode and the known-scan signal that the page
@@ -273,14 +268,12 @@ fn the_retry_of_a_scan_page_keeps_the_callers_psm() {
 #[serial_test::serial]
 fn the_retry_of_a_scan_page_keeps_the_callers_preprocessing() {
     const CALLER_TARGET_DPI: i32 = 240;
-    let caller = TesseractConfig {
-        preprocessing: Some(ImagePreprocessingConfig {
-            target_dpi: CALLER_TARGET_DPI,
-            ..Default::default()
-        }),
+    let mut config = whole_document_config(Some(TesseractConfig::default()));
+    config.ocr.as_mut().expect("the OCR section").preprocessing = Some(ImagePreprocessingConfig {
+        target_dpi: CALLER_TARGET_DPI,
         ..Default::default()
-    };
-    let (renders, retries) = record_calls(&pdf_with_image(SCAN_RECT), &whole_document_config(Some(caller)));
+    });
+    let (renders, retries) = record_calls(&pdf_with_image(SCAN_RECT), &config);
     for retry in &retries {
         assert_eq!(
             preprocessing(retry).map(|p| p.target_dpi),

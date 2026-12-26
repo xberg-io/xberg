@@ -56,7 +56,12 @@ impl CacheDependency {
                         pipeline
                             .stages
                             .iter()
-                            .filter(|stage| stage.backend.eq_ignore_ascii_case("tesseract"))
+                            .filter(|stage| {
+                                crate::plugins::registry::backend_is(
+                                    &stage.backend,
+                                    crate::plugins::registry::TESSERACT,
+                                )
+                            })
                             .count()
                             > MAX_MODEL_SELECTIONS
                     })
@@ -85,6 +90,22 @@ pub(crate) fn apply_context(key: Option<String>, context: &Option<String>) -> Op
     hash.update(key.as_bytes());
     hash.update(context.as_bytes());
     Some(hash.finalize().to_hex().to_string())
+}
+
+/// Whether `dependencies` still have the fingerprint taken before extraction, which decides whether
+/// the result may be cached. A failed check answers no: the extraction has already succeeded.
+pub(crate) async fn context_unchanged(
+    dependencies: &[CacheDependency],
+    cancel: Option<&CancellationToken>,
+    context: &Option<String>,
+) -> bool {
+    match fingerprint(dependencies, cancel).await {
+        Ok(current) => current == *context,
+        Err(error) => {
+            tracing::warn!(%error, "not caching the result: the dependency check failed");
+            false
+        }
+    }
 }
 
 pub(crate) async fn fingerprint(
@@ -663,7 +684,7 @@ struct ModelSelection {
 
 /// Whether the extractor for `mime` extracts its children with the request's config, so a page
 /// image or PDF inside one is read with the request's Tesseract models even though the input is
-/// neither. The MIME types are those the built-in extractors register, aliases included, and each
+/// neither. The MIME types are those the built-in extractors register and their aliases, and each
 /// extracts its children only while `max_archive_depth` allows another level. Excel counts only
 /// for its OOXML types, the ones that carry embedded objects.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -671,6 +692,8 @@ pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
     #[allow(unused_imports)]
     use crate::plugins::DocumentExtractor;
 
+    // ~keep The extractors register canonical types only, so an alias hint is resolved first.
+    let mime = crate::core::mime::canonical_mime_type(mime).unwrap_or(mime);
     let handles = |types: &[&str]| types.iter().any(|supported| supported.eq_ignore_ascii_case(mime));
     // ~keep Every format below extracts its children one level deeper than itself, so none does
     // when no depth is left.
@@ -778,12 +801,12 @@ impl ModelSelection {
                          languages: Vec<String>,
                          directory: Option<&std::path::Path>,
                          tesseract: Option<&crate::types::TesseractConfig>| {
-            if !backend.eq_ignore_ascii_case("tesseract") {
+            if !crate::plugins::registry::backend_is(backend, crate::plugins::registry::TESSERACT) {
                 return None;
             }
             if !region_ocr
                 && tesseract.is_some_and(|tesseract| {
-                    !crate::ocr::processor::script_retry::supports_retry_format(&tesseract.output_format)
+                    !crate::ocr::processor::script_retry::supports_retry_format(tesseract.output_format.as_str())
                 })
             {
                 return None;
@@ -815,7 +838,7 @@ impl ModelSelection {
             .then(|| {
                 selection(
                     &ocr.backend,
-                    ocr.effective_tesseract_language(),
+                    ocr.tesseract_languages(),
                     ocr.tessdata_path.as_deref(),
                     ocr.tesseract_config.as_ref(),
                 )
@@ -892,12 +915,12 @@ impl ModelSelection {
             vertical_japanese_retry: false,
         };
         #[cfg_attr(not(feature = "pdf"), allow(unused_mut))]
-        let mut selections = vec![selection(ocr.effective_tesseract_language(), ocr.tessdata_path.clone())];
+        let mut selections = vec![selection(ocr.tesseract_languages(), ocr.tessdata_path.clone())];
         #[cfg(feature = "pdf")]
         if let Some(pipeline) = &ocr.pipeline {
             for stage in &pipeline.stages {
                 let inputs = crate::extractors::pdf::ocr::stage_model_inputs::StageModelInputs::new(ocr, stage);
-                if !inputs.backend().eq_ignore_ascii_case("tesseract") {
+                if !crate::plugins::registry::backend_is(inputs.backend(), crate::plugins::registry::TESSERACT) {
                     continue;
                 }
                 if selections.len() > MAX_MODEL_SELECTIONS {
@@ -928,7 +951,10 @@ impl ModelSelection {
         if ocr.pipeline.is_some() {
             return None;
         }
-        if !may_run_ocr(config, mime) || !ocr.enabled || !ocr.backend.eq_ignore_ascii_case("tesseract") {
+        if !may_run_ocr(config, mime)
+            || !ocr.enabled
+            || !crate::plugins::registry::backend_is(&ocr.backend, crate::plugins::registry::TESSERACT)
+        {
             return None;
         }
         let explicit_osd = matches!(
@@ -936,14 +962,14 @@ impl ModelSelection {
             Some(0 | 1 | 12)
         );
         #[cfg(feature = "pdf")]
-        let retry = (pdf || children) && crate::extractors::pdf::ocr::recognition_retry_eligible(ocr);
+        let retry = (pdf || children) && crate::extractors::pdf::ocr::recognition_retry_eligible(config.plugins(), ocr);
         #[cfg(not(feature = "pdf"))]
         let retry = false;
         if !explicit_osd && !retry {
             return None;
         }
         Some(Self {
-            languages: ocr.effective_tesseract_language(),
+            languages: ocr.tesseract_languages(),
             directory: ocr.tessdata_path.clone(),
             tessdata_model: config.effective_tessdata_model(),
             mixed_pdf_khmer: false,
@@ -1061,7 +1087,7 @@ impl CacheDependency {
         let tesseract_stages = pipeline
             .stages
             .iter()
-            .filter(|stage| stage.backend.eq_ignore_ascii_case("tesseract"))
+            .filter(|stage| crate::plugins::registry::backend_is(&stage.backend, crate::plugins::registry::TESSERACT))
             .count();
         if tesseract_stages > MAX_MODEL_SELECTIONS {
             self.uncertifiable = true;
@@ -1069,7 +1095,7 @@ impl CacheDependency {
         }
         for stage in &pipeline.stages {
             let inputs = crate::extractors::pdf::ocr::stage_model_inputs::StageModelInputs::new(ocr, stage);
-            if !inputs.backend().eq_ignore_ascii_case("tesseract")
+            if !crate::plugins::registry::backend_is(inputs.backend(), crate::plugins::registry::TESSERACT)
                 || !matches!(inputs.tesseract().and_then(|tesseract| tesseract.psm), Some(0 | 1 | 12))
             {
                 continue;
@@ -1093,8 +1119,16 @@ mod tests {
     use super::*;
     use crate::core::config::OcrConfig;
 
+    fn keyed() -> ExtractionConfig {
+        ExtractionConfig {
+            use_cache: true,
+            ..Default::default()
+        }
+    }
+
     fn configuration(directory: &std::path::Path) -> ExtractionConfig {
         ExtractionConfig {
+            use_cache: true,
             ocr: Some(OcrConfig {
                 tessdata_path: Some(directory.into()),
                 ..Default::default()
@@ -1108,6 +1142,16 @@ mod tests {
         dependency.script_retry.clear();
         dependency.tessdata.clear();
         fingerprint(&[dependency], None).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_failed_dependency_check_counts_as_changed_instead_of_an_error() {
+        let context = fingerprint(&[], None).await.unwrap();
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+
+        assert!(context_unchanged(&[], None, &context).await);
+        assert!(!context_unchanged(&[], Some(&cancelled), &context).await);
     }
 
     #[tokio::test]
@@ -1201,7 +1245,7 @@ mod tests {
         let best = crate::core::config::TessdataModel::Best;
         let docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
-        let default = ExtractionConfig::default();
+        let default = keyed();
         for mime in [
             Some("application/pdf"),
             Some("image/png"),
@@ -1220,6 +1264,7 @@ mod tests {
             "embedded objects are extracted with the same config while max_archive_depth allows"
         );
         let flat = ExtractionConfig {
+            use_cache: true,
             max_archive_depth: 0,
             ..Default::default()
         };
@@ -1234,6 +1279,7 @@ mod tests {
         assert!(selected(&default, Some("text/plain")).is_empty());
 
         let top_level = ExtractionConfig {
+            use_cache: true,
             tessdata_model: Some(best),
             ..Default::default()
         };
@@ -1244,6 +1290,7 @@ mod tests {
         );
 
         let mut with_section = ExtractionConfig {
+            use_cache: true,
             ocr: Some(OcrConfig {
                 language: vec!["deu".into(), "fra".into()],
                 ..Default::default()
@@ -1265,7 +1312,7 @@ mod tests {
     fn containers_that_ocr_their_children_select_the_tesseract_models() {
         let selected =
             |config: &ExtractionConfig, mime: &str| CacheDependency::for_config(config, Some(mime)).tessdata.len();
-        let default = ExtractionConfig::default();
+        let default = keyed();
         let archives = cfg!(feature = "archives");
         let email = cfg!(feature = "email");
         let office = cfg!(feature = "office");
@@ -1287,6 +1334,7 @@ mod tests {
             ("application/vnd.ms-outlook", email),
             ("application/vnd.ms-outlook-pst", email),
             (docx, office),
+            ("application/docx", office),
             (
                 "application/vnd.openxmlformats-officedocument.presentationml.presentation",
                 office,
@@ -1304,6 +1352,7 @@ mod tests {
             assert_eq!(selected(&default, mime), usize::from(registered), "{mime}");
         }
         let flat = ExtractionConfig {
+            use_cache: true,
             max_archive_depth: 0,
             ..Default::default()
         };
@@ -1313,6 +1362,7 @@ mod tests {
             "an Office file with no depth left extracts no children"
         );
         let disabled = ExtractionConfig {
+            use_cache: true,
             ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
@@ -1322,6 +1372,7 @@ mod tests {
     #[test]
     fn a_container_of_scans_keys_the_osd_and_retry_models_like_a_pdf() {
         let osd: ExtractionConfig = serde_json::from_value(serde_json::json!({
+            "use_cache": true,
             "ocr_embedded_images": false,
             "ocr": {"backend": "tesseract", "tesseract_config": {"psm": 1}}
         }))
@@ -1340,6 +1391,7 @@ mod tests {
         assert!(ModelSelection::for_config(&osd, Some("text/plain")).is_none());
 
         let retry: ExtractionConfig = serde_json::from_value(serde_json::json!({
+            "use_cache": true,
             "ocr_embedded_images": false,
             "ocr": {"backend": "tesseract"}
         }))
@@ -1434,6 +1486,7 @@ mod tests {
             .collect();
         let ocr: OcrConfig = serde_json::from_value(serde_json::json!({"pipeline": {"stages": stages}})).unwrap();
         let config = ExtractionConfig {
+            use_cache: true,
             ocr: Some(ocr),
             ..Default::default()
         };
@@ -1447,7 +1500,7 @@ mod tests {
         for mime in mimes {
             assert!(CacheDependency::for_config(&config, Some(mime)).uncertifiable, "{mime}");
         }
-        assert!(!CacheDependency::for_config(&ExtractionConfig::default(), Some("application/pdf")).uncertifiable);
+        assert!(!CacheDependency::for_config(&keyed(), Some("application/pdf")).uncertifiable);
     }
 
     #[test]
@@ -1458,6 +1511,7 @@ mod tests {
         stages.push(serde_json::json!({"backend": "paddleocr"}));
         let ocr: OcrConfig = serde_json::from_value(serde_json::json!({"pipeline": {"stages": stages}})).unwrap();
         let config = ExtractionConfig {
+            use_cache: true,
             ocr: Some(ocr),
             ..Default::default()
         };
@@ -1942,7 +1996,7 @@ mod tests {
         for model in ["eng", "jpn_vert"] {
             crate::ocr::processor::validation::wait_until_settled(&models.path().join(format!("{model}.traineddata")));
         }
-        let mut dependency = CacheDependency::for_config(&ExtractionConfig::default(), Some("application/pdf"));
+        let mut dependency = CacheDependency::for_config(&keyed(), Some("application/pdf"));
         assert!(
             dependency.model.is_none()
                 && dependency
@@ -2054,7 +2108,7 @@ mod tests {
         for name in ["eng", "osd", "chi_sim"] {
             std::fs::write(pack(name), format!("{name} fixture")).unwrap();
         }
-        let mut dependency = CacheDependency::for_config(&ExtractionConfig::default(), Some("application/pdf"));
+        let mut dependency = CacheDependency::for_config(&keyed(), Some("application/pdf"));
         assert!(
             dependency.model.is_none() && !dependency.script_retry.is_empty(),
             "a default PDF request may retry its script and reads no orientation model"
@@ -2186,6 +2240,7 @@ mod explicit_mode_tests {
 
     fn config(psm: Option<i32>) -> ExtractionConfig {
         ExtractionConfig {
+            use_cache: true,
             ocr: Some(OcrConfig {
                 tesseract_config: Some(crate::types::TesseractConfig {
                     psm,
@@ -2300,7 +2355,7 @@ mod explicit_mode_tests {
         for psm in [None, Some(3), Some(6)] {
             let mut config = config(psm);
             let ocr = config.ocr.as_mut().unwrap();
-            ocr.tesseract_config.as_mut().unwrap().output_format = "hocr".into();
+            ocr.tesseract_config.as_mut().unwrap().output_format = crate::types::TesseractOutputFormat::Hocr;
             ocr.tessdata_path = Some("unavailable-model-root".into());
             let mut dependency = CacheDependency::for_config(&config, Some("image/png"));
             assert!(dependency.model.is_none());

@@ -18,4 +18,4 @@ crates/xberg/tests/fixtures/office/merged_cells.docx markdown
 crates/xberg/tests/fixtures/office/merged_header.xlsx markdown
 crates/xberg/tests/fixtures/office/merged_table.pptx markdown
 crates/xberg/tests/fixtures/html_table_structure_2332/spans-and-two-tier-header.html markdown
-fixtures/images/test_hello_world.png plain --ocr false
+fixtures/images/test_hello_world.png plain --no-ocr

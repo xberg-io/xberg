@@ -1,4 +1,4 @@
-# Aggregation Schema v2.14.0
+# Aggregation Schema v2.15.0
 
 This document describes the structure of `aggregated.json` produced by `benchmark-harness consolidate`.
 
@@ -6,44 +6,22 @@ This document describes the structure of `aggregated.json` produced by `benchmar
 
 ```json
 {
-  "schema_version": "2.14.0",
+  "schema_version": "2.15.0",
   "by_framework_mode": {
-    "<aggregate_key>": {
-      /* FrameworkModeAggregation */
-    }
+    "<aggregate_key>": {/* FrameworkModeAggregation */}
   },
   "disk_sizes": {
-    "framework": {
-      /* DiskSizeInfo */
-    }
+    "framework": {/* DiskSizeInfo */}
   },
-  "comparison": {
-    /* ComparisonData */
-  },
-  "per_fixture_results": [
-    /* PerFixtureRow[] */
-  ],
-  "metadata": {
-    /* ConsolidationMetadata */
-  },
-  "run_provenance": [
-    /* RunProvenanceRecord[] — v2.8.0+, see "Migration from v2.7.0 to v2.8.0" */
-  ],
-  "failure_summary": {
-    /* FailureSummary — v2.9.0+, see "FailureSummary" */
-  },
-  "format_support": {
-    /* FormatSupportMatrix — v2.9.0+, see "FormatSupportMatrix" */
-  },
-  "layout_impact": [
-    /* LayoutImpact[] — v2.12.0+, see "LayoutImpact" */
-  ],
-  "head_to_head": [
-    /* HeadToHead[] — v2.12.0+, see "HeadToHead" */
-  ],
-  "omnidocbench_official": {
-    /* Optional, v2.14.0+; see "OmniDocBench official evaluator" */
-  }
+  "comparison": {/* ComparisonData */},
+  "per_fixture_results": [/* PerFixtureRow[] */],
+  "metadata": {/* ConsolidationMetadata */},
+  "run_provenance": [/* RunProvenanceRecord[] — v2.8.0+, see "Migration from v2.7.0 to v2.8.0" */],
+  "failure_summary": {/* FailureSummary — v2.9.0+, see "FailureSummary" */},
+  "format_support": {/* FormatSupportMatrix — v2.9.0+, see "FormatSupportMatrix" */},
+  "layout_impact": [/* LayoutImpact[] — v2.12.0+, see "LayoutImpact" */],
+  "head_to_head": [/* HeadToHead[] — v2.12.0+, see "HeadToHead" */],
+  "omnidocbench_official": {/* Optional, v2.14.0+; see "OmniDocBench official evaluator" */}
 }
 ```
 
@@ -79,18 +57,12 @@ Each entry contains:
   "output_format": "markdown|plaintext", // Output format used
   "mode": "single|batch|...", // Execution mode
   "timing_regime": "cold_process|warm_in_process|mixed|unknown", // Process lifecycle measured (v2.10.0+); mixed is aggregate-only, unknown is unranked
-  "cold_start": {
-    /* DurationPercentiles */
-  }, // Optional, if cold start data available
+  "cold_start": {/* DurationPercentiles */}, // Optional, if cold start data available
   "by_file_type": {
     "pdf": {
       "file_type": "pdf",
-      "no_ocr": {
-        /* PerformancePercentiles */
-      },
-      "with_ocr": {
-        /* PerformancePercentiles */
-      }
+      "no_ocr": {/* PerformancePercentiles */},
+      "with_ocr": {/* PerformancePercentiles */}
     }
   }
 }
@@ -109,9 +81,9 @@ suppression and dispersion contract (v2.10.0+):
   "framework_errors": 0,
   "harness_errors": 5,
   "timeouts": 3,
-  "empty_content": 0,       // framework produced no content at all
-  "zero_overlap": 0,        // framework produced non-empty output with zero token overlap vs a non-empty ground truth
-  "layout_failures": 0,     // a layout-bearing variant extracted without its requested layout pass
+  "empty_content": 0, // framework produced no content at all
+  "zero_overlap": 0, // framework produced non-empty output with zero token overlap vs a non-empty ground truth
+  "layout_failures": 0, // a layout-bearing variant extracted without its requested layout pass
   "error_details": {
     "error message": 2
   },
@@ -119,22 +91,14 @@ suppression and dispersion contract (v2.10.0+):
   "throughput": { "p50": 5.2, "p95": 4.8, "p99": 3.1, "sample_count": 40, "std_dev": 0.9 },
   "memory": { "p50": 150.0, "p95": 200.0, "p99": 250.0, "sample_count": 40, "std_dev": 18.4 },
   "extraction_duration": { "p50": 80.0, "p95": 120.0, "p99": 160.0, "sample_count": 40, "std_dev": 12.0 }, // Optional
-  "quality": {
-    /* QualityPercentiles */
-  }, // Optional, if quality data available; successful results only
-  "quality_including_failures": {
-    /* QualityPercentiles */
-  }, // Optional (v2.13.0+); successes plus zero_overlap failures at their scored TF1 of 0
-  "quality_means": {
-    /* QualityMeans */
-  }, // Optional (v2.13.0+); per-document and family-clustered means over the same results
+  "quality": {/* QualityPercentiles */}, // Optional, if quality data available; successful results only
+  "quality_including_failures": {/* QualityPercentiles */}, // Optional (v2.13.0+); successes plus zero_overlap failures at their scored TF1 of 0
+  "quality_means": {/* QualityMeans */}, // Optional (v2.13.0+); per-document and family-clustered means over the same results
   "success_rate_percent": 84.0,
   "pages_per_sec": { "p50": 12.5, "p95": 8.0, "p99": 5.0, "sample_count": 40, "std_dev": 1.1 }, // Optional (v2.7.0+, PDF only)
   "cpu_seconds": { "p50": 1.2, "p95": 2.1, "p99": 3.4, "sample_count": 38, "std_dev": 0.6 }, // v2.7.0+
   "batch_size": 8, // Optional (v2.7.0+; derived from real batch membership since v2.10.0+, see Migration)
-  "system_load": {
-    /* SystemLoadPercentiles */
-  }, // Optional (v2.7.0+)
+  "system_load": {/* SystemLoadPercentiles */}, // Optional (v2.7.0+)
   "throughput_excluded_sample_count": 0, // v2.8.0+
   "memory_methods": { "rusage_max_rss": 24 } // samples per memory method behind `memory` (v2.12.0+)
 }
@@ -304,18 +268,10 @@ The batch dedup that collapses a native batch to one `performance_sample_count` 
   "subprocess_overhead_ms": 27.4, // Optional, v2.8.0+
   "cold_start_duration_ms": 210.0, // Optional, v2.8.0+; warm-server batch rows report it, xberg warm batch lanes omit it
   "error_message": null, // Optional free-text error, v2.8.0+
-  "quality": {
-    /* QualityMetrics, including missing_tokens/extra_tokens — Optional, v2.8.0+ */
-  },
-  "pdf_metadata": {
-    /* PdfMetadata — Optional, v2.8.0+ */
-  },
-  "framework_capabilities": {
-    /* FrameworkCapabilities, including batch_capability — v2.8.0+ */
-  },
-  "system_load": {
-    /* SystemLoad — Optional, v2.8.0+ */
-  },
+  "quality": {/* QualityMetrics, including missing_tokens/extra_tokens — Optional, v2.8.0+ */},
+  "pdf_metadata": {/* PdfMetadata — Optional, v2.8.0+ */},
+  "framework_capabilities": {/* FrameworkCapabilities, including batch_capability — v2.8.0+ */},
+  "system_load": {/* SystemLoad — Optional, v2.8.0+ */},
   "fixture_family": "ocr_image", // Optional, v2.13.0+; the fixture's metadata.family, omitted when it declares none
   "f1_text_excluding_ignorable": 0.94, // Optional, v2.14.0+; omitted without an .ignorable.json sidecar
   "table_teds": 0.81, // Optional, v2.14.0+; omitted for plaintext or without ground-truth tables
@@ -328,17 +284,15 @@ The batch dedup that collapses a native batch to one `performance_sample_count` 
       "iteration": 1,
       "success": true,
       "error_kind": "none",
-      "duration": {"secs": 0, "nanos": 125000000},
-      "extraction_duration": {"secs": 0, "nanos": 98000000},
-      "subprocess_overhead": {"secs": 0, "nanos": 27000000},
-      "metrics": { /* PerformanceMetrics for this invocation */ },
+      "duration": { "secs": 0, "nanos": 125000000 },
+      "extraction_duration": { "secs": 0, "nanos": 98000000 },
+      "subprocess_overhead": { "secs": 0, "nanos": 27000000 },
+      "metrics": {/* PerformanceMetrics for this invocation */},
       "batch_sample_id": "...", // Optional; shared by sibling rows from one native batch
       "batch_performance_sample": true // Optional; exactly one sibling owns process metrics
     }
   ],
-  "statistics": {
-    /* DurationStatistics — Optional, v2.8.0+ */
-  }
+  "statistics": {/* DurationStatistics — Optional, v2.8.0+ */}
 }
 ```
 
@@ -361,9 +315,9 @@ framework-fault vs infrastructure split throughout:
 
 ```json
 {
-  "total": { /* FailureCounts */ },
-  "by_framework_mode": { "<aggregate_key>": { /* FailureCounts */ } },
-  "by_file_type": { "docx": { /* FailureCounts */ } }
+  "total": {/* FailureCounts */},
+  "by_framework_mode": { "<aggregate_key>": {/* FailureCounts */} },
+  "by_file_type": { "docx": {/* FailureCounts */} }
 }
 ```
 
@@ -371,15 +325,15 @@ Each `FailureCounts` object:
 
 ```json
 {
-  "framework_errors": 0,     // framework hit a hard error on a supported document
-  "empty_content": 0,        // framework produced no content at all for a supported document
-  "zero_overlap": 0,         // framework produced non-empty output with zero token overlap vs a non-empty ground truth
-  "layout_failures": 0,      // a layout-bearing variant produced text without its requested layout pass
-  "timeouts": 0,             // framework exceeded the timeout on a supported document
+  "framework_errors": 0, // framework hit a hard error on a supported document
+  "empty_content": 0, // framework produced no content at all for a supported document
+  "zero_overlap": 0, // framework produced non-empty output with zero token overlap vs a non-empty ground truth
+  "layout_failures": 0, // a layout-bearing variant produced text without its requested layout pass
+  "timeouts": 0, // framework exceeded the timeout on a supported document
   "framework_fault_total": 0, // sum of the five above; these penalize quality + success rate
-  "harness_errors": 0,       // our harness failed (process crash, bad JSON): never penalizes
-  "config_setup_errors": 0,  // our config/setup failed (missing deps): never penalizes
-  "infra_total": 0           // sum of the two infrastructure kinds above
+  "harness_errors": 0, // our harness failed (process crash, bad JSON): never penalizes
+  "config_setup_errors": 0, // our config/setup failed (missing deps): never penalizes
+  "infra_total": 0 // sum of the two infrastructure kinds above
 }
 ```
 
@@ -416,10 +370,10 @@ never reclassified this way, since there is no signal to score against.
 ### Timing eligibility
 
 `PerformancePercentiles.duration/throughput/memory/cpu_seconds/pages_per_sec` and
-`performance_sample_count` are computed over *timing-eligible* results, not strictly successful
+`performance_sample_count` are computed over _timing-eligible_ results, not strictly successful
 ones: a result is timing-eligible if `success == true`, or if it was reclassified to
 `error_kind == "ZeroOverlap"`. In both cases the framework actually ran to completion and produced
-output within the measured window, so the timing measurement is valid even though the *quality* is
+output within the measured window, so the timing measurement is valid even though the _quality_ is
 disqualified. Excluding zero-overlap results from timing (as if gated on raw `success`) would bias
 every framework's speed percentiles: a competitor that returns fast garbage on unsupported/degraded
 input would have its fastest samples silently dropped, inflating its measured duration and
@@ -474,11 +428,11 @@ trailing model-version segment (`-layout-v3`) is discarded as a last resort.
   "layout_ocr_fixture_count": 0, // paired fixtures the layout variant OCRed
   "paired_fixture_count": 41, // fixtures where both variants have a quality result (success or zero overlap)
   "sf1": { "baseline_p50": 0.5, "layout_p50": 0.7, "delta_p50": 0.18, "sample_count": 41 }, // null for plaintext
-  "tf1": { /* PairedDelta */ },
-  "reading_order": { /* PairedDelta */ }, // null when no paired fixture carries a score
-  "quality_score": { /* PairedDelta */ },
+  "tf1": {/* PairedDelta */},
+  "reading_order": {/* PairedDelta */}, // null when no paired fixture carries a score
+  "quality_score": {/* PairedDelta */},
   "duration_ms": { "baseline_p50": 410.0, "layout_p50": 655.0, "delta_p50": 240.0, "sample_count": 41 }, // medians null when sample_count is 0 (batch)
-  "peak_memory_mb": { /* PairedDelta */ },
+  "peak_memory_mb": {/* PairedDelta */},
   "improved_fixture_ids": ["doc_a"],
   "regressed_fixture_ids": ["doc_b"],
   "unchanged_fixture_ids": ["doc_c"],
@@ -486,7 +440,10 @@ trailing model-version segment (`-layout-v3`) is discarded as a last resort.
   "ambiguous_fixture_ids": [], // stems naming more than one document; not paired
   "per_fixture": {
     "sf1": [{ "fixture_id": "doc_a", "baseline": 0.5, "layout": 0.8, "delta": 0.3 }],
-    "tf1": [], "reading_order": [], "duration_ms": [], "peak_memory_mb": []
+    "tf1": [],
+    "reading_order": [],
+    "duration_ms": [],
+    "peak_memory_mb": []
   }
 }
 ```
@@ -547,13 +504,13 @@ is one shared fixture.
   "competitor_only_fixture_count": 0,
   "ambiguous_fixture_ids": [], // stems naming more than one document (see LayoutImpact); not compared
   "ambiguous_fixture_count": 0,
-  "duration_ms": { /* PairedDelta */ },
-  "extraction_duration_ms": { /* PairedDelta */ },
-  "peak_memory_mb": { /* PairedDelta */ },
-  "tf1": { /* PairedDelta */ },
-  "sf1": { /* PairedDelta */ }, // null for plaintext
-  "reading_order": { /* PairedDelta */ }, // null when no shared fixture carries a score
-  "quality_score": { /* PairedDelta */ }
+  "duration_ms": {/* PairedDelta */},
+  "extraction_duration_ms": {/* PairedDelta */},
+  "peak_memory_mb": {/* PairedDelta */},
+  "tf1": {/* PairedDelta */},
+  "sf1": {/* PairedDelta */}, // null for plaintext
+  "reading_order": {/* PairedDelta */}, // null when no shared fixture carries a score
+  "quality_score": {/* PairedDelta */}
 }
 ```
 
@@ -594,8 +551,12 @@ results, at the pinned evaluator revision, for the outputs a harness run saved w
       "failed_extractions": 1, // scored with an empty prediction
       "per_page": {
         "<fixture id>": {
-          "text_edit": 0.1, "formula_edit": null, "table_edit": null, "reading_order_edit": 0.2,
-          "table_teds": [], "table_teds_structure": []
+          "text_edit": 0.1,
+          "formula_edit": null,
+          "table_edit": null,
+          "reading_order_edit": 0.2,
+          "table_teds": [],
+          "table_teds_structure": []
         }
       }
     }
@@ -635,6 +596,31 @@ and the published `comparison.headline` is cold-first (cold whenever the run con
 since xberg's release cells run cold; a warm-only run headlines its warm table).
 `cold_start_duration_ms` keeps the initialization cost visible in both regimes rather than
 dropping it.
+
+## Migration from v2.14.0 to v2.15.0
+
+2.14.0 aggregates still deserialize (both new fields default); `validate-artifacts` accepts only the
+current version. Ranking values change.
+
+- **Performance rankings use the shared corpus.** `throughput_ranking`, `memory_ranking`,
+  `cpu_seconds_ranking`, `pages_per_sec_ranking`, `deltas_vs_baseline` and `pareto_frontier` are
+  computed over the file types every framework of the same `(output_format, mode)` segment
+  attempted, so a narrower single-file framework does not remove a batch row. The quality ranking
+  and `shared_corpus_markdown` / `shared_corpus_plaintext` still span both modes of a format. Each
+  value is the mean of the per-file-type, per-OCR-bucket medians, weighted by accountable samples.
+  A native batch measurement covers its whole batch and cannot be split by file type, so a batch
+  row uses its overall medians, and only when the file types it attempted are exactly its
+  segment's shared corpus.
+- **`pareto_frontier` dominance is per mode**, since each mode has its own corpus.
+- **Every shared file type counts.** A framework with no successful sample in one of them is listed
+  in `unranked_frameworks`; one with no throughput, memory or CPU-seconds measurement in one of
+  them is left out of that ranking. No value is substituted for a missing measurement:
+  `DeltaMetrics.memory_delta_mb` / `memory_delta_percent` are omitted unless the row and its baseline
+  both measured memory.
+- **Coverage threshold.** A framework that succeeded on less than 80% of its accountable
+  shared-corpus samples is left out of those rankings and listed in `unranked_frameworks`.
+- **`RankedFramework.success_rate_percent` / `sample_count`**: success rate and accountable sample
+  count over the corpus the ranking covers (the PDF buckets for `pdf_*` rankings).
 
 ## Migration from v2.13.0 to v2.14.0
 
@@ -797,15 +783,14 @@ sidecar) were silently dropped during consolidation.
   ```json
   {
     "source_dir": "xberg-markdown-baseline-batch",
-    "provenance": {
-      /* RunProvenance — see "Run provenance sidecar" below — or null */
-    },
+    "provenance": {/* RunProvenance — see "Run provenance sidecar" below — or null */},
     "missing_reason": "provenance.json not found in ..." // Present only when provenance is null
   }
   ```
 
   A missing `provenance.json` is recorded, not treated as an error — see
   `consolidate::load_run_provenance`.
+
 - **`PerFixtureRow`**: extended with `file_size`, `throughput_bytes_per_sec`, `avg_cpu_percent`,
   `cpu_seconds`, `baseline_memory_bytes`, `peak_memory_delta_bytes`, `p50/p95/p99_memory_bytes`,
   `extraction_duration_ms`, `subprocess_overhead_ms`, `cold_start_duration_ms`, `error_message`,
@@ -862,7 +847,7 @@ predate it.
   `by_framework_mode` aggregate key.
 - **`PerformancePercentiles.system_load`** (optional `SystemLoadPercentiles`): surfaces the
   previously-captured-but-discarded `BenchmarkResult.system_load` as a contention qualifier —
-  `null` when no result in the group carries a snapshot. Read `load_per_core` *relatively* (was
+  `null` when no result in the group carries a snapshot. Read `load_per_core` _relatively_ (was
   this bucket measured under comparable contention to another) rather than as an absolute
   number; `contended_sample_count` counts samples whose 1-minute load average per logical core
   exceeded the harness's contention threshold.
@@ -893,57 +878,23 @@ as Docling appears in `warm` but not in the headline. The flat ranking fields be
 ```json
 {
   "headline_timing_regime": "warm_in_process|cold_process",
-  "headline": {
-    /* RegimeComparison — the published table: warm when present, otherwise cold */
-  },
-  "warm": {
-    /* RegimeComparison | absent — warm steady-state rows only */
-  },
-  "cold": {
-    /* RegimeComparison | absent — cold end-to-end rows only */
-  },
-  "excluded_timing_regimes": [
-    /* UnrankedFramework[] — Mixed/Unknown rows that cannot be assigned to either table */
-  ],
-  "throughput_ranking": [
-    /* RankedFramework[] — legacy mirror of `cold`, segmented by (output_format, mode) */
-  ],
-  "memory_ranking": [
-    /* RankedFramework[] — legacy mirror of `cold`, segmented by (output_format, mode) */
-  ],
-  "quality_ranking_markdown": [
-    /* RankedFramework[] — legacy mirror of `cold`, markdown-only */
-  ],
-  "quality_ranking_plaintext": [
-    /* RankedFramework[] — legacy mirror of `cold`, plaintext-only */
-  ],
-  "pdf_quality_ranking_markdown": [
-    /* RankedFramework[] — legacy mirror of `cold`, markdown-only */
-  ],
-  "pdf_quality_ranking_plaintext": [
-    /* RankedFramework[] — legacy mirror of `cold`, plaintext-only */
-  ],
-  "pdf_tf1_ranking_markdown": [
-    /* RankedFramework[] — legacy mirror of `cold`, markdown-only */
-  ],
-  "pdf_tf1_ranking_plaintext": [
-    /* RankedFramework[] — legacy mirror of `cold`, plaintext-only */
-  ],
-  "pdf_sf1_ranking_markdown": [
-    /* RankedFramework[] — legacy mirror of `cold`, markdown-only */
-  ],
-  "pdf_reading_order_ranking_markdown": [
-    /* RankedFramework[] — legacy mirror of `cold`, markdown-only (v2.12.0+) */
-  ],
-  "pdf_reading_order_ranking_plaintext": [
-    /* RankedFramework[] — legacy mirror of `cold`, plaintext-only (v2.12.0+) */
-  ],
-  "pages_per_sec_ranking": [
-    /* RankedFramework[] — legacy mirror of `cold` (v2.7.0+) */
-  ],
-  "cpu_seconds_ranking": [
-    /* RankedFramework[] — legacy mirror of `cold` (v2.7.0+) */
-  ],
+  "headline": {/* RegimeComparison — the published table: warm when present, otherwise cold */},
+  "warm": {/* RegimeComparison | absent — warm steady-state rows only */},
+  "cold": {/* RegimeComparison | absent — cold end-to-end rows only */},
+  "excluded_timing_regimes": [/* UnrankedFramework[] — Mixed/Unknown rows that cannot be assigned to either table */],
+  "throughput_ranking": [/* RankedFramework[] — legacy mirror of `cold`, segmented by (output_format, mode) */],
+  "memory_ranking": [/* RankedFramework[] — legacy mirror of `cold`, segmented by (output_format, mode) */],
+  "quality_ranking_markdown": [/* RankedFramework[] — legacy mirror of `cold`, markdown-only */],
+  "quality_ranking_plaintext": [/* RankedFramework[] — legacy mirror of `cold`, plaintext-only */],
+  "pdf_quality_ranking_markdown": [/* RankedFramework[] — legacy mirror of `cold`, markdown-only */],
+  "pdf_quality_ranking_plaintext": [/* RankedFramework[] — legacy mirror of `cold`, plaintext-only */],
+  "pdf_tf1_ranking_markdown": [/* RankedFramework[] — legacy mirror of `cold`, markdown-only */],
+  "pdf_tf1_ranking_plaintext": [/* RankedFramework[] — legacy mirror of `cold`, plaintext-only */],
+  "pdf_sf1_ranking_markdown": [/* RankedFramework[] — legacy mirror of `cold`, markdown-only */],
+  "pdf_reading_order_ranking_markdown": [/* RankedFramework[] — legacy mirror of `cold`, markdown-only (v2.12.0+) */],
+  "pdf_reading_order_ranking_plaintext": [/* RankedFramework[] — legacy mirror of `cold`, plaintext-only (v2.12.0+) */],
+  "pages_per_sec_ranking": [/* RankedFramework[] — legacy mirror of `cold` (v2.7.0+) */],
+  "cpu_seconds_ranking": [/* RankedFramework[] — legacy mirror of `cold` (v2.7.0+) */],
   "deltas_vs_baseline": {
     "<aggregate_key>": {
       /* DeltaMetrics, computed against this entry's own (output_format, mode) segment's
@@ -952,12 +903,8 @@ as Docling appears in `warm` but not in the headline. The flat ranking fields be
          of `cold`. */
     }
   },
-  "pareto_frontier": [
-    /* ParetoPoint[] — legacy mirror of `cold` (v2.7.0+) */
-  ],
-  "unranked_frameworks": [
-    /* UnrankedFramework[] — legacy mirror of `cold`'s exclusions (v2.10.0+) */
-  ]
+  "pareto_frontier": [/* ParetoPoint[] — legacy mirror of `cold` (v2.7.0+) */],
+  "unranked_frameworks": [/* UnrankedFramework[] — legacy mirror of `cold`'s exclusions (v2.10.0+) */]
 }
 ```
 
@@ -973,7 +920,6 @@ A framework appears only in the regime table(s) it actually measured. A warm-onl
 absent from `cold` (and from the legacy flat fields); a cold-only framework is absent from `warm`.
 Mixed/Unknown rows are listed in `excluded_timing_regimes` with a reason rather than being pooled
 into either table.
-
 
 ### UnrankedFramework (v2.10.0+)
 
@@ -1017,6 +963,8 @@ self-identify which segment `rank`/`relative` are scoped to.
   "rank": 1,
   "value": 95.5, // The metric value (duration, throughput, etc.)
   "relative": 1.0, // Ratio relative to the best value WITHIN this entry's own segment (1.0 = best)
+  "success_rate_percent": 100.0, // Over the ranking's corpus (v2.15.0+)
+  "sample_count": 96, // Accountable samples of that corpus (v2.15.0+)
   "output_format": "markdown", // Which segment rank/relative are scoped to (v2.9.0+)
   "mode": "single" // Which segment rank/relative are scoped to, e.g. "single"/"batch" (v2.9.0+)
 }
@@ -1025,7 +973,8 @@ self-identify which segment `rank`/`relative` are scoped to.
 ### ParetoPoint (v2.7.0+)
 
 One non-dominated point in the (pages/sec, SF1, peak-RSS) multi-objective comparison. A
-candidate is on the frontier when no other candidate dominates it: dominance requires being at
+candidate is on the frontier when no other candidate of its mode dominates it: dominance requires
+being at
 least as good on every objective and strictly better on at least one. `pages_per_sec` and `sf1`
 are maximized; `peak_memory_mb` is minimized.
 
@@ -1053,8 +1002,8 @@ Language-binding frameworks (`xberg-py`, `xberg-node`, `xberg-rb`, `xberg-go`,
 `xberg-java`, `xberg-csharp`, `xberg-elixir`, `xberg-php`, `xberg-rust`, etc.)
 have been removed. They are replaced by three native pipelines run directly via the xberg CLI:
 
-| Pipeline  | Markdown name                   | Plaintext name                   |
-| --------- | ------------------------------- | -------------------------------- |
+| Pipeline  | Markdown name               | Plaintext name               |
+| --------- | --------------------------- | ---------------------------- |
 | Baseline  | `xberg-markdown-baseline`   | `xberg-plaintext-baseline`   |
 | Layout    | `xberg-markdown-layout`     | `xberg-plaintext-layout`     |
 | PaddleOCR | `xberg-markdown-paddle-ocr` | `xberg-plaintext-paddle-ocr` |
@@ -1194,7 +1143,7 @@ Competitor names carry no format information, so they continue to need it in the
 }
 ```
 
-- **`framework_count`** counts *logical* frameworks: all `xberg-*` pipeline variants collapse to a
+- **`framework_count`** counts _logical_ frameworks: all `xberg-*` pipeline variants collapse to a
   single `xberg` before counting (so 7 competitors + xberg = 8, not 11).
 - **`shared_corpus_markdown` / `shared_corpus_plaintext`** are the file types the "overall"
   `quality_ranking_markdown` / `quality_ranking_plaintext` are actually computed over — the

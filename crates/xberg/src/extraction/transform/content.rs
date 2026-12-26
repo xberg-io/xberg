@@ -69,36 +69,25 @@ fn heading_level_to_element_type(level: u8) -> ElementType {
 
 /// Flush any accumulated non-heading text in `leftover` into `elements` as a
 /// NarrativeText paragraph, then clear it.
-fn flush_leftover_paragraph(
-    elements: &mut Vec<Element>,
-    leftover: &mut String,
-    page_number: u32,
-    title: &Option<String>,
-) {
+fn flush_leftover_paragraph(elements: &mut Vec<Element>, leftover: &mut String, page_number: u32) {
     if !leftover.is_empty() {
-        add_paragraphs(elements, leftover.trim(), page_number, title);
+        add_paragraphs(elements, leftover.trim(), page_number);
         leftover.clear();
     }
 }
 
 /// Push a markdown heading paragraph, classified by `detect_markdown_heading`.
-fn push_heading_element(
-    elements: &mut Vec<Element>,
-    para_text: &str,
-    level: u8,
-    page_number: u32,
-    title: &Option<String>,
-) {
+fn push_heading_element(elements: &mut Vec<Element>, para_text: &str, level: u8, page_number: u32) {
     let element_type = heading_level_to_element_type(level);
     let heading_text = para_text.trim_start_matches('#').trim();
-    let element_id = generate_element_id(heading_text, element_type, Some(page_number));
+    let element_id = generate_element_id(heading_text, element_type, Some(page_number), elements.len());
     elements.push(Element {
         element_id,
         element_type,
         text: heading_text.to_string(),
         metadata: ElementMetadata {
             page_number: Some(page_number),
-            filename: title.clone(),
+            filename: None,
             coordinates: None,
             element_index: Some(elements.len()),
             additional: {
@@ -111,21 +100,15 @@ fn push_heading_element(
 }
 
 /// Push an `[Image: ...]` placeholder paragraph, classified by `detect_image_placeholder`.
-fn push_image_placeholder_element(
-    elements: &mut Vec<Element>,
-    para_text: &str,
-    description: &str,
-    page_number: u32,
-    title: &Option<String>,
-) {
-    let element_id = generate_element_id(para_text, ElementType::Image, Some(page_number));
+fn push_image_placeholder_element(elements: &mut Vec<Element>, para_text: &str, description: &str, page_number: u32) {
+    let element_id = generate_element_id(para_text, ElementType::Image, Some(page_number), elements.len());
     elements.push(Element {
         element_id,
         element_type: ElementType::Image,
         text: para_text.to_string(),
         metadata: ElementMetadata {
             page_number: Some(page_number),
-            filename: title.clone(),
+            filename: None,
             coordinates: None,
             element_index: Some(elements.len()),
             additional: {
@@ -138,20 +121,15 @@ fn push_image_placeholder_element(
 }
 
 /// Push an isolated numbered heading paragraph, classified by `detect_isolated_numbered_heading`.
-fn push_numbered_heading_element(
-    elements: &mut Vec<Element>,
-    para_text: &str,
-    page_number: u32,
-    title: &Option<String>,
-) {
-    let element_id = generate_element_id(para_text, ElementType::Heading, Some(page_number));
+fn push_numbered_heading_element(elements: &mut Vec<Element>, para_text: &str, page_number: u32) {
+    let element_id = generate_element_id(para_text, ElementType::Heading, Some(page_number), elements.len());
     elements.push(Element {
         element_id,
         element_type: ElementType::Heading,
         text: para_text.to_string(),
         metadata: ElementMetadata {
             page_number: Some(page_number),
-            filename: title.clone(),
+            filename: None,
             coordinates: None,
             element_index: Some(elements.len()),
             additional: {
@@ -166,12 +144,7 @@ fn push_numbered_heading_element(
 /// Add paragraphs to `elements`, but first attempt to classify each paragraph as
 /// a markdown heading or an `[Image: ...]` placeholder. Falls back to
 /// NarrativeText (via `add_paragraphs`) when neither pattern matches.
-fn add_paragraphs_with_classification(
-    elements: &mut Vec<Element>,
-    text: &str,
-    page_number: u32,
-    title: &Option<String>,
-) {
+fn add_paragraphs_with_classification(elements: &mut Vec<Element>, text: &str, page_number: u32) {
     if text.is_empty() {
         return;
     }
@@ -187,20 +160,20 @@ fn add_paragraphs_with_classification(
         let is_single_line = !para_text.contains('\n');
 
         if is_single_line && let Some(level) = detect_markdown_heading(para_text) {
-            flush_leftover_paragraph(elements, &mut leftover, page_number, title);
-            push_heading_element(elements, para_text, level, page_number, title);
+            flush_leftover_paragraph(elements, &mut leftover, page_number);
+            push_heading_element(elements, para_text, level, page_number);
             continue;
         }
 
         if is_single_line && let Some(description) = detect_image_placeholder(para_text) {
-            flush_leftover_paragraph(elements, &mut leftover, page_number, title);
-            push_image_placeholder_element(elements, para_text, description, page_number, title);
+            flush_leftover_paragraph(elements, &mut leftover, page_number);
+            push_image_placeholder_element(elements, para_text, description, page_number);
             continue;
         }
 
         if is_single_line && detect_isolated_numbered_heading(para_text) {
-            flush_leftover_paragraph(elements, &mut leftover, page_number, title);
-            push_numbered_heading_element(elements, para_text, page_number, title);
+            flush_leftover_paragraph(elements, &mut leftover, page_number);
+            push_numbered_heading_element(elements, para_text, page_number);
             continue;
         }
 
@@ -210,7 +183,7 @@ fn add_paragraphs_with_classification(
         leftover.push_str(para_text);
     }
 
-    flush_leftover_paragraph(elements, &mut leftover, page_number, title);
+    flush_leftover_paragraph(elements, &mut leftover, page_number);
 }
 
 /// Adjust a byte offset to the nearest valid UTF-8 char boundary, searching forward.
@@ -224,7 +197,7 @@ fn snap_to_char_boundary(s: &str, offset: usize) -> usize {
 }
 
 /// Process page content to extract paragraphs and list items.
-pub(super) fn process_content(elements: &mut Vec<Element>, content: &str, page_number: u32, title: &Option<String>) {
+pub(super) fn process_content(elements: &mut Vec<Element>, content: &str, page_number: u32) {
     let list_items = detect_list_items(content);
     let mut current_byte_offset = 0;
 
@@ -235,19 +208,19 @@ pub(super) fn process_content(elements: &mut Vec<Element>, content: &str, page_n
 
         if safe_current < safe_start {
             let text_slice = content[safe_current..safe_start].trim();
-            add_paragraphs_with_classification(elements, text_slice, page_number, title);
+            add_paragraphs_with_classification(elements, text_slice, page_number);
         }
 
         let item_text = content[safe_start..safe_end].trim();
         if !item_text.is_empty() {
-            let element_id = generate_element_id(item_text, ElementType::ListItem, Some(page_number));
+            let element_id = generate_element_id(item_text, ElementType::ListItem, Some(page_number), elements.len());
             elements.push(Element {
                 element_id,
                 element_type: ElementType::ListItem,
                 text: item_text.to_string(),
                 metadata: ElementMetadata {
                     page_number: Some(page_number),
-                    filename: title.clone(),
+                    filename: None,
                     coordinates: None,
                     element_index: Some(elements.len()),
                     additional: {
@@ -266,7 +239,7 @@ pub(super) fn process_content(elements: &mut Vec<Element>, content: &str, page_n
     if current_byte_offset < content.len() {
         let safe_current = snap_to_char_boundary(content, current_byte_offset);
         let text_slice = content[safe_current..].trim();
-        add_paragraphs_with_classification(elements, text_slice, page_number, title);
+        add_paragraphs_with_classification(elements, text_slice, page_number);
     }
 }
 
@@ -297,7 +270,6 @@ pub(super) fn process_hierarchy(
     elements: &mut Vec<Element>,
     hierarchy: &crate::types::PageHierarchy,
     page_number: u32,
-    title: &Option<String>,
 ) -> bool {
     let mut has_any_body_blocks = false;
 
@@ -317,14 +289,19 @@ pub(super) fn process_hierarchy(
                     continue;
                 }
                 has_any_body_blocks = true;
-                let element_id = generate_element_id(&block.text, ElementType::NarrativeText, Some(page_number));
+                let element_id = generate_element_id(
+                    &block.text,
+                    ElementType::NarrativeText,
+                    Some(page_number),
+                    elements.len(),
+                );
                 elements.push(Element {
                     element_id,
                     element_type: ElementType::NarrativeText,
                     text: block.text.clone(),
                     metadata: ElementMetadata {
                         page_number: Some(page_number),
-                        filename: title.clone(),
+                        filename: None,
                         coordinates: coords,
                         element_index: Some(elements.len()),
                         additional: {
@@ -338,14 +315,14 @@ pub(super) fn process_hierarchy(
             }
         };
 
-        let element_id = generate_element_id(&block.text, element_type, Some(page_number));
+        let element_id = generate_element_id(&block.text, element_type, Some(page_number), elements.len());
         elements.push(Element {
             element_id,
             element_type,
             text: block.text.clone(),
             metadata: ElementMetadata {
                 page_number: Some(page_number),
-                filename: title.clone(),
+                filename: None,
                 coordinates: coords,
                 element_index: Some(elements.len()),
                 additional: {
@@ -369,20 +346,19 @@ pub(super) fn process_tables(
     elements: &mut Vec<Element>,
     tables: &[std::sync::Arc<crate::types::Table>],
     page_number: u32,
-    title: &Option<String>,
 ) {
     for table_arc in tables {
         let table = table_arc.as_ref();
         let table_text = format_table_as_text(table);
 
-        let element_id = generate_element_id(&table_text, ElementType::Table, Some(page_number));
+        let element_id = generate_element_id(&table_text, ElementType::Table, Some(page_number), elements.len());
         elements.push(Element {
             element_id,
             element_type: ElementType::Table,
             text: table_text,
             metadata: ElementMetadata {
                 page_number: Some(page_number),
-                filename: title.clone(),
+                filename: None,
                 coordinates: None,
                 element_index: Some(elements.len()),
                 additional: HashMap::new(),
@@ -397,7 +373,6 @@ pub(super) fn process_images(
     image_indices: &[u32],
     all_images: &[crate::types::ExtractedImage],
     page_number: u32,
-    title: &Option<String>,
 ) {
     for &idx in image_indices {
         let Some(image) = all_images.get(idx as usize) else {
@@ -410,14 +385,14 @@ pub(super) fn process_images(
             image.height.unwrap_or(0)
         );
 
-        let element_id = generate_element_id(&image_text, ElementType::Image, Some(page_number));
+        let element_id = generate_element_id(&image_text, ElementType::Image, Some(page_number), elements.len());
         elements.push(Element {
             element_id,
             element_type: ElementType::Image,
             text: image_text,
             metadata: ElementMetadata {
                 page_number: Some(page_number),
-                filename: title.clone(),
+                filename: None,
                 coordinates: None,
                 element_index: Some(elements.len()),
                 additional: {
@@ -438,16 +413,21 @@ pub(super) fn process_images(
 }
 
 /// Add a PageBreak element between pages.
-pub(super) fn add_page_break(elements: &mut Vec<Element>, current_page: u32, next_page: u32, title: &Option<String>) {
+pub(super) fn add_page_break(elements: &mut Vec<Element>, current_page: u32, next_page: u32) {
     let page_break_text = format!("--- PAGE BREAK (page {} → {}) ---", current_page, next_page);
-    let element_id = generate_element_id(&page_break_text, ElementType::PageBreak, Some(current_page));
+    let element_id = generate_element_id(
+        &page_break_text,
+        ElementType::PageBreak,
+        Some(current_page),
+        elements.len(),
+    );
     elements.push(Element {
         element_id,
         element_type: ElementType::PageBreak,
         text: page_break_text,
         metadata: ElementMetadata {
             page_number: Some(current_page),
-            filename: title.clone(),
+            filename: None,
             coordinates: None,
             element_index: Some(elements.len()),
             additional: HashMap::new(),
@@ -484,7 +464,7 @@ mod tests_issue_782 {
             block_count: blocks.len() as u32,
             blocks,
         };
-        process_hierarchy(&mut elements, &hierarchy, 1, &None);
+        process_hierarchy(&mut elements, &hierarchy, 1);
 
         assert_eq!(elements.len(), 6);
         assert_eq!(elements[0].element_type, ElementType::Title);
@@ -532,7 +512,7 @@ mod tests_issue_782 {
     fn test_process_content_classifies_markdown_headings() {
         let mut elements = Vec::new();
         let content = "# Title\n\n## Section\n\n### Sub\n\nbody paragraph here.";
-        process_content(&mut elements, content, 1, &None);
+        process_content(&mut elements, content, 1);
 
         let kinds: Vec<_> = elements.iter().map(|e| (e.element_type, e.text.as_str())).collect();
         assert_eq!(kinds[0], (ElementType::Title, "Title"));
@@ -554,7 +534,7 @@ mod tests_issue_782 {
     fn test_process_content_emits_image_placeholder_as_image_element() {
         let mut elements = Vec::new();
         let content = "Intro text.\n\n[Image: Cover]\n\nMore text.";
-        process_content(&mut elements, content, 1, &None);
+        process_content(&mut elements, content, 1);
 
         let image_idx = elements
             .iter()
@@ -581,7 +561,7 @@ mod tests_issue_961 {
     fn isolated_numbered_heading_becomes_heading_not_list_item() {
         let mut elements = Vec::new();
         let content = "1. Managementsamenvatting\n\nDit rapport geeft een overzicht van de prestaties.";
-        process_content(&mut elements, content, 1, &None);
+        process_content(&mut elements, content, 1);
 
         let headings: Vec<_> = elements
             .iter()
@@ -608,7 +588,7 @@ mod tests_issue_961 {
                        2. Lead Generation per Channel\n\nBody two.\n\n\
                        3. Key Performance Indicators\n\nBody three.";
         let mut elements = Vec::new();
-        process_content(&mut elements, content, 1, &None);
+        process_content(&mut elements, content, 1);
 
         let headings: Vec<_> = elements
             .iter()
@@ -631,7 +611,7 @@ mod tests_issue_961 {
     fn real_numbered_list_still_produces_list_items() {
         let content = "Introduction.\n\n1. First step\n2. Second step\n3. Third step\n\nConclusion.";
         let mut elements = Vec::new();
-        process_content(&mut elements, content, 1, &None);
+        process_content(&mut elements, content, 1);
 
         let list_items: Vec<_> = elements
             .iter()
@@ -652,7 +632,7 @@ mod tests_issue_961 {
     fn numbered_item_with_bullet_sibling_stays_list_item() {
         let content = "Context.\n\n- Bullet point\n1. Numbered item\n- Another bullet\n\nRest.";
         let mut elements = Vec::new();
-        process_content(&mut elements, content, 1, &None);
+        process_content(&mut elements, content, 1);
 
         let list_items: Vec<_> = elements
             .iter()
@@ -669,7 +649,7 @@ mod tests_issue_961 {
     fn lowercase_numbered_line_not_promoted() {
         let content = "1. lowercase start\n\nBody text.";
         let mut elements = Vec::new();
-        process_content(&mut elements, content, 1, &None);
+        process_content(&mut elements, content, 1);
 
         let headings: Vec<_> = elements
             .iter()
@@ -685,7 +665,7 @@ mod tests_issue_961 {
     fn lone_lowercase_numbered_line_stays_list_item() {
         let content = "Context.\n\n1. lowercase alone\n\nTrailing.";
         let mut elements = Vec::new();
-        process_content(&mut elements, content, 1, &None);
+        process_content(&mut elements, content, 1);
 
         let list_items: Vec<_> = elements
             .iter()
@@ -702,7 +682,7 @@ mod tests_issue_961 {
     fn mixed_real_list_and_isolated_chapters() {
         let content = "1. First list item\n2. Second list item\n\n5. Chapter Five\n\n6. Chapter Six\n\nBody.";
         let mut elements = Vec::new();
-        process_content(&mut elements, content, 1, &None);
+        process_content(&mut elements, content, 1);
 
         let list_items: Vec<_> = elements
             .iter()
@@ -735,7 +715,7 @@ mod tests_issue_961 {
     fn subsection_notation_not_promoted() {
         let content = "2.1 Tabeloverzicht\n\nBody text.";
         let mut elements = Vec::new();
-        process_content(&mut elements, content, 1, &None);
+        process_content(&mut elements, content, 1);
 
         let headings: Vec<_> = elements
             .iter()

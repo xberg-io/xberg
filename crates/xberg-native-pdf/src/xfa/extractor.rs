@@ -3,13 +3,26 @@
 //! This module provides utilities to detect and extract XFA form data
 //! from PDF documents.
 
-use crate::decoders::decode_stream;
+use crate::decoders::decode_stream_with_options;
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
+use crate::limits::ResourceLimits;
 use crate::object::Object;
 
 const MAX_XFA_ARRAY_ENTRIES: usize = 100_000;
-const MAX_XFA_DECODED_BYTES: usize = 256 * 1024 * 1024;
+const MAX_XFA_DECODED_BYTES: usize = crate::limits::DEFAULT_MAX_BYTES;
+
+fn check_decoded_bytes(len: usize, max: usize) -> Result<()> {
+    if len > max {
+        return Err(Error::LimitExceeded {
+            limit: "xfa_decoded_bytes",
+            value: len as u64,
+            max: max as u64,
+            filter: None,
+        });
+    }
+    Ok(())
+}
 
 /// XFA data extractor.
 ///
@@ -82,7 +95,7 @@ impl XfaExtractor {
 
         let acroform_obj = catalog_dict
             .get("AcroForm")
-            .ok_or_else(|| Error::InvalidPdf("No AcroForm in document".to_string()))?;
+            .ok_or(Error::NotPresent("No AcroForm in document"))?;
         let acroform_obj = Self::resolve_object(doc, acroform_obj)?;
 
         let acroform_dict = acroform_obj
@@ -91,11 +104,11 @@ impl XfaExtractor {
 
         let xfa_raw = acroform_dict
             .get("XFA")
-            .ok_or_else(|| Error::InvalidPdf("No XFA entry in AcroForm".to_string()))?;
+            .ok_or(Error::NotPresent("No XFA entry in AcroForm"))?;
         let xfa_obj = Self::resolve_object(doc, xfa_raw)?;
 
         match &xfa_obj {
-            Object::Stream { .. } => Self::decode_xfa_stream(doc, xfa_raw, &xfa_obj),
+            Object::Stream { .. } => Self::decode_xfa_stream(doc, xfa_raw, &xfa_obj, MAX_XFA_DECODED_BYTES),
             Object::Array(arr) => Self::extract_xfa_array(doc, arr),
             _ => Err(Error::InvalidPdf("XFA entry is neither stream nor array".to_string())),
         }
@@ -112,7 +125,7 @@ impl XfaExtractor {
 
         let acroform_obj = catalog_dict
             .get("AcroForm")
-            .ok_or_else(|| Error::InvalidPdf("No AcroForm in document".to_string()))?;
+            .ok_or(Error::NotPresent("No AcroForm in document"))?;
         let acroform_obj = Self::resolve_object(doc, acroform_obj)?;
 
         let acroform_dict = acroform_obj
@@ -121,12 +134,12 @@ impl XfaExtractor {
 
         let xfa_raw = acroform_dict
             .get("XFA")
-            .ok_or_else(|| Error::InvalidPdf("No XFA entry in AcroForm".to_string()))?;
+            .ok_or(Error::NotPresent("No XFA entry in AcroForm"))?;
         let xfa_obj = Self::resolve_object(doc, xfa_raw)?;
 
         match &xfa_obj {
             Object::Stream { .. } => {
-                let decoded = Self::decode_xfa_stream(doc, xfa_raw, &xfa_obj)?;
+                let decoded = Self::decode_xfa_stream(doc, xfa_raw, &xfa_obj, MAX_XFA_DECODED_BYTES)?;
                 Ok(vec![("xdp".to_string(), decoded)])
             }
             Object::Array(arr) => Self::extract_xfa_packets_from_array(doc, arr),
@@ -144,13 +157,17 @@ impl XfaExtractor {
     }
 
     /// Decode a stream's data using its filter chain.
-    fn decode_stream_data(dict: &std::collections::HashMap<String, Object>, data: &[u8]) -> Result<Vec<u8>> {
+    fn decode_stream_data(
+        dict: &std::collections::HashMap<String, Object>,
+        data: &[u8],
+        limits: &ResourceLimits,
+    ) -> Result<Vec<u8>> {
         let mut filters = Self::get_filters(dict);
         crate::object::mark_late_change_lzw(&mut filters, dict.get("DecodeParms"));
         if filters.is_empty() {
             Ok(data.to_vec())
         } else {
-            decode_stream(data, &filters)
+            decode_stream_with_options(data, &filters, None, Some(limits))
         }
     }
 
@@ -168,12 +185,14 @@ impl XfaExtractor {
     }
 
     /// Decode an XFA stream through the document's decryption when it is an indirect object.
-    fn decode_xfa_stream(doc: &PdfDocument, raw: &Object, resolved: &Object) -> Result<Vec<u8>> {
-        match (raw.as_reference(), resolved) {
+    fn decode_xfa_stream(doc: &PdfDocument, raw: &Object, resolved: &Object, max_bytes: usize) -> Result<Vec<u8>> {
+        let decoded = match (raw.as_reference(), resolved) {
             (Some(obj_ref), _) => doc.decode_stream_with_encryption(resolved, obj_ref),
-            (None, Object::Stream { dict, data }) => Self::decode_stream_data(dict, data),
+            (None, Object::Stream { dict, data }) => Self::decode_stream_data(dict, data, doc.limits()),
             _ => Err(Error::InvalidPdf("XFA packet is not a stream".to_string())),
-        }
+        }?;
+        check_decoded_bytes(decoded.len(), max_bytes)?;
+        Ok(decoded)
     }
 
     /// Decode every stream in an alternating name/stream array, decoding each distinct reference once and
@@ -207,7 +226,8 @@ impl XfaExtractor {
                         i += 2;
                         continue;
                     }
-                    let decoded = std::sync::Arc::new(Self::decode_xfa_stream(doc, raw, &stream_obj)?);
+                    let decoded =
+                        std::sync::Arc::new(Self::decode_xfa_stream(doc, raw, &stream_obj, MAX_XFA_DECODED_BYTES)?);
                     if let Some(r) = raw.as_reference() {
                         decoded_by_ref.insert(r, std::sync::Arc::clone(&decoded));
                     }
@@ -215,11 +235,7 @@ impl XfaExtractor {
                 }
             };
             total = total.saturating_add(decoded.len());
-            if total > MAX_XFA_DECODED_BYTES {
-                return Err(Error::InvalidPdf(format!(
-                    "XFA packets exceed the {MAX_XFA_DECODED_BYTES} byte decoded limit"
-                )));
-            }
+            check_decoded_bytes(total, MAX_XFA_DECODED_BYTES)?;
             packets.push((name, decoded.as_ref().clone()));
             i += 2;
         }
@@ -323,7 +339,7 @@ mod tests {
     fn test_decode_stream_data_no_filters() {
         let dict = HashMap::new();
         let data = b"raw stream content";
-        let result = XfaExtractor::decode_stream_data(&dict, data).unwrap();
+        let result = XfaExtractor::decode_stream_data(&dict, data, &ResourceLimits::default()).unwrap();
         assert_eq!(result, b"raw stream content");
     }
 
@@ -332,7 +348,7 @@ mod tests {
         let mut dict = HashMap::new();
         dict.insert("Filter".to_string(), Object::Name("ASCIIHexDecode".to_string()));
         let data = b"48656C6C6F";
-        let result = XfaExtractor::decode_stream_data(&dict, data).unwrap();
+        let result = XfaExtractor::decode_stream_data(&dict, data, &ResourceLimits::default()).unwrap();
         assert_eq!(result, b"Hello");
     }
 
@@ -340,7 +356,7 @@ mod tests {
     fn test_decode_stream_data_empty_data_no_filters() {
         let dict = HashMap::new();
         let data = b"";
-        let result = XfaExtractor::decode_stream_data(&dict, data).unwrap();
+        let result = XfaExtractor::decode_stream_data(&dict, data, &ResourceLimits::default()).unwrap();
         assert!(result.is_empty());
     }
 
@@ -421,12 +437,50 @@ mod tests {
     }
 
     #[test]
+    fn a_document_without_a_form_reports_xfa_as_not_present() {
+        let pdf = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+            2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n\
+            trailer\n<< /Size 3 /Root 1 0 R >>\n%%EOF\n";
+        let mut doc = PdfDocument::from_bytes(pdf.to_vec()).unwrap();
+
+        assert!(matches!(
+            XfaExtractor::extract_xfa(&mut doc),
+            Err(Error::NotPresent("No AcroForm in document"))
+        ));
+        assert!(matches!(
+            XfaExtractor::extract_xfa_packets(&mut doc),
+            Err(Error::NotPresent("No AcroForm in document"))
+        ));
+    }
+
+    #[test]
     fn repeated_xfa_packet_refs_cannot_exceed_the_decoded_budget() {
         let stream = vec![b' '; 5 * 1024 * 1024];
         let mut doc = PdfDocument::from_bytes(build_pdf_with_xfa_array(&stream, 64)).unwrap();
 
         assert!(XfaExtractor::extract_xfa(&mut doc).is_err());
         assert!(XfaExtractor::extract_xfa_packets(&mut doc).is_err());
+    }
+
+    #[test]
+    fn a_single_xfa_stream_is_held_to_the_decoded_budget() {
+        let mut doc = PdfDocument::from_bytes(build_pdf_with_xfa_array(b"<xdp/>", 1)).unwrap();
+        let raw = Object::Reference(crate::object::ObjectRef::new(5, 0));
+        let stream = XfaExtractor::resolve_object(&mut doc, &raw).unwrap();
+
+        assert!(matches!(
+            XfaExtractor::decode_xfa_stream(&doc, &raw, &stream, 5),
+            Err(Error::LimitExceeded {
+                limit: "xfa_decoded_bytes",
+                value: 6,
+                max: 5,
+                filter: None,
+            })
+        ));
+        assert_eq!(
+            XfaExtractor::decode_xfa_stream(&doc, &raw, &stream, 6).unwrap(),
+            b"<xdp/>"
+        );
     }
 
     #[test]

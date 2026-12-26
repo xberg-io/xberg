@@ -28,7 +28,7 @@ fn config(use_cache: bool) -> ExtractionConfig {
         use_cache,
         enable_quality_processing: false,
         ocr_mode: xberg::OcrMode::Disabled,
-        extraction_timeout_secs: None,
+        extraction_timeout_secs: 0,
         ..Default::default()
     }
 }
@@ -45,7 +45,6 @@ fn bench_engine_noop_cache_batch(criterion: &mut Criterion) {
     group.measurement_time(Duration::from_secs(8));
 
     for (name, engine, extraction_config) in [
-        ("new_default", Engine::new_default(), config(true)),
         (
             "injected_noop_cache",
             Engine::builder().with_cache_backend(Arc::new(NoopCache)).build(),
@@ -62,7 +61,7 @@ fn bench_engine_noop_cache_batch(criterion: &mut Criterion) {
                 || template.clone(),
                 |batch| {
                     let output = runtime
-                        .block_on(engine.extract_batch(batch, &extraction_config))
+                        .block_on(engine.extract_batch(batch, &extraction_config, &Default::default()))
                         .expect("batch extraction");
                     black_box(output);
                 },

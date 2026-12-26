@@ -32,15 +32,12 @@ fn extract(content_format: Option<&str>) -> Value {
         "--format",
         "json",
         "--ocr",
-        "true",
         "--ocr-backend",
         "tesseract",
         "--ocr-language",
         "eng",
         "--no-cache",
-        "true",
         "--include-structure",
-        "true",
     ];
     if let Some(format) = content_format {
         args.extend(["--content-format", format]);

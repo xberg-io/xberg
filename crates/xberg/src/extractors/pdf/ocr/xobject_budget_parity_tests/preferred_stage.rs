@@ -6,6 +6,7 @@ use super::super::{
 use super::support::{Observed, Records, TEXT, fixture};
 use crate::core::config::{ExtractionConfig, OcrConfig, OcrPipelineConfig};
 use crate::extractors::security::SecurityLimits;
+use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, PageOrientationHandling, Plugin};
 use crate::types::ExtractedDocument;
 use std::sync::{Arc, Mutex};
@@ -65,23 +66,19 @@ impl OcrBackend for Observer {
     }
 }
 
-struct Guard(Vec<&'static str>);
-impl Drop for Guard {
-    fn drop(&mut self) {
-        for name in &self.0 {
-            crate::plugins::unregister_ocr_backend(name).unwrap();
-        }
-    }
-}
-
-fn observer(name: &'static str, cancel: Option<crate::cancellation::CancellationToken>) -> Records {
+fn observer(
+    plugins: &PluginSet,
+    name: &'static str,
+    cancel: Option<crate::cancellation::CancellationToken>,
+) -> Records {
     let records = Arc::new(Mutex::new(Vec::new()));
-    crate::plugins::register_ocr_backend(Arc::new(Observer {
-        name,
-        records: records.clone(),
-        cancel,
-    }))
-    .unwrap();
+    plugins
+        .register_ocr_backend(Arc::new(Observer {
+            name,
+            records: records.clone(),
+            cancel,
+        }))
+        .expect("the observer registers");
     records
 }
 
@@ -191,12 +188,12 @@ fn frame() -> Frame {
 
 fn pipeline(cap: usize, matching: bool, unavailable: bool) -> (ExtractionConfig, OcrPipelineConfig, serde_json::Value) {
     let preprocessing = serde_json::json!({
-        "target_dpi":300,"auto_rotate":false,"deskew":false,"denoise":false,
+        "target_dpi":300,"deskew":false,"denoise":false,
         "contrast_enhance":true,"binarization_method":"none","invert_colors":false,"normalize_shaded_rows":false
     });
     let preferred = serde_json::json!({
         "backend":PREFERRED,"priority":100,"language":["fra"],
-        "tesseract_config":{"psm":6,"preprocessing":preprocessing},
+        "tesseract_config":{"psm":6},"preprocessing":preprocessing,
         "backend_options":{"route_marker":"preferred","source_dpi":72}
     });
     let mut stages = vec![
@@ -216,6 +213,7 @@ fn pipeline(cap: usize, matching: bool, unavailable: bool) -> (ExtractionConfig,
     let mut ocr: OcrConfig = if matching {
         serde_json::from_value(serde_json::json!({
             "backend":PREFERRED,"language":["fra"],"tesseract_config":preferred["tesseract_config"],
+            "preprocessing":preferred["preprocessing"],
             "backend_options":preferred["backend_options"]
         }))
         .unwrap()
@@ -237,27 +235,26 @@ fn pipeline(cap: usize, matching: bool, unavailable: bool) -> (ExtractionConfig,
         ocr: Some(ocr),
         ..Default::default()
     };
-    let expected = serde_json::to_value(
-        serde_json::from_value::<crate::types::TesseractConfig>(preferred["tesseract_config"].clone()).unwrap(),
-    )
-    .unwrap();
+    let expected = serde_json::json!({
+        "tesseract_config": serde_json::from_value::<crate::types::TesseractConfig>(preferred["tesseract_config"].clone())
+            .unwrap(),
+        "preprocessing": serde_json::from_value::<crate::types::ImagePreprocessingConfig>(preferred["preprocessing"].clone())
+            .unwrap(),
+    });
     (config, pipeline, expected)
 }
 
 async fn assert_preferred(detached: bool, matching: bool, unavailable: bool) {
     let frame = frame();
-    let primary = observer(PREFERRED, None);
-    let secondary = observer(SECONDARY, None);
-    let _guard = Guard(vec![PREFERRED, SECONDARY]);
+    let plugins = PluginSet::cached_for_test();
+    let primary = observer(&plugins, PREFERRED, None);
+    let secondary = observer(&plugins, SECONDARY, None);
+    let plugins = Arc::new(plugins);
     let (config, pipeline, expected_tesseract) = pipeline(frame.cap, matching, unavailable);
+    let config = config.with_plugin_set(plugins.clone());
     assert_eq!(pipeline.stages.len(), if unavailable { 3 } else { 2 });
     if unavailable {
-        assert!(
-            crate::plugins::registry::get_ocr_backend_registry()
-                .read()
-                .get("absent-preferred-stage-routing-2339")
-                .is_err()
-        );
+        assert!(plugins.ocr().read().get("absent-preferred-stage-routing-2339").is_err());
     }
     let images = [frame.raster];
     let shared_pdf = bytes::Bytes::copy_from_slice(&frame.pdf);
@@ -311,47 +308,46 @@ async fn assert_preferred(detached: bool, matching: bool, unavailable: bool) {
     );
     assert_eq!(options["use_cache"], false);
     assert_eq!(
-        serde_json::to_value(&observed.tesseract_config).unwrap(),
+        serde_json::json!({
+            "tesseract_config": observed.tesseract_config,
+            "preprocessing": observed.preprocessing,
+        }),
         expected_tesseract
     );
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn whole_retry_uses_preferred_stage_policy_before_page_hints() {
     assert_preferred(false, false, false).await;
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn detached_retry_uses_preferred_stage_policy_before_page_hints() {
     assert_preferred(true, false, false).await;
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn unavailable_higher_priority_stage_does_not_supply_retry_policy() {
     assert_preferred(false, false, true).await;
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn matching_base_and_preferred_policy_is_a_transport_control() {
     assert_preferred(false, true, false).await;
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn whole_retry_discards_content_when_the_backend_cancels_during_await() {
     let frame = super::support::complete_fixture();
     let token = crate::cancellation::CancellationToken::new();
-    let calls = observer(CANCEL, Some(token.clone()));
-    let _guard = Guard(vec![CANCEL]);
-    let (mut config, mut ocr) = super::support::config(16_384, 16_384);
+    let plugins = PluginSet::cached_for_test();
+    let calls = observer(&plugins, CANCEL, Some(token.clone()));
+    let (config, mut ocr) = super::support::config(16_384, 16_384);
+    let mut config = config.with_plugin_set(Arc::new(plugins));
     ocr.backend = CANCEL.to_string();
     ocr.backend_options = Some(serde_json::json!({"source_dpi":72}));
     config.ocr = Some(ocr.clone());
-    config.cancel_token = Some(token.clone());
+    config.runtime.cancel_token = Some(token.clone());
     assert!(!token.is_cancelled());
     let result = recover_pipeline_document_from_image_xobjects(
         Some(&bytes::Bytes::copy_from_slice(&frame.bytes)),

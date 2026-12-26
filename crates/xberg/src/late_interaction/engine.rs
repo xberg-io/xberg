@@ -15,11 +15,13 @@
 //! takes `&self` so a single engine can serve concurrent callers via `Arc`; the
 //! sessions sit behind a pool because `ort::Session::run` takes `&mut self`.
 
+use crate::deadline::Deadline;
 use ndarray::{Array2, ArrayView, ArrayView3, Axis, Dim, IxDynImpl};
 use ort::value::Value;
 use tokenizers::Tokenizer;
 
 use super::MultiVectorEmbedding;
+use crate::core::config::EmbedRole;
 
 /// Errors raised by the late-interaction engine.
 ///
@@ -36,6 +38,8 @@ pub enum LateInteractionError {
     Shape(String),
     /// The model produced no output tensors.
     NoOutput,
+    /// The call's time limit ran out between batches.
+    Deadline(crate::XbergError),
 }
 
 impl From<ort::Error> for LateInteractionError {
@@ -51,6 +55,81 @@ struct InputRows {
     type_rows: Vec<Vec<i64>>,
 }
 
+/// The vocabulary ids and query length that turn a tokenized row into its role's model input.
+#[derive(Debug, Clone, Copy)]
+struct RoleTokens {
+    query_marker_id: Option<u32>,
+    doc_marker_id: Option<u32>,
+    mask_id: Option<u32>,
+    query_max_length: usize,
+}
+
+impl RoleTokens {
+    /// The marker token inserted into a row of `role`, if the role has one and the tokenizer
+    /// defines it.
+    fn marker_id(&self, role: EmbedRole) -> Option<u32> {
+        match role {
+            EmbedRole::Query => self.query_marker_id,
+            EmbedRole::Document => self.doc_marker_id,
+            EmbedRole::Raw => None,
+        }
+    }
+
+    /// Build the per-row token id, attention mask, and token-type vectors for one batch.
+    ///
+    /// All three vectors are parallel and share one row per encoding.
+    ///
+    /// Each row is built from its own tokens alone: the tokenizer's batch padding is dropped, then
+    /// the marker is inserted at position 1, a query is mask padded to its fixed length, and only
+    /// then are the rows padded to one width with `pad_id`. A row the marker would push past
+    /// `max_length` loses its last content token and keeps the closing one.
+    fn input_rows(
+        &self,
+        encodings: &[tokenizers::Encoding],
+        role: EmbedRole,
+        max_length: Option<usize>,
+        pad_id: u32,
+    ) -> InputRows {
+        let marker_id = self.marker_id(role);
+
+        let mut ids_rows: Vec<Vec<i64>> = Vec::with_capacity(encodings.len());
+        let mut mask_rows: Vec<Vec<i64>> = Vec::with_capacity(encodings.len());
+
+        for encoding in encodings {
+            let mut ids: Vec<i64> = encoding
+                .get_ids()
+                .iter()
+                .zip(encoding.get_attention_mask())
+                .filter(|&(_, &mask)| mask != 0)
+                .map(|(&id, _)| id as i64)
+                .collect();
+            let mut mask = vec![1_i64; ids.len()];
+
+            insert_marker(&mut ids, &mut mask, marker_id, max_length);
+
+            if role == EmbedRole::Query {
+                pad_query(&mut ids, &mut mask, self.mask_id, self.query_max_length);
+            }
+
+            ids_rows.push(ids);
+            mask_rows.push(mask);
+        }
+
+        let width = ids_rows.iter().map(Vec::len).max().unwrap_or(0);
+        for (ids, mask) in ids_rows.iter_mut().zip(&mut mask_rows) {
+            ids.resize(width, i64::from(pad_id));
+            mask.resize(width, 0);
+        }
+        let type_rows = vec![vec![0_i64; width]; ids_rows.len()];
+
+        InputRows {
+            ids_rows,
+            mask_rows,
+            type_rows,
+        }
+    }
+}
+
 /// ColBERT late-interaction (multi-vector) model with thread-safe inference.
 ///
 /// Rust-only: an opaque ORT-backed handle with no faithful binding
@@ -61,17 +140,14 @@ pub struct LateInteractionEngine {
     tokenizer: Tokenizer,
     sessions: crate::onnx::SessionPool,
     need_token_type_ids: bool,
-    query_marker_id: Option<u32>,
-    doc_marker_id: Option<u32>,
-    mask_id: Option<u32>,
-    query_max_length: usize,
+    tokens: RoleTokens,
 }
 
 impl LateInteractionEngine {
     /// Create a new engine from one pre-built session, tokenizer, and the
     /// ColBERT marker/mask token ids resolved from the tokenizer's vocabulary.
     ///
-    /// `query_marker_id` / `doc_marker_id` are typically `[Q]` / `[D]`; `mask_id`
+    /// `query_marker_id` / `doc_marker_id` are the model's role marker tokens; `mask_id`
     /// is typically `[MASK]`, used as the pad token for query augmentation. Any
     /// of the three may be `None` if the tokenizer does not define them, in
     /// which case the corresponding manipulation is skipped.
@@ -108,17 +184,19 @@ impl LateInteractionEngine {
             tokenizer,
             sessions,
             need_token_type_ids,
-            query_marker_id,
-            doc_marker_id,
-            mask_id,
-            query_max_length,
+            tokens: RoleTokens {
+                query_marker_id,
+                doc_marker_id,
+                mask_id,
+                query_max_length,
+            },
         }
     }
 
     /// Generate multi-vector (ColBERT) embeddings for a batch of texts.
     ///
-    /// `is_query` selects the marker token (query vs. document) and, when
-    /// `true`, applies fixed-length query augmentation padding.
+    /// `role` selects the marker token (none for [`EmbedRole::Raw`]); a query is also padded to the
+    /// fixed query length. Returns one embedding per text, in the order given.
     ///
     /// Thread-safe: multiple threads may call `embed()` concurrently on the
     /// same engine instance.
@@ -126,65 +204,35 @@ impl LateInteractionEngine {
         &self,
         texts: &[S],
         batch_size: usize,
-        is_query: bool,
+        role: EmbedRole,
+        deadline: &Deadline,
     ) -> Result<Vec<MultiVectorEmbedding>, LateInteractionError> {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
         let batch_size = if batch_size == 0 { 16 } else { batch_size };
 
-        let mut all = Vec::with_capacity(texts.len());
-        for batch in texts.chunks(batch_size) {
-            all.extend(self.embed_batch(batch, is_query)?);
-        }
-        Ok(all)
-    }
-
-    /// Build the per-row token id, attention mask, and token-type vectors for one batch.
-    ///
-    /// All three vectors are parallel and share one row per encoding.
-    ///
-    /// Applies the ColBERT tokenization tricks to each encoding in turn: marker
-    /// insertion at position 1 and, for queries, fixed-length mask padding.
-    fn build_input_rows(&self, encodings: &[tokenizers::Encoding], batch_size: usize, is_query: bool) -> InputRows {
-        let marker_id = if is_query {
-            self.query_marker_id
-        } else {
-            self.doc_marker_id
-        };
-
-        let mut ids_rows: Vec<Vec<i64>> = Vec::with_capacity(batch_size);
-        let mut mask_rows: Vec<Vec<i64>> = Vec::with_capacity(batch_size);
-        let mut type_rows: Vec<Vec<i64>> = Vec::with_capacity(batch_size);
-
-        for encoding in encodings {
-            let mut ids: Vec<i64> = encoding.get_ids().iter().map(|&x| x as i64).collect();
-            let mut mask: Vec<i64> = encoding.get_attention_mask().iter().map(|&x| x as i64).collect();
-
-            insert_marker(&mut ids, &mut mask, marker_id);
-
-            if is_query {
-                pad_query(&mut ids, &mut mask, self.mask_id, self.query_max_length);
-            }
-
-            let types = vec![0i64; ids.len()];
-
-            ids_rows.push(ids);
-            mask_rows.push(mask);
-            type_rows.push(types);
-        }
-
-        InputRows {
-            ids_rows,
-            mask_rows,
-            type_rows,
-        }
+        let texts: Vec<&str> = texts.iter().map(AsRef::as_ref).collect();
+        crate::onnx::run_in_length_order(
+            &texts,
+            batch_size,
+            |batch| {
+                self.tokenizer
+                    .encode_batch_fast(batch.to_vec(), true)
+                    .map(|encodings| crate::onnx::token_counts(&encodings))
+                    .map_err(|e| LateInteractionError::Tokenizer(e.to_string()))
+            },
+            |batch| {
+                deadline.check().map_err(LateInteractionError::Deadline)?;
+                self.embed_batch(batch, role)
+            },
+        )
     }
 
     fn embed_batch<S: AsRef<str>>(
         &self,
         batch: &[S],
-        is_query: bool,
+        role: EmbedRole,
     ) -> Result<Vec<MultiVectorEmbedding>, LateInteractionError> {
         let inputs: Vec<&str> = batch.iter().map(|t| t.as_ref()).collect();
         let encodings = self
@@ -192,40 +240,34 @@ impl LateInteractionEngine {
             .encode_batch(inputs, true)
             .map_err(|e| LateInteractionError::Tokenizer(e.to_string()))?;
 
-        let batch_size = batch.len();
         let InputRows {
             ids_rows,
             mask_rows,
             type_rows,
-        } = self.build_input_rows(&encodings, batch_size, is_query);
+        } = self.tokens.input_rows(
+            &encodings,
+            role,
+            self.tokenizer.get_truncation().map(|truncation| truncation.max_length),
+            self.tokenizer.get_padding().map_or(0, |padding| padding.pad_id),
+        );
 
-        let seq_len = ids_rows
-            .first()
-            .map(Vec::len)
-            .ok_or_else(|| LateInteractionError::Tokenizer("Empty encodings".to_string()))?;
-
-        let mut ids_flat = Vec::with_capacity(batch_size * seq_len);
-        let mut mask_flat = Vec::with_capacity(batch_size * seq_len);
-        let mut types_flat = Vec::with_capacity(batch_size * seq_len);
-        for i in 0..batch_size {
-            ids_flat.extend_from_slice(&ids_rows[i]);
-            mask_flat.extend_from_slice(&mask_rows[i]);
-            types_flat.extend_from_slice(&type_rows[i]);
-        }
-
-        let ids_tensor = ndarray::Array::from_shape_vec((batch_size, seq_len), ids_flat)
-            .map_err(|e| LateInteractionError::Shape(e.to_string()))?;
-        let type_ids_tensor = ndarray::Array::from_shape_vec((batch_size, seq_len), types_flat)
-            .map_err(|e| LateInteractionError::Shape(e.to_string()))?;
-        let mask_nd = ndarray::Array::from_shape_vec((batch_size, seq_len), mask_flat)
-            .map_err(|e| LateInteractionError::Shape(e.to_string()))?;
+        let crate::onnx::BatchTensors {
+            input_ids,
+            attention_mask: mask_nd,
+            token_type_ids,
+        } = crate::onnx::batch_tensors(
+            &ids_rows,
+            &mask_rows,
+            self.need_token_type_ids.then_some(type_rows.as_slice()),
+        )
+        .map_err(|e| LateInteractionError::Shape(e.to_string()))?;
 
         let mut session_inputs = ort::inputs![
-            "input_ids" => Value::from_array(ids_tensor)?,
+            "input_ids" => Value::from_array(input_ids)?,
             "attention_mask" => Value::from_array(mask_nd.clone())?,
         ];
-        if self.need_token_type_ids {
-            session_inputs.push(("token_type_ids".into(), Value::from_array(type_ids_tensor)?.into()));
+        if let Some(token_type_ids) = token_type_ids {
+            session_inputs.push(("token_type_ids".into(), Value::from_array(token_type_ids)?.into()));
         }
 
         let output_value = {
@@ -245,23 +287,23 @@ impl LateInteractionEngine {
     }
 }
 
-/// Insert `marker_id` at position 1 (right after `[CLS]` at index 0), shifting
-/// all following tokens right by one and dropping the last token to keep the
-/// row length unchanged. Sets `attention_mask[1] = 1`. A no-op if `marker_id`
+/// Insert `marker_id` at position 1 (right after `[CLS]` at index 0). A row already at
+/// `max_length` gives up the token before its last one to make room. A no-op if `marker_id`
 /// is `None` or the row has fewer than 2 tokens.
 ///
-/// Mirrors EmbedAnything `colbert.rs:200-214`.
-fn insert_marker(ids: &mut [i64], mask: &mut [i64], marker_id: Option<u32>) {
+/// Follows EmbedAnything `colbert.rs:200-214`.
+fn insert_marker(ids: &mut Vec<i64>, mask: &mut Vec<i64>, marker_id: Option<u32>, max_length: Option<usize>) {
     let Some(marker_id) = marker_id else { return };
     if ids.len() < 2 {
         return;
     }
-    for i in (2..ids.len()).rev() {
-        ids[i] = ids[i - 1];
-        mask[i] = mask[i - 1];
+    ids.insert(1, i64::from(marker_id));
+    mask.insert(1, 1);
+    if max_length.is_some_and(|max_length| ids.len() > max_length) {
+        let last_content = ids.len() - 2;
+        ids.remove(last_content);
+        mask.remove(last_content);
     }
-    ids[1] = marker_id as i64;
-    mask[1] = 1;
 }
 
 /// Pad a query row to a fixed `query_max_length` using `mask_id` as the pad
@@ -343,25 +385,202 @@ mod tests {
     use ndarray::Array3;
 
     #[test]
+    #[ignore = "needs the default late-interaction model and ONNX Runtime; prints timings"]
+    fn length_order_keeps_default_model_vectors_and_prints_timings() {
+        use crate::onnx::test_models::{assert_close, mixed_length_texts, time_both_paths};
+
+        let config = crate::core::config::LateInteractionConfig::default();
+        let (repo, model_file, additional_files, max_length, query_max_length) =
+            super::super::resolve_model_info(&config.model, config.max_length, config.query_max_length).unwrap();
+        let engine = super::super::get_or_init_engine(
+            super::super::EngineModel {
+                repo_name: &repo,
+                model_file: &model_file,
+                additional_files: &additional_files,
+                max_length,
+                query_max_length,
+                revision: None,
+            },
+            None,
+            crate::core::config::DownloadProgress::SILENT,
+            None,
+        )
+        .unwrap();
+        let owned = mixed_length_texts();
+        let texts: Vec<&str> = owned.iter().map(String::as_str).collect();
+
+        let (unsorted, sorted) = time_both_paths(
+            "late interaction",
+            || -> Vec<MultiVectorEmbedding> {
+                texts
+                    .chunks(16)
+                    .flat_map(|batch| engine.embed_batch(batch, EmbedRole::Document).unwrap())
+                    .collect()
+            },
+            || {
+                engine
+                    .embed(&texts, 16, EmbedRole::Document, &Deadline::start(0))
+                    .unwrap()
+            },
+        );
+
+        assert_eq!(sorted.len(), texts.len());
+        assert_eq!(unsorted.len(), texts.len());
+        for (item, (expected, actual)) in unsorted.iter().zip(&sorted).enumerate() {
+            assert_eq!(expected.num_tokens, actual.num_tokens, "item {item}: token count");
+            assert_close(&expected.data, &actual.data, item);
+        }
+    }
+
+    /// Fails unless each embedding holds the unit vector of `(token id, batch width)` for every
+    /// expected token, as `token_id_and_width_model` produces it.
+    fn assert_token_vectors(embeddings: &[MultiVectorEmbedding], expected: &[(&[u8], u8)]) {
+        assert_eq!(embeddings.len(), expected.len());
+        for (item, (embedding, &(ids, width))) in embeddings.iter().zip(expected).enumerate() {
+            let data: Vec<f32> = ids
+                .iter()
+                .flat_map(|&id| {
+                    let (id, width) = (f32::from(id), f32::from(width));
+                    let norm = id.hypot(width);
+                    [id / norm, width / norm]
+                })
+                .collect();
+            assert_eq!(embedding.num_tokens as usize, ids.len(), "item {item}: token count");
+            crate::onnx::test_models::assert_close(&data, &embedding.data, item);
+        }
+    }
+
+    #[test]
+    fn embed_batches_documents_by_length_and_returns_them_in_caller_order() {
+        use crate::onnx::test_models::{LENGTH_ORDER_TEXTS, padded_word_tokenizer, session, token_id_and_width_model};
+
+        let name = "embed_batches_documents_by_length_and_returns_them_in_caller_order";
+        let Some(session) = session(name, &token_id_and_width_model()) else {
+            return;
+        };
+        let engine = LateInteractionEngine::new(padded_word_tokenizer(), session, None, None, None, 0);
+
+        let embeddings = engine
+            .embed(&LENGTH_ORDER_TEXTS, 2, EmbedRole::Document, &Deadline::start(0))
+            .unwrap();
+
+        assert_token_vectors(
+            &embeddings,
+            &[
+                (&[1, 4, 2], 3),
+                (&[1, 4, 4, 4, 4, 2], 6),
+                (&[1, 5, 2], 3),
+                (&[1, 5, 5, 5, 2], 6),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_text_gets_the_same_tokens_alone_and_beside_a_longer_one() {
+        let tokens = RoleTokens {
+            query_marker_id: Some(7),
+            doc_marker_id: Some(8),
+            mask_id: Some(9),
+            query_max_length: 8,
+        };
+        let tokenizer = crate::onnx::test_models::padded_word_tokenizer();
+        let live_ids = |texts: Vec<&str>, role| -> Vec<i64> {
+            let encodings = tokenizer.encode_batch(texts, true).expect("encodes");
+            let rows = tokens.input_rows(&encodings, role, None, 3);
+            rows.ids_rows[0]
+                .iter()
+                .zip(&rows.mask_rows[0])
+                .filter(|&(_, &mask)| mask != 0)
+                .map(|(&id, _)| id)
+                .collect()
+        };
+        let longer = "hello hello hello hello hello hello hello hello hello";
+
+        for (role, expected) in [
+            (EmbedRole::Query, vec![1, 7, 4, 2, 9, 9, 9, 9]),
+            (EmbedRole::Document, vec![1, 8, 4, 2]),
+        ] {
+            assert_eq!(live_ids(vec!["hello"], role), expected, "{role:?} alone");
+            assert_eq!(
+                live_ids(vec!["hello", longer], role),
+                expected,
+                "{role:?} beside a longer text"
+            );
+        }
+    }
+
+    #[test]
+    fn embed_batches_marked_documents_by_length() {
+        use crate::onnx::test_models::{LENGTH_ORDER_TEXTS, padded_word_tokenizer, session, token_id_and_width_model};
+
+        let name = "embed_batches_marked_documents_by_length";
+        let Some(session) = session(name, &token_id_and_width_model()) else {
+            return;
+        };
+        let engine = LateInteractionEngine::new(padded_word_tokenizer(), session, None, Some(5), None, 0);
+
+        let embeddings = engine
+            .embed(&LENGTH_ORDER_TEXTS, 2, EmbedRole::Document, &Deadline::start(0))
+            .unwrap();
+
+        assert_token_vectors(
+            &embeddings,
+            &[
+                (&[1, 5, 4, 2], 4),
+                (&[1, 5, 4, 4, 4, 4, 2], 7),
+                (&[1, 5, 5, 2], 4),
+                (&[1, 5, 5, 5, 5, 2], 7),
+            ],
+        );
+    }
+
+    #[test]
     fn late_interaction_engine_is_send_and_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<LateInteractionEngine>();
     }
 
     #[test]
-    fn insert_marker_shifts_and_splices_at_index_one() {
+    fn each_role_builds_its_own_model_input() {
+        let tokens = RoleTokens {
+            query_marker_id: Some(7),
+            doc_marker_id: Some(8),
+            mask_id: Some(9),
+            query_max_length: 6,
+        };
+        let encodings = crate::onnx::test_models::word_tokenizer()
+            .encode_batch(vec!["hello world"], true)
+            .expect("the word tokenizer encodes plain words");
+        let ids_for = |role| tokens.input_rows(&encodings, role, None, 0).ids_rows;
+
+        assert_eq!(ids_for(EmbedRole::Query), [vec![1, 7, 4, 5, 2, 9]]);
+        assert_eq!(ids_for(EmbedRole::Document), [vec![1, 8, 4, 5, 2]]);
+        assert_eq!(ids_for(EmbedRole::Raw), [vec![1, 4, 5, 2]]);
+    }
+
+    #[test]
+    fn insert_marker_splices_at_index_one_and_keeps_every_token() {
         let mut ids = vec![101_i64, 2054, 2003, 102];
-        let mut mask = vec![1_i64, 1, 1, 1];
-        insert_marker(&mut ids, &mut mask, Some(999));
-        assert_eq!(ids, vec![101, 999, 2054, 2003]);
-        assert_eq!(mask, vec![1, 1, 1, 1]);
+        let mut mask = vec![1_i64; 4];
+        insert_marker(&mut ids, &mut mask, Some(999), Some(5));
+        assert_eq!(ids, vec![101, 999, 2054, 2003, 102]);
+        assert_eq!(mask, vec![1; 5]);
+    }
+
+    #[test]
+    fn insert_marker_keeps_the_closing_token_of_a_full_row() {
+        let mut ids = vec![101_i64, 2054, 2003, 102];
+        let mut mask = vec![1_i64; 4];
+        insert_marker(&mut ids, &mut mask, Some(999), Some(4));
+        assert_eq!(ids, vec![101, 999, 2054, 102]);
+        assert_eq!(mask, vec![1; 4]);
     }
 
     #[test]
     fn insert_marker_noop_when_marker_id_is_none() {
         let mut ids = vec![101_i64, 2054, 102];
         let mut mask = vec![1_i64, 1, 1];
-        insert_marker(&mut ids, &mut mask, None);
+        insert_marker(&mut ids, &mut mask, None, Some(3));
         assert_eq!(ids, vec![101, 2054, 102]);
     }
 
@@ -424,11 +643,13 @@ mod tests {
         };
         let engine = LateInteractionEngine::new(word_tokenizer(), session, None, None, None, 0);
 
-        let one = engine.embed(&["hello"], 8, false).unwrap();
+        let one = engine
+            .embed(&["hello"], 8, EmbedRole::Document, &Deadline::start(0))
+            .unwrap();
         assert_eq!(one.len(), 1);
         assert_eq!(one[0].num_tokens, 3);
         let err = engine
-            .embed(&["hello", "world"], 8, false)
+            .embed(&["hello", "world"], 8, EmbedRole::Document, &Deadline::start(0))
             .expect_err("token rows for one text cannot embed two");
         assert!(matches!(err, LateInteractionError::Shape(_)), "got {err:?}");
     }
@@ -476,7 +697,7 @@ mod tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         let worker = std::sync::Arc::clone(&engine);
         let handle = std::thread::spawn(move || {
-            let result = worker.embed(&["hello"], 8, false);
+            let result = worker.embed(&["hello"], 8, EmbedRole::Document, &Deadline::start(0));
             let _ = sender.send(());
             result
         });
@@ -485,5 +706,112 @@ mod tests {
         let result = handle.join().unwrap().expect("embed must succeed");
         assert!(finished, "a second pooled session must serve the concurrent call");
         assert_eq!(result[0].num_tokens, 3);
+    }
+
+    #[test]
+    fn late_embed_stops_at_an_expired_deadline() {
+        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+
+        let model = constant_outputs_model(&[("last_hidden_state", &[1, 3, 2], &[1.0; 6])]);
+        let Some(session) = session("late_embed_stops_at_an_expired_deadline", &model) else {
+            return;
+        };
+        let engine = LateInteractionEngine::new(word_tokenizer(), session, None, None, None, 0);
+
+        let error = engine
+            .embed(&["hello"], 8, EmbedRole::Document, &Deadline::expired())
+            .expect_err("an expired deadline");
+
+        assert!(
+            matches!(
+                error,
+                LateInteractionError::Deadline(crate::XbergError::Timeout { limit_ms: 1000, .. })
+            ),
+            "got {error:?}"
+        );
+    }
+
+    /// Keeps the only session of `engine` busy for longer than a one second limit.
+    fn occupy(engine: &std::sync::Arc<LateInteractionEngine>) -> std::thread::JoinHandle<()> {
+        let engine = std::sync::Arc::clone(engine);
+        let (held, is_held) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _session = engine.sessions.acquire();
+            held.send(()).expect("the test waits");
+            std::thread::sleep(std::time::Duration::from_millis(2500));
+        });
+        is_held.recv().expect("the session is held");
+        holder
+    }
+
+    fn timed_engine(test: &str) -> Option<std::sync::Arc<LateInteractionEngine>> {
+        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+
+        let model = constant_outputs_model(&[("last_hidden_state", &[1, 3, 2], &[1.0; 6])]);
+        let session = session(test, &model)?;
+        let engine = LateInteractionEngine::new(word_tokenizer(), session, None, None, None, 0);
+        Some(std::sync::Arc::new(engine))
+    }
+
+    fn one_second_config() -> crate::core::config::LateInteractionConfig {
+        crate::core::config::LateInteractionConfig {
+            embed_timeout_secs: 1,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_result_that_finishes_past_the_deadline_is_a_timeout() {
+        let Some(engine) = timed_engine("a_result_that_finishes_past_the_deadline_is_a_timeout") else {
+            return;
+        };
+
+        let error = super::super::embed_loaded(&engine, &[] as &[&str], 8, EmbedRole::Document, &Deadline::expired())
+            .expect_err("an expired deadline");
+
+        assert!(
+            matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn the_configured_time_limit_applies_to_the_synchronous_call() {
+        let Some(engine) = timed_engine("the_configured_time_limit_applies_to_the_synchronous_call") else {
+            return;
+        };
+        let holder = occupy(&engine);
+
+        let config = one_second_config();
+
+        let error = super::super::embed_multi_vector_on(&["hello"], &config, EmbedRole::Document, |_| Ok(engine))
+            .expect_err("the deadline");
+
+        holder.join().expect("holder");
+        assert!(
+            matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error:?}"
+        );
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn the_configured_time_limit_applies_to_the_asynchronous_call() {
+        let Some(engine) = timed_engine("the_configured_time_limit_applies_to_the_asynchronous_call") else {
+            return;
+        };
+        let holder = occupy(&engine);
+
+        let (texts, config) = (vec!["hello".to_string()], one_second_config());
+
+        let error = super::super::embed_multi_vector_async_on(texts, &config, EmbedRole::Document, |_| Ok(engine))
+            .await
+            .expect_err("the deadline");
+
+        holder.join().expect("holder");
+        assert!(
+            matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error:?}"
+        );
     }
 }

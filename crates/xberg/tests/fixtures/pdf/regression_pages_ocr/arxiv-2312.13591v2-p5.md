@@ -4,7 +4,7 @@
 
 TABLE IV. The mass spectra and selected decay channels of the molecular pentaquarks in $\Sigma_{c}^{(&#42;)}D^{(&#42;)},\Xi_{c}^{(',&#42;)}D^{(&#42;)}$ and $\Sigma_{c}^{(&#42;)}D^{(&#42;)},\Xi_{c}^{(',&#42;)}D^{(&#42;)}$ sys-
 
-¯ tems. The isospin average masses of the corresponding systems are given in the brackets in the second column, e.g., in the form $\Sigma_{c}D&#91;4320.7&#93;.$ The subscripts B/V denote the bound/virtual state solutions. The superscript ♯ means that this state might be nonexistent in the range of parameters, while the † represents that this state can also be the near-threshold bound (virtual) state ifit is labeled as the virtual (bound) state in this table. The (pole) masses are given in units of MeV.
+¯ tems. The isospin average masses of the corresponding systems are given in the brackets in the second column, e.g., in the form $\Sigma_{c}D&#91;4320.7&#93;.$ The subscripts B/V denote the bound/virtual state solutions. The superscript ♯ means that this state might be nonexistent in the range of parameters, while the † represents that this state can also be the near-threshold bound (virtual) state if it is labeled as the virtual (bound) state in this table. The (pole) masses are given in units of MeV.
 
 $I(J^{P})$ Systems [Thr.]
 
@@ -464,7 +464,9 @@ $$
 \Xi_{c}^{*}D
 $$
 
-− − −
+−
+
+− −
 
 $$
 \Sigma_{c}D,\Xi_{cc}\pi,\Xi_{cc}\rho
@@ -474,7 +476,7 @@ $$
 \Sigma_{c}D^{*},\Xi_{cc}^{*}\pi,\Xi_{cc}\rho
 $$
 
-− ¯$\Xi_{cc}K,$ Ω${}&#95;{cc}\pi^{+}\pi^{-}\pi^{0}$ − − ¯$\Xi_{cc}^{&#42;}K,$ Ω${}&#95;{cc}\pi^{+}\pi^{-}\pi^{0}$ ¯$\Xi_{cc}K,$ Ω${}&#95;{cc}\pi$ − ¯$\Xi_{cc}K,$ Ω${}&#95;{cc}\pi^{+}\pi^{-}\pi^{0}$ − ¯$\Xi_{c}D,\Xi_{cc}K,$ Ω${}&#95;{cc}\omega$ − − ¯$\Xi_{cc}^{&#42;}K,$ Ω${}^{&#42;}{}&#95;{cc}\pi$ ¯$\Xi_{cc}^{&#42;}K,$ Ω${}&#95;{cc}\pi^{+}\pi^{-}\pi^{0}$ − − −
+− ¯ $\Xi_{cc}K,$ Ω${}&#95;{cc}\pi^{+}\pi^{-}\pi^{0}$ − − ¯ $\Xi_{cc}^{&#42;}K,$ Ω${}&#95;{cc}\pi^{+}\pi^{-}\pi^{0}$ ¯ $\Xi_{cc}K,$ Ω${}&#95;{cc}\pi$ − ¯ $\Xi_{cc}K,$ Ω${}&#95;{cc}\pi^{+}\pi^{-}\pi^{0}$ − ¯ $\Xi_{c}D,\Xi_{cc}K,$ Ω${}&#95;{cc}\omega$ − − ¯ $\Xi_{cc}^{&#42;}K,$ Ω${}^{&#42;}{}&#95;{cc}\pi$ ¯ $\Xi_{cc}^{&#42;}K,$ Ω${}&#95;{cc}\pi^{+}\pi^{-}\pi^{0}$ − − −
 
 $$&#91;4645.7,4646.1&#93;&#95;{B}$$
 
@@ -486,6 +488,8 @@ $$&#91;4646.6,4653.7&#93;&#95;{B}^{\dagger}$$
 
 $$&#91;4459.3,4648.1&#93;&#95;{V}$$
 
-− − − ¯$\Xi_{c}D,\Xi_{cc}^{(&#42;)}K,$ Ω${}&#95;{cc}{}^{(&#42;)}\omega$ ¯$\Xi_{c}D,\Xi_{cc}K,$ Ω${}&#95;{cc}\pi$ ¯$\Xi_{cc}^{&#42;}K,$ Ω${}^{&#42;}{}&#95;{cc}\pi,$ Ω${}&#95;{cc}\rho$ −
+−
+
+− − ¯ $\Xi_{c}D,\Xi_{cc}^{(&#42;)}K,$ Ω${}&#95;{cc}{}^{(&#42;)}\omega$ ¯ $\Xi_{c}D,\Xi_{cc}K,$ Ω${}&#95;{cc}\pi$ ¯ $\Xi_{cc}^{&#42;}K,$ Ω${}^{&#42;}{}&#95;{cc}\pi,$ Ω${}&#95;{cc}\rho$ −
 
 Chen et al. obtained two molecular states with $\frac{1}{2}(\frac{{}&#95;{1}-}{2})$ and in the coupled $\Lambda_{c}K^{&#42;}-\Sigma_{c}K^{&#42;}$ system through the OBE model [98]. Additionally, Liu et al. predicted two isospinresonances in the $\Sigma_{c}K^{&#42;}$ system employing a chiral quark

@@ -1,6 +1,6 @@
 # Configuration Reference
 
-Xberg uses a hierarchical configuration system supporting multiple formats and auto-discovery mechanisms. This reference covers the Xberg 1.1.0 `ExtractionConfig` schema, config-file keys, defaults, and loading strategies.
+Xberg uses a hierarchical configuration system supporting multiple formats and auto-discovery mechanisms. This reference covers the Xberg 2.0.0 `ExtractionConfig` schema, config-file keys, defaults, and loading strategies.
 
 Every key and default below is backed by the Rust config structs in `crates/xberg/src/core/config/` (the serde field name, after any `#[serde(rename)]`, is the authoritative config-file key) and mirrored by the generated binding option dataclasses in `packages/python/xberg/options.py`.
 
@@ -16,7 +16,7 @@ All formats deserialize into the same `ExtractionConfig` schema. The schema uses
 
 ## Auto-Discovery
 
-`ExtractionConfig::discover()` searches the current working directory and then each parent directory, probing `xberg.toml`, `xberg.yaml`, `xberg.yml`, and `xberg.json` in that order at every level. Explicit loads via `ExtractionConfig::from_file(path)` accept the same extensions.
+`ExtractionConfig::discover()` searches the current working directory and then each parent directory, probing `xberg.toml`, `xberg.yaml`, `xberg.yml`, and `xberg.json` in that order at every level. The search stops after the first directory that contains `.git` or is the home directory, and on Linux and macOS before any directory owned by another user; the per-user config directory is checked last. Explicit loads via `ExtractionConfig::from_file(path)` accept the same extensions.
 
 ## Loading Configuration
 
@@ -44,20 +44,20 @@ xberg extract --config xberg.toml document.pdf
 xberg extract document.pdf
 
 # Inline JSON (field-level merge over the discovered/loaded config)
-xberg extract --config-json '{"force_ocr": true}' document.pdf
+xberg extract --config-json '{"ocr_mode": {"mode": "force"}}' document.pdf
 xberg extract --config-json-base64 "$B64" document.pdf
 ```
 
 ### Python
 
-In Python, `ExtractionConfig` is a `TypedDict`; pass a plain dict to `extract`. There is no `ExtractionConfig.from_file` / `.discover` in the binding — read the file yourself (or use the CLI) and pass the resulting dict.
+In Python, `ExtractionConfig` is a frozen dataclass; construct it with keyword arguments or with `ExtractionConfig.from_json(text)`. There is no `ExtractionConfig.from_file` / `.discover` in the binding — read the file yourself or use the CLI.
 
 ```python
-from xberg import extract, ExtractInput
+from xberg import ChunkingConfig, ExtractInput, ExtractionConfig, extract
 
 result = await extract(
     ExtractInput(uri="document.pdf"),
-    config={"force_ocr": True, "chunking": {"max_characters": 1000}},
+    ExtractionConfig(ocr_mode="force", chunking=ChunkingConfig(max_size=1000)),
 )
 ```
 
@@ -72,34 +72,31 @@ The Node binding likewise takes a config object passed to `extract` — file loa
 ```toml
 use_cache = true
 enable_quality_processing = true
-force_ocr = false
-disable_ocr = false
-output_format = "plain"
+ocr_mode = { mode = "auto" }
+output_format = "markdown"
 result_format = "unified"
 extraction_timeout_secs = 600
 max_archive_depth = 3
 ```
 
-| Option                       | Type             | Default       | Description                                                                                  |
-| ---------------------------- | ---------------- | ------------- | -------------------------------------------------------------------------------------------- |
-| `use_cache`                  | boolean          | `true`        | Enable caching of extraction results                                                         |
-| `enable_quality_processing`  | boolean          | `true`        | Enable quality post-processing                                                               |
-| `force_ocr`                  | boolean          | `false`       | Force OCR even for searchable PDFs                                                            |
-| `force_ocr_pages`            | array of int     | unset         | Force OCR only on these 1-indexed pages (PDF only). Ignored when `force_ocr = true`          |
-| `disable_ocr`                | boolean          | `false`       | Disable OCR entirely, even for images (cannot be `true` together with `force_ocr`)           |
-| `output_format`              | string           | `"plain"`     | Content render format: `plain`, `markdown`, `djot`, `html`, `json`, `doctags`, or a registered custom renderer |
-| `result_format`              | string           | `"unified"`   | Result shape: `unified` or `element_based`                                                   |
-| `extraction_timeout_secs`    | int \| null      | `600`         | Per-file timeout in seconds for batch extraction (10 minutes). `null` disables the timeout   |
-| `max_concurrent_extractions` | int \| null      | `null`        | Optional batch ceiling. When unset, the scheduler derives document concurrency from `concurrency.max_threads`. |
-| `max_embedded_file_bytes`    | int \| null      | `52428800`    | Max uncompressed size (bytes) of a single embedded file before recursive extraction (50 MiB) |
-| `max_archive_depth`          | int              | `3`           | Max recursion depth for archive extraction. `0` disables recursive extraction               |
-| `use_layout_for_markdown`    | boolean          | `false`       | Use layout detection on the non-OCR PDF markdown path (requires `layout` set)               |
-| `include_document_structure` | boolean          | `false`       | Populate the structured `document` tree on the result                                        |
-| `cache_namespace`            | string \| null   | `null`        | Cache namespace for tenant isolation (alphanumeric, `-`, `_`; max 64 chars)                  |
-| `cache_ttl_secs`             | int \| null      | `null`        | Per-request cache TTL in seconds. `0` skips the cache entirely                               |
-| `qr_codes`                   | boolean \| null  | `null`        | Enable QR-code detection in extracted images                                                 |
+| Option                       | Type            | Default             | Description                                                                                                                                                                                       |
+| ---------------------------- | --------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `use_cache`                  | boolean         | `false`             | Enable caching of extraction results                                                                                                                                                              |
+| `enable_quality_processing`  | boolean         | `true`              | Enable quality post-processing                                                                                                                                                                    |
+| `ocr_mode`                   | table           | `{ mode = "auto" }` | When OCR runs: `auto`, `scanned_pages` (`min_confidence`), `force_pages` (`pages`, 1-indexed), `force` or `disabled`                                                                              |
+| `output_format`              | string          | `"markdown"`        | Content render format: `plain` (alias `text`), `markdown` (alias `md`), `djot`, `html`, `json`, `doctags`, or a registered custom renderer. A `layout` section with `plain` is a validation error |
+| `result_format`              | string          | `"unified"`         | Result shape: `unified` or `element_based`                                                                                                                                                        |
+| `extraction_timeout_secs`    | int             | `600`               | Per-file timeout in seconds for batch extraction (10 minutes). `0` disables the timeout; max 604800                                                                                               |
+| `max_concurrent_extractions` | int \| null     | `null`              | Optional batch ceiling. When unset, the scheduler derives document concurrency from the process thread budget.                                                                                    |
+| `max_embedded_file_bytes`    | int \| null     | `52428800`          | Max uncompressed size (bytes) of a single embedded file before recursive extraction (50 MiB)                                                                                                      |
+| `max_archive_depth`          | int             | `3`                 | Max recursion depth for archive extraction. `0` disables recursive extraction                                                                                                                     |
+| `use_layout_for_markdown`    | boolean         | `false`             | Use layout detection on the non-OCR PDF markdown path (requires `layout` set)                                                                                                                     |
+| `include_document_structure` | boolean         | `false`             | Populate the structured `document` tree on the result                                                                                                                                             |
+| `cache_namespace`            | string \| null  | `null`              | Cache namespace for tenant isolation (alphanumeric, `-`, `_`, `.`; no leading `.`; max 128)                                                                                                       |
+| `cache_ttl_secs`             | int \| null     | `null`              | Per-request cache TTL in seconds. `0` skips the cache entirely                                                                                                                                    |
+| `qr_codes`                   | boolean \| null | `null`              | Enable QR-code detection in extracted images                                                                                                                                                      |
 
-Nested sections (each `None`/unset by default unless noted): `ocr`, `xberg-chunking`, `content_filter`, `images`, `pdf_options`, `token_reduction`, `language_detection`, `pages`, `keywords`, `postprocessor`, `html_output`, `security_limits`, `layout`, `transcription`, `acceleration`, `email`, `tree_sitter`, `structured_extraction`, `ner`, `redaction`, `summarization`, `translation`, `page_classification`, `captioning`, and `url`. The `url` section always has a default (it is not optional). The sections documented below are the ones most commonly set in config files.
+Nested sections (each `None`/unset by default unless noted): `ocr`, `chunking`, `content_filter`, `images`, `pdf_options`, `token_reduction`, `language_detection`, `pages`, `keywords`, `postprocessor`, `html_output`, `security_limits`, `layout`, `transcription`, `acceleration`, `email`, `tree_sitter`, `structured_extraction`, `ner`, `redaction`, `summarization`, `translation`, `page_classification`, `captioning`, and `url`. The `url` section always has a default (it is not optional). The sections documented below are the ones most commonly set in config files.
 
 ### OCR Configuration
 
@@ -111,22 +108,21 @@ language = ["eng"]
 auto_rotate = true
 ```
 
-| Option         | Type             | Default     | Description                                                            |
-| -------------- | ---------------- | ----------- | --------------------------------------------------------------------- |
-| `enabled`      | boolean          | `true`      | Whether OCR is enabled. Setting `false` is equivalent to `disable_ocr` |
-| `backend`      | string           | `"tesseract"` | OCR backend: `tesseract`, `paddleocr`/`paddle-ocr`, or `vlm`         |
-| `language`     | string or array  | `["eng"]`   | Language code(s). Accepts `"eng"` or `["eng", "deu"]`. Tesseract joins with `+` |
-| `auto_rotate`  | boolean \| null  | `null`      | `true` always rotates, `false` never rotates or retries, unset keeps the orientation retry |
-| `vlm_fallback` | string           | `"disabled"` | VLM fallback policy                                                   |
-| `output_format`| string \| null   | `null`      | Optional OCR output format override                                    |
+| Option          | Type            | Default       | Description                                                                                |
+| --------------- | --------------- | ------------- | ------------------------------------------------------------------------------------------ |
+| `enabled`       | boolean         | `true`        | Whether OCR is enabled. `false` turns OCR off                                              |
+| `backend`       | string          | `"tesseract"` | OCR backend: `tesseract`, `paddleocr`/`paddle-ocr`, or `vlm`                               |
+| `language`      | string or array | `["eng"]`     | Language code(s). Accepts `"eng"` or `["eng", "deu"]`. Tesseract joins with `+`            |
+| `auto_rotate`   | boolean \| null | `null`        | `true` always rotates, `false` never rotates or retries, unset keeps the orientation retry |
+| `vlm_fallback`  | string          | `"disabled"`  | VLM fallback policy                                                                        |
+| `output_format` | string \| null  | `null`        | Optional OCR output format override                                                        |
 
-Additional `[ocr]` fields exist for advanced use: `tesseract_config`, `paddle_ocr_config`, `backend_options`, `element_config`, `quality_thresholds`, `pipeline`, `vlm_config`, `vlm_prompt`, `acceleration`, `tessdata_bytes`, `tessdata_path`.
+Additional `[ocr]` fields exist for advanced use: `tesseract_config`, `preprocessing`, `paddle_ocr_settings`, `backend_options`, `element_config`, `quality_thresholds`, `pipeline`, `vlm_config`, `vlm_prompt`, `acceleration`, `tessdata_bytes`, `tessdata_path`.
 
 #### Tesseract Configuration
 
 ```toml
 [ocr.tesseract_config]
-language = ["eng"]
 psm = 3
 oem = 3
 output_format = "markdown"
@@ -135,31 +131,26 @@ enable_table_detection = true
 table_min_confidence = 0.0
 table_column_threshold = 50
 table_row_threshold_ratio = 0.5
-use_cache = true
 ```
 
-| Option                      | Type            | Default      | Description                                                  |
-| --------------------------- | --------------- | ------------ | ------------------------------------------------------------ |
-| `language`                  | array           | `["eng"]`    | Language code(s); joined with `+` for Tesseract              |
-| `psm`                       | integer         | `3`          | Page Segmentation Mode (0–13). WASM target defaults to `6`   |
-| `oem`                       | integer         | `3`          | OCR Engine Mode (0–3)                                        |
-| `output_format`             | string          | `"markdown"` | OCR output format (`text` or `markdown`)                     |
-| `min_confidence`            | float           | `0.0`        | Minimum OCR confidence threshold (0.0–100.0)                 |
-| `enable_table_detection`    | boolean         | `true`       | Enable table detection during OCR                           |
-| `table_min_confidence`      | float           | `0.0`        | Minimum confidence for table cells (0.0–1.0)                 |
-| `table_column_threshold`    | integer         | `50`         | Pixel threshold for column detection                        |
-| `table_row_threshold_ratio` | float           | `0.5`        | Row height ratio threshold (0.0–1.0)                        |
-| `use_cache`                 | boolean         | `true`       | Cache OCR results                                            |
-| `preprocessing`             | table \| null   | `null`       | Image preprocessing (see below)                             |
+| Option                      | Type    | Default      | Description                                                |
+| --------------------------- | ------- | ------------ | ---------------------------------------------------------- |
+| `psm`                       | integer | `3`          | Page Segmentation Mode (0–13). WASM target defaults to `6` |
+| `oem`                       | integer | `3`          | OCR Engine Mode (0–3)                                      |
+| `output_format`             | string  | `"markdown"` | OCR output format (`text` or `markdown`)                   |
+| `min_confidence`            | float   | `0.0`        | Minimum OCR confidence threshold (0.0–100.0)               |
+| `enable_table_detection`    | boolean | `true`       | Enable table detection during OCR                          |
+| `table_min_confidence`      | float   | `0.0`        | Minimum confidence for table cells (0.0–1.0)               |
+| `table_column_threshold`    | integer | `50`         | Pixel threshold for column detection                       |
+| `table_row_threshold_ratio` | float   | `0.5`        | Row height ratio threshold (0.0–1.0)                       |
 
 Advanced Tesseract engine knobs (all with the listed defaults): `classify_use_pre_adapted_templates` (`true`), `language_model_ngram_on` (`false`), `tessedit_dont_blkrej_good_wds` (`true`), `tessedit_dont_rowrej_good_wds` (`true`), `tessedit_enable_dict_correction` (`true`), `tessedit_char_whitelist` (`""`), `tessedit_char_blacklist` (`""`), `tessedit_use_primary_params_model` (`true`), `textord_space_size_is_variable` (`true`), `thresholding_method` (`false`).
 
-#### Tesseract Preprocessing
+#### Image Preprocessing
 
 ```toml
-[ocr.tesseract_config.preprocessing]
+[ocr.preprocessing]
 target_dpi = 300
-auto_rotate = false
 deskew = true
 denoise = false
 contrast_enhance = false
@@ -167,15 +158,14 @@ binarization_method = "otsu"
 invert_colors = false
 ```
 
-| Option                | Type    | Default  | Description                                    |
-| --------------------- | ------- | -------- | ---------------------------------------------- |
-| `target_dpi`          | integer | `300`    | Target DPI (300 standard, 600 for small text)  |
-| `auto_rotate`         | boolean | `false`  | Auto-detect and correct image rotation         |
-| `deskew`              | boolean | `true`   | Correct skewed (tilted) images                 |
-| `denoise`             | boolean | `false`  | Remove noise from images                       |
-| `contrast_enhance`    | boolean | `false`  | Enhance image contrast                         |
+| Option                | Type    | Default  | Description                                        |
+| --------------------- | ------- | -------- | -------------------------------------------------- |
+| `target_dpi`          | integer | `300`    | Target DPI (300 standard, 600 for small text)      |
+| `deskew`              | boolean | `true`   | Correct skewed (tilted) images                     |
+| `denoise`             | boolean | `false`  | Remove noise from images                           |
+| `contrast_enhance`    | boolean | `false`  | Enhance image contrast                             |
 | `binarization_method` | string  | `"otsu"` | Binarization method: `otsu`, `sauvola`, `adaptive` |
-| `invert_colors`       | boolean | `false`  | Invert image colors                            |
+| `invert_colors`       | boolean | `false`  | Invert image colors                                |
 
 ### PDF Options
 
@@ -192,28 +182,28 @@ k_clusters = 3
 include_bbox = true
 ```
 
-| Option                             | Type            | Default | Description                                                              |
-| ---------------------------------- | --------------- | ------- | ----------------------------------------------------------------------- |
-| `extract_images`                   | boolean         | `false` | Extract images from PDF documents                                       |
-| `extract_tables`                   | boolean         | `true`  | Extract tables from PDF                                                  |
-| `extract_metadata`                 | boolean         | `true`  | Extract PDF metadata                                                     |
-| `extract_form_fields`              | boolean         | `true`  | Extract AcroForm / XFA form fields                                      |
-| `extract_annotations`              | boolean         | `false` | Extract annotations (notes, highlights, links, stamps)                 |
-| `passwords`                        | array \| null   | `null`  | Passwords to try when opening encrypted PDFs                            |
-| `top_margin_fraction`              | float \| null   | `null`  | Top margin fraction (0.0–1.0) to exclude headers. Effective default 0.06 |
-| `bottom_margin_fraction`           | float \| null   | `null`  | Bottom margin fraction (0.0–1.0) to exclude footers. Effective default 0.05 |
-| `allow_single_column_tables`       | boolean         | `false` | Allow single-column pseudo-tables                                      |
-| `ocr_inline_images`                | boolean         | `false` | OCR inline images extracted from PDF pages                             |
-| `reading_order`                    | boolean         | `false` | Reorder text by layout-detected reading order                         |
-| `hierarchy`                        | table \| null   | `null`  | Hierarchy extraction config (see below)                               |
+| Option                       | Type          | Default | Description                                                                 |
+| ---------------------------- | ------------- | ------- | --------------------------------------------------------------------------- |
+| `extract_images`             | boolean       | `false` | Extract images from PDF documents                                           |
+| `extract_tables`             | boolean       | `true`  | Extract tables from PDF                                                     |
+| `extract_metadata`           | boolean       | `true`  | Extract PDF metadata                                                        |
+| `extract_form_fields`        | boolean       | `true`  | Extract AcroForm / XFA form fields                                          |
+| `extract_annotations`        | boolean       | `false` | Extract annotations (notes, highlights, links, stamps)                      |
+| `passwords`                  | array \| null | `null`  | Passwords to try when opening encrypted PDFs                                |
+| `top_margin_fraction`        | float \| null | `null`  | Top margin fraction (0.0–1.0) to exclude headers. Effective default 0.06    |
+| `bottom_margin_fraction`     | float \| null | `null`  | Bottom margin fraction (0.0–1.0) to exclude footers. Effective default 0.05 |
+| `allow_single_column_tables` | boolean       | `false` | Allow single-column pseudo-tables                                           |
+| `ocr_inline_images`          | boolean       | `false` | OCR inline images extracted from PDF pages                                  |
+| `reading_order`              | boolean       | `false` | Reorder text by layout-detected reading order                               |
+| `hierarchy`                  | table \| null | `null`  | Hierarchy extraction config (see below)                                     |
 
 #### PDF Hierarchy
 
-| Option                   | Type          | Default | Description                                          |
-| ------------------------ | ------------- | ------- | ---------------------------------------------------- |
-| `enabled`                | boolean       | `true`  | Enable hierarchy extraction                          |
-| `k_clusters`             | integer       | `3`     | Number of font-size clusters for hierarchy (1–7)     |
-| `include_bbox`           | boolean       | `true`  | Include bounding boxes in hierarchy blocks           |
+| Option         | Type    | Default | Description                                      |
+| -------------- | ------- | ------- | ------------------------------------------------ |
+| `enabled`      | boolean | `true`  | Enable hierarchy extraction                      |
+| `k_clusters`   | integer | `3`     | Number of font-size clusters for hierarchy (1–7) |
+| `include_bbox` | boolean | `true`  | Include bounding boxes in hierarchy blocks       |
 
 ### Image Processing
 
@@ -233,24 +223,24 @@ text_layer_image_policy = "extract" # "extract" | "skip" | "downscale"
 text_layer_max_image_dimension = 4096 # optional; falls back to max_image_dimension
 ```
 
-| Option                | Type           | Default    | Description                                              |
-| --------------------- | -------------- | ---------- | ------------------------------------------------------- |
-| `extract_images`      | boolean        | `true`     | Extract images from documents                           |
-| `target_dpi`          | integer        | `300`      | Target DPI for image normalization                     |
-| `max_image_dimension` | integer        | `4096`     | Maximum image dimension (width or height) in pixels    |
-| `inject_placeholders` | boolean        | `true`     | Inject `![Image](embedded:...)` placeholders into markdown |
-| `auto_adjust_dpi`     | boolean        | `true`     | Automatically adjust DPI based on image content        |
-| `min_dpi`             | integer        | `72`       | Minimum DPI threshold                                   |
-| `max_dpi`             | integer        | `600`      | Maximum DPI threshold                                   |
-| `max_images_per_page` | int \| null    | `null`     | Cap on image objects per PDF page (`null` = no limit)  |
-| `classify`            | boolean        | `false`    | Classify and cluster extracted images by figure        |
-| `include_page_rasters`| boolean        | `false`    | Capture full-page renders as `PageRaster` images (PDF + OCR) |
-| `run_ocr_on_images`   | boolean        | `true`     | OCR extracted images and include the text in content   |
-| `ocr_text_only`       | boolean        | `false`    | Render image OCR as plain text without the markdown placeholder |
-| `append_ocr_text`     | boolean        | `false`    | Append OCR text after the image placeholder            |
-| `output_format`       | string/table   | `"native"` | Re-encode format: `native`, `png`, `jpeg`, `webp` (tagged by `type`) |
-| `text_layer_image_policy` | string     | `"extract"` | Embedded PDF images on pages with a usable native text layer: `extract` (default), `skip` or `downscale` |
-| `text_layer_max_image_dimension` | int \| null | `null` | Per-policy downscale bound in pixels; falls back to `max_image_dimension`, then `4096`. Must be > 0 |
+| Option                           | Type         | Default     | Description                                                                                              |
+| -------------------------------- | ------------ | ----------- | -------------------------------------------------------------------------------------------------------- |
+| `extract_images`                 | boolean      | `true`      | Extract images from documents                                                                            |
+| `target_dpi`                     | integer      | `300`       | Target DPI for image normalization                                                                       |
+| `max_image_dimension`            | integer      | `4096`      | Maximum image dimension (width or height) in pixels                                                      |
+| `inject_placeholders`            | boolean      | `true`      | Inject `![Image](embedded:...)` placeholders into markdown                                               |
+| `auto_adjust_dpi`                | boolean      | `true`      | Automatically adjust DPI based on image content                                                          |
+| `min_dpi`                        | integer      | `72`        | Minimum DPI threshold                                                                                    |
+| `max_dpi`                        | integer      | `600`       | Maximum DPI threshold                                                                                    |
+| `max_images_per_page`            | int \| null  | `null`      | Cap on image objects per PDF page (`null` = no limit)                                                    |
+| `classify`                       | boolean      | `false`     | Classify and cluster extracted images by figure                                                          |
+| `include_page_rasters`           | boolean      | `false`     | Capture full-page renders as `PageRaster` images (PDF + OCR)                                             |
+| `run_ocr_on_images`              | boolean      | `true`      | OCR extracted images and include the text in content                                                     |
+| `ocr_text_only`                  | boolean      | `false`     | Render image OCR as plain text without the markdown placeholder                                          |
+| `append_ocr_text`                | boolean      | `false`     | Append OCR text after the image placeholder                                                              |
+| `output_format`                  | string/table | `"native"`  | Re-encode format: `native`, `png`, `jpeg`, `webp` (tagged by `type`)                                     |
+| `text_layer_image_policy`        | string       | `"extract"` | Embedded PDF images on pages with a usable native text layer: `extract` (default), `skip` or `downscale` |
+| `text_layer_max_image_dimension` | int \| null  | `null`      | Per-policy downscale bound in pixels; falls back to `max_image_dimension`, then `4096`. Must be > 0      |
 
 `text_layer_image_policy` applies only to embedded image extraction/output and the OCR of those
 extracted images; page rasters, layout and vision inputs are never skipped. A page whose native
@@ -265,7 +255,7 @@ Image bytes in `ExtractedImage.data` are serialized as standard padded Base64 in
 
 ```toml
 [chunking]
-max_characters = 1000
+max_size = 1000
 overlap = 200
 trim = true
 chunker_type = "text"
@@ -281,17 +271,17 @@ type = "preset"
 name = "balanced"
 ```
 
-| Option                             | Type            | Default     | Description                                                              |
-| ---------------------------------- | --------------- | ----------- | ----------------------------------------------------------------------- |
-| `max_characters`                   | integer         | `1000`      | Maximum size per chunk (units determined by `sizing`)                   |
-| `overlap`                          | integer         | `200`       | Overlap between consecutive chunks (units determined by `sizing`)       |
-| `trim`                             | boolean         | `true`      | Trim whitespace from chunk boundaries                                   |
-| `chunker_type`                     | string          | `"text"`    | Chunker: `text`, `markdown`, `yaml`, `semantic`                         |
-| `preset`                           | string \| null  | `null`      | Use a preset config (overrides individual settings when set)           |
-| `sizing`                           | table \| null   | `null`      | How to measure chunk size; default `characters`. `tokenizer` requires the `chunking-tokenizers` feature |
-| `topic_threshold`                  | float \| null   | `null`      | Cosine similarity threshold for `semantic` chunker (effective default 0.75) |
-| `table_chunking`                   | string          | `"split"`   | Oversized markdown tables: `split` or `repeat_header`                   |
-| `embedding`                        | table \| null   | `null`      | Embedding configuration (see below)                                    |
+| Option            | Type           | Default   | Description                                                                                             |
+| ----------------- | -------------- | --------- | ------------------------------------------------------------------------------------------------------- |
+| `max_size`        | integer        | `1000`    | Maximum size per chunk (units determined by `sizing`)                                                   |
+| `overlap`         | integer        | `200`     | Overlap between consecutive chunks (units determined by `sizing`)                                       |
+| `trim`            | boolean        | `true`    | Trim whitespace from chunk boundaries                                                                   |
+| `chunker_type`    | string         | `"text"`  | Chunker: `text`, `markdown`, `yaml`, `semantic`                                                         |
+| `preset`          | string \| null | `null`    | Use a preset config (overrides individual settings when set)                                            |
+| `sizing`          | table \| null  | `null`    | How to measure chunk size; default `characters`. `tokenizer` requires the `chunking-tokenizers` feature |
+| `topic_threshold` | float \| null  | `null`    | Cosine similarity threshold for `semantic` chunker (effective default 0.75)                             |
+| `table_chunking`  | string         | `"split"` | Oversized markdown tables: `split` or `repeat_header`                                                   |
+| `embedding`       | table \| null  | `null`    | Embedding configuration (see below)                                                                     |
 
 #### Embedding
 
@@ -302,24 +292,25 @@ batch_size = 32
 show_download_progress = false
 ```
 
-| Option                   | Type           | Default | Description                                                       |
-| ------------------------ | -------------- | ------- | ----------------------------------------------------------------- |
-| `model`                  | table          | preset `gte-modernbert-base` | Embedding model (tagged enum, see below). Defaults to the `gte-modernbert-base` preset (`balanced` is still a selectable preset) |
-| `normalize`              | boolean        | `true`  | Normalize embedding vectors (recommended for cosine similarity)   |
-| `batch_size`             | integer        | `32`    | Batch size for embedding generation                               |
-| `show_download_progress` | boolean        | `false` | Show model download progress                                      |
-| `cache_dir`              | string \| null | `null`  | Custom cache directory (defaults to `~/.cache/xberg/embeddings/`) |
-| `acceleration`           | table \| null  | `null`  | Hardware acceleration for the embedding ONNX model               |
-| `max_embed_duration_secs`| int \| null    | `60`    | Per-`embed()` timeout for the `plugin` model variant             |
+| Option                   | Type           | Default                      | Description                                                                                                                          |
+| ------------------------ | -------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `model`                  | table          | preset `gte-modernbert-base` | Embedding model (tagged enum, see below). Defaults to the `gte-modernbert-base` preset (`balanced` is still a selectable preset)     |
+| `normalize`              | boolean        | `true`                       | Normalize embedding vectors (recommended for cosine similarity)                                                                      |
+| `batch_size`             | integer        | `32`                         | Batch size for embedding generation                                                                                                  |
+| `dimensions`             | int \| null    | `null`                       | Shorten every vector to this many values; hosted models are also asked for this size. `0` or more than the model returns is an error |
+| `show_download_progress` | boolean        | `false`                      | Show model download progress                                                                                                         |
+| `cache_dir`              | string \| null | `null`                       | Custom cache directory (defaults to `~/.cache/xberg/embeddings/`)                                                                    |
+| `acceleration`           | table \| null  | `null`                       | Hardware acceleration for the embedding ONNX model                                                                                   |
+| `embed_timeout_secs`     | int            | `60`                         | Time limit of an embed call, for preset, custom, hosted and plugin models; `0` disables it                                           |
 
 The `[chunking.embedding.model]` table is a tagged enum keyed on `type`:
 
-| `type`     | Fields                          | Description                                            |
-| ---------- | ------------------------------- | ----------------------------------------------------- |
-| `preset`   | `name` (e.g. `"balanced"`)      | Built-in preset model (recommended)                   |
-| `custom`   | `model_id`, `dimensions`        | Custom ONNX model from HuggingFace                    |
-| `llm`      | `llm` (LlmConfig)               | Provider-hosted embedding model via liter-llm         |
-| `plugin`   | `name`                          | In-process backend registered via the plugin system  |
+| `type`   | Fields                     | Description                                         |
+| -------- | -------------------------- | --------------------------------------------------- |
+| `preset` | `name` (e.g. `"balanced"`) | Built-in preset model (recommended)                 |
+| `custom` | `model_id`, `dimensions`   | Custom ONNX model from HuggingFace                  |
+| `llm`    | `llm` (LlmConfig)          | Provider-hosted embedding model via liter-llm       |
+| `plugin` | `name`                     | In-process backend registered via the plugin system |
 
 ### Keywords Configuration
 
@@ -331,15 +322,15 @@ min_score = 0.0
 language = "en"
 ```
 
-| Option         | Type            | Default  | Description                                              |
-| -------------- | --------------- | -------- | ------------------------------------------------------- |
-| `algorithm`    | string          | `"yake"` | Keyword extraction algorithm: `yake` or `rake`          |
-| `max_keywords` | integer         | `10`     | Maximum keywords to extract                             |
-| `min_score`    | float           | `0.0`    | Minimum relevance score (range is algorithm-specific)  |
+| Option         | Type              | Default  | Description                                                                                                        |
+| -------------- | ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------ |
+| `algorithm`    | string            | `"yake"` | Keyword extraction algorithm: `yake` or `rake`                                                                     |
+| `max_keywords` | integer           | `10`     | Maximum keywords to extract                                                                                        |
+| `min_score`    | float             | `0.0`    | Minimum relevance score (range is algorithm-specific)                                                              |
 | `ngram_range`  | array `[min,max]` | `[1, 3]` | N-gram range. Config-file/Rust-only — `alef(skip)` so it is absent from the generated language-binding dataclasses |
-| `language`     | string \| null  | `"en"`   | Language code for stopword filtering (`null` = no filtering) |
-| `yake_params`  | table \| null   | `null`   | YAKE tuning: `window_size` (default `2`)               |
-| `rake_params`  | table \| null   | `null`   | RAKE tuning: `min_word_length` (`1`), `max_words_per_phrase` (`3`) |
+| `language`     | string \| null    | `"en"`   | Language code for stopword filtering (`null` = no filtering)                                                       |
+| `yake_params`  | table \| null     | `null`   | YAKE tuning: `window_size` (default `2`)                                                                           |
+| `rake_params`  | table \| null     | `null`   | RAKE tuning: `min_word_length` (`1`), `max_words_per_phrase` (`3`)                                                 |
 
 ### Token Reduction
 
@@ -349,10 +340,10 @@ mode = "off"
 preserve_important_words = true
 ```
 
-| Option                     | Type    | Default | Description                                              |
-| -------------------------- | ------- | ------- | ------------------------------------------------------- |
+| Option                     | Type    | Default | Description                                               |
+| -------------------------- | ------- | ------- | --------------------------------------------------------- |
 | `mode`                     | string  | `"off"` | Mode: `off`, `light`, `moderate`, `aggressive`, `maximum` |
-| `preserve_important_words` | boolean | `true`  | Preserve important words (capitalized, technical terms) |
+| `preserve_important_words` | boolean | `true`  | Preserve important words (capitalized, technical terms)   |
 
 ### Language Detection
 
@@ -379,12 +370,12 @@ strip_repeating_text = true
 include_watermarks = false
 ```
 
-| Option                 | Type    | Default | Description                                         |
-| ---------------------- | ------- | ------- | -------------------------------------------------- |
-| `include_headers`      | boolean | `false` | Include running headers in output                  |
-| `include_footers`      | boolean | `false` | Include running footers in output                  |
-| `strip_repeating_text` | boolean | `true`  | Enable the cross-page repeating-text detector      |
-| `include_watermarks`   | boolean | `false` | Include watermark text in output                   |
+| Option                 | Type    | Default | Description                                   |
+| ---------------------- | ------- | ------- | --------------------------------------------- |
+| `include_headers`      | boolean | `false` | Include running headers in output             |
+| `include_footers`      | boolean | `false` | Include running footers in output             |
+| `strip_repeating_text` | boolean | `true`  | Enable the cross-page repeating-text detector |
+| `include_watermarks`   | boolean | `false` | Include watermark text in output              |
 
 ### Post-Processor
 
@@ -393,11 +384,11 @@ include_watermarks = false
 enabled = true
 ```
 
-| Option                | Type           | Default | Description                                     |
-| --------------------- | -------------- | ------- | ----------------------------------------------- |
-| `enabled`             | boolean        | `true`  | Enable post-processors                          |
-| `enabled_processors`  | array \| null  | `null`  | Whitelist of processor names (`null` = all)     |
-| `disabled_processors` | array \| null  | `null`  | Blacklist of processor names (`null` = none)    |
+| Option                | Type          | Default | Description                                  |
+| --------------------- | ------------- | ------- | -------------------------------------------- |
+| `enabled`             | boolean       | `true`  | Enable post-processors                       |
+| `enabled_processors`  | array \| null | `null`  | Whitelist of processor names (`null` = all)  |
+| `disabled_processors` | array \| null | `null`  | Blacklist of processor names (`null` = none) |
 
 ### Security Limits
 
@@ -408,18 +399,18 @@ max_compression_ratio = 100
 max_files_in_archive = 10000
 ```
 
-| Option                  | Type    | Default      | Description                                          |
-| ----------------------- | ------- | ------------ | --------------------------------------------------- |
-| `max_archive_size`      | integer | `524288000`  | Max uncompressed archive size (500 MB)              |
-| `max_compression_ratio` | integer | `100`        | Max compression ratio before flagging a bomb (100:1) |
-| `max_files_in_archive`  | integer | `10000`      | Max files in an archive                             |
-| `max_nesting_depth`     | integer | `1024`       | Max nesting depth for structures                    |
-| `max_entity_length`     | integer | `1048576`    | Max length of a single XML entity/token (1 MiB)     |
-| `max_content_size`      | integer | `104857600`  | Max string growth per document (100 MB)             |
-| `max_iterations`        | integer | `10000000`   | Max iterations per operation                        |
-| `max_xml_depth`         | integer | `1024`       | Max XML depth                                       |
-| `max_table_cells`       | integer | `100000`     | Max cells per table                                 |
-| `max_html_elements`     | integer | `1000000`    | Max approximate markup tags in HTML input           |
+| Option                  | Type    | Default     | Description                                          |
+| ----------------------- | ------- | ----------- | ---------------------------------------------------- |
+| `max_archive_size`      | integer | `524288000` | Max uncompressed archive size (500 MB)               |
+| `max_compression_ratio` | integer | `100`       | Max compression ratio before flagging a bomb (100:1) |
+| `max_files_in_archive`  | integer | `10000`     | Max files in an archive                              |
+| `max_nesting_depth`     | integer | `1024`      | Max nesting depth for structures                     |
+| `max_entity_length`     | integer | `1048576`   | Max length of a single XML entity/token (1 MiB)      |
+| `max_content_size`      | integer | `104857600` | Max string growth per document (100 MB)              |
+| `max_iterations`        | integer | `10000000`  | Max iterations per operation                         |
+| `max_xml_depth`         | integer | `1024`      | Max XML depth                                        |
+| `max_table_cells`       | integer | `100000`    | Max cells per table                                  |
+| `max_html_elements`     | integer | `1000000`   | Max approximate markup tags in HTML input            |
 
 ### URL Ingestion
 
@@ -430,32 +421,32 @@ allow_local_file_inputs = true
 allow_file_uris = true
 ```
 
-| Option                         | Type           | Default  | Description                                          |
-| ------------------------------ | -------------- | -------- | --------------------------------------------------- |
-| `mode`                         | string         | `"auto"` | URL extraction mode: `auto`, `document`, `crawl`    |
-| `document_url_pattern`         | string \| null | `null`   | Regex filter for document-discovered URLs           |
-| `max_document_urls_per_result` | int \| null    | `100`    | Max URLs followed per extraction result             |
-| `max_total_urls`               | int \| null    | `1000`   | Max URLs followed across the whole call             |
-| `allow_local_file_inputs`      | boolean        | `true`   | Allow bare local filesystem path inputs             |
-| `allow_file_uris`              | boolean        | `true`   | Allow local `file://` URI inputs                    |
+| Option                         | Type           | Default  | Description                                      |
+| ------------------------------ | -------------- | -------- | ------------------------------------------------ |
+| `mode`                         | string         | `"auto"` | URL extraction mode: `auto`, `document`, `crawl` |
+| `document_url_pattern`         | string \| null | `null`   | Regex filter for document-discovered URLs        |
+| `max_document_urls_per_result` | int \| null    | `100`    | Max URLs followed per extraction result          |
+| `max_total_urls`               | int \| null    | `1000`   | Max URLs followed across the whole call          |
+| `allow_local_file_inputs`      | boolean        | `true`   | Allow bare local filesystem path inputs          |
+| `allow_file_uris`              | boolean        | `true`   | Allow local `file://` URI inputs                 |
 
 ## Per-Input Configuration (`ExtractInput.config`)
 
 Per-input overrides are no longer a separate batch function. Each `ExtractInput` carries an optional `config` field of type `FileExtractionConfig` — every field is `Option<T>` (`None` = use the batch-level default). Overrides are merged onto the batch `ExtractionConfig` per input: `Some(value)` replaces the batch default; `None` falls through.
 
 ```python
-from xberg import extract_batch, ExtractInput, FileExtractionConfig
+from xberg import ChunkingConfig, ExtractInput, ExtractionConfig, FileExtractionConfig, extract_batch
 
 result = await extract_batch(
     [
-        ExtractInput(uri="scan.pdf", config=FileExtractionConfig(force_ocr=True)),
+        ExtractInput(uri="scan.pdf", config=FileExtractionConfig(ocr_mode="force")),
         ExtractInput(uri="report.docx"),  # uses batch defaults
     ],
-    config={"chunking": {"max_characters": 1000}},  # batch-level default
+    ExtractionConfig(chunking=ChunkingConfig(max_size=1000)),  # batch-level default
 )
 ```
 
-**Overridable fields:** `enable_quality_processing`, `ocr`, `force_ocr`, `force_ocr_pages`, `disable_ocr`, `xberg-chunking`, `content_filter`, `images`, `pdf_options`, `token_reduction`, `language_detection`, `pages`, `keywords`, `postprocessor`, `html_output` (and `html_options`), `result_format`, `output_format`, `include_document_structure`, `layout`, `transcription`, `timeout_secs`, `tree_sitter`, `structured_extraction`, `url`, `ner`, `redaction`, `summarization`, `translation`, `page_classification`, `captioning`, `qr_codes`.
+**Overridable fields:** `mime_detection_policy`, `enable_quality_processing`, `ocr`, `ocr_mode`, `ocr_near_empty_fallback`, `ocr_scanned_page_quality_gate`, `ocr_embedded_images`, `chunking`, `content_filter`, `images`, `pdf_options`, `token_reduction`, `language_detection`, `pages`, `keywords`, `postprocessor`, `html_output` (and `html_options`), `result_format`, `output_format`, `escape_markdown`, `table_anchors`, `include_document_structure`, `strict_parse`, `jupyter_cell_rendering`, `apply_notebook_cell_tags`, `layout`, `transcription`, `extraction_timeout_secs`, `tree_sitter`, `structured_extraction`, `url`, `ner`, `redaction`, `summarization`, `translation`, `page_classification`, `chunk_classification`, `captioning`, `image_classification`, `qr_codes`, `spreadsheet_options`, `email`, `csv`, `geojson`. A per-input `ocr_mode` replaces the batch mode as a whole.
 
 **Batch-level only (not overridable per input):** `max_concurrent_extractions`, `use_cache`, `acceleration`, `security_limits`.
 
@@ -463,13 +454,13 @@ result = await extract_batch(
 
 ## Naming Conventions
 
-| Context              | Convention | Example                                                |
-| -------------------- | ---------- | ----------------------------------------------------- |
-| Python               | snake_case | `max_characters`, `pdf_options`, `use_cache`          |
-| Node.js / TypeScript | camelCase  | `maxCharacters`, `pdfOptions`, `useCache`             |
-| Rust                 | snake_case | `max_characters`, `pdf_options`, `use_cache`          |
-| TOML / YAML / JSON   | snake_case | `max_characters`, `pdf_options`, `use_cache`          |
-| CLI flags            | kebab-case | `--output-format`, `--config`                         |
+| Context              | Convention | Example                                |
+| -------------------- | ---------- | -------------------------------------- |
+| Python               | snake_case | `max_size`, `pdf_options`, `use_cache` |
+| Node.js / TypeScript | camelCase  | `maxSize`, `pdfOptions`, `useCache`    |
+| Rust                 | snake_case | `max_size`, `pdf_options`, `use_cache` |
+| TOML / YAML / JSON   | snake_case | `max_size`, `pdf_options`, `use_cache` |
+| CLI flags            | kebab-case | `--content-format`, `--config`         |
 
 When switching between languages:
 
@@ -478,41 +469,53 @@ When switching between languages:
 
 ## Environment Variables
 
-`ExtractionConfig::apply_env_overrides()` applies these at runtime (highest precedence). Unset variables are ignored; invalid values raise a validation error.
+`ExtractionConfig::apply_env_overrides()` applies these at runtime (highest precedence). Unset variables are ignored; invalid values raise a validation error. A variable never creates a config section: when the section it maps into is absent, it is ignored with a warning (`XBERG_LLM_API_KEY` and `XBERG_LLM_BASE_URL` also apply to `ocr.vlm_config`).
 
-| Variable                       | Maps to                                   | Notes                                              |
-| ------------------------------ | ----------------------------------------- | -------------------------------------------------- |
-| `XBERG_OCR_LANGUAGE`           | `ocr.language`                            | ISO 639 code, e.g. `eng`, `fra`, `deu`             |
-| `XBERG_OCR_BACKEND`            | `ocr.backend`                             | `tesseract`, `paddleocr`/`paddle-ocr`, `vlm`       |
-| `XBERG_CHUNKING_MAX_CHARS`     | `chunking.max_characters`                 | Positive integer (env var name keeps `MAX_CHARS`)  |
-| `XBERG_CHUNKING_MAX_OVERLAP`   | `chunking.overlap`                        | Non-negative integer                               |
-| `XBERG_CHUNKING_TOKENIZER`     | `chunking.sizing` (tokenizer)             | Requires the `chunking-tokenizers` feature         |
-| `XBERG_CACHE_ENABLED`          | `use_cache`                               | `true` / `false`                                   |
-| `XBERG_DISABLE_OCR`            | `disable_ocr`                             | `true`/`1` or `false`/`0`                           |
-| `XBERG_TOKEN_REDUCTION_MODE`   | `token_reduction.mode`                    | `off`, `light`, `moderate`, `aggressive`, `maximum` |
-| `XBERG_OUTPUT_FORMAT`          | `output_format`                           | `plain`, `markdown`, `djot`, `html`, ...           |
-| `XBERG_LLM_MODEL`              | `structured_extraction.llm.model`         | e.g. `openai/gpt-4o`                               |
-| `XBERG_LLM_API_KEY`            | `structured_extraction.llm.api_key`       |                                                    |
-| `XBERG_LLM_BASE_URL`           | `structured_extraction.llm.base_url`      |                                                    |
-| `XBERG_VLM_OCR_MODEL`          | `ocr.vlm_config.model`                     | Vision-model OCR                                    |
-| `XBERG_VLM_EMBEDDING_MODEL`    | `chunking.embedding.model` (llm variant)  | Mutually exclusive with `XBERG_EMBEDDING_PLUGIN_NAME` |
-| `XBERG_EMBEDDING_PLUGIN_NAME`  | `chunking.embedding.model` (plugin variant) | Mutually exclusive with `XBERG_VLM_EMBEDDING_MODEL` |
-| `XBERG_HOST`                   | server bind address (serve command)       | e.g. `127.0.0.1`                                   |
-| `XBERG_PORT`                   | server port (serve command)               | e.g. `8080`                                        |
+| Variable                      | Maps to                                     | Notes                                                     |
+| ----------------------------- | ------------------------------------------- | --------------------------------------------------------- |
+| `XBERG_OCR_LANGUAGE`          | `ocr.language`                              | ISO 639 code, e.g. `eng`, `fra`, `deu`                    |
+| `XBERG_OCR_BACKEND`           | `ocr.backend`                               | `tesseract`, `paddleocr`/`paddle-ocr`, `vlm`              |
+| `XBERG_CHUNKING_MAX_SIZE`     | `chunking.max_size`                         | Positive integer                                          |
+| `XBERG_CHUNKING_OVERLAP`      | `chunking.overlap`                          | Non-negative integer                                      |
+| `XBERG_CHUNKING_TOKENIZER`    | `chunking.sizing` (tokenizer)               | Requires the `chunking-tokenizers` feature                |
+| `XBERG_CACHE_ENABLED`         | `use_cache`                                 | `true` / `false`                                          |
+| `XBERG_DISABLE_OCR`           | `ocr_mode` (`disabled` when true)           | `true`/`1` or `false`/`0`                                 |
+| `XBERG_TOKEN_REDUCTION_MODE`  | `token_reduction.mode`                      | `off`, `light`, `moderate`, `aggressive`, `maximum`       |
+| `XBERG_OUTPUT_FORMAT`         | `output_format`                             | `plain`, `markdown`, `djot`, `html`, ... (case-sensitive) |
+| `XBERG_LLM_MODEL`             | `structured_extraction.llm.model`           | e.g. `openai/gpt-4o`                                      |
+| `XBERG_LLM_API_KEY`           | `structured_extraction.llm.api_key`         |                                                           |
+| `XBERG_LLM_BASE_URL`          | `structured_extraction.llm.base_url`        |                                                           |
+| `XBERG_VLM_OCR_MODEL`         | `ocr.vlm_config.model`                      | Vision-model OCR                                          |
+| `XBERG_VLM_EMBEDDING_MODEL`   | `chunking.embedding.model` (llm variant)    | Mutually exclusive with `XBERG_EMBEDDING_PLUGIN_NAME`     |
+| `XBERG_EMBEDDING_PLUGIN_NAME` | `chunking.embedding.model` (plugin variant) | Mutually exclusive with `XBERG_VLM_EMBEDDING_MODEL`       |
+| `XBERG_HOST`                  | server bind address (serve command)         | e.g. `127.0.0.1`                                          |
+| `XBERG_PORT`                  | server port (serve command)                 | e.g. `8080`                                               |
 
 ## Configuration Merging
 
 For the CLI, sources are merged in priority order (highest to lowest):
 
-1. **Individual CLI flags** (e.g. `--ocr`, `--output-format`)
+1. **Individual CLI flags** (e.g. `--ocr`, `--content-format`)
 2. **Inline JSON config** (`--config-json` / `--config-json-base64`) — field-level merge
 3. **Configuration file** (`--config path`)
 4. **Auto-discovered config** (`xberg.{toml,yaml,yml,json}` in cwd/parents)
 5. **Defaults**
 
-Environment variable overrides (`apply_env_overrides`) are applied on top of the loaded config.
+`serve`, `mcp` and `doctor` apply the environment variables (`apply_env_overrides`) on top of the loaded config. `extract` and `batch` read only `XBERG_OCR_TESSDATA_MODEL`, applied between inline JSON and flags, and `XBERG_LLM_API_KEY` for unset `api_key` fields.
 
 ## Example Configurations
+
+### Process Limits
+
+A config file may also hold `[concurrency]` (`max_threads`, `max_concurrent_ocr`). It sizes the whole process, is read
+by the CLI and the servers, and is not a field of `ExtractionConfig`. Rust callers use `configure_runtime` before the
+first extraction.
+
+```toml
+[concurrency]
+max_threads = 4
+max_concurrent_ocr = 2
+```
 
 ### Minimal Configuration
 
@@ -529,7 +532,6 @@ language = ["eng"]
 
 ```toml
 use_cache = true
-force_ocr = false
 
 [ocr]
 backend = "tesseract"
@@ -559,7 +561,7 @@ target_dpi = 300
 
 ```toml
 [chunking]
-max_characters = 800
+max_size = 800
 overlap = 150
 chunker_type = "markdown"
 
@@ -580,7 +582,7 @@ max_keywords = 15
 
 Critical config-file keys (verify against the source structs when adding options):
 
-- `max_characters` (chunk size; default `1000`)
+- `max_size` (chunk size; default `1000`)
 - `overlap` (chunk overlap; default `200`)
 - `chunker_type`, `table_chunking`, `sizing`
 - `enable_table_detection`, `table_min_confidence`, `table_column_threshold`, `table_row_threshold_ratio`

@@ -75,7 +75,7 @@ let config = RerankerConfig {
     ..Default::default()
 };
 
-let results = rerank(query, documents, &config)?;
+let results = rerank(query, &documents, &config)?;
 for r in results {
     println!("#{}: {:.3} — {}", r.index, r.score, r.document);
 }
@@ -217,13 +217,17 @@ register_reranker_backend(MyReranker())
 config = RerankerConfig(model=RerankerModelType(type="plugin", name="my-reranker"))
 ```
 
-The Plugin variant loads no ONNX Runtime model, but the rerank dispatch is still gated behind the `reranker` feature. On no-ORT targets — WebAssembly and the Android x86_64 emulator — `rerank` and `rerank_async` compile to stubs that return an error, so the Plugin variant is not available there.
+The Plugin variant loads no ONNX Runtime model, but the rerank dispatch is still gated behind the `reranker` feature. On no-ORT targets — WebAssembly, Android and iOS — `rerank` and `rerank_async` compile to stubs that return an error, so the Plugin variant is not available there.
 
 ## Async execution and Tokio runtimes
 
 `rerank_async` is the async counterpart to `rerank`. For the Preset and Custom (ONNX) paths it offloads the blocking inference to Tokio's blocking thread pool via `spawn_blocking`, keeping the async executor free; for the Llm and Plugin backends it awaits the backend directly.
 
 The synchronous `rerank` entry point drives Llm and Plugin backends by blocking on their async work. It cannot run inside a **current-thread** Tokio runtime — doing so returns an error telling you to call `rerank_async` or build a multi-thread runtime. The Preset and Custom (ONNX) paths carry no such restriction and run on any runtime or none.
+
+## Time limits
+
+`RerankerConfig.rerank_timeout_secs` limits one rerank call for every model type. The default is 60 seconds, and an expired limit returns a `Timeout` error. The clock starts once a local model is loaded; an async call that queues behind a first call still loading its model does spend its limit on that wait. Raise the limit for a large candidate set on a CPU, or set it to `0` to disable it. It is not enforced on wasm32.
 
 ## Performance notes
 

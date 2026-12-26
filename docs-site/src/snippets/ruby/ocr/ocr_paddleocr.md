@@ -4,7 +4,7 @@ require 'xberg'
 config = Xberg::ExtractionConfig.new(
   ocr: Xberg::OcrConfig.new(
     backend: 'paddleocr',
-    language: 'eng'
+    language: ['eng']
     # model_tier: 'server' # for max accuracy
   )
 )

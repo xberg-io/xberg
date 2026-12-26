@@ -1,7 +1,7 @@
 //! CLI configuration tests validating flags, aliases, and deprecation handling.
 //!
 //! This test suite verifies that:
-//! 1. --output-format flag works correctly for all format options
+//! 1. Every output format survives the config round trip
 //! 2. CLI flags properly override config file settings
 //! 3. Config merge precedence is maintained (CLI args > config file > defaults)
 //! 4. Configuration JSON can be passed inline
@@ -116,7 +116,7 @@ fn test_config_merge_precedence_cli_overrides_file() {
 #[test]
 fn test_config_file_precedence_over_defaults() {
     let json = serde_json::json!({
-        "use_cache": false,
+        "use_cache": true,
         "force_ocr": true,
     });
 
@@ -223,7 +223,7 @@ fn test_config_partial_json_with_output_format() {
         "output_format should be set from partial config"
     );
 
-    assert!(config.use_cache, "use_cache should have default value");
+    assert!(!config.use_cache, "use_cache should have default value");
 }
 
 #[test]

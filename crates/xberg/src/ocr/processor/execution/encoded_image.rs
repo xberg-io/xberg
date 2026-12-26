@@ -457,7 +457,9 @@ impl Preparation<'_> {
             return Ok(None);
         };
         dpi_workspace::largest_feasible_upscale(lower, upper, |target| {
+            // The workspace limit outranks `min_dpi`, which would lift a low candidate again. ~keep
             dpi_config.target_dpi = target;
+            dpi_config.min_dpi = target;
             let dimensions = normalized_image_dimensions(width, height, &dpi_config, Some(source_dpi));
             let native_peak = self.phase_peak(dimensions.0, dimensions.1, Some(policy))?;
             let native_limit = if dimensions == (width, height) {
@@ -512,6 +514,7 @@ impl Preparation<'_> {
     ) -> crate::Result<PreparedOcrImage> {
         let images = ImageExtractionConfig {
             auto_adjust_dpi: Some(false),
+            min_dpi: Some(target_dpi),
             ..self.images.cloned().unwrap_or_default()
         };
         let bounded_policy = ImagePreprocessingConfig {

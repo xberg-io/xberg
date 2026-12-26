@@ -84,7 +84,6 @@ fn plain_page_payload(result: &ExtractedDocument) -> bool {
     result.formulas.is_empty()
         && result.document.is_none()
         && result.internal_document.is_none()
-        && result.djot_content.is_none()
         && result.elements.as_ref().is_none_or(Vec::is_empty)
         && result.annotations.as_ref().is_none_or(Vec::is_empty)
         && result.uris.as_ref().is_none_or(Vec::is_empty)
@@ -366,10 +365,10 @@ pub(super) fn keep_unread_words(
             .iter()
             .map(|(_, word)| word.text.split_whitespace().count())
             .sum::<usize>();
-        result
-            .metadata
-            .additional
-            .insert("word_count".into(), (count as usize + added).into());
+        result.metadata.additional.insert(
+            crate::types::metadata_keys::WORD_COUNT.into(),
+            (count as usize + added).into(),
+        );
     }
     if let Some(document) = result.ocr_internal_document.as_mut() {
         for (rect, word) in &words {

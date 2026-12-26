@@ -190,7 +190,7 @@ pub(crate) async fn extract_path_blocking(
         parse(&bytes, &mime_type, &config)
     })
     .await
-    .map_err(|error| crate::XbergError::parsing(format!("Document extraction task failed: {error}")))?
+    .map_err(crate::core::runtime::join_error)?
 }
 
 /// Lengths of the payloads a bytes extractor copied for a blocking-task hop (tests only).
@@ -416,14 +416,11 @@ mod tests {
         let config = crate::core::config::ExtractionConfig::default();
         for (len, offloaded) in [(OFFLOAD_MIN_TEXT_BYTES, true), (OFFLOAD_MIN_TEXT_BYTES - 1, false)] {
             let config = config.clone();
-            let (caller, doc) = block_on_shared_runtime(
-                async move {
-                    let caller = std::thread::current().id();
-                    let doc = extract_bytes_offloaded(&vec![b'x'; len], "text/plain", &config, record_thread).await;
-                    (caller, doc)
-                },
-                None,
-            )
+            let (caller, doc) = block_on_shared_runtime(async move {
+                let caller = std::thread::current().id();
+                let doc = extract_bytes_offloaded(&vec![b'x'; len], "text/plain", &config, record_thread).await;
+                (caller, doc)
+            })
             .unwrap();
             let doc = doc.unwrap();
             let parsed_on = PARSE_THREAD.lock().unwrap().take().unwrap();

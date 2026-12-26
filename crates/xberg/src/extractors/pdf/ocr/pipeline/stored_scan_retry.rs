@@ -18,13 +18,13 @@ pub(super) fn eligible(config: &ExtractionConfig, page: u32) -> bool {
         && !crate::image::dpi::images_block_is_set(config.images.as_ref())
         && !config.use_layout_for_markdown
         && config.ocr.as_ref().is_some_and(|ocr| {
-            ocr.backend == "tesseract"
-                && ocr.language.as_slice() == ["eng"]
+            crate::plugins::registry::uses_stock_tesseract_profile(config.plugins(), &ocr.backend)
+                && crate::ocr_language::is_default_language(&ocr.language)
                 && ocr.pipeline.is_none()
                 && !ocr.has_tuning_backend_options()
                 && ocr.tesseract_config.is_none()
+                && ocr.preprocessing.is_none()
                 && ocr.vlm_fallback == crate::core::config::VlmFallbackPolicy::Disabled
-                && ocr.auto_rotate != Some(true)
         })
 }
 
@@ -124,6 +124,9 @@ async fn retry(
     let Some(scan) = certified_scan(doc, page, render, &limits, config)? else {
         return Ok(None);
     };
+    if !config.admit_optional_ocr_read(page) {
+        return Ok(None);
+    }
     let candidate = read_stored_scan(doc, page, &scan, config).await?;
     super::super::super::ensure_pdf_not_cancelled(config)?;
     let accepted = primary
@@ -180,9 +183,17 @@ pub(super) async fn maybe_retry(
         Err(failed) if matches!(failed.error, crate::XbergError::Cancelled) => Err(failed),
         Err(failed) => {
             tracing::debug!(page, error = %failed.error, "stored JPEG OCR retry kept the rendered read");
-            Ok(primary)
+            Ok(keep_rendered_read(primary, &failed.error))
         }
     }
+}
+
+fn keep_rendered_read(mut primary: OcrPipelineOutput, error: &crate::XbergError) -> OcrPipelineOutput {
+    let doc = primary
+        .3
+        .get_or_insert_with(|| super::ocr_pipeline_text_document(&primary.0));
+    crate::extractors::image::optional_read_failed(&mut doc.processing_warnings, "stored scan", error);
+    primary
 }
 
 async fn read_stored_scan(
@@ -275,15 +286,7 @@ pub(super) fn place_in_render_frame(
     for element in result.ocr_elements.iter_mut().flatten() {
         super::undo_ocr_element_geometry(&mut element.geometry, transform);
     }
-    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
-    result
-        .metadata
-        .additional
-        .insert(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), scan.render.0.into());
-    result
-        .metadata
-        .additional
-        .insert(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(), scan.render.1.into());
+    crate::ocr_receipt::set_processed_size(&mut result.metadata.additional, scan.render.0, scan.render.1);
     Ok(())
 }
 

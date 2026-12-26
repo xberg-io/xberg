@@ -329,7 +329,7 @@ fn a_time_limit_in_an_added_read_keeps_the_read_on_grey() {
             ..Default::default()
         }),
         use_cache: false,
-        extraction_timeout_secs: Some(limit),
+        extraction_timeout_secs: limit,
         ..Default::default()
     };
 
@@ -366,14 +366,12 @@ fn a_time_limit_drops_added_reads_only() {
                 ..Default::default()
             }),
             use_cache: false,
-            extraction_timeout_secs: Some(limit),
-            concurrency: Some(xberg::core::config::ConcurrencyConfig {
-                max_threads: Some(max_threads),
-                ..Default::default()
-            }),
+            extraction_timeout_secs: limit,
             ..Default::default()
         };
-        extract_uri_document_blocking(&path, Some("application/pdf"), &config)
+        let pdf = std::fs::read(&path).expect("read the PDF");
+        let options = xberg::cancellation::ExtractOptions::new().with_max_threads(max_threads);
+        helpers::extract_bytes_document_with_options_blocking(&pdf, "application/pdf", &config, &options)
     };
 
     let all_first_reads_done = extract(8);

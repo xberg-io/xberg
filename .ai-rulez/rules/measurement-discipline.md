@@ -21,13 +21,13 @@ conclusion in this codebase; all three are cheap to avoid.
 whenever the dropped material was the low-quality part, so a change that deletes real content can
 look like an improvement. Judge by the absolute count of the good thing — valid words, correct
 rows, passing cases — not by its share. A measured example: scoring an OCR change by
-dictionary-valid-word *ratio* gave a 8-8 tie across 16 documents; scoring the same outputs by
-absolute valid-word *count* gave 15-1 against the change, at −22.8%. One document read 406 → 225
+dictionary-valid-word _ratio_ gave a 8-8 tie across 16 documents; scoring the same outputs by
+absolute valid-word _count_ gave 15-1 against the change, at −22.8%. One document read 406 → 225
 valid words while its ratio rose 0.9355 → 0.9657.
 
 **A sample selected by largest delta is the tail, not the population.** Reporting its magnitude as
 typical overstates the effect, often by an order of magnitude. Characterise the distribution —
-median, count beyond a threshold, and how many cases moved the *other* way — before quoting any
+median, count beyond a threshold, and how many cases moved the _other_ way — before quoting any
 single number. The same change can be net-positive overall and severely damaging to a small tail;
 both facts belong in the report, and a lone headline number will misrepresent one of them.
 

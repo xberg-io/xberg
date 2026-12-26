@@ -1,5 +1,6 @@
 use crate::core::config::{ExtractionConfig, OcrConfig};
 use crate::extractors::security::SecurityLimits;
+use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;
 use lopdf::{Document, Object, Stream, dictionary};
@@ -111,21 +112,13 @@ fn noisy_read(final_dpi: i32) -> ExtractedDocument {
     }
 }
 
-pub(super) struct Guard;
-impl Drop for Guard {
-    fn drop(&mut self) {
-        let _ = crate::plugins::unregister_ocr_backend(BACKEND);
-    }
-}
-
-pub(super) fn observer(reply: Reply) -> (Guard, Records) {
+pub(super) fn observer(reply: Reply) -> (Arc<PluginSet>, Records) {
     let records = Arc::new(Mutex::new(Vec::new()));
-    crate::plugins::register_ocr_backend(Arc::new(Observer {
+    let plugins = PluginSet::with_ocr_backends([Arc::new(Observer {
         records: records.clone(),
         reply,
-    }))
-    .unwrap();
-    (Guard, records)
+    })]);
+    (plugins, records)
 }
 
 pub(super) fn config(outer: usize, inner: usize) -> (ExtractionConfig, OcrConfig) {

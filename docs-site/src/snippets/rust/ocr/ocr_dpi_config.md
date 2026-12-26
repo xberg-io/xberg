@@ -1,16 +1,13 @@
 ```rust title="Rust"
-use xberg::{extract, ExtractionConfig, ExtractInput, ImagePreprocessingConfig, OcrConfig, TesseractConfig};
+use xberg::{extract, ExtractionConfig, ExtractInput, ImagePreprocessingConfig, OcrConfig};
 
 #[tokio::main]
 async fn main() -> xberg::Result<()> {
     let config = ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
-            tesseract_config: Some(TesseractConfig {
-                preprocessing: Some(ImagePreprocessingConfig {
-                    target_dpi: 300,
-                    ..Default::default()
-                }),
+            preprocessing: Some(ImagePreprocessingConfig {
+                target_dpi: 300,
                 ..Default::default()
             }),
             ..Default::default()

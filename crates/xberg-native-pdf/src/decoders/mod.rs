@@ -13,8 +13,8 @@
 //! Decoders can be chained together in a filter pipeline.
 
 use crate::error::{Error, Result};
+use crate::limits::{DEFAULT_MAX_DECOMPRESSION_RATIO, ResourceLimits};
 use crate::object::Object;
-use crate::parser_config::ParserOptions;
 use std::borrow::Cow;
 
 mod ascii85;
@@ -42,18 +42,7 @@ pub use lzw::LzwDecoder;
 pub use predictor::{CcittParams, DecodeParams, PngPredictor, decode_predictor};
 pub use runlength::RunLengthDecoder;
 
-/// Security limits for decompression (decompression bomb protection).
-///
-/// PDF Spec: ISO 32000-1:2008 does not specify decompression limits, but these
-/// are necessary security measures to prevent memory exhaustion attacks.
-///
-/// Default values:
-/// - Max decompression ratio: 100:1 (compressed:decompressed)
-/// - Max decompressed size: [`flate::DEFAULT_MAX_DECOMPRESSED_BYTES`] (256 MB),
-///   overridable by the same environment variable
-const DEFAULT_MAX_DECOMPRESSION_RATIO: u32 = 100;
-
-/// Absolute output cap applied when a caller passes no [`ParserOptions`].
+/// Absolute output cap applied when a caller passes no [`ResourceLimits`].
 ///
 /// This is deliberately the SAME number `FlateDecoder` already enforces on its own
 /// output rather than a second, lower one. A separate 100 MB cap here rejected
@@ -81,16 +70,19 @@ pub(crate) fn default_max_decompressed_size() -> usize {
 }
 
 /// Shared mid-decode bound check for decoders that can expand output far beyond their
-/// input (`RunLengthDecoder`, `LzwDecoder`). Returns an error naming both the observed
+/// input (`RunLengthDecoder`, `LzwDecoder`). Returns an error carrying both the observed
 /// size and the limit as soon as `output_len` crosses `max_output_bytes`; `0` disables
 /// the check. Called after every decoded unit rather than once at the end, so the
 /// decoder can never build more than one unit past the cap (GH#1764). ~keep
 pub(crate) fn check_output_cap(filter_name: &str, output_len: usize, max_output_bytes: usize) -> Result<()> {
     if max_output_bytes > 0 && output_len > max_output_bytes {
-        return Err(Error::Decode(format!(
-            "{filter_name}: output size {output_len} bytes exceeds the {max_output_bytes} byte \
-             safety limit; stream may be a decompression bomb"
-        )));
+        tracing::debug!(filter = filter_name, "decoded output exceeds the byte limit");
+        return Err(Error::LimitExceeded {
+            limit: "decoded_bytes",
+            value: output_len as u64,
+            max: max_output_bytes as u64,
+            filter: stage_filter(filter_name),
+        });
     }
     Ok(())
 }
@@ -131,7 +123,7 @@ pub trait StreamDecoder {
     ///
     /// * `input` - The encoded/compressed data
     /// * `max_output_bytes` - Upper bound on decoded output size, in bytes. `0` disables
-    ///   the check, matching [`crate::parser_config::ParserOptions::max_decompressed_size`]'s
+    ///   the check, matching [`ResourceLimits::max_decompressed_size`]'s
     ///   convention. Decoders whose output cannot exceed their input (pass-through filters,
     ///   the ASCII encodings) may ignore this parameter. `FlateDecoder` enforces its own,
     ///   independently configured cap instead. `RunLengthDecoder` and `LzwDecoder` must honor
@@ -281,17 +273,16 @@ pub fn decode_stream(data: &[u8], filters: &[String]) -> Result<Vec<u8>> {
     decode_stream_with_params(data, filters, None)
 }
 
-/// Decode stream data with parser options (includes decompression bomb protection).
+/// Decode stream data under the given limits.
 ///
-/// This function extends `decode_stream` by supporting parser options for
-/// security limits and strict mode behavior.
+/// This function extends `decode_stream` with caller-chosen resource limits.
 ///
 /// # Arguments
 ///
 /// * `data` - The raw stream data
 /// * `filters` - List of filter names to apply in order
 /// * `params` - Optional decode parameters (for predictors, etc.)
-/// * `options` - Parser options for security limits
+/// * `limits` - Decompression limits
 ///
 /// # Returns
 ///
@@ -302,18 +293,18 @@ pub fn decode_stream(data: &[u8], filters: &[String]) -> Result<Vec<u8>> {
 /// This function includes decompression bomb protection:
 /// - Checks decompression ratio after each filter
 /// - Checks the absolute output size limit after decompression, unconditionally
-/// - Uses limits from `options` or defaults if None
+/// - Uses `limits`, or the defaults if None
 pub fn decode_stream_with_options(
     data: &[u8],
     filters: &[String],
     params: Option<&DecodeParams>,
-    options: Option<&ParserOptions>,
+    limits: Option<&ResourceLimits>,
 ) -> Result<Vec<u8>> {
     decode_stream_with_options_and_expected_size(
         data,
         filters,
         PredictorPlacement::AfterFilters(params),
-        options,
+        limits,
         None,
         None,
     )
@@ -323,14 +314,14 @@ pub(crate) fn decode_complete_form_stream(
     data: &[u8],
     filters: &[String],
     params: Option<&DecodeParams>,
-    options: &ParserOptions,
+    limits: &ResourceLimits,
     lzw_early_changes: &[bool],
 ) -> Result<Vec<u8>> {
     decode_stream_with_options_and_expected_size(
         data,
         filters,
         PredictorPlacement::AfterFilters(params),
-        Some(options),
+        Some(limits),
         None,
         Some(lzw_early_changes),
     )
@@ -339,7 +330,7 @@ pub(crate) fn decode_complete_form_stream(
 fn decode_complete_form_filter(filter: &str, input: &[u8], limit: usize, lzw_early_change: bool) -> Result<Vec<u8>> {
     let canonical = normalize_filter_name(filter)?;
     match canonical {
-        "FlateDecode" => FlateDecoder::default().decode_complete(input, limit),
+        "FlateDecode" => flate_decoder(limit).decode_complete(input, limit),
         "LZWDecode" => lzw::decode_complete(input, limit, lzw_early_change),
         "RunLengthDecode" => runlength::decode(input, limit, true),
         "ASCIIHexDecode" | "ASCII85Decode" => {
@@ -384,12 +375,29 @@ enum PredictorPlacement<'a> {
 /// filter names, not their parameters. ~keep
 pub(crate) const LZW_LATE_CHANGE_FILTER: &str = "LZWDecode/LateChange";
 
+/// The name a limit error gives the filter stage `name`.
+fn stage_filter(name: &str) -> Option<&'static str> {
+    match name {
+        LZW_LATE_CHANGE_FILTER => Some("LZWDecode"),
+        _ => normalize_filter_name(name).ok(),
+    }
+}
+
 pub(crate) fn is_lzw_filter(filter: &str) -> bool {
     matches!(normalize_filter_name(filter), Ok("LZWDecode"))
 }
 
 pub(crate) fn supports_filter_predictor(filter: &str) -> bool {
     matches!(normalize_filter_name(filter), Ok("FlateDecode" | "LZWDecode"))
+}
+
+/// A `FlateDecoder` whose own ceiling follows the caller's limit, so a limit above the default is
+/// honoured and an unbounded call (`0`) has no ceiling.
+fn flate_decoder(output_limit: usize) -> FlateDecoder {
+    match output_limit {
+        0 => FlateDecoder::with_limit(u64::MAX),
+        limit => FlateDecoder::with_limit((limit as u64).saturating_add(1)),
+    }
 }
 
 /// Decode `input` through one filter. A final filter that knows the size its image dictionary
@@ -405,7 +413,10 @@ fn decode_filter(
     }
     match expected_size {
         Some(expected) if matches!(normalize_filter_name(filter_name), Ok("FlateDecode")) => {
-            FlateDecoder::default().decode_presized(input, output_limit, expected)
+            flate_decoder(output_limit).decode_presized(input, output_limit, expected)
+        }
+        _ if matches!(normalize_filter_name(filter_name), Ok("FlateDecode")) => {
+            flate_decoder(output_limit).decode(input, output_limit)
         }
         _ => create_decoder(filter_name).and_then(|decoder| decoder.decode(input, output_limit)),
     }
@@ -415,15 +426,15 @@ fn decode_stream_with_options_and_expected_size(
     data: &[u8],
     filters: &[String],
     predictors: PredictorPlacement<'_>,
-    options: Option<&ParserOptions>,
+    limits: Option<&ResourceLimits>,
     expected_filter_output_size: Option<usize>,
     form_lzw_early_changes: Option<&[bool]>,
 ) -> Result<Vec<u8>> {
-    let max_ratio = options
-        .map(|o| o.max_decompression_ratio)
+    let max_ratio = limits
+        .map(|l| l.max_decompression_ratio)
         .unwrap_or(DEFAULT_MAX_DECOMPRESSION_RATIO);
-    let max_size = options
-        .map(|o| o.max_decompressed_size)
+    let max_size = limits
+        .map(|l| l.max_decompressed_size)
         .unwrap_or_else(default_max_decompressed_size);
 
     let compressed_size = data.len();
@@ -444,10 +455,20 @@ fn decode_stream_with_options_and_expected_size(
             decode_filter(filter_name, &current, output_limit, exempt_size)
         };
         current = Cow::Owned(decoded.map_err(|error| match error {
-            Error::Decode(message) if message.contains("limit") && (max_size == 0 || output_limit < max_size) => {
-                Error::Decode(format!(
-                    "Decompression bomb detected: ratio exceeds limit {max_ratio}:1 (compressed: {compressed_size} bytes): {message}"
-                ))
+            // The crossed byte bound is the one derived from the ratio, so report it as a ratio. A
+            // decoder's own lower cap carries a different `max` and stays a byte limit. ~keep
+            Error::LimitExceeded { value, max, filter, .. }
+                if max_ratio > 0
+                    && compressed_size > 0
+                    && max == output_limit as u64
+                    && (max_size == 0 || output_limit < max_size) =>
+            {
+                Error::LimitExceeded {
+                    limit: "decompression_ratio",
+                    value: value / compressed_size as u64,
+                    max: u64::from(max_ratio),
+                    filter,
+                }
             }
             other => other,
         })?);
@@ -464,23 +485,23 @@ fn decode_stream_with_options_and_expected_size(
         if max_ratio > 0 && compressed_size > 0 && !matches_expected_size {
             let ratio = current.len() as u64 / compressed_size.max(1) as u64;
             if ratio > max_ratio as u64 {
-                return Err(Error::Decode(format!(
-                    "Decompression bomb detected: ratio {}:1 exceeds limit {}:1 (compressed: {} bytes, decompressed: {} bytes)",
-                    ratio,
-                    max_ratio,
-                    compressed_size,
-                    current.len()
-                )));
+                return Err(Error::LimitExceeded {
+                    limit: "decompression_ratio",
+                    value: ratio,
+                    max: u64::from(max_ratio),
+                    filter: stage_filter(filter_name),
+                });
             }
         }
 
         // SECURITY: Check maximum decompressed size ~keep
         if max_size > 0 && current.len() > max_size {
-            return Err(Error::Decode(format!(
-                "Decompression bomb detected: decompressed size {} bytes exceeds limit {} bytes",
-                current.len(),
-                max_size
-            )));
+            return Err(Error::LimitExceeded {
+                limit: "decoded_bytes",
+                value: current.len() as u64,
+                max: max_size as u64,
+                filter: stage_filter(filter_name),
+            });
         }
         if let PredictorPlacement::PerFilter(stages) = predictors
             && let Some(Some(params)) = stages.get(filter_index)
@@ -517,8 +538,8 @@ fn decode_stream_with_options_and_expected_size(
 /// This function extends `decode_stream` by supporting decode parameters
 /// (e.g., PNG predictors) that are applied after the main filters.
 ///
-/// This is the entry point for a stream whose caller has no `ParserOptions` to thread
-/// through and no exact decoded size to state. It delegates to [`decode_stream_with_options`] with `options:
+/// This is the entry point for a stream whose caller has no [`ResourceLimits`] to thread
+/// through and no exact decoded size to state. It delegates to [`decode_stream_with_options`] with `limits:
 /// None` so those callers still get the default decompression-bomb guard
 /// (100:1 ratio, 256 MB output cap by default — overridable via
 /// `XBERG_NATIVE_PDF_MAX_DECOMPRESS_MB`) rather than none at all — without that,
@@ -547,12 +568,13 @@ pub(crate) fn decode_stream_with_params_and_expected_size(
     filters: &[String],
     params: Option<&DecodeParams>,
     expected_filter_output_size: usize,
+    limits: &ResourceLimits,
 ) -> Result<Vec<u8>> {
     decode_stream_with_options_and_expected_size(
         data,
         filters,
         PredictorPlacement::AfterFilters(params),
-        None,
+        Some(limits),
         Some(expected_filter_output_size),
         None,
     )
@@ -563,12 +585,13 @@ pub(crate) fn decode_stream_with_filter_predictors(
     filters: &[String],
     predictors: &[Option<DecodeParams>],
     expected_filter_output_size: Option<usize>,
+    limits: &ResourceLimits,
 ) -> Result<Vec<u8>> {
     decode_stream_with_options_and_expected_size(
         data,
         filters,
         PredictorPlacement::PerFilter(predictors),
-        None,
+        Some(limits),
         expected_filter_output_size,
         None,
     )
@@ -598,10 +621,7 @@ mod tests {
         encoder.write_all(content).unwrap();
         let compressed = encoder.finish().unwrap();
         let filters = ["FlateDecode".to_string()];
-        let options = ParserOptions {
-            max_decompressed_size: content.len(),
-            ..ParserOptions::default()
-        };
+        let options = ResourceLimits::default().with_max_decompressed_size(content.len());
         let strict = |data| decode_complete_form_stream(data, &filters, None, &options, &[]);
         assert_eq!(strict(&compressed).unwrap(), content);
 
@@ -623,7 +643,7 @@ mod tests {
             colors: 1,
             bits_per_component: 8,
         };
-        let options = ParserOptions::default();
+        let options = ResourceLimits::default();
         let decode = |data: &[u8]| decode_complete_form_stream(data, &filters, Some(&params), &options, &[]);
         assert_eq!(decode(b"004142>").unwrap(), b"AB");
         assert!(decode(b"0041420043>").is_err());
@@ -643,6 +663,16 @@ mod tests {
         assert!(decode_complete_form_filter("RL", b"\x02q Q", 3, true).is_err());
         assert_eq!(decode_complete_form_filter("AHx", b"712051>", 3, true).unwrap(), b"q Q");
         assert!(decode_complete_form_filter("AHx", b"712051", 3, true).is_err());
+    }
+
+    #[test]
+    fn flate_ceiling_follows_a_limit_above_the_default() {
+        let above_default = flate::DEFAULT_MAX_DECOMPRESSED_BYTES as usize * 4;
+        assert_eq!(
+            flate_decoder(above_default).max_decompressed_bytes,
+            above_default as u64 + 1
+        );
+        assert_eq!(flate_decoder(0).max_decompressed_bytes, u64::MAX);
     }
 
     #[test]
@@ -743,8 +773,14 @@ mod tests {
         );
 
         let filters = vec!["FlateDecode".to_string()];
-        let result = decode_stream_with_params_and_expected_size(&compressed, &filters, None, DECOMPRESSED_LEN)
-            .expect("a 4.2 MB image stream must decode despite exceeding the ratio limit");
+        let result = decode_stream_with_params_and_expected_size(
+            &compressed,
+            &filters,
+            None,
+            DECOMPRESSED_LEN,
+            &ResourceLimits::default(),
+        )
+        .expect("a 4.2 MB image stream must decode despite exceeding the ratio limit");
         assert_eq!(
             result.len(),
             DECOMPRESSED_LEN,
@@ -762,9 +798,24 @@ mod tests {
         let compressed = encoder.finish().unwrap();
         let filters = vec!["FlateDecode".to_string()];
 
-        let error = decode_stream_with_params_and_expected_size(&compressed, &filters, None, DECOMPRESSED_LEN + 1)
-            .expect_err("a high-ratio stream that does not match the raster dimensions must be rejected");
-        assert!(error.to_string().contains("Decompression bomb detected: ratio"));
+        let error = decode_stream_with_params_and_expected_size(
+            &compressed,
+            &filters,
+            None,
+            DECOMPRESSED_LEN + 1,
+            &ResourceLimits::default(),
+        )
+        .expect_err("a high-ratio stream that does not match the raster dimensions must be rejected");
+        assert!(
+            matches!(
+                error,
+                Error::LimitExceeded {
+                    limit: "decompression_ratio",
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
     }
 
     /// A 2480 x 3506 RGB raster is an A4 page at roughly 300 dpi. Mostly-white
@@ -784,8 +835,14 @@ mod tests {
         assert!(ratio > DEFAULT_MAX_DECOMPRESSION_RATIO as u64);
 
         let filters = vec!["FlateDecode".to_string()];
-        let result = decode_stream_with_params_and_expected_size(&compressed, &filters, None, DECOMPRESSED_LEN)
-            .expect("a bounded 300-dpi RGB scan must not be rejected as a decompression bomb");
+        let result = decode_stream_with_params_and_expected_size(
+            &compressed,
+            &filters,
+            None,
+            DECOMPRESSED_LEN,
+            &ResourceLimits::default(),
+        )
+        .expect("a bounded 300-dpi RGB scan must not be rejected as a decompression bomb");
         assert_eq!(result.len(), DECOMPRESSED_LEN);
     }
 
@@ -810,19 +867,63 @@ mod tests {
         let result = decode_stream_with_options(&compressed, &filters, None, None);
 
         match result {
-            Err(Error::Decode(message)) => {
-                assert!(
-                    message.contains("Decompression bomb detected: ratio"),
-                    "a bomb above the floor and below the absolute cap must be caught by the \
-                     ratio check specifically, got: {message}"
+            Err(Error::LimitExceeded { limit, .. }) => assert_eq!(
+                limit, "decompression_ratio",
+                "a bomb above the floor and below the absolute cap must be caught by the ratio check"
+            ),
+            other => panic!("expected a ratio limit error, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn capped_decode_reports_the_cap() {
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::none());
+        encoder.write_all(&[0u8; 1000]).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let options = ResourceLimits::default().with_max_decompressed_size(64);
+
+        let result = decode_stream_with_options(&compressed, &["FlateDecode".to_string()], None, Some(&options));
+
+        assert!(
+            matches!(
+                result,
+                Err(Error::LimitExceeded {
+                    limit: "decoded_bytes",
+                    value: 65,
+                    max: 64,
+                    filter: Some("FlateDecode"),
+                })
+            ),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn ratio_capped_decode_names_the_ratio() {
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&[0u8; 64 * 1024]).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let options = ResourceLimits::default().with_max_decompression_ratio(2);
+        let result = decode_stream_with_options(&compressed, &["FlateDecode".to_string()], None, Some(&options));
+
+        match result {
+            Err(Error::LimitExceeded {
+                limit,
+                value,
+                max,
+                filter,
+            }) => {
+                assert_eq!(
+                    (limit, value, max, filter),
+                    ("decompression_ratio", 3, 2, Some("FlateDecode"))
                 );
             }
-            other => panic!("expected a ratio-based Decode error, got: {other:?}"),
+            other => panic!("expected a ratio limit error, got: {other:?}"),
         }
     }
 
     /// GH#1754. The pipeline's implicit absolute cap (the one used when a caller passes
-    /// no `ParserOptions`, which every page-content decode does) was a hardcoded 100 MB
+    /// no `ResourceLimits`, which every page-content decode does) was a hardcoded 100 MB
     /// while `FlateDecoder`'s own ceiling is 256 MB. A stream the flate stage had just
     /// produced and accepted was therefore rejected one line later, and the caller —
     /// per-page text extraction — turned that `Err` into an empty page with nothing but

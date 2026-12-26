@@ -7,7 +7,7 @@ use crate::types::builder::superscript;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::redaction::RedactionStrategy;
 use async_trait::async_trait;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Mutex, RecursiveRwLock as RwLock};
 
 type Calls = Arc<Mutex<Vec<(&'static str, String, String)>>>;
 

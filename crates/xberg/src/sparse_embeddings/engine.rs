@@ -9,6 +9,7 @@
 //! so a single engine can serve concurrent callers via `Arc`; the sessions sit
 //! behind a pool because `ort::Session::run` takes `&mut self`.
 
+use crate::deadline::Deadline;
 use ndarray::{ArrayView, Axis, Dim, IxDynImpl};
 use ort::value::Value;
 use tokenizers::Tokenizer;
@@ -30,6 +31,8 @@ pub enum SparseEmbedError {
     Shape(String),
     /// The model produced no output tensors.
     NoOutput,
+    /// The call's time limit ran out between batches.
+    Deadline(crate::XbergError),
 }
 
 impl From<ort::Error> for SparseEmbedError {
@@ -67,7 +70,7 @@ impl SparseEmbeddingEngine {
         }
     }
 
-    /// Generate sparse embeddings for a batch of texts.
+    /// Generate sparse embeddings for a batch of texts, one per text in the order given.
     ///
     /// Thread-safe: multiple threads may call `embed()` concurrently on the same
     /// engine instance.
@@ -75,17 +78,28 @@ impl SparseEmbeddingEngine {
         &self,
         texts: &[S],
         batch_size: usize,
+        deadline: &Deadline,
     ) -> Result<Vec<SparseEmbedding>, SparseEmbedError> {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
         let batch_size = if batch_size == 0 { 16 } else { batch_size };
 
-        let mut all = Vec::with_capacity(texts.len());
-        for batch in texts.chunks(batch_size) {
-            all.extend(self.embed_batch(batch)?);
-        }
-        Ok(all)
+        let texts: Vec<&str> = texts.iter().map(AsRef::as_ref).collect();
+        crate::onnx::run_in_length_order(
+            &texts,
+            batch_size,
+            |batch| {
+                self.tokenizer
+                    .encode_batch_fast(batch.to_vec(), true)
+                    .map(|encodings| crate::onnx::token_counts(&encodings))
+                    .map_err(|e| SparseEmbedError::Tokenizer(e.to_string()))
+            },
+            |batch| {
+                deadline.check().map_err(SparseEmbedError::Deadline)?;
+                self.embed_batch(batch)
+            },
+        )
     }
 
     fn embed_batch<S: AsRef<str>>(&self, batch: &[S]) -> Result<Vec<SparseEmbedding>, SparseEmbedError> {
@@ -95,41 +109,19 @@ impl SparseEmbeddingEngine {
             .encode_batch(inputs, true)
             .map_err(|e| SparseEmbedError::Tokenizer(e.to_string()))?;
 
-        let encoding_length = encodings
-            .first()
-            .ok_or_else(|| SparseEmbedError::Tokenizer("Empty encodings".to_string()))?
-            .len();
-        let batch_size = batch.len();
-        let max_size = encoding_length * batch_size;
-
-        let mut ids_array = Vec::with_capacity(max_size);
-        let mut mask_array = Vec::with_capacity(max_size);
-        let mut type_ids_array = if self.need_token_type_ids {
-            Vec::with_capacity(max_size)
-        } else {
-            Vec::new()
-        };
-        for encoding in &encodings {
-            ids_array.extend(encoding.get_ids().iter().map(|&x| x as i64));
-            mask_array.extend(encoding.get_attention_mask().iter().map(|&x| x as i64));
-            if self.need_token_type_ids {
-                type_ids_array.extend(encoding.get_type_ids().iter().map(|&x| x as i64));
-            }
-        }
-
-        let ids_tensor = ndarray::Array::from_shape_vec((batch_size, encoding_length), ids_array)
-            .map_err(|e| SparseEmbedError::Shape(e.to_string()))?;
-        let mask_nd = ndarray::Array::from_shape_vec((batch_size, encoding_length), mask_array)
+        let crate::onnx::BatchTensors {
+            input_ids,
+            attention_mask: mask_nd,
+            token_type_ids,
+        } = crate::onnx::encoding_tensors(&encodings, self.need_token_type_ids)
             .map_err(|e| SparseEmbedError::Shape(e.to_string()))?;
 
         let mut session_inputs = ort::inputs![
-            "input_ids" => Value::from_array(ids_tensor)?,
+            "input_ids" => Value::from_array(input_ids)?,
             "attention_mask" => Value::from_array(mask_nd.clone())?,
         ];
-        if self.need_token_type_ids {
-            let type_ids_tensor = ndarray::Array::from_shape_vec((batch_size, encoding_length), type_ids_array)
-                .map_err(|e| SparseEmbedError::Shape(e.to_string()))?;
-            session_inputs.push(("token_type_ids".into(), Value::from_array(type_ids_tensor)?.into()));
+        if let Some(token_type_ids) = token_type_ids {
+            session_inputs.push(("token_type_ids".into(), Value::from_array(token_type_ids)?.into()));
         }
 
         let output_value = {
@@ -229,6 +221,82 @@ mod tests {
     use ndarray::{Array2, Array3};
 
     #[test]
+    fn embed_batches_texts_by_length_and_returns_them_in_caller_order() {
+        use crate::onnx::test_models::{
+            LENGTH_ORDER_TEXTS, assert_close, padded_word_tokenizer, session, token_id_and_width_model,
+        };
+
+        let name = "embed_batches_texts_by_length_and_returns_them_in_caller_order";
+        let Some(session) = session(name, &token_id_and_width_model()) else {
+            return;
+        };
+        let engine = SparseEmbeddingEngine::new(padded_word_tokenizer(), session);
+
+        let embeddings = engine.embed(&LENGTH_ORDER_TEXTS, 2, &Deadline::start(0)).unwrap();
+
+        // Term 0 pools the largest token id of each text, term 1 the width of the batch it ran in.
+        let expected: [(f32, f32); 4] = [(4.0, 3.0), (4.0, 6.0), (5.0, 3.0), (5.0, 6.0)];
+        assert_eq!(embeddings.len(), expected.len());
+        for (item, (&(id, width), actual)) in expected.iter().zip(&embeddings).enumerate() {
+            let (id, width) = (id.ln_1p(), width.ln_1p());
+            let norm = id.hypot(width);
+            assert_eq!(actual.indices, [0, 1], "item {item}: terms");
+            assert_close(&[id / norm, width / norm], &actual.values, item);
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the default sparse model and ONNX Runtime; prints timings"]
+    fn length_order_keeps_default_model_weights_and_prints_timings() {
+        use crate::onnx::test_models::{assert_close, mixed_length_texts, time_both_paths};
+
+        let config = crate::core::config::SparseEmbeddingConfig::default();
+        let (repo, model_file, additional_files, max_length) =
+            super::super::resolve_model_info(&config.model, config.max_length).unwrap();
+        let engine = super::super::get_or_init_engine(
+            super::super::EngineModel {
+                repo_name: &repo,
+                model_file: &model_file,
+                additional_files: &additional_files,
+                max_length,
+                revision: None,
+            },
+            None,
+            crate::core::config::DownloadProgress::SILENT,
+            None,
+        )
+        .unwrap();
+        let owned = mixed_length_texts();
+        let texts: Vec<&str> = owned.iter().map(String::as_str).collect();
+
+        let (unsorted, sorted) = time_both_paths(
+            "sparse embeddings",
+            || -> Vec<SparseEmbedding> {
+                texts
+                    .chunks(16)
+                    .flat_map(|batch| engine.embed_batch(batch).unwrap())
+                    .collect()
+            },
+            || engine.embed(&texts, 16, &Deadline::start(0)).unwrap(),
+        );
+
+        assert_eq!(sorted.len(), texts.len());
+        assert_eq!(unsorted.len(), texts.len());
+        for (item, (expected, actual)) in unsorted.iter().zip(&sorted).enumerate() {
+            // A term at the zero threshold may be kept by one path only, so compare by term.
+            let mut terms: std::collections::BTreeMap<u32, (f32, f32)> = std::collections::BTreeMap::new();
+            for (&index, &value) in expected.indices.iter().zip(&expected.values) {
+                terms.entry(index).or_default().0 = value;
+            }
+            for (&index, &value) in actual.indices.iter().zip(&actual.values) {
+                terms.entry(index).or_default().1 = value;
+            }
+            let (expected, actual): (Vec<f32>, Vec<f32>) = terms.into_values().unzip();
+            assert_close(&expected, &actual, item);
+        }
+    }
+
+    #[test]
     fn sparse_embedding_engine_is_send_and_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<SparseEmbeddingEngine>();
@@ -260,7 +328,7 @@ mod tests {
         };
         let engine = SparseEmbeddingEngine::new(word_tokenizer(), session);
 
-        let embeddings = engine.embed(&["hello"], 8).unwrap();
+        let embeddings = engine.embed(&["hello"], 8, &Deadline::start(0)).unwrap();
         assert_eq!(embeddings.len(), 1);
         assert_eq!(embeddings[0].indices, [2]);
         assert_eq!(embeddings[0].values, [1.0]);
@@ -383,7 +451,7 @@ mod tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         let worker = std::sync::Arc::clone(&engine);
         let handle = std::thread::spawn(move || {
-            let result = worker.embed(&["hello"], 8);
+            let result = worker.embed(&["hello"], 8, &Deadline::start(0));
             let _ = sender.send(());
             result
         });
@@ -392,5 +460,113 @@ mod tests {
         let result = handle.join().unwrap().expect("embed must succeed");
         assert!(finished, "a second pooled session must serve the concurrent call");
         assert_eq!(result[0].indices, [2]);
+    }
+
+    #[test]
+    fn sparse_embed_stops_at_an_expired_deadline() {
+        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+
+        let model = constant_outputs_model(&[("logits", &[1, 1, 1], &[1.0])]);
+        let Some(session) = session("sparse_embed_stops_at_an_expired_deadline", &model) else {
+            return;
+        };
+        let engine = SparseEmbeddingEngine::new(word_tokenizer(), session);
+
+        let error = engine
+            .embed(&["hello"], 8, &Deadline::expired())
+            .expect_err("an expired deadline");
+
+        assert!(
+            matches!(
+                error,
+                SparseEmbedError::Deadline(crate::XbergError::Timeout { limit_ms: 1000, .. })
+            ),
+            "got {error:?}"
+        );
+    }
+
+    /// Keeps the only session of `engine` busy for longer than a one second limit.
+    fn occupy(engine: &std::sync::Arc<SparseEmbeddingEngine>) -> std::thread::JoinHandle<()> {
+        let engine = std::sync::Arc::clone(engine);
+        let (held, is_held) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _session = engine.sessions.acquire();
+            held.send(()).expect("the test waits");
+            std::thread::sleep(std::time::Duration::from_millis(2500));
+        });
+        is_held.recv().expect("the session is held");
+        holder
+    }
+
+    fn timed_engine(test: &str) -> Option<std::sync::Arc<SparseEmbeddingEngine>> {
+        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+
+        let session = session(
+            test,
+            &constant_outputs_model(&[("logits", &[1, 3, 3], &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0])]),
+        )?;
+        Some(std::sync::Arc::new(SparseEmbeddingEngine::new(
+            word_tokenizer(),
+            session,
+        )))
+    }
+
+    fn one_second_config() -> crate::core::config::SparseEmbeddingConfig {
+        crate::core::config::SparseEmbeddingConfig {
+            embed_timeout_secs: 1,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_result_that_finishes_past_the_deadline_is_a_timeout() {
+        let Some(engine) = timed_engine("a_result_that_finishes_past_the_deadline_is_a_timeout") else {
+            return;
+        };
+
+        let error = super::super::embed_loaded(&engine, &[] as &[&str], 8, &Deadline::expired())
+            .expect_err("an expired deadline");
+
+        assert!(
+            matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn the_configured_time_limit_applies_to_the_synchronous_call() {
+        let Some(engine) = timed_engine("the_configured_time_limit_applies_to_the_synchronous_call") else {
+            return;
+        };
+        let holder = occupy(&engine);
+
+        let error =
+            super::super::embed_sparse_on(&["hello"], &one_second_config(), |_| Ok(engine)).expect_err("the deadline");
+
+        holder.join().expect("holder");
+        assert!(
+            matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error:?}"
+        );
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn the_configured_time_limit_applies_to_the_asynchronous_call() {
+        let Some(engine) = timed_engine("the_configured_time_limit_applies_to_the_asynchronous_call") else {
+            return;
+        };
+        let holder = occupy(&engine);
+
+        let error =
+            super::super::embed_sparse_async_on(vec!["hello".to_string()], &one_second_config(), |_| Ok(engine))
+                .await
+                .expect_err("the deadline");
+
+        holder.join().expect("holder");
+        assert!(
+            matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error:?}"
+        );
     }
 }

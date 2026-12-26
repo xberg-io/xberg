@@ -1,4 +1,4 @@
-//! `--content-format` / `--output-format`, `--include-structure`, and `--jupyter-cell-rendering`.
+//! `--content-format`, `--include-structure`, and `--jupyter-cell-rendering`.
 
 use xberg::{ExtractionConfig, JupyterCellRendering};
 
@@ -27,26 +27,19 @@ impl From<JupyterCellRenderingArg> for JupyterCellRendering {
 
 impl ExtractionOverrides {
     pub(super) fn apply_output_format(&self, config: &mut ExtractionConfig) {
-        let final_format = self.content_format.or_else(|| {
-            if self.output_format.is_some() {
-                tracing::warn!("'--output-format' is deprecated, use '--content-format' instead");
-            }
-            self.output_format
-        });
-
-        if let Some(content_fmt) = final_format {
+        if let Some(content_fmt) = self.content_format {
             config.output_format = content_fmt.into();
         }
     }
 
     pub(super) fn apply_include_structure(&self, config: &mut ExtractionConfig) {
-        if let Some(flag) = self.include_structure {
+        if let Some(flag) = self.include_structure.value() {
             config.include_document_structure = flag;
         }
     }
 
     pub(super) fn apply_strict_parse(&self, config: &mut ExtractionConfig) {
-        if let Some(flag) = self.strict_parse {
+        if let Some(flag) = self.strict_parse.value() {
             config.strict_parse = flag;
         }
     }
@@ -58,7 +51,7 @@ impl ExtractionOverrides {
     }
 
     pub(super) fn apply_spreadsheet_final_view(&self, config: &mut ExtractionConfig) {
-        if let Some(final_view) = self.spreadsheet_final_view {
+        if let Some(final_view) = self.spreadsheet_final_view.value() {
             config
                 .spreadsheet_options
                 .get_or_insert_with(Default::default)

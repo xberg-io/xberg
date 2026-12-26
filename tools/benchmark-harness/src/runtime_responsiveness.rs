@@ -9,7 +9,8 @@ use tokio::runtime::RuntimeFlavor;
 use tokio::sync::oneshot;
 
 use crate::batch_diagnostic::{
-    BatchDiagnosticConfig, expanded_inputs, resolve_extraction_config, validate_batch_mapping, validate_config,
+    BatchDiagnosticConfig, configure_process_runtime, expanded_inputs, resolve_extraction_config,
+    validate_batch_mapping, validate_config,
 };
 use crate::stats::percentile_r7;
 use crate::{Error, Result, extract_xberg_files};
@@ -175,17 +176,15 @@ fn prepare_batch(config: &RuntimeResponsivenessConfig) -> Result<PreparedBatch> 
         max_concurrent_extractions: config.max_concurrent_extractions,
     };
     validate_config(&batch_config)?;
+    configure_process_runtime(&batch_config)?;
     let inputs = expanded_inputs(&batch_config);
-    let extraction_config = resolve_extraction_config(&batch_config)?;
+    let (extraction_config, runtime) = resolve_extraction_config(&batch_config)?;
     let mut extraction_config_value = serde_json::to_value(&extraction_config)?;
     redact_sensitive_config_values(&mut extraction_config_value);
     canonicalize_json(&mut extraction_config_value);
     let extraction_config_bytes = serde_json::to_vec(&extraction_config_value)?;
     let extraction_config_blake3 = blake3::hash(&extraction_config_bytes).to_hex().to_string();
-    let max_threads = extraction_config
-        .concurrency
-        .as_ref()
-        .and_then(|value| value.max_threads);
+    let max_threads = runtime.max_threads;
     let max_concurrent_extractions = extraction_config.max_concurrent_extractions;
     let (ocr_backend, ocr_model_version, ocr_model_tier) = extraction_config
         .ocr
@@ -632,7 +631,7 @@ mod tests {
             inputs: vec![input],
             batch_size: 1,
             extraction_config_json: Some(r#"{"disable_ocr":true}"#.to_owned()),
-            max_threads: Some(1),
+            max_threads: None,
             max_concurrent_extractions: Some(1),
         })
         .await

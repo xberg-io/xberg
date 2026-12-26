@@ -533,17 +533,17 @@ struct DocumentCache {
 
 #[async_trait::async_trait]
 impl xberg::engine::seams::CacheBackend for DocumentCache {
-    async fn get(&self, key: &str) -> xberg::Result<Option<bytes::Bytes>> {
+    async fn get(&self, key: &xberg::engine::seams::CacheKey<'_>) -> xberg::Result<Option<bytes::Bytes>> {
         let guard = self.entry.lock().unwrap();
-        let Some((_, bytes)) = guard.as_ref().filter(|(stored_key, _)| stored_key == key) else {
+        let Some((_, bytes)) = guard.as_ref().filter(|(stored_key, _)| stored_key == key.digest) else {
             return Ok(None);
         };
         self.hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(Some(bytes::Bytes::from(bytes.clone())))
     }
 
-    async fn put(&self, key: &str, value: Vec<u8>, _ttl: Option<std::time::Duration>) {
-        *self.entry.lock().unwrap() = Some((key.to_owned(), value));
+    async fn put(&self, key: &xberg::engine::seams::CacheKey<'_>, value: Vec<u8>, _ttl: Option<std::time::Duration>) {
+        *self.entry.lock().unwrap() = Some((key.digest.to_owned(), value));
     }
 }
 
@@ -569,10 +569,12 @@ async fn cached_auto_ocr_keeps_the_recovered_outline_text() {
         use_cache: true,
         ..Default::default()
     };
+    let options = Default::default();
     let extract = || {
         engine.extract(
             ExtractInput::from_bytes(OUTLINED.to_vec(), "application/pdf", None),
             &config,
+            &options,
         )
     };
     let cold = extract().await.unwrap();

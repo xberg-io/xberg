@@ -16,9 +16,7 @@ async fn main() -> xberg::Result<()> {
     let output = extract(ExtractInput::from_uri("research_paper.pdf"), &config).await?;
     let result = &output.results[0];
 
-    if let Some(keywords) = &result.extracted_keywords {
-        println!("Keywords: {:?}", keywords);
-    }
+    println!("Keywords: {:?}", result.extracted_keywords);
     Ok(())
 }
 ```

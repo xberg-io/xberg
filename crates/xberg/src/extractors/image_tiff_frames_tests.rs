@@ -56,6 +56,19 @@ fn merged(texts: &[&str]) -> (InternalDocument, Vec<crate::types::PageContent>) 
 }
 
 #[test]
+fn the_document_keeps_the_adopted_ocr_mark_of_its_first_frame() {
+    for adopted in [true, false] {
+        let mut frame = frame_with_table_and_image("one");
+        frame.adopted_ocr_document = adopted;
+        let mut target = InternalDocument::new("image");
+
+        adopt_first_frame(&mut target, &frame);
+
+        assert_eq!(target.adopted_ocr_document, adopted);
+    }
+}
+
+#[test]
 fn tables_of_later_frames_carry_their_frame_page_and_index() {
     let (target, pages) = merged(&["one", "two", "three"]);
     let table_pages: Vec<u32> = target.tables.iter().map(|table| table.page_number).collect();
@@ -353,16 +366,10 @@ fn a_later_frames_page_hint_is_not_caller_tuning() {
     let config = crate::core::config::ExtractionConfig::default();
     let frame_two = frame_config_for_page(&config, 2);
     let ocr = frame_two.ocr.as_ref().expect("frame two carries the OCR config");
-    assert_eq!(
-        ocr.backend_options
-            .as_ref()
-            .and_then(|options| options.get("page_number"))
-            .and_then(serde_json::Value::as_u64),
-        Some(2)
-    );
+    assert_eq!(ocr.call_context.page_number, Some(2));
     assert!(
         !ocr.has_tuning_backend_options(),
-        "the route-owned page hint must not look like caller backend tuning"
+        "the recorded page number must not look like caller backend tuning"
     );
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     assert!(
@@ -373,5 +380,98 @@ fn a_later_frames_page_hint_is_not_caller_tuning() {
     assert!(
         super::super::image_paddle_fallback::eligible(&frame_two, ocr, "image/jpeg"),
         "frame two must keep the stock Paddle fallback profile"
+    );
+}
+
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline", feature = "tokio-runtime"))]
+#[derive(Default)]
+struct FrameRecordingBackend {
+    configs: std::sync::Mutex<Vec<crate::core::config::OcrConfig>>,
+}
+
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline", feature = "tokio-runtime"))]
+impl crate::plugins::Plugin for FrameRecordingBackend {
+    fn name(&self) -> &str {
+        "frame-recorder"
+    }
+    fn version(&self) -> String {
+        "1.0.0".to_string()
+    }
+    fn initialize(&self) -> crate::Result<()> {
+        Ok(())
+    }
+    fn shutdown(&self) -> crate::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline", feature = "tokio-runtime"))]
+#[async_trait::async_trait]
+impl crate::plugins::OcrBackend for FrameRecordingBackend {
+    async fn process_image(
+        &self,
+        _: &[u8],
+        config: &crate::core::config::OcrConfig,
+    ) -> crate::Result<crate::types::ExtractedDocument> {
+        self.configs.lock().unwrap().push(config.clone());
+        Ok(crate::types::ExtractedDocument {
+            content: "recognized frame text".to_string(),
+            ..Default::default()
+        })
+    }
+    fn supports_language(&self, _: &str) -> bool {
+        true
+    }
+    fn backend_type(&self) -> crate::plugins::OcrBackendType {
+        crate::plugins::OcrBackendType::Custom
+    }
+}
+
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline", feature = "tokio-runtime"))]
+#[tokio::test]
+async fn a_pipeline_stage_reads_a_later_frame_with_its_page_number() {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut encoder = tiff::encoder::TiffEncoder::new(&mut cursor).expect("tiff encoder");
+        for value in [0_u8, 255] {
+            encoder
+                .write_image::<tiff::encoder::colortype::Gray8>(16, 16, &[value; 256])
+                .expect("write frame");
+        }
+    }
+    let bytes = cursor.into_inner();
+    let ocr = serde_json::from_value(serde_json::json!({
+        "pipeline": {
+            "stages": [{ "backend": "frame-recorder", "backend_options": { "custom": 7 } }],
+            "quality_thresholds": { "pipeline_min_quality": 0.0 }
+        }
+    }))
+    .expect("OCR config");
+    let config = crate::core::config::ExtractionConfig {
+        ocr: Some(ocr),
+        ..Default::default()
+    };
+    let backend = Arc::new(FrameRecordingBackend::default());
+    let config = config.with_plugin_set(crate::plugins::set::PluginSet::with_only_ocr_backend(backend.clone()));
+
+    ImageExtractor::new()
+        .ocr_tiff_frames(&bytes, "image/tiff", &config, &walk(&bytes), Vec::new())
+        .await
+        .expect("both frames are read");
+
+    let configs = backend.configs.lock().unwrap();
+    let hints: Vec<(Option<u32>, Option<serde_json::Value>)> = configs
+        .iter()
+        .map(|config| (config.call_context.page_number, config.backend_options.clone()))
+        .collect();
+    assert_eq!(
+        hints,
+        vec![
+            (None, Some(serde_json::json!({ "custom": 7, "use_cache": false }))),
+            (
+                Some(2),
+                Some(serde_json::json!({ "custom": 7, "page_number": 2, "use_cache": false }))
+            ),
+        ]
     );
 }

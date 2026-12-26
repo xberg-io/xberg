@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use image::RgbImage;
 
 use crate::Result;
-use crate::error::XbergError;
+use crate::error::{ClassifiedFailure, FailureKind, XbergError};
 use crate::inference::{InferenceSession, InferenceTensor, default_backend};
 
 use super::types::OrientationResult;
@@ -79,15 +79,137 @@ pub struct DocOrientationDetector {
     acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
 }
 
-/// Process-global document-orientation classifier (ONNX PP-LCNet), shared by
-/// every tesseract-backend auto-rotate call. Session initialization is lazy and
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+tokio::task_local! {
+    /// The acceleration of the OCR read in progress: the Tesseract processor, which turns pages,
+    /// receives no `OcrConfig`.
+    pub(crate) static ORIENTATION_ACCELERATION: Option<crate::core::config::acceleration::AccelerationConfig>;
+}
+
+/// The acceleration set for the OCR read in progress, or `None` outside one.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn scoped_orientation_acceleration() -> Option<crate::core::config::acceleration::AccelerationConfig> {
+    ORIENTATION_ACCELERATION.try_with(Clone::clone).ok().flatten()
+}
+
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+type DetectorKey = (crate::core::config::acceleration::ExecutionProviderType, u32);
+
+/// Detectors kept resident. The key holds a `device_id` from the extraction config, so an unbounded
+/// cache would grow with every value a caller sends.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+const RESIDENT_DETECTORS: usize = 2;
+
+/// Least recently used first.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+static TESSERACT_DETECTORS: parking_lot::Mutex<Vec<(DetectorKey, std::sync::Arc<DocOrientationDetector>)>> =
+    parking_lot::Mutex::new(Vec::new());
+
+/// Process-global document-orientation classifier (ONNX PP-LCNet) for `accel`, shared by every
+/// tesseract-backend auto-rotate call with that acceleration. Session initialization is lazy and
 /// internally synchronized; `detect` is thread-safe.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-pub(crate) fn tesseract_detector() -> &'static DocOrientationDetector {
-    static DETECTOR: std::sync::LazyLock<DocOrientationDetector> = std::sync::LazyLock::new(|| {
-        DocOrientationDetector::with_acceleration(crate::doc_orientation::resolve_cache_dir(), None)
-    });
-    &DETECTOR
+pub(crate) fn tesseract_detector(
+    accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
+) -> std::sync::Arc<DocOrientationDetector> {
+    use crate::core::config::acceleration::ExecutionProviderType;
+
+    let mut accel = accel.cloned().unwrap_or_default();
+    if !matches!(
+        accel.provider,
+        ExecutionProviderType::Cuda | ExecutionProviderType::TensorRt
+    ) {
+        accel.device_id = 0;
+    }
+    let key = (accel.provider.clone(), accel.device_id);
+    resident_detector(&mut TESSERACT_DETECTORS.lock(), key, || {
+        std::sync::Arc::new(DocOrientationDetector::with_acceleration(
+            crate::doc_orientation::resolve_cache_dir(),
+            Some(accel),
+        ))
+    })
+}
+
+/// The detector of `key`, built with `build` when it is not resident, dropping the least recently
+/// used one at the bound.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn resident_detector(
+    detectors: &mut Vec<(DetectorKey, std::sync::Arc<DocOrientationDetector>)>,
+    key: DetectorKey,
+    build: impl FnOnce() -> std::sync::Arc<DocOrientationDetector>,
+) -> std::sync::Arc<DocOrientationDetector> {
+    let detector = match detectors.iter().position(|(resident, _)| *resident == key) {
+        Some(index) => detectors.remove(index).1,
+        None => build(),
+    };
+    if detectors.len() == RESIDENT_DETECTORS {
+        detectors.remove(0);
+    }
+    detectors.push((key, std::sync::Arc::clone(&detector)));
+    detector
+}
+
+/// Make the shared detector of `accel` a stub that counts its runs and fails each one.
+#[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn install_counting_tesseract_detector(
+    accel: &crate::core::config::acceleration::AccelerationConfig,
+) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+    install_stub_tesseract_detector(accel, false)
+}
+
+/// [`install_counting_tesseract_detector`] whose stub reports every page as upright.
+#[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn install_upright_tesseract_detector(
+    accel: &crate::core::config::acceleration::AccelerationConfig,
+) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+    install_stub_tesseract_detector(accel, true)
+}
+
+#[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
+fn install_stub_tesseract_detector(
+    accel: &crate::core::config::acceleration::AccelerationConfig,
+    upright: bool,
+) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+    struct RunCounter {
+        runs: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        upright: bool,
+    }
+
+    impl InferenceSession for RunCounter {
+        fn run(
+            &self,
+            _inputs: Vec<(String, InferenceTensor)>,
+        ) -> std::result::Result<Vec<(String, InferenceTensor)>, crate::inference::InferenceError> {
+            self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.upright {
+                let probabilities = ndarray::arr1(&[1.0_f32, 0.0, 0.0, 0.0]).into_dyn();
+                return Ok(vec![("probabilities".to_string(), InferenceTensor::F32(probabilities))]);
+            }
+            Err(crate::inference::InferenceError::Run("counting stub".to_string()))
+        }
+
+        fn input_names(&self) -> &[String] {
+            &[]
+        }
+    }
+
+    let runs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let detector = DocOrientationDetector::with_session_for_test(
+        crate::fork_safety::current_pid(),
+        Box::new(RunCounter {
+            runs: std::sync::Arc::clone(&runs),
+            upright,
+        }),
+    );
+    let key = (accel.provider.clone(), accel.device_id);
+    resident_detector(&mut TESSERACT_DETECTORS.lock(), key, || std::sync::Arc::new(detector));
+    runs
+}
+
+/// Drop the shared tesseract detectors, so the next use builds its session anew.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn clear_tesseract_detectors() {
+    TESSERACT_DETECTORS.lock().clear();
 }
 
 impl DocOrientationDetector {
@@ -189,20 +311,14 @@ impl DocOrientationDetector {
     fn load_model_from_bytes(&self, bytes: &[u8]) -> Result<Box<dyn InferenceSession>> {
         default_backend()
             .load_from_memory(bytes, self.acceleration.as_ref())
-            .map_err(|error| XbergError::Ocr {
-                message: format!("Failed to load doc_ori model: {error}"),
-                source: None,
-            })
+            .map_err(|error| model_load_error(&error))
     }
 
     #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
     fn load_model(&self, path: &std::path::Path) -> Result<Box<dyn InferenceSession>> {
         default_backend()
             .load(path, self.acceleration.as_ref())
-            .map_err(|error| XbergError::Ocr {
-                message: format!("Failed to load doc_ori model: {error}"),
-                source: None,
-            })
+            .map_err(|error| model_load_error(&error))
     }
 
     /// Resolve the verified ONNX model directly from the Hugging Face cache.
@@ -218,10 +334,7 @@ impl DocOrientationDetector {
             Some(cache_dir),
             Some(SHA256),
         )
-        .map_err(|e| XbergError::Plugin {
-            message: e,
-            plugin_name: "auto-rotate".to_string(),
-        })
+        .map_err(|e| XbergError::model_load("auto-rotate", e.to_string()))
     }
 
     /// Get or initialize the inference session.
@@ -256,6 +369,15 @@ impl DocOrientationDetector {
             source: ModelSource::Bytes(Vec::new()),
             acceleration: None,
         }
+    }
+}
+
+fn model_load_error(error: &dyn std::fmt::Display) -> XbergError {
+    let message = format!("Failed to load doc_ori model: {error}");
+    let cause = ClassifiedFailure::new(FailureKind::ModelLoad, message.clone(), None);
+    XbergError::Ocr {
+        message,
+        source: Some(Box::new(cause)),
     }
 }
 
@@ -352,6 +474,13 @@ fn infer_orientation(session: &dyn InferenceSession, image: &RgbImage) -> Result
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
 pub(crate) fn resolve_cache_dir() -> PathBuf {
     hf_hub::resolve_cache_dir()
+}
+
+/// Whether the classifier is cached under `cache_dir`. Reads no network.
+#[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+pub(crate) fn model_cached(cache_dir: &std::path::Path) -> Result<bool> {
+    crate::model_download::hf_files_cached(HF_REPO_ID, &[REMOTE_FILENAME], Some(HF_REPO_REVISION), Some(cache_dir))
+        .map_err(|e| XbergError::model_load("auto-rotate", e.to_string()))
 }
 
 /// Apply PP-LCNet's resize-short transform and return center/start/end crops.
@@ -495,6 +624,16 @@ mod tests {
         let hit = DocOrientationDetector::ensure_model(&cache).unwrap_err().to_string();
         assert!(hit.contains("failed checksum verification"), "{hit}");
         assert!(hit.contains(&format!("@{revision}")), "{hit}");
+    }
+
+    #[cfg(any(inference_ort, feature = "tract"))]
+    #[test]
+    fn failure_kind_of_an_unloadable_orientation_model_is_model_load() {
+        let detector = DocOrientationDetector::from_bytes(b"not an ONNX model".to_vec(), None);
+
+        let error = detector.detect(&RgbImage::new(32, 32)).unwrap_err();
+
+        assert_eq!(error.failure_kind(), Some(FailureKind::ModelLoad), "{error:?}");
     }
 
     struct CountingSession {
@@ -670,5 +809,57 @@ mod tests {
                 result.confidence
             );
         }
+    }
+
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[test]
+    #[serial_test::serial]
+    fn shared_detectors_are_kept_per_acceleration() {
+        use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
+        use std::sync::Arc;
+
+        let cpu = AccelerationConfig {
+            provider: ExecutionProviderType::Cpu,
+            device_id: 0,
+        };
+        let cpu_other_device = AccelerationConfig {
+            device_id: 1,
+            ..cpu.clone()
+        };
+        let cuda = AccelerationConfig {
+            provider: ExecutionProviderType::Cuda,
+            device_id: 0,
+        };
+
+        let first = tesseract_detector(Some(&cpu));
+
+        assert!(Arc::ptr_eq(&first, &tesseract_detector(Some(&cpu_other_device))));
+        assert!(!Arc::ptr_eq(&first, &tesseract_detector(Some(&cuda))));
+        assert!(!Arc::ptr_eq(&first, &tesseract_detector(None)));
+        clear_tesseract_detectors();
+        assert!(!Arc::ptr_eq(&first, &tesseract_detector(Some(&cpu))));
+    }
+
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[test]
+    fn resident_detectors_are_bounded_and_drop_the_least_recently_used() {
+        use crate::core::config::acceleration::ExecutionProviderType;
+        use std::sync::Arc;
+
+        let mut resident = Vec::new();
+        let mut get = |device_id| {
+            resident_detector(&mut resident, (ExecutionProviderType::Cuda, device_id), || {
+                Arc::new(DocOrientationDetector::from_bytes(Vec::new(), None))
+            })
+        };
+        let first = get(0);
+        let second = get(1);
+        assert!(Arc::ptr_eq(&first, &get(0)));
+
+        get(2);
+
+        assert!(Arc::ptr_eq(&first, &get(0)));
+        assert!(!Arc::ptr_eq(&second, &get(1)));
+        assert_eq!(resident.len(), RESIDENT_DETECTORS);
     }
 }

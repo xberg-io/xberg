@@ -19,6 +19,8 @@ impl HtmlWalker<'_, '_> {
             "mark" => self.push_inline(InlineKind::Highlight),
             "a" => self.handle_open_a(attrs_str),
             "pre" => self.handle_open_pre(),
+            // An empty XHTML element has no end tag to close a quote. ~keep
+            "blockquote" if is_self_closing => self.flush_paragraph(),
             "blockquote" => self.handle_open_blockquote(attrs_str),
             "ul" => self.handle_open_ul(),
             "ol" => self.handle_open_ol(attrs_str),
@@ -102,13 +104,31 @@ impl HtmlWalker<'_, '_> {
     }
 
     fn handle_open_blockquote(&mut self, attrs_str: &str) {
+        self.flush_list_item();
         self.flush_paragraph();
-        let idx = self.builder.push_quote(None);
+        let idx = match self.list_parent() {
+            Some(parent_idx) => self.builder.push_nested_quote(parent_idx, None),
+            None => self.builder.push_quote(None),
+        };
+        self.suspended_lists.push(std::mem::take(&mut self.list_stack));
         if let Some(cite) = extract_attr(attrs_str, "cite") {
             let mut attrs = AHashMap::new();
             attrs.insert("cite".to_string(), cite.to_string());
             self.builder.set_attributes(idx, attrs);
         }
+    }
+
+    fn handle_close_blockquote(&mut self) {
+        // A stray end tag closes no quote and leaves an open list item alone.
+        let Some(lists) = self.suspended_lists.pop() else {
+            self.flush_paragraph();
+            return;
+        };
+        self.flush_list_item();
+        self.flush_paragraph();
+        self.builder.exit_container();
+        self.list_stack = lists;
+        self.in_list_item = self.list_stack.last().is_some_and(|ctx| ctx.item_open);
     }
 
     fn handle_open_ul(&mut self) {
@@ -167,11 +187,14 @@ impl HtmlWalker<'_, '_> {
     }
 
     fn handle_open_row_group(&mut self, tag: &str) {
-        if tag == "tr"
-            && self.nested_table_depth == 0
+        if self.nested_table_depth == 0
             && let Some(ref mut table) = self.table
         {
-            table.open_row();
+            match tag {
+                "tr" => table.open_row(),
+                // A `<tbody>` or `<tfoot>` also ends a `<thead>` whose end tag is omitted.
+                _ => table.in_thead = tag == "thead",
+            }
         }
     }
 
@@ -199,7 +222,7 @@ impl HtmlWalker<'_, '_> {
                 .and_then(|v| v.parse::<u32>().ok())
                 .unwrap_or(1)
                 .clamp(1, crate::extraction::grid_flatten::MAX_ROW_SPAN);
-            table.open_cell(col_span, row_span, tag == "th");
+            table.open_cell(col_span, row_span, tag == "th" || table.in_thead);
         }
     }
 
@@ -366,8 +389,17 @@ impl HtmlWalker<'_, '_> {
             format!("<math {attrs_str}>{inner}</math>")
         };
         self.pos += close_end;
-        if let Some(latex) = convert_math_subtree_to_latex(&raw_xml) {
+        if let Some(latex) = convert_math_subtree_to_latex(&raw_xml, &self.limits, self.cancel.as_ref()) {
             self.builder.push_formula(&latex, None);
+        }
+    }
+
+    /// A nested table's `</thead>` leaves the enclosing table's head open.
+    fn handle_close_thead(&mut self) {
+        if self.nested_table_depth == 0
+            && let Some(ref mut table) = self.table
+        {
+            table.in_thead = false;
         }
     }
 
@@ -394,10 +426,7 @@ impl HtmlWalker<'_, '_> {
                 self.pop_inline_link();
             }
             "pre" => self.handle_close_pre(),
-            "blockquote" => {
-                self.flush_paragraph();
-                self.builder.exit_container();
-            }
+            "blockquote" => self.handle_close_blockquote(),
             "ul" | "ol" => self.handle_close_list(),
             "li" => {
                 self.flush_list_item();
@@ -410,6 +439,7 @@ impl HtmlWalker<'_, '_> {
             }
             "table" => self.handle_close_table(),
             "tr" | "th" | "td" if self.nested_table_depth > 0 => {}
+            "thead" => self.handle_close_thead(),
             "tr" => {
                 if let Some(ref mut table) = self.table {
                     table.close_cell();

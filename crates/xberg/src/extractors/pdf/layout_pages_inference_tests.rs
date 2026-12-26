@@ -95,6 +95,7 @@ fn infer_with_capture(bytes: &[u8], pages: Vec<u32>, page_limit: Option<usize>) 
             RenderBudget {
                 security_limits: &SecurityLimits::default(),
                 images_config: None,
+                render_warnings: None,
             },
             Some(&LayoutPageSelection::new(pages)),
             crate::pdf::native::PdfReopen::with_page_limit(page_limit),

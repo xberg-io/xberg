@@ -4,7 +4,7 @@ require 'xberg'
 config = Xberg::ExtractionConfig.new(
   ocr: Xberg::OcrConfig.new(
     backend: 'tesseract',
-    language: 'eng+deu+fra'
+    language: ['eng', 'deu', 'fra']
   )
 )
 

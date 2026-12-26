@@ -221,7 +221,7 @@ impl BoldMarkerValidator {
         for (idx, group) in groups.iter().enumerate() {
             match Self::can_insert_markers(group) {
                 BoldMarkerDecision::Skip(err) if group.is_bold => {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         "Group {}: {:?}: '{}'",
                         idx,
                         err,

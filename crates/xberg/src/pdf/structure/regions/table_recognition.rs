@@ -748,7 +748,7 @@ fn side_by_side_table_plans(
         word.text
             .chars()
             .any(|ch| ch.is_ascii_digit())
-            .then_some((word.left + word.width) as f32)
+            .then_some(word.right() as f32)
     });
     let mut seen_seams = std::collections::BTreeSet::new();
     let candidates = ranked_split_candidates(&semantic_tracks, &numeric_tracks, &table_words, hint);
@@ -890,7 +890,7 @@ fn central_whitespace_seams(
     let search_radius = width * 0.1;
     let mut intervals: Vec<_> = words
         .iter()
-        .map(|word| (word.left as f32, (word.left + word.width) as f32))
+        .map(|word| (word.left as f32, word.right() as f32))
         .collect();
     intervals.sort_by(|left, right| left.0.total_cmp(&right.0));
 
@@ -925,7 +925,7 @@ fn split_plan_for_seam(
     let mut ownership = [std::collections::BTreeSet::new(), std::collections::BTreeSet::new()];
     for &(word_id, word) in words {
         let word_left = word.left as f32;
-        let word_right = (word.left + word.width) as f32;
+        let word_right = word.right() as f32;
         if word_right <= seam {
             ownership[0].insert(word_id);
         } else if word_left >= seam {
@@ -1051,7 +1051,7 @@ fn build_tatr_grid_table(
             let cx = word.left as f32 + word.width as f32 / 2.0;
             let cy = word.top as f32 + word.height as f32 / 2.0;
             cell_words[best_row][best_col].push((wi, cx, cy));
-            let word_bottom = word.top + word.height;
+            let word_bottom = word.bottom();
             consumed_bottom = Some(consumed_bottom.map_or(word_bottom, |b| b.max(word_bottom)));
             word_consumed[wi] = true;
         }
@@ -1075,13 +1075,12 @@ fn build_tatr_grid_table(
             if cell_word_indices.is_empty() {
                 continue;
             }
-            let mut sorted = cell_word_indices.clone();
-            sorted.sort_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.1.total_cmp(&b.1)));
-            let text: String = sorted
+            let ordered = words_in_reading_order(cell_word_indices.iter().map(|&(wi, _, _)| wi), |wi| words[wi]);
+            let text: String = ordered
                 .iter()
-                .map(|(wi, _, _)| {
-                    source_placements[*wi] = Some((ri, ci));
-                    words[*wi].text.trim()
+                .map(|&wi| {
+                    source_placements[wi] = Some((ri, ci));
+                    words[wi].text.trim()
                 })
                 .filter(|t| !t.is_empty())
                 .collect::<Vec<_>>()
@@ -1247,8 +1246,9 @@ fn continues_tatr_header_label(
             let label = words[index];
             let gap = label.left as f32 - word_right;
             let half_height = word.height.min(label.height) as f32 / 2.0;
-            let shared_height = (word.top + word.height)
-                .min(label.top + label.height)
+            let shared_height = word
+                .bottom()
+                .min(label.bottom())
                 .saturating_sub(word.top.max(label.top));
             gap.abs() <= half_height && shared_height as f32 >= half_height
         })
@@ -1566,7 +1566,7 @@ fn append_unconsumed_aligned_rows(
 
         current_bottom = row
             .iter()
-            .map(|&wi| words[wi].top + words[wi].height)
+            .map(|&wi| words[wi].bottom())
             .max()
             .unwrap_or(row_anchor)
             .max(current_bottom);
@@ -1874,6 +1874,48 @@ pub(in crate::pdf::structure) fn recognize_tables_slanet(
     tables
 }
 
+/// The words of one table cell, line by line and left to right within a line.
+///
+/// Two words share a line when their vertical extents overlap by at least half the height of the
+/// shorter one, so a raised mark or a slightly offset word stays in its line.
+#[cfg(feature = "layout-detection")]
+fn words_in_reading_order<'a>(
+    indices: impl Iterator<Item = usize>,
+    word: impl Fn(usize) -> &'a crate::pdf::table_reconstruct::HocrWord,
+) -> Vec<usize> {
+    let mut by_height: Vec<usize> = indices.collect();
+    by_height.sort_by_key(|&index| word(index).mid_y());
+
+    // Each line is measured against its tallest word, so that a chain of offset words cannot
+    // join two lines. ~keep
+    let mut lines: Vec<(usize, Vec<usize>)> = Vec::new();
+    for index in by_height {
+        let next = word(index);
+        match lines.last_mut() {
+            Some((tallest, line)) if share_a_line(word(*tallest), next) => {
+                if next.height > word(*tallest).height {
+                    *tallest = index;
+                }
+                line.push(index);
+            }
+            _ => lines.push((index, vec![index])),
+        }
+    }
+    lines
+        .into_iter()
+        .flat_map(|(_, mut line)| {
+            line.sort_by_key(|&index| word(index).left);
+            line
+        })
+        .collect()
+}
+
+#[cfg(feature = "layout-detection")]
+fn share_a_line(a: &crate::pdf::table_reconstruct::HocrWord, b: &crate::pdf::table_reconstruct::HocrWord) -> bool {
+    let overlap = a.bottom().min(b.bottom()).saturating_sub(a.top.max(b.top));
+    overlap.saturating_mul(2) >= a.height.min(b.height).max(1)
+}
+
 /// Build markdown table from SLANeXT cells matched to a single table region.
 ///
 /// `cells` are already filtered to those overlapping the RT-DETR table hint.
@@ -1937,7 +1979,7 @@ fn build_slanet_cells_table(
             let cx = word.left as f32 + word.width as f32 / 2.0;
             let cy = word.top as f32 + word.height as f32 / 2.0;
             word_assignments.push((wi, best_cell_idx, cx, cy));
-            let word_bottom = word.top + word.height;
+            let word_bottom = word.bottom();
             consumed_bottom = Some(consumed_bottom.map_or(word_bottom, |b| b.max(word_bottom)));
         }
     }
@@ -1958,11 +2000,10 @@ fn build_slanet_cells_table(
         "SLANeXT: word-to-cell assignment complete"
     );
 
-    for (ci, group) in cell_word_groups.iter_mut().enumerate() {
-        group.sort_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.1.total_cmp(&b.1)));
-        let text: String = group
-            .iter()
-            .map(|(wi, _, _)| words[*wi].text.trim())
+    for (ci, group) in cell_word_groups.iter().enumerate() {
+        let text: String = words_in_reading_order(group.iter().map(|&(wi, _, _)| wi), |wi| words[wi])
+            .into_iter()
+            .map(|wi| words[wi].text.trim())
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
             .join(" ");
@@ -1993,8 +2034,8 @@ fn compute_col_gap_for_word_refs(words: &[&crate::pdf::table_reconstruct::HocrWo
         let mut sorted: Vec<(u32, u32, u32)> = words
             .iter()
             .map(|w| {
-                let yc = w.top + w.height / 2;
-                (yc, w.left, w.left + w.width)
+                let yc = w.mid_y();
+                (yc, w.left, w.right())
             })
             .collect();
         sorted.sort_by_key(|&(yc, x, _)| (yc, x));
@@ -2082,7 +2123,7 @@ fn extend_table_bottom_rows(
     const MIN_ROW_WORDS: usize = 3;
 
     let horizontally_in_hint = |w: &crate::pdf::table_reconstruct::HocrWord| {
-        !w.text.trim().is_empty() && (w.left + w.width) as f32 >= hint_left && (w.left as f32) <= hint_right
+        !w.text.trim().is_empty() && w.right() as f32 >= hint_left && (w.left as f32) <= hint_right
     };
 
     let in_hint: Vec<&crate::pdf::table_reconstruct::HocrWord> = words
@@ -2097,13 +2138,13 @@ fn extend_table_bottom_rows(
     let mut right_bins: ahash::AHashMap<u32, u32> = ahash::AHashMap::new();
     for w in &in_hint {
         *left_bins.entry(w.left / X_BIN_PTS).or_insert(0) += 1;
-        *right_bins.entry((w.left + w.width) / X_BIN_PTS).or_insert(0) += 1;
+        *right_bins.entry(w.right() / X_BIN_PTS).or_insert(0) += 1;
     }
     let bin_hit = |bins: &ahash::AHashMap<u32, u32>, bin: u32| {
         (bin.saturating_sub(1)..=bin + 1).any(|b| bins.get(&b).copied().unwrap_or(0) >= MIN_BIN_COUNT)
     };
     let word_aligns = |w: &crate::pdf::table_reconstruct::HocrWord| {
-        bin_hit(&left_bins, w.left / X_BIN_PTS) || bin_hit(&right_bins, (w.left + w.width) / X_BIN_PTS)
+        bin_hit(&left_bins, w.left / X_BIN_PTS) || bin_hit(&right_bins, w.right() / X_BIN_PTS)
     };
 
     let same_row_tolerance = {
@@ -2151,10 +2192,10 @@ fn extend_table_bottom_rows(
         }
         let row_bottom = below[row_start..row_end]
             .iter()
-            .map(|w| w.top + w.height)
+            .map(|w| w.bottom())
             .max()
             .unwrap_or(row_anchor);
-        extended_bottom = ((row_bottom + TABLE_BBOX_BOTTOM_EXTEND_MARGIN_PTS) as f32).min(max_bottom);
+        extended_bottom = (row_bottom.saturating_add(TABLE_BBOX_BOTTOM_EXTEND_MARGIN_PTS) as f32).min(max_bottom);
         row_start = row_end;
     }
 
@@ -2175,7 +2216,7 @@ fn table_bbox_bottom_from_consumed(consumed_bottom: Option<u32>, hint_bottom_pdf
     const TABLE_BBOX_BOTTOM_MARGIN_PTS: u32 = 4;
 
     match consumed_bottom {
-        Some(bottom) => (page_height - (bottom + TABLE_BBOX_BOTTOM_MARGIN_PTS) as f32).max(0.0) as f64,
+        Some(bottom) => (page_height - bottom.saturating_add(TABLE_BBOX_BOTTOM_MARGIN_PTS) as f32).max(0.0) as f64,
         None => hint_bottom_pdf as f64,
     }
 }
@@ -2223,10 +2264,7 @@ fn tighten_table_bbox_top(
             .map(|p| row_start + p)
             .unwrap_or(sorted.len());
 
-        let mut left_rights: Vec<(u32, u32)> = sorted[row_start..row_end]
-            .iter()
-            .map(|w| (w.left, w.left + w.width))
-            .collect();
+        let mut left_rights: Vec<(u32, u32)> = sorted[row_start..row_end].iter().map(|w| (w.left, w.right())).collect();
         left_rights.sort_by_key(|&(l, _)| l);
         let n_col_gaps = left_rights
             .windows(2)
@@ -2267,6 +2305,22 @@ mod tests {
             height,
             confidence: 95.0,
         }
+    }
+
+    #[test]
+    fn should_order_the_words_of_a_cell_by_line_then_left_edge() {
+        let words = [
+            make_word("income", 40, 9, 30, 10),
+            make_word("Net", 10, 10, 20, 10),
+            make_word("1", 72, 8, 4, 6),
+            make_word("2024", 40, 24, 20, 10),
+            make_word("fiscal", 10, 25, 25, 10),
+        ];
+
+        let ordered = super::words_in_reading_order(0..words.len(), |index| &words[index]);
+
+        let text: Vec<&str> = ordered.iter().map(|&index| words[index].text.as_str()).collect();
+        assert_eq!(text, ["Net", "income", "1", "fiscal", "2024"]);
     }
 
     #[test]
@@ -3061,6 +3115,22 @@ mod tests {
             extended > 300.0,
             "cap must not prevent extension entirely, got {extended}"
         );
+    }
+
+    #[test]
+    fn bbox_bottom_edges_saturate_at_the_coordinate_limit() {
+        let x_positions = [50_u32, 200, 350, 500];
+        // A position counts as a column once three rows of the hint hit it. ~keep
+        let mut words: Vec<HocrWord> = [100_u32, 130, 160]
+            .into_iter()
+            .flat_map(|top| x_positions.map(|x| make_word("42", x, top, 60, 12)))
+            .collect();
+        words.extend(x_positions.map(|x| make_word("42", x, 210, 60, u32::MAX)));
+
+        let extended = extend_table_bottom_rows(&words, 40.0, 580.0, 100.0, 200.0, 800.0);
+
+        assert_eq!(extended, 250.0);
+        assert_eq!(table_bbox_bottom_from_consumed(Some(u32::MAX), 200.0, 800.0), 0.0);
     }
 
     /// The emitted bbox bottom must reflect consumed words, not the hint.

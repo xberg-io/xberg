@@ -66,6 +66,7 @@ async fn xobject_recovery_keeps_the_tables_of_a_parsed_vlm_page() {
         1,
         &ocr_config,
         super::super::pipeline::XObjectRecoveryContext {
+            plugins: crate::plugins::set::default_plugin_set(),
             budget: &mut budget,
             blank_raster_warnings: None,
             no_admitted_images: None,

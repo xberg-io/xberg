@@ -18,7 +18,7 @@ $$
 
 $$=\frac{2}{a}^{Z}{}&#95;{0}{}^{\infty}f\\{^{p}y^{2}+ab\\}dy.$$
 
-32. Show that if 2y = ax+(b/x), where a and b are positive, then two values √ of x correspond to any value of y greater than ab. Denoting the greater of√ these by $x_{1}$ and the less by $x_{2}$, show that, as y increases from towards ∞, √ $p{}^{ab}$ $x_{1}$ increases from b/a towards ∞, and $x_{2}$ decreases from b/a to 0. Hence show that ( ) Z Z ∞
+32. Show that if 2y = ax+(b/x), where a and b are positive, then two values √ of x correspond to any value of y greater than ab. Denoting the greater of √ these by $x_{1}$ and the less by $x_{2}$, show that, as y increases from towards ∞, √ $p{}^{ab}$ $x_{1}$ increases from b/a towards ∞, and $x_{2}$ decreases from b/a to 0. Hence show that ( ) Z Z ∞
     
     ∞
 
@@ -46,32 +46,29 @@ $$
 
 a
 
-| and that |  |  |  |
+|  |  |  |  |
 | --- | --- | --- | --- |
+| and that |  |  |  |
 | Z ∞ |  | Z ∞ | Z ∞ p |
 |  | b | 2 yf (y ) | 2 |
-| f 1 | ax + dx = | p | dy = f { z2 + ab } dz. |
-| 2 | x | a √ y2 − ab | a |
+| f 1 | ax + dx = | p | dy = f { z<sup>2</sup> + ab } dz. |
+| 2 | x | a √ y<sup>2</sup> − ab | a |
 | 0 |  | ab | 0 |
 
-| 33. Prove the formula |  |  |  |
-| --- | --- | --- | --- |
-| Z |  | Z |  |
-| π | dx | π | dx |
-| f (sec 1 x + tan 1 x) √ |  | = f (cosec x) √ | . |
-| 2 | 2 sin x |  | sin x |
-| 0 |  | 0 |  |
-
-${}^{Z}{}&#95;{0}{}^{\pi}f(\sec\frac{1}{2}x+\tan\frac{1}{2}x)\sqrt{\sin xdx}={}&#95;{0}$
+33. Prove the formula ${}^{Z}{}&#95;{0}{}^{\pi}f(\sec\frac{1}{2}x+\tan\frac{1}{2}x)\sqrt{\sin xdx}={}&#95;{0}$
 
 ab
 
+$$
+Z_{\pi}
+$$
+
 y<sup>2</sup> − ab
 
-$x)\sqrt{\sin xdx}.$
+f(cosec $x)\sqrt{\sin xdx}.$
 
 | dx | π = | , x 2 dx | π = . |
 | --- | --- | --- | --- |
 | 34. If a and b are positive, then |  |  |  |
 | Z ∞ |  | Z ∞ |  |
-| 0 (x2 + a2 )( x2 + b 2 ) | 2ab( a + b) | 0 (x2 + a 2 )( x2 + b 2 ) | 2( a + b) |
+| 0 (x<sup>2</sup> + a<sup>2</sup> )( x<sup>2</sup> + b 2 ) | 2ab( a + b) | 0 (x<sup>2</sup> + a 2 )( x<sup>2</sup> + b 2 ) | 2( a + b) |

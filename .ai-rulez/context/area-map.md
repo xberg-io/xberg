@@ -29,5 +29,6 @@ Layout and where code belongs: `crate-structure` skill.
 
 CI and governance validation run only on `main`, including manual dispatches. PRs do not run CI. Before merging, run
 the drift gates for what you touched (`mise run alef:verify`, `e2e:verify`, `plugin:verify`, `docs:verify:changelog`,
-`supported-counts:verify`, `verify:feature-parity`, `verify:docker-crates`) locally. After merging, check main CI or dispatch
+`supported-counts:verify`, `verify:feature-parity`, `verify:docker-crates`, `openapi:verify`) locally. A change to Rust code behind a
+feature gate also runs `mise run rust:check:feature-matrix`. After merging, check main CI or dispatch
 `gh workflow run ci-lint.yaml --ref main`.

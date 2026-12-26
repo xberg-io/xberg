@@ -119,14 +119,14 @@ fn decode_lzw_weezl(input: &[u8], max_output_bytes: usize, early_change: bool, c
             Ok(LzwStatus::Ok) => continue,
             Ok(LzwStatus::NoProgress) | Err(_) if complete => return WeezlAttempt::Failed,
             Ok(LzwStatus::NoProgress) => {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     filter = "LZWDecode",
                     "weezl decode stalled before an end-of-data marker, falling back to custom decoder"
                 );
                 return WeezlAttempt::Failed;
             }
             Err(e) => {
-                tracing::warn!(filter = "LZWDecode", error = ?e, "weezl decode failed, falling back to custom decoder");
+                crate::diagnostics::diag_warn!(filter = "LZWDecode", error = ?e, "weezl decode failed, falling back to custom decoder");
                 return WeezlAttempt::Failed;
             }
         }
@@ -543,13 +543,18 @@ mod tests {
         let result = decoder.decode(&compressed, cap);
 
         let err = result.expect_err("decode must reject output exceeding the cap");
-        let message = err.to_string();
-        let reported_bytes: usize = message
-            .split("output size ")
-            .nth(1)
-            .and_then(|rest| rest.split(' ').next())
-            .and_then(|n| n.parse().ok())
-            .unwrap_or_else(|| panic!("error message did not report an observed size: {message}"));
+        let Error::LimitExceeded {
+            limit: "decoded_bytes",
+            value,
+            max,
+            filter: Some("LZWDecode"),
+        } = err
+        else {
+            panic!("expected the output cap error, got: {err:?}");
+        };
+        assert_eq!(max, cap as u64);
+        assert!(value > max, "reported {value} bytes, not past the {max} byte cap");
+        let reported_bytes = value as usize;
 
         assert!(
             reported_bytes < cap + WEEZL_CHUNK_BYTES,

@@ -5,7 +5,8 @@ use super::*;
 use crate::core::config::{ExtractionConfig, OcrConfig};
 use crate::extractors::pdf::extraction::OutlinedPages;
 use crate::pdf::metadata::{PdfExtractionMetadata, PdfMetadata};
-use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use crate::plugins::set::PluginSet;
+use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -17,14 +18,15 @@ const BODY: &str = "The committee met on Tuesday to discuss the budget for the c
                     Members agreed that the library needs new shelving before the spring.";
 const TWIN: &str = "- Quarterly - Review - 2025 -";
 
-/// The images the stand-in backend has read.
-static READS: AtomicUsize = AtomicUsize::new(0);
-
-struct RouteBackend(String);
+struct RouteBackend {
+    name: String,
+    /// The images this backend has read.
+    reads: Arc<AtomicUsize>,
+}
 
 impl Plugin for RouteBackend {
     fn name(&self) -> &str {
-        &self.0
+        &self.name
     }
     fn version(&self) -> String {
         "1.0.0".to_owned()
@@ -46,7 +48,7 @@ impl OcrBackend for RouteBackend {
         true
     }
     async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
-        READS.fetch_add(1, Ordering::SeqCst);
+        self.reads.fetch_add(1, Ordering::SeqCst);
         Ok(crate::ExtractedDocument {
             content: format!("{TWIN}\n{BODY}"),
             ..Default::default()
@@ -54,17 +56,24 @@ impl OcrBackend for RouteBackend {
     }
 }
 
-/// Runs `future` with a stand-in under the name of the automatic backend, in this task's registry only.
-async fn with_automatic_stand_in<F: std::future::Future>(future: F) -> F::Output {
-    let automatic = OcrConfig::default().backend;
-    crate::plugins::registry::with_test_ocr_backend(Arc::new(RouteBackend(automatic)), future).await
+/// A set whose only OCR backend is a stand-in under `name`, and the count of the images it reads.
+fn stand_in_set(name: String) -> (Arc<PluginSet>, Arc<AtomicUsize>) {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let backend = RouteBackend {
+        name,
+        reads: Arc::clone(&reads),
+    };
+    (PluginSet::with_only_ocr_backend(Arc::new(backend)), reads)
 }
 
-struct BackendGuard;
-impl Drop for BackendGuard {
-    fn drop(&mut self) {
-        let _ = unregister_ocr_backend(BACKEND);
-    }
+/// A default config whose only OCR backend is a stand-in under the name of the automatic backend.
+fn default_config_with_stand_in() -> (ExtractionConfig, Arc<AtomicUsize>) {
+    let (plugins, reads) = stand_in_set(OcrConfig::default().backend);
+    let config = ExtractionConfig {
+        use_cache: false,
+        ..Default::default()
+    };
+    (config.with_plugin_set(plugins), reads)
 }
 
 fn config() -> ExtractionConfig {
@@ -76,6 +85,7 @@ fn config() -> ExtractionConfig {
         use_cache: false,
         ..Default::default()
     }
+    .with_plugin_set(stand_in_set(BACKEND.to_owned()).0)
 }
 
 fn metadata() -> PdfExtractionMetadata {
@@ -118,8 +128,6 @@ fn boundaries() -> Vec<crate::types::PageBoundary> {
 /// Run `read` on a route whose margin-only pages that keep their band are `band_kept`.
 macro_rules! on_route {
     ($band_kept:expr, |$route:ident| $read:expr) => {{
-        register_ocr_backend(Arc::new(RouteBackend(BACKEND.to_owned()))).unwrap();
-        let _guard = BackendGuard;
         let (config, metadata, boundaries) = (config(), metadata(), boundaries());
         let mut outlined = OutlinedPages {
             band_kept: $band_kept.to_vec(),
@@ -167,15 +175,14 @@ async fn targeted_text(band_kept: &[u32]) -> String {
     on_route!(band_kept, |route| {
         let run = run_targeted_pages_ocr(&route, &gate(), BAND, &boundaries(), &[1]).await;
         run.unwrap_or_else(|failed| panic!("the page reads: {failed:?}"))
-            .output
-            .0
+            .pages
+            .text
     })
 }
 
 /// A custom backend does not run the per-page pipeline, which is the only reader of the hints, so
 /// the whole-document read is checked at the hints it builds from the route.
 #[test]
-#[serial_test::serial]
 fn the_whole_document_hints_list_the_band_pages_the_route_lists() {
     let listed = on_route!(&[1u32], |route| whole_read_hints(&route, &gate(), BAND)).expect("hints");
     assert_eq!(listed.band_kept, vec![1]);
@@ -189,7 +196,6 @@ fn the_whole_document_hints_list_the_band_pages_the_route_lists() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn the_targeted_page_read_keeps_the_band_lines_of_the_pages_the_route_lists() {
     let kept = targeted_text(&[1]).await;
     assert!(kept.contains(HEADER), "the native band line is kept: {kept:?}");
@@ -201,7 +207,6 @@ async fn the_targeted_page_read_keeps_the_band_lines_of_the_pages_the_route_list
 /// A margin-only page that either text check flags keeps the native-script rule at the route's own union of the
 /// two lists; a margin-only page that no check flags takes the band rule.
 #[test]
-#[serial_test::serial]
 fn the_route_keeps_the_script_rule_on_a_margin_only_page_that_either_check_flags() {
     let mut flagged = metadata();
     flagged.pdf_specific.fabricated_text_pages = Some(vec![1]);
@@ -229,7 +234,6 @@ fn the_route_keeps_the_script_rule_on_a_margin_only_page_that_either_check_flags
 /// rule: fifty repeated Khmer tokens pass the script checks and fail the repetition check, and no text
 /// check flags the page. A page that fails on size alone takes the band rule.
 #[test]
-#[serial_test::serial]
 fn the_route_keeps_the_script_rule_on_a_garbled_margin_only_page_in_a_native_script() {
     let garbled = "កា ".repeat(50);
     let short = "សួស្តី ពិភពលោក";
@@ -309,7 +313,6 @@ async fn gate_of_three_pages(scope: GateScope) -> AutoGate {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn the_prose_picture_scope_takes_the_detectors_page_and_no_page_of_the_quality_gate() {
     let full = gate_of_three_pages(GateScope::Full).await;
     let mut failing = full.failing_pages.clone();
@@ -333,60 +336,41 @@ async fn the_prose_picture_scope_takes_the_detectors_page_and_no_page_of_the_qua
 /// A default config has no OCR block, and the text layer holds words, so only the flagged page is read. The
 /// read keeps the native band lines of that page. The full gate would fail the thin page and replace it whole.
 #[tokio::test]
-#[serial_test::serial]
 async fn a_default_config_reads_the_flagged_page_and_keeps_its_native_band_lines() {
-    let default_config = ExtractionConfig {
-        use_cache: false,
-        ..Default::default()
-    };
-    let (text, _) = with_automatic_stand_in(async {
-        on_route!(&[] as &[u32], |route| {
-            route.config = &default_config;
-            route.outlined_ocr_pages.margin_only = vec![1];
-            let mut routing = OcrRoutingState::default();
-            super::super::native_routing::route_native_text(&mut route, &mut routing, BAND.to_owned())
-                .await
-                .expect("the route reads the flagged page")
-        })
-    })
-    .await;
+    let (default_config, _) = default_config_with_stand_in();
+    let (text, _) = on_route!(&[] as &[u32], |route| {
+        route.config = &default_config;
+        route.outlined_ocr_pages.margin_only = vec![1];
+        let mut routing = OcrRoutingState::default();
+        super::super::native_routing::route_native_text(&mut route, &mut routing, BAND.to_owned())
+            .await
+            .expect("the route reads the flagged page")
+    });
     assert!(text.contains(HEADER), "the native band line is kept: {text:?}");
     assert_eq!(text.to_lowercase().matches("quarterly").count(), 1, "{text:?}");
 }
 
 /// A page flagged with painted body text (not margin text only) is read under a default config too.
 #[tokio::test]
-#[serial_test::serial]
 async fn a_default_config_reads_a_flagged_page_that_holds_body_text() {
-    let default_config = ExtractionConfig {
-        use_cache: false,
-        ..Default::default()
-    };
-    READS.store(0, Ordering::SeqCst);
-    let (text, _) = with_automatic_stand_in(async {
-        on_route!(&[] as &[u32], |route| {
-            route.config = &default_config;
-            route.outlined_ocr_pages.sparse_body = vec![1];
-            let mut routing = OcrRoutingState::default();
-            super::super::native_routing::route_native_text(&mut route, &mut routing, BAND.to_owned())
-                .await
-                .expect("the route reads the flagged page")
-        })
-    })
-    .await;
-    assert_ne!(READS.load(Ordering::SeqCst), 0, "the flagged page is read");
+    let (default_config, reads) = default_config_with_stand_in();
+    let (text, _) = on_route!(&[] as &[u32], |route| {
+        route.config = &default_config;
+        route.outlined_ocr_pages.sparse_body = vec![1];
+        let mut routing = OcrRoutingState::default();
+        super::super::native_routing::route_native_text(&mut route, &mut routing, BAND.to_owned())
+            .await
+            .expect("the route reads the flagged page")
+    });
+    assert_ne!(reads.load(Ordering::SeqCst), 0, "the flagged page is read");
     assert!(!text.is_empty(), "the route returns the page text");
 }
 
 /// The default config reads the flagged page and nothing else: a garbled page 2 that the quality gate would
 /// read stays as the text layer holds it, and the backend sees one image.
 #[tokio::test]
-#[serial_test::serial]
 async fn a_default_config_leaves_a_garbled_page_to_the_text_layer() {
-    let default_config = ExtractionConfig {
-        use_cache: false,
-        ..Default::default()
-    };
+    let (default_config, reads) = default_config_with_stand_in();
     let garbled = "កា ".repeat(50);
     let text = format!("{BAND}{garbled}");
     let pages = [
@@ -404,22 +388,18 @@ async fn a_default_config_leaves_a_garbled_page_to_the_text_layer() {
     let mut two_pages = metadata();
     two_pages.pdf_specific.page_count = Some(2);
     let document = bytes::Bytes::from(super::super::tests::two_page_native_text_pdf());
-    READS.store(0, Ordering::SeqCst);
-    let (read, _) = with_automatic_stand_in(async {
-        on_route!(&[] as &[u32], |route| {
-            route.content = &document;
-            route.config = &default_config;
-            route.pdf_metadata = &two_pages;
-            route.boundaries = Some(&pages[..]);
-            route.outlined_ocr_pages.margin_only = vec![1];
-            let mut routing = OcrRoutingState::default();
-            super::super::native_routing::route_native_text(&mut route, &mut routing, text.clone())
-                .await
-                .expect("the route reads the flagged page")
-        })
-    })
-    .await;
+    let (read, _) = on_route!(&[] as &[u32], |route| {
+        route.content = &document;
+        route.config = &default_config;
+        route.pdf_metadata = &two_pages;
+        route.boundaries = Some(&pages[..]);
+        route.outlined_ocr_pages.margin_only = vec![1];
+        let mut routing = OcrRoutingState::default();
+        super::super::native_routing::route_native_text(&mut route, &mut routing, text.clone())
+            .await
+            .expect("the route reads the flagged page")
+    });
     assert!(read.contains(&garbled), "the garbled page is not read: {read:?}");
-    assert_eq!(READS.load(Ordering::SeqCst), 1, "one page image is read");
+    assert_eq!(reads.load(Ordering::SeqCst), 1, "one page image is read");
     assert!(read.contains(HEADER), "{read:?}");
 }

@@ -12,7 +12,7 @@ from xberg import (
 )
 from xberg._xberg import Chunk, ChunkMetadata
 
-from tests.conftest import EMBEDDING_DIMENSIONS, make_chunk, make_document
+from tests.conftest import EMBEDDING_DIMENSIONS, FakeSurreal, make_chunk, make_document
 from surrealdb_xberg._base import _check_insert_result
 from surrealdb_xberg.exceptions import DimensionMismatchError, IngestionError, SchemaNotInitializedError
 from surrealdb_xberg.pipeline import DocumentPipeline
@@ -24,6 +24,12 @@ _PIPELINE_EXTRACT = "surrealdb_xberg.pipeline.extract"
 
 def _single_result(document: ExtractedDocument) -> ExtractionResult:
     return ExtractionResult(results=[document])
+
+
+def _inserted(mock_client: AsyncMock, table: str) -> list[list[dict]]:
+    """Return the record batches inserted into ``table``, in order."""
+    prefix = f"INSERT IGNORE INTO {table} "
+    return [c.args[1]["records"] for c in mock_client.query.call_args_list if c.args[0].startswith(prefix)]
 
 
 def _probe_result(dimensions: int) -> ExtractionResult:
@@ -107,13 +113,13 @@ def test_pipeline_preserves_user_chunking_params(mock_client: AsyncMock) -> None
     from xberg import ChunkingConfig, ExtractionConfig
 
     user_config = ExtractionConfig(
-        chunking=ChunkingConfig(max_characters=512, overlap=100),
+        chunking=ChunkingConfig(max_size=512, overlap=100),
     )
     pipeline = DocumentPipeline(db=mock_client, config=user_config)
 
     assert pipeline._config is not user_config
     assert user_config.chunking.embedding is None
-    assert pipeline._config.chunking.max_characters == 512
+    assert pipeline._config.chunking.max_size == 512
     assert pipeline._config.chunking.overlap == 100
     assert pipeline._config.chunking.embedding is not None
 
@@ -122,13 +128,13 @@ def test_pipeline_preserves_user_chunking_params_embed_false(mock_client: AsyncM
     from xberg import ChunkingConfig, ExtractionConfig
 
     user_config = ExtractionConfig(
-        chunking=ChunkingConfig(max_characters=256),
+        chunking=ChunkingConfig(max_size=256),
     )
     pipeline = DocumentPipeline(db=mock_client, config=user_config, embed=False)
 
     assert pipeline._config is not None
     assert pipeline._config.chunking is not None
-    assert pipeline._config.chunking.max_characters == 256
+    assert pipeline._config.chunking.max_size == 256
     assert pipeline._config.chunking.embedding is None
 
 
@@ -233,8 +239,7 @@ async def test_pipeline_chunk_metadata_mapped(
 
     await pipeline.ingest_file("/tmp/test.pdf")
 
-    chunk_call = mock_client.query.call_args_list[1]
-    rec = chunk_call[0][1]["records"][0]
+    rec = _inserted(mock_client, "chunks")[0][0]
     assert rec["chunk_index"] == 2
     assert rec["word_count"] == chunk.metadata.token_count
     assert rec["char_start"] == chunk.metadata.byte_start
@@ -272,7 +277,7 @@ async def test_pipeline_chunk_without_page_metadata(
 
     await pipeline.ingest_file("/tmp/test.pdf")
 
-    rec = mock_client.query.call_args_list[1][0][1]["records"][0]
+    rec = _inserted(mock_client, "chunks")[0][0]
     assert rec["page_number"] is None
     assert rec["first_page"] is None
     assert rec["last_page"] is None
@@ -295,8 +300,8 @@ async def test_pipeline_ingest_file_no_chunks_skips_chunk_insert(
 
     await pipeline.ingest_file("/tmp/test.pdf")
 
-    assert mock_client.query.call_count == 1
-    assert "INSERT IGNORE INTO documents" in mock_client.query.call_args[0][0]
+    assert len(_inserted(mock_client, "documents")) == 1
+    assert _inserted(mock_client, "chunks") == []
 
 
 @patch(_INPUT, new_callable=AsyncMock)
@@ -316,10 +321,8 @@ async def test_pipeline_chunk_batch_splitting(
 
     await pipeline.ingest_file("/tmp/test.pdf")
 
-    # 1 document insert + 2 chunk-batch inserts. ~keep
-    assert mock_client.query.call_count == 3
-    assert len(mock_client.query.call_args_list[1][0][1]["records"]) == 2
-    assert len(mock_client.query.call_args_list[2][0][1]["records"]) == 1
+    assert len(_inserted(mock_client, "documents")) == 1
+    assert [len(batch) for batch in _inserted(mock_client, "chunks")] == [2, 1]
 
 
 @patch(_INPUT, new_callable=AsyncMock)
@@ -337,10 +340,41 @@ async def test_pipeline_ingest_files_batches_docs(
     await pipeline.ingest_files(["/a.pdf", "/b.pdf", "/c.pdf"])
 
     mock_extract_batch.assert_awaited_once()
-    # First query is the single batched document insert of all three rows. ~keep
-    doc_call = mock_client.query.call_args_list[0]
-    assert "INSERT IGNORE INTO documents" in doc_call[0][0]
-    assert len(doc_call[0][1]["records"]) == 3
+    assert [len(batch) for batch in _inserted(mock_client, "documents")] == [3]
+
+
+@patch(_INPUT, new_callable=AsyncMock)
+@patch(_EXTRACT, new_callable=AsyncMock)
+async def test_pipeline_reingest_changed_file_replaces_document_and_chunks(
+    mock_extract: AsyncMock,
+    _mock_input: AsyncMock,
+) -> None:
+    db = FakeSurreal()
+    pipeline = DocumentPipeline(db=db, embed=False)
+    await pipeline.setup_schema()
+
+    for content in ("old text", "new text"):
+        mock_extract.return_value = _single_result(make_document(content=content, chunks=[make_chunk(0)]))
+        await pipeline.ingest_file("/tmp/report.txt")
+
+    assert [row["content"] for row in db.tables["documents"]] == ["new text"]
+    assert [row["document"] for row in db.tables["chunks"]] == [db.tables["documents"][0]["id"]]
+
+
+@patch(_INPUT, new_callable=AsyncMock)
+@patch(_EXTRACT, new_callable=AsyncMock)
+async def test_pipeline_skips_chunks_of_a_document_that_was_not_stored(
+    mock_extract: AsyncMock,
+    _mock_input: AsyncMock,
+    pipeline: DocumentPipeline,
+    mock_client: AsyncMock,
+) -> None:
+    mock_extract.return_value = _single_result(make_document(chunks=[make_chunk(0)]))
+    mock_client.query = AsyncMock(return_value=[])
+
+    await pipeline.ingest_file("/tmp/test.pdf")
+
+    assert _inserted(mock_client, "chunks") == []
 
 
 def test_check_insert_result_passes_on_normal_results() -> None:
@@ -372,12 +406,13 @@ async def test_pipeline_raises_on_chunk_dimension_mismatch(
 ) -> None:
     """SurrealDB 2.0 raises ServerError on the chunk insert; it maps to DimensionMismatchError."""
     mock_extract.return_value = _single_result(make_document(chunks=sample_chunks))
-    mock_client.query = AsyncMock(
-        side_effect=[
-            [],
-            ServerError("Query", "Incorrect vector dimension (384). Expected 768."),
-        ],
-    )
+
+    async def _query(query: str, variables: dict | None = None) -> list:
+        if query.startswith("INSERT IGNORE INTO chunks"):
+            raise ServerError("Query", "Incorrect vector dimension (384). Expected 768.")
+        return list(variables["ids"]) if query.startswith("SELECT VALUE id") else []
+
+    mock_client.query = AsyncMock(side_effect=_query)
 
     with pytest.raises(DimensionMismatchError, match="Vector dimension mismatch during chunk insertion"):
         await pipeline.ingest_file("/tmp/test.pdf")

@@ -17,6 +17,11 @@ static MARKDOWN_INLINE_CODE_REGEX: Lazy<Regex> =
 static MARKDOWN_LISTS_REGEX: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"^[ \t]*[-*+]\s+").expect("Markdown lists regex pattern is valid and should compile"));
 
+/// Matches the placeholders written by [`extract_and_preserve_code`].
+static PLACEHOLDER_REGEX: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"__(?:CODEBLOCK|INLINECODE)_[0-9]+__").expect("Placeholder regex pattern is valid and should compile")
+});
+
 /// Extracts and preserves Markdown code blocks and inline code by replacing them with placeholders.
 ///
 /// This function scans the input text for Markdown code blocks (``` ... ```) and inline code (` ... `),
@@ -69,13 +74,31 @@ pub(crate) fn restore_preserved_blocks(text: &str, preserved: &AHashMap<String, 
         return text.to_string();
     }
 
-    let mut result = text.to_string();
+    let original = |placeholder: &str| {
+        preserved
+            .get(placeholder)
+            .map_or(placeholder, String::as_str)
+            .to_string()
+    };
 
-    for (placeholder, original_content) in preserved {
-        result = result.replace(placeholder, original_content);
-    }
-
-    result
+    PLACEHOLDER_REGEX
+        .replace_all(text, |found: &regex::Captures| {
+            let content = original(&found[0]);
+            if !found[0].starts_with("__INLINECODE_") {
+                return content;
+            }
+            // Inline spans are taken out after the blocks, so one can hold a block's placeholder.
+            PLACEHOLDER_REGEX
+                .replace_all(&content, |block: &regex::Captures| {
+                    if block[0].starts_with("__CODEBLOCK_") {
+                        original(&block[0])
+                    } else {
+                        block[0].to_string()
+                    }
+                })
+                .into_owned()
+        })
+        .into_owned()
 }
 
 /// Preserves Markdown structure elements like headers, lists, and tables.
@@ -213,6 +236,16 @@ mod tests {
         assert!(restored.contains("`b`"));
         assert!(restored.contains("`c`"));
         assert_eq!(restored, "Text `a` and `b` and `c` here");
+    }
+
+    #[test]
+    fn should_restore_a_block_held_by_an_inline_span() {
+        let input = "a `x ```y``` z` b";
+        let mut preserved = AHashMap::new();
+
+        let extracted = extract_and_preserve_code(input, &mut preserved);
+
+        assert_eq!(restore_preserved_blocks(&extracted, &preserved), input);
     }
 
     #[test]

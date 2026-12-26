@@ -61,7 +61,7 @@
 //!
 //! ```rust
 //! use xberg::plugins::{Plugin, DocumentExtractor};
-//! use xberg::{ExtractInput, ExtractionConfig, Result};
+//! use xberg::{ExtractInput, ExtractionConfig, Result, XbergError};
 //! use xberg::types::{ExtractedDocument, Metadata};
 //! use async_trait::async_trait;
 //!
@@ -86,7 +86,8 @@
 //!         -> Result<ExtractedDocument> {
 //!         // Parse JSON and extract all string values
 //!         let content = input.bytes.unwrap_or_default();
-//!         let json: serde_json::Value = serde_json::from_slice(&content)?;
+//!         let json: serde_json::Value = serde_json::from_slice(&content)
+//!             .map_err(|error| XbergError::parsing(format!("Invalid JSON: {error}")))?;
 //!         let extracted_text = extract_strings_from_json(&json);
 //!
 //!         let mut metadata = Metadata::default();
@@ -172,6 +173,7 @@ pub mod processor;
 pub mod registry;
 pub mod renderer;
 pub(crate) mod reranker;
+pub(crate) mod set;
 pub mod startup_validation;
 pub(crate) mod tokenizer;
 mod traits;
@@ -179,11 +181,11 @@ pub mod validator;
 
 pub use embedding::{
     EmbeddingBackend, clear_embedding_backends, list_embedding_backends, register_embedding_backend,
-    unregister_embedding_backend,
+    replace_embedding_backend, unregister_embedding_backend,
 };
 pub use extractor::{
     DocumentExtractor, InternalDocumentExtractor, clear_document_extractors, list_document_extractors,
-    register_document_extractor, unregister_document_extractor,
+    register_document_extractor, replace_document_extractor, unregister_document_extractor,
 };
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(crate) use ocr::shared_image_bytes;
@@ -194,24 +196,28 @@ pub use ocr::{
     replace_ocr_backend, unregister_ocr_backend,
 };
 pub use processor::{
-    PostProcessor, ProcessingStage, clear_post_processors, list_post_processors, register_post_processor,
-    unregister_post_processor,
+    FailurePolicy, PostProcessor, ProcessingStage, clear_post_processors, list_post_processors,
+    register_post_processor, replace_post_processor, unregister_post_processor,
 };
 pub(crate) use renderer::InternalRenderer;
 pub(crate) use renderer::ensure_renderers_initialized;
 pub use renderer::{
-    Renderer, RendererCapabilities, clear_renderers, list_renderers, register_renderer, unregister_renderer,
+    Renderer, RendererCapabilities, clear_renderers, list_renderers, register_renderer, replace_renderer,
+    unregister_renderer,
 };
 pub use reranker::{
     RerankerBackend, clear_reranker_backends, list_reranker_backends, register_reranker_backend,
-    unregister_reranker_backend,
+    replace_reranker_backend, unregister_reranker_backend,
 };
+pub use set::PluginSet;
 pub use tokenizer::{
     TokenizerBackend, clear_tokenizer_backends, list_tokenizer_backends, register_tokenizer_backend,
-    unregister_tokenizer_backend,
+    replace_tokenizer_backend, unregister_tokenizer_backend,
 };
 pub use traits::Plugin;
-pub use validator::{Validator, clear_validators, list_validators, register_validator, unregister_validator};
+pub use validator::{
+    Validator, clear_validators, list_validators, register_validator, replace_validator, unregister_validator,
+};
 
 /// Re-exports for the OCR backend plugin type, used by alef-generated bindings.
 pub mod ocr_backend {
@@ -256,12 +262,6 @@ pub mod document_extractor {
         unregister_document_extractor,
     };
 }
-
-#[cfg(all(
-    feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings")
-))]
-pub(crate) use registry::get_embedding_backend_registry;
 
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(crate) use ocr::ensure_ocr_backends_initialized;

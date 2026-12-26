@@ -113,7 +113,7 @@ fn adjacent_and_nested_annotations_keep_their_formatting_boundaries() {
 
 #[test]
 fn table_scripts_use_html_without_exposing_literal_tags_or_pipes() {
-    use crate::rendering::table_scripts::{CellScriptAnnotation, TABLE_CELL_SCRIPTS_ATTRIBUTE};
+    use crate::types::TableCellAnnotation;
 
     let cells = vec![
         vec!["Value".into(), "Literal".into()],
@@ -121,12 +121,12 @@ fn table_scripts_use_html_without_exposing_literal_tags_or_pipes() {
         vec!["x2|3".into(), "<sup>literal</sup>".into()],
     ];
     let records = [
-        CellScriptAnnotation {
+        TableCellAnnotation {
             row: 1,
             col: 0,
             annotation: superscript(3, 4),
         },
-        CellScriptAnnotation {
+        TableCellAnnotation {
             row: 2,
             col: 0,
             annotation: superscript(1, 4),
@@ -134,18 +134,11 @@ fn table_scripts_use_html_without_exposing_literal_tags_or_pipes() {
     ];
     let mut builder = InternalDocumentBuilder::new("test");
     let table = builder.push_table_from_cells(&cells, None, None);
-    builder.merge_attribute(
-        table,
-        TABLE_CELL_SCRIPTS_ATTRIBUTE,
-        serde_json::to_string(&records).unwrap(),
-    );
+    builder.set_cell_annotations(table, records.to_vec());
     let mut document = builder.build();
     document.tables[0].columns = Some(cells[0].clone());
 
-    let annotations = crate::rendering::table_scripts::read_annotations(
-        document.elements[table as usize].attributes.as_ref(),
-        &cells,
-    );
+    let annotations = crate::rendering::table_math::table_annotations(&document.tables[0]);
     assert_eq!(annotations.len(), 2);
     assert_eq!(annotations[&(1, 0)], [superscript(3, 4)]);
     assert_eq!(annotations[&(2, 0)], [superscript(1, 4)]);

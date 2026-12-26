@@ -29,17 +29,17 @@ The original closure at base pipeline.rs:2894 onward and head native_word_covera
 
 The nine new #[test] declarations are wired at pipeline.rs:9007-9009 under test+pdf+ocr+non-wasm, with no ignored tests. They construct real documents, a real table and real page sets. The default fixture contains ink ownership for page 7, clean admission only for page 3, and a same-page coverage layer; its structured body omits "apples" from the raw read. Actual table words are included in both read and structure.
 
-| Case | Expected | What it distinguishes |
-| --- | --- | --- |
-| Omitted body word, same-page coverage, only other-page admission | false | Removing the admission filter would permit the omission |
-| Add same-page clean admission | true | Overly strict rejection / always-false helper |
-| Restore exact body inventory without clean admission | true | Exact None fallback must remain usable |
-| Same-page admission but only other-page layer | false | A lookup must use this page |
-| Add words-covered membership alongside clean ink ownership | false | Words-covered must return before ink branch |
-| Remove ink ownership | false | Clean admission alone cannot authorize table replacement |
-| Add non-private metadata | false | Rich payload still protects OCR |
-| Add an uncertified retained word | false | Clean admission does not authorize invented content |
-| Exact plain document, no ink ownership | true | Plain acceptance precedes ownership checks |
+| Case                                                             | Expected | What it distinguishes                                    |
+| ---------------------------------------------------------------- | -------- | -------------------------------------------------------- |
+| Omitted body word, same-page coverage, only other-page admission | false    | Removing the admission filter would permit the omission  |
+| Add same-page clean admission                                    | true     | Overly strict rejection / always-false helper            |
+| Restore exact body inventory without clean admission             | true     | Exact None fallback must remain usable                   |
+| Same-page admission but only other-page layer                    | false    | A lookup must use this page                              |
+| Add words-covered membership alongside clean ink ownership       | false    | Words-covered must return before ink branch              |
+| Remove ink ownership                                             | false    | Clean admission alone cannot authorize table replacement |
+| Add non-private metadata                                         | false    | Rich payload still protects OCR                          |
+| Add an uncertified retained word                                 | false    | Clean admission does not authorize invented content      |
+| Exact plain document, no ink ownership                           | true     | Plain acceptance precedes ownership checks               |
 
 Existing native_word_coverage_structure_tests.rs:99-123 directly covers `None` and marker-bearing layers, both omitted-word rejection and exact-inventory acceptance. The new wrapper tests exercise effective None through missing admission and missing same-page lookup, but never pass the coverage Option itself as None. They do not execute the entire mixed pipeline, the real ink proof, or mutation-test the actual production call-site wiring. Those are review limits, not additional defects established by this diff. Reading the production caller and admission population supplies the wiring evidence beyond those unit tests.
 

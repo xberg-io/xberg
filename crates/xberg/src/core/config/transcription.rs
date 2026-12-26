@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 /// Configuration for audio/video transcription (speech-to-text).
 ///
 /// When present and `enabled`, Xberg will route audio and video files
-/// (mp3, mp4, m4a, wav, webm, etc.) through the transcription pipeline.
+/// (mp3, mp4, m4a, wav, ogg, opus, webm, mpeg) through the transcription pipeline.
 ///
 /// The heavy dependencies (ORT, hf-hub, symphonia) are only pulled when the
 /// `transcription` feature is enabled. The config struct itself is available
@@ -47,9 +47,10 @@ pub struct TranscriptionConfig {
     #[serde(default)]
     pub model: WhisperModel,
 
-    /// Optional language hint (ISO-639-1 code, e.g. "en", "de").
+    /// Optional language hint (ISO-639-1 code, e.g. "en", "de"; Whisper's own `haw` and `jw` too).
     ///
-    /// When `None` (default), the current engine falls back to English.
+    /// Letter case and a region or script subtag are ignored, so `de-DE` means `de`. Any other
+    /// value is a validation error. When `None` (default), the engine decodes as English.
     /// For deterministic production output, always set this explicitly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
@@ -65,7 +66,7 @@ pub struct TranscriptionConfig {
 
     /// Hard safety limit on input duration (milliseconds).
     ///
-    /// Files longer than this are rejected after decode, before model work.
+    /// Decoding stops with an error as soon as the audio is longer than this, before model work.
     /// Default: 30 minutes. Set to `None` to disable (not recommended for
     /// untrusted input).
     #[serde(default = "default_max_duration_ms")]
@@ -77,18 +78,21 @@ pub struct TranscriptionConfig {
     #[serde(default = "default_max_bytes")]
     pub max_bytes: Option<u64>,
 
-    /// Wall-clock timeout for the entire transcription operation (ms).
+    /// Wall-clock timeout for the entire transcription operation (seconds).
     ///
     /// Bounds audio decode, model resolution/download, and inference together. On expiry
-    /// the extraction fails with an `XbergError::Transcription`. `None` disables the bound
+    /// the extraction fails with an `XbergError::Transcription`. `0` disables the bound
     /// and lets the operation run unbounded (not recommended for untrusted input).
     ///
     /// Enforced on the async extraction path only; the size and duration caps
     /// (`max_bytes`, `max_duration_ms`) are checked on every path.
     ///
     /// Default: 10 minutes.
-    #[serde(default = "default_timeout_ms")]
-    pub timeout_ms: Option<u64>,
+    #[serde(
+        default = "default_transcription_timeout_secs",
+        deserialize_with = "crate::core::config::timeout::null_as::<600, _>"
+    )]
+    pub transcription_timeout_secs: u64,
 
     /// Optional alternate Hugging Face cache root for Whisper models.
     ///
@@ -105,12 +109,11 @@ pub struct TranscriptionConfig {
     #[serde(default = "default_true")]
     pub allow_network: bool,
 
-    /// Request SHA256 verification of downloaded model files.
+    /// Verify every model file against its pinned SHA-256 before loading it.
     ///
-    /// Defaults to `false` because the resolver downloads from mutable Hugging
-    /// Face refs unless callers pin and verify models out-of-band. Explicit
-    /// `true` requests are rejected by the model resolver until pinned checksum
-    /// metadata is available.
+    /// A file that does not match fails the transcription. With network access a cached file
+    /// that does not match is downloaded again first. Defaults to `false`: files are always
+    /// fetched at a pinned revision, and hashing the larger models takes seconds.
     #[serde(default)]
     pub verify_hash: bool,
 }
@@ -124,7 +127,7 @@ impl Default for TranscriptionConfig {
             timestamps: false,
             max_duration_ms: default_max_duration_ms(),
             max_bytes: default_max_bytes(),
-            timeout_ms: default_timeout_ms(),
+            transcription_timeout_secs: default_transcription_timeout_secs(),
             model_cache_dir: None,
             allow_network: true,
             verify_hash: false,
@@ -144,8 +147,8 @@ fn default_max_bytes() -> Option<u64> {
     Some(512 * 1024 * 1024)
 }
 
-fn default_timeout_ms() -> Option<u64> {
-    Some(10 * 60 * 1000)
+fn default_transcription_timeout_secs() -> u64 {
+    10 * 60
 }
 
 /// Supported Whisper model sizes.

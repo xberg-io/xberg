@@ -1,6 +1,23 @@
 /// UTF-8 validation and safe decoding helpers.
 pub mod utf8_validation;
 
+#[cfg(any(
+    test,
+    feature = "keywords-rake",
+    feature = "keywords-yake",
+    feature = "summarization",
+    feature = "quality",
+    paddle_ocr,
+    all(sceptre_ocr, not(target_arch = "wasm32")),
+    feature = "candle-trocr",
+    feature = "candle-paddleocr-vl",
+    all(
+        not(target_arch = "wasm32"),
+        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr", feature = "liter-llm")
+    )
+))]
+pub(crate) mod language_codes;
+
 #[cfg(any(feature = "office", feature = "email"))]
 /// Windows codepage number to `encoding_rs` encoding mapping.
 pub(crate) mod windows_codepage;
@@ -8,10 +25,6 @@ pub(crate) mod windows_codepage;
 #[cfg(feature = "quality")]
 /// OCR quality scoring: noise detection, confidence aggregation, and artifact removal.
 pub mod quality;
-
-#[cfg(feature = "quality")]
-/// String utilities: mojibake repair, encoding detection, safe truncation.
-pub mod string_utils;
 
 #[cfg(feature = "quality")]
 /// Token-level text reduction pipeline for summarizing or compressing document content.
@@ -24,10 +37,7 @@ pub mod quality_processor;
 pub use quality_processor::QualityProcessor;
 
 #[cfg(feature = "quality")]
-pub use token_reduction::{ReductionLevel, TokenReductionConfig};
-
-#[cfg(feature = "classification")]
-pub mod classification;
+pub use token_reduction::ReductionLevel;
 
 #[cfg(feature = "ner")]
 pub mod ner;

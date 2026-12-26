@@ -252,6 +252,15 @@ run_pdf_cases() {
     --test pdf_embedded_psm6_addition_2327
   run_exact automatic_ocr_keeps_every_decodable_layer_token_of_a_page_with_an_undecodable_header --test ocr_layer_tokens_2952
   run_exact the_structured_markdown_page_keeps_the_same_layer_tokens_in_reading_order --test ocr_layer_tokens_2952
+  local layer_route
+  for layer_route in \
+    the_mixed_route_keeps_the_layer_tokens_of_its_ocr_page \
+    the_plain_page_route_takes_the_layer_spelling \
+    the_markdown_page_route_takes_the_layer_spelling \
+    the_plain_mixed_route_takes_the_layer_spelling \
+    the_markdown_mixed_route_takes_the_layer_spelling; do
+    run_exact "$layer_route" --test ocr_layer_tokens_2952
+  done
   run_exact the_table_of_contents_page_keeps_its_clean_read_without_the_layers_question_marks --test ocr_layer_tokens_toc_3027
   run_type0_cases
   run_type0_noisy_render_cases
@@ -615,7 +624,7 @@ stage_layout_models() {
 
 case "$suite" in
 pdf-ocr)
-  expected=139
+  expected=144
   check_mixed_decision_layer_handoffs
   run_pdf_cases
   run_retained_read_cases

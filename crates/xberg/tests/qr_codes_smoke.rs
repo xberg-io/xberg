@@ -136,10 +136,7 @@ async fn qr_post_processor_populates_extracted_image() {
     processor.process(&mut result, &config).await.expect("processor failed");
 
     let images = result.images.as_ref().expect("images should still be Some");
-    let codes = images[0]
-        .qr_codes
-        .as_ref()
-        .expect("qr_codes field should be Some after processor ran");
+    let codes = &images[0].qr_codes;
     assert_eq!(codes.len(), 1);
     assert_eq!(codes[0].payload, PAYLOAD);
 }
@@ -174,7 +171,7 @@ impl PostProcessor for SmokeQrProcessor {
         };
         for image in images.iter_mut() {
             let codes = xberg::extractors::qr::detect_qr_codes(image.data.as_ref(), Some(image.format.as_ref()));
-            image.qr_codes = Some(codes);
+            image.qr_codes = codes;
         }
         Ok(())
     }

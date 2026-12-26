@@ -258,7 +258,7 @@ Yalikun et al. obtained three bound states with isospin-<sub>2</sub> in the ¯<s
 
 (∗)
 
-cssqq¯, such as the ΞD , have been extensively studied in recent years to understand some of the excited Ω<sub>c</sub> states observed by the LHCb [119]. Various theoretical approaches, including the chiral unitary approach [120–123], OBE related
+cssqq¯, such as the ΞD , have been extensively studied in recent years to understand some of the excited Ω<sub>c</sub> states observed by the LHCb [119]. Various theoretical approaches, including the chiral unitary approach [120–123], OBE related
 
 Systems
 
@@ -270,11 +270,11 @@ Decay channels − − ¯
 
 $$&#91;3342.4,3345.0&#93;&#95;{V}$$
 
-$D^{&#42;}\Lambda(\Sigma),\Xi_{c}\rho(\omega),\Xi_{c}^{&#42;}\pi,\Lambda_{c}(\Sigma_{c})K\pi$¯$\Sigma_{c}K^{&#42;}$ ¯
+$D^{&#42;}\Lambda(\Sigma),\Xi_{c}\rho(\omega),\Xi_{c}^{&#42;}\pi,\Lambda_{c}(\Sigma_{c})K\pi$¯ $\Sigma_{c}K^{&#42;}$ ¯
 
 $$&#91;3337.0,3345.5&#93;&#95;{B}^{\dagger}$$
 
-$D^{(&#42;)}\Sigma,\Xi_{c}\pi,\Xi_{c}\rho,\Sigma_{c}K\pi$ − − − − − − ¯$&#91;3408.6,3408.8&#93;&#95;{B}D^{(&#42;)}\Lambda(\Sigma),\Xi_{c}\rho(\omega),\Xi_{c}^{(&#42;)}\pi,\Lambda_{c}(\Sigma_{c})K$¯$\Sigma_{c}^{&#42;}K^{&#42;}$ ¯$&#91;3390.0,3409.9&#93;&#95;{B}D^{(&#42;)}\Sigma,\Xi_{c}\pi,\Xi_{c}\rho,\Sigma_{c}K$ ¯
+$D^{(&#42;)}\Sigma,\Xi_{c}\pi,\Xi_{c}\rho,\Sigma_{c}K\pi$ − − − − − − ¯ $&#91;3408.6,3408.8&#93;&#95;{B}D^{(&#42;)}\Lambda(\Sigma),\Xi_{c}\rho(\omega),\Xi_{c}^{(&#42;)}\pi,\Lambda_{c}(\Sigma_{c})K$¯ $\Sigma_{c}^{&#42;}K^{&#42;}$ ¯ $&#91;3390.0,3409.9&#93;&#95;{B}D^{(&#42;)}\Sigma,\Xi_{c}\pi,\Xi_{c}\rho,\Sigma_{c}K$ ¯
 
 $$&#91;3161.7,3406.2&#93;&#95;{V}$$
 
@@ -282,31 +282,31 @@ $D^{&#42;}\Sigma,\Xi_{c}^{&#42;}\pi,\Xi_{c}\rho,\Sigma_{c}K\pi$ − − − − 
 
 $$&#91;3361.0,3361.1&#93;&#95;{V}$$
 
-$D^{&#42;}\Xi,\Xi_{c}K\pi,$ Ω${}&#95;{c}\pi^{+}\pi^{-}\pi^{0}$¯$\Xi_{c}K^{&#42;}$ ¯
+$D^{&#42;}\Xi,\Xi_{c}K\pi,$ Ω${}&#95;{c}\pi^{+}\pi^{-}\pi^{0}$¯ $\Xi_{c}K^{&#42;}$ ¯
 
 $$&#91;3351.9,3361.1&#93;&#95;{V}^{\dagger}$$
 
-$D^{(&#42;)}\Xi,\Xi_{c}K\pi,$ Ω${}&#95;{c}\pi\pi$ − − ¯
+$D^{(&#42;)}\Xi,\Xi_{c}K\pi,$ Ω${}&#95;{c}\pi\pi$ − − ¯
 
 $$&#91;3460.9,3466.4&#93;&#95;{V}$$
 
-$D^{(&#42;)}\Xi,\Xi_{c}K,$ Ω${}&#95;{c}\pi^{+}\pi^{-}\pi^{0}$ − − ¯$\Xi_{c}'K^{&#42;}$ − − ¯
+$D^{(&#42;)}\Xi,\Xi_{c}K,$ Ω${}&#95;{c}\pi^{+}\pi^{-}\pi^{0}$ − − ¯ $\Xi_{c}'K^{&#42;}$ − − ¯
 
 $$&#91;\sim3134.1&#93;&#95;{V}^{\sharp}$$
 
-$D^{&#42;}\Xi,\Xi_{c}K\pi,$ Ω${}&#95;{c}\pi\pi$ − − − − ¯
+$D^{&#42;}\Xi,\Xi_{c}K\pi,$ Ω${}&#95;{c}\pi\pi$ − − − − ¯
 
 $$&#91;3536.5,3536.8&#93;&#95;{B}^{\dagger}$$
 
-$D^{(&#42;)}\Xi,\Xi_{c}K,$ Ω${}&#95;{c}\omega$¯$\Xi_{c}^{&#42;}K^{&#42;}$ ¯
+$D^{(&#42;)}\Xi,\Xi_{c}K,$ Ω${}&#95;{c}\omega$¯ $\Xi_{c}^{&#42;}K^{&#42;}$ ¯
 
 $$&#91;3514.2,3537.1&#93;&#95;{V}$$
 
-$D^{(&#42;)}\Xi,\Xi_{c}K,$ Ω${}&#95;{c}\pi$ ¯
+$D^{(&#42;)}\Xi,\Xi_{c}K,$ Ω${}&#95;{c}\pi$ ¯
 
 $$&#91;\sim3473.8&#93;&#95;{V}^{\sharp}$$
 
-$D^{&#42;}\Xi,\Xi_{c}K\pi,$ Ω${}^{&#42;}{}&#95;{c}\pi,$ Ω${}&#95;{c}\rho$ − −
+$D^{&#42;}\Xi,\Xi_{c}K\pi,$ Ω${}^{&#42;}{}&#95;{c}\pi,$ Ω${}&#95;{c}\rho$ − −
 
 models [110, 118, 124], QCD sum rule [125], and chiral quark model [126], have been employed to investigate the properties of these systems. In Table VII and Fig. 4, we present the mass spectra and se- ¯ ¯ lected decay channels for the $\Sigma^{(&#42;)}D^{(&#42;)},\Xi^{(&#42;)}D^{(&#42;)},\Sigma^{(&#42;)}D^{(&#42;)},$ and $\Xi^{(&#42;)}D^{(&#42;)}$ systems. Our calculation reveals the existence of several bound states and virtual states in these systems. In ¯ the $\Sigma^{(&#42;)}D^{(&#42;)}$ systems, we identified seven molecules, all of
 

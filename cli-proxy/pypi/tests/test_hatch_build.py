@@ -52,6 +52,21 @@ def _included(build_data: dict) -> set[str]:
     return set(build_data["force_include"].values())
 
 
+@pytest.mark.parametrize(
+    ("target", "tag"),
+    [
+        ("x86_64-unknown-linux-gnu", "py3-none-manylinux_2_39_x86_64"),
+        ("aarch64-unknown-linux-gnu", "py3-none-manylinux_2_39_aarch64"),
+    ],
+)
+def test_should_tag_gnu_wheels_with_the_glibc_the_binary_needs(
+    tmp_path: Path, monkeypatch, target: str, tag: str
+) -> None:
+    members = {"stage/xberg": b"binary", "stage/libonnxruntime.so": b"runtime"}
+
+    assert _build(tmp_path, target, members, monkeypatch)["tag"] == tag
+
+
 def test_should_include_linux_shared_libraries_beside_the_binary(tmp_path: Path, monkeypatch) -> None:
     build_data = _build(
         tmp_path,

@@ -185,6 +185,20 @@ pub(crate) struct LayoutHint {
     pub top: f32,
 }
 
+#[cfg(feature = "layout-detection")]
+impl LayoutHint {
+    /// The same hint in a frame whose axes are moved by `(dx, dy)` points.
+    pub(crate) fn translated(&self, (dx, dy): (f32, f32)) -> Self {
+        Self {
+            left: self.left + dx,
+            bottom: self.bottom + dy,
+            right: self.right + dx,
+            top: self.top + dy,
+            ..self.clone()
+        }
+    }
+}
+
 /// Layout detection results for a single page.
 ///
 /// Carries the raw (unrotated MediaBox) page dimensions — the space text
@@ -195,4 +209,7 @@ pub(crate) struct LayoutHint {
 pub struct PageLayoutResult {
     pub page_width_pts: f32,
     pub page_height_pts: f32,
+    /// Lower-left corner of the MediaBox in user space, which need not be `(0, 0)`. The rendered
+    /// page image starts at this corner; text segments and layout hints keep user space.
+    pub page_origin_pts: (f32, f32),
 }

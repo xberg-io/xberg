@@ -132,19 +132,17 @@ fn borrowed_header_labels_do_not_mark_the_first_data_row_as_headers() {
 
 #[test]
 fn cell_annotations_reach_the_table_and_its_page_copy_with_cells_left_plain() {
-    use crate::rendering::table_math::EncodedCellAnnotations;
     use crate::types::internal_builder::InternalDocumentBuilder;
 
-    let (_, encoded) = crate::rendering::table_math::split_cell_grid(vec![vec![(
+    let (_, annotations) = crate::rendering::table_math::split_cell_grid(vec![vec![(
         "x2".to_owned(),
         Vec::new(),
         vec![crate::types::builder::superscript(1, 2)],
     )]]);
-    let EncodedCellAnnotations { scripts, .. } = encoded;
     let mut builder = InternalDocumentBuilder::new("docx");
     builder.push_annotated_table(
         &[vec!["x2".to_owned(), "y".to_owned()]],
-        EncodedCellAnnotations { math: None, scripts },
+        annotations,
         &[],
         None,
         Some(1),

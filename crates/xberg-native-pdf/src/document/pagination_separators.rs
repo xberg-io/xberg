@@ -22,21 +22,26 @@ struct SeparatorMarkedContent {
 #[derive(Default)]
 pub(super) struct BottomPaginationSeparators {
     marked_content: Vec<SeparatorMarkedContent>,
-    clip_stack: Vec<bool>,
-    clipped: bool,
+    /// The `q` operators open after the last operator observed.
+    depth: usize,
     invalid: bool,
     attached_rectangle: bool,
     filled_paths: Vec<usize>,
 }
 
 impl BottomPaginationSeparators {
+    /// Reads one operator of the page. `clipped` is part of the state `q` saves, and `depth` counts
+    /// the states saved after `operator`.
     pub(super) fn observe(
         &mut self,
         operator: &crate::content::Operator,
         extractor: &crate::extractors::paths::PathExtractor,
+        clipped: &mut bool,
+        depth: usize,
     ) {
         use crate::content::Operator;
 
+        let depth_before = std::mem::replace(&mut self.depth, depth);
         match operator {
             Operator::BeginMarkedContent { tag } => self.enter_content(tag, false),
             Operator::BeginMarkedContentDict { tag, properties } => {
@@ -46,15 +51,9 @@ impl BottomPaginationSeparators {
                 self.invalid |= self.marked_content.pop().is_none();
                 self.attached_rectangle = false;
             }
-            Operator::SaveState => self.clip_stack.push(self.clipped),
-            Operator::RestoreState => {
-                if let Some(clipped) = self.clip_stack.pop() {
-                    self.clipped = clipped;
-                } else {
-                    self.invalid = true;
-                }
-            }
-            Operator::ClipNonZero | Operator::ClipEvenOdd => self.clipped = true,
+            // No `q` was open for this `Q`. ~keep
+            Operator::RestoreState => self.invalid |= depth_before == 0,
+            Operator::ClipNonZero | Operator::ClipEvenOdd => *clipped = true,
             Operator::Tr { render: 4..=7 } => self.invalid = true,
             Operator::Rectangle { .. } => {
                 self.attached_rectangle = !extractor.has_current_path()
@@ -64,7 +63,7 @@ impl BottomPaginationSeparators {
                         .is_some_and(|scope| scope.bottom_attached && !scope.optional);
             }
             Operator::Fill | Operator::FillEvenOdd => {
-                if std::mem::take(&mut self.attached_rectangle) && !self.clipped && extractor.has_current_path() {
+                if std::mem::take(&mut self.attached_rectangle) && !*clipped && extractor.has_current_path() {
                     self.filled_paths.push(extractor.path_count());
                 }
             }
@@ -87,7 +86,7 @@ impl BottomPaginationSeparators {
     }
 
     fn finish(self, paths: &[crate::elements::PathContent]) -> Vec<crate::geometry::Rect> {
-        if self.invalid || !self.marked_content.is_empty() || !self.clip_stack.is_empty() {
+        if self.invalid || !self.marked_content.is_empty() || self.depth != 0 {
             return Vec::new();
         }
         self.filled_paths
@@ -156,7 +155,8 @@ impl PdfDocument {
     pub(super) fn separator_operators(&self, page: &HashMap<String, Object>) -> Option<Vec<Operator>> {
         let content = self.complete_separator_content(page)?;
         let mut operators = Vec::new();
-        let complete = visit_strict_content_stream(&content, MAX_SEPARATOR_OPERATORS, |operator| {
+        let limits = self.limits();
+        let complete = visit_strict_content_stream(&content, MAX_SEPARATOR_OPERATORS, limits, |operator| {
             operators.push(operator);
             true
         });
@@ -183,11 +183,11 @@ mod tests {
             height: 0.5,
         };
         let mut extractor = PathExtractor::new();
-        evidence.observe(&rectangle, &extractor);
+        evidence.observe(&rectangle, &extractor, &mut false, 0);
         assert!(evidence.attached_rectangle);
 
         extractor.move_to(70.0, 89.0);
-        evidence.observe(&rectangle, &extractor);
+        evidence.observe(&rectangle, &extractor, &mut false, 0);
         assert!(!evidence.attached_rectangle);
     }
 

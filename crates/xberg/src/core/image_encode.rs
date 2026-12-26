@@ -16,8 +16,7 @@ use crate::core::config::extraction::ImageOutputFormat;
 use crate::core::config::extraction::SvgOptions;
 use crate::error::XbergError;
 use crate::extraction::image_decode::{
-    FLATTEN_ALPHA_BYTES_PER_PIXEL, decode_standard_image_with_format_and_security_limits,
-    decode_standard_image_with_security_limits, flatten_alpha, validate_dynamic_image_additional_live_bytes,
+    FLATTEN_ALPHA_BYTES_PER_PIXEL, decode_upright_image, flatten_alpha, validate_dynamic_image_additional_live_bytes,
 };
 #[cfg(feature = "heic")]
 use crate::extraction::image_decode::{ImageDecodeBudget, decoded_byte_count, image_dimension_error};
@@ -145,10 +144,16 @@ pub(crate) fn re_encode(
         });
     }
 
-    let (new_bytes, new_format) = transcode(&image.data, &image.format, target, limits)?;
+    let (new_bytes, new_format, (width, height)) = transcode_sized(&image.data, &image.format, target, limits)?;
 
     image.data = Bytes::from(new_bytes);
     image.format = Cow::Borrowed(new_format);
+    // Turning the image upright exchanges its sides. A recorded size that is not the pixel size,
+    // such as the size a picture is shown at, is kept. ~keep
+    if image.width == Some(height) && image.height == Some(width) {
+        image.width = Some(width);
+        image.height = Some(height);
+    }
 
     Ok(true)
 }
@@ -161,9 +166,23 @@ pub(crate) fn transcode(
     target: ImageOutputFormat,
     limits: &SecurityLimits,
 ) -> Result<(Vec<u8>, &'static str), EncodeWarning> {
+    transcode_sized(data, format, target, limits).map(|(bytes, new_format, _)| (bytes, new_format))
+}
+
+/// Encoded bytes, their format name, and the width and height of the image.
+type SizedImage = (Vec<u8>, &'static str, (u32, u32));
+
+/// [`transcode`], with the width and height of the encoded image.
+fn transcode_sized(
+    data: &[u8],
+    format: &str,
+    target: ImageOutputFormat,
+    limits: &SecurityLimits,
+) -> Result<SizedImage, EncodeWarning> {
     let dynamic = decode_source(data, format, limits)?;
     validate_reencode_peak(&dynamic, target, data.len(), limits)?;
-    encode_to_target(&dynamic, target)
+    let (bytes, new_format) = encode_to_target(&dynamic, target)?;
+    Ok((bytes, new_format, (dynamic.width(), dynamic.height())))
 }
 
 const ENCODE_FIXED_OVERHEAD_BYTES: u64 = 256 * 1024;
@@ -270,18 +289,38 @@ const SVG_MAX_PIXELS: u64 = 16_384 * 16_384;
 #[cfg(feature = "svg")]
 const SVG_MAX_INPUT_BYTES: usize = 10 * 1024 * 1024;
 
+/// Refuse SVG bytes that must not reach the parser: too large, gzip-compressed (the expanded
+/// size and nesting cannot be checked here), or nested past the diagram parser's limit.
+#[cfg(feature = "svg")]
+fn admit_svg(data: &[u8]) -> Result<(), EncodeWarning> {
+    let refuse = |message: String| {
+        Err(EncodeWarning::DecodeFailed {
+            source_format: "svg".into(),
+            message,
+        })
+    };
+    if data.len() > SVG_MAX_INPUT_BYTES {
+        return refuse(format!(
+            "SVG input size {} exceeds {SVG_MAX_INPUT_BYTES}-byte cap",
+            data.len()
+        ));
+    }
+    if data.starts_with(&[0x1f, 0x8b]) {
+        return refuse("compressed SVG input is not supported".to_string());
+    }
+    if crate::extraction::diagram::svg::exceeds_max_nesting(data) {
+        return refuse("SVG elements are nested too deeply".to_string());
+    }
+    Ok(())
+}
+
 /// Returns the sanitized SVG as a `String`.  On parse failure returns
 /// `Err(EncodeWarning::DecodeFailed)`.
 #[cfg(feature = "svg")]
 fn sanitize_svg(data: &[u8]) -> Result<String, EncodeWarning> {
     use resvg::usvg;
 
-    if data.len() > SVG_MAX_INPUT_BYTES {
-        return Err(EncodeWarning::DecodeFailed {
-            source_format: "svg".into(),
-            message: format!("SVG input size {} exceeds {SVG_MAX_INPUT_BYTES}-byte cap", data.len()),
-        });
-    }
+    admit_svg(data)?;
 
     let opts = usvg::Options {
         resources_dir: None,
@@ -320,12 +359,7 @@ fn rasterize_svg(
 ) -> Result<(Vec<u8>, &'static str), EncodeWarning> {
     use resvg::{tiny_skia, usvg};
 
-    if data.len() > SVG_MAX_INPUT_BYTES {
-        return Err(EncodeWarning::DecodeFailed {
-            source_format: "svg".into(),
-            message: format!("SVG input size {} exceeds {SVG_MAX_INPUT_BYTES}-byte cap", data.len()),
-        });
-    }
+    admit_svg(data)?;
 
     let opts = usvg::Options {
         resources_dir: None,
@@ -412,12 +446,13 @@ fn decode_source(data: &[u8], format: &str, limits: &SecurityLimits) -> Result<D
     };
 
     match maybe_fmt {
-        Some(image_format) => decode_standard_image_with_format_and_security_limits(data, image_format, limits)
-            .map_err(|error| EncodeWarning::DecodeFailed {
+        Some(image_format) => {
+            decode_upright_image(data, limits, Some(image_format)).map_err(|error| EncodeWarning::DecodeFailed {
                 source_format: format.to_string(),
                 message: error.to_string(),
-            }),
-        None => decode_standard_image_with_security_limits(data, limits).map_err(|error| match error {
+            })
+        }
+        None => decode_upright_image(data, limits, None).map_err(|error| match error {
             XbergError::Validation { .. } => EncodeWarning::DecodeFailed {
                 source_format: format.to_string(),
                 message: error.to_string(),

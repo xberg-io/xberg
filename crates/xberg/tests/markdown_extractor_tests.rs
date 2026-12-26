@@ -47,7 +47,7 @@ async fn test_pandoc_baseline_yaml_fields() {
 
     assert_eq!(result.metadata.title.as_deref(), Some("Test Document"));
     assert_eq!(result.metadata.created_by.as_deref(), Some("John Doe"));
-    assert_eq!(result.metadata.created_at, Some("2024-01-15".to_string()));
+    assert_eq!(result.metadata.created_at, Some("2024-01-15T00:00:00Z".to_string()));
 
     assert!(result.metadata.keywords.is_some());
     let keywords = result.metadata.keywords.as_ref().unwrap();
@@ -262,7 +262,7 @@ async fn test_standard_yaml_metadata_fields() {
 
     assert_eq!(result.metadata.title.as_deref(), Some("Standard Fields Test"));
     assert_eq!(result.metadata.created_by.as_deref(), Some("Test Author"));
-    assert_eq!(result.metadata.created_at, Some("2024-12-06".to_string()));
+    assert_eq!(result.metadata.created_at, Some("2024-12-06T00:00:00Z".to_string()));
 }
 
 /// Test extraction of description field (maps to subject)

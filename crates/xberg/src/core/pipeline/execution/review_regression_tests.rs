@@ -8,9 +8,11 @@ use crate::types::builder::superscript;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::redaction::RedactionStrategy;
 use async_trait::async_trait;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Mutex, RecursiveRwLock as RwLock};
 
 const SOURCE_TAGS: &str = "sup <sup>note</sup>";
+/// The Markdown writer escapes the text of an annotation, so its tags stay literal.
+const ESCAPED_SOURCE_TAGS: &str = r"sup \<sup>note\</sup>";
 const REDACTED_TAGS: &str = "[REDACTED] <[REDACTED]>note</[REDACTED]>";
 const GENERATED_POWER: &str = "power<sup>2</sup>";
 
@@ -118,7 +120,11 @@ fn source_document(site: SourceSite) -> DerivedResult {
     assert_eq!(result.content.matches("sup").count(), 3);
     let formatted = result.formatted_content.as_deref().unwrap();
     assert!(formatted.contains(GENERATED_POWER));
-    assert!(formatted.contains(SOURCE_TAGS));
+    let rendered_source = match site {
+        SourceSite::AnnotationText | SourceSite::AnnotationAuthor => ESCAPED_SOURCE_TAGS,
+        SourceSite::RawBody => SOURCE_TAGS,
+    };
+    assert!(formatted.contains(rendered_source), "{formatted:?}");
     assert_eq!(formatted.matches("sup").count(), 5);
     result
 }

@@ -1,7 +1,6 @@
-//! Styled HTML renderer — direct `InternalDocument` → HTML5 with `kb-*` class hooks.
+//! Styled HTML: the comrak HTML body with `kb-*` class hooks, a wrapper and CSS.
 //!
-//! Replaces the comrak-based `render_html` when the `html` feature is
-//! active and `ExtractionConfig::html_output` is `Some(...)`.
+//! Used when the `html` feature is active and `ExtractionConfig::html_output` is `Some(...)`.
 //!
 //! # Stability contract
 //!
@@ -12,18 +11,13 @@
 use std::fmt::Write as FmtWrite;
 use std::sync::Arc;
 
-use v_htmlescape::escape_string;
-
 use crate::Result;
 use crate::XbergError;
 use crate::core::config::html_output::{HtmlOutputConfig, HtmlTheme};
 use crate::plugins::{InternalRenderer, Plugin};
-use crate::rendering::common::{
-    NestingKind, RenderState, annotated_math, is_body_element, render_annotated_text_with_plain,
-    render_nested_annotated_text, safe_link_url, valid_math_annotation,
-};
-use crate::types::document_structure::{AnnotationKind, ContentLayer};
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::internal::InternalDocument;
+
+mod classes;
 
 fn theme_css(theme: &HtmlTheme) -> &'static str {
     match theme {
@@ -65,7 +59,7 @@ p .kb-code { background: var(--kb-code-bg); color: var(--kb-code-color); padding
 .kb-th { background: var(--kb-code-bg); font-weight: 600; }
 .kb-figure { margin: 1em 0; }
 .kb-img { max-width: 100%; height: auto; }
-.kb-page-break { border: none; border-top: 1px dashed var(--kb-border-color); margin: 2em 0; }
+.kb-slide { border: none; border-top: 1px dashed var(--kb-border-color); margin: 2em 0; }
 "#;
 
 const GITHUB_CSS: &str = r#":root {
@@ -99,7 +93,7 @@ p .kb-code { background: var(--kb-code-bg); color: var(--kb-code-color); padding
 .kb-th { background: var(--kb-code-bg); font-weight: 600; }
 .kb-figure { margin: 1em 0; }
 .kb-img { max-width: 100%; height: auto; }
-.kb-page-break { border: none; border-top: 1px dashed var(--kb-border-color); margin: 2em 0; }
+.kb-slide { border: none; border-top: 1px dashed var(--kb-border-color); margin: 2em 0; }
 "#;
 
 const DARK_CSS: &str = r#":root {
@@ -133,16 +127,15 @@ p .kb-code { background: var(--kb-code-bg); color: var(--kb-code-color); padding
 .kb-th { background: var(--kb-code-bg); font-weight: 600; }
 .kb-figure { margin: 1em 0; }
 .kb-img { max-width: 100%; height: auto; }
-.kb-page-break { border: none; border-top: 1px dashed var(--kb-border-color); margin: 2em 0; }
+.kb-slide { border: none; border-top: 1px dashed var(--kb-border-color); margin: 2em 0; }
 "#;
 
 /// Styled HTML renderer.
 ///
-/// Implements the [`crate::plugins::Renderer`] trait; registered as `"html"` when the
-/// `html` feature is active. Configuration is baked in at
+/// Configuration is baked in at
 /// construction time — no per-render allocation for CSS resolution.
 #[cfg_attr(alef, alef(skip))]
-pub struct StyledHtmlRenderer {
+pub(crate) struct StyledHtmlRenderer {
     config: Arc<HtmlOutputConfig>,
     /// Resolved CSS: theme + css_file + inline css, concatenated once.
     resolved_css: String,
@@ -152,7 +145,8 @@ impl StyledHtmlRenderer {
     /// Build a renderer from the given configuration.
     ///
     /// Loads `css_file` from disk and concatenates all CSS sources. Returns
-    /// an error if `css_file` is set but cannot be read.
+    /// an error if `css_file` is set but cannot be read, or if the CSS holds a
+    /// `<`, which could end the `<style>` element.
     /// Maximum size in bytes for a CSS file loaded via `css_file`.
     const MAX_CSS_FILE_SIZE: u64 = 1_048_576;
 
@@ -206,7 +200,9 @@ impl StyledHtmlRenderer {
             css.push_str(inline);
         }
 
-        let css = css.replace("</style>", "").replace("</STYLE>", "");
+        if css.contains('<') {
+            return Err(XbergError::validation("html_output CSS must not contain `<`"));
+        }
 
         Ok(Self {
             config: Arc::new(config),
@@ -221,50 +217,13 @@ impl Plugin for StyledHtmlRenderer {
     }
 }
 
-#[cfg(feature = "redaction")]
 impl StyledHtmlRenderer {
-    pub(crate) fn verified_plain(&self, doc: &InternalDocument) -> Option<String> {
-        if doc
-            .elements
-            .iter()
-            .any(|element| element.kind == ElementKind::FootnoteDefinition)
-            || doc
-                .annotations
-                .as_ref()
-                .is_some_and(|annotations| !annotations.is_empty())
-            || (self.config.embed_css
-                && self
-                    .resolved_css
-                    .as_bytes()
-                    .windows(b"</style".len())
-                    .any(|window| window.eq_ignore_ascii_case(b"</style")))
-        {
-            return None;
-        }
-        let plain = super::render_plain(doc);
-        let mut visible = super::html::HtmlBody::new(&plain)?;
-        for elem in doc.elements.iter().filter(|elem| is_body_element(elem)) {
-            if !matches!(
-                elem.kind,
-                ElementKind::Paragraph | ElementKind::Title | ElementKind::Heading { .. }
-            ) || !visible.append(" ")
-                || !visible.append(&elem.text)
-            {
-                return None;
-            }
-        }
-        visible.complete().then_some(plain)
-    }
-}
-
-impl InternalRenderer for StyledHtmlRenderer {
-    fn render(&self, doc: &InternalDocument) -> Result<String> {
+    /// Render `doc` and say whether the visible text of the body is `plain`.
+    pub(crate) fn render_checked(&self, doc: &InternalDocument, plain: Option<&str>) -> (String, bool) {
         let p = &self.config.class_prefix;
+        let (body, verified) = classes::render_body(doc, p, plain);
 
-        let text_bytes: usize = doc.elements.iter().map(|e| e.text.len()).sum();
-        let cap = (text_bytes * 3).min(64 * 1024 * 1024);
-        let mut buf = String::with_capacity(cap);
-
+        let mut buf = String::with_capacity(body.len() + self.resolved_css.len() + 128);
         write!(buf, r#"<div class="{p}doc">"#).unwrap();
 
         if self.config.embed_css && !self.resolved_css.is_empty() {
@@ -274,477 +233,17 @@ impl InternalRenderer for StyledHtmlRenderer {
         }
 
         write!(buf, r#"<main class="{p}content">"#).unwrap();
-        render_elements(doc, p, &mut buf);
+        buf.push_str(&body);
         buf.push_str("</main></div>");
 
-        Ok(buf)
+        (buf, verified)
     }
 }
 
-fn esc(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    escape_string(text, &mut out);
-    out
-}
-
-fn render_elements(doc: &InternalDocument, p: &str, buf: &mut String) {
-    let mut state = RenderState::default();
-    let mut list_ordered_stack: Vec<bool> = Vec::new();
-
-    for elem in &doc.elements {
-        // Footnote definitions live on the footnote layer; they are rendered once, where
-        // they were pushed, like the body-layer definitions of formats that kept them there.
-        let footnote_definition =
-            elem.kind == ElementKind::FootnoteDefinition && matches!(elem.layer, ContentLayer::Footnote);
-        if !is_body_element(elem) && !footnote_definition {
-            continue;
-        }
-
-        match elem.kind {
-            ElementKind::Title => {
-                write!(buf, r#"<h1 class="{p}doc-title">{}</h1>"#, esc(&elem.text)).unwrap();
-            }
-            ElementKind::Heading { level } => render_heading(doc, elem, p, buf, level),
-
-            ElementKind::Paragraph | ElementKind::OcrText { .. } => {
-                let rows = (elem.kind == ElementKind::Paragraph)
-                    .then(|| super::common::marked_row_lines(&elem.text, &elem.annotations, elem.attributes.as_ref()))
-                    .flatten();
-                if let Some(lines) = rows {
-                    for line in lines {
-                        write!(buf, r#"<p class="{p}p">{}</p>"#, esc(line)).unwrap();
-                    }
-                } else {
-                    write!(buf, r#"<p class="{p}p">{}</p>"#, render_inline(doc, elem, p)).unwrap();
-                }
-            }
-
-            ElementKind::ListStart { ordered } => {
-                render_list_start(elem, p, buf, &mut state, &mut list_ordered_stack, ordered);
-            }
-            ElementKind::ListEnd => render_list_end(buf, &mut state, &mut list_ordered_stack),
-            ElementKind::ListItem { .. } => render_list_item(doc, elem, p, buf),
-
-            ElementKind::QuoteStart => render_quote_start(elem, p, buf, &mut state),
-            ElementKind::QuoteEnd => render_quote_end(buf, &mut state),
-
-            ElementKind::Code => render_code(elem, p, buf),
-
-            ElementKind::Formula => render_formula(elem, p, buf),
-
-            ElementKind::FootnoteDefinition => render_footnote_definition(doc, elem, p, buf),
-            ElementKind::FootnoteRef => render_footnote_ref(elem, p, buf),
-            ElementKind::CommentDefinition => render_comment_definition(doc, elem, p, buf),
-            ElementKind::CommentRef => render_comment_ref(elem, p, buf),
-            ElementKind::Citation => {
-                write!(buf, r#"<cite class="{p}citation">{}</cite>"#, esc(&elem.text)).unwrap();
-            }
-
-            ElementKind::Slide { number } => render_slide(doc, elem, p, buf, number),
-
-            ElementKind::DefinitionTerm => {
-                write!(buf, r#"<dt class="{p}dt">{}</dt>"#, render_inline(doc, elem, p)).unwrap();
-            }
-            ElementKind::DefinitionDescription => {
-                write!(buf, r#"<dd class="{p}dd">{}</dd>"#, render_inline(doc, elem, p)).unwrap();
-            }
-
-            ElementKind::Admonition => render_admonition(doc, elem, p, buf),
-
-            ElementKind::RawBlock => render_raw_block(elem, p, buf),
-            ElementKind::MetadataBlock => {
-                write!(buf, r#"<dl class="{p}metadata">{}</dl>"#, esc(&elem.text)).unwrap();
-            }
-
-            ElementKind::GroupStart => render_group_start(elem, p, buf, &mut state),
-            ElementKind::GroupEnd => render_group_end(buf, &mut state),
-
-            ElementKind::Table { table_index } => render_table_element(doc, p, buf, table_index),
-
-            ElementKind::Image { image_index } => render_image_element(doc, elem, p, buf, image_index),
-
-            ElementKind::PageBreak => render_page_break(elem, p, buf),
-        }
+impl InternalRenderer for StyledHtmlRenderer {
+    fn render(&self, doc: &InternalDocument) -> Result<String> {
+        Ok(self.render_checked(doc, None).0)
     }
-}
-
-fn render_heading(doc: &InternalDocument, elem: &InternalElement, p: &str, buf: &mut String, level: u8) {
-    let lvl = level.clamp(1, 6);
-    let label = match elem.list_item_source_label() {
-        Some(label) if !label.is_empty() => format!(r#"<span class="{p}list-marker">{}</span> "#, esc(label)),
-        _ => String::new(),
-    };
-    let attributes = if doc.source_format == "xml" {
-        let values = crate::rendering::common::readable_xml_attribute_values(elem.attributes.as_ref());
-        if values.is_empty() {
-            String::new()
-        } else {
-            format!(" {}", esc(&values.join(" ")))
-        }
-    } else {
-        String::new()
-    };
-    write!(
-        buf,
-        r#"<h{lvl} class="{p}h {p}h{lvl}">{label}{}{attributes}</h{lvl}>"#,
-        render_inline(doc, elem, p)
-    )
-    .unwrap();
-}
-
-fn render_list_start(
-    elem: &InternalElement,
-    p: &str,
-    buf: &mut String,
-    state: &mut RenderState,
-    list_ordered_stack: &mut Vec<bool>,
-    ordered: bool,
-) {
-    list_ordered_stack.push(ordered);
-    state.push_container(NestingKind::List { ordered, item_count: 0 }, elem.depth);
-    if ordered {
-        write!(buf, r#"<ol class="{p}list {p}ol">"#).unwrap();
-    } else {
-        write!(buf, r#"<ul class="{p}list {p}ul">"#).unwrap();
-    }
-}
-
-fn render_list_end(buf: &mut String, state: &mut RenderState, list_ordered_stack: &mut Vec<bool>) {
-    let ordered = list_ordered_stack.pop().unwrap_or(false);
-    state.pop_container(&NestingKind::List { ordered, item_count: 0 });
-    if ordered {
-        buf.push_str("</ol>");
-    } else {
-        buf.push_str("</ul>");
-    }
-}
-
-fn render_list_item(doc: &InternalDocument, elem: &InternalElement, p: &str, buf: &mut String) {
-    // `<ol>`/`<ul>` only ever render an auto-incrementing decimal or a bullet
-    // glyph; a literal source label (e.g. "B.", "(a)") that shape cannot
-    // express is written out as visible leading text instead, same convention
-    // the other renderers use.
-    match elem.list_item_source_label() {
-        Some(label) if !label.is_empty() => write!(
-            buf,
-            r#"<li class="{p}li"><span class="{p}list-marker">{}</span> {}</li>"#,
-            esc(label),
-            render_inline(doc, elem, p)
-        )
-        .unwrap(),
-        _ => write!(buf, r#"<li class="{p}li">{}</li>"#, render_inline(doc, elem, p)).unwrap(),
-    }
-}
-
-fn render_quote_start(elem: &InternalElement, p: &str, buf: &mut String, state: &mut RenderState) {
-    state.push_container(NestingKind::BlockQuote, elem.depth);
-    write!(buf, r#"<blockquote class="{p}blockquote">"#).unwrap();
-}
-
-fn render_quote_end(buf: &mut String, state: &mut RenderState) {
-    state.pop_container(&NestingKind::BlockQuote);
-    buf.push_str("</blockquote>");
-}
-
-fn render_code(elem: &InternalElement, p: &str, buf: &mut String) {
-    let lang = elem
-        .attributes
-        .as_ref()
-        .and_then(|a| a.get("language").or_else(|| a.get("lang")))
-        .map(|s| s.as_str())
-        .unwrap_or("");
-    if lang.is_empty() {
-        write!(
-            buf,
-            r#"<pre class="{p}pre"><code class="{p}code">{}</code></pre>"#,
-            esc(&elem.text)
-        )
-        .unwrap();
-    } else {
-        let safe_lang = esc(lang);
-        write!(
-            buf,
-            r#"<pre class="{p}pre"><code class="{p}code {p}lang-{safe_lang}">{}</code></pre>"#,
-            esc(&elem.text)
-        )
-        .unwrap();
-    }
-}
-
-fn render_formula(elem: &InternalElement, p: &str, buf: &mut String) {
-    // Math, not code: emit LaTeX in `$$...$$` display-math delimiters inside a
-    // math-classed element, matching the `dollar_math`/`display_math` convention
-    // used by the comrak and djot renderers. KaTeX/MathJax auto-render both pick
-    // up `$$...$$` by default, so this is renderable as-is once such a script is
-    // present on the page; without one it degrades to visible LaTeX source rather
-    // than a misleading monospace code block.
-    write!(
-        buf,
-        r#"<div class="{p}formula {p}math" data-math-style="display">$${}$$</div>"#,
-        esc(&elem.text)
-    )
-    .unwrap();
-}
-
-fn render_footnote_definition(doc: &InternalDocument, elem: &InternalElement, p: &str, buf: &mut String) {
-    let anchor = elem.anchor.as_deref().unwrap_or("");
-    write!(
-        buf,
-        r#"<aside class="{p}footnote" id="fn-{}">{}</aside>"#,
-        esc(anchor),
-        render_inline(doc, elem, p)
-    )
-    .unwrap();
-}
-
-fn render_footnote_ref(elem: &InternalElement, p: &str, buf: &mut String) {
-    let anchor = elem.anchor.as_deref().unwrap_or("");
-    write!(
-        buf,
-        r##"<sup class="{p}footnote-ref"><a href="#fn-{}">{}</a></sup>"##,
-        esc(anchor),
-        esc(&elem.text)
-    )
-    .unwrap();
-}
-
-fn render_comment_definition(doc: &InternalDocument, elem: &InternalElement, p: &str, buf: &mut String) {
-    let anchor = elem.anchor.as_deref().unwrap_or("");
-    write!(
-        buf,
-        r#"<aside class="{p}comment" id="fn-{}">{}</aside>"#,
-        esc(anchor),
-        render_inline(doc, elem, p)
-    )
-    .unwrap();
-}
-
-fn render_comment_ref(elem: &InternalElement, p: &str, buf: &mut String) {
-    let anchor = elem.anchor.as_deref().unwrap_or("");
-    write!(
-        buf,
-        r##"<sup class="{p}comment-ref"><a href="#fn-{}">{}</a></sup>"##,
-        esc(anchor),
-        esc(&elem.text)
-    )
-    .unwrap();
-}
-
-fn render_slide(doc: &InternalDocument, elem: &InternalElement, p: &str, buf: &mut String, number: u32) {
-    // `Slide` is a marker, not a container: there is no `SlideEnd` element kind, so
-    // an unbalanced opening tag would leave every slide deck's HTML malformed. Match
-    // the djot and comrak renderers, which emit a break followed by the slide title
-    // as a level-2 heading, and keep the `slide`/`data-slide` hooks for styling.
-    write!(buf, r#"<section class="{p}slide" data-slide="{number}">"#).unwrap();
-    if !elem.text.is_empty() {
-        write!(buf, r#"<h2 class="{p}h {p}h2">{}</h2>"#, render_inline(doc, elem, p)).unwrap();
-    }
-    buf.push_str("</section>");
-}
-
-fn render_admonition(doc: &InternalDocument, elem: &InternalElement, p: &str, buf: &mut String) {
-    let kind = elem
-        .attributes
-        .as_ref()
-        .and_then(|a| a.get("kind").or_else(|| a.get("type")))
-        .map(|s| s.as_str())
-        .unwrap_or("note");
-    let safe_kind = esc(kind);
-    // A title is shown apart where the text is a body or absent; otherwise the text is the title. ~keep
-    let title = elem
-        .attributes
-        .as_ref()
-        .and_then(|a| a.get("title"))
-        .filter(|_| elem.admonition_body().is_some() || elem.text.is_empty());
-    write!(buf, r#"<aside class="{p}admonition {p}admonition-{safe_kind}">"#).unwrap();
-    if let Some(title) = title {
-        write!(buf, r#"<p class="{p}admonition-title">{}</p>"#, esc(title)).unwrap();
-    }
-    write!(buf, "{}</aside>", render_inline(doc, elem, p)).unwrap();
-}
-
-fn render_raw_block(elem: &InternalElement, p: &str, buf: &mut String) {
-    // Only a block that declares itself HTML may be written through
-    // verbatim. Most producers of a raw block do not: `odp.rs` pushes
-    // speaker notes and master-page text as `odp-speaker-notes` /
-    // `odp-master-page`, `orgmode.rs` pushes Org source, `html/structure.rs`
-    // pushes `script`/`style` bodies, and `djot_format` pushes whatever
-    // format the source declared, including `unknown`. Emitting those
-    // unescaped puts arbitrary author-typed text — a `<` in a speaker
-    // note, or LibreOffice's literal `<number>` field placeholder — into
-    // the output as if it were markup, which both corrupts the document
-    // structure and is an injection vector (#69).
-    let is_html = elem
-        .attributes
-        .as_ref()
-        .and_then(|a| a.get("format"))
-        .is_some_and(|format| format == "html");
-    if is_html {
-        buf.push_str(&elem.text);
-    } else {
-        write!(buf, r#"<pre class="{p}pre {p}raw">{}</pre>"#, esc(&elem.text)).unwrap();
-    }
-}
-
-fn render_group_start(elem: &InternalElement, p: &str, buf: &mut String, state: &mut RenderState) {
-    state.push_container(NestingKind::Group, elem.depth);
-    write!(buf, r#"<div class="{p}group">"#).unwrap();
-}
-
-fn render_group_end(buf: &mut String, state: &mut RenderState) {
-    state.pop_container(&NestingKind::Group);
-    buf.push_str("</div>");
-}
-
-fn render_table_element(doc: &InternalDocument, p: &str, buf: &mut String, table_index: u32) {
-    if let Some(table) = doc.tables.get(table_index as usize) {
-        render_table(table, p, buf);
-    }
-}
-
-fn render_image_element(doc: &InternalDocument, elem: &InternalElement, p: &str, buf: &mut String, image_index: u32) {
-    if let Some(image) = doc.images.get(image_index as usize) {
-        let render_ocr = elem.should_render_image_ocr();
-        render_image(
-            image,
-            &elem.text,
-            p,
-            doc.ocr_text_only && render_ocr,
-            doc.append_ocr_text && render_ocr,
-            buf,
-        );
-    }
-}
-
-fn render_page_break(elem: &InternalElement, p: &str, buf: &mut String) {
-    let page = elem.page.unwrap_or(0);
-    write!(buf, r#"<hr class="{p}page-break" data-page="{page}">"#).unwrap();
-}
-
-fn render_inline(_doc: &InternalDocument, elem: &crate::types::internal::InternalElement, p: &str) -> String {
-    if elem
-        .annotations
-        .iter()
-        .any(|annotation| valid_math_annotation(&elem.text, annotation))
-    {
-        return render_nested_annotated_text(
-            &elem.text,
-            &elem.annotations,
-            &|span, kind| {
-                if let Some((_, display)) = annotated_math(span, kind) {
-                    let style = if display { "display" } else { "inline" };
-                    Some(format!(
-                        r#"<span class="{p}math" data-math-style="{style}">{}</span>"#,
-                        esc(span)
-                    ))
-                } else if matches!(kind, AnnotationKind::Code) {
-                    Some(esc(span))
-                } else {
-                    None
-                }
-            },
-            &|span, kind| wrap_inline(span, kind, p),
-            &esc,
-        );
-    }
-    render_annotated_text_with_plain(
-        &elem.text,
-        &elem.annotations,
-        |span, kind| wrap_inline(&esc(span), kind, p),
-        esc,
-    )
-}
-
-fn wrap_inline(span: &str, kind: &AnnotationKind, p: &str) -> String {
-    match kind {
-        AnnotationKind::Bold => format!("<strong>{span}</strong>"),
-        AnnotationKind::Italic => format!("<em>{span}</em>"),
-        AnnotationKind::Strikethrough => format!("<del>{span}</del>"),
-        AnnotationKind::Link { url, .. } => match safe_link_url(url) {
-            Some(url) => format!(r#"<a class="{p}link" href="{}">{span}</a>"#, esc(url)),
-            None => span.to_string(),
-        },
-        _ => span.to_string(),
-    }
-}
-
-/// Escape a table cell and write each of its line breaks as `<br>`.
-fn esc_cell(text: &str) -> String {
-    esc(text)
-        .replace("\r\n", "\n")
-        .replace(['\r', '\n'], crate::rendering::common::CELL_LINE_BREAK)
-}
-
-fn render_table(table: &crate::types::tables::Table, p: &str, buf: &mut String) {
-    write!(buf, r#"<table class="{p}table">"#).unwrap();
-    let mut rows = table.cells.iter().peekable();
-
-    if let Some(header_row) = rows.next() {
-        write!(buf, r#"<thead class="{p}thead"><tr class="{p}tr">"#).unwrap();
-        for cell in header_row {
-            write!(buf, r#"<th class="{p}th">{}</th>"#, esc_cell(cell)).unwrap();
-        }
-        buf.push_str("</tr></thead>");
-    }
-
-    if rows.peek().is_some() {
-        write!(buf, r#"<tbody class="{p}tbody">"#).unwrap();
-        for row in rows {
-            write!(buf, r#"<tr class="{p}tr">"#).unwrap();
-            for cell in row {
-                write!(buf, r#"<td class="{p}td">{}</td>"#, esc_cell(cell)).unwrap();
-            }
-            buf.push_str("</tr>");
-        }
-        buf.push_str("</tbody>");
-    }
-
-    buf.push_str("</table>");
-}
-
-fn render_image(
-    image: &crate::types::ExtractedImage,
-    alt: &str,
-    p: &str,
-    ocr_text_only: bool,
-    append_ocr_text: bool,
-    buf: &mut String,
-) {
-    use base64::Engine as _;
-
-    let ocr_content = image
-        .ocr_result
-        .as_ref()
-        .map(|r| r.content.as_str())
-        .filter(|s| !s.is_empty());
-
-    if ocr_text_only && let Some(text) = ocr_content {
-        write!(buf, r#"<p class="{p}ocr-text">{}</p>"#, esc(text)).unwrap();
-        return;
-    }
-
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&image.data);
-    let mime = match image.format.as_ref() {
-        "jpeg" | "jpg" => "image/jpeg",
-        "png" => "image/png",
-        "webp" => "image/webp",
-        "gif" => "image/gif",
-        "bmp" => "image/bmp",
-        "tiff" => "image/tiff",
-        _ => "image/png",
-    };
-    write!(
-        buf,
-        r#"<figure class="{p}figure"><img class="{p}img" src="data:{mime};base64,{b64}" alt="{}">"#,
-        esc(alt)
-    )
-    .unwrap();
-
-    if append_ocr_text && let Some(text) = ocr_content {
-        write!(buf, r#"<figcaption class="{p}figcaption">{}</figcaption>"#, esc(text)).unwrap();
-    }
-
-    buf.push_str("</figure>");
 }
 
 #[cfg(test)]

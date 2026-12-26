@@ -36,7 +36,7 @@ Every run reads each document twice. A document marked `noise 1` differed betwee
 A document reads `ok` only when both reads succeed. If one read fails, the document has status `error` or `timeout` and no word list.
 A document that fails to read gets one more try.
 
-The extraction config and the tooling rules are in `scripts/ci/corpus-baseline/`. `config.json` has its own `ocr.tesseract_config.language`, so `--ocr-no-cache` takes effect. `tooling.json` lists the files of the corpus repository that are no test documents: every path with a dot component, the `scripts` and `mise-tasks` folders, root files of kind `*.md`, `*.toml`, `*.json` and `*.lock`, and the licence file of each `vendored` folder.
+The extraction config and the tooling rules are in `scripts/ci/corpus-baseline/`. `config.json` sets an empty `ocr.tesseract_config`, which keeps the reads on the explicit Tesseract settings. `tooling.json` lists the files of the corpus repository that are no test documents: every path with a dot component, the `scripts` and `mise-tasks` folders, root files of kind `*.md`, `*.toml`, `*.json` and `*.lock`, and the licence file of each `vendored` folder.
 
 ## Which source readings parse markup
 

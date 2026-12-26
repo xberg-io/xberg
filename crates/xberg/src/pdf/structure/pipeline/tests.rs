@@ -168,6 +168,7 @@ fn table_hint_document_with_budget(
         crate::pdf::structure::types::PageLayoutResult {
             page_width_pts: 612.0,
             page_height_pts: 792.0,
+            page_origin_pts: (0.0, 0.0),
         };
         2
     ];
@@ -211,6 +212,126 @@ fn table_contents(document: &crate::types::internal::InternalDocument) -> Vec<(u
         .iter()
         .map(|table| (table.page_number, table.cells.clone(), crate::table_to_markdown(table)))
         .collect()
+}
+
+/// The table of one page whose MediaBox starts at `(origin_x, origin_y)`: segments and hint are in
+/// user space, as the text layer and the layout stage report them.
+#[cfg(feature = "layout-detection")]
+fn table_read_at_origin((origin_x, origin_y): (f32, f32)) -> (Vec<Vec<String>>, [f64; 4]) {
+    let rows = [
+        ["AA", "DD", "GG"],
+        ["BB", "EE", "HH"],
+        ["CC", "FF", "II"],
+        ["AB", "DE", "GH"],
+        ["BC", "EF", "HI"],
+    ];
+    let mut page = Vec::new();
+    for (row_index, row) in rows.iter().enumerate() {
+        let baseline_y = origin_y + 760.0 - row_index as f32 * 20.0;
+        for (column_index, cell) in row.iter().enumerate() {
+            let mut segment = seg(cell, origin_x + 50.0 + column_index as f32 * 200.0, 30.0);
+            segment.y = baseline_y;
+            segment.baseline_y = baseline_y;
+            page.push(segment);
+        }
+    }
+    let layout_hints = vec![vec![LayoutHint {
+        class_name: LayoutHintClass::Table,
+        confidence: 0.95,
+        left: origin_x,
+        bottom: origin_y + 660.0,
+        right: origin_x + 612.0,
+        top: origin_y + 780.0,
+    }]];
+    let layout_results = [crate::pdf::structure::types::PageLayoutResult {
+        page_width_pts: 612.0,
+        page_height_pts: 792.0,
+        page_origin_pts: (origin_x, origin_y),
+    }];
+    let document = build_document_structure(
+        vec![page],
+        SegmentStructureConfig {
+            k_clusters: 4,
+            tables: &[],
+            outline_entries: &[],
+            strip_repeating_text: false,
+            include_headers: true,
+            include_footers: true,
+            include_footnotes: true,
+            include_watermarks: true,
+            used_structure_tree: false,
+            ocr_text: false,
+            image_positions: &[],
+            images: None,
+            inject_placeholders: false,
+            layout_hints: Some(&layout_hints),
+            allow_single_column: true,
+            cancel_token: None,
+            layout_images: None,
+            layout_results: Some(&layout_results),
+            table_model: crate::core::config::layout::TableModel::Disabled,
+            table_overlap_preference: crate::core::config::layout::TableOverlapPreference::Content,
+            acceleration: None,
+            session_thread_budget: 0,
+            split_at_formula_regions: false,
+        },
+        NO_TABLE_MODELS,
+    )
+    .expect("structure extraction succeeds");
+    let [table] = document.tables.as_slice() else {
+        panic!("expected one table, got {}", document.tables.len());
+    };
+    let bbox = table.bounding_box.expect("a layout table has a box");
+    (table.cells.clone(), [bbox.x0, bbox.y0, bbox.x1, bbox.y1])
+}
+
+#[cfg(feature = "layout-detection")]
+#[test]
+fn a_table_is_read_the_same_on_a_page_whose_media_box_starts_off_the_origin() {
+    let (cells, [x0, y0, x1, y1]) = table_read_at_origin((0.0, 0.0));
+    assert_eq!(cells.len(), 5, "{cells:?}");
+    assert_eq!(cells[0], ["AA", "DD", "GG"]);
+
+    let (offset_cells, offset_bbox) = table_read_at_origin((0.0, 100.0));
+
+    assert_eq!(offset_cells, cells);
+    assert_eq!(offset_bbox, [x0, y0 + 100.0, x1, y1 + 100.0]);
+}
+
+/// A two-column block shaped like a letterhead, but below the top band of its page: its box in user
+/// space reaches into that band only because the MediaBox starts above zero.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn the_letterhead_check_measures_a_table_in_the_page_frame() {
+    let cells = [["Acme Health Plan", ""], ["", "North Region"]]
+        .iter()
+        .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+        .collect();
+    let mut tables = vec![crate::types::Table {
+        cells,
+        page_number: 1,
+        bounding_box: Some(crate::types::BoundingBox {
+            x0: 50.0,
+            y0: 560.0,
+            x1: 550.0,
+            y1: 600.0,
+        }),
+        ..Default::default()
+    }];
+    let results = [crate::pdf::structure::types::PageLayoutResult {
+        page_width_pts: 612.0,
+        page_height_pts: 792.0,
+        page_origin_pts: (0.0, 100.0),
+    }];
+
+    finish_layout_tables(&mut tables, &mut [], &[792.0], Some(&results));
+
+    let boxes: Vec<_> = tables
+        .iter()
+        .filter_map(|table| table.bounding_box)
+        .map(|bbox| [bbox.x0, bbox.y0, bbox.x1, bbox.y1])
+        .collect();
+    assert_eq!(boxes, [[50.0, 660.0, 550.0, 700.0]]);
 }
 
 #[cfg(feature = "layout-detection")]
@@ -2033,3 +2154,55 @@ mod script_stacks;
 mod table_dedup;
 mod table_dominant_cleanup;
 mod table_model_parallelism;
+
+/// The exponent `½π` of gutenberg-38769 p. 500 ends on a mark raised past the reach of a single
+/// script, and the sentence goes on after it.
+#[test]
+fn should_read_the_text_after_a_stacked_exponent_as_the_same_line() {
+    let run = |text: &str, x: f32, width: f32, y: f32, font_size: f32| SegmentData {
+        y,
+        baseline_y: y,
+        height: font_size,
+        font_size,
+        ..seg(text, x, width)
+    };
+    let base = run("Determine which of (2)", 46.0, 175.9, 500.0, 10.9);
+    let numerator = run("1", 223.0, 3.6, 507.5, 6.0);
+    let denominator = run("2", 223.0, 3.6, 501.2, 6.0);
+    let pi = run("\u{3c0}", 226.7, 6.0, 504.3, 8.0);
+    let marked = [&base, &numerator, &denominator, &pi];
+
+    let rest = run("is the greater.", 236.9, 100.0, 500.0, 10.9);
+    assert!(returns_to_line_after_marks(&marked, &rest));
+
+    let next_line = run("is the greater.", 236.9, 100.0, 486.0, 10.9);
+    let far_cell = run("is the greater.", 300.0, 100.0, 500.0, 10.9);
+    assert!(!returns_to_line_after_marks(&marked, &next_line));
+    assert!(!returns_to_line_after_marks(&marked, &far_cell));
+    assert!(!returns_to_line_after_marks(&[&base], &rest));
+}
+
+/// The `∑` of a formula in NIST SP 800-22 p. 49 stands a point off the `=` before it, past a
+/// fraction, and lines of the page start at its left edge.
+#[test]
+fn should_find_no_panel_break_within_one_printed_row() {
+    let run = |x: f32, y: f32| SegmentData {
+        y,
+        baseline_y: y,
+        ..seg("run", x, 20.0)
+    };
+    let lines = [
+        run(100.0, 500.0),
+        run(100.0, 486.0),
+        run(200.0, 500.0),
+        run(200.0, 486.0),
+    ];
+
+    let same_row = run(200.0, 484.8);
+    let next_column = run(200.0, 500.0);
+    assert_eq!(column_join::panel_corridor_left(&lines, &lines[1], &same_row), None);
+    assert_eq!(
+        column_join::panel_corridor_left(&lines, &lines[1], &next_column),
+        Some(120.0)
+    );
+}

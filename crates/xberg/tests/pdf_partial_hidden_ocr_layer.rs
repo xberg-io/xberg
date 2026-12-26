@@ -804,6 +804,30 @@ async fn the_probe_decision_follows_the_language_check_on_a_covered_layer() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_decision_is_captured_when_another_thread_logs_it_first() {
+    let log = || {
+        tracing::debug!(
+            page = 1,
+            plausible = false,
+            probed = true,
+            "Hidden PDF text probe decision"
+        )
+    };
+    let ((), decisions) = probe_capture::capture(
+        async {
+            std::thread::scope(|scope| {
+                scope.spawn(log);
+            });
+            log();
+        },
+        "plausible",
+        None,
+    )
+    .await;
+    assert_eq!(decisions, [("1".into(), "false".into(), "true".into())]);
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn stock_use_native_probe_publishes_text_without_tables_and_keeps_page_ranges() {
     let raster = make_raster();
     let (document, decisions) = probe_capture::capture(
@@ -979,24 +1003,34 @@ async fn known_limit_a_bar_chart_in_another_rendering_is_read_as_letters() {
     );
 }
 
+/// Holds every page render longer than the time limit and its grace.
+#[cfg(feature = "bundle-tessdata-eng")]
+fn slow_render() -> xberg::core::config::RenderAdmissionHook {
+    xberg::core::config::RenderAdmissionHook::new(|_| {
+        std::thread::sleep(std::time::Duration::from_secs(15));
+        xberg::core::config::RenderAdmissionDecision::Admit
+    })
+}
+
 /// A render that runs on past the time limit and its grace leaves both time limits due when it
 /// returns. The text layer must still come back.
 #[cfg(feature = "bundle-tessdata-eng")]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_render_slower_than_the_time_limit_returns_the_text_layer() {
-    use xberg::core::config::{RenderAdmissionDecision, RenderAdmissionHook};
-
     let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
     let config = ExtractionConfig {
-        extraction_timeout_secs: Some(3),
-        render_admission_hook: Some(RenderAdmissionHook::new(|_| {
-            std::thread::sleep(std::time::Duration::from_secs(15));
-            RenderAdmissionDecision::Admit
-        })),
+        extraction_timeout_secs: 3,
         ..default_config_with_pages()
     };
+    let options = xberg::cancellation::ExtractOptions::new().with_render_admission_hook(slow_render());
 
-    let document = extract(&pdf, &config).await;
+    let input = ExtractInput::from_bytes(pdf, "application/pdf", None);
+    let mut result = xberg::extract_with_options(input, &config, &options)
+        .await
+        .expect("extract synthetic scan");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(result.results.len(), 1);
+    let document = result.results.remove(0);
 
     assert!(!document.content.trim().is_empty(), "the text layer was lost");
     assert!(
@@ -1018,20 +1052,17 @@ async fn a_render_slower_than_the_time_limit_returns_the_text_layer() {
 #[cfg(feature = "bundle-tessdata-eng")]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_render_slower_than_the_time_limit_returns_the_text_layer_from_a_batch() {
-    use xberg::core::config::{RenderAdmissionDecision, RenderAdmissionHook};
-
     let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
     let config = ExtractionConfig {
-        extraction_timeout_secs: Some(3),
-        render_admission_hook: Some(RenderAdmissionHook::new(|_| {
-            std::thread::sleep(std::time::Duration::from_secs(15));
-            RenderAdmissionDecision::Admit
-        })),
+        extraction_timeout_secs: 3,
         ..default_config_with_pages()
     };
+    let options = xberg::cancellation::ExtractOptions::new().with_render_admission_hook(slow_render());
     let inputs = vec![ExtractInput::from_bytes(pdf, "application/pdf", None)];
 
-    let batch = xberg::extract_batch(inputs, &config).await.expect("the batch runs");
+    let batch = xberg::extract_batch_with_options(inputs, &config, &options)
+        .await
+        .expect("the batch runs");
 
     assert!(batch.errors.is_empty(), "{:?}", batch.errors);
     let document = &batch.results[0];
@@ -1065,15 +1096,12 @@ async fn a_time_limit_during_a_symbol_layer_read_returns_a_result_not_an_error()
     // it. The limit is then tried longer.
     for secs in [6, 12, 24, 48, 96] {
         let config = ExtractionConfig {
-            extraction_timeout_secs: Some(secs),
-            concurrency: Some(xberg::core::config::ConcurrencyConfig {
-                max_threads: Some(1),
-                ..Default::default()
-            }),
+            extraction_timeout_secs: secs,
             ..default_config_with_pages()
         };
+        let options = xberg::cancellation::ExtractOptions::new().with_max_threads(1);
         let input = ExtractInput::from_bytes(pdf.clone(), "application/pdf", None);
-        let mut batch = match xberg::extract(input, &config).await {
+        let mut batch = match xberg::extract_with_options(input, &config, &options).await {
             Err(xberg::XbergError::Timeout { .. }) => continue,
             other => other.expect("a document that reaches the time limit returns the pages it finished"),
         };

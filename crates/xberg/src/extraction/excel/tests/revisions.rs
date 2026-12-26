@@ -125,7 +125,7 @@ fn should_return_none_revisions_when_xl_revisions_absent() {
         let _ = zip.finish().unwrap();
     }
 
-    let result = extract_xlsx_revisions_from_bytes(&buffer);
+    let result = extract_xlsx_revisions_from_bytes(&buffer).unwrap();
     assert!(result.is_none(), "expected None when xl/revisions/ is absent");
 }
 
@@ -137,6 +137,7 @@ fn should_parse_two_revision_headers_with_correct_fields() {
     ]);
 
     let revisions = extract_xlsx_revisions_from_bytes(&xlsx)
+        .unwrap()
         .expect("revisions should be Some when xl/revisions/revisionHeaders.xml is present");
 
     assert_eq!(revisions.len(), 2, "expected 2 revisions from 2 headers");
@@ -187,7 +188,9 @@ fn should_return_some_empty_vec_when_headers_xml_exists_but_has_no_header_elemen
         let _ = zip.finish().unwrap();
     }
 
-    let revisions = extract_xlsx_revisions_from_bytes(&buffer).expect("revisions should be Some when file exists");
+    let revisions = extract_xlsx_revisions_from_bytes(&buffer)
+        .unwrap()
+        .expect("revisions should be Some when file exists");
     assert!(revisions.is_empty(), "expected empty vec when no <header> elements");
 }
 
@@ -205,27 +208,14 @@ fn should_surface_revisions_in_full_xlsx_extraction() {
     assert_eq!(revisions[0].author.as_deref(), Some("Carol"));
 }
 
-/// `validate_zip_container` only inspects *declared* entry count/size/ratio from the
-/// central directory; it never inspects a member's actual decompressed bytes, so
-/// nothing before `extract_xlsx_revisions_from_archive` bounds a single member's
-/// *actual* decompressed length. This pads `xl/revisions/revisionHeaders.xml` with
-/// an XML comment past `MAX_EXCEL_ZIP_MEMBER_SIZE`, followed by a real `<header>`
-/// element. Without `Read::take(MAX_EXCEL_ZIP_MEMBER_SIZE)` on the entry read, the
-/// whole member is read, the comment closes, and the trailing `<header>` parses
-/// into `Some(vec![..])`. With the cap, the read is truncated mid-comment, the XML
-/// is no longer well-formed, and `roxmltree::Document::parse` fails, so the
-/// function returns `None`.
+/// `validate_zip_container` only inspects *declared* sizes, so the read of
+/// `xl/revisions/revisionHeaders.xml` has its own bound: a part over the configured limit is
+/// an error, not a truncated read.
 #[test]
-fn test_revisions_read_is_bounded_for_oversized_member() {
-    let padding_len = MAX_EXCEL_ZIP_MEMBER_SIZE as usize + 4096;
-    let mut xml = String::from(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <headers xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\n<!--",
-    );
-    xml.push_str(&"x".repeat(padding_len));
-    xml.push_str(
-        "-->\n<header guid=\"{DEADBEEF-0000-0000-0000-000000000099}\" \
-         dateTime=\"2024-01-01T00:00:00Z\" userName=\"Late\" maxSheetId=\"1\"/>\n</headers>",
+fn test_revisions_read_rejects_an_oversized_member() {
+    let xml = format!(
+        "<headers xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><!--{}--></headers>",
+        "x".repeat(64)
     );
 
     let mut buffer = Vec::new();
@@ -238,10 +228,12 @@ fn test_revisions_read_is_bounded_for_oversized_member() {
         zip.finish().unwrap();
     }
 
-    let result = extract_xlsx_revisions_from_bytes(&buffer);
-    assert!(
-        result.is_none(),
-        "a header sitting after MAX_EXCEL_ZIP_MEMBER_SIZE must never be reached; an \
-         unbounded read would find it and return Some(..) instead of None, got {result:?}"
-    );
+    let limits = SecurityLimits {
+        max_content_size: 64,
+        ..Default::default()
+    };
+    let mut package = crate::extraction::package::Package::open(Cursor::new(buffer.as_slice()), &limits).unwrap();
+    let error = package_metadata::extract_xlsx_revisions_from_archive(&mut package).unwrap_err();
+
+    assert!(matches!(error, XbergError::Security { .. }), "{error:?}");
 }

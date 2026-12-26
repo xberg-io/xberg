@@ -167,7 +167,7 @@ fn refuses_sdk_rejected_configuration_and_requests_before_freezing() {
         let config = &mut input["candidates"][0]["variants"]["fp32"]["config"];
         if !config.as_object().unwrap().contains_key("limits") {
             config["limits"] =
-                serde_json::to_value(xberg::local_classification::LocalClassificationLimits::default()).unwrap();
+                serde_json::to_value(xberg::classification::local::LocalClassificationLimits::default()).unwrap();
         }
         *config.pointer_mut(path).unwrap() = value;
         let plan: FrozenPlan = serde_json::from_value(input).unwrap();

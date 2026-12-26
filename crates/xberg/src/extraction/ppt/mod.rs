@@ -13,6 +13,8 @@ use crate::extraction::office_art::{
     ArtRecord, BlipStore, MSOFBT_FSP, MSOFBT_SP_CONTAINER, MSOFBT_SPGR_CONTAINER, blip_format, blip_header_len,
     child_records, collect_art_records, pib_values, shape_property,
 };
+use crate::extraction::ole::{PropertyValue, cp1252_to_char, parse_property_set, read_office_stream as read_stream};
+use crate::extractors::security::SecurityBudget;
 use crate::types::{ExtractedImage, ProcessingWarning};
 use bytes::Bytes;
 use std::borrow::Cow;
@@ -64,6 +66,8 @@ pub(crate) struct EmbeddedObjectLimits {
     pub max_object_bytes: usize,
     /// Most objects decompressed; the rest are skipped with one warning.
     pub max_objects: usize,
+    /// Most bytes read from all object storages together.
+    pub max_total_bytes: usize,
 }
 
 /// One slide's text, numbered by its position in the deck's own persist
@@ -127,6 +131,8 @@ const RT_SLIDE_PERSIST_ATOM: u16 = 0x03F3;
 /// `NotesAtom.slideIdRef` names a notes page's slide by -- a different value than
 /// `persistIdRef`, which only orders the persist directory (xberg-io/xberg#1640). ~keep
 const SLIDE_PERSIST_ATOM_SLIDE_ID_OFFSET: usize = 12;
+/// Payload length of a `SlidePersistAtom` (MS-PPT 2.4.14).
+const SLIDE_PERSIST_ATOM_LEN: usize = 20;
 const RT_NOTES: u16 = 0x03F0;
 /// Inside an [`RT_NOTES`] container, states which slide the notes page belongs to
 /// (MS-PPT 2.5.7). ~keep
@@ -175,8 +181,8 @@ const MAX_USER_EDIT_CHAIN: usize = 4096;
 /// this only stops a hostile self-nesting container from recursing without bound.
 const MAX_SLIDE_LIST_SEARCH_DEPTH: usize = 16;
 
-/// Maximum accepted size for a single embedded picture (100 MB), mirroring
-/// the DOCX/PPTX image cap (`crate::extraction::docx::MAX_IMAGE_FILE_SIZE`).
+/// Maximum accepted size for a single embedded picture (100 MB), the default
+/// `SecurityLimits::max_content_size` that bounds DOCX images.
 /// Bounds allocation from a hostile `recLen` in the untrusted `Pictures`
 /// stream.
 const MAX_PICTURE_SIZE: usize = 100 * 1024 * 1024;
@@ -233,16 +239,17 @@ fn extract_images_if_requested(
     live_slides: Option<&LiveSlides>,
     extract_images: bool,
     warnings: &mut Vec<ProcessingWarning>,
-) -> Vec<ExtractedImage> {
+    budget: &mut SecurityBudget,
+) -> Result<Vec<ExtractedImage>> {
     if !extract_images {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     match read_stream(comp, "/Pictures") {
         Ok(pictures_stream) if !pictures_stream.is_empty() => {
-            let slide_numbers = picture_slide_numbers(ppt_stream, live_slides.map(|l| l.offsets.as_slice()));
-            extract_pictures_from_stream(&pictures_stream, &slide_numbers, warnings)
+            let slide_numbers = picture_slide_numbers(ppt_stream, live_slides.map(|l| l.offsets.as_slice()), budget)?;
+            Ok(extract_pictures_from_stream(&pictures_stream, &slide_numbers, warnings))
         }
-        _ => Vec::new(),
+        _ => Ok(Vec::new()),
     }
 }
 
@@ -252,7 +259,8 @@ pub(crate) fn extract_ppt_text_with_options(
     include_master_slides: bool,
     extract_images: bool,
 ) -> Result<PptExtractionResult> {
-    extract_ppt_with_embedded_objects(content, include_master_slides, extract_images, None)
+    let mut budget = SecurityBudget::from_limits(&Default::default());
+    extract_ppt_with_embedded_objects(content, include_master_slides, extract_images, None, &mut budget)
 }
 
 /// [`extract_ppt_text_with_options`] that also reads the deck's embedded OLE objects when
@@ -263,6 +271,7 @@ pub(crate) fn extract_ppt_with_embedded_objects(
     include_master_slides: bool,
     extract_images: bool,
     embedded: Option<EmbeddedObjectLimits>,
+    budget: &mut SecurityBudget,
 ) -> Result<PptExtractionResult> {
     let cursor = Cursor::new(content);
     let mut comp = cfb::CompoundFile::open(cursor)
@@ -293,6 +302,7 @@ pub(crate) fn extract_ppt_with_embedded_objects(
         include_master_slides,
         live_slides.as_ref(),
         &mut processing_warnings,
+        budget,
     )?;
 
     let text = assemble_full_text(&slides, &loose_texts);
@@ -317,7 +327,8 @@ pub(crate) fn extract_ppt_with_embedded_objects(
         live_slides.as_ref(),
         extract_images,
         &mut processing_warnings,
-    );
+        budget,
+    )?;
 
     let embedded_objects = match embedded {
         Some(limits) => {
@@ -326,6 +337,7 @@ pub(crate) fn extract_ppt_with_embedded_objects(
                 live_slides.as_ref(),
                 limits.max_object_bytes,
                 limits.max_objects,
+                limits.max_total_bytes,
             );
             processing_warnings.extend(warnings);
             objects
@@ -412,6 +424,8 @@ pub(super) fn live_slide_offsets(ppt_stream: &[u8], current_user_stream: &[u8]) 
     let mut document_id: Option<u32> = None;
     let mut next_edit = Some(first_edit);
     let mut hops = 0usize;
+    // Saves can name the same directory; a repeat adds nothing, so it is not read again. ~keep
+    let mut merged_directories = ahash::AHashSet::new();
 
     while let Some(edit_offset) = next_edit {
         hops += 1;
@@ -430,7 +444,9 @@ pub(super) fn live_slide_offsets(ppt_stream: &[u8], current_user_stream: &[u8]) 
         // than an earlier save's (#1639). ~keep
         document_id.get_or_insert(read_u32_le(ppt_stream, content + 16)?);
 
-        merge_persist_directory(ppt_stream, offset_persist_directory, &mut persist)?;
+        if merged_directories.insert(offset_persist_directory) {
+            merge_persist_directory(ppt_stream, offset_persist_directory, &mut persist)?;
+        }
 
         // `offsetLastEdit` is 0 at the first save. Anything that does not move BACKWARD is
         // a cycle or corruption, and following it would not terminate. ~keep
@@ -561,7 +577,8 @@ fn slide_persist_ids_in_presentation_order(container: &[u8], depth: usize) -> Op
                     container[inner + 6],
                     container[inner + 7],
                 ]) as usize;
-                if inner_type == RT_SLIDE_PERSIST_ATOM {
+                // A shorter atom would take its ids from the records that follow it. ~keep
+                if inner_type == RT_SLIDE_PERSIST_ATOM && inner_len >= SLIDE_PERSIST_ATOM_LEN {
                     let persist_id = read_u32_le(container, inner + 8)?;
                     let slide_id = read_u32_le(container, inner + 8 + SLIDE_PERSIST_ATOM_SLIDE_ID_OFFSET)?;
                     entries.push((persist_id, slide_id));
@@ -701,8 +718,15 @@ fn extract_texts_from_records(
     include_master_slides: bool,
     live: Option<&LiveSlides>,
     warnings: &mut Vec<ProcessingWarning>,
+    budget: &mut SecurityBudget,
 ) -> Result<(Vec<PptSlideText>, Vec<String>, Vec<String>)> {
     let live_slides = live.map(|l| l.offsets.as_slice());
+    // Each live slide's number by its container offset; the first entry naming an offset wins.
+    let mut number_by_offset: ahash::AHashMap<usize, u32> = ahash::AHashMap::new();
+    for (index, &offset) in live_slides.unwrap_or_default().iter().enumerate() {
+        budget.step()?;
+        number_by_offset.entry(offset).or_insert(index as u32 + 1);
+    }
     // The only `SlideListWithText` occurrence outline text may be harvested from; `None`
     // means the persist chain did not resolve, in which case every occurrence is read, as
     // this extractor always did before #1639.
@@ -790,6 +814,8 @@ fn extract_texts_from_records(
             notes_end = None;
         }
 
+        budget.step()?;
+
         let rec_ver_instance = u16::from_le_bytes([data[pos], data[pos + 1]]);
         let rec_ver = rec_ver_instance & 0x000F;
         let rec_type = u16::from_le_bytes([data[pos + 2], data[pos + 3]]);
@@ -815,8 +841,8 @@ fn extract_texts_from_records(
                 // container the list does not name is a deleted or superseded revision the
                 // stream still carries, and must not be extracted or counted (#1614).
                 let presentation_number = match live_slides {
-                    Some(offsets) => match offsets.iter().position(|&offset| offset == pos) {
-                        Some(index) => index as u32 + 1,
+                    Some(_) => match number_by_offset.get(&pos) {
+                        Some(&number) => number,
                         None => {
                             pos = content_end;
                             continue;
@@ -881,6 +907,8 @@ fn extract_texts_from_records(
                 let next = outline_slide_index.map_or(0, |i| i + 1);
                 outline_slide_index = Some(next);
                 if outline_texts.len() <= next {
+                    // Every slide the outline names costs two entries, with or without text. ~keep
+                    budget.account_text(size_of::<Vec<String>>() + size_of::<Option<String>>())?;
                     outline_texts.resize(next + 1, Vec::new());
                     outline_titles.resize(next + 1, None);
                 }
@@ -908,6 +936,7 @@ fn extract_texts_from_records(
                         .collect();
                     let text = String::from_utf16_lossy(&chars);
                     let cleaned = clean_ppt_text(&text);
+                    budget.account_text(cleaned.len())?;
                     dispatch_cleaned_text(
                         cleaned,
                         TextDispatchState {
@@ -932,6 +961,7 @@ fn extract_texts_from_records(
                     let text_data = &data[content_start..content_end];
                     let text: String = text_data.iter().map(|&b| cp1252_to_char(b)).collect();
                     let cleaned = clean_ppt_text(&text);
+                    budget.account_text(cleaned.len())?;
                     dispatch_cleaned_text(
                         cleaned,
                         TextDispatchState {
@@ -954,7 +984,7 @@ fn extract_texts_from_records(
             // A table is a group shape; its cells are read as a grid rather than as loose
             // text, and the walk skips them. A group that is not a table is walked as before.
             MSOFBT_SPGR_CONTAINER if is_container && in_slide_text && !in_notes => {
-                if let Some(table) = read_table(data, content_start, content_end) {
+                if let Some(table) = read_table(data, content_start, content_end, budget)? {
                     if !table.is_empty() {
                         current_slide_tables.push(table);
                     }
@@ -1013,10 +1043,11 @@ fn extract_texts_from_records(
         // The file's own outline title (#1635), not the first-line guess the caller falls
         // back to when this is `None`.
         slide.title = outline_titles.get(index).cloned().flatten();
+        let drawn: ahash::AHashSet<&str> = slide.text.lines().collect();
         let recovered: Vec<&str> = outline
             .iter()
             .map(String::as_str)
-            .filter(|line| !slide.text.lines().any(|existing| existing == *line))
+            .filter(|line| !drawn.contains(line))
             .collect();
         if recovered.is_empty() {
             continue;
@@ -1040,16 +1071,19 @@ fn extract_texts_from_records(
     Ok((slides, loose_texts, speaker_notes))
 }
 
-/// The blip indices (`pib`) referenced by shapes inside one slide's byte range.
+/// The blip indices (`pib`) referenced by shapes inside one slide's byte range, from `records`
+/// sorted by `content_start`.
 ///
 /// Reading `pib` wherever it appears in the slide's property tables -- rather than only
 /// under a shape whose `msofbtSp` says `msosptPictureFrame` -- is deliberate: a picture
 /// placed as the fill of an ordinary autoshape carries the same property and displays the
 /// same blip on the same slide. ~keep
 fn slide_blip_indices(data: &[u8], records: &[ArtRecord], slide_start: usize, slide_end: usize) -> Vec<u32> {
-    records
+    let first = records.partition_point(|record| record.content_start < slide_start);
+    records[first..]
         .iter()
-        .filter(|record| record.content_start >= slide_start && record.content_end <= slide_end)
+        .take_while(|record| record.content_start <= slide_end)
+        .filter(|record| record.content_end <= slide_end)
         .flat_map(|record| pib_values(data, record))
         .collect()
 }
@@ -1063,26 +1097,34 @@ fn slide_blip_indices(data: &[u8], records: &[ArtRecord], slide_start: usize, sl
 /// A blip displayed on several slides is recorded against the first, so that a logo
 /// repeated through a deck stays one extracted image rather than one per slide. A blip no
 /// live shape references is absent from the map and keeps today's behaviour. ~keep
-fn picture_slide_numbers(data: &[u8], live_slides: Option<&[usize]>) -> std::collections::HashMap<u32, u32> {
+fn picture_slide_numbers(
+    data: &[u8],
+    live_slides: Option<&[usize]>,
+    budget: &mut SecurityBudget,
+) -> Result<std::collections::HashMap<u32, u32>> {
     let mut records = Vec::new();
     collect_art_records(data, 0, data.len(), 0, &mut records);
+    records.sort_by_key(|record| record.content_start);
 
     let blips = BlipStore::from_bse_records(data, &records);
     let mut by_offset = std::collections::HashMap::new();
     if blips.is_empty() {
-        return by_offset;
+        return Ok(by_offset);
     }
 
+    let mut slide_by_start: ahash::AHashMap<usize, (usize, usize)> = ahash::AHashMap::new();
+    for record in records.iter().filter(|record| record.rec_type == RT_SLIDE) {
+        budget.step()?;
+        slide_by_start.insert(record.content_start, (record.content_start, record.content_end));
+    }
+
+    // A range listed again adds no picture, but still holds its position in the numbering. ~keep
+    let mut seen = ahash::AHashSet::new();
     let slide_ranges: Vec<(usize, usize)> = match live_slides {
         // Presentation order, already resolved from the persist chain (#1614).
         Some(offsets) => offsets
             .iter()
-            .filter_map(|&offset| {
-                records
-                    .iter()
-                    .find(|record| record.rec_type == RT_SLIDE && record.content_start == offset + 8)
-                    .map(|record| (record.content_start, record.content_end))
-            })
+            .filter_map(|&offset| slide_by_start.get(&(offset + 8)).copied())
             .collect(),
         // Mirrors the text walk's fallback: number the `RT_SLIDE` containers in stream order.
         None => records
@@ -1093,6 +1135,10 @@ fn picture_slide_numbers(data: &[u8], live_slides: Option<&[usize]>) -> std::col
     };
 
     for (index, (slide_start, slide_end)) in slide_ranges.iter().enumerate() {
+        budget.step()?;
+        if !seen.insert(*slide_start) {
+            continue;
+        }
         let slide_number = index as u32 + 1;
         for pib in slide_blip_indices(data, &records, *slide_start, *slide_end) {
             if let Some(offset) = blips.fo_delay(pib) {
@@ -1100,7 +1146,7 @@ fn picture_slide_numbers(data: &[u8], live_slides: Option<&[usize]>) -> std::col
             }
         }
     }
-    by_offset
+    Ok(by_offset)
 }
 
 /// Walk a `Pictures` stream (a flat run of `OfficeArtBlip` records, MS-ODRAW
@@ -1216,7 +1262,7 @@ fn extract_blip_image(
         kind_confidence: None,
         cluster_id: None,
         caption: None,
-        qr_codes: None,
+        qr_codes: Vec::new(),
     })
 }
 
@@ -1301,16 +1347,19 @@ struct TableCell {
 /// top-left position and the positions it covers stay empty, as `grid_flatten` lays out a
 /// spanned cell for the other formats. Columns and rows empty throughout (such as a narrow
 /// spacer column) are left out, so a table with no text reads as empty. ~keep
-fn read_table(data: &[u8], start: usize, end: usize) -> Option<Vec<Vec<String>>> {
+fn read_table(data: &[u8], start: usize, end: usize, budget: &mut SecurityBudget) -> Result<Option<Vec<Vec<String>>>> {
     let children = child_records(data, start, end);
-    let (group_shape, shapes) = children.split_first()?;
+    let Some((group_shape, shapes)) = children.split_first() else {
+        return Ok(None);
+    };
     if group_shape.rec_type != MSOFBT_SP_CONTAINER
         || shape_property(data, group_shape, MSO_PROPERTY_TABLE_PROPERTIES).is_none()
     {
-        return None;
+        return Ok(None);
     }
     let mut cells = Vec::new();
     for shape in shapes.iter().filter(|r| r.rec_type == MSOFBT_SP_CONTAINER) {
+        budget.step()?;
         let mut records = Vec::new();
         collect_art_records(data, shape.content_start, shape.content_end, 0, &mut records);
         if records
@@ -1338,11 +1387,11 @@ fn read_table(data: &[u8], start: usize, end: usize) -> Option<Vec<Vec<String>>>
             text: table_cell_text(data, &records),
         });
         if cells.len() > MAX_TABLE_GRID_CELLS {
-            return None;
+            return Ok(None);
         }
     }
     if cells.is_empty() {
-        return None;
+        return Ok(None);
     }
 
     let edges = |edge: fn(&TableCell) -> i32| {
@@ -1353,8 +1402,12 @@ fn read_table(data: &[u8], start: usize, end: usize) -> Option<Vec<Vec<String>>>
     };
     let columns = edges(|c| c.left);
     let rows = edges(|c| c.top);
-    if columns.len().checked_mul(rows.len())? > MAX_TABLE_GRID_CELLS {
-        return None;
+    if columns
+        .len()
+        .checked_mul(rows.len())
+        .is_none_or(|grid_cells| grid_cells > MAX_TABLE_GRID_CELLS)
+    {
+        return Ok(None);
     }
     let mut grid = vec![vec![String::new(); columns.len()]; rows.len()];
     for cell in &cells {
@@ -1368,12 +1421,12 @@ fn read_table(data: &[u8], start: usize, end: usize) -> Option<Vec<Vec<String>>>
     let kept: Vec<usize> = (0..columns.len())
         .filter(|&c| grid.iter().any(|row| !row[c].is_empty()))
         .collect();
-    Some(
+    Ok(Some(
         grid.into_iter()
             .filter(|row| row.iter().any(|text| !text.is_empty()))
             .map(|row| kept.iter().map(|&c| row[c].clone()).collect())
             .collect(),
-    )
+    ))
 }
 
 /// A cell's text: its text atoms, cleaned, on one line.
@@ -1428,157 +1481,33 @@ fn clean_ppt_text(text: &str) -> String {
     cleaned
 }
 
-/// Convert CP1252 byte to Unicode char.
-fn cp1252_to_char(b: u8) -> char {
-    match b {
-        0x80 => '\u{20AC}',
-        0x82 => '\u{201A}',
-        0x83 => '\u{0192}',
-        0x84 => '\u{201E}',
-        0x85 => '\u{2026}',
-        0x86 => '\u{2020}',
-        0x87 => '\u{2021}',
-        0x88 => '\u{02C6}',
-        0x89 => '\u{2030}',
-        0x8A => '\u{0160}',
-        0x8B => '\u{2039}',
-        0x8C => '\u{0152}',
-        0x8E => '\u{017D}',
-        0x91 => '\u{2018}',
-        0x92 => '\u{2019}',
-        0x93 => '\u{201C}',
-        0x94 => '\u{201D}',
-        0x95 => '\u{2022}',
-        0x96 => '\u{2013}',
-        0x97 => '\u{2014}',
-        0x98 => '\u{02DC}',
-        0x99 => '\u{2122}',
-        0x9A => '\u{0161}',
-        0x9B => '\u{203A}',
-        0x9C => '\u{0153}',
-        0x9E => '\u{017E}',
-        0x9F => '\u{0178}',
-        b => b as char,
-    }
-}
-
-/// Read a named stream from the CFB compound file.
-pub(super) fn read_stream(comp: &mut cfb::CompoundFile<Cursor<&[u8]>>, name: &str) -> Result<Vec<u8>> {
-    use std::io::Read;
-    let mut stream = comp
-        .open_stream(name)
-        .map_err(|e| XbergError::parsing(format!("Failed to open stream '{name}': {e}")))?;
-    let mut data = Vec::new();
-    stream
-        .read_to_end(&mut data)
-        .map_err(|e| XbergError::parsing(format!("Failed to read stream '{name}': {e}")))?;
-    Ok(data)
-}
-
 /// Extract metadata from OLE summary information streams.
 fn extract_ppt_metadata(comp: &mut cfb::CompoundFile<Cursor<&[u8]>>) -> PptMetadata {
     let mut meta = PptMetadata::default();
 
     if let Ok(data) = read_stream(comp, "/\x05SummaryInformation") {
-        parse_summary_info(&data, &mut meta);
+        apply_properties(&data, &mut meta);
     }
 
     meta
 }
 
-/// Parse OLE SummaryInformation for PPT metadata.
-fn parse_summary_info(data: &[u8], meta: &mut PptMetadata) {
-    if data.len() < 48 {
+/// Copy the string properties of an OLE property-set stream into `meta`.
+fn apply_properties(data: &[u8], meta: &mut PptMetadata) {
+    let Some(properties) = parse_property_set(data) else {
         return;
-    }
-
-    let set_offset = u32::from_le_bytes([data[44], data[45], data[46], data[47]]) as usize;
-
-    if set_offset + 8 > data.len() {
-        return;
-    }
-
-    let num_props = u32::from_le_bytes([
-        data[set_offset + 4],
-        data[set_offset + 5],
-        data[set_offset + 6],
-        data[set_offset + 7],
-    ]) as usize;
-
-    let props_start = set_offset + 8;
-
-    for i in 0..num_props {
-        let entry_offset = props_start + i * 8;
-        if entry_offset + 8 > data.len() {
-            break;
-        }
-
-        let prop_id = u32::from_le_bytes([
-            data[entry_offset],
-            data[entry_offset + 1],
-            data[entry_offset + 2],
-            data[entry_offset + 3],
-        ]);
-        let prop_offset = u32::from_le_bytes([
-            data[entry_offset + 4],
-            data[entry_offset + 5],
-            data[entry_offset + 6],
-            data[entry_offset + 7],
-        ]) as usize;
-
-        let abs_offset = set_offset + prop_offset;
-        if abs_offset + 8 > data.len() {
+    };
+    for (id, value) in properties {
+        let Some(value) = value.and_then(PropertyValue::string_to_nul) else {
             continue;
+        };
+        match id {
+            2 => meta.title = Some(value),
+            3 => meta.subject = Some(value),
+            4 => meta.author = Some(value),
+            8 => meta.last_author = Some(value),
+            _ => {}
         }
-
-        if let Some(value) = read_property_value(data, abs_offset) {
-            match prop_id {
-                2 => meta.title = Some(value),
-                3 => meta.subject = Some(value),
-                4 => meta.author = Some(value),
-                8 => meta.last_author = Some(value),
-                _ => {}
-            }
-        }
-    }
-}
-
-/// Read a property value from an OLE property entry.
-fn read_property_value(data: &[u8], offset: usize) -> Option<String> {
-    if offset + 8 > data.len() {
-        return None;
-    }
-
-    let vt_type = u32::from_le_bytes([data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]);
-
-    match vt_type {
-        30 => {
-            let len =
-                u32::from_le_bytes([data[offset + 4], data[offset + 5], data[offset + 6], data[offset + 7]]) as usize;
-            if len == 0 || offset + 8 + len > data.len() {
-                return None;
-            }
-            let bytes = &data[offset + 8..offset + 8 + len];
-            let trimmed = bytes.iter().take_while(|&&b| b != 0).copied().collect::<Vec<_>>();
-            Some(String::from_utf8_lossy(&trimmed).to_string())
-        }
-        31 => {
-            let len =
-                u32::from_le_bytes([data[offset + 4], data[offset + 5], data[offset + 6], data[offset + 7]]) as usize;
-            if len == 0 || offset + 8 + len * 2 > data.len() {
-                return None;
-            }
-            let bytes = &data[offset + 8..offset + 8 + len * 2];
-            let chars: Vec<u16> = bytes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                .take_while(|&c| c != 0)
-                .collect();
-            Some(String::from_utf16_lossy(&chars))
-        }
-        _ => None,
     }
 }
 

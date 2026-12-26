@@ -1,12 +1,13 @@
 //! LLM-driven abstractive summarisation.
 //!
-//! Wraps [`crate::llm::text_completion::complete_text`] with a prompt template
+//! Wraps `llm::text_completion::complete_text_with` with instructions
 //! tuned for summary generation. Returns the prose summary plus the captured
 //! LLM usage entry so the caller can append it to
 //! [`crate::types::ExtractedDocument::llm_usage`].
 
 use crate::core::config::LlmConfig;
 use crate::types::LlmUsage;
+use crate::utils::fence;
 
 /// Source label embedded in the [`LlmUsage`] entry produced by this backend.
 pub const USAGE_SOURCE: &str = "summarisation_abstractive";
@@ -25,22 +26,25 @@ const MAX_PROMPT_INPUT_CHARS: usize = 128 * 1024;
 /// pipeline). `max_tokens` softly bounds the requested summary length in
 /// natural-language tokens; `None` uses `DEFAULT_MAX_TOKENS`.
 ///
-/// Returns the summary string and the (optional) usage record.
+/// Returns the summary string, the (optional) usage record and whether the provider cut the
+/// summary off at the token limit.
 ///
 /// # Errors
 ///
 /// Propagates any LLM client / request error returned by
-/// [`crate::llm::text_completion::complete_text`].
+/// `llm::text_completion::complete_text_with`.
 #[cfg_attr(alef, alef(skip))]
 pub async fn summarize_with_llm(
     text: &str,
     llm_config: &LlmConfig,
     max_tokens: Option<u32>,
-) -> crate::Result<(String, Option<LlmUsage>)> {
+) -> crate::Result<(String, Option<LlmUsage>, bool)> {
     let target = max_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
     let trimmed = truncate_input(text, MAX_PROMPT_INPUT_CHARS);
-    let prompt = build_prompt(trimmed, target);
-    crate::llm::text_completion::complete_text(llm_config, &prompt, USAGE_SOURCE).await
+    let (system, user) = build_prompt(trimmed, target);
+    let completion =
+        crate::llm::text_completion::complete_text_with(llm_config, Some(&system), &user, USAGE_SOURCE).await?;
+    Ok((completion.text, completion.usage, completion.truncated))
 }
 
 /// Slice `text` to at most `limit` characters on a UTF-8 boundary.
@@ -55,15 +59,15 @@ fn truncate_input(text: &str, limit: usize) -> &str {
     &text[..end]
 }
 
-fn build_prompt(text: &str, target_tokens: u32) -> String {
-    format!(
-        "Summarise the following document in approximately {target_tokens} tokens. \
+/// The system and user messages of one summary request.
+fn build_prompt(text: &str, target_tokens: u32) -> (String, String) {
+    let system = format!(
+        "Summarise the document in the user message in approximately {target_tokens} tokens. \
          Produce a single concise prose paragraph. Do not include bullet lists, \
          markdown formatting, headings, or commentary about the summary itself. \
-         Preserve named entities, numbers, and the document's original tone.\n\n\
-         <document>\n{text}\n</document>\n\n\
-         Summary:"
-    )
+         Preserve named entities, numbers, and the document's original tone."
+    );
+    (fence::instructions(&system), fence::fenced("DOCUMENT", text))
 }
 
 #[cfg(test)]
@@ -72,10 +76,10 @@ mod tests {
 
     #[test]
     fn build_prompt_embeds_text_and_budget() {
-        let prompt = build_prompt("hello world", 32);
-        assert!(prompt.contains("32 tokens"));
-        assert!(prompt.contains("hello world"));
-        assert!(prompt.contains("Summary:"));
+        let (system, user) = build_prompt("hello world", 32);
+        assert!(system.contains("32 tokens"));
+        assert!(!system.contains("hello world"));
+        assert_eq!(fence::delimited(&user, "DOCUMENT").1, "hello world");
     }
 
     #[test]

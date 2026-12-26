@@ -110,7 +110,7 @@ impl PostProcessor for KeywordExtractor {
             );
         }
 
-        result.extracted_keywords = Some(keywords);
+        result.extracted_keywords = keywords;
 
         Ok(())
     }
@@ -121,11 +121,6 @@ impl PostProcessor for KeywordExtractor {
 
     fn should_process(&self, _result: &ExtractedDocument, config: &ExtractionConfig) -> bool {
         config.keywords.is_some()
-    }
-
-    fn estimated_duration_ms(&self, result: &ExtractedDocument) -> u64 {
-        let word_count = result.content.split_whitespace().count();
-        (word_count as u64) / 100 + 10
     }
 }
 
@@ -158,7 +153,7 @@ machine learning that uses neural networks with multiple layers.
 
         processor.process(&mut result, &config).await.unwrap();
 
-        let keywords = result.extracted_keywords.as_ref().expect("keywords should be set");
+        let keywords = &result.extracted_keywords;
         assert!(!keywords.is_empty());
     }
 
@@ -179,7 +174,7 @@ machine learning that uses neural networks with multiple layers.
 
         processor.process(&mut result, &config).await.unwrap();
 
-        let keywords = result.extracted_keywords.as_ref().expect("keywords should be set");
+        let keywords = &result.extracted_keywords;
         assert!(!keywords.is_empty());
     }
 
@@ -196,7 +191,7 @@ machine learning that uses neural networks with multiple layers.
 
         processor.process(&mut result, &config).await.unwrap();
 
-        assert!(result.extracted_keywords.is_none());
+        assert!(result.extracted_keywords.is_empty());
     }
 
     #[tokio::test]
@@ -216,7 +211,7 @@ machine learning that uses neural networks with multiple layers.
 
         processor.process(&mut result, &config).await.unwrap();
 
-        assert!(result.extracted_keywords.is_none());
+        assert!(result.extracted_keywords.is_empty());
         assert_eq!(result.processing_warnings.len(), 1);
         assert_eq!(result.processing_warnings[0].source, "keyword_extraction");
         assert_eq!(
@@ -311,28 +306,6 @@ machine learning that uses neural networks with multiple layers.
     }
 
     #[test]
-    fn test_keyword_processor_estimated_duration() {
-        let processor = KeywordExtractor;
-
-        let short_result = ExtractedDocument {
-            content: "Short text with just a few words".to_string(),
-            mime_type: Cow::Borrowed("text/plain"),
-            ..Default::default()
-        };
-
-        let long_result = ExtractedDocument {
-            content: "word ".repeat(1000),
-            mime_type: Cow::Borrowed("text/plain"),
-            ..Default::default()
-        };
-
-        let short_duration = processor.estimated_duration_ms(&short_result);
-        let long_duration = processor.estimated_duration_ms(&long_result);
-
-        assert!(long_duration > short_duration);
-    }
-
-    #[test]
     #[cfg(feature = "keywords-rake")]
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     fn large_content_gives_the_same_result_on_the_blocking_pool() {
@@ -351,10 +324,10 @@ machine learning that uses neural networks with multiple layers.
             mime_type: Cow::Borrowed("text/plain"),
             ..Default::default()
         };
-        crate::core::runtime::block_on_shared_runtime(KeywordExtractor.process(&mut result, &config), None)
+        crate::core::runtime::block_on_shared_runtime(KeywordExtractor.process(&mut result, &config))
             .unwrap()
             .unwrap();
-        let got: Vec<_> = result.extracted_keywords.unwrap().into_iter().map(|k| k.text).collect();
+        let got: Vec<_> = result.extracted_keywords.into_iter().map(|k| k.text).collect();
         assert_eq!(got, expected.into_iter().map(|k| k.text).collect::<Vec<_>>());
     }
 }

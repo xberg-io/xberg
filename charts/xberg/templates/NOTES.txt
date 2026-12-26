@@ -1,0 +1,40 @@
+Xberg {{ .Chart.AppVersion }} is installed as release {{ .Release.Name }} in namespace {{ .Release.Namespace }}.
+
+{{- $extraToken := false }}
+{{- $extraOptOut := false }}
+{{- range .Values.extraEnv }}
+{{- if eq .name "XBERG_API_TOKEN" }}
+{{- if or .valueFrom (trim (toString (.value | default ""))) }}
+{{- $extraToken = true }}
+{{- end }}
+{{- else if and (eq .name "XBERG_ALLOW_UNAUTHENTICATED") (include "xberg.truthy" .value) }}
+{{- $extraOptOut = true }}
+{{- end }}
+{{- end }}
+{{ if (.Values.xberg.apiTokenSecret).name -}}
+The API token is read from key "{{ .Values.xberg.apiTokenSecret.key | default "token" }}" of Secret "{{ .Values.xberg.apiTokenSecret.name }}".
+Send it as "Authorization: Bearer <token>".
+{{- else if .Values.xberg.allowUnauthenticated -}}
+WARNING: xberg.allowUnauthenticated=true. Unless a token is also supplied through extraEnv or envFrom, anyone who can
+reach the Service can run extractions.
+{{- else if and $extraOptOut (not $extraToken) -}}
+WARNING: extraEnv sets XBERG_ALLOW_UNAUTHENTICATED. Unless a token is also supplied through envFrom, anyone who can
+reach the Service can run extractions.
+{{- else -}}
+Authentication comes from your own environment settings, which must provide XBERG_API_TOKEN or
+XBERG_ALLOW_UNAUTHENTICATED. The server exits at startup with neither.
+{{- end }}
+
+{{ if (.Values.xberg.adminTokenSecret).name -}}
+The admin token for the /admin routes is read from key "{{ .Values.xberg.adminTokenSecret.key | default "token" }}" of Secret "{{ .Values.xberg.adminTokenSecret.name }}".
+{{- else -}}
+The /admin routes (cache and metrics) answer 403 until XBERG_ADMIN_TOKEN is set: set xberg.adminTokenSecret.name.
+{{- end }}
+
+NOTE: without an [ocr] table in the config file (xberg.config or xberg.existingConfigMap), images embedded in
+documents are not OCR'd, the PDF OCR fallback runs only for a PDF with no native text at all, and
+xberg.ocrLanguage={{ .Values.xberg.ocrLanguage }} is ignored (OCR reads English). Add [ocr] to restore them.
+
+Reach the API from your machine:
+
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "xberg.fullname" . }} 8000:{{ .Values.service.port }}

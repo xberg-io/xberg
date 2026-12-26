@@ -57,20 +57,13 @@ impl OcrBackend for Recorder {
     }
 }
 
-struct Registration;
-
-impl Drop for Registration {
-    fn drop(&mut self) {
-        crate::plugins::unregister_ocr_backend(BACKEND).expect("remove owned test backend");
-    }
-}
-
 fn pipeline_config() -> (ExtractionConfig, OcrPipelineConfig) {
     let pipeline = OcrPipelineConfig {
         stages: vec![OcrPipelineStage {
             backend: BACKEND.into(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
@@ -100,7 +93,6 @@ fn pipeline_config() -> (ExtractionConfig, OcrPipelineConfig) {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn explicit_pipeline_decodes_a_600_dpi_scan_at_the_finest_scale_whose_encode_fits() {
     let full_encode = crate::extractors::pdf::ocr::estimate_png_encode_page_peak_bytes(10007, 6343).unwrap();
     assert_eq!(
@@ -111,9 +103,9 @@ async fn explicit_pipeline_decodes_a_600_dpi_scan_at_the_finest_scale_whose_enco
     let jpeg = crate::extraction::image::jpeg_fixture::baseline_rgb_jpeg(&rgb, WIDTH, HEIGHT);
     drop(rgb);
     let calls = Calls::default();
-    crate::plugins::register_ocr_backend(Arc::new(Recorder(calls.clone()))).unwrap();
-    let _registration = Registration;
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(Recorder(calls.clone()))]);
     let (config, pipeline) = pipeline_config();
+    let config = config.with_plugin_set(plugins);
     let result = ImageExtractor::new()
         .extract_with_ocr_pipeline(&jpeg, &config, &pipeline)
         .await;

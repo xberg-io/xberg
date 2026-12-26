@@ -130,7 +130,6 @@ fn extract_with_format(
 #[test]
 fn test_hello_structure_preserves_repeated_multi_page_headings() {
     if !test_documents_available() {
-        println!("Skipping: test_documents not available");
         return;
     }
 
@@ -288,7 +287,6 @@ fn run_quality_gate(
 #[test]
 fn test_pdf_quality_gate() {
     if !test_documents_available() {
-        println!("Skipping: test_documents not available");
         return;
     }
 
@@ -314,7 +312,6 @@ fn test_pdf_quality_gate() {
 #[test]
 fn test_pdf_djot_quality_gate() {
     if !test_documents_available() {
-        println!("Skipping: test_documents not available");
         return;
     }
 
@@ -335,7 +332,6 @@ fn test_pdf_djot_quality_gate() {
 #[test]
 fn test_pdf_plain_quality_gate() {
     if !test_documents_available() {
-        println!("Skipping: test_documents not available");
         return;
     }
 
@@ -358,57 +354,51 @@ fn test_pdf_plain_quality_gate() {
     );
 }
 
-/// Run docling.pdf parity check for a given format.
-fn run_docling_parity(format: OutputFormat, label: &str, min_f1: f64) {
-    let pdf_path = get_test_file_path("pdf/docling.pdf");
-    if !pdf_path.exists() {
-        println!("Skipping: docling.pdf not found");
-        return;
-    }
+/// The words of the text layer of docling.pdf, as Poppler's `pdftotext` counts them.
+const DOCLING_TEXT_LAYER_WORDS: usize = 7_285;
 
-    let gt_path = get_test_file_path("ground_truth/docling-docling.md");
-    if !gt_path.exists() {
-        println!("Skipping: docling-docling.md ground truth not found");
+/// Check that docling.pdf keeps the ground truth's words and prints no page text twice.
+///
+/// The ground truth leaves out the text inside the figures, which are pages embedded as vector
+/// text, so precision against it says nothing here. The size of the text layer bounds repeats.
+fn run_docling_parity(format: OutputFormat, label: &str) {
+    if skip_if_missing("pdf/docling.pdf") || skip_if_missing("ground_truth/pdf/docling.md") {
         return;
     }
+    let pdf_path = get_test_file_path("pdf/docling.pdf");
+    let gt_path = get_test_file_path("ground_truth/pdf/docling.md");
 
     let gt = std::fs::read_to_string(&gt_path).expect("should read docling ground truth");
     let result = extract_with_format(&pdf_path, format).expect("should extract docling.pdf");
 
-    let (precision, recall, f1) = word_f1(&result.content, &gt);
-
-    println!("=== docling.pdf {} parity check ===", label);
-    println!(
-        "  Precision: {:.1}%  Recall: {:.1}%  F1: {:.1}%",
-        precision * 100.0,
-        recall * 100.0,
-        f1 * 100.0
-    );
-    println!("  Extracted words: {}", tokenize(&result.content).len());
-    println!("  GT words: {}", tokenize(&gt).len());
+    let (_, recall, _) = word_f1(&result.content, &gt);
+    let words = tokenize(&result.content).len();
+    println!("docling.pdf {label}: recall {:.1}%, {words} words", recall * 100.0);
 
     assert!(
-        f1 >= min_f1,
-        "docling.pdf {} F1 ({:.1}%) regressed below {:.0}% threshold",
-        label,
-        f1 * 100.0,
-        min_f1 * 100.0
+        recall >= 0.98,
+        "docling.pdf {label} lost ground truth words: recall {:.1}%",
+        recall * 100.0
+    );
+    assert!(
+        words <= DOCLING_TEXT_LAYER_WORDS,
+        "docling.pdf {label} prints {words} words, more than its text layer holds"
     );
 }
 
 #[test]
 fn test_docling_pdf_parity() {
-    run_docling_parity(OutputFormat::Markdown, "Markdown", 0.75);
+    run_docling_parity(OutputFormat::Markdown, "Markdown");
 }
 
 #[test]
 fn test_docling_pdf_djot_parity() {
-    run_docling_parity(OutputFormat::Djot, "Djot", 0.75);
+    run_docling_parity(OutputFormat::Djot, "Djot");
 }
 
 #[test]
 fn test_docling_pdf_plain_parity() {
-    run_docling_parity(OutputFormat::Plain, "Plain", 0.60);
+    run_docling_parity(OutputFormat::Plain, "Plain");
 }
 
 /// Extract text via the OCR (forced) path.
@@ -441,11 +431,6 @@ fn extract_ocr(pdf_path: &std::path::Path) -> xberg::Result<xberg::types::Extrac
 #[test]
 fn test_ocr_quality_gate() {
     if !test_documents_available() {
-        eprintln!(
-            "SKIPPING test_ocr_quality_gate: test corpus not present at {} — \
-             run `python3 test_documents/scripts/fetch_corpus.py`",
-            get_test_documents_dir().display()
-        );
         return;
     }
 
@@ -577,11 +562,6 @@ fn test_ocr_quality_gate() {
 #[ignore = "diagnostic dump with no assertions; run with --ignored when investigating scores"]
 fn test_pdf_detailed_snapshot() {
     if !test_documents_available() {
-        eprintln!(
-            "SKIPPING test_pdf_detailed_snapshot: test corpus not present at {} — \
-             run `python3 test_documents/scripts/fetch_corpus.py`",
-            get_test_documents_dir().display()
-        );
         return;
     }
 

@@ -4,14 +4,13 @@ use std::sync::Arc;
 
 /// Keep the source raster live while admitting the built-in backend's own image work.
 pub(crate) fn reserve_retained_ocr_raster(
+    plugins: &crate::plugins::set::PluginSet,
     backend: &Arc<dyn OcrBackend>,
     mut configs: (OcrConfig, OcrConfig),
     retained_bytes: usize,
 ) -> crate::Result<(OcrConfig, OcrConfig)> {
     #[cfg(feature = "ocr")]
-    let builtin = crate::plugins::registry::get_ocr_backend_registry()
-        .read()
-        .is_builtin_tesseract(backend);
+    let builtin = plugins.ocr().read().is_builtin_tesseract(backend);
     #[cfg(not(feature = "ocr"))]
     let builtin = false;
     if retained_bytes > 0 && builtin {
@@ -31,7 +30,7 @@ pub(crate) fn reserve_retained_ocr_raster(
             config.security_limits = Some(limits);
         }
     }
-    let _ = backend;
+    let _ = (plugins, backend);
     Ok(configs)
 }
 
@@ -78,8 +77,13 @@ mod tests {
             }),
             ..Default::default()
         };
-        let (original, effective) = reserve_retained_ocr_raster(&backend, (config(32), config(64)), usize::MAX)
-            .expect("a matching name and backend type do not grant built-in identity");
+        let (original, effective) = reserve_retained_ocr_raster(
+            crate::plugins::set::default_plugin_set(),
+            &backend,
+            (config(32), config(64)),
+            usize::MAX,
+        )
+        .expect("a matching name and backend type do not grant built-in identity");
         assert_eq!(original.security_limits.unwrap().max_content_size, 32);
         assert_eq!(effective.security_limits.unwrap().max_content_size, 64);
     }

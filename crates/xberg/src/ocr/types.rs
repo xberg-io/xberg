@@ -161,8 +161,9 @@ pub struct TesseractConfig {
     ///
     /// This is *not* a user-facing knob and has no counterpart on the public
     /// [`crate::types::TesseractConfig`]: it is a per-call fact about one image, set by the PDF
-    /// OCR route from [`crate::core::config::ocr::SOURCE_DPI_BACKEND_OPTION`] because that route
-    /// rendered the page and can derive it exactly. Every other caller leaves it `None`.
+    /// OCR route in [`crate::core::config::OcrCallContext`] because that route rendered the page
+    /// and can derive it exactly, or else stated by the caller as
+    /// `backend_options["source_dpi"]`.
     ///
     /// `None` means "unknown", and the DPI-normalization step then falls back to assuming 72 DPI
     /// as it always has. That assumption is what this field exists to displace: a page rendered
@@ -177,8 +178,7 @@ pub struct TesseractConfig {
     ///
     /// Like `source_dpi`, this is *not* a user-facing knob and has no counterpart on the public
     /// [`crate::types::TesseractConfig`]: it is a per-call fact about one image, set by the PDF
-    /// OCR route from
-    /// [`crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION`] because that route
+    /// OCR route in [`crate::core::config::OcrCallContext`] because that route
     /// already runs the scan-detection density check to decide the page's default PSM. Every
     /// other caller leaves it `false`.
     ///
@@ -191,7 +191,7 @@ pub struct TesseractConfig {
     pub known_full_page_scan: bool,
 
     /// The page may be read a second time in automatic page segmentation when the first read is
-    /// poor. Internal, set from `backend_options` only: the public config has no counterpart. ~keep
+    /// poor. Internal, set from the call context only: the public config has no counterpart. ~keep
     #[serde(default)]
     pub automatic_segmentation_retry: bool,
 
@@ -206,7 +206,7 @@ pub struct TesseractConfig {
     /// element, table, and `OcrElement` is stamped with this field's value instead of that
     /// per-call index, so a caller processing page 2 of a multi-page document must set this
     /// to `2` for the resulting elements to report the right page; `TesseractBackend` reads the
-    /// per-call `backend_options` page-number hint into this field. Callers that don't know
+    /// call context's page number into this field. Callers that don't know
     /// (or don't need) the true page number leave it at the default, `1`.
     #[serde(default = "default_page_number")]
     pub page_number: u32,
@@ -337,16 +337,18 @@ impl From<&crate::types::TesseractConfig> for TesseractConfig {
     fn from(config: &crate::types::TesseractConfig) -> Self {
         Self {
             psm: config.psm.map(|psm| psm as u8).unwrap_or(DEFAULT_ENGINE_PSM),
-            language: config.language.join("+"),
-            output_format: config.output_format.clone(),
+            // The languages, preprocessing, rotation policy and cache switch belong to
+            // `OcrConfig`; the backend copies them over this conversion.
+            language: crate::core::config::ocr::DEFAULT_OCR_LANGUAGE.to_string(),
+            output_format: config.output_format.as_str().to_string(),
             oem: config.oem as u8,
             min_confidence: config.min_confidence,
-            preprocessing: config.preprocessing.clone(),
+            preprocessing: None,
             enable_table_detection: config.enable_table_detection,
             table_min_confidence: config.table_min_confidence,
             table_column_threshold: config.table_column_threshold as u32,
             table_row_threshold_ratio: config.table_row_threshold_ratio,
-            use_cache: config.use_cache,
+            use_cache: true,
             classify_use_pre_adapted_templates: config.classify_use_pre_adapted_templates,
             language_model_ngram_on: config.language_model_ngram_on,
             tessedit_dont_blkrej_good_wds: config.tessedit_dont_blkrej_good_wds,
@@ -357,19 +359,19 @@ impl From<&crate::types::TesseractConfig> for TesseractConfig {
             tessedit_use_primary_params_model: config.tessedit_use_primary_params_model,
             textord_space_size_is_variable: config.textord_space_size_is_variable,
             thresholding_method: config.thresholding_method as u8,
-            auto_rotate: config.preprocessing.as_ref().map(|p| p.auto_rotate).unwrap_or(false),
+            auto_rotate: false,
             tessdata_path: None,
             tessdata_model: crate::core::config::TessdataModel::default(),
             // The public config is a user-supplied document-wide setting and cannot know the
-            // resolution of any one image; only the per-call `backend_options` hint can.
+            // resolution of any one image; only the call context or the caller's option can.
             source_dpi: None,
             // Same rationale as `source_dpi`: a document-wide public config cannot know whether
-            // any one image is a whole-page scan; only the per-call `backend_options` hint can.
+            // any one image is a whole-page scan; only the call context can.
             known_full_page_scan: false,
             automatic_segmentation_retry: false,
             // Same rationale as `source_dpi`: the public config has no notion of which page
             // of a document this one call is for. The PDF and multi-frame TIFF routes stamp the
-            // true page into `backend_options` (`PAGE_NUMBER_BACKEND_OPTION`), which
+            // true page in `OcrCallContext`, which
             // `TesseractBackend::config_to_tesseract` copies here; direct callers of the
             // internal `TesseractConfig`/`perform_ocr` API can still set it explicitly.
             page_number: default_page_number(),
@@ -636,17 +638,14 @@ mod tests {
     #[test]
     fn test_tesseract_config_from_public_api() {
         let public_config = crate::types::TesseractConfig {
-            language: vec!["deu".to_string()],
             psm: Some(6),
-            output_format: "text".to_string(),
+            output_format: crate::types::TesseractOutputFormat::Text,
             oem: 1,
             min_confidence: 70.0,
-            preprocessing: Some(ImagePreprocessingConfig::default()),
             enable_table_detection: false,
             table_min_confidence: 50.0,
             table_column_threshold: 100,
             table_row_threshold_ratio: 0.8,
-            use_cache: false,
             classify_use_pre_adapted_templates: false,
             language_model_ngram_on: true,
             tessedit_dont_blkrej_good_wds: false,
@@ -661,17 +660,17 @@ mod tests {
 
         let internal_config: TesseractConfig = (&public_config).into();
 
-        assert_eq!(internal_config.language, "deu");
+        assert_eq!(internal_config.language, "eng");
         assert_eq!(internal_config.psm, 6);
         assert_eq!(internal_config.output_format, "text");
         assert_eq!(internal_config.oem, 1);
         assert_eq!(internal_config.min_confidence, 70.0);
-        assert!(internal_config.preprocessing.is_some());
+        assert!(internal_config.preprocessing.is_none());
         assert!(!internal_config.enable_table_detection);
         assert_eq!(internal_config.table_min_confidence, 50.0);
         assert_eq!(internal_config.table_column_threshold, 100);
         assert_eq!(internal_config.table_row_threshold_ratio, 0.8);
-        assert!(!internal_config.use_cache);
+        assert!(internal_config.use_cache);
         assert!(!internal_config.classify_use_pre_adapted_templates);
         assert!(internal_config.language_model_ngram_on);
         assert!(!internal_config.tessedit_dont_blkrej_good_wds);

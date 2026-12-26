@@ -341,19 +341,27 @@ fn the_separator_rule_would_rewrite_tsv_coordinate_columns() {
 /// OCR "text" *is* the markup. An allowlist, so a renderer added later is excluded by default.
 #[test]
 fn only_prose_renderers_are_repairable() {
-    let with_format = |output_format: &str| crate::core::config::OcrConfig {
+    let with_format = |output_format: crate::types::TesseractOutputFormat| crate::core::config::OcrConfig {
         tesseract_config: Some(crate::types::TesseractConfig {
-            output_format: output_format.to_string(),
+            output_format,
             ..Default::default()
         }),
         ..Default::default()
     };
-    assert!(ocr_content_is_repairable_prose(&with_format("text")));
-    assert!(ocr_content_is_repairable_prose(&with_format("markdown")));
-    assert!(!ocr_content_is_repairable_prose(&with_format("hocr")));
-    assert!(!ocr_content_is_repairable_prose(&with_format("tsv")));
-    // An unrecognized renderer defaults to "not prose" rather than being silently corrupted.
-    assert!(!ocr_content_is_repairable_prose(&with_format("alto")));
+    assert!(ocr_content_is_repairable_prose(&with_format(
+        crate::types::TesseractOutputFormat::Text
+    )));
+    assert!(ocr_content_is_repairable_prose(&with_format(
+        crate::types::TesseractOutputFormat::Markdown
+    )));
+    assert!(!ocr_content_is_repairable_prose(&with_format(
+        crate::types::TesseractOutputFormat::Hocr
+    )));
+    assert!(!ocr_content_is_repairable_prose(&with_format(
+        crate::types::TesseractOutputFormat::Tsv
+    )));
+    // An unrecognized renderer cannot reach the gate: the config refuses it.
+    assert!(serde_json::from_str::<crate::types::TesseractOutputFormat>(r#""alto""#).is_err());
     // No `tesseract_config` at all cannot have selected a markup renderer: the default is
     // `"markdown"` (`types::formats::TesseractConfig::default`).
     assert!(ocr_content_is_repairable_prose(
@@ -365,23 +373,31 @@ fn only_prose_renderers_are_repairable() {
 /// disabled. Fails on unfixed code, where `numeric_repair_enabled` consulted only the flag.
 #[test]
 fn numeric_repair_enabled_is_false_for_a_markup_renderer() {
-    let with_format = |output_format: &str| crate::core::config::ExtractionConfig {
+    let with_format = |output_format: crate::types::TesseractOutputFormat| crate::core::config::ExtractionConfig {
         ocr: Some(crate::core::config::OcrConfig {
             numeric_repair: true,
             tesseract_config: Some(crate::types::TesseractConfig {
-                output_format: output_format.to_string(),
+                output_format,
                 ..Default::default()
             }),
             ..Default::default()
         }),
         ..Default::default()
     };
-    assert!(!numeric_repair_enabled(&with_format("hocr")));
-    assert!(!numeric_repair_enabled(&with_format("tsv")));
+    assert!(!numeric_repair_enabled(&with_format(
+        crate::types::TesseractOutputFormat::Hocr
+    )));
+    assert!(!numeric_repair_enabled(&with_format(
+        crate::types::TesseractOutputFormat::Tsv
+    )));
     // The control: the same flag on a prose renderer is still honoured, so this is not just
     // turning the feature off.
-    assert!(numeric_repair_enabled(&with_format("markdown")));
-    assert!(numeric_repair_enabled(&with_format("text")));
+    assert!(numeric_repair_enabled(&with_format(
+        crate::types::TesseractOutputFormat::Markdown
+    )));
+    assert!(numeric_repair_enabled(&with_format(
+        crate::types::TesseractOutputFormat::Text
+    )));
 }
 
 /// GH#1892: the whole-document OCR route (`force_ocr`, the near-empty `Auto` fallback) carries a

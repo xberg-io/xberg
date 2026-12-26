@@ -8,12 +8,15 @@
 //! the registry expects.
 
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
+use crate::core::config::AccelerationConfig;
 use crate::core::config::ExtractionConfig;
 use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
+use crate::ort_options::OnnxAccelerationCacheKey;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
-use crate::transcription::decode::{PcmAudio, decode_audio_to_pcm};
-use crate::transcription::engine::{TranscriptionWindowWarning, WhisperEngine};
+use crate::transcription::decode::{PcmAudio, decode_audio_to_pcm_bounded};
+use crate::transcription::engine::{TranscriptionError, TranscriptionWindowWarning, WhisperEngine, resolve_language};
 use crate::transcription::model::{WhisperModelPaths, ensure_whisper_model};
 use crate::transcription::tags::AudioTags;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
@@ -22,6 +25,7 @@ use crate::{Result, XbergError};
 use ahash::AHashMap;
 use async_trait::async_trait;
 use tokio::task;
+use web_time::Instant;
 
 /// Attribute key holding a segment's start time (milliseconds, as a decimal string).
 const ATTR_START_MS: &str = "start_ms";
@@ -80,7 +84,7 @@ fn push_transcription_warnings(doc: &mut InternalDocument, warnings: &[Transcrip
 }
 
 /// Process-wide cache of loaded `WhisperEngine` instances, keyed by the
-/// canonical model paths (encoder|tokenizer). Mirrors the pattern in
+/// canonical model paths and the acceleration (encoder|tokenizer|acceleration). Mirrors the pattern in
 /// `crate::reranking::get_or_init_engine`.
 static ENGINES: LazyLock<EngineCache<String, WhisperEngine>> =
     LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
@@ -96,43 +100,78 @@ static TRANSCRIPTION_SEMAPHORE: LazyLock<Arc<tokio::sync::Semaphore>> = LazyLock
 });
 
 /// Cache key for a loaded engine — stable across calls with identical model files.
-fn engine_cache_key(paths: &WhisperModelPaths) -> String {
-    format!("{}|{}", paths.encoder.display(), paths.tokenizer.display())
+fn engine_cache_key(paths: &WhisperModelPaths, acceleration: Option<&AccelerationConfig>) -> String {
+    format!(
+        "{}|{}|{:?}",
+        paths.encoder.display(),
+        paths.tokenizer.display(),
+        OnnxAccelerationCacheKey::new(acceleration)
+    )
 }
 
 /// Return a cached `WhisperEngine` for `paths`, building and caching one on
-/// the first call for each distinct model.
-fn get_or_build_engine(paths: &WhisperModelPaths) -> Result<Arc<WhisperEngine>> {
-    let key = engine_cache_key(paths);
+/// the first call for each distinct model and acceleration.
+fn get_or_build_engine(
+    paths: &WhisperModelPaths,
+    acceleration: Option<&AccelerationConfig>,
+) -> Result<Arc<WhisperEngine>> {
+    #[cfg(test)]
+    if engine_requests::record(&paths.encoder, acceleration) {
+        return Err(XbergError::transcription("engine request recorded"));
+    }
+    let key = engine_cache_key(paths, acceleration);
     ENGINES.get_or_try_init(key, || {
-        WhisperEngine::load(paths).map_err(|e| XbergError::transcription(format!("whisper engine load failed: {e}")))
+        WhisperEngine::load(paths, acceleration)
+            .map_err(|e| XbergError::transcription(format!("whisper engine load failed: {e}")))
     })
+}
+
+/// Run `build` on Tokio's blocking pool: loading a model builds its ONNX sessions, which would
+/// otherwise stall every other task on the async worker.
+async fn build_on_blocking_pool<T, F>(build: F) -> Result<T>
+where
+    F: FnOnce() -> Result<T> + Send + 'static,
+    T: Send + 'static,
+{
+    task::spawn_blocking(build)
+        .await
+        .map_err(crate::core::runtime::join_error)?
 }
 
 /// Run `future` under a wall-clock deadline, bounding total async work.
 ///
-/// `timeout_ms = None` disables the bound and simply awaits `future`. On
+/// A `timeout` of `None` disables the bound and simply awaits `future`. On
 /// elapse, `future` is dropped (canceling any `.await` points inside it;
 /// already-spawned `spawn_blocking` tasks keep running to completion in the
 /// background but their result is discarded) and a
 /// [`XbergError::Transcription`](crate::XbergError) is returned so callers get
 /// a clear error instead of blocking forever.
-async fn apply_timeout<T, Fut>(timeout_ms: Option<u64>, future: Fut) -> Result<T>
+async fn apply_timeout<T, Fut>(timeout: Option<Duration>, future: Fut) -> Result<T>
 where
     Fut: std::future::Future<Output = Result<T>>,
 {
-    match timeout_ms {
-        Some(ms) => tokio::time::timeout(std::time::Duration::from_millis(ms), future)
+    match timeout {
+        Some(limit) => tokio::time::timeout(limit, future)
             .await
-            .map_err(|_| {
-                XbergError::transcription(format!(
-                    "Transcription exceeded transcription.timeout_ms limit of {ms} ms. \
-                     Increase `transcription.timeout_ms`, use a smaller Whisper model, or \
-                     shorten the input."
-                ))
-            })?,
+            .map_err(|_| timeout_error(limit))?,
         None => future.await,
     }
+}
+
+/// The error of a transcription that ran past its `limit`.
+fn timeout_error(limit: Duration) -> XbergError {
+    let secs = limit.as_secs_f64();
+    XbergError::transcription(format!(
+        "Transcription exceeded transcription.transcription_timeout_secs limit of {secs} s. \
+             Increase `transcription.transcription_timeout_secs`, use a smaller Whisper model, or \
+             shorten the input."
+    ))
+}
+
+/// Whether inference has to stop: the extraction was cancelled, or the transcription `deadline`
+/// passed. Dropping the awaiting future does not end a blocking task, so the task asks itself.
+fn stop_requested(cancel: Option<&crate::cancellation::CancellationToken>, deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|deadline| Instant::now() >= deadline) || crate::cancellation::check_stopped(cancel).is_err()
 }
 
 /// Runs `task` on the blocking pool while holding a permit from `semaphore`.
@@ -141,7 +180,7 @@ where
 /// `spawn_blocking` task cannot be cancelled — dropping its `JoinHandle` detaches it and the
 /// closure still runs to completion — so a permit owned by the awaiting future is released the
 /// moment a caller times out or drops, while the Whisper inference it was bounding continues.
-/// `run_transcription_pipeline` is wrapped in [`apply_timeout`], so a `transcription.timeout_ms`
+/// `run_transcription_pipeline` is wrapped in [`apply_timeout`], so a `transcription.transcription_timeout_secs`
 /// expiry drops that future on a live, designed-in code path, not a hypothetical one. Repeated
 /// abandoned calls then exceed the configured concurrency and keep several models resident on
 /// the blocking pool (same defect as GH#1641, which fixed the reranker; this is the transcription
@@ -163,7 +202,7 @@ where
         task()
     })
     .await
-    .map_err(|e| XbergError::transcription(format!("whisper task panicked: {e}")))?
+    .map_err(crate::core::runtime::join_error)?
     .map_err(|e| XbergError::transcription(format!("whisper inference failed: {e}")))
 }
 
@@ -198,17 +237,21 @@ impl AudioSource<'_> {
 /// Decode audio, resolve/load the Whisper model, and run inference.
 ///
 /// This is the portion of transcription that [`TranscriptionExtractor::extract_content`]
-/// bounds with [`TranscriptionConfig::timeout_ms`](crate::core::config::transcription::TranscriptionConfig::timeout_ms)
+/// bounds with [`TranscriptionConfig::transcription_timeout_secs`](crate::core::config::transcription::TranscriptionConfig::transcription_timeout_secs)
 /// via [`apply_timeout`]. Split out as a free function (rather than inlined) so the
 /// timeout wrapper composes cleanly around it.
 async fn run_transcription_pipeline(
     source: AudioSource<'_>,
     mime_type: &str,
     tcfg: &crate::core::config::transcription::TranscriptionConfig,
+    acceleration: Option<AccelerationConfig>,
     cancel: Option<crate::cancellation::CancellationToken>,
 ) -> Result<InternalDocument> {
+    let started = Instant::now();
     let source = source.into_owned();
     let max_bytes_for_decode = tcfg.max_bytes;
+    let max_duration_for_decode = tcfg.max_duration_ms;
+    let decode_cancel = cancel.clone();
     let (pcm, tags): (PcmAudio, crate::transcription::tags::AudioTags) = task::spawn_blocking(move || {
         let mapped;
         let bytes: &[u8] = match &source {
@@ -219,52 +262,89 @@ async fn run_transcription_pipeline(
                 &mapped
             }
         };
-        let pcm = decode_audio_to_pcm(bytes, max_bytes_for_decode)?;
+        let pcm = decode_audio_to_pcm_bounded(
+            bytes,
+            max_bytes_for_decode,
+            max_duration_for_decode,
+            decode_cancel.as_ref(),
+        )?;
         let tags = crate::transcription::tags::read_audio_tags(bytes);
         Ok::<_, XbergError>((pcm, tags))
     })
     .await
-    .map_err(|e| XbergError::transcription_with_source("Decoder task panicked", e))??;
-
-    if let Some(max_dur) = tcfg.max_duration_ms
-        && pcm.duration_ms > max_dur
-    {
-        return Err(XbergError::transcription(format!(
-            "Decoded audio duration {} ms exceeds transcription.max_duration_ms limit of {}",
-            pcm.duration_ms, max_dur
-        )));
-    }
+    .map_err(crate::core::runtime::join_error)??;
 
     let paths = {
         let model = tcfg.model;
         let cache_dir = tcfg.model_cache_dir.clone();
         let allow_network = tcfg.allow_network;
         let verify_hash = tcfg.verify_hash;
-        task::spawn_blocking(move || ensure_whisper_model(model, cache_dir.as_deref(), allow_network, verify_hash))
-            .await
-            .map_err(|e| XbergError::transcription(format!("model resolution task panicked: {e}")))?
-            .map_err(|e| XbergError::transcription(format!("whisper model resolution failed: {e}")))?
+        task::spawn_blocking(move || {
+            #[cfg(test)]
+            if let Some(paths) = engine_requests::paths(cache_dir.as_deref()) {
+                return Ok(paths);
+            }
+            ensure_whisper_model(model, cache_dir.as_deref(), allow_network, verify_hash)
+        })
+        .await
+        .map_err(crate::core::runtime::join_error)?
+        .map_err(|e| XbergError::transcription(format!("whisper model resolution failed: {e}")))?
     };
 
-    let engine = get_or_build_engine(&paths)?;
+    let engine = build_on_blocking_pool(move || get_or_build_engine(&paths, acceleration.as_ref())).await?;
 
-    let pcm_clone = pcm.clone();
-    let lang_clone = tcfg.language.clone();
-    let timestamps = tcfg.timestamps;
-    let engine_for_task = Arc::clone(&engine);
-
-    let (segments, warnings) = transcribe_holding_permit(TRANSCRIPTION_SEMAPHORE.clone(), move || {
-        engine_for_task.transcribe_segments_with_warnings(&pcm_clone, lang_clone.as_deref(), timestamps, || {
-            crate::cancellation::check_stopped(cancel.as_ref()).is_err()
-        })
-    })
-    .await?
-    .ok_or(XbergError::Cancelled)?;
+    let (segments, warnings) = transcribe_within_limit(engine, pcm.clone(), tcfg, started, cancel).await?;
 
     let mut doc = build_audio_document(tags, &pcm, mime_type);
     push_transcription_warnings(&mut doc, &warnings);
     push_transcript_elements(&mut doc, &segments, tcfg.timestamps);
     Ok(doc)
+}
+
+/// Run inference under a permit, stopping between windows once the transcription limit, counted
+/// from `started`, has passed.
+async fn transcribe_within_limit(
+    engine: Arc<WhisperEngine>,
+    pcm: PcmAudio,
+    tcfg: &crate::core::config::transcription::TranscriptionConfig,
+    started: Instant,
+    cancel: Option<crate::cancellation::CancellationToken>,
+) -> Result<(Vec<(u32, u32, String)>, Vec<TranscriptionWindowWarning>)> {
+    let limit = crate::core::config::timeout::timeout_from_secs(tcfg.transcription_timeout_secs);
+    let language = tcfg.language.clone();
+    let timestamps = tcfg.timestamps;
+
+    infer_within_limit(limit, started, cancel, move |stop| {
+        engine.transcribe_segments_with_warnings(&pcm, language.as_deref(), timestamps, stop)
+    })
+    .await
+}
+
+/// Run `infer` under a permit and hand it the check that tells it to stop; `infer` returns `None`
+/// when it stopped early. Apart from the engine so the deadline can be tested without a model.
+async fn infer_within_limit<T, F>(
+    limit: Option<Duration>,
+    started: Instant,
+    cancel: Option<crate::cancellation::CancellationToken>,
+    infer: F,
+) -> Result<T>
+where
+    F: FnOnce(&dyn Fn() -> bool) -> std::result::Result<Option<T>, TranscriptionError> + Send + 'static,
+    T: Send + 'static,
+{
+    // A limit too long to add to the clock never expires. ~keep
+    let deadline = limit.and_then(|limit| started.checked_add(limit));
+
+    let inferred = transcribe_holding_permit(TRANSCRIPTION_SEMAPHORE.clone(), move || {
+        infer(&|| stop_requested(cancel.as_ref(), deadline))
+    })
+    .await?;
+
+    inferred.ok_or_else(|| match limit {
+        // The task can stop at the deadline before the timer around this future has fired. ~keep
+        Some(limit) if deadline.is_some_and(|deadline| Instant::now() >= deadline) => timeout_error(limit),
+        _ => XbergError::Cancelled,
+    })
 }
 
 /// Validate the transcription config and size limit, then run the pipeline under its timeout.
@@ -283,6 +363,10 @@ async fn extract_audio(
         )
     })?;
 
+    // Checked before the audio is decoded or a model is fetched. ~keep
+    resolve_language(tcfg.language.as_deref())
+        .map_err(|error| XbergError::validation(format!("transcription.language: {error}")))?;
+
     if let Some(max_b) = tcfg.max_bytes
         && len > max_b
     {
@@ -292,8 +376,14 @@ async fn extract_audio(
     }
 
     apply_timeout(
-        tcfg.timeout_ms,
-        run_transcription_pipeline(source, mime_type, tcfg, config.cancel_token.clone()),
+        crate::core::config::timeout::timeout_from_secs(tcfg.transcription_timeout_secs),
+        run_transcription_pipeline(
+            source,
+            mime_type,
+            tcfg,
+            config.acceleration.clone(),
+            config.runtime.cancel_token.clone(),
+        ),
     )
     .await
 }
@@ -357,22 +447,14 @@ impl InternalDocumentExtractor for TranscriptionExtractor {
     }
 
     fn supported_mime_types(&self) -> &[&str] {
-        // The `audio/mp3`, `audio/x-m4a`, `audio/x-wav` and `video/mpeg` entries are the
-        // aliases core/mime.rs declares for the four canonical types beside them.
-        // `validate_mime_type` accepts an alias verbatim and the registry looks extractors up
-        // by exact string with no alias resolution, so an unclaimed alias is advertised as
-        // supported and then fails as UnsupportedFormat (#229).
         &[
             "audio/mpeg",
-            "audio/mp3",
             "audio/mp4",
-            "audio/x-m4a",
             "audio/wav",
-            "audio/x-wav",
+            "audio/ogg",
             "audio/webm",
             "video/mp4",
             "video/mpeg",
-            "video/webm",
         ]
     }
 
@@ -403,17 +485,13 @@ impl TranscriptionExtractor {
             )));
         }
 
-        let pcm = decode_audio_to_pcm(content, tcfg.max_bytes)?;
+        let pcm = decode_audio_to_pcm_bounded(
+            content,
+            tcfg.max_bytes,
+            tcfg.max_duration_ms,
+            config.runtime.cancel_token.as_ref(),
+        )?;
         let tags = crate::transcription::tags::read_audio_tags(content);
-
-        if let Some(max_d) = tcfg.max_duration_ms
-            && pcm.duration_ms > max_d
-        {
-            return Err(XbergError::transcription(format!(
-                "Decoded audio duration {} ms exceeds transcription.max_duration_ms limit of {}",
-                pcm.duration_ms, max_d
-            )));
-        }
 
         let paths = ensure_whisper_model(
             tcfg.model,
@@ -423,7 +501,7 @@ impl TranscriptionExtractor {
         )
         .map_err(|e| XbergError::transcription(format!("whisper model resolution failed: {e}")))?;
 
-        let engine = get_or_build_engine(&paths)?;
+        let engine = get_or_build_engine(&paths, config.acceleration.as_ref())?;
 
         let (segments, warnings) = engine
             .transcribe_segments_with_warnings(&pcm, tcfg.language.as_deref(), tcfg.timestamps, || false)
@@ -456,7 +534,7 @@ fn build_audio_document(tags: AudioTags, pcm: &PcmAudio, mime_type: &str) -> Int
     doc.mime_type = mime_type.to_string();
     doc.metadata.title = tags.title;
     doc.metadata.authors = tags.artist.map(|a| vec![a]);
-    doc.metadata.created_at = tags.year;
+    doc.metadata.record_created_at(tags.year.as_deref());
     doc.metadata.language = tags.language;
     doc.metadata.format = Some(FormatMetadata::Audio(audio_meta));
     doc
@@ -532,6 +610,26 @@ mod permit_tests {
     }
 
     #[tokio::test]
+    async fn a_slow_engine_load_leaves_the_async_worker_free() {
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let concurrent = tokio::spawn(async move { release_tx.send(7_u32) });
+
+        let received = build_on_blocking_pool(move || {
+            release_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .map_err(|e| XbergError::transcription(format!("no concurrent progress: {e}")))
+        })
+        .await
+        .expect("a task on the same worker must run while the load is still in progress");
+
+        assert_eq!(received, 7);
+        concurrent
+            .await
+            .expect("the concurrent task must not panic")
+            .expect("the load must still be waiting for the message");
+    }
+
+    #[tokio::test]
     async fn semaphore_closed_error_names_the_semaphore() {
         let semaphore = Arc::new(tokio::sync::Semaphore::new(1));
         semaphore.close();
@@ -577,340 +675,7 @@ pub(crate) fn resident_limit() -> std::num::NonZeroUsize {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::core::config::ExtractionConfig;
-    use crate::core::config::transcription::{TranscriptionConfig, WhisperModel};
-
-    #[test]
-    fn test_transcription_extractor_metadata() {
-        let ext = TranscriptionExtractor;
-        assert_eq!(ext.name(), "transcription");
-        assert!(ext.supported_mime_types().contains(&"audio/mpeg"));
-        assert!(ext.supported_mime_types().contains(&"video/mp4"));
-    }
-
-    #[test]
-    fn test_transcription_config_defaults_roundtrip() {
-        let cfg = TranscriptionConfig {
-            model: WhisperModel::Base,
-            ..Default::default()
-        };
-        let json = serde_json::to_string(&cfg).unwrap();
-        let back: TranscriptionConfig = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.model, WhisperModel::Base);
-    }
-
-    fn config_with_transcription(tcfg: TranscriptionConfig) -> ExtractionConfig {
-        ExtractionConfig {
-            transcription: Some(tcfg),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn test_sync_no_config_returns_error() {
-        let ext = TranscriptionExtractor;
-        let cfg = ExtractionConfig::default();
-        let result = ext.extract_sync(&[], "audio/mpeg", &cfg);
-        assert!(result.is_err(), "expected error when no transcription config");
-        let msg = result.unwrap_err().to_string();
-        assert!(msg.contains("config") || msg.contains("disabled"), "unexpected: {msg}");
-    }
-
-    #[test]
-    fn test_sync_disabled_config_returns_error() {
-        let ext = TranscriptionExtractor;
-        let tcfg = TranscriptionConfig {
-            enabled: false,
-            ..Default::default()
-        };
-        let cfg = config_with_transcription(tcfg);
-        let result = ext.extract_sync(&[], "audio/mpeg", &cfg);
-        assert!(result.is_err(), "expected error when transcription disabled");
-    }
-
-    #[test]
-    fn test_sync_size_limit_enforced() {
-        let ext = TranscriptionExtractor;
-        let tcfg = TranscriptionConfig {
-            max_bytes: Some(10),
-            ..Default::default()
-        };
-        let cfg = config_with_transcription(tcfg);
-        let oversized = vec![0u8; 11];
-        let result = ext.extract_sync(&oversized, "audio/mpeg", &cfg);
-        assert!(result.is_err(), "expected error when input exceeds max_bytes");
-        let msg = result.unwrap_err().to_string();
-        assert!(
-            msg.contains("exceed") || msg.contains("limit") || msg.contains("size"),
-            "unexpected: {msg}"
-        );
-    }
-
-    #[test]
-    fn test_sync_duration_limit_enforced() {
-        let wav_path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_documents/audio/silence-1s.wav");
-        let bytes = std::fs::read(&wav_path).unwrap_or_else(|e| panic!("missing audio fixture {wav_path:?}: {e}"));
-
-        let ext = TranscriptionExtractor;
-        let tcfg = TranscriptionConfig {
-            max_duration_ms: Some(0),
-            ..Default::default()
-        };
-        let cfg = config_with_transcription(tcfg);
-        let result = ext.extract_sync(&bytes, "audio/wav", &cfg);
-        assert!(result.is_err(), "expected error when decoded duration exceeds limit");
-        let msg = result.unwrap_err().to_string();
-        assert!(msg.contains("duration") || msg.contains("limit"), "unexpected: {msg}");
-    }
-
-    #[tokio::test]
-    async fn test_async_no_config_returns_error() {
-        let ext = TranscriptionExtractor;
-        let cfg = ExtractionConfig::default();
-        let result = ext.extract_content(&[], "audio/mpeg", &cfg).await;
-        assert!(result.is_err(), "expected error when no transcription config (async)");
-        let msg = result.unwrap_err().to_string();
-        assert!(msg.contains("config") || msg.contains("disabled"), "unexpected: {msg}");
-    }
-
-    #[tokio::test]
-    async fn test_async_size_limit_enforced() {
-        let ext = TranscriptionExtractor;
-        let tcfg = TranscriptionConfig {
-            max_bytes: Some(10),
-            ..Default::default()
-        };
-        let cfg = config_with_transcription(tcfg);
-        let oversized = vec![0u8; 11];
-        let result = ext.extract_content(&oversized, "audio/mpeg", &cfg).await;
-        assert!(result.is_err(), "expected error when input exceeds max_bytes (async)");
-        let msg = result.unwrap_err().to_string();
-        assert!(
-            msg.contains("exceed") || msg.contains("limit") || msg.contains("size"),
-            "unexpected: {msg}"
-        );
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn silence_wav_path() -> std::path::PathBuf {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_documents/audio/silence-1s.wav")
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[tokio::test]
-    async fn extract_path_enforces_max_bytes_from_the_file_length() {
-        let cfg = config_with_transcription(TranscriptionConfig {
-            max_bytes: Some(10),
-            ..Default::default()
-        });
-        let err = TranscriptionExtractor
-            .extract_path(&silence_wav_path(), "audio/wav", &cfg)
-            .await
-            .unwrap_err();
-        assert!(
-            err.to_string().contains("exceeds transcription.max_bytes"),
-            "unexpected: {err}"
-        );
-
-        let missing = TranscriptionExtractor
-            .extract_path(&silence_wav_path().with_file_name("missing.wav"), "audio/wav", &cfg)
-            .await;
-        assert!(matches!(missing, Err(XbergError::Io(_))));
-    }
-
-    /// `max_duration_ms: 0` fails right after the decode, before any model is resolved, so equal
-    /// errors from bytes and path input prove the path was decoded to the same PCM.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[tokio::test]
-    async fn extract_path_decodes_the_same_audio_as_extract_content() {
-        let path = silence_wav_path();
-        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("missing audio fixture {path:?}: {e}"));
-        let cfg = config_with_transcription(TranscriptionConfig {
-            max_duration_ms: Some(0),
-            ..Default::default()
-        });
-        let from_bytes = TranscriptionExtractor
-            .extract_content(&bytes, "audio/wav", &cfg)
-            .await
-            .unwrap_err()
-            .to_string();
-        let from_path = TranscriptionExtractor
-            .extract_path(&path, "audio/wav", &cfg)
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(
-            from_bytes.contains("exceeds transcription.max_duration_ms"),
-            "unexpected: {from_bytes}"
-        );
-        assert_eq!(from_bytes, from_path);
-    }
-
-    /// Regression test for #278: `TranscriptionConfig::timeout_ms` had zero readers —
-    /// every sibling field (`max_bytes`, `max_duration_ms`, `model_cache_dir`,
-    /// `allow_network`, `verify_hash`) was enforced, but a transcription run had no
-    /// wall-clock bound at all. `apply_timeout` is the mechanism `extract_content` now
-    /// wraps the decode/model-resolution/inference pipeline in.
-    #[tokio::test]
-    async fn apply_timeout_returns_error_when_future_exceeds_timeout_ms() {
-        let result: Result<()> = apply_timeout(Some(10), async {
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            Ok(())
-        })
-        .await;
-        assert!(result.is_err(), "expected timeout error, got {result:?}");
-        let msg = result.unwrap_err().to_string();
-        assert!(msg.contains("timeout_ms"), "unexpected message: {msg}");
-    }
-
-    #[tokio::test]
-    async fn apply_timeout_passes_through_ok_when_future_finishes_in_time() {
-        let result: Result<i32> = apply_timeout(Some(5_000), async { Ok(42) }).await;
-        assert_eq!(result.unwrap(), 42);
-    }
-
-    #[tokio::test]
-    async fn apply_timeout_passes_through_err_when_future_finishes_in_time() {
-        let result: Result<i32> =
-            apply_timeout(Some(5_000), async { Err(XbergError::transcription("inner failure")) }).await;
-        let msg = result.unwrap_err().to_string();
-        assert!(msg.contains("inner failure"), "unexpected message: {msg}");
-    }
-
-    #[tokio::test]
-    async fn apply_timeout_with_none_never_times_out() {
-        let result: Result<i32> = apply_timeout(None, async {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            Ok(7)
-        })
-        .await;
-        assert_eq!(result.unwrap(), 7);
-    }
-
-    /// End-to-end wiring check: `extract_content` must actually read
-    /// `transcription.timeout_ms` and apply it around the real pipeline, not just
-    /// have `apply_timeout` exist unused. A `timeout_ms: Some(0)` deadline elapses
-    /// before decode + model resolution can complete, so this exercises the real
-    /// call path without requiring network access to resolve a Whisper model.
-    #[tokio::test]
-    async fn extract_content_enforces_timeout_ms() {
-        let wav_path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_documents/audio/silence-1s.wav");
-        let bytes = std::fs::read(&wav_path).unwrap_or_else(|e| panic!("missing audio fixture {wav_path:?}: {e}"));
-
-        let ext = TranscriptionExtractor;
-        let tcfg = TranscriptionConfig {
-            timeout_ms: Some(0),
-            ..Default::default()
-        };
-        let cfg = config_with_transcription(tcfg);
-        let result = ext.extract_content(&bytes, "audio/wav", &cfg).await;
-        assert!(result.is_err(), "expected timeout error, got {result:?}");
-        let msg = result.unwrap_err().to_string();
-        assert!(msg.contains("timeout_ms"), "unexpected message: {msg}");
-    }
-
-    fn make_pcm(duration_ms: u64) -> PcmAudio {
-        PcmAudio {
-            samples: vec![],
-            sample_rate_hz: 16_000,
-            channels: 1,
-            duration_ms,
-        }
-    }
-
-    #[test]
-    fn test_build_audio_document_populates_common_metadata() {
-        let tags = AudioTags {
-            title: Some("My Song".to_string()),
-            artist: Some("Test Artist".to_string()),
-            year: Some("2023".to_string()),
-            language: Some("eng".to_string()),
-            ..Default::default()
-        };
-        let pcm = make_pcm(90_000);
-        let doc = build_audio_document(tags, &pcm, "audio/mpeg");
-
-        assert_eq!(doc.metadata.title.as_deref(), Some("My Song"));
-        assert_eq!(doc.metadata.authors.as_deref(), Some(&["Test Artist".to_string()][..]));
-        assert_eq!(doc.metadata.created_at.as_deref(), Some("2023"));
-        assert_eq!(doc.metadata.language.as_deref(), Some("eng"));
-        assert_eq!(doc.mime_type, "audio/mpeg");
-    }
-
-    #[test]
-    fn test_build_audio_document_populates_audio_format_metadata() {
-        use crate::types::metadata::FormatMetadata;
-
-        let tags = AudioTags {
-            duration_ms: Some(30_000),
-            sample_rate_hz: Some(44_100),
-            channels: Some(2),
-            bitrate: Some(320),
-            container: Some("mp3".to_string()),
-            ..Default::default()
-        };
-        let pcm = make_pcm(30_000);
-        let doc = build_audio_document(tags, &pcm, "audio/mpeg");
-
-        let Some(FormatMetadata::Audio(ref audio)) = doc.metadata.format else {
-            panic!("expected FormatMetadata::Audio, got {:?}", doc.metadata.format);
-        };
-        assert_eq!(audio.duration_ms, Some(30_000));
-        assert_eq!(audio.sample_rate_hz, Some(44_100));
-        assert_eq!(audio.channels, Some(2));
-        assert_eq!(audio.bitrate, Some(320));
-        assert_eq!(audio.container.as_deref(), Some("mp3"));
-    }
-
-    #[test]
-    fn test_build_audio_document_falls_back_to_pcm_properties() {
-        use crate::types::metadata::FormatMetadata;
-
-        let tags = AudioTags::default();
-        let pcm = make_pcm(60_000);
-        let doc = build_audio_document(tags, &pcm, "audio/wav");
-
-        let Some(FormatMetadata::Audio(ref audio)) = doc.metadata.format else {
-            panic!("expected FormatMetadata::Audio");
-        };
-        assert_eq!(
-            audio.duration_ms,
-            Some(60_000),
-            "duration should fall back to PCM value"
-        );
-        assert_eq!(
-            audio.sample_rate_hz,
-            Some(16_000),
-            "sample_rate should fall back to PCM value"
-        );
-        assert_eq!(audio.channels, Some(1), "channels should fall back to PCM value");
-    }
-
-    #[test]
-    fn test_build_audio_document_empty_tags_no_common_metadata() {
-        let tags = AudioTags::default();
-        let pcm = make_pcm(0);
-        let doc = build_audio_document(tags, &pcm, "audio/flac");
-
-        assert!(doc.metadata.title.is_none(), "title should be absent for untagged file");
-        assert!(
-            doc.metadata.authors.is_none(),
-            "authors should be absent for untagged file"
-        );
-        assert!(
-            doc.metadata.created_at.is_none(),
-            "created_at should be absent for untagged file"
-        );
-        assert!(
-            doc.metadata.language.is_none(),
-            "language should be absent for untagged file"
-        );
-    }
-}
+mod tests;
 
 #[cfg(test)]
 mod cache_clear_tests {
@@ -924,6 +689,49 @@ mod cache_clear_tests {
         ENGINES
             .get_or_try_init(key.to_string(), || Ok::<_, XbergError>(engine))
             .expect("test engine cache insert");
+    }
+
+    #[test]
+    fn the_engine_cache_key_separates_accelerations() {
+        let paths = WhisperModelPaths {
+            encoder: "encoder.onnx".into(),
+            decoder: "decoder.onnx".into(),
+            decoder_with_past: "decoder_with_past.onnx".into(),
+            tokenizer: "tokenizer.json".into(),
+            config: "config.json".into(),
+            n_mels: 80,
+        };
+        let with = |provider| AccelerationConfig { provider, device_id: 0 };
+        let cpu = with(crate::ExecutionProviderType::Cpu);
+        let cuda = with(crate::ExecutionProviderType::Cuda);
+
+        assert_eq!(
+            engine_cache_key(&paths, Some(&cpu)),
+            engine_cache_key(&paths, Some(&cpu.clone()))
+        );
+        assert_ne!(
+            engine_cache_key(&paths, Some(&cpu)),
+            engine_cache_key(&paths, Some(&cuda))
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn changed_session_options_drop_resident_whisper_engines() {
+        let Some(engine) = resident_test_engine() else {
+            return;
+        };
+        insert_engine(engine, "session-options-clear-test");
+        let previous = crate::ort_session_options();
+
+        crate::set_ort_session_options(&crate::OrtSessionOptions {
+            cpu_arena: !previous.cpu_arena,
+            ..previous.clone()
+        });
+        let resident = ENGINES.len();
+        crate::set_ort_session_options(&previous);
+
+        assert_eq!(resident, 0);
     }
 
     #[test]
@@ -955,5 +763,101 @@ mod cache_clear_tests {
             "clear_engine_caches must include resident Whisper engines"
         );
         assert_eq!(ENGINES.len(), 0);
+    }
+}
+
+/// Records the acceleration of each engine requested for a model under an armed directory and fails
+/// the request, so a test can drive the extraction routes without a model.
+#[cfg(test)]
+mod engine_requests {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    use super::*;
+
+    type Requests = Vec<Option<AccelerationConfig>>;
+
+    static ARMED: Mutex<Vec<(PathBuf, Requests)>> = Mutex::new(Vec::new());
+
+    fn armed() -> std::sync::MutexGuard<'static, Vec<(PathBuf, Requests)>> {
+        ARMED.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn arm(directory: &Path) {
+        armed().push((directory.to_path_buf(), Vec::new()));
+    }
+
+    pub(super) fn take(directory: &Path) -> Requests {
+        let mut armed = armed();
+        let index = armed.iter().position(|(armed, _)| armed == directory);
+        index.map(|index| armed.remove(index).1).unwrap_or_default()
+    }
+
+    /// Stands in for model resolution when `cache_dir` is armed.
+    pub(super) fn paths(cache_dir: Option<&Path>) -> Option<WhisperModelPaths> {
+        let directory = cache_dir?;
+        armed()
+            .iter()
+            .any(|(armed, _)| armed == directory)
+            .then(|| WhisperModelPaths {
+                encoder: directory.join("encoder.onnx"),
+                decoder: directory.join("decoder.onnx"),
+                decoder_with_past: directory.join("decoder_with_past.onnx"),
+                tokenizer: directory.join("tokenizer.json"),
+                config: directory.join("config.json"),
+                n_mels: 80,
+            })
+    }
+
+    pub(super) fn record(encoder: &Path, acceleration: Option<&AccelerationConfig>) -> bool {
+        match armed()
+            .iter_mut()
+            .find(|(directory, _)| encoder.parent() == Some(directory))
+        {
+            Some((_, requests)) => {
+                requests.push(acceleration.cloned());
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod acceleration_route_tests {
+    use super::*;
+    use crate::core::config::transcription::TranscriptionConfig;
+
+    #[tokio::test]
+    async fn every_extraction_route_requests_the_engine_with_the_configured_acceleration() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let audio = crate::transcription::decode::silent_wav(16_000, 1_600);
+        let path = directory.path().join("silence.wav");
+        std::fs::write(&path, &audio).expect("write the audio file");
+        let acceleration = AccelerationConfig {
+            provider: crate::ExecutionProviderType::Cuda,
+            device_id: 5,
+        };
+        let config = ExtractionConfig {
+            transcription: Some(TranscriptionConfig {
+                enabled: true,
+                model_cache_dir: Some(directory.path().to_path_buf()),
+                allow_network: false,
+                ..Default::default()
+            }),
+            acceleration: Some(acceleration.clone()),
+            ..Default::default()
+        };
+        let extractor = TranscriptionExtractor;
+
+        engine_requests::arm(directory.path());
+        let from_bytes = extractor.extract_content(&audio, "audio/wav", &config).await;
+        let from_shared = extractor
+            .extract_shared(bytes::Bytes::from(audio.clone()), "audio/wav", &config)
+            .await;
+        let from_path = extractor.extract_path(&path, "audio/wav", &config).await;
+
+        assert!(from_bytes.is_err() && from_shared.is_err() && from_path.is_err());
+        assert_eq!(engine_requests::take(directory.path()), vec![Some(acceleration); 3]);
     }
 }

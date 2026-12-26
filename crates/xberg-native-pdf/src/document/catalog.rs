@@ -101,7 +101,7 @@ impl PdfDocument {
             if let Ok(obj) = self.load_object(ObjectRef::new(num, generation))
                 && obj.as_dict().and_then(|d| d.get("Type")).and_then(|t| t.as_name()) == Some("Catalog")
             {
-                tracing::warn!(target: LOG_TARGET, "Catalog discovered by object scan: {} {} obj", num, generation);
+                crate::diagnostics::diag_warn!(target: LOG_TARGET, "Catalog discovered by object scan: {} {} obj", num, generation);
                 return Some(obj);
             }
         }
@@ -387,7 +387,7 @@ impl PdfDocument {
                 Some(4) => 4u8, // only CMYK; ignore RGB/Gray output intents here ~keep
                 _ => continue,
             };
-            let bytes = match profile_stream.decode_stream_data() {
+            let bytes = match self.decode_stream(&profile_stream) {
                 Ok(b) => b,
                 Err(error) => {
                     crate::error::trace_recovery("decode_output_intent_profile", &error);
@@ -396,7 +396,7 @@ impl PdfDocument {
             };
             match crate::color::IccProfile::parse(bytes, n) {
                 Some(prof) => return Some(std::sync::Arc::new(prof)),
-                None => tracing::warn!(
+                None => crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "parse_output_intent_profile",
                     error_code = "invalid_icc_profile",

@@ -25,6 +25,11 @@ const SOURCE: [&str; 2] = [
 ];
 
 fn source_pdf() -> Vec<u8> {
+    source_pdf_with_bottom(0)
+}
+
+/// The two source pages with MediaBox `[0 bottom 600 bottom+200]`, their text moved with the box.
+fn source_pdf_with_bottom(bottom: i64) -> Vec<u8> {
     let mut pdf = Document::with_version("1.7");
     let pages = pdf.new_object_id();
     let font = pdf.add_object(dictionary! {"Type"=>"Font", "Subtype"=>"Type1", "BaseFont"=>"Helvetica"});
@@ -32,10 +37,10 @@ fn source_pdf() -> Vec<u8> {
     for text in SOURCE {
         let stream = pdf.add_object(Stream::new(
             dictionary! {},
-            format!("BT /F1 10 Tf 30 100 Td ({text}) Tj ET").into_bytes(),
+            format!("BT /F1 10 Tf 30 {} Td ({text}) Tj ET", bottom + 100).into_bytes(),
         ));
         let page = pdf.add_object(dictionary! {"Type"=>"Page", "Parent"=>pages,
-        "MediaBox"=>vec![0.into(),0.into(),600.into(),200.into()], "Contents"=>stream,
+        "MediaBox"=>vec![0.into(),bottom.into(),600.into(),(bottom + 200).into()], "Contents"=>stream,
         "Resources"=>dictionary! {"Font"=>dictionary! {"F1"=>font}}});
         children.push(page.into());
     }
@@ -155,7 +160,7 @@ fn should_return_an_error_when_geometry_cannot_apply_the_pdf_page_limit() {
     let mut token = crate::cancellation::CancellationToken::new();
     token.pdf_page_limit = Some(1);
     let config = ExtractionConfig {
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..Default::default()
     };
     let shared_pdf = bytes::Bytes::copy_from_slice(&bytes);
@@ -171,7 +176,7 @@ fn should_not_open_geometry_after_cancellation() {
     let token = crate::cancellation::CancellationToken::new();
     token.cancel();
     let config = ExtractionConfig {
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..Default::default()
     };
     assert_eq!(run_merge(&config, &[], false), 0);
@@ -231,7 +236,7 @@ fn should_stop_geometry_when_cancelled_between_pages() {
     let pages = source_pages(&bytes);
     let token = crate::cancellation::CancellationToken::new();
     let config = ExtractionConfig {
-        cancel_token: Some(token.clone()),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
         ..Default::default()
     };
     let shared_pdf = bytes::Bytes::copy_from_slice(&bytes);
@@ -421,14 +426,12 @@ impl crate::plugins::OcrBackend for GeometryBackend {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn should_return_cancelled_when_cancellation_arrives_during_native_geometry() {
-    use crate::plugins::{register_ocr_backend, unregister_ocr_backend};
     let bytes = source_pdf();
     let token = crate::cancellation::CancellationToken::new();
     let backend = std::sync::Arc::new(GeometryBackend(std::sync::atomic::AtomicUsize::new(0)));
-    register_ocr_backend(backend.clone()).unwrap();
-    let config = async_geometry_config(&token);
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend.clone()]);
+    let config = async_geometry_config(&token).with_plugin_set(plugins);
     let hints = geometry_page_hints();
     OPEN_ROUTINES.with(|count| count.set(0));
     CANCEL_ON_OPEN.with(|slot| *slot.borrow_mut() = Some(token.clone()));
@@ -445,7 +448,6 @@ async fn should_return_cancelled_when_cancellation_arrives_during_native_geometr
     CANCEL_ON_OPEN.with(|slot| {
         slot.borrow_mut().take();
     });
-    unregister_ocr_backend("geometry-cancellation-control").unwrap();
     assert_eq!(
         backend.0.load(std::sync::atomic::Ordering::SeqCst),
         2,
@@ -473,7 +475,7 @@ fn async_geometry_config(token: &crate::cancellation::CancellationToken) -> Extr
     ExtractionConfig {
         include_document_structure: true,
         use_cache: false,
-        cancel_token: Some(token.clone()),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
         ocr: Some(crate::core::config::OcrConfig {
             backend: "geometry-cancellation-control".into(),
             ..Default::default()
@@ -492,5 +494,29 @@ fn geometry_page_hints() -> PageOcrHints {
                 .collect(),
         )),
         ..Default::default()
+    }
+}
+
+#[test]
+fn should_compare_native_and_ocr_lines_from_the_media_box_corner() {
+    for bottom in [0_i64, 100] {
+        let bytes = source_pdf_with_bottom(bottom);
+        let mut pages = source_pages(&bytes);
+        // OCR lines are measured from the corner of the page image, not from user space.
+        for segment in &mut pages[0].paragraphs[0].lines[0].segments {
+            segment.y -= bottom as f32;
+            segment.baseline_y -= bottom as f32;
+        }
+        let config = ExtractionConfig::default();
+        let shared_pdf = bytes::Bytes::from(bytes);
+        let boxes = MergeGeometrySession::new(&shared_pdf, &config)
+            .page_boxes(1, Some(&pages[0].paragraphs), pages[0].ocr_scale)
+            .unwrap()
+            .unwrap();
+
+        let (native, ocr) = (&boxes.layer[0].bbox, &boxes.ocr[0].bbox);
+        for (native, ocr) in [(native.top, ocr.top), (native.bottom, ocr.bottom)] {
+            assert!((native - ocr).abs() < 0.001, "bottom {bottom}: {native} != {ocr}");
+        }
     }
 }

@@ -480,12 +480,28 @@ fn register_external_adapters(
             create_pymupdf4llm_adapter, create_tika_adapter, create_unstructured_adapter,
         };
 
-        try_register!("docling", || create_docling_adapter(ocr), external_count);
-        try_register!("markitdown", || create_markitdown_adapter(ocr), external_count);
-        try_register!("unstructured", || create_unstructured_adapter(ocr), external_count);
+        try_register!(
+            "docling",
+            || create_docling_adapter(ocr, config.timeout),
+            external_count
+        );
+        try_register!(
+            "markitdown",
+            || create_markitdown_adapter(ocr, config.timeout),
+            external_count
+        );
+        try_register!(
+            "unstructured",
+            || create_unstructured_adapter(ocr, config.timeout),
+            external_count
+        );
         try_register!("tika", || create_tika_adapter(ocr), external_count);
-        try_register!("pymupdf4llm", || create_pymupdf4llm_adapter(ocr), external_count);
-        try_register!("mineru", || create_mineru_adapter(ocr), external_count);
+        try_register!(
+            "pymupdf4llm",
+            || create_pymupdf4llm_adapter(ocr, config.timeout),
+            external_count
+        );
+        try_register!("mineru", || create_mineru_adapter(ocr, config.timeout), external_count);
         try_register!(
             "liteparse",
             || create_liteparse_adapter(ocr).map(|adapter| adapter.with_batch_workers(config.max_concurrent)),
@@ -493,7 +509,11 @@ fn register_external_adapters(
         );
     } else {
         use benchmark_harness::adapters::{create_docling_adapter, create_liteparse_adapter};
-        try_register!("docling", || create_docling_adapter(ocr), external_count);
+        try_register!(
+            "docling",
+            || create_docling_adapter(ocr, config.timeout),
+            external_count
+        );
         try_register!(
             "liteparse",
             || create_liteparse_adapter(ocr).map(|adapter| adapter.with_batch_workers(config.max_concurrent)),
@@ -545,7 +565,7 @@ fn build_registry(
         format: parsed_format,
         should_init: &should_init,
     };
-    let xberg_count = register_xberg_pipelines(&mut registry, &context, effective_pdf_backends);
+    let xberg_count = register_xberg_pipelines(&mut registry, &context, effective_pdf_backends)?;
 
     let total_requested = if frameworks.is_empty() {
         if args.ocr { 4 } else { 2 }

@@ -1,370 +1,336 @@
 //! API server startup functions.
 
-use std::{
-    net::{IpAddr, SocketAddr},
-    sync::Arc,
-};
+use std::{future::Future, sync::Arc};
+
+use axum::Router;
+use tokio::net::TcpListener;
 
 use crate::{
-    ExtractionConfig, Result, core::ServerConfig, extractors, plugins::startup_validation::validate_plugins_at_startup,
+    ExtractionConfig, Result,
+    core::{ServerConfig, server_config::env},
+    extractors,
+    plugins::startup_validation::validate_plugins_at_startup,
 };
 
 use super::{
     auth::ApiAuth,
-    config::load_server_config,
-    readiness::{Readiness, WarmFamily, families_from_selection, spawn_warming},
-    router::create_router_with_readiness,
-    types::ApiSizeLimits,
+    connections::{DRAIN_DEADLINE, HEADER_READ_TIMEOUT, serve_connections, shutdown_signal},
+    readiness::{Readiness, families_from_selection, spawn_warming, warm_family},
+    router::router_with_readiness,
 };
 
-/// Resolve the startup warm selection (`--warm` over `XBERG_WARM`) and build the gate `/ready`
-/// reports: closed while families are warming.
-fn warm_plan(
-    config: &ExtractionConfig,
-    cli_warm: Option<&str>,
-) -> Result<(Vec<WarmFamily>, Arc<ExtractionConfig>, Readiness)> {
-    let env_warm = std::env::var(super::readiness::WARM_ENV).ok();
-    let families = families_from_selection(cli_warm, env_warm.as_deref(), config)?;
-    let readiness = if families.is_empty() {
+/// Serve the REST router under the server's header-read timeout and drain deadline.
+async fn serve_rest(listener: TcpListener, app: Router, shutdown: impl Future<Output = ()> + Send) {
+    serve_connections(listener, app, HEADER_READ_TIMEOUT, DRAIN_DEADLINE, shutdown).await;
+}
+
+/// [`serve_rest`] until `shutdown` resolves or `warming` fails. A failed warm-up drains the open
+/// connections like a shutdown and is returned.
+async fn serve_until_shutdown(
+    listener: TcpListener,
+    app: Router,
+    warming: impl Future<Output = Result<()>> + Send,
+    shutdown: impl Future<Output = ()> + Send,
+) -> Result<()> {
+    let mut served = Ok(());
+    serve_rest(listener, app, async {
+        let warm_failure = async {
+            match warming.await {
+                Ok(()) => std::future::pending().await,
+                Err(error) => error,
+            }
+        };
+        tokio::select! {
+            () = shutdown => {}
+            error = warm_failure => {
+                tracing::error!(%error, "stopping the server");
+                served = Err(error);
+            }
+        }
+    })
+    .await;
+    served
+}
+
+/// Run the REST API server until SIGTERM, Ctrl-C or a failed startup warm-up.
+///
+/// Every setting comes from the arguments. No config file is read and no setting is taken from
+/// the environment, so call [`ServerConfig::apply_env_overrides`] first for `XBERG_API_TOKEN` and
+/// the other `XBERG_*` settings. If `XBERG_API_TOKEN` is set and `server` holds neither a token nor
+/// `allow_unauthenticated`, the server refuses to start.
+///
+/// Every route except `GET /health`, `GET /ready` and `/admin/*` requires `server.api_token` when it is set; the
+/// `/admin` routes require `server.admin_token` and answer 403 while it is unset. The model families of `server.warm`
+/// load in the background and `GET /ready` answers 503 until then. If one fails, the server stops with that error.
+///
+/// `server.host` is an IP address or a name the system resolves; the first of its addresses that
+/// can be bound is used.
+///
+/// # Arguments
+///
+/// * `extraction` - Default extraction configuration for all requests
+/// * `server` - Server configuration including host, port, CORS, limits and tokens
+///
+/// # Errors
+///
+/// Fails when `XBERG_API_TOKEN` was not applied to `server`, when the host does not resolve, when either token cannot be sent in a header, when the
+/// host has a non-loopback address and there is neither an API token nor `allow_unauthenticated`, when
+/// `server.warm` names a family this build cannot warm, when no address can be bound, or with
+/// [`XbergError::AsyncRuntime`](crate::XbergError::AsyncRuntime) when the startup warm-up fails.
+///
+/// # Examples
+///
+/// ```no_run
+/// use xberg::{ExtractionConfig, ServerConfig, api::serve};
+///
+/// #[tokio::main]
+/// async fn main() -> xberg::Result<()> {
+///     let mut server = ServerConfig::default();
+///     server.port = 3000;
+///     server.apply_env_overrides()?;
+///
+///     serve(ExtractionConfig::default(), server).await
+/// }
+/// ```
+#[cfg_attr(alef, alef(skip))]
+pub async fn serve(extraction: ExtractionConfig, server: ServerConfig) -> Result<()> {
+    env::check_unapplied_tokens(&server, &env::process_env)?;
+    let auth = ApiAuth::from_server(&server);
+    auth.validate()?;
+    let addresses = auth.bind_addresses(&server.host, server.port)?;
+    tracing::info!(config = ?server, "Server configuration");
+
+    let warm_families = families_from_selection(&server.warm, &extraction)?;
+    let readiness = if warm_families.is_empty() {
         Readiness::ready()
     } else {
         Readiness::warming()
     };
-    Ok((families, Arc::new(config.clone()), readiness))
+    let warm_config = Arc::new(extraction.clone());
+    let app = router_with_readiness(extraction, server.clone(), readiness.clone());
+
+    extractors::ensure_initialized()?;
+    validate_plugins_at_startup()?;
+
+    let listener = TcpListener::bind(addresses.as_slice())
+        .await
+        .map_err(crate::XbergError::from)?;
+
+    tracing::info!(
+        "Starting Xberg API server on http://{} (request_body_limit={} MB, multipart_field_limit={} MB)",
+        listener.local_addr().map_err(crate::XbergError::from)?,
+        server.max_request_body_mb(),
+        server.max_multipart_field_mb()
+    );
+
+    let warming =
+        (!warm_families.is_empty()).then(|| spawn_warming(warm_families, warm_config, readiness, warm_family));
+    let warming = async move {
+        match warming {
+            Some(warming) => warming.await,
+            None => Ok(()),
+        }
+    };
+
+    serve_until_shutdown(listener, app, warming, shutdown_signal()).await
 }
 
-/// Wait for a shutdown signal: SIGTERM on Unix platforms or Ctrl-C on all platforms.
-///
-/// The future resolves as soon as the first signal arrives, allowing axum's
-/// `with_graceful_shutdown` to drain in-flight connections before the process exits.
-async fn shutdown_signal() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
+#[cfg(test)]
+mod tests {
+    use std::{net::SocketAddr, sync::Arc, time::Duration};
 
-        let mut sigterm = match signal(SignalKind::terminate()) {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::warn!("Failed to install SIGTERM handler: {}", e);
-                tokio::signal::ctrl_c()
-                    .await
-                    .unwrap_or_else(|e| tracing::warn!("Failed to listen for Ctrl-C: {}", e));
-                tracing::info!("Shutting down gracefully on signal...");
-                return;
+    use axum::routing::get;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
+    use tokio::sync::{Notify, oneshot};
+    use tokio::time::Instant;
+
+    use super::*;
+    use crate::XbergError;
+    use crate::api::readiness::WarmFamily;
+
+    async fn serve_with_warm_up(
+        readiness: &Readiness,
+        warm: impl Fn(WarmFamily, &ExtractionConfig) -> Result<()> + Send + 'static,
+    ) -> Result<()> {
+        let (listener, _) = bind().await;
+        let warming = spawn_warming(
+            vec![WarmFamily::Layout],
+            Arc::new(ExtractionConfig::default()),
+            readiness.clone(),
+            warm,
+        );
+        let server = serve_until_shutdown(listener, Router::new(), warming, std::future::pending());
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("a failed warm-up must stop the server")
+    }
+
+    #[tokio::test]
+    async fn should_stop_the_server_when_a_family_fails_to_warm() {
+        let readiness = Readiness::warming();
+
+        let error = serve_with_warm_up(&readiness, |_, _| Err(XbergError::Other("no model".to_string())))
+            .await
+            .expect_err("the warm-up fails");
+
+        assert_eq!(
+            error.to_string(),
+            "Runtime error: startup warm-up failed for Layout: no model"
+        );
+        assert!(!readiness.is_ready());
+    }
+
+    #[tokio::test]
+    async fn should_stop_the_server_when_the_warm_up_panics() {
+        let readiness = Readiness::warming();
+
+        let error = serve_with_warm_up(&readiness, |_, _| panic!("warm-up panic"))
+            .await
+            .expect_err("the warm-up panics");
+
+        let message = error.to_string();
+        assert!(
+            message.starts_with("Runtime error: startup warm-up failed: "),
+            "{message}"
+        );
+        assert!(!readiness.is_ready());
+    }
+
+    #[tokio::test]
+    async fn should_keep_serving_after_the_warm_up_succeeds() {
+        let (listener, _) = bind().await;
+        let readiness = Readiness::warming();
+        let warming = spawn_warming(
+            vec![WarmFamily::Layout],
+            Arc::new(ExtractionConfig::default()),
+            readiness.clone(),
+            |_, _| Ok(()),
+        );
+        let (stop, stopped) = oneshot::channel::<()>();
+        let server = tokio::spawn(serve_until_shutdown(listener, Router::new(), warming, async {
+            let _ = stopped.await;
+        }));
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !readiness.is_ready() {
+                tokio::task::yield_now().await;
             }
+        })
+        .await
+        .expect("the gate opens");
+        assert!(!server.is_finished());
+        stop.send(()).unwrap();
+
+        assert!(server.await.unwrap().is_ok());
+    }
+
+    const TOKEN_CHILD_CASE: &str = "XBERG_STARTUP_TOKEN_CHILD_CASE";
+
+    #[test]
+    fn should_refuse_to_serve_without_the_token_the_environment_sets() {
+        let module = module_path!().strip_prefix("xberg::").expect("crate module prefix");
+        let test = format!("{module}::unapplied_token_child");
+        crate::utils::test_support::run_child_test(&test, TOKEN_CHILD_CASE, "token", |command| {
+            command.env("XBERG_API_TOKEN", "s3cret-token");
+        });
+    }
+
+    #[tokio::test]
+    #[ignore = "run in an isolated subprocess"]
+    async fn unapplied_token_child() {
+        if crate::utils::test_support::child_test_root(TOKEN_CHILD_CASE).is_none() {
+            return;
+        }
+        let server = ServerConfig {
+            port: 0,
+            ..ServerConfig::default()
         };
 
-        tokio::select! {
-            _ = sigterm.recv() => {
-                tracing::info!("Shutting down gracefully on signal...");
-            }
-            result = tokio::signal::ctrl_c() => {
-                if let Err(e) = result {
-                    tracing::warn!("Failed to listen for Ctrl-C: {}", e);
-                }
-                tracing::info!("Shutting down gracefully on signal...");
-            }
-        }
-    }
-
-    #[cfg(not(unix))]
-    {
-        tokio::signal::ctrl_c()
+        let error = tokio::time::timeout(Duration::from_secs(30), serve(ExtractionConfig::default(), server))
             .await
-            .unwrap_or_else(|e| tracing::warn!("Failed to listen for Ctrl-C: {}", e));
-        tracing::info!("Shutting down gracefully on signal...");
-    }
-}
+            .expect("serve must refuse instead of listening")
+            .expect_err("the token was not applied")
+            .to_string();
 
-/// Start the API server with config file discovery.
-///
-/// Searches for xberg.toml/yaml/yml/json in current and parent directories.
-/// If no config file is found, uses default configuration.
-///
-/// # Arguments
-///
-/// * `host` - IP address to bind to (e.g., "127.0.0.1" or "0.0.0.0")
-/// * `port` - Port number to bind to (e.g., 8000)
-///
-/// # Examples
-///
-/// ```no_run
-/// use xberg::api::serve;
-///
-/// #[tokio::main]
-/// async fn main() -> xberg::Result<()> {
-///     // Local development
-///     serve("127.0.0.1", 8000).await?;
-///     Ok(())
-/// }
-/// ```
-///
-/// ```no_run
-/// use xberg::api::serve;
-///
-/// #[tokio::main]
-/// async fn main() -> xberg::Result<()> {
-///     // Docker/production (listen on all interfaces)
-///     serve("0.0.0.0", 8000).await?;
-///     Ok(())
-/// }
-/// ```
-///
-/// # Environment Variables
-///
-/// ```bash
-/// # Python/Docker usage
-/// export XBERG_HOST=0.0.0.0
-/// export XBERG_PORT=8000
-///
-/// # Authentication: bearer token or X-Api-Key header required on every route except
-/// # GET /health and GET /ready. Binding a non-loopback host without a token is refused unless
-/// # XBERG_ALLOW_UNAUTHENTICATED=true is set.
-/// export XBERG_API_TOKEN="<secret>"
-///
-/// # CORS: cross-origin requests are denied by default.
-/// # Set a comma-separated list of allowed origins ("*" allows every origin)
-/// export XBERG_CORS_ORIGINS="https://app.example.com,https://api.example.com"
-///
-/// # Upload size limits (default: 100 MB)
-/// # Modern approach (in bytes):
-/// export XBERG_MAX_REQUEST_BODY_BYTES=104857600       # 100 MB
-/// export XBERG_MAX_MULTIPART_FIELD_BYTES=104857600    # 100 MB per file
-///
-/// python -m xberg.api
-/// ```
-#[cfg_attr(alef, alef(skip))]
-pub async fn serve(host: impl AsRef<str>, port: u16) -> Result<()> {
-    let extraction_config = match ExtractionConfig::discover()? {
-        Some(config) => {
-            tracing::info!("Loaded extraction config from discovered file");
-            config
-        }
-        None => {
-            tracing::info!("No config file found, using default configuration");
-            ExtractionConfig::default()
-        }
-    };
-
-    let server_config = load_server_config(None)?;
-    let limits = ApiSizeLimits::new(
-        server_config.max_request_body_bytes,
-        server_config.max_multipart_field_bytes,
-    );
-
-    extractors::ensure_initialized()?;
-    validate_plugins_at_startup()?;
-
-    serve_with_config_and_limits(host, port, extraction_config, limits).await
-}
-
-/// Start the API server with explicit config.
-///
-/// Uses default size limits (100 MB). For custom limits, use `serve_with_config_and_limits`.
-///
-/// # Arguments
-///
-/// * `host` - IP address to bind to (e.g., "127.0.0.1" or "0.0.0.0")
-/// * `port` - Port number to bind to (e.g., 8000)
-/// * `config` - Default extraction configuration for all requests
-///
-/// # Examples
-///
-/// ```no_run
-/// use xberg::{ExtractionConfig, api::serve_with_config};
-///
-/// #[tokio::main]
-/// async fn main() -> xberg::Result<()> {
-///     let config = ExtractionConfig::from_toml_file("config/xberg.toml")?;
-///     serve_with_config("127.0.0.1", 8000, config).await?;
-///     Ok(())
-/// }
-/// ```
-#[cfg_attr(alef, alef(skip))]
-pub async fn serve_with_config(host: impl AsRef<str>, port: u16, config: ExtractionConfig) -> Result<()> {
-    let limits = ApiSizeLimits::default();
-    tracing::info!(
-        "Upload size limit: 100 MB (default, {} bytes)",
-        limits.max_request_body_bytes
-    );
-
-    extractors::ensure_initialized()?;
-    validate_plugins_at_startup()?;
-
-    serve_with_config_and_limits(host, port, config, limits).await
-}
-
-/// Start the API server with explicit config and size limits.
-///
-/// The host, port and limits come from the arguments; `XBERG_CORS_ORIGINS` and
-/// `XBERG_JOB_TIMEOUT_SECS` are still read from the environment.
-///
-/// # Arguments
-///
-/// * `host` - IP address to bind to (e.g., "127.0.0.1" or "0.0.0.0")
-/// * `port` - Port number to bind to (e.g., 8000)
-/// * `config` - Default extraction configuration for all requests
-/// * `limits` - Size limits for request bodies and multipart uploads
-///
-/// # Examples
-///
-/// ```ignore
-/// use xberg::{ExtractionConfig, api::{serve_with_config_and_limits, ApiSizeLimits}};
-///
-/// #[tokio::main]
-/// async fn main() -> xberg::Result<()> {
-///     let config = ExtractionConfig::from_toml_file("config/xberg.toml")?;
-///     let limits = ApiSizeLimits::from_mb(200, 200);
-///     serve_with_config_and_limits("127.0.0.1", 8000, config, limits).await?;
-///     Ok(())
-/// }
-/// ```
-#[cfg_attr(alef, alef(skip))]
-pub async fn serve_with_config_and_limits(
-    host: impl AsRef<str>,
-    port: u16,
-    config: ExtractionConfig,
-    limits: ApiSizeLimits,
-) -> Result<()> {
-    let ip: IpAddr = host
-        .as_ref()
-        .parse()
-        .map_err(|e| crate::error::XbergError::validation(format!("Invalid host address: {}", e)))?;
-    let auth = ApiAuth::from_env();
-    auth.validate()?;
-    auth.check_bind(ip)?;
-
-    let mut env_config = ServerConfig::default();
-    env_config.apply_cors_and_job_timeout_env_overrides()?;
-    let server_config = ServerConfig {
-        host: host.as_ref().to_string(),
-        port,
-        max_request_body_bytes: limits.max_request_body_bytes,
-        max_multipart_field_bytes: limits.max_multipart_field_bytes,
-        cors_origins: env_config.cors_origins,
-        job_timeout_secs: env_config.job_timeout_secs,
-    };
-
-    let addr = SocketAddr::new(ip, port);
-    let (warm_families, warm_config, readiness) = warm_plan(&config, None)?;
-    let app = create_router_with_readiness(config, limits, server_config, readiness.clone());
-
-    extractors::ensure_initialized()?;
-    validate_plugins_at_startup()?;
-
-    tracing::info!("Starting Xberg API server on http://{}:{}", ip, port);
-
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .map_err(crate::XbergError::from)?;
-
-    if !warm_families.is_empty() {
-        spawn_warming(warm_families, warm_config, readiness);
+        assert!(
+            error.starts_with("Validation error: XBERG_API_TOKEN is set but"),
+            "{error}"
+        );
+        assert!(!error.contains("s3cret-token"), "{error}");
     }
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .map_err(|e| crate::error::XbergError::Other(e.to_string()))?;
-
-    Ok(())
-}
-
-/// Start the API server with explicit extraction config and server config.
-///
-/// This function accepts a fully-configured ServerConfig, including CORS origins,
-/// size limits, host, and port. It respects all ServerConfig fields without
-/// re-parsing environment variables, making it ideal for CLI usage where
-/// configuration precedence has already been applied.
-///
-/// # Arguments
-///
-/// * `extraction_config` - Default extraction configuration for all requests
-/// * `server_config` - Server configuration including host, port, CORS, and size limits
-///
-/// # Examples
-///
-/// ```no_run
-/// use xberg::{ExtractionConfig, api::serve_with_server_config, core::ServerConfig};
-///
-/// #[tokio::main]
-/// async fn main() -> xberg::Result<()> {
-///     let extraction_config = ExtractionConfig::default();
-///     let mut server_config = ServerConfig::default();
-///     server_config.host = "0.0.0.0".to_string();
-///     server_config.port = 3000;
-///     server_config.cors_origins = vec!["https://example.com".to_string()];
-///
-///     serve_with_server_config(extraction_config, server_config).await?;
-///     Ok(())
-/// }
-/// ```
-#[cfg_attr(alef, alef(skip))]
-pub async fn serve_with_server_config(extraction_config: ExtractionConfig, server_config: ServerConfig) -> Result<()> {
-    serve_with_server_config_and_warm(extraction_config, server_config, None).await
-}
-
-/// Like [`serve_with_server_config`], with an explicit startup warm selection equivalent to
-/// `XBERG_WARM` and taking precedence over it. `warm` is a comma-separated family list
-/// (`layout`, `embeddings`); `Some("")` disables startup warming and `None` falls back to
-/// `XBERG_WARM`.
-#[cfg_attr(alef, alef(skip))]
-pub async fn serve_with_server_config_and_warm(
-    extraction_config: ExtractionConfig,
-    server_config: ServerConfig,
-    warm: Option<&str>,
-) -> Result<()> {
-    let ip: IpAddr = server_config
-        .host
-        .parse()
-        .map_err(|e| crate::error::XbergError::validation(format!("Invalid host address: {}", e)))?;
-    let auth = ApiAuth::from_env();
-    auth.validate()?;
-    auth.check_bind(ip)?;
-
-    let limits = ApiSizeLimits::new(
-        server_config.max_request_body_bytes,
-        server_config.max_multipart_field_bytes,
-    );
-
-    let addr = SocketAddr::new(ip, server_config.port);
-    let (warm_families, warm_config, readiness) = warm_plan(&extraction_config, warm)?;
-    let app = create_router_with_readiness(extraction_config, limits, server_config.clone(), readiness.clone());
-
-    extractors::ensure_initialized()?;
-    validate_plugins_at_startup()?;
-
-    tracing::info!(
-        "Starting Xberg API server on http://{}:{} (request_body_limit={} MB, multipart_field_limit={} MB)",
-        ip,
-        server_config.port,
-        server_config.max_request_body_mb(),
-        server_config.max_multipart_field_mb()
-    );
-
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .map_err(crate::XbergError::from)?;
-
-    if !warm_families.is_empty() {
-        spawn_warming(warm_families, warm_config, readiness);
+    async fn bind() -> (TcpListener, SocketAddr) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        (listener, address)
     }
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .map_err(|e| crate::error::XbergError::Other(e.to_string()))?;
+    #[tokio::test]
+    async fn should_close_a_rest_connection_after_the_header_read_timeout() {
+        let (listener, address) = bind().await;
+        let app = Router::new().route("/", get(|| async {}));
+        let server = tokio::spawn(serve_rest(listener, app, std::future::pending()));
+        let mut client = TcpStream::connect(address).await.unwrap();
+        client
+            .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        let mut response = [0_u8; 1024];
+        assert!(client.read(&mut response).await.unwrap() > 0);
 
-    Ok(())
-}
+        // The connection now waits for the headers of its next request. Virtual time is advanced by hand:
+        // left paused over a socket read, the clock can reach a timeout before the FIN is readable.
+        tokio::time::pause();
+        tokio::time::advance(HEADER_READ_TIMEOUT - Duration::from_secs(1)).await;
+        tokio::time::resume();
+        let early = tokio::time::timeout(Duration::from_millis(200), client.read(&mut response)).await;
+        assert!(early.is_err(), "the connection must stay open until the timeout");
 
-/// Start the API server with default host and port.
-///
-/// Defaults: host = "127.0.0.1", port = 8000
-///
-/// Uses config file discovery (searches current/parent directories for xberg.toml/yaml/yml/json).
-/// Validates plugins at startup to help diagnose configuration issues.
-#[cfg_attr(alef, alef(skip))]
-pub async fn serve_default() -> Result<()> {
-    serve("127.0.0.1", 8000).await
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(2)).await;
+        tokio::time::resume();
+        let mut rest = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), client.read_to_end(&mut rest))
+            .await
+            .expect("the server must close the connection")
+            .unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn should_end_the_rest_server_at_the_drain_deadline() {
+        let (listener, address) = bind().await;
+        let entered = Arc::new(Notify::new());
+        let app = {
+            let entered = Arc::clone(&entered);
+            Router::new().route(
+                "/slow",
+                get(move || {
+                    let entered = Arc::clone(&entered);
+                    async move {
+                        entered.notify_one();
+                        tokio::time::sleep(Duration::from_secs(3600)).await;
+                    }
+                }),
+            )
+        };
+        let (stop, stopped) = oneshot::channel::<()>();
+        let server = tokio::spawn(serve_rest(listener, app, async {
+            let _ = stopped.await;
+        }));
+        let mut client = TcpStream::connect(address).await.unwrap();
+        client
+            .write_all(b"GET /slow HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        entered.notified().await;
+
+        tokio::time::pause();
+        let started = Instant::now();
+        stop.send(()).unwrap();
+        server.await.unwrap();
+
+        assert_eq!(started.elapsed().as_secs(), 30);
+    }
 }

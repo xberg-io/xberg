@@ -4,7 +4,9 @@
 
 **Age Group\\ Net Worth Value (in millions of US dollars) 1–5 6–24 ≥25 Row Total**
 
-17–25 8 7 5 20 26–30 6 5 9 20 Column Total 14 12 14 40
+17–25 8 7 5 20
+
+26–30 6 5 9 20 Column Total 14 12 14 40
 
 ## Table 11.47
 

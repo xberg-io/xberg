@@ -179,7 +179,7 @@ mod automatic_paddle {
                 warning.source == "ocr_pipeline"
                     && warning
                         .message
-                        .starts_with("OCR fallback backend 'paddleocr' failed and was skipped:")
+                        .starts_with("OCR fallback backend 'paddle-ocr' failed and was skipped:")
                     && warning.message.contains("offline mode")
             }),
             "an attempted Paddle stage must report its missing offline model: {:?}",

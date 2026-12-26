@@ -125,7 +125,7 @@ mod download {
                 progress,
             ) {
                 Ok(resolved) => return Ok((resolved, candidate)),
-                Err(e) => last_err = e,
+                Err(e) => last_err = e.to_string(),
             }
         }
         Err(crate::XbergError::embedding(format!(
@@ -223,13 +223,13 @@ pub(crate) fn download_and_build(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// Minimal fixture: a 4-token vocabulary with a 3-dimensional embedding
     /// table, built directly via safetensors bytes (no network access) so this
     /// test runs offline and deterministically.
-    fn build_fixture_bytes() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    pub(in crate::embeddings) fn build_fixture_bytes() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         use tokenizers::models::wordlevel::WordLevel;
         use tokenizers::{AddedToken, Tokenizer};
 

@@ -98,8 +98,43 @@ def make_table(page_number: int, cells: list[list[str]]) -> Table:
 def mock_client() -> AsyncMock:
     """Mock AsyncSurreal connection."""
     client = AsyncMock(spec=AsyncSurrealQueryable)
-    client.query = AsyncMock(return_value=[])
+
+    async def _query(query: str, variables: dict | None = None) -> list:
+        # Every inserted document counts as stored unless a test says otherwise. ~keep
+        if query.startswith("SELECT VALUE id FROM") and variables:
+            return list(variables["ids"])
+        return []
+
+    client.query = AsyncMock(side_effect=_query)
     return client
+
+
+class FakeSurreal:
+    """In-memory stand-in enforcing the unique ``source`` and ``content_hash`` indexes."""
+
+    def __init__(self) -> None:
+        self.tables: dict[str, list[dict]] = {"documents": [], "chunks": []}
+
+    async def query(self, query: str, variables: dict | None = None) -> list:
+        """Apply the few statement shapes the ingesters send."""
+        words = query.split()
+        if query.startswith("INSERT IGNORE INTO"):
+            rows = self.tables[words[3]]
+            for record in variables["records"]:
+                taken = any(
+                    row["id"] == record["id"] or (words[3] == "documents" and row["source"] == record["source"])
+                    for row in rows
+                )
+                if not taken:
+                    rows.append(dict(record))
+        elif query.startswith("SELECT VALUE id FROM"):
+            return [row["id"] for row in self.tables[words[4]] if row["id"] in variables["ids"]]
+        elif query.startswith("SELECT id, source, content_hash FROM"):
+            return [row for row in self.tables[words[5]] if row["source"] in variables["sources"]]
+        elif query.startswith("DELETE"):
+            field = "document" if "WHERE document IN" in query else "id"
+            self.tables[words[1]] = [row for row in self.tables[words[1]] if row[field] not in variables["ids"]]
+        return []
 
 
 @pytest.fixture

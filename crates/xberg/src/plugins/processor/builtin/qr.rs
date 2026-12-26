@@ -4,9 +4,8 @@
 //! Activates when [`ExtractionConfig::qr_codes`](crate::core::config::ExtractionConfig::qr_codes)
 //! is `Some(true)`. Walks `result.images.iter_mut()`, runs the pure-Rust
 //! [`crate::extractors::qr::detect_qr_codes`] decoder on each image's bytes,
-//! and writes the result into [`crate::types::ExtractedImage::qr_codes`]. A `Some(vec![])`
-//! is written when detection ran but found nothing; `None` only when QR
-//! detection was not enabled.
+//! and writes the result into [`crate::types::ExtractedImage::qr_codes`], which stays
+//! empty when detection is disabled or finds nothing.
 //!
 //! The decoded payloads are then appended as a "QR Codes" section to the
 //! document text so that every downstream enrichment stage — chunking,
@@ -28,7 +27,8 @@ use crate::Result;
 use crate::core::config::{ExtractionConfig, OutputFormat};
 use crate::core::diagnostics::push_warning;
 use crate::extractors::qr::detect_qr_codes;
-use crate::plugins::{Plugin, PostProcessor, ProcessingStage, register_post_processor};
+use crate::plugins::processor::replace_builtin_post_processor;
+use crate::plugins::{Plugin, PostProcessor, ProcessingStage};
 use crate::types::internal::InternalDocument;
 use crate::types::uri::classify_uri;
 use crate::types::{ExtractedDocument, ExtractedUri};
@@ -99,7 +99,7 @@ impl PostProcessor for QrCodeProcessor {
                 }
                 payloads.push(code.payload.clone());
             }
-            image.qr_codes = Some(codes);
+            image.qr_codes = codes;
         }
 
         for index in lossy_image_indices {
@@ -146,20 +146,21 @@ impl PostProcessor for QrCodeProcessor {
 /// whenever the requested output format is one this processor can extend
 /// safely — that matters because `apply_output_format` overwrites `content`
 /// with `formatted_content` after this stage, and the final chunking pass reads
-/// `formatted_content` for every non-`Plain` format. `Json` and `Custom(_)`
-/// renderings are emitted verbatim by a renderer that owns their syntax, so a
-/// text section cannot be spliced into them; those get a warning instead of a
+/// `formatted_content` for every non-`Plain` format. `Json`, `DocTags`, `Custom(_)`
+/// and replaced-renderer outputs are emitted verbatim by a renderer that owns their
+/// syntax, so a text section cannot be spliced into them; those get a warning instead of a
 /// corrupted document.
 fn append_payload_section(result: &mut ExtractedDocument, config: &ExtractionConfig, payloads: &[String]) {
     append_section(&mut result.content, &markdown_section(payloads));
 
-    let renders_as_text = match config.output_format {
-        OutputFormat::Plain | OutputFormat::Markdown | OutputFormat::Djot | OutputFormat::Html => true,
-        // DocTags joins Json/Custom rather than the text formats above: its output is a tag
-        // stream with no free-text position, so appending an untagged payload section would
-        // emit content outside any element and stop the document round-tripping.
-        OutputFormat::Json | OutputFormat::DocTags | OutputFormat::Custom(_) => false,
-    };
+    let renders_as_text = !config.output_format.uses_replaced_renderer(config.plugins())
+        && match config.output_format {
+            OutputFormat::Plain | OutputFormat::Markdown | OutputFormat::Djot | OutputFormat::Html => true,
+            // DocTags joins Json/Custom rather than the text formats above: its output is a tag
+            // stream with no free-text position, so appending an untagged payload section would
+            // emit content outside any element and stop the document round-tripping.
+            OutputFormat::Json | OutputFormat::DocTags | OutputFormat::Custom(_) => false,
+        };
 
     if renders_as_text {
         if let Some(formatted) = result.formatted_content.as_mut() {
@@ -295,9 +296,11 @@ fn append_section(target: &mut String, section: &str) {
 }
 
 /// Register the default QR post-processor with the global registry.
+///
+/// Replaces any post-processor registered under the same name.
 #[cfg_attr(alef, alef(skip))]
 pub fn register() -> Result<()> {
-    register_post_processor(Arc::new(QrCodeProcessor))
+    replace_builtin_post_processor(Arc::new(QrCodeProcessor))
 }
 
 #[cfg(test)]
@@ -357,16 +360,60 @@ mod tests {
         };
         p.process(&mut result, &cfg).await.unwrap();
         let images = result.images.as_ref().expect("images should still be Some");
-        assert_eq!(images[0].qr_codes.as_deref(), Some(&[][..]));
+        assert!(images[0].qr_codes.is_empty());
     }
 
     #[tokio::test]
-    async fn disabled_config_leaves_field_none() {
+    async fn disabled_config_leaves_field_empty() {
         let p = QrCodeProcessor;
         let mut result = empty_result_with_image();
         let cfg = ExtractionConfig::default();
         p.process(&mut result, &cfg).await.unwrap();
         let images = result.images.as_ref().expect("images should still be Some");
-        assert!(images[0].qr_codes.is_none());
+        assert!(images[0].qr_codes.is_empty());
+    }
+
+    const REPLACED_RENDERER_CHILD: &str = "XBERG_QR_REPLACED_RENDERER_CHILD";
+
+    #[test]
+    fn a_replaced_markdown_renderer_output_is_not_extended() {
+        let module = module_path!().split_once("::").expect("crate module prefix").1;
+        let child = format!("{module}::a_replaced_markdown_renderer_output_is_not_extended_child");
+        crate::utils::test_support::run_child_test(&child, REPLACED_RENDERER_CHILD, "1", |_| {});
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by a_replaced_markdown_renderer_output_is_not_extended"]
+    fn a_replaced_markdown_renderer_output_is_not_extended_child() {
+        struct Replacement;
+        impl crate::plugins::Plugin for Replacement {
+            fn name(&self) -> &str {
+                "markdown"
+            }
+        }
+        impl crate::plugins::Renderer for Replacement {
+            fn render_result(&self, _result: &ExtractedDocument) -> Result<String> {
+                Ok("<doc/>".to_string())
+            }
+        }
+        if crate::utils::test_support::child_test_root(REPLACED_RENDERER_CHILD).is_none() {
+            return;
+        }
+        crate::plugins::replace_renderer(Arc::new(Replacement)).unwrap();
+        let mut result = ExtractedDocument {
+            formatted_content: Some("<doc/>".to_string()),
+            ..empty_result_with_image()
+        };
+        let config = ExtractionConfig {
+            output_format: OutputFormat::Markdown,
+            ..Default::default()
+        };
+
+        append_payload_section(&mut result, &config, &["payload".to_string()]);
+
+        assert_eq!(result.formatted_content.as_deref(), Some("<doc/>"));
+        assert_eq!(result.content, "## QR Codes\n\n- payload\n");
+        assert_eq!(result.processing_warnings.len(), 1);
+        assert_eq!(result.processing_warnings[0].source, WARNING_SOURCE);
     }
 }

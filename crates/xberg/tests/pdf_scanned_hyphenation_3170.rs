@@ -45,15 +45,15 @@ fn scan_config(psm: Option<i32>) -> ExtractionConfig {
             tesseract_config: Some(TesseractConfig {
                 psm,
                 enable_table_detection: false,
-                use_cache: false,
-                preprocessing: Some(ImagePreprocessingConfig {
-                    target_dpi: 96,
-                    deskew: false,
-                    binarization_method: "none".to_string(),
-                    ..Default::default()
-                }),
                 ..Default::default()
             }),
+            preprocessing: Some(ImagePreprocessingConfig {
+                target_dpi: 96,
+                deskew: false,
+                binarization_method: "none".to_string(),
+                ..Default::default()
+            }),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         }),
         ..Default::default()

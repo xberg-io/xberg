@@ -569,7 +569,7 @@ fn detect_page_columns(spans: &[TextSpan]) -> Vec<(f32, f32)> {
     // Final safety: if width is still unreasonable after outlier filtering,
     // skip column detection entirely. Typical pages are ≤2400pt (A0). ~keep
     if page_width > 10_000.0 {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             page_width,
             "detect_page_columns: page width still exceeds safe limit after outlier filtering, \
              falling back to single column"

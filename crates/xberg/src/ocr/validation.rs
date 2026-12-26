@@ -6,15 +6,9 @@ use std::sync::LazyLock;
 
 /// Set of all Tesseract ISO 639-based language codes recognized by this library.
 ///
-/// Built from `core::config_validation::TESSERACT_LANGUAGE_CODES`, the single feature-independent
-/// source of truth, rather than a second hardcoded list — see that const's doc comment (GH#1621).
-/// ~keep
-pub static TESSERACT_SUPPORTED_LANGUAGE_CODES: LazyLock<AHashSet<&'static str>> = LazyLock::new(|| {
-    crate::core::config_validation::TESSERACT_LANGUAGE_CODES
-        .iter()
-        .copied()
-        .collect()
-});
+/// The model names of the OCR language table.
+pub static TESSERACT_SUPPORTED_LANGUAGE_CODES: LazyLock<AHashSet<&'static str>> =
+    LazyLock::new(|| crate::ocr_language::tesseract_names().collect());
 
 /// Validate a Tesseract language code (or `+`-separated list of codes).
 ///
@@ -22,7 +16,8 @@ pub static TESSERACT_SUPPORTED_LANGUAGE_CODES: LazyLock<AHashSet<&'static str>> 
 ///
 /// # Errors
 ///
-/// Returns [`OcrError::InvalidLanguageCode`] if any component is not in the supported set.
+/// Returns [`OcrError::InvalidLanguageCode`] if any component is neither a model name nor an alias
+/// of one.
 #[cfg_attr(alef, alef(skip))]
 pub fn validate_language_code(lang_code: &str) -> Result<(), OcrError> {
     let lower = lang_code.to_ascii_lowercase();
@@ -31,7 +26,7 @@ pub fn validate_language_code(lang_code: &str) -> Result<(), OcrError> {
     }
 
     for code in lang_code.split('+') {
-        if !TESSERACT_SUPPORTED_LANGUAGE_CODES.contains(code) {
+        if !TESSERACT_SUPPORTED_LANGUAGE_CODES.contains(crate::ocr_language::tesseract_name(code)) {
             return Err(OcrError::InvalidLanguageCode(format!(
                 "Language code '{}' is not supported by Tesseract",
                 code
@@ -56,18 +51,13 @@ pub(crate) fn validate_tesseract_version(version: u32) -> Result<(), OcrError> {
 mod tests {
     use super::*;
 
-    /// GH#1621: the general `OcrConfig` validator (`core::config_validation::validate_language_code`)
-    /// and this Tesseract-specific validator drifted apart because they held two independently
-    /// maintained allowlists. Both now read from the same `TESSERACT_LANGUAGE_CODES` array, so this
-    /// test asserts that invariant holds for every entry — it fails the moment a future edit adds a
-    /// code to only one of the two call sites. ~keep
+    /// GH#1621: a model name Tesseract supports must pass the general validator too. ~keep
     #[test]
     fn every_tesseract_supported_code_is_accepted_by_the_general_validator() {
         for code in TESSERACT_SUPPORTED_LANGUAGE_CODES.iter() {
             assert!(
                 crate::core::config_validation::validate_language_code(code).is_ok(),
-                "general OcrConfig validator rejects tesseract-supported code '{code}'; \
-                 the two language-code lists have diverged again"
+                "general OcrConfig validator rejects tesseract-supported code '{code}'"
             );
         }
     }
@@ -86,6 +76,12 @@ mod tests {
         assert!(validate_language_code("fra").is_ok());
         assert!(validate_language_code("deu").is_ok());
         assert!(validate_language_code("chi_sim").is_ok());
+    }
+
+    #[test]
+    fn should_accept_an_alias_of_a_model_name() {
+        assert!(validate_language_code("en+german+zh").is_ok());
+        assert!(validate_language_code("latin").is_err());
     }
 
     #[test]

@@ -12,6 +12,7 @@ use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::document_structure::ContentLayer;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::metadata_keys;
 use crate::types::{Metadata, Table};
 mod images;
 mod table;
@@ -56,14 +57,6 @@ impl Plugin for DocExtractor {
 
     fn shutdown(&self) -> Result<()> {
         Ok(())
-    }
-
-    fn description(&self) -> &str {
-        "Native DOC text extraction via OLE/CFB parsing"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
     }
 }
 
@@ -117,13 +110,19 @@ fn build_doc_document(
 /// Parse and build a `.doc` document on the calling thread, for a file read off a path.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 fn extract_doc_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
-    crate::cancellation::check_cancelled(config.cancel_token.as_ref())?;
+    crate::cancellation::check_cancelled(config.runtime.cancel_token.as_ref())?;
     let limits = config.security_limits.clone().unwrap_or_default();
     let include_hidden_text = config
         .content_filter
         .as_ref()
         .is_none_or(|filter| filter.include_hidden_text);
-    let extracted = parse_doc(content, &limits, config.needs_image_data(), include_hidden_text)?;
+    let extracted = parse_doc(
+        content,
+        &limits,
+        config.needs_image_data(),
+        include_hidden_text,
+        config.runtime.cancel_token.as_ref(),
+    )?;
     build_doc_document(extracted, mime_type, config)
 }
 
@@ -147,27 +146,58 @@ impl DocExtractor {
         let extracted = {
             #[cfg(feature = "tokio-runtime")]
             if crate::core::batch_mode::is_batch_mode() || image_data {
-                if config.cancel_token.as_ref().map(|t| t.is_cancelled()).unwrap_or(false) {
+                if config
+                    .runtime
+                    .cancel_token
+                    .as_ref()
+                    .map(|t| t.is_cancelled())
+                    .unwrap_or(false)
+                {
                     return Err(crate::error::XbergError::Cancelled);
                 }
                 let content_owned = crate::core::io::owned_or_copy(owned, content);
                 let span = tracing::Span::current();
+                let cancel = config.runtime.cancel_token.clone();
                 tokio::task::spawn_blocking(move || -> crate::error::Result<_> {
                     let _guard = span.entered();
-                    parse_doc(&content_owned, &limits, image_data, include_hidden_text)
+                    parse_doc(
+                        &content_owned,
+                        &limits,
+                        image_data,
+                        include_hidden_text,
+                        cancel.as_ref(),
+                    )
                 })
                 .await
-                .map_err(|e| crate::error::XbergError::parsing(format!("DOC extraction task failed: {e}")))?
+                .map_err(crate::core::runtime::join_error)?
             } else {
-                parse_doc(content, &limits, image_data, include_hidden_text)
+                parse_doc(
+                    content,
+                    &limits,
+                    image_data,
+                    include_hidden_text,
+                    config.runtime.cancel_token.as_ref(),
+                )
             }
 
             #[cfg(not(feature = "tokio-runtime"))]
             {
-                if config.cancel_token.as_ref().map(|t| t.is_cancelled()).unwrap_or(false) {
+                if config
+                    .runtime
+                    .cancel_token
+                    .as_ref()
+                    .map(|t| t.is_cancelled())
+                    .unwrap_or(false)
+                {
                     return Err(crate::error::XbergError::Cancelled);
                 }
-                parse_doc(content, &limits, image_data, include_hidden_text)
+                parse_doc(
+                    content,
+                    &limits,
+                    image_data,
+                    include_hidden_text,
+                    config.runtime.cancel_token.as_ref(),
+                )
             }
         }?;
 
@@ -207,6 +237,10 @@ impl InternalDocumentExtractor for DocExtractor {
         crate::core::io::extract_path_blocking(path, mime_type, config, extract_doc_sync).await
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
         &[LEGACY_WORD_MIME_TYPE]
     }
@@ -220,10 +254,13 @@ impl InternalDocumentExtractor for DocExtractor {
 fn build_metadata(source: crate::extraction::doc::DocMetadata) -> Metadata {
     let mut additional = AHashMap::new();
     if let Some(revision) = source.revision_number {
-        additional.insert(Cow::Borrowed("revision"), serde_json::Value::String(revision));
+        additional.insert(
+            Cow::Borrowed(metadata_keys::REVISION),
+            serde_json::Value::String(revision),
+        );
     }
     additional.insert(
-        Cow::Borrowed("extraction_method"),
+        Cow::Borrowed(metadata_keys::EXTRACTION_METHOD),
         serde_json::Value::String("native_ole".to_string()),
     );
 

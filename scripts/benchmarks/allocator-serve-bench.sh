@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Measure `xberg serve` resident memory and throughput under concurrent /extract requests, to
+# Measure `xberg serve` resident memory and throughput under concurrent /v2/extract requests, to
 # compare allocator settings (glibc default, MALLOC_ARENA_MAX=N, jemalloc via LD_PRELOAD).
 #
 # usage: allocator-serve-bench.sh <label> [NAME=VALUE ...]
@@ -9,7 +9,7 @@
 #
 # Environment:
 #   XBERG_BIN   server binary (default: xberg on PATH)
-#   CORPUS_DIR  directory of documents posted to /extract (required)
+#   CORPUS_DIR  directory of documents posted to /v2/extract (required)
 #   PORT        listen port (default 8000)
 #   ROUNDS      passes over the corpus (default 4)
 #   PAR         concurrent requests (default 8)
@@ -66,7 +66,7 @@ fail=0
 for round in $(seq 1 "$ROUNDS"); do
   codes=$(find "$CORPUS_DIR" -maxdepth 1 -type f -print0 |
     xargs -0 -P "$PAR" -I{} curl -s -o /dev/null -w '%{http_code}\n' \
-      -F "files=@{}" -F 'config={"use_cache":false}' "http://127.0.0.1:$PORT/extract")
+      -F "files=@{}" -F 'config={"use_cache":false}' "http://127.0.0.1:$PORT/v2/extract")
   ok=$((ok + $(echo "$codes" | grep -c '^200$' || true)))
   fail=$((fail + $(echo "$codes" | grep -vc '^200$' || true)))
   echo "$label round$round $(rss)"

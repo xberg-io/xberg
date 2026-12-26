@@ -39,9 +39,9 @@ The full-registry counts are verified against published claims by
    `detect_mime_type_from_bytes`; validate against `SUPPORTED_MIME_TYPES`.
 2. **Route** — registry returns the highest-`priority()` extractor registered for that MIME.
 3. **Extract** — the extractor produces an `InternalDocument`.
-4. **Post-process** — `core::pipeline::run_pipeline(doc, config)` (async) or
-   `run_pipeline_sync` (WASM) runs validators, quality processing, chunking and hooks, and
-   returns `ExtractedDocument`. Every extraction path goes through it.
+4. **Post-process** — `core::pipeline::run_pipeline(doc, config)` (async, on every target)
+   runs validators, quality processing, chunking and hooks, and returns `ExtractedDocument`.
+   Every extraction path goes through it.
 
 ## Extractor modules
 
@@ -102,13 +102,13 @@ registration order. Register above 50 to override a built-in. See
 
 All features live in `crates/xberg/Cargo.toml`; there is no `FEATURE_MATRIX.md`.
 
-| Group | Features |
-| --- | --- |
-| OCR | `ocr`, `ocr-wasm`, `paddle-ocr`, `paddle-ocr-tract`, `sceptre-ocr`, `candle-vlm-ocr` |
-| Formats | `pdf`, `office`, `excel`, `html`, `xml`, `email`, `archives`, and format-specific flags |
-| AI/ML | `embeddings`, `static-embeddings`, layout, keywords, language detection, and NER flags |
-| Server | `api` (Axum), `mcp`, `otel`, `prometheus`, `tokio-runtime` |
-| Aggregates | `formats`, `analysis`, `services`, `full`, and platform target groups |
+| Group      | Features                                                                                |
+| ---------- | --------------------------------------------------------------------------------------- |
+| OCR        | `ocr`, `ocr-wasm`, `paddle-ocr`, `paddle-ocr-tract`, `sceptre-ocr`, `candle-vlm-ocr`    |
+| Formats    | `pdf`, `office`, `excel`, `html`, `xml`, `email`, `archives`, and format-specific flags |
+| AI/ML      | `embeddings`, `static-embeddings`, layout, keywords, language detection, and NER flags  |
+| Server     | `api` (Axum), `mcp`, `otel`, `prometheus`, `tokio-runtime`                              |
+| Aggregates | `formats`, `analysis`, `services`, `full`, and platform target groups                   |
 
 Bindings are separate crates, not features of `crates/xberg`. The one mutually-exclusive pair
 is `ort-bundled` / `ort-dynamic`. WASM excludes ORT-backed `embeddings`, but **does** carry

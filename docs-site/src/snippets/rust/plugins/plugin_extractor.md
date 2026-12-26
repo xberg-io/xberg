@@ -1,6 +1,6 @@
 ```rust title="Rust"
 use xberg::plugins::{DocumentExtractor, Plugin};
-use xberg::{Result, ExtractedDocument, ExtractInput, ExtractionConfig};
+use xberg::{Result, ExtractedDocument, ExtractInput, ExtractionConfig, XbergError};
 use async_trait::async_trait;
 
 struct CustomJsonExtractor;
@@ -20,7 +20,8 @@ impl DocumentExtractor for CustomJsonExtractor {
         _config: &ExtractionConfig,
     ) -> Result<ExtractedDocument> {
         let bytes = input.bytes.unwrap_or_default();
-        let json: serde_json::Value = serde_json::from_slice(&bytes)?;
+        let json: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|error| XbergError::parsing(error.to_string()))?;
         let text = extract_text_from_json(&json);
 
         let mut document = ExtractedDocument::default();

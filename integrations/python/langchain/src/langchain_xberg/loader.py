@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 _BATCH_CHUNK_SIZE = 32
 
 # Metadata fields (from xberg.Metadata) that carry JSON-friendly scalar/list values.
-# Complex nested fields (pages, format, image_preprocessing, json_schema, error) are
+# Complex nested fields (pages, format, image_preprocessing) are
 # skipped because they are opaque native objects, not plain data. ~keep
 _METADATA_FIELDS: tuple[str, ...] = (
     "title",
@@ -119,8 +119,7 @@ class _DocumentAssembler:
             yield from self.pages_to_documents(document, source)
         else:
             metadata = self.build_metadata(document, source)
-            page_content = self.assemble_content(document.content, document.tables)
-            yield Document(page_content=page_content, metadata=metadata)
+            yield Document(page_content=document.content, metadata=metadata)
 
     def chunks_to_documents(self, document: ExtractedDocument, source: str) -> Iterator[Document]:
         """Yield one Document per chunk from an ExtractedDocument.
@@ -161,8 +160,7 @@ class _DocumentAssembler:
             if page.is_blank is not None:
                 page_metadata["is_blank"] = page.is_blank
 
-            page_content = self.assemble_content(page.content, page.tables)
-            yield Document(page_content=page_content, metadata=page_metadata)
+            yield Document(page_content=page.content, metadata=page_metadata)
 
     def build_metadata(self, document: ExtractedDocument, source: str) -> dict[str, Any]:
         """Build a flat metadata dict from an ExtractedDocument."""
@@ -220,17 +218,6 @@ class _DocumentAssembler:
 
         return flat
 
-    @staticmethod
-    def assemble_content(content: str, tables: Any) -> str:
-        """Combine text content with table markdown."""
-        if not tables:
-            return content
-        table_parts = [table_to_markdown(table).strip() for table in tables]
-        parts = [part for part in table_parts if part]
-        if not parts:
-            return content
-        return "\n\n".join([content, *parts])
-
 
 class XbergLoader(BaseLoader):
     """Load documents using Xberg, supporting 88+ file formats with true async.
@@ -271,7 +258,7 @@ class XbergLoader(BaseLoader):
 
         Chunking for retrieval (one Document per chunk):
             >>> from xberg import ExtractionConfig, ChunkingConfig
-            >>> config = ExtractionConfig(chunking=ChunkingConfig(max_characters=1000, overlap=200))
+            >>> config = ExtractionConfig(chunking=ChunkingConfig(max_size=1000, overlap=200))
             >>> loader = XbergLoader(file_path="document.pdf", config=config)
             >>> docs = loader.load()  # One Document per chunk, ready to embed
 

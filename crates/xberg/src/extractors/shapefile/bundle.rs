@@ -14,6 +14,7 @@ use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
+use crate::types::metadata::{ShapefileLayer, ShapefileMetadata};
 use async_trait::async_trait;
 
 /// Spatial and attribute index files: derived from the `.shp` and `.dbf`, with no content of their own.
@@ -49,25 +50,26 @@ fn build_bundle_document(
     for layer in layers {
         builder.push_heading(2, &layer.shp_name, None, None);
         push_shp_section(&mut builder, &layer.shp, layer.crs.as_ref(), 3, &mut warnings);
-        let mut summary = serde_json::json!({
-            "shp": layer.shp_name,
-            "dbf": layer.dbf_name,
-            "geometry": shp_metadata(&layer.shp),
-        });
-        if let Some(crs) = &layer.crs {
-            summary["crs"] = crs.metadata();
-        }
         if let Some(dbf) = &layer.dbf {
             push_dbf_section(&mut builder, dbf, 3, &mut warnings);
-            summary["attributes"] = dbf_metadata(dbf);
         }
-        summaries.push(summary);
+        summaries.push(ShapefileLayer {
+            shp: layer.shp_name.clone(),
+            dbf: layer.dbf_name.clone(),
+            geometry: shp_metadata(&layer.shp),
+            crs: layer.crs.as_ref().map(Crs::metadata),
+            attributes: layer.dbf.as_ref().map(dbf_metadata),
+        });
     }
     for (name, text) in text_members {
         builder.push_heading(2, name, None, None);
         builder.push_paragraph(text, Vec::new(), None, None);
     }
-    finish_document(builder, serde_json::json!({ "layers": summaries }), warnings)
+    let summary = ShapefileMetadata {
+        geometry: None,
+        layers: summaries,
+    };
+    finish_document(builder, summary, warnings)
 }
 
 /// Zipped shapefile bundle extractor.
@@ -193,13 +195,18 @@ fn parse_layers(
     Ok(layers)
 }
 
-/// The layers are parsed from the bundle's ZIP; every other member except the index files
-/// goes through the ZIP archive extraction, under the same shared archive budget.
+/// The layers of a bundle and what is left of its ZIP once they are read.
 #[cfg(feature = "archives")]
-async fn extract_bundle(content: &[u8], config: &ExtractionConfig) -> Result<InternalDocument> {
-    use crate::extractors::archive::{extract_members, read_zip_contents};
+struct BundleParts {
+    layers: Vec<Layer>,
+    warnings: Vec<ProcessingWarning>,
+    contents: crate::extractors::archive::ArchiveContents,
+    archive_budget: std::sync::Arc<crate::extractors::security::ArchiveBudget>,
+}
 
-    let (mut contents, archive_budget) = read_zip_contents(content, config)?;
+#[cfg(feature = "archives")]
+fn read_bundle(content: &[u8], config: &ExtractionConfig) -> Result<BundleParts> {
+    let (mut contents, archive_budget) = crate::extractors::archive::read_zip_contents(content, config)?;
     let names: Vec<String> = contents
         .extraction_metadata
         .file_list
@@ -241,6 +248,39 @@ async fn extract_bundle(content: &[u8], config: &ExtractionConfig) -> Result<Int
         &mut SecurityBudget::from_config(config),
         &mut warnings,
     )?;
+    Ok(BundleParts {
+        layers,
+        warnings,
+        contents,
+        archive_budget,
+    })
+}
+
+/// The layers are parsed from the bundle's ZIP; every other member except the index files
+/// goes through the ZIP archive extraction, under the same shared archive budget.
+#[cfg(feature = "archives")]
+async fn extract_bundle(
+    content: &[u8],
+    owned: Option<bytes::Bytes>,
+    config: &ExtractionConfig,
+) -> Result<InternalDocument> {
+    use crate::extractors::archive::extract_members;
+
+    let BundleParts {
+        layers,
+        mut warnings,
+        contents,
+        archive_budget,
+    } = crate::core::runtime::offload_cpu(
+        usize::MAX,
+        || {
+            let content = crate::core::io::owned_or_copy(owned, content);
+            let config = config.clone();
+            move || read_bundle(&content, &config)
+        },
+        || read_bundle(content, config),
+    )
+    .await?;
 
     let (_, extracted) = extract_members(contents, config, &archive_budget, 0).await;
     warnings.extend(extracted.warnings);
@@ -253,7 +293,25 @@ async fn extract_bundle(content: &[u8], config: &ExtractionConfig) -> Result<Int
 
 /// Without the `archives` feature only the layers are read; the other members are named.
 #[cfg(not(feature = "archives"))]
-async fn extract_bundle(content: &[u8], config: &ExtractionConfig) -> Result<InternalDocument> {
+async fn extract_bundle(
+    content: &[u8],
+    owned: Option<bytes::Bytes>,
+    config: &ExtractionConfig,
+) -> Result<InternalDocument> {
+    crate::core::runtime::offload_cpu(
+        usize::MAX,
+        || {
+            let content = crate::core::io::owned_or_copy(owned, content);
+            let config = config.clone();
+            move || read_layers(&content, &config)
+        },
+        || read_layers(content, config),
+    )
+    .await
+}
+
+#[cfg(not(feature = "archives"))]
+fn read_layers(content: &[u8], config: &ExtractionConfig) -> Result<InternalDocument> {
     use crate::extractors::security::ZipBombValidator;
     use std::io::{Cursor, Read};
 
@@ -331,14 +389,6 @@ impl Plugin for ShapefileBundleExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts zipped ESRI Shapefiles: geometry, dBASE attribute table and text members"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -351,9 +401,26 @@ impl InternalDocumentExtractor for ShapefileBundleExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let mut doc = extract_bundle(content, config).await?;
+        let mut doc = extract_bundle(content, None, config).await?;
         doc.mime_type = mime_type.to_string();
         Ok(doc)
+    }
+
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        let mut doc = extract_bundle(&content, Some(content.clone()), config).await?;
+        doc.mime_type = mime_type.to_string();
+        Ok(doc)
+    }
+
+    // The rows are cut at `max_table_cells` with a warning. The table of field definitions is not
+    // charged, so checking the finished document would turn that cut into an error.
+    fn enforces_table_cell_limit(&self) -> bool {
+        false
     }
 
     fn supported_mime_types(&self) -> &[&str] {

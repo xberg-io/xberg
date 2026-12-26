@@ -7,7 +7,7 @@
 
 # langchain-xberg
 
-A [LangChain](https://www.langchain.com/) document loader backed by [Xberg](https://github.com/xberg-io/xberg). `XbergLoader` extracts text and metadata from 116 formats — running OCR where needed — and returns LangChain `Document` objects. Extraction is async at the core; multiple sources go through Xberg's `extract_batch` in a single native call, so concurrency happens Rust-side.
+A [LangChain](https://www.langchain.com/) document loader backed by [Xberg](https://github.com/xberg-io/xberg). `XbergLoader` extracts text and metadata from 134 formats — running OCR where needed — and returns LangChain `Document` objects. Extraction is async at the core; multiple sources go through Xberg's `extract_batch` in a single native call, so concurrency happens Rust-side.
 
 ## Install
 
@@ -47,7 +47,7 @@ Enable Xberg's native chunking to emit one `Document` per chunk, sized for embed
 from langchain_xberg import XbergLoader
 from xberg import ChunkingConfig, ExtractionConfig
 
-config = ExtractionConfig(chunking=ChunkingConfig(max_characters=1000, overlap=200))
+config = ExtractionConfig(chunking=ChunkingConfig(max_size=1000, overlap=200))
 docs = XbergLoader(file_path="report.pdf", config=config).load()  # one Document per chunk
 ```
 
@@ -63,7 +63,7 @@ from xberg import ExtractionConfig, OcrConfig
 config = ExtractionConfig(
     output_format="markdown",
     ocr=OcrConfig(backend="tesseract"),
-    force_ocr=True,
+    ocr_mode="force",
     max_concurrent_extractions=8,
 )
 docs = XbergLoader(file_path="./corpus/", config=config).load()
@@ -71,7 +71,7 @@ docs = XbergLoader(file_path="./corpus/", config=config).load()
 
 ## Async
 
-Inside an event loop, use the async API — `await loader.aload()` or `async for doc in loader.alazy_load()`. These use Xberg's native async extraction end to end. The synchronous `load` / `lazy_load` bridge to it and must not run inside a running loop.
+Inside an event loop, use the async API — `await loader.aload()` or `async for doc in loader.alazy_load()`. These use Xberg's native async extraction end to end. The synchronous `load` / `lazy_load` also work inside a running loop, but they block it until extraction finishes.
 
 ```python
 loader = XbergLoader(file_path="report.pdf")

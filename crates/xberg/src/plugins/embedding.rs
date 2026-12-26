@@ -116,11 +116,35 @@ pub trait EmbeddingBackend: Plugin {
 /// - Any error from the backend's `initialize()` method.
 #[cfg_attr(alef, alef(skip))]
 pub fn register_embedding_backend(backend: Arc<dyn EmbeddingBackend>) -> Result<()> {
-    use crate::plugins::registry::get_embedding_backend_registry;
+    use crate::plugins::registry::{RegisteredBackend, get_embedding_backend_registry, register_unlocked};
 
-    let registry = get_embedding_backend_registry();
-    let mut registry = registry.write();
-    registry.register(backend)
+    register_unlocked(
+        &get_embedding_backend_registry(),
+        RegisteredBackend { backend, dimensions: 0 },
+    )
+}
+
+/// Register an embedding backend, shutting down any registered under the same name.
+///
+/// [`register_embedding_backend`] rejects a name in use. Use this function to swap a plugin and
+/// release the old one's resources. The new plugin is initialized first; if that fails, the
+/// previous one stays registered. If the displaced plugin's `shutdown()` fails, the new one is
+/// already registered and the error is returned.
+///
+/// Returns `true` when a plugin was replaced and `false` when the name was free.
+///
+/// # Errors
+///
+/// - [`crate::XbergError::Validation`] for an invalid name.
+/// - Any error from the new plugin's `initialize()` or the displaced one's `shutdown()`.
+#[cfg_attr(alef, alef(skip))]
+pub fn replace_embedding_backend(backend: Arc<dyn EmbeddingBackend>) -> Result<bool> {
+    use crate::plugins::registry::{RegisteredBackend, get_embedding_backend_registry, replace_unlocked};
+
+    replace_unlocked(
+        &get_embedding_backend_registry(),
+        RegisteredBackend { backend, dimensions: 0 },
+    )
 }
 
 /// Unregister an embedding backend by name, calling its `shutdown()` method.
@@ -132,11 +156,9 @@ pub fn register_embedding_backend(backend: Arc<dyn EmbeddingBackend>) -> Result<
 /// - Any error returned by the backend's `shutdown()` method.
 #[cfg_attr(alef, alef(skip))]
 pub fn unregister_embedding_backend(name: &str) -> Result<()> {
-    use crate::plugins::registry::get_embedding_backend_registry;
+    use crate::plugins::registry::{get_embedding_backend_registry, unregister_unlocked};
 
-    let registry = get_embedding_backend_registry();
-    let mut registry = registry.write();
-    registry.remove(name)
+    unregister_unlocked(&get_embedding_backend_registry(), name)
 }
 
 /// Clear all embedding backends from the global registry.
@@ -145,14 +167,12 @@ pub fn unregister_embedding_backend(name: &str) -> Result<()> {
 ///
 /// # Errors
 ///
-/// - Any error returned by a backend's `shutdown()` method. The first error
-///   encountered stops processing of remaining backends.
+/// - Any error returned by a backend's `shutdown()` method. Every backend
+///   is still shut down, and the first error is returned.
 pub fn clear_embedding_backends() -> Result<()> {
-    use crate::plugins::registry::get_embedding_backend_registry;
+    use crate::plugins::registry::{clear_unlocked, get_embedding_backend_registry};
 
-    let registry = get_embedding_backend_registry();
-    let mut registry = registry.write();
-    registry.shutdown_all()
+    clear_unlocked(&get_embedding_backend_registry())
 }
 
 /// List the names of all registered embedding backends.
@@ -172,19 +192,7 @@ mod tests {
     use super::*;
     use crate::XbergError;
     use crate::plugins::Plugin;
-    use crate::plugins::registry::test_support::EmbeddingRegistryGuard;
-
-    const GLOBAL_REGISTRY_CHILD_ROOT: &str = "XBERG_EMBEDDING_GLOBAL_REGISTRY_CHILD";
-
-    fn run_global_registry_child(child: &str) {
-        let module = module_path!().split_once("::").expect("crate module prefix").1;
-        let qualified = format!("{module}::{child}");
-        crate::utils::test_support::run_child_test(&qualified, GLOBAL_REGISTRY_CHILD_ROOT, child, |_| {});
-    }
-
-    fn in_global_registry_child() -> bool {
-        crate::utils::test_support::child_test_root(GLOBAL_REGISTRY_CHILD_ROOT).is_some()
-    }
+    use crate::plugins::set::PluginSet;
 
     struct MockEmbeddingBackend {
         name: String,
@@ -219,71 +227,44 @@ mod tests {
 
     #[test]
     fn register_list_unregister_roundtrip() {
-        run_global_registry_child("register_list_unregister_roundtrip_child");
-    }
-
-    #[test]
-    #[ignore = "run in an isolated subprocess by register_list_unregister_roundtrip"]
-    fn register_list_unregister_roundtrip_child() {
-        if !in_global_registry_child() {
-            return;
-        }
-        let _guard = EmbeddingRegistryGuard::acquire();
+        let set = PluginSet::isolated();
         let name = "mock-roundtrip".to_string();
-        register_embedding_backend(Arc::new(MockEmbeddingBackend {
+        set.register_embedding_backend(Arc::new(MockEmbeddingBackend {
             name: name.clone(),
             dimensions: 384,
         }))
         .unwrap();
 
-        assert_eq!(list_embedding_backends().unwrap(), vec![name.clone()]);
+        assert_eq!(set.list_embedding_backends(), vec![name.clone()]);
 
-        unregister_embedding_backend(&name).unwrap();
-        assert!(list_embedding_backends().unwrap().is_empty());
+        set.unregister_embedding_backend(&name).unwrap();
+        assert!(set.list_embedding_backends().is_empty());
     }
 
     #[test]
-    fn empty_name_rejected_via_global_api() {
-        run_global_registry_child("empty_name_rejected_via_global_api_child");
-    }
-
-    #[test]
-    #[ignore = "run in an isolated subprocess by empty_name_rejected_via_global_api"]
-    fn empty_name_rejected_via_global_api_child() {
-        if !in_global_registry_child() {
-            return;
-        }
-        let _guard = EmbeddingRegistryGuard::acquire();
-        let result = register_embedding_backend(Arc::new(MockEmbeddingBackend {
+    fn empty_name_rejected_in_a_plugin_set() {
+        let set = PluginSet::isolated();
+        let result = set.register_embedding_backend(Arc::new(MockEmbeddingBackend {
             name: String::new(),
             dimensions: 384,
         }));
         assert!(matches!(result, Err(XbergError::Validation { .. })));
         assert!(
-            list_embedding_backends().unwrap().is_empty(),
+            set.list_embedding_backends().is_empty(),
             "a rejected registration must not leave anything behind"
         );
     }
 
     #[test]
-    fn zero_dimensions_rejected_via_global_api() {
-        run_global_registry_child("zero_dimensions_rejected_via_global_api_child");
-    }
-
-    #[test]
-    #[ignore = "run in an isolated subprocess by zero_dimensions_rejected_via_global_api"]
-    fn zero_dimensions_rejected_via_global_api_child() {
-        if !in_global_registry_child() {
-            return;
-        }
-        let _guard = EmbeddingRegistryGuard::acquire();
-        let result = register_embedding_backend(Arc::new(MockEmbeddingBackend {
+    fn zero_dimensions_rejected_in_a_plugin_set() {
+        let set = PluginSet::isolated();
+        let result = set.register_embedding_backend(Arc::new(MockEmbeddingBackend {
             name: "mock-zero".to_string(),
             dimensions: 0,
         }));
         assert!(matches!(result, Err(XbergError::Validation { .. })));
         assert!(
-            list_embedding_backends().unwrap().is_empty(),
+            set.list_embedding_backends().is_empty(),
             "a rejected registration must not leave anything behind"
         );
     }
@@ -304,26 +285,17 @@ mod tests {
 
     #[test]
     fn register_list_clear_list_roundtrip() {
-        run_global_registry_child("register_list_clear_list_roundtrip_child");
-    }
-
-    #[test]
-    #[ignore = "run in an isolated subprocess by register_list_clear_list_roundtrip"]
-    fn register_list_clear_list_roundtrip_child() {
-        if !in_global_registry_child() {
-            return;
-        }
-        let _guard = EmbeddingRegistryGuard::acquire();
+        let set = PluginSet::isolated();
         let name = "mock-clear".to_string();
-        register_embedding_backend(Arc::new(MockEmbeddingBackend {
+        set.register_embedding_backend(Arc::new(MockEmbeddingBackend {
             name: name.clone(),
             dimensions: 128,
         }))
         .unwrap();
 
-        assert_eq!(list_embedding_backends().unwrap(), vec![name]);
+        assert_eq!(set.list_embedding_backends(), vec![name]);
 
-        clear_embedding_backends().unwrap();
-        assert!(list_embedding_backends().unwrap().is_empty());
+        crate::plugins::registry::clear_unlocked(&set.embedding()).unwrap();
+        assert!(set.list_embedding_backends().is_empty());
     }
 }

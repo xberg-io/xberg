@@ -675,7 +675,7 @@ impl PdfDocument {
                 match self.parse_destination(dest_obj, referenced, budget) {
                     Ok(destination) => Ok(LinkAction::GoTo(destination)),
                     Err(error) => {
-                        tracing::warn!(
+                        crate::diagnostics::diag_warn!(
                             operation = "resolve_goto_destination",
                             error_code = error.telemetry_code(),
                             error_offset = ?error.telemetry_offset(),

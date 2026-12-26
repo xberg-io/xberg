@@ -5,7 +5,7 @@ edition = "2024"
 rust-version.workspace = true
 authors.workspace = true
 description = "PaddleOCR via ONNX Runtime for Xberg - high-performance text recognition"
-license = "MIT"
+license = "MIT AND Apache-2.0"
 repository.workspace = true
 homepage = "https://xberg.io"
 documentation = "https://docs.rs/xberg-paddle-ocr"
@@ -34,8 +34,6 @@ default = ["ort"]
 ort = ["dep:ort"]
 # Pure-Rust ONNX backend (wasm32, and the Android x86_64 emulator where `ort` cannot link). ~keep
 tract = ["dep:tract-onnx"]
-# ort loading libonnxruntime at runtime via ORT_DYLIB_PATH; implies the `ort` backend. ~keep
-load-dynamic = ["ort", "ort/load-dynamic"]
 
 [dependencies]
 geo-clipper = "0.9"

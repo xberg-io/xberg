@@ -192,7 +192,7 @@ fn confident(confidences: &[f64]) -> usize {
 /// Whether both reads turned the image the same way before reading it. A read that detects the
 /// orientation itself (`auto_rotate`) does so again for the single-column read, and its boxes are
 /// only interchangeable with the sparse read's in the same frame.
-fn same_orientation(primary: &ExtractedDocument, candidate: &ExtractedDocument) -> bool {
+pub(super) fn same_orientation(primary: &ExtractedDocument, candidate: &ExtractedDocument) -> bool {
     use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
     [OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY]
         .iter()
@@ -219,6 +219,10 @@ pub(super) async fn retry(
     cancel: Option<&CancellationToken>,
     primary: ExtractedDocument,
 ) -> crate::Result<ExtractedDocument> {
+    // Asked only for a read that would happen, so an unused page allowance is not spent. ~keep
+    if splits_lines(&primary) && !effective.admit_optional_read() {
+        return Ok(primary);
+    }
     let page = page.into();
     retry_split_lines(
         cancel,
@@ -252,6 +256,8 @@ async fn retry_split_lines(
         Err(error @ crate::XbergError::Cancelled) => Err(error),
         Err(error) => {
             tracing::warn!(%error, "Single-column re-read of a split sparse read failed");
+            let mut primary = primary;
+            super::optional_read_failed(&mut primary.processing_warnings, "split lines", &error);
             Ok(primary)
         }
         Ok(_) => Ok(primary),
@@ -577,14 +583,17 @@ mod tests {
             ..OcrConfig::default()
         };
         assert!(is_implicit_whole_image_psm(
+            crate::plugins::set::default_plugin_set(),
             &tesseract(None),
             &tesseract(Some(WHOLE_IMAGE_TESSERACT_PSM))
         ));
         assert!(!is_implicit_whole_image_psm(
+            crate::plugins::set::default_plugin_set(),
             &tesseract(Some(WHOLE_IMAGE_TESSERACT_PSM)),
             &tesseract(Some(WHOLE_IMAGE_TESSERACT_PSM))
         ));
         assert!(!is_implicit_whole_image_psm(
+            crate::plugins::set::default_plugin_set(),
             &tesseract(None),
             &tesseract(Some(WHOLE_IMAGE_TESSERACT_PSM + 1))
         ));
@@ -620,6 +629,23 @@ mod tests {
         let selected = retry_split_lines(None, async || Ok(candidate), primary).await.unwrap();
 
         assert_eq!(selected.ocr_elements.as_ref().map(Vec::len), expected);
+    }
+
+    #[tokio::test]
+    async fn optional_retry_failure_of_the_single_column_read_is_reported() {
+        let primary = split_primary();
+        let content = primary.content.clone();
+        let read = async || Err(crate::XbergError::ocr("engine stopped at /private/model"));
+
+        let selected = retry_split_lines(None, read, primary).await.unwrap();
+
+        assert_eq!(selected.content, content);
+        assert_eq!(selected.processing_warnings.len(), 1);
+        assert_eq!(selected.processing_warnings[0].source, "ocr");
+        assert_eq!(
+            selected.processing_warnings[0].message,
+            "Optional OCR retry (split lines) failed (ocr); kept the first read."
+        );
     }
 
     #[tokio::test]
@@ -721,6 +747,7 @@ mod tests {
             let erased: Arc<dyn OcrBackend> = backend.clone();
 
             retry_split_sparse_lines(
+                crate::plugins::set::default_plugin_set(),
                 &erased,
                 Arc::new(vec![1]),
                 (&original, &effective),

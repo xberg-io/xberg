@@ -104,7 +104,7 @@ impl OrtBackend {
             let mut builder = Self::session_builder(num_thread, builder_fn)?;
             commit(&mut builder).map_err(OcrError::from)
         }))
-        .map_err(|_| OcrError::Ort(ort::Error::new("ORT session initialization panicked")))??;
+        .map_err(|_| OcrError::inference("ORT session initialization panicked"))??;
         Ok(Self {
             session: Mutex::new(PidSession::new(session)),
         })
@@ -138,11 +138,11 @@ impl OrtBackend {
         APPLIED_THREADS.with(|cell| cell.set(Some(num_thread)));
         let builder = builder
             .with_intra_threads(num_thread)
-            .map_err(|e| OcrError::Ort(ort::Error::new(e.message())))?
+            .map_err(|e| OcrError::from(ort::Error::new(e.message())))?
             .with_inter_threads(1)
-            .map_err(|e| OcrError::Ort(ort::Error::new(e.message())))?
+            .map_err(|e| OcrError::from(ort::Error::new(e.message())))?
             .with_intra_op_spinning(false)
-            .map_err(|e| OcrError::Ort(ort::Error::new(e.message())))?;
+            .map_err(|e| OcrError::from(ort::Error::new(e.message())))?;
         #[cfg(test)]
         SPINNING_DISABLED.with(|cell| cell.set(true));
         Ok(builder)
@@ -157,7 +157,7 @@ impl OrtBackend {
             Some(custom) => custom(builder)?,
             None => builder
                 .with_optimization_level(GraphOptimizationLevel::All)
-                .map_err(|e| OcrError::Ort(ort::Error::new(e.message())))?,
+                .map_err(|e| OcrError::from(ort::Error::new(e.message())))?,
         };
 
         Ok(builder)
@@ -255,6 +255,16 @@ mod tests {
         assert_eq!(APPLIED_THREADS.with(|cell| cell.get()), Some(3));
     }
 
+    fn assert_ort_source(error: &OcrError) {
+        let OcrError::Inference {
+            source: Some(source), ..
+        } = error
+        else {
+            panic!("expected an inference error with a source: {error:?}");
+        };
+        assert!(source.downcast_ref::<ort::Error>().is_some(), "{error:?}");
+    }
+
     #[test]
     fn a_file_that_is_not_a_model_fails_to_load_like_its_bytes_do() {
         let dir = tempfile::tempdir().expect("private scratch directory");
@@ -266,7 +276,7 @@ mod tests {
 
         for error in [from_file, from_memory] {
             let error = error.expect("garbage is not a model");
-            assert!(matches!(error, OcrError::Ort(_)), "{error:?}");
+            assert_ort_source(&error);
         }
     }
 
@@ -277,7 +287,7 @@ mod tests {
             .err()
             .expect("a missing file is not a model");
 
-        assert!(matches!(error, OcrError::Ort(_)), "{error:?}");
+        assert_ort_source(&error);
     }
 
     #[test]

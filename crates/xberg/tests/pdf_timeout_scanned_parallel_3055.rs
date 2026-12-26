@@ -19,7 +19,7 @@ mod helpers;
 use helpers::{extract_uri_document, get_test_documents_dir};
 use std::time::{Duration, Instant};
 use xberg::XbergError;
-use xberg::core::config::{ConcurrencyConfig, ExtractionConfig, PageConfig};
+use xberg::core::config::{ExtractionConfig, PageConfig};
 
 const THREADS: usize = 4;
 const LIMITS_SECS: [u64; 2] = [8, 16];
@@ -30,6 +30,11 @@ const PARTIAL_RESULT_GRACE: Duration = Duration::from_secs(10);
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_scanned_pdf_read_by_four_workers_returns_its_pages_inside_the_grace() {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(THREADS),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     let path = get_test_documents_dir().join("pdf_scanned/nougat_008_scanned.pdf");
     assert!(
         path.exists(),
@@ -39,11 +44,7 @@ async fn test_scanned_pdf_read_by_four_workers_returns_its_pages_inside_the_grac
     for secs in LIMITS_SECS {
         let config = ExtractionConfig {
             use_cache: false,
-            extraction_timeout_secs: Some(secs),
-            concurrency: Some(ConcurrencyConfig {
-                max_threads: Some(THREADS),
-                ..Default::default()
-            }),
+            extraction_timeout_secs: secs,
             pages: Some(PageConfig {
                 extract_pages: true,
                 ..Default::default()

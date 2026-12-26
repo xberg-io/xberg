@@ -104,24 +104,17 @@ impl Plugin for CountingProvider {
     }
 }
 
-/// Both test backends, registered for the life of the value.
-struct Backends(Arc<ProviderLog>);
+/// A plugin set with both test backends, and the log of the provider calls.
+struct Backends(Arc<ProviderLog>, Arc<crate::plugins::set::PluginSet>);
 
 impl Backends {
     fn register() -> Self {
         let log = Arc::new(ProviderLog::default());
-        let _ = crate::plugins::unregister_ocr_backend(LOCAL_BACKEND);
-        let _ = crate::plugins::unregister_ocr_backend(TEST_VLM_BACKEND);
-        crate::plugins::register_ocr_backend(Arc::new(LocalReader)).unwrap();
-        crate::plugins::register_ocr_backend(Arc::new(CountingProvider(Arc::clone(&log)))).unwrap();
-        Self(log)
-    }
-}
-
-impl Drop for Backends {
-    fn drop(&mut self) {
-        let _ = crate::plugins::unregister_ocr_backend(LOCAL_BACKEND);
-        let _ = crate::plugins::unregister_ocr_backend(TEST_VLM_BACKEND);
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([
+            Arc::new(LocalReader),
+            Arc::new(CountingProvider(Arc::clone(&log))),
+        ]);
+        Self(log, plugins)
     }
 }
 
@@ -228,10 +221,9 @@ async fn read_document(config: &ExtractionConfig) -> (String, Vec<String>) {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_zero_budget_sends_no_page_and_keeps_the_local_read() {
     let backends = Backends::register();
-    let config = document_config(Some(0), &[LOCAL_BACKEND, TEST_VLM_BACKEND]);
+    let config = document_config(Some(0), &[LOCAL_BACKEND, TEST_VLM_BACKEND]).with_plugin_set(backends.1.clone());
 
     let (text, skipped) = read_page(&config, 0).await;
 
@@ -244,10 +236,9 @@ async fn a_zero_budget_sends_no_page_and_keeps_the_local_read() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_partial_budget_sends_its_pages_and_a_reread_page_counts_once() {
     let backends = Backends::register();
-    let config = document_config(Some(1), &[LOCAL_BACKEND, TEST_VLM_BACKEND]);
+    let config = document_config(Some(1), &[LOCAL_BACKEND, TEST_VLM_BACKEND]).with_plugin_set(backends.1.clone());
 
     let (_, first) = read_page(&config, 3).await;
     let (_, reread) = read_page(&config, 3).await;
@@ -261,14 +252,16 @@ async fn a_partial_budget_sends_its_pages_and_a_reread_page_counts_once() {
         ["VLM escalation skipped for page 5: the per-document limit of 1 pages was reached."]
     );
     assert!(refused_text.contains("Local read"), "{refused_text}");
-    assert_eq!(config.vlm_escalation_budget.as_ref().unwrap().admitted_pages(), 1);
+    assert_eq!(
+        config.runtime.vlm_escalation_budget.as_ref().unwrap().admitted_pages(),
+        1
+    );
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn pages_read_in_parallel_never_exceed_the_budget() {
     let backends = Backends::register();
-    let config = document_config(Some(2), &[LOCAL_BACKEND, TEST_VLM_BACKEND]);
+    let config = document_config(Some(2), &[LOCAL_BACKEND, TEST_VLM_BACKEND]).with_plugin_set(backends.1.clone());
 
     let reads = futures::future::join_all((0..6).map(|page| read_page(&config, page))).await;
 
@@ -279,10 +272,9 @@ async fn pages_read_in_parallel_never_exceed_the_budget() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_whole_document_call_is_sent_only_when_every_page_fits() {
     let backends = Backends::register();
-    let config = document_config(Some(1), &[LOCAL_BACKEND, TEST_VLM_BACKEND]);
+    let config = document_config(Some(1), &[LOCAL_BACKEND, TEST_VLM_BACKEND]).with_plugin_set(backends.1.clone());
 
     let (text, skipped) = read_document(&config).await;
 
@@ -295,14 +287,16 @@ async fn a_whole_document_call_is_sent_only_when_every_page_fits() {
           of 1 pages."
         ]
     );
-    assert_eq!(config.vlm_escalation_budget.as_ref().unwrap().admitted_pages(), 0);
+    assert_eq!(
+        config.runtime.vlm_escalation_budget.as_ref().unwrap().admitted_pages(),
+        0
+    );
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_second_pass_shares_the_document_budget() {
     let backends = Backends::register();
-    let config = document_config(Some(2), &[LOCAL_BACKEND, TEST_VLM_BACKEND]);
+    let config = document_config(Some(2), &[LOCAL_BACKEND, TEST_VLM_BACKEND]).with_plugin_set(backends.1.clone());
 
     let (_, first_pass) = read_document(&config).await;
     let (_, second_pass) = read_document(&config).await;
@@ -321,10 +315,9 @@ async fn a_second_pass_shares_the_document_budget() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn an_explicit_first_vlm_stage_is_independent_of_the_budget() {
     let backends = Backends::register();
-    let config = document_config(Some(0), &[TEST_VLM_BACKEND]);
+    let config = document_config(Some(0), &[TEST_VLM_BACKEND]).with_plugin_set(backends.1.clone());
 
     let (text, skipped) = read_page(&config, 0).await;
     let (_, document_skipped) = read_document(&config).await;
@@ -335,7 +328,6 @@ async fn an_explicit_first_vlm_stage_is_independent_of_the_budget() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn the_pdf_extractor_shares_one_budget_across_its_page_routes() {
     let backends = Backends::register();
     let pdf = build_minimal_two_page_pdf_with_sizes((612.0, 792.0), (504.0, 504.0));
@@ -349,7 +341,8 @@ async fn the_pdf_extractor_shares_one_budget_across_its_page_routes() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(backends.1.clone());
 
     let result = crate::core::extractor::extract_bytes(&pdf, "application/pdf", &config)
         .await
@@ -366,7 +359,6 @@ async fn the_pdf_extractor_shares_one_budget_across_its_page_routes() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn the_pdf_extractor_skips_a_whole_document_call_over_the_budget() {
     let backends = Backends::register();
     let pdf = build_minimal_two_page_pdf_with_sizes((612.0, 792.0), (504.0, 504.0));
@@ -380,7 +372,8 @@ async fn the_pdf_extractor_skips_a_whole_document_call_over_the_budget() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(backends.1.clone());
 
     let result = crate::core::extractor::extract_bytes(&pdf, "application/pdf", &config)
         .await

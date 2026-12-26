@@ -7,11 +7,12 @@
 //! hOCR reads are two readings of one page: the better reading of each place is kept, and the page
 //! assembly runs once on the merged document.
 
-use super::super::script_retry::ModelSet;
+use super::super::config::tesseract_variable_set;
+use super::super::script_retry::{ModelSet, keep_left_to_right_phrases, reads_right_to_left};
 use super::primary_output::Output;
 use super::{
     DictionaryLineFilter, ModelContext, OcrError, RetryApiPools, RetryStage, TesseractAPI, TesseractConfig,
-    apply_tesseract_variables, flatten_hocr_elements_to_text, recognize_until_stop,
+    flatten_hocr_elements_to_text, recognize_until_stop,
 };
 use crate::extractors::pdf::ocr::restored_row_budget::{Budget, holds, spend, word_counts as word_counts_of};
 use crate::extractors::pdf::ocr::symbol_noise_lines::{is_symbol_noise_line, page_is_dominated_by_noise_lines};
@@ -78,6 +79,7 @@ pub(super) fn apply(source: &Source<'_>, output: &mut Output, mean_text_conf: i3
     match read_and_merge(source, &output.raw_content, markdown, first_filtered) {
         Ok(Some((merged, inputs))) => {
             output.raw_content = merged.text;
+            output.merged_tsv = Some(merged.tsv);
             if markdown {
                 output.hocr_document = Some(merged.document);
             }
@@ -133,15 +135,17 @@ fn read_and_merge(
         .map_err(|error| engine_error("thresholded image", error))?;
     let languages: Vec<String> = source.config.language.split('+').map(str::to_owned).collect();
     let models = ModelSet::snapshot(source.models.directory.clone(), &languages, false)?;
-    let second_hocr = source
-        .pool
-        .with_engine(RetryStage::Quantity, &models, source.config.oem, |retry| {
+    let second_hocr = source.pool.with_engine(
+        RetryStage::Segmentation,
+        &models,
+        source.config.oem,
+        tesseract_variable_set(source.config),
+        |retry| {
             retry
                 .set_page_seg_mode(TessPageSegMode::from_int(i32::from(AUTOMATIC_SEGMENTATION_PSM)))
                 .map_err(|error| engine_error("mode", error))?;
-            apply_tesseract_variables(retry, source.config)?;
             retry
-                .set_image_2(image.as_ptr())
+                .set_image_2(&image)
                 .map_err(|error| engine_error("image", error))?;
             retry
                 .set_source_resolution(source.source_dpi)
@@ -154,7 +158,8 @@ fn read_and_merge(
                 .get_hocr_text(0)
                 .map(Some)
                 .map_err(|error| engine_error("second hOCR", error))
-        })?;
+        },
+    )?;
     let Some(second_hocr) = second_hocr else {
         return Ok(None);
     };
@@ -194,11 +199,63 @@ pub(super) fn rebuild_with_table(
     .map(|merged| (merged.text, merged.document))
 }
 
-/// The merged read: the text of the merged document and the document itself.
+/// The merged read: the text of the merged document, the document itself and the word table of its
+/// lines in the TSV format of Tesseract.
 #[derive(Debug)]
 struct Merged {
     text: String,
     document: InternalDocument,
+    tsv: String,
+}
+
+/// The words of the merged lines as a word table, one block for each line. The lines of the first
+/// read keep their order, and a line of the second read goes before the first line of the first
+/// read that lies below it. ~keep
+fn merged_word_table(
+    (first, keep_first): (&[Line], &HashSet<[u32; 4]>),
+    (second, keep_second): (&[Line], &HashSet<[u32; 4]>),
+    replacements: &HashMap<[u32; 4], Vec<WordReading>>,
+) -> String {
+    let mut lines: Vec<&[WordReading]> = Vec::new();
+    let mut tops: Vec<f64> = Vec::new();
+    for line in first.iter().filter(|line| keep_first.contains(&line.key)) {
+        lines.push(replacements.get(&line.key).unwrap_or(&line.words));
+        tops.push(line.top);
+    }
+    let mut placed: Vec<(f64, &[WordReading])> = second
+        .iter()
+        .filter(|line| keep_second.contains(&line.key))
+        .map(|line| {
+            let below = tops.iter().position(|top| *top > line.top);
+            let order = below.map_or(f64::MAX, |position| position as f64 - 0.5);
+            (order, line.words.as_slice())
+        })
+        .collect();
+    placed.extend(
+        lines
+            .into_iter()
+            .enumerate()
+            .map(|(index, words)| (index as f64, words)),
+    );
+    placed.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut tsv =
+        String::from("level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext");
+    for (block, (_, words)) in placed.iter().enumerate() {
+        for (index, word) in words.iter().enumerate() {
+            let [left, top, right, bottom] = word.bbox;
+            tsv.push_str(&format!(
+                "\n5\t1\t{}\t1\t1\t{}\t{left}\t{top}\t{}\t{}\t{}\t{}",
+                block + 1,
+                index + 1,
+                right.saturating_sub(left),
+                bottom.saturating_sub(top),
+                word.confidence,
+                word.text.replace(['\t', '\n'], " "),
+            ));
+        }
+    }
+    tsv
 }
 
 /// One line of a read: its box, its text and the confidence of its words.
@@ -346,15 +403,38 @@ fn text_holds_every_word(text: &str, other: &str) -> bool {
         .all(|(word, count)| held.get(word).is_some_and(|held| held >= count))
 }
 
-/// The words of `text` and how often each occurs: two or more letters or digits, in lower case.
+/// The words of `text` and how often each occurs, in lower case. A token with a digit counts whole,
+/// with its sign and decimal separator; any other token counts as its runs of letters. A single
+/// character counts. ~keep
 fn word_counts(text: &str) -> HashMap<String, usize> {
     let mut counts = HashMap::new();
-    for word in text.split(|c: char| !c.is_alphanumeric()) {
-        if word.chars().nth(1).is_some() {
-            *counts.entry(word.to_lowercase()).or_default() += 1;
+    for token in text.split_whitespace() {
+        if token.chars().any(char::is_numeric) {
+            *counts.entry(number_key(token)).or_default() += 1;
+            continue;
+        }
+        for word in token.split(|c: char| !c.is_alphanumeric()) {
+            if !word.is_empty() {
+                *counts.entry(word.to_lowercase()).or_default() += 1;
+            }
         }
     }
     counts
+}
+
+/// A token with a digit, without the punctuation around it; a `|` is a table rule read as text. One
+/// leading `.` or `,` is a decimal separator and stays; a run of them is a leader. ~keep
+fn number_key(token: &str) -> String {
+    let punctuation = |c| matches!(c, ';' | ':' | '!' | '?' | '(' | ')' | '[' | ']' | '"' | '\'' | '|');
+    let token = token
+        .trim_start_matches(punctuation)
+        .trim_end_matches(|c| punctuation(c) || c == '.' || c == ',');
+    let token = if token.starts_with("..") || token.starts_with(",,") {
+        token.trim_start_matches(['.', ','])
+    } else {
+        token
+    };
+    token.to_lowercase()
 }
 
 /// Whether two readings are the same word of the page: the same letters and boxes that overlap by half.
@@ -379,7 +459,8 @@ fn reflow_place(
     second: &[Line],
     replacements: &mut HashMap<[u32; 4], Vec<WordReading>>,
 ) {
-    let mut assigned: Vec<Vec<WordReading>> = vec![Vec::new(); place.first.len()];
+    // Each word with the second-read line it comes from. ~keep
+    let mut assigned: Vec<Vec<(usize, WordReading)>> = vec![Vec::new(); place.first.len()];
     for &second_id in &place.second {
         for word in &second[second_id].words {
             let x = f64::from(word.bbox[0] + word.bbox[2]) / 2.0;
@@ -412,16 +493,15 @@ fn reflow_place(
                     .map(|(slot, _)| slot)
             };
             if let Some(slot) = same_word.or(holding).or_else(nearest) {
-                assigned[slot].push(word.clone());
+                assigned[slot].push((second_id, word.clone()));
             }
         }
     }
     for (slot, &id) in place.first.iter().enumerate() {
-        let mut words = std::mem::take(&mut assigned[slot]);
+        let words = in_reading_order(&std::mem::take(&mut assigned[slot]));
         if words.is_empty() {
             continue;
         }
-        words.sort_by_key(|word| word.bbox[0]);
         let rendered = words
             .iter()
             .map(|word| word.text.as_str())
@@ -435,6 +515,33 @@ fn reflow_place(
             replacements.insert(first[id].key, words);
         }
     }
+}
+
+/// The words of one line, taken from one or more second-read lines. The words of a second-read line
+/// keep its order, which is right to left for a right-to-left line. Pieces that lie side by side are
+/// ordered in the direction of the words; pieces that share a horizontal extent keep the order of
+/// the second read. ~keep
+fn in_reading_order(assigned: &[(usize, WordReading)]) -> Vec<WordReading> {
+    let mut pieces: Vec<(u32, u32, Vec<WordReading>)> = assigned
+        .chunk_by(|(a, _), (b, _)| a == b)
+        .map(|piece| {
+            let left = piece.iter().map(|(_, word)| word.bbox[0]).min().unwrap_or(0);
+            let right = piece.iter().map(|(_, word)| word.bbox[2]).max().unwrap_or(0);
+            (left, right, piece.iter().map(|(_, word)| word.clone()).collect())
+        })
+        .collect();
+    let mut across: Vec<(u32, u32)> = pieces.iter().map(|(left, right, _)| (*left, *right)).collect();
+    across.sort_unstable();
+    if across.windows(2).all(|pair| pair[0].1 <= pair[1].0) {
+        pieces.sort_by_key(|(left, _, _)| *left);
+        if reads_right_to_left(assigned.iter().map(|(_, word)| (word.text.as_str(), word.bbox[0]))) {
+            pieces.reverse();
+            keep_left_to_right_phrases(&mut pieces, |(_, _, words)| {
+                words.first().map_or("", |word| word.text.as_str())
+            });
+        }
+    }
+    pieces.into_iter().flat_map(|(_, _, words)| words).collect()
 }
 
 /// Whether the first-read lines of a place, with the words that `reflow_place` gave them, still hold
@@ -663,7 +770,8 @@ fn merge_reads_claiming(
         claimed && document.elements.iter().all(|element| element.text.trim().is_empty());
     let text = flatten_hocr_elements_to_text(&document.elements);
     // A word of the first read that no kept line holds stays with the first read. ~keep
-    (table.is_some() || text_holds_every_word(&text, first_text)).then_some(Merged { text, document })
+    let tsv = merged_word_table((&first, &keep_first), (&second, &keep_second), &replacements);
+    (table.is_some() || text_holds_every_word(&text, first_text)).then_some(Merged { text, document, tsv })
 }
 
 #[cfg(test)]
@@ -756,6 +864,38 @@ mod tests {
     }
 
     #[test]
+    fn the_word_table_of_a_merged_page_holds_the_lines_of_both_reads_in_page_order() {
+        let first = hocr(&[
+            ([10, 10, 210, 40], 40, "alpha bravo"),
+            ([10, 300, 210, 330], 80, "lonely line here"),
+        ]);
+        let second = hocr(&[
+            ([12, 12, 312, 42], 90, "alpha bravo charlie"),
+            ([12, 100, 312, 130], 90, "middle paragraph here"),
+        ]);
+        let merged = merge_reads(&first, &second, None, 0, "alpha bravo\n\nlonely line here").expect("merges");
+        let elements = super::super::parse_tsv_to_elements(&merged.tsv, 0.0, 1);
+        let texts: Vec<&str> = elements.iter().map(|element| element.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "alpha bravo charlie",
+                "middle paragraph here",
+                "lonely line here",
+                "alpha",
+                "bravo",
+                "charlie",
+                "middle",
+                "paragraph",
+                "here",
+                "lonely",
+                "line",
+                "here",
+            ]
+        );
+    }
+
+    #[test]
     fn the_heading_map_counts_the_first_reads_text_of_a_reworded_line_and_nothing_of_a_second_only_line() {
         let first = hocr(&[
             ([10, 10, 210, 40], 40, "alpha bravo"),
@@ -806,6 +946,35 @@ mod tests {
         let first = hocr(&[([10, 10, 210, 40], 40, "alpha bravo charlie")]);
         let second = hocr(&[([12, 12, 212, 42], 95, "alpha bravo")]);
         assert!(merge_reads(&first, &second, None, 0, "alpha bravo charlie").is_none());
+    }
+
+    #[test]
+    fn a_second_read_without_a_first_reads_numbers_leaves_the_first_read_whole() {
+        let first = hocr(&[([10, 10, 210, 40], 40, "Qty 5 bolts 3.5")]);
+        let second = hocr(&[([12, 12, 212, 42], 90, "Qty bolts steel")]);
+        assert!(merge_reads(&first, &second, None, 0, "Qty 5 bolts 3.5").is_none());
+    }
+
+    #[test]
+    fn a_word_is_held_only_with_the_same_digits_sign_and_separator() {
+        for (read, first) in [
+            ("bolts", "5 bolts"),
+            ("8.5", "3.5"),
+            ("5", "-5"),
+            ("5", ".5"),
+            ("1 2", "1,2"),
+            ("plan", "plan B"),
+        ] {
+            assert!(!text_holds_every_word(read, first), "{read:?} does not hold {first:?}");
+        }
+        for (read, first) in [
+            ("(5) 3.5,", "5). 3.5"),
+            ("ab cd", "Ab-cd"),
+            ("total 7", "Total: ....7"),
+            ("5 7", "|5 7|"),
+        ] {
+            assert!(text_holds_every_word(read, first), "{read:?} holds {first:?}");
+        }
     }
 
     #[test]
@@ -1071,6 +1240,46 @@ mod tests {
             .map(|w| w.text.as_str())
             .collect();
         assert_eq!(words, ["alpha", "bravo"]);
+    }
+
+    /// A right-to-left line: the words in reading order, each box left of the one before it.
+    fn hocr_rtl(conf: u32, words: &[(&str, u32, u32)]) -> String {
+        let left = words.iter().map(|word| word.1).min().unwrap_or(0);
+        let right = words.iter().map(|word| word.2).max().unwrap_or(0);
+        let mut out = format!(
+            "<div class='ocr_page' id='page_1' title='bbox 0 0 1000 1000; ppageno 0'>\
+             <p class='ocr_par' id='par_0' lang='heb' dir='rtl' title='bbox {left} 10 {right} 40'>\
+             <span class='ocr_line' id='line_0' title='bbox {left} 10 {right} 40; baseline 0 0'>"
+        );
+        for (index, (text, x0, x1)) in words.iter().enumerate() {
+            out.push_str(&word(index as u32, [*x0, 10, *x1, 40], conf, text));
+        }
+        out.push_str("</span></p></div>");
+        out
+    }
+
+    #[test]
+    fn a_reflowed_right_to_left_line_keeps_the_reading_order_of_the_second_read() {
+        let first = hocr_rtl(40, &[("שלום", 210, 310), ("עולם", 110, 208)]);
+        let second = hocr_rtl(90, &[("שלום", 210, 310), ("עולם", 110, 208), ("טוב", 10, 108)]);
+        let merged = merge_reads(&first, &second, None, 0, "שלום עולם").expect("the second read wins the line");
+        assert_eq!(merged.text, "שלום עולם טוב");
+    }
+
+    #[test]
+    fn pieces_of_a_right_to_left_line_are_ordered_from_the_right() {
+        let reading = |text: &str, left: u32| WordReading {
+            bbox: [left, 10, left + 90, 40],
+            text: text.to_owned(),
+            confidence: 90.0,
+        };
+        let assigned = [
+            (0, reading("טוב", 10)),
+            (1, reading("שלום", 210)),
+            (1, reading("עולם", 110)),
+        ];
+        let words: Vec<String> = in_reading_order(&assigned).into_iter().map(|word| word.text).collect();
+        assert_eq!(words, ["שלום", "עולם", "טוב"]);
     }
 
     /// The page a merged read becomes once its single table is known, as the processor rebuilds it.

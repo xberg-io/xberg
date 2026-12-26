@@ -10,7 +10,6 @@ use super::*;
 /// accumulation pattern works correctly end-to-end.
 #[cfg(feature = "ocr")]
 #[tokio::test]
-#[serial_test::serial]
 async fn test_formulas_accumulated_and_renumbered_per_page() {
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -67,7 +66,7 @@ async fn test_formulas_accumulated_and_renumbered_per_page() {
     }
 
     let backend = Arc::new(FormulaMockBackend);
-    crate::plugins::register_ocr_backend(backend).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend]);
 
     let tiny_image = {
         use image::ImageEncoder;
@@ -90,7 +89,8 @@ async fn test_formulas_accumulated_and_renumbered_per_page() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = extract_with_ocr(
         None,
@@ -101,8 +101,6 @@ async fn test_formulas_accumulated_and_renumbered_per_page() {
         None,
     )
     .await;
-
-    crate::plugins::unregister_ocr_backend("formula-mock-mixed-ocr").unwrap();
 
     let (_, _, _, _, _, _, _, _, formulas, _, _) = result.expect("extract_with_ocr should succeed");
 
@@ -154,6 +152,29 @@ fn test_inject_layout_config_handles_non_object_backend_options() {
         Some(true),
         "enable_chart_understanding should be injected into the new object"
     );
+}
+
+#[cfg(all(feature = "layout-detection", feature = "ocr"))]
+#[test]
+fn tesseract_reads_a_pdf_page_with_the_injected_layout_flag() {
+    use crate::core::config::LayoutDetectionConfig;
+    use crate::core::config::ocr::options::{TesseractOptions, parse_backend_options};
+
+    let extraction_config = ExtractionConfig {
+        ocr: None,
+        layout: Some(LayoutDetectionConfig::default()),
+        ..Default::default()
+    };
+    let ocr_config = crate::extractors::pdf::ocr::resolve_ocr_config(&extraction_config);
+
+    let injected = inject_layout_config_to_backend(&ocr_config, &extraction_config);
+
+    assert_eq!(
+        injected.backend_options,
+        Some(serde_json::json!({ "use_cache": false, "enable_chart_understanding": false }))
+    );
+    parse_backend_options::<TesseractOptions>("tesseract", injected.backend_options.as_ref(), injected.call_context)
+        .expect("the Tesseract option parser accepts the config the route built");
 }
 
 #[cfg(all(feature = "layout-detection", feature = "ocr"))]
@@ -541,6 +562,23 @@ fn single_stage_pipeline_for_layout_wraps_the_configured_backend() {
             < f64::EPSILON,
         "must use the ocr config's own effective thresholds rather than an arbitrary default"
     );
+}
+
+#[cfg(all(
+    feature = "layout-detection",
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf"
+))]
+#[test]
+fn single_stage_pipeline_for_layout_leaves_an_english_alias_unset() {
+    let ocr_config = crate::core::config::OcrConfig {
+        language: vec!["en".to_string()],
+        ..Default::default()
+    };
+
+    let pipeline = single_stage_pipeline_for_layout(&ocr_config);
+
+    assert_eq!(pipeline.stages[0].language, None);
 }
 
 /// The pipeline runner replaces the OCR config's `vlm_config` with each stage's own, so a

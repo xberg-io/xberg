@@ -1049,7 +1049,7 @@ Name: ___
             0,
             1,
             &crate::core::config::OcrConfig::default(),
-            XObjectRecoveryContext::with_budget(&mut budget, None),
+            XObjectRecoveryContext::with_budget(crate::plugins::set::default_plugin_set(), &mut budget, None),
         )
         .await
         .expect_err("structured recovery text above max_content_size must fail closed");

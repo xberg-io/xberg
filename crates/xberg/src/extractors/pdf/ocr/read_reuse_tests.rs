@@ -95,6 +95,20 @@ fn png(top_left: u8) -> Arc<Vec<u8>> {
     Arc::new(bytes.into_inner())
 }
 
+#[test]
+fn configs_that_differ_only_in_a_recorded_resolution_hash_differently() {
+    let digest = |source_dpi: f64| {
+        let mut config = OcrConfig::default();
+        config.call_context.source_dpi = Some(source_dpi);
+        let mut hash = blake3::Hasher::new();
+        hash_config(&mut hash, &config).unwrap();
+        hash.finalize()
+    };
+
+    assert_eq!(digest(150.0), digest(150.0));
+    assert_ne!(digest(150.0), digest(300.0));
+}
+
 fn effective_config() -> OcrConfig {
     OcrConfig {
         backend_options: Some(serde_json::json!({ "source_dpi": 300.0 })),
@@ -116,7 +130,7 @@ impl Fixture {
     fn new() -> Self {
         let fake = Fake::new(OcrBackendType::Tesseract);
         let reader: Arc<dyn OcrBackend> = fake.clone();
-        crate::plugins::ensure_ocr_backends_initialized();
+        crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
         let registry = crate::plugins::registry::get_ocr_backend_registry();
         let backend = registry.read().get("tesseract").unwrap();
         assert!(registry.read().is_builtin_tesseract(&backend));
@@ -171,6 +185,7 @@ async fn run(reuse: &Arc<ProbeReads>, call: Call<'_>) -> crate::Result<Extracted
 
 async fn run_page(reuse: &Arc<ProbeReads>, call: Call<'_>, page: OcrPage) -> crate::Result<ExtractedDocument> {
     let identity = ReadIdentity {
+        plugins: crate::plugins::set::default_plugin_set(),
         page: call.page,
         backend: call.backend,
         configs: (call.original, call.effective),
@@ -398,24 +413,46 @@ async fn plugin_reuse_bypass_does_not_consult_version() {
     assert!(!reuse.finish(&[1]));
 }
 
-#[tokio::test]
-#[serial_test::serial]
-async fn geometry_observer_bypasses_retained_reads() {
-    use crate::ocr::preprocessing::geometry_evidence::observe;
-    let fixture = Fixture::new();
+async fn assert_an_observed_read_bypasses_retained_reads(observe: impl Fn(&mut OcrConfig, bool)) {
+    let mut fixture = Fixture::new();
     let reuse_a = reuse();
-    observe(fixture.read(&reuse_a, 1)).await.0.unwrap();
+    observe(&mut fixture.effective, true);
+    fixture.read(&reuse_a, 1).await.unwrap();
     reuse_a.finish(&[1]);
+    observe(&mut fixture.effective, false);
     fixture.read(&reuse_a, 1).await.unwrap();
     assert_eq!(fixture.fake.calls(), 2, "an observed probe read is not retained");
 
     let reuse_b = reuse();
     fixture.read(&reuse_b, 1).await.unwrap();
     reuse_b.finish(&[1]);
-    observe(fixture.read(&reuse_b, 1)).await.0.unwrap();
+    observe(&mut fixture.effective, true);
+    fixture.read(&reuse_b, 1).await.unwrap();
     assert_eq!(fixture.fake.calls(), 4, "an observed final read runs OCR");
+    observe(&mut fixture.effective, false);
     fixture.read(&reuse_b, 1).await.unwrap();
     assert_eq!(fixture.fake.calls(), 4, "the observed miss left the retained read");
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn geometry_observer_bypasses_retained_reads() {
+    use crate::ocr::preprocessing::geometry_evidence::GeometryEvidence;
+    assert_an_observed_read_bypasses_retained_reads(|config, observed| {
+        config.read_runtime.geometry = observed.then(GeometryEvidence::of_geometry);
+    })
+    .await;
+}
+
+#[cfg(auto_rotate)]
+#[tokio::test]
+#[serial_test::serial]
+async fn orientation_capture_bypasses_retained_reads() {
+    use crate::ocr::tesseract_backend::orientation_evidence::Capture;
+    assert_an_observed_read_bypasses_retained_reads(|config, observed| {
+        config.read_runtime.orientation_capture = observed.then_some(Capture::Primary);
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -459,14 +496,6 @@ async fn unkeyable_reads_are_never_retained() {
     let no_dpi = OcrConfig::default();
     let mut rotating = fixture.effective.clone();
     rotating.auto_rotate = Some(true);
-    let mut nested_rotation = fixture.effective.clone();
-    nested_rotation.tesseract_config = Some(crate::types::TesseractConfig {
-        preprocessing: Some(crate::types::ImagePreprocessingConfig {
-            auto_rotate: true,
-            ..Default::default()
-        }),
-        ..Default::default()
-    });
     let reuse = reuse();
     for _ in 0..2 {
         run(
@@ -497,22 +526,20 @@ async fn unkeyable_reads_are_never_retained() {
         )
         .await
         .unwrap();
-        for (index, effective) in [&rotating, &nested_rotation].into_iter().enumerate() {
-            run(
-                &reuse,
-                Call {
-                    effective,
-                    ..fixture.call(4 + index as u32)
-                },
-            )
-            .await
-            .unwrap();
-        }
-        reuse.finish(&[1, 2, 3, 4, 5]);
+        run(
+            &reuse,
+            Call {
+                effective: &rotating,
+                ..fixture.call(4)
+            },
+        )
+        .await
+        .unwrap();
+        reuse.finish(&[1, 2, 3, 4]);
     }
     assert_eq!(
         fixture.fake.calls(),
-        8,
+        6,
         "scan, dpi-less and rotating reads are never reused"
     );
     assert_eq!(paddle.calls(), 2, "a non-Tesseract backend is read twice");
@@ -550,7 +577,7 @@ struct StockFixture {
 
 #[cfg(feature = "bundle-tessdata-eng")]
 fn stock_fixture() -> StockFixture {
-    crate::plugins::ensure_ocr_backends_initialized();
+    crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
     let registry = crate::plugins::registry::get_ocr_backend_registry();
     let backend = registry.read().get("tesseract").unwrap();
     assert!(registry.read().is_builtin_tesseract(&backend));
@@ -585,6 +612,7 @@ async fn stock_read(
     calls: &AtomicUsize,
 ) -> crate::Result<ExtractedDocument> {
     let identity = ReadIdentity {
+        plugins: crate::plugins::set::default_plugin_set(),
         page: 1,
         backend: &fixture.backend,
         configs: (config, config),
@@ -1017,14 +1045,14 @@ fn insert_clones_the_read_before_waiting_for_the_state_lock() {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }]),
         ..Default::default()
     };

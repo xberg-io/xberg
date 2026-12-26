@@ -418,7 +418,7 @@ pub(super) fn ensure_batch_result_cardinality(
 /// - heuristic pipelines (baseline/plaintext) ship without ML models, so they
 ///   report the shipped binary+dylibs only (`package_bytes`) — the fair
 ///   comparison against model-free tools like LiteParse;
-/// - ML pipelines (layout/paddle/candle) additionally require the on-demand
+/// - ML pipelines (layout/paddle/candle/sceptre) additionally require the on-demand
 ///   model cache, so they report `package_bytes + model_bytes`.
 pub(super) fn resolve_installation_size(
     framework: &str,
@@ -435,7 +435,9 @@ pub(super) fn resolve_installation_size(
 
     if base_name.starts_with("xberg-") {
         let base = sizes.get("xberg-rust")?;
-        let uses_models = ["layout", "paddle", "candle"].iter().any(|m| base_name.contains(m));
+        let uses_models = ["layout", "paddle", "candle", "sceptre"]
+            .iter()
+            .any(|m| base_name.contains(m));
         let mut info = base.clone();
         if uses_models {
             info.size_bytes = base.package_bytes + base.model_bytes;

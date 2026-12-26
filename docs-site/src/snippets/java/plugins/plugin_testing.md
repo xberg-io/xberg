@@ -30,17 +30,12 @@ class PostProcessorTest {
 
         @Override
         public String processing_stage() {
-            return "word-count";
+            return "\"Middle\""; // a JSON string: "Early", "Middle" or "Late"
         }
 
         @Override
         public boolean should_process(ExtractedDocument result, ExtractionConfig config) {
             return true;
-        }
-
-        @Override
-        public long estimated_duration_ms(ExtractedDocument result) {
-            return 0;
         }
 
         @Override

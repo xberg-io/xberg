@@ -7,7 +7,7 @@
 
 use std::sync::Mutex;
 
-use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, ExtractionMethod, extract as extract_public};
+use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, ExtractionMethod, ExtractionResult};
 
 const TALL_JPEG: &[u8] = include_bytes!("../../../fixtures/repros/tall-scan-strips/jpeg-tall.pdf");
 const MIXED_JPEG: &[u8] = include_bytes!("../../../fixtures/repros/tall-scan-strips/jpeg-mixed.pdf");
@@ -20,7 +20,7 @@ const SHORT: &[u8] = include_bytes!("../../../fixtures/repros/tall-scan-strips/s
 const ORACLE: &str = include_str!("../../../fixtures/repros/tall-scan-strips/expected.txt");
 const STRIP_WARNING: &str = "source-image strips.";
 
-/// The extraction configs pin Tesseract to one recognition session for the whole process, so
+/// The process is sized to one Tesseract recognition session, so
 /// overlapping test extractions would queue inside that limit and count the wait toward the
 /// per-extraction timeout. Run one extraction at a time and do the waiting outside it.
 fn acquire_ocr_slot() -> std::sync::MutexGuard<'static, ()> {
@@ -28,13 +28,28 @@ fn acquire_ocr_slot() -> std::sync::MutexGuard<'static, ()> {
     OCR_SLOT.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+fn size_process() {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
+}
+
+/// Every public extraction of this binary goes through here: one that built the pools unsized would
+/// make [`size_process`] fail in the tests that run after it.
+async fn extract_public(input: ExtractInput, config: &ExtractionConfig) -> xberg::Result<ExtractionResult> {
+    size_process();
+    xberg::extract(input, config).await
+}
+
 fn extraction_config() -> ExtractionConfig {
+    size_process();
     serde_json::from_value(serde_json::json!({
         "use_cache": false,
         "output_format": "plain",
         "ocr": {"backend": "tesseract", "language": ["eng"]},
         "pages": {"extract_pages": true},
-        "concurrency": {"max_threads": 1},
     }))
     .expect("one-thread Tesseract configuration")
 }
@@ -338,12 +353,14 @@ fn tall_gray_jpeg_keeps_the_existing_refusal_for_forced_or_very_low_budget_ocr()
     }
 }
 
-/// Djot preserves the render refusal and reports the noisy embedded-image probe.
+/// A request that strips cannot serve preserves the render refusal and reports the noisy
+/// embedded-image probe.
 #[test]
-fn tall_gray_jpeg_djot_keeps_the_typed_refusal_and_reports_retry_noise() {
+fn tall_gray_jpeg_structure_request_keeps_the_typed_refusal_and_reports_retry_noise() {
     let config: ExtractionConfig = serde_json::from_value(serde_json::json!({
         "use_cache": false,
         "output_format": "djot",
+        "include_document_structure": true,
         "ocr": {
             "backend": "tesseract",
             "language": ["eng"],
@@ -355,7 +372,7 @@ fn tall_gray_jpeg_djot_keeps_the_typed_refusal_and_reports_retry_noise() {
             },
         },
     }))
-    .expect("Djot configuration that bypasses the strip recovery");
+    .expect("configuration that bypasses the strip recovery");
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -432,9 +449,8 @@ fn explicit_pipeline_reports_a_noisy_retry_read_as_a_page_failure_too() {
             "pipeline": {"stages": [{"backend": "tesseract", "backend_options": {"use_cache": false}}]},
         },
         "pages": {"extract_pages": true},
-        "concurrency": {"max_threads": 1},
     }))
-    .expect("one-thread explicit-pipeline Tesseract configuration");
+    .expect("explicit-pipeline Tesseract configuration");
     assert_noisy_retry_read_is_a_page_failure(&config);
 }
 
@@ -732,6 +748,14 @@ fn not_used_warnings(document: &ExtractedDocument) -> Vec<&str> {
         .collect()
 }
 
+/// The key of one "OCR cache lookup" log line.
+fn cache_key(line: &str) -> &str {
+    line.split_once("xberg.cache.key=\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(key, _)| key)
+        .unwrap_or_else(|| panic!("no cache key in {line}"))
+}
+
 #[test]
 fn a_confident_tall_jpeg_read_reports_no_preprocessing_warning_cold_and_warm() {
     use sha2::{Digest, Sha256};
@@ -759,11 +783,16 @@ fn a_confident_tall_jpeg_read_reports_no_preprocessing_warning_cold_and_warm() {
             .lines()
             .filter(|line| line.contains("OCR cache lookup"))
             .collect();
-        let [cold, warm] = lookups.as_slice() else {
-            panic!("expected two OCR cache lookups: {lookups:?}\n{report}");
+        // Each extraction looks up the first read and then the read without binarization.
+        let [cold, cold_second, warm, warm_second] = lookups.as_slice() else {
+            panic!("expected four OCR cache lookups: {lookups:?}\n{report}");
         };
-        assert!(cold.contains("xberg.cache.hit=false"), "{cold}");
-        assert!(warm.contains("xberg.cache.hit=true"), "{warm}");
+        for (cold, warm) in [(cold, warm), (cold_second, warm_second)] {
+            assert!(cold.contains("xberg.cache.hit=false"), "{cold}");
+            assert!(warm.contains("xberg.cache.hit=true"), "{warm}");
+            assert_eq!(cache_key(cold), cache_key(warm), "{report}");
+        }
+        assert_ne!(cache_key(cold), cache_key(cold_second), "{report}");
         return;
     }
 
@@ -882,25 +911,60 @@ fn a_layout_request_whose_models_are_unavailable_still_recovers_the_tall_scan() 
     assert_eq!(not_used_warnings(&document), Vec::<&str>::new());
 }
 
-/// The render-failure fallback has no layout detections in scope, so a layout request alone keeps it
-/// from replacing the refusal with a source-image read.
-#[cfg(feature = "layout-detection")]
+/// Layout detection keeps the strips from running, so the page keeps the read of its downscaled
+/// render and a warning says why.
+#[cfg(all(feature = "layout-detection", feature = "paddle-ocr"))]
 #[test]
-fn a_layout_request_keeps_the_gray_jpeg_render_refusal() {
+fn a_tall_scan_read_with_layout_detection_names_why_strips_were_not_used() {
     let config = configured(serde_json::json!({"layout": {}, "output_format": "markdown"}));
-    let document = extract(TALL_JPEG, &config);
-    assert!(!strip_warning(&document));
-    assert!(
-        words(&document.content).len() < words(ORACLE).len() / 2,
-        "{:?}",
-        document.content.chars().take(80).collect::<String>()
-    );
-    assert!(
-        document
-            .processing_warnings
-            .iter()
-            .any(|warning| warning.source == "layout" && warning.message.contains("image working budget")),
+    let document = extract(TALL, &config);
+    let reasons: Vec<_> = document
+        .processing_warnings
+        .iter()
+        .filter(|warning| warning.message.contains("source-image strips were not used"))
+        .map(|warning| warning.message.as_ref())
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            "Page 1 was read from a 130 DPI render that OCR preprocessing reduced to 68 DPI and its \
+             source-image strips were not used: layout detection results are in use. The text may be incomplete."
+        ],
         "{:?}",
         document.processing_warnings
     );
+}
+
+/// The render-failure fallback has no layout detections in scope, so a layout request alone keeps the
+/// source strips from replacing the refused render. The page is then read by the retry on its
+/// embedded image.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn a_layout_request_reads_the_refused_gray_jpeg_without_strips() {
+    let config = configured(serde_json::json!({"layout": {}, "output_format": "markdown"}));
+    let document = extract(TALL_JPEG, &config);
+    assert!(!strip_warning(&document), "{:?}", document.processing_warnings);
+    let actual = words(&document.content);
+    let expected = words(ORACLE);
+    assert_eq!(actual.len(), expected.len());
+    // The retry misreads a few letters of one line, and which ones can differ between platforms. ~keep
+    let matching = actual
+        .iter()
+        .zip(&expected)
+        .filter(|(left, right)| left == right)
+        .count();
+    assert!(matching >= 430, "{matching} of {} words match in order", expected.len());
+    for (source, part) in [
+        ("ocr", "OCR was retried on the embedded image bytes"),
+        ("layout", "image working budget"),
+    ] {
+        assert!(
+            document
+                .processing_warnings
+                .iter()
+                .any(|warning| warning.source == source && warning.message.contains(part)),
+            "{:?}",
+            document.processing_warnings
+        );
+    }
 }

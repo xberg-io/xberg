@@ -43,37 +43,37 @@ pub use custom_properties::CustomProperties;
 pub use odt_properties::OdtProperties;
 
 #[cfg(any(feature = "excel", feature = "excel-wasm"))]
-pub(crate) use app_properties::extract_xlsx_app_properties;
-pub(crate) use app_properties::{extract_docx_app_properties, extract_pptx_app_properties};
-pub(crate) use core_properties::extract_core_properties;
-pub(crate) use custom_properties::extract_custom_properties;
-pub(crate) use odt_properties::extract_odt_properties;
+pub(crate) use app_properties::parse_xlsx_app_properties;
+pub(crate) use app_properties::{parse_docx_app_properties, parse_pptx_app_properties};
+pub(crate) use core_properties::parse_core_properties;
+pub(crate) use custom_properties::parse_custom_properties;
+pub(crate) use odt_properties::parse_odt_properties;
 
 use crate::error::{Result, XbergError};
+use crate::extraction::package::Package;
+use crate::extractors::security::{SecurityError, SecurityLimits};
+use crate::utils::xml_utils::package_xml_to_utf8;
 use roxmltree::Node;
 use std::io::Read;
 use zip::ZipArchive;
 
-/// Maximum bytes read from any single metadata entry (`docProps/core.xml`,
-/// `docProps/app.xml`, `docProps/custom.xml`, or ODF's `meta.xml`).
-///
-/// `ZipBombValidator::validate`, called once at archive open by every caller of
-/// this module (DOCX/PPTX/XLSX and ODT/ODP/ODS extractors), already bounds every
-/// entry's *declared* uncompressed size via the central directory. That is not
-/// the same guarantee: the ZIP format's declared uncompressed-size field is
-/// metadata the decompressor never enforces while streaming, so a crafted entry
-/// can declare a tiny size while its real deflate stream expands far past it.
-/// This constant instead bounds the actual bytes pulled out via `Read::take`,
-/// independent of what the header claimed. Matches DOCX's per-file cap
-/// (`crate::extraction::docx::MAX_UNCOMPRESSED_FILE_SIZE`, 100 MiB) for
-/// consistency across the codebase's ZIP-container metadata readers.
-const MAX_METADATA_ENTRY_SIZE: u64 = 100 * 1024 * 1024;
+/// Parse the metadata part `name` of `package`, or the default when the package has no such part.
+pub(crate) fn read_properties<R: Read + std::io::Seek, T: Default>(
+    package: &mut Package<R>,
+    name: &str,
+    parse: impl FnOnce(&str) -> Result<T>,
+) -> Result<T> {
+    package
+        .read_member_to_string(name)?
+        .map_or_else(|| Ok(T::default()), |xml| parse(&xml))
+}
 
 /// Read a ZIP archive entry to a `String`.
 ///
 /// Returns `Ok(Some(content))` if the entry exists and was read successfully,
 /// `Ok(None)` if the entry does not exist in the archive, or an error if the
-/// entry exists but cannot be read.
+/// entry exists but cannot be read or is larger than the default
+/// `SecurityLimits::max_content_size`.
 ///
 /// # Arguments
 ///
@@ -85,14 +85,21 @@ pub(crate) fn read_zip_entry_to_string<R: Read + std::io::Seek>(
     entry_path: &str,
     display_name: &str,
 ) -> Result<Option<String>> {
-    match archive.by_name(entry_path) {
-        Ok(file) => {
-            let content = crate::utils::xml_utils::read_package_xml(file.take(MAX_METADATA_ENTRY_SIZE))
-                .map_err(|e| XbergError::parsing(format!("Failed to read {display_name}: {e}")))?;
-            Ok(Some(content))
-        }
-        Err(_) => Ok(None),
+    let Ok(file) = archive.by_name(entry_path) else {
+        return Ok(None);
+    };
+    let failed = |error: &dyn std::fmt::Display| XbergError::parsing(format!("Failed to read {display_name}: {error}"));
+    let max = SecurityLimits::default().max_content_size;
+    let mut bytes = Vec::new();
+    file.take((max as u64).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| failed(&error))?;
+    if bytes.len() > max {
+        return Err(SecurityError::ContentTooLarge { size: bytes.len(), max }.into());
     }
+    String::from_utf8(package_xml_to_utf8(bytes))
+        .map(Some)
+        .map_err(|error| failed(&error))
 }
 
 /// Parse text content from an XML element by tag name

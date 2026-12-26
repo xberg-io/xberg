@@ -55,7 +55,6 @@ and license review, and publication approval. Its Apache-2.0 model-card metadata
 does not substitute for an independently reviewed redistribution package; no
 caption-quality or default-inventory claim follows from export validation.
 
-
 ## Decoder first-divergence diagnostic
 
 The separate diagnostic observes existing exported tensors. It does not re-export

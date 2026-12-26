@@ -118,11 +118,9 @@ async fn public_original_multipage_recovery() {
     let mut config = ExtractionConfig {
         ocr: Some(OcrConfig {
             tessdata_path: Some(d.path().to_path_buf()),
-            tesseract_config: Some(xberg::TesseractConfig {
-                preprocessing: Some(xberg::ImagePreprocessingConfig {
-                    deskew: false,
-                    ..Default::default()
-                }),
+            tesseract_config: Some(xberg::TesseractConfig::default()),
+            preprocessing: Some(xberg::ImagePreprocessingConfig {
+                deskew: false,
                 ..Default::default()
             }),
             backend_options: Some(serde_json::json!({})),
@@ -292,11 +290,9 @@ async fn public_page_eight_heading_keeps_structured_output_exact() {
             output_format,
             ocr: Some(OcrConfig {
                 tessdata_path: Some(d.path().to_path_buf()),
-                tesseract_config: Some(xberg::TesseractConfig {
-                    preprocessing: Some(xberg::ImagePreprocessingConfig {
-                        deskew: false,
-                        ..Default::default()
-                    }),
+                tesseract_config: Some(xberg::TesseractConfig::default()),
+                preprocessing: Some(xberg::ImagePreprocessingConfig {
+                    deskew: false,
                     ..Default::default()
                 }),
                 backend_options: Some(serde_json::json!({})),
@@ -351,11 +347,9 @@ async fn public_page_five_undersampled_line_keeps_competing_owner() {
         use_cache: false,
         ocr: Some(OcrConfig {
             tessdata_path: Some(model.path().to_path_buf()),
-            tesseract_config: Some(xberg::TesseractConfig {
-                preprocessing: Some(xberg::ImagePreprocessingConfig {
-                    deskew: false,
-                    ..Default::default()
-                }),
+            tesseract_config: Some(xberg::TesseractConfig::default()),
+            preprocessing: Some(xberg::ImagePreprocessingConfig {
+                deskew: false,
                 ..Default::default()
             }),
             ..Default::default()
@@ -413,11 +407,9 @@ async fn public_page_five_line_keeps_structured_output_exact() {
             output_format,
             ocr: Some(OcrConfig {
                 tessdata_path: Some(d.path().to_path_buf()),
-                tesseract_config: Some(xberg::TesseractConfig {
-                    preprocessing: Some(xberg::ImagePreprocessingConfig {
-                        deskew: false,
-                        ..Default::default()
-                    }),
+                tesseract_config: Some(xberg::TesseractConfig::default()),
+                preprocessing: Some(xberg::ImagePreprocessingConfig {
+                    deskew: false,
                     ..Default::default()
                 }),
                 backend_options: Some(serde_json::json!({})),

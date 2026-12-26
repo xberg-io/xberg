@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use helpers::extract_bytes_document_blocking;
 use std::sync::{Arc, Mutex};
 use xberg::core::config::{ExtractionConfig, OcrConfig};
-use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, replace_ocr_backend, unregister_ocr_backend};
 use xberg::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
 
 const PAGE_PT: u32 = 400;
@@ -47,11 +47,13 @@ impl Plugin for RecordingBackend {
 #[async_trait]
 impl OcrBackend for RecordingBackend {
     async fn process_image(&self, _image_bytes: &[u8], config: &OcrConfig) -> xberg::Result<ExtractedDocument> {
-        let dpi = config
-            .backend_options
-            .as_ref()
-            .and_then(|options| options.get("source_dpi"))
-            .and_then(serde_json::Value::as_f64);
+        let dpi = config.call_context.source_dpi().or_else(|| {
+            config
+                .backend_options
+                .as_ref()
+                .and_then(|options| options.get("source_dpi"))
+                .and_then(serde_json::Value::as_f64)
+        });
         self.dpis.lock().expect("calls lock").push(dpi);
         let is_low = dpi.is_some_and(|dpi| dpi < 100.0);
         Ok(if is_low { &self.low } else { &self.high }.clone())
@@ -197,7 +199,7 @@ fn read_with(
         low,
         dpis: dpis.clone(),
     };
-    register_ocr_backend(Arc::new(backend)).expect("the stub backend registers");
+    replace_ocr_backend(Arc::new(backend)).expect("the stub backend registers");
     let result = extract_bytes_document_blocking(&pdf_with_raster(raster), "application/pdf", &config);
     unregister_ocr_backend("tesseract").expect("the stub backend unregisters");
     let content = result.expect("extraction of the fixture must not error").content;

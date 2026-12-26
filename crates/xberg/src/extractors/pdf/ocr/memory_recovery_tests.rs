@@ -1,6 +1,7 @@
 use super::*;
 use crate::core::config::{OcrConfig, OcrPipelineConfig};
 use crate::extractors::security::SecurityLimits;
+use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, PageOrientationHandling, Plugin};
 use crate::types::ExtractedDocument;
 use image::ImageEncoder;
@@ -89,24 +90,19 @@ impl OcrBackend for RecoveryBackend {
     }
 }
 
-struct BackendGuard;
-
-impl Drop for BackendGuard {
-    fn drop(&mut self) {
-        let _ = crate::plugins::unregister_ocr_backend(BACKEND);
-    }
+fn set_with_backend(backend: RecoveryBackend) -> Arc<PluginSet> {
+    PluginSet::with_ocr_backends([Arc::new(backend) as Arc<dyn OcrBackend>])
 }
 
-fn register_backend() -> (BackendGuard, Arc<AtomicUsize>) {
+fn register_backend() -> (Arc<PluginSet>, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
-    crate::plugins::register_ocr_backend(Arc::new(RecoveryBackend {
+    let plugins = set_with_backend(RecoveryBackend {
         calls: calls.clone(),
         cancel_during_recovery: None,
         observed_content_cap: None,
         mean_text_conf: None,
-    }))
-    .unwrap();
-    (BackendGuard, calls)
+    });
+    (plugins, calls)
 }
 
 /// The page raster's PNG-encode admission, which every limit below fails by one byte.
@@ -214,23 +210,26 @@ fn embedded_image_pdf_with_copies(copies: usize) -> Vec<u8> {
 }
 
 async fn run_case(
+    plugins: &Arc<PluginSet>,
     content: Option<&bytes::Bytes>,
     source: Option<&xberg_native_pdf::PdfDocument>,
     page_index_offset: usize,
 ) -> OcrRunResult<OcrPipelineOutput> {
-    run_case_with_image_capture(content, source, page_index_offset, false).await
+    run_case_with_image_capture(plugins, content, source, page_index_offset, false).await
 }
 
 async fn run_case_with_image_capture(
+    plugins: &Arc<PluginSet>,
     content: Option<&bytes::Bytes>,
     source: Option<&xberg_native_pdf::PdfDocument>,
     page_index_offset: usize,
     capture_images: bool,
 ) -> OcrRunResult<OcrPipelineOutput> {
-    run_case_with_thresholds(content, source, page_index_offset, capture_images, None).await
+    run_case_with_thresholds(plugins, content, source, page_index_offset, capture_images, None).await
 }
 
 async fn run_case_with_thresholds(
+    plugins: &Arc<PluginSet>,
     content: Option<&bytes::Bytes>,
     source: Option<&xberg_native_pdf::PdfDocument>,
     page_index_offset: usize,
@@ -258,7 +257,8 @@ async fn run_case_with_thresholds(
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(Arc::clone(plugins));
     let images = [raster()];
     assert_decode_budget_failure(&images[0]);
     Box::pin(run_ocr_pipeline_for_page(
@@ -291,12 +291,11 @@ fn page_raster_budget_refusal_and_png_decode_peak_are_hard_stops() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn detached_page_recovers_available_source_after_decode_budget_failure() {
-    let (_guard, calls) = register_backend();
+    let (plugins, calls) = register_backend();
     let bytes = embedded_image_pdf();
     let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes).unwrap();
-    let output = run_case(None, Some(&doc), 0)
+    let output = run_case(&plugins, None, Some(&doc), 0)
         .await
         .expect("available source image must remain recoverable");
     assert_eq!(output.0, RECOVERED);
@@ -309,11 +308,10 @@ async fn detached_page_recovers_available_source_after_decode_budget_failure() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn content_backed_page_retains_existing_decode_budget_recovery() {
-    let (_guard, calls) = register_backend();
+    let (plugins, calls) = register_backend();
     let bytes = embedded_image_pdf();
-    let output = run_case(Some(&bytes::Bytes::copy_from_slice(&bytes)), None, 0)
+    let output = run_case(&plugins, Some(&bytes::Bytes::copy_from_slice(&bytes)), None, 0)
         .await
         .expect("existing content-backed recovery succeeds");
     assert_eq!(output.0, RECOVERED);
@@ -321,10 +319,9 @@ async fn content_backed_page_retains_existing_decode_budget_recovery() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn decode_budget_failure_without_source_still_reports_the_error() {
-    let (_guard, calls) = register_backend();
-    let error = run_case(None, None, 0)
+    let (plugins, calls) = register_backend();
+    let error = run_case(&plugins, None, None, 0)
         .await
         .err()
         .expect("no source means there is no safe recovery")
@@ -356,13 +353,12 @@ fn embedded_image_after_blank_page() -> Vec<u8> {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn detached_page_recovery_does_not_return_unrequested_document_pages() {
-    let (_guard, calls) = register_backend();
+    let (plugins, calls) = register_backend();
     let bytes = embedded_image_after_blank_page();
     let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes).unwrap();
     assert_eq!(doc.page_count().unwrap(), 2);
-    let output = run_case(None, Some(&doc), 1)
+    let output = run_case(&plugins, None, Some(&doc), 1)
         .await
         .expect("the requested source page remains recoverable");
     assert_eq!(output.0, RECOVERED);
@@ -375,9 +371,8 @@ async fn detached_page_recovery_does_not_return_unrequested_document_pages() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn detached_page_recovery_uses_the_source_page_number_in_markers() {
-    let (_guard, calls) = register_backend();
+    let (plugins, calls) = register_backend();
     let doc = xberg_native_pdf::PdfDocument::from_bytes(embedded_image_after_blank_page()).unwrap();
     let config = ExtractionConfig {
         pages: Some(crate::core::config::PageConfig {
@@ -387,7 +382,8 @@ async fn detached_page_recovery_uses_the_source_page_number_in_markers() {
         }),
         security_limits: Some(limits()),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins);
     let ocr_config = OcrConfig {
         security_limits: Some(limits()),
         ..Default::default()
@@ -402,16 +398,16 @@ async fn detached_page_recovery_uses_the_source_page_number_in_markers() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn cancelled_detached_page_recovery_does_not_call_the_backend() {
-    let (_guard, calls) = register_backend();
+    let (plugins, calls) = register_backend();
     let doc = xberg_native_pdf::PdfDocument::from_bytes(embedded_image_pdf()).unwrap();
     let token = crate::cancellation::CancellationToken::new();
     token.cancel();
     let config = ExtractionConfig {
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins);
     let result = recover_pipeline_page_from_image_xobjects(&doc, 0, &config, &OcrConfig::default(), BACKEND).await;
     assert!(matches!(result, Err(crate::XbergError::Cancelled)));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -420,19 +416,18 @@ async fn cancelled_detached_page_recovery_does_not_call_the_backend() {
 async fn assert_cancellation_during_recovery(return_content: bool) {
     let token = crate::cancellation::CancellationToken::new();
     let calls = Arc::new(AtomicUsize::new(0));
-    crate::plugins::register_ocr_backend(Arc::new(RecoveryBackend {
+    let plugins = set_with_backend(RecoveryBackend {
         calls: calls.clone(),
         cancel_during_recovery: Some((token.clone(), return_content)),
         observed_content_cap: None,
         mean_text_conf: None,
-    }))
-    .unwrap();
-    let _guard = BackendGuard;
+    });
     let doc = xberg_native_pdf::PdfDocument::from_bytes(embedded_image_pdf()).unwrap();
     let config = ExtractionConfig {
-        cancel_token: Some(token.clone()),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins);
     let result = recover_pipeline_page_from_image_xobjects(&doc, 0, &config, &OcrConfig::default(), BACKEND).await;
     assert_eq!(
         calls.load(Ordering::SeqCst),
@@ -447,13 +442,11 @@ async fn assert_cancellation_during_recovery(return_content: bool) {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn cancellation_during_recovery_discards_backend_content() {
     assert_cancellation_during_recovery(true).await;
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn cancellation_during_recovery_survives_a_backend_cancelled_error() {
     assert_cancellation_during_recovery(false).await;
 }
@@ -479,6 +472,7 @@ fn assert_rotation_remains_a_decode_budget_failure(cap: usize) {
 }
 
 async fn run_case_with_explicit_caps(
+    plugins: Arc<PluginSet>,
     doc: &xberg_native_pdf::PdfDocument,
     extraction_cap: usize,
     ocr_cap: usize,
@@ -503,7 +497,8 @@ async fn run_case_with_explicit_caps(
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins);
     Box::pin(run_ocr_pipeline_for_page(
         None,
         Some(&[raster()]),
@@ -533,16 +528,14 @@ async fn assert_recovery_uses_the_lower_explicit_cap(extraction_cap: usize, ocr_
     assert_rotation_remains_a_decode_budget_failure(ocr_cap);
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = Arc::new(AtomicUsize::new(usize::MAX));
-    crate::plugins::register_ocr_backend(Arc::new(RecoveryBackend {
+    let plugins = set_with_backend(RecoveryBackend {
         calls: calls.clone(),
         cancel_during_recovery: None,
         observed_content_cap: Some(observed.clone()),
         mean_text_conf: None,
-    }))
-    .unwrap();
-    let _guard = BackendGuard;
+    });
     let doc = xberg_native_pdf::PdfDocument::from_bytes(embedded_image_pdf()).unwrap();
-    let output = run_case_with_explicit_caps(&doc, extraction_cap, ocr_cap)
+    let output = run_case_with_explicit_caps(plugins, &doc, extraction_cap, ocr_cap)
         .await
         .expect("recover the original bounded JPEG after the PNG decode limit fails");
     assert_eq!(output.0, RECOVERED);
@@ -551,13 +544,11 @@ async fn assert_recovery_uses_the_lower_explicit_cap(extraction_cap: usize, ocr_
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn detached_recovery_backend_observes_the_lower_extraction_cap() {
     assert_recovery_uses_the_lower_explicit_cap(1_462_142, 1_462_143).await;
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn detached_recovery_backend_observes_the_lower_ocr_cap() {
     assert_recovery_uses_the_lower_explicit_cap(1_462_143, 1_462_142).await;
 }
@@ -618,7 +609,7 @@ fn embedded_jpeg_after_unsupported_image_on_second_page() -> Vec<u8> {
 }
 
 async fn assert_detached_image_preserves_source_identity(bytes: Vec<u8>, expected_index: usize) {
-    let (_guard, calls) = register_backend();
+    let (plugins, calls) = register_backend();
     let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes).unwrap();
     assert_eq!(doc.page_count().unwrap(), 2);
     let handles = doc.page_image_handles(1).unwrap();
@@ -635,7 +626,7 @@ async fn assert_detached_image_preserves_source_identity(bytes: Vec<u8>, expecte
             "the first painted image has an unsupported outer filter"
         );
     }
-    let output = run_case_with_image_capture(None, Some(&doc), 1, true)
+    let output = run_case_with_image_capture(&plugins, None, Some(&doc), 1, true)
         .await
         .expect("the original JPEG remains recoverable");
     assert_eq!(output.0, RECOVERED);
@@ -652,13 +643,12 @@ async fn assert_detached_image_preserves_source_identity(bytes: Vec<u8>, expecte
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn detached_recovery_refuses_a_page_whose_first_image_is_unsupported() {
-    let (_guard, calls) = register_backend();
+    let (plugins, calls) = register_backend();
     let doc =
         xberg_native_pdf::PdfDocument::from_bytes(embedded_jpeg_after_unsupported_image_on_second_page()).unwrap();
     assert_eq!(doc.page_image_handles(1).unwrap().len(), 2);
-    let error = run_case_with_image_capture(None, Some(&doc), 1, true)
+    let error = run_case_with_image_capture(&plugins, None, Some(&doc), 1, true)
         .await
         .err()
         .expect("recovering only the readable image would present a partial page as complete")
@@ -673,17 +663,15 @@ async fn detached_recovery_refuses_a_page_whose_first_image_is_unsupported() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn detached_recovery_preserves_the_source_index_when_no_images_are_skipped() {
     assert_detached_image_preserves_source_identity(embedded_image_after_blank_page(), 0).await;
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn detached_recovery_warning_reports_stage_failure_without_claiming_a_blank_raster() {
-    let (_guard, calls) = register_backend();
+    let (plugins, calls) = register_backend();
     let doc = xberg_native_pdf::PdfDocument::from_bytes(embedded_image_after_blank_page()).unwrap();
-    let output = run_case(None, Some(&doc), 1)
+    let output = run_case(&plugins, None, Some(&doc), 1)
         .await
         .expect("recover after the raster decode budget fails");
     assert_eq!(output.0, RECOVERED);
@@ -709,13 +697,12 @@ async fn detached_recovery_warning_reports_stage_failure_without_claiming_a_blan
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn legacy_document_recovery_retains_its_existing_warning() {
-    let (_guard, calls) = register_backend();
+    let (plugins, calls) = register_backend();
     let bytes = embedded_image_after_blank_page();
     let recovery = recover_pipeline_document_from_image_xobjects(
         Some(&bytes::Bytes::copy_from_slice(&bytes)),
-        &ExtractionConfig::default(),
+        &ExtractionConfig::default().with_plugin_set(plugins),
         &OcrConfig::default(),
         BACKEND,
     )
@@ -737,11 +724,10 @@ async fn legacy_document_recovery_retains_its_existing_warning() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn detached_recovery_image_description_reports_stage_failure_without_claiming_a_blank_raster() {
-    let (_guard, calls) = register_backend();
+    let (plugins, calls) = register_backend();
     let doc = xberg_native_pdf::PdfDocument::from_bytes(embedded_image_after_blank_page()).unwrap();
-    let output = run_case_with_image_capture(None, Some(&doc), 1, true)
+    let output = run_case_with_image_capture(&plugins, None, Some(&doc), 1, true)
         .await
         .expect("recover after a nonblank page raster's decode budget fails");
     assert_eq!(output.0, RECOVERED);
@@ -757,12 +743,11 @@ async fn detached_recovery_image_description_reports_stage_failure_without_claim
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn whole_document_recovery_applies_the_lower_explicit_decode_cap() {
     const TIGHT_CAP: usize = 2048;
     const ROOMY_CAP: usize = 8192;
 
-    let (_guard, calls) = register_backend();
+    let (plugins, calls) = register_backend();
     let pdf = embedded_image_pdf();
     let document = xberg_native_pdf::PdfDocument::from_bytes(pdf.clone()).unwrap();
     let handles = document.page_image_handles(0).unwrap();
@@ -789,7 +774,8 @@ async fn whole_document_recovery_applies_the_lower_explicit_decode_cap() {
         let config = ExtractionConfig {
             security_limits: outer.map(security_limits),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(Arc::clone(&plugins));
         let ocr = OcrConfig {
             security_limits: nested.map(security_limits),
             ..Default::default()
@@ -812,15 +798,15 @@ async fn whole_document_recovery_applies_the_lower_explicit_decode_cap() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn cancelled_whole_document_recovery_does_not_call_the_backend() {
-    let (_guard, calls) = register_backend();
+    let (plugins, calls) = register_backend();
     let token = crate::cancellation::CancellationToken::new();
     token.cancel();
     let config = ExtractionConfig {
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins);
     let pdf = embedded_image_pdf();
     let result = recover_pipeline_document_from_image_xobjects(
         Some(&bytes::Bytes::copy_from_slice(&pdf)),
@@ -835,23 +821,21 @@ async fn cancelled_whole_document_recovery_does_not_call_the_backend() {
 
 fn two_jpeg_page_backend(
     cancel_during_recovery: Option<(crate::cancellation::CancellationToken, bool)>,
-) -> (BackendGuard, Arc<AtomicUsize>) {
+) -> (Arc<PluginSet>, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
-    crate::plugins::register_ocr_backend(Arc::new(RecoveryBackend {
+    let plugins = set_with_backend(RecoveryBackend {
         calls: calls.clone(),
         cancel_during_recovery,
         observed_content_cap: None,
         mean_text_conf: None,
-    }))
-    .unwrap();
-    (BackendGuard, calls)
+    });
+    (plugins, calls)
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn recovery_stops_after_first_of_two_jpegs_on_cancellation() {
     let token = crate::cancellation::CancellationToken::new();
-    let (_guard, calls) = two_jpeg_page_backend(Some((token.clone(), true)));
+    let (plugins, calls) = two_jpeg_page_backend(Some((token.clone(), true)));
     let doc = xberg_native_pdf::PdfDocument::from_bytes(embedded_image_pdf_with_copies(2)).unwrap();
     let handles = doc.page_image_handles(0).unwrap();
     assert_eq!(
@@ -861,10 +845,7 @@ async fn recovery_stops_after_first_of_two_jpegs_on_cancellation() {
     let fallback_images =
         crate::pdf::native::images::page_ocr_fallback_image_bytes_with_limits(&doc, 0, &SecurityLimits::default());
     assert_eq!(fallback_images.len(), 2);
-    let backend = crate::plugins::registry::get_ocr_backend_registry()
-        .read()
-        .get(BACKEND)
-        .unwrap();
+    let backend = plugins.ocr().read().get(BACKEND).unwrap();
     let mut budget = crate::extractors::security::SecurityBudget::from_config(&ExtractionConfig::default());
     let result = super::super::rendering::recover_image_xobjects(
         &backend,
@@ -872,7 +853,7 @@ async fn recovery_stops_after_first_of_two_jpegs_on_cancellation() {
         0,
         1,
         &OcrConfig::default(),
-        XObjectRecoveryContext::with_budget(&mut budget, Some(&token)),
+        XObjectRecoveryContext::with_budget(&plugins, &mut budget, Some(&token)),
     )
     .await;
     assert!(token.is_cancelled());
@@ -885,12 +866,11 @@ async fn recovery_stops_after_first_of_two_jpegs_on_cancellation() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn page_with_two_stored_jpegs_is_not_recovered_as_a_complete_page() {
-    let (_guard, calls) = two_jpeg_page_backend(None);
+    let (plugins, calls) = two_jpeg_page_backend(None);
     let pdf = embedded_image_pdf_with_copies(2);
     let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf.clone()).unwrap();
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig::default().with_plugin_set(plugins);
     let ocr = OcrConfig::default();
     assert!(
         recover_pipeline_page_from_image_xobjects(&doc, 0, &config, &ocr, BACKEND)
@@ -914,27 +894,24 @@ async fn page_with_two_stored_jpegs_is_not_recovered_as_a_complete_page() {
 
 async fn run_low_confidence_detached_case(discard: bool) -> (OcrRunResult<OcrPipelineOutput>, usize) {
     let calls = Arc::new(AtomicUsize::new(0));
-    crate::plugins::register_ocr_backend(Arc::new(RecoveryBackend {
+    let plugins = set_with_backend(RecoveryBackend {
         calls: calls.clone(),
         cancel_during_recovery: None,
         observed_content_cap: None,
         mean_text_conf: Some(40.0),
-    }))
-    .unwrap();
-    let _guard = BackendGuard;
+    });
     let doc = xberg_native_pdf::PdfDocument::from_bytes(embedded_image_pdf()).unwrap();
     let thresholds = crate::core::config::OcrQualityThresholds {
         discard_suspected_ocr_noise: discard,
         ..Default::default()
     };
-    let result = run_case_with_thresholds(None, Some(&doc), 0, false, Some(thresholds)).await;
+    let result = run_case_with_thresholds(&plugins, None, Some(&doc), 0, false, Some(thresholds)).await;
     (result, calls.load(Ordering::SeqCst))
 }
 
 /// After every stage fails, the pipeline's detached-page recovery keeps a low-confidence read
 /// with the retained-noise warning when the caller keeps suspected noise.
 #[tokio::test]
-#[serial_test::serial]
 async fn failed_pipeline_keeps_a_low_confidence_detached_read_with_a_warning() {
     let (result, calls) = run_low_confidence_detached_case(false).await;
     let output = result.unwrap_or_else(|failed| panic!("{:?}", failed.error));
@@ -961,7 +938,6 @@ async fn failed_pipeline_keeps_a_low_confidence_detached_read_with_a_warning() {
 /// After every stage fails, the pipeline's detached-page recovery refuses a low-confidence read
 /// when the caller discards suspected noise, so the page fails instead of returning it.
 #[tokio::test]
-#[serial_test::serial]
 async fn failed_pipeline_refuses_a_low_confidence_detached_read_when_noise_is_discarded() {
     let (result, calls) = run_low_confidence_detached_case(true).await;
     let Err(failed) = result else {

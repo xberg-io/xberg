@@ -7,7 +7,6 @@
 ))]
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
 use xberg_candle_ocr::DevicePreference;
 
@@ -109,14 +108,14 @@ pub struct TrocrBackendOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<CandleDevicePreference>,
     /// Optional Hugging Face cache root.
-    #[serde(alias = "cache-dir", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_dir: Option<String>,
     /// Optional immutable Hugging Face model revision.
-    #[serde(alias = "hf-revision", alias = "revision", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub hf_revision: Option<String>,
     /// Segment a full page into text lines and run TrOCR on each crop. Defaults to
     /// `false`, which keeps the line-only input contract and rejects tall images.
-    #[serde(alias = "full-page", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub full_page: Option<bool>,
 }
 
@@ -128,16 +127,16 @@ pub struct PaddleOcrVlBackendOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<PaddleOcrVlTaskKind>,
     /// Optional local model directory, which takes precedence over `model_id`.
-    #[serde(alias = "model-path", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub model_path: Option<String>,
     /// Optional Hugging Face repository identifier.
-    #[serde(alias = "model-id", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
     /// Optional immutable Hugging Face model revision.
-    #[serde(alias = "hf-revision", alias = "revision", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub hf_revision: Option<String>,
     /// Optional Hugging Face cache root.
-    #[serde(alias = "cache-dir", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_dir: Option<String>,
     /// Optional per-call device override.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -155,13 +154,13 @@ pub struct GlmOcrBackendOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<CandleDevicePreference>,
     /// Optional whole-page or layout-paired dispatch mode.
-    #[serde(alias = "layout-mode", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub layout_mode: Option<GlmOcrLayoutMode>,
     /// Whether chart regions use chart understanding instead of captioning.
-    #[serde(alias = "enable-chart-understanding", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub enable_chart_understanding: Option<bool>,
     /// Optional Hugging Face cache root.
-    #[serde(alias = "cache-dir", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_dir: Option<String>,
 }
 
@@ -185,18 +184,18 @@ pub enum CandleDeepseekOcrDtype {
 #[serde(default, deny_unknown_fields)]
 pub struct DeepseekOcrBackendOptions {
     /// Local DeepSeek-OCR model directory. Takes precedence over `model_id` when present.
-    #[serde(alias = "model-path", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub model_path: Option<String>,
     /// Optional Hugging Face repository identifier. Defaults to the checksum-pinned
     /// `deepseek-ai/DeepSeek-OCR`. Ignored when `model_path` is set.
-    #[serde(alias = "model-id", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
     /// Optional immutable Hugging Face model revision. The default model is pinned
     /// automatically; a custom `model_id` requires this to be set explicitly.
-    #[serde(alias = "hf-revision", alias = "revision", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub hf_revision: Option<String>,
     /// Optional Hugging Face cache root.
-    #[serde(alias = "cache-dir", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_dir: Option<String>,
     /// Optional per-call device override.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -228,22 +227,13 @@ where
             "invalid {backend_name} backend_options: expected a JSON object"
         )));
     }
-    // The PDF OCR route stamps `source_dpi`, `page_rotation_degrees`, `page_number`, and (GH#1894)
-    // `known_full_page_scan` into every backend's shared `backend_options` object regardless of
-    // which backend will read it (xberg#1672,
-    // `extractors::pdf::ocr::pipeline::ocr_config_with_page_rotation_hint`), and
-    // `OcrConfig::backend_options`'s own contract says unknown keys are silently ignored. No
-    // candle backend option struct declares any of these fields, so strip exactly those known
-    // pipeline hint keys before the `deny_unknown_fields` deserialize below -- which keeps
-    // reporting a real typo in a candle-specific option (any other unknown key) as the
-    // validation error it is. `use_cache` is stripped too: the image and PDF extractors stamp it
-    // there when `ExtractionConfig::use_cache` is false.
+    // `source_dpi` is an option a caller may state for any backend, and the image and PDF
+    // extractors add `use_cache` when `ExtractionConfig::use_cache` is false. No candle option
+    // struct declares either, so strip both before the `deny_unknown_fields` deserialize below,
+    // which keeps reporting every other unknown key as an error.
     let mut value = value.clone();
     if let Some(obj) = value.as_object_mut() {
         obj.remove(crate::core::config::ocr::SOURCE_DPI_BACKEND_OPTION);
-        obj.remove(crate::core::config::ocr::PAGE_ROTATION_DEGREES_BACKEND_OPTION);
-        obj.remove(crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION);
-        obj.remove(crate::core::config::ocr::PAGE_NUMBER_BACKEND_OPTION);
         obj.remove("use_cache");
     }
     serde_json::from_value(value)
@@ -268,87 +258,6 @@ pub(crate) fn validate_optional_non_empty(
         )));
     }
     Ok(())
-}
-
-/// Identifier used by [`CandleOcrConfig::backend_name`] for its legacy model pair.
-#[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum CandleModelId {
-    #[default]
-    Trocr,
-    PaddleocrVl,
-}
-
-/// Legacy common configuration for TrOCR and PaddleOCR-VL.
-///
-/// Use the backend-specific option objects for new code. This type remains for
-/// 1.x compatibility and can produce the backend name and common runtime options.
-#[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct CandleOcrConfig {
-    pub model: CandleModelId,
-    pub device: DevicePreference,
-    /// Optional explicit Hugging Face Hub cache root. When unset, the standard
-    /// Hugging Face environment-variable conventions are used.
-    #[serde(alias = "cache-dir")]
-    pub cache_dir: Option<PathBuf>,
-    /// Optional immutable Hugging Face revision for caller-selected models.
-    #[serde(alias = "hf-revision", alias = "revision")]
-    pub hf_revision: Option<String>,
-    /// Retained for source compatibility. Current candle OCR engines do not
-    /// expose per-call token limits; use backend defaults.
-    #[serde(alias = "max-new-tokens")]
-    pub max_new_tokens: u32,
-    /// Retained for source compatibility. Current candle OCR engines use their
-    /// model-specific decoding strategy and do not consume this value.
-    pub temperature: f32,
-}
-
-impl CandleOcrConfig {
-    /// Backend registry name corresponding to [`Self::model`].
-    #[must_use]
-    pub fn backend_name(&self) -> &'static str {
-        match self.model {
-            CandleModelId::Trocr => "candle-trocr",
-            CandleModelId::PaddleocrVl => "candle-paddleocr-vl",
-        }
-    }
-
-    /// Common runtime options understood by both legacy model choices.
-    #[must_use]
-    pub fn backend_options(&self) -> serde_json::Value {
-        let device = CandleDevicePreference::from(self.device);
-        let mut options = serde_json::Map::new();
-        options.insert("device".to_string(), serde_json::json!(device));
-        if let Some(cache_dir) = &self.cache_dir {
-            options.insert(
-                "cache_dir".to_string(),
-                serde_json::Value::String(cache_dir.to_string_lossy().into_owned()),
-            );
-        }
-        if let Some(hf_revision) = &self.hf_revision {
-            options.insert(
-                "hf_revision".to_string(),
-                serde_json::Value::String(hf_revision.clone()),
-            );
-        }
-        serde_json::Value::Object(options)
-    }
-}
-
-impl Default for CandleOcrConfig {
-    fn default() -> Self {
-        Self {
-            model: CandleModelId::default(),
-            device: DevicePreference::Auto,
-            cache_dir: None,
-            hf_revision: None,
-            max_new_tokens: 4096,
-            temperature: 0.0,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -458,22 +367,44 @@ mod tests {
         assert_eq!(options.dtype, Some(CandleDeepseekOcrDtype::F16));
     }
 
-    #[test]
-    fn should_accept_legacy_candle_option_key_aliases() {
-        let value = serde_json::json!({
-            "cache-dir": "/legacy-cache",
-            "hf-revision": "legacy-revision",
-            "full-page": true
-        });
-        let options: TrocrBackendOptions = parse_backend_options(Some(&value), "candle-trocr").unwrap();
-        assert_eq!(options.cache_dir.as_deref(), Some("/legacy-cache"));
-        assert_eq!(options.hf_revision.as_deref(), Some("legacy-revision"));
-        assert_eq!(options.full_page, Some(true));
+    fn assert_unknown_keys<T>(backend: &str, keys: &[&str])
+    where
+        T: DeserializeOwned + Default + std::fmt::Debug,
+    {
+        for key in keys {
+            let mut object = serde_json::Map::new();
+            object.insert((*key).to_string(), serde_json::json!("value"));
+            let error = parse_backend_options::<T>(Some(&serde_json::Value::Object(object)), backend)
+                .expect_err("a removed key spelling must be rejected")
+                .to_string();
+            assert!(error.contains(&format!("unknown field `{key}`")), "{error}");
+        }
+    }
 
-        let revision_alias = serde_json::json!({"revision": "short-alias"});
-        let options: PaddleOcrVlBackendOptions =
-            parse_backend_options(Some(&revision_alias), "candle-paddleocr-vl").unwrap();
-        assert_eq!(options.hf_revision.as_deref(), Some("short-alias"));
+    #[test]
+    fn should_reject_dashed_and_short_candle_option_keys() {
+        assert_unknown_keys::<TrocrBackendOptions>(
+            "candle-trocr",
+            &["cache-dir", "hf-revision", "revision", "full-page"],
+        );
+        assert_unknown_keys::<PaddleOcrVlBackendOptions>(
+            "candle-paddleocr-vl",
+            &["model-path", "model-id", "hf-revision", "revision", "cache-dir"],
+        );
+        assert_unknown_keys::<GlmOcrBackendOptions>(
+            "candle-glm-ocr",
+            &["layout-mode", "enable-chart-understanding", "cache-dir"],
+        );
+        assert_unknown_keys::<DeepseekOcrBackendOptions>(
+            "candle-deepseek-ocr",
+            &["model-path", "model-id", "hf-revision", "revision", "cache-dir"],
+        );
+
+        let value = serde_json::json!({"cache_dir": "/cache", "hf_revision": "abc", "full_page": true});
+        let options: TrocrBackendOptions = parse_backend_options(Some(&value), "candle-trocr").unwrap();
+        assert_eq!(options.cache_dir.as_deref(), Some("/cache"));
+        assert_eq!(options.hf_revision.as_deref(), Some("abc"));
+        assert_eq!(options.full_page, Some(true));
     }
 
     #[test]
@@ -496,7 +427,7 @@ mod tests {
             .to_string();
         assert!(error.contains("candle-paddleocr-vl backend_options.model_id"));
 
-        let unknown_field = serde_json::json!({"model-path": "/models/deepseek", "versoin": 2});
+        let unknown_field = serde_json::json!({"model_path": "/models/deepseek", "versoin": 2});
         let error = parse_backend_options::<DeepseekOcrBackendOptions>(Some(&unknown_field), "candle-deepseek-ocr")
             .unwrap_err()
             .to_string();
@@ -504,42 +435,34 @@ mod tests {
         assert!(error.contains("candle-deepseek-ocr backend_options"));
     }
 
-    /// xberg#1672: the PDF OCR page path stamps `source_dpi` and `page_rotation_degrees` into
-    /// the shared `backend_options` object for every backend
-    /// (`extractors::pdf::ocr::pipeline::ocr_config_with_page_rotation_hint`).
-    /// `OcrConfig::backend_options`'s own contract says unknown keys are silently ignored, and no
-    /// candle backend option struct declares either field, so both keys must be tolerated here
-    /// too -- not just any unknown key, which `should_reject_invalid_candle_backend_options_with_context`
-    /// above still rejects.
-    ///
-    /// Fails on unfixed code: `deny_unknown_fields` rejects `source_dpi` with `unknown field
-    /// source_dpi, expected one of ...` for every one of the four candle backends.
     #[test]
-    fn should_ignore_pdf_pipeline_hint_keys_in_candle_backend_options() {
-        let hints = serde_json::json!({
-            "source_dpi": 150.0,
-            "page_rotation_degrees": 270,
-            "page_number": 3,
-        });
+    fn should_accept_a_stated_source_dpi_in_candle_backend_options() {
+        let stated = serde_json::json!({"source_dpi": 150.0});
 
-        let trocr: TrocrBackendOptions = parse_backend_options(Some(&hints), "candle-trocr").unwrap();
+        let trocr: TrocrBackendOptions = parse_backend_options(Some(&stated), "candle-trocr").unwrap();
         assert_eq!(trocr, TrocrBackendOptions::default());
 
-        let paddle: PaddleOcrVlBackendOptions = parse_backend_options(Some(&hints), "candle-paddleocr-vl").unwrap();
+        let paddle: PaddleOcrVlBackendOptions = parse_backend_options(Some(&stated), "candle-paddleocr-vl").unwrap();
         assert_eq!(paddle, PaddleOcrVlBackendOptions::default());
 
-        let glm: GlmOcrBackendOptions = parse_backend_options(Some(&hints), "candle-glm-ocr").unwrap();
+        let glm: GlmOcrBackendOptions = parse_backend_options(Some(&stated), "candle-glm-ocr").unwrap();
         assert_eq!(glm, GlmOcrBackendOptions::default());
 
-        let deepseek: DeepseekOcrBackendOptions = parse_backend_options(Some(&hints), "candle-deepseek-ocr").unwrap();
+        let deepseek: DeepseekOcrBackendOptions = parse_backend_options(Some(&stated), "candle-deepseek-ocr").unwrap();
         assert_eq!(deepseek, DeepseekOcrBackendOptions::default());
 
-        // A hint alongside a real option must still combine correctly, not disappear with the
-        // rest of the object.
-        let mixed = serde_json::json!({"source_dpi": 150.0, "page_number": 3, "task": "table"});
+        let mixed = serde_json::json!({"source_dpi": 150.0, "task": "table"});
         let paddle_mixed: PaddleOcrVlBackendOptions =
             parse_backend_options(Some(&mixed), "candle-paddleocr-vl").unwrap();
         assert_eq!(paddle_mixed.task, Some(PaddleOcrVlTaskKind::Table));
+
+        for key in ["page_rotation_degrees", "page_number"] {
+            let error =
+                parse_backend_options::<TrocrBackendOptions>(Some(&serde_json::json!({ key: 2 })), "candle-trocr")
+                    .unwrap_err()
+                    .to_string();
+            assert!(error.contains(&format!("unknown field `{key}`")), "{error}");
+        }
     }
 
     #[test]
@@ -551,26 +474,5 @@ mod tests {
         parse_backend_options::<PaddleOcrVlBackendOptions>(Some(&value), "candle-paddleocr-vl").unwrap();
         parse_backend_options::<GlmOcrBackendOptions>(Some(&value), "candle-glm-ocr").unwrap();
         parse_backend_options::<DeepseekOcrBackendOptions>(Some(&value), "candle-deepseek-ocr").unwrap();
-    }
-
-    #[test]
-    fn should_convert_legacy_config_to_runtime_backend_options() {
-        let config = CandleOcrConfig {
-            model: CandleModelId::PaddleocrVl,
-            device: DevicePreference::Cuda,
-            cache_dir: Some(PathBuf::from("/legacy-cache")),
-            hf_revision: Some("legacy-revision".to_string()),
-            max_new_tokens: 128,
-            temperature: 0.75,
-        };
-        assert_eq!(
-            config.backend_options(),
-            serde_json::json!({
-                "device": "cuda",
-                "cache_dir": "/legacy-cache",
-                "hf_revision": "legacy-revision"
-            })
-        );
-        assert_eq!(config.backend_name(), "candle-paddleocr-vl");
     }
 }

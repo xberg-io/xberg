@@ -860,6 +860,13 @@ fn create_pptx_with_comments(
         zip.start_file(format!("ppt/comments/comment{}.xml", slide_idx + 1), opts)
             .unwrap();
         zip.write_all(cm_xml.as_bytes()).unwrap();
+        zip.start_file(format!("ppt/slides/_rels/slide{}.xml.rels", slide_idx + 1), opts)
+            .unwrap();
+        let slide_rels = format!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments/comment{}.xml"/></Relationships>"#,
+            slide_idx + 1
+        );
+        zip.write_all(slide_rels.as_bytes()).unwrap();
     }
 
     zip.start_file("docProps/core.xml", opts).unwrap();
@@ -1024,4 +1031,22 @@ fn test_for_document_extraction_stops_with_cancelled_when_the_token_is_cancelled
         extract_pptx_from_bytes_for_document(&pptx_bytes, &options, &mut Vec::new(), Some(&token)),
         Err(crate::XbergError::Cancelled)
     ));
+}
+
+#[test]
+fn should_share_the_bytes_of_an_image_part_read_twice() {
+    use crate::extraction::pptx::container::{PptxContainer, SlideIterator};
+
+    let bytes = create_pptx_with_image_slide("text");
+    let container = PptxContainer::from_bytes(&bytes, &Default::default()).expect("container");
+    let mut iterator = SlideIterator::new(container);
+    let slide = iterator
+        .next_slide(&mut Vec::new())
+        .expect("slide read")
+        .expect("one slide");
+
+    let first = iterator.get_slide_images(&slide).expect("images");
+    let second = iterator.get_slide_images(&slide).expect("images");
+
+    assert_eq!(first["rId2"].as_ptr(), second["rId2"].as_ptr());
 }

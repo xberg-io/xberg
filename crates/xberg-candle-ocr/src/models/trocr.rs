@@ -15,10 +15,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::artifacts::{ArtifactRequest, ResolveArtifact};
 use crate::error::Result;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::models::image_processor::{DEFAULT_IMAGE_DECODE_BUDGET, ImageProcessor};
-use crate::{CandleOcrError, CandleOcrOutput, ModelKind};
+use crate::{CandleOcrError, CandleOcrOutput};
 
 #[cfg(not(target_arch = "wasm32"))]
 use candle_core::{DType, Device, Tensor};
@@ -32,6 +33,41 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use tokenizers::Tokenizer;
+
+/// The one tokenizer every variant loads; see `load_shared_tokenizer`.
+const SHARED_TOKENIZER: ArtifactRequest<'static> = ArtifactRequest {
+    repo_id: "ToluClassics/candle-trocr-tokenizer",
+    filename: "tokenizer.json",
+    revision: "7253d6cb8df4b0beed072ff65092a90f22f98a89",
+    sha256: "2f1a555a1ee93656b4e6f67aa75d492a843c225e5ef754bae24c36bd85851cd7",
+};
+
+/// Every checksum-pinned file the TrOCR variants load.
+#[doc(hidden)]
+pub fn pinned_artifacts() -> Vec<ArtifactRequest<'static>> {
+    [
+        TrocrVariant::BasePrinted,
+        TrocrVariant::LargePrinted,
+        TrocrVariant::BaseHandwritten,
+        TrocrVariant::LargeHandwritten,
+        TrocrVariant::LargeHandwrittenGerman,
+    ]
+    .into_iter()
+    .flat_map(|variant| {
+        [
+            ("model.safetensors", variant.model_sha256()),
+            ("config.json", variant.config_sha256()),
+        ]
+        .map(|(filename, sha256)| ArtifactRequest {
+            repo_id: variant.repo_id(),
+            filename,
+            revision: variant.revision(),
+            sha256,
+        })
+    })
+    .chain([SHARED_TOKENIZER])
+    .collect()
+}
 
 /// TrOCR model variant selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +111,19 @@ impl TrocrVariant {
             TrocrVariant::LargeHandwritten => "f07eb3a73a9b06a73141dba2ae1f1671c5c346af",
             TrocrVariant::LargeHandwrittenGerman => "f43d8831af99105e9dbb718fcfc8373c0010174d",
         }
+    }
+
+    /// The `(repository, revision, file)` of every Hub file a load of this variant reads.
+    pub fn hub_files(&self) -> [(&'static str, &'static str, &'static str); 3] {
+        [
+            (self.repo_id(), self.revision(), "model.safetensors"),
+            (self.repo_id(), self.revision(), "config.json"),
+            (
+                SHARED_TOKENIZER.repo_id,
+                SHARED_TOKENIZER.revision,
+                SHARED_TOKENIZER.filename,
+            ),
+        ]
     }
 
     /// Backward-compatible alias for [`Self::revision`].
@@ -135,6 +184,31 @@ struct TrocrFullConfig {
     decoder: trocr::TrOCRConfig,
 }
 
+/// Collect token ids from `next_token` after `start` until it returns `end`, the decode repeats
+/// itself, or `max_steps` ids were added. An answer without `end` is reported as truncated by the
+/// caller.
+#[cfg(not(target_arch = "wasm32"))]
+fn greedy_decode(
+    start: u32,
+    end: u32,
+    max_steps: usize,
+    mut next_token: impl FnMut(&[u32]) -> Result<u32>,
+) -> Result<Vec<u32>> {
+    let mut token_ids = vec![start];
+    for _ in 0..max_steps {
+        let token = next_token(&token_ids)?;
+        token_ids.push(token);
+        if token == end {
+            break;
+        }
+        if let Some(period) = crate::generation::stop_if_degenerate(&mut token_ids) {
+            tracing::debug!(period, "TrOCR: decode stopped on a repeating tail");
+            break;
+        }
+    }
+    Ok(token_ids)
+}
+
 /// TrOCR engine combining encoder and decoder.
 #[cfg(not(target_arch = "wasm32"))]
 pub struct TrocrEngine {
@@ -144,6 +218,8 @@ pub struct TrocrEngine {
     tokenizer: Tokenizer,
     decoder_start_token_id: u32,
     eos_token_id: u32,
+    /// Size of the decoder's position table: no decode can take more steps.
+    max_decode_steps: usize,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -152,35 +228,28 @@ pub struct TrocrEngine {
 }
 
 impl TrocrEngine {
-    /// Create a new TrOCR engine for the given variant and device.
+    /// Load a pinned TrOCR variant, taking its files from `resolve`.
     ///
     /// # Arguments
     ///
     /// * `variant` - Which TrOCR variant to load
     /// * `device` - Candle compute device (CPU, CUDA, Metal)
-    ///
-    /// # Returns
-    ///
-    /// A ready-to-use TrOCR engine with tokenizer.
+    /// * `revision` - `None` or the variant's pinned revision
+    /// * `resolve` - Returns the local path of each pinned model file
     ///
     /// # Errors
     ///
-    /// - Model weight download or loading fails
+    /// - `revision` is not the pinned one
+    /// - `resolve` fails, or weight loading fails
     /// - Config parsing fails
     /// - Tokenizer loading fails
-    /// - Device initialization fails
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn new(variant: TrocrVariant, device: Device) -> Result<Self> {
-        Self::new_with_hf(variant, device, None, None)
-    }
-
-    /// Load a pinned TrOCR variant with optional Hugging Face cache settings.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn new_with_hf(
+    #[doc(hidden)]
+    pub fn load(
         variant: TrocrVariant,
         device: Device,
-        cache_dir: Option<&std::path::Path>,
         revision: Option<&str>,
+        resolve: &ResolveArtifact<'_>,
     ) -> Result<Self> {
         tracing::info!("Loading TrOCR variant: {}", variant);
 
@@ -192,13 +261,12 @@ impl TrocrEngine {
                 "{variant} is checksum-pinned to revision {pinned_revision}; requested {revision}"
             )));
         }
-        let model_file = crate::download_guard::hf_download(
-            &repo_id,
-            "model.safetensors",
+        let model_file = resolve(&ArtifactRequest {
+            repo_id: &repo_id,
+            filename: "model.safetensors",
             revision,
-            cache_dir,
-            variant.model_sha256(),
-        )
+            sha256: variant.model_sha256(),
+        })
         .map_err(|e| {
             CandleOcrError::ModelLoadFailed(format!(
                 "Failed to download model weights for {} (revision {}): {}",
@@ -208,11 +276,15 @@ impl TrocrEngine {
 
         tracing::info!("Downloaded model weights to: {}", model_file.display());
 
-        let config_file =
-            crate::download_guard::hf_download(&repo_id, "config.json", revision, cache_dir, variant.config_sha256())
-                .map_err(|e| {
-                CandleOcrError::ModelLoadFailed(format!("Failed to download config.json for {}: {}", variant, e))
-            })?;
+        let config_file = resolve(&ArtifactRequest {
+            repo_id: &repo_id,
+            filename: "config.json",
+            revision,
+            sha256: variant.config_sha256(),
+        })
+        .map_err(|e| {
+            CandleOcrError::ModelLoadFailed(format!("Failed to download config.json for {}: {}", variant, e))
+        })?;
 
         let config_str = std::fs::read_to_string(&config_file)
             .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Failed to read config.json: {}", e)))?;
@@ -233,7 +305,7 @@ impl TrocrEngine {
         let model = trocr::TrOCRModel::new(&full_config.encoder, &full_config.decoder, vb)
             .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Failed to build TrOCR model: {}", e)))?;
 
-        let tokenizer = load_shared_tokenizer(cache_dir)?;
+        let tokenizer = load_shared_tokenizer(resolve)?;
 
         tracing::info!("TrOCR {} initialized successfully", variant);
 
@@ -244,89 +316,74 @@ impl TrocrEngine {
             tokenizer,
             decoder_start_token_id: full_config.decoder.decoder_start_token_id,
             eos_token_id: full_config.decoder.eos_token_id,
+            max_decode_steps: full_config.decoder.max_position_embeddings,
         })
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub fn new(variant: TrocrVariant, _device: candle_core::Device) -> Result<Self> {
+    #[doc(hidden)]
+    pub fn load(
+        _variant: TrocrVariant,
+        _device: candle_core::Device,
+        _revision: Option<&str>,
+        _resolve: &ResolveArtifact<'_>,
+    ) -> Result<Self> {
         Err(CandleOcrError::UnsupportedConfig(
             "TrOCR not available on WASM: requires HF Hub API and native compute".to_string(),
         ))
     }
 
-    /// Autoregressively decode token ids from `encoder_hidden_states`, one token per iteration,
-    /// stopping at `eos_token_id` or 1000 iterations. Split out of [`Self::process_image`] to
-    /// keep that function under the workspace line-count limit. ~keep
+    /// Autoregressively decode token ids from `encoder_hidden_states`, one token per iteration.
+    /// Split out of [`Self::process_image`] to keep that function under the workspace line-count
+    /// limit. ~keep
     fn decode_tokens(
         &self,
         model: &mut trocr::TrOCRModel,
         encoder_hidden_states: &Tensor,
         should_stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<Vec<u32>> {
-        let decoder_start_token_id = self.decoder_start_token_id;
-        let eos_token_id = self.eos_token_id;
-
-        let mut token_ids = vec![decoder_start_token_id];
-
         let mut logits_processor = candle_transformers::generation::LogitsProcessor::new(1337, None, None);
 
         tracing::debug!(
-            start_token = decoder_start_token_id,
-            eos_token = eos_token_id,
+            start_token = self.decoder_start_token_id,
+            eos_token = self.eos_token_id,
             "TrOCR: beginning decoding loop"
         );
 
-        for index in 0..1000 {
-            crate::error::check_stop(should_stop)?;
-            let context_size = if index >= 1 { 1 } else { token_ids.len() };
-            let start_pos = token_ids.len().saturating_sub(context_size);
-            let input_ids = Tensor::new(&token_ids[start_pos..], &self.device)
-                .map_err(|e| CandleOcrError::InferenceFailed(format!("Token tensor creation failed: {}", e)))?
-                .unsqueeze(0)
-                .map_err(|e| CandleOcrError::InferenceFailed(format!("Token unsqueeze failed: {}", e)))?;
+        greedy_decode(
+            self.decoder_start_token_id,
+            self.eos_token_id,
+            self.max_decode_steps,
+            |token_ids| {
+                crate::error::check_stop(should_stop)?;
+                // The decoder caches earlier positions, so each step feeds only the newest id.
+                let start_pos = token_ids.len() - 1;
+                let input_ids = Tensor::new(&token_ids[start_pos..], &self.device)
+                    .map_err(|e| CandleOcrError::InferenceFailed(format!("Token tensor creation failed: {}", e)))?
+                    .unsqueeze(0)
+                    .map_err(|e| CandleOcrError::InferenceFailed(format!("Token unsqueeze failed: {}", e)))?;
 
-            let logits = model
-                .decode(&input_ids, encoder_hidden_states, start_pos)
-                .map_err(|e| CandleOcrError::InferenceFailed(format!("Decoder forward failed: {}", e)))?;
+                let logits = model
+                    .decode(&input_ids, encoder_hidden_states, start_pos)
+                    .map_err(|e| CandleOcrError::InferenceFailed(format!("Decoder forward failed: {}", e)))?;
 
-            let logits = logits
-                .squeeze(0)
-                .map_err(|e| CandleOcrError::InferenceFailed(format!("Logits squeeze(0) failed: {}", e)))?;
-            let logits = logits
-                .get(
-                    logits
-                        .dim(0)
-                        .map_err(|e| CandleOcrError::InferenceFailed(format!("Logits dim(0) failed: {}", e)))?
-                        - 1,
-                )
-                .map_err(|e| CandleOcrError::InferenceFailed(format!("Logits indexing failed: {}", e)))?;
+                let logits = logits
+                    .squeeze(0)
+                    .map_err(|e| CandleOcrError::InferenceFailed(format!("Logits squeeze(0) failed: {}", e)))?;
+                let logits = logits
+                    .get(
+                        logits
+                            .dim(0)
+                            .map_err(|e| CandleOcrError::InferenceFailed(format!("Logits dim(0) failed: {}", e)))?
+                            - 1,
+                    )
+                    .map_err(|e| CandleOcrError::InferenceFailed(format!("Logits indexing failed: {}", e)))?;
 
-            let token = logits_processor
-                .sample(&logits)
-                .map_err(|e| CandleOcrError::InferenceFailed(format!("Token sampling failed: {}", e)))?;
-
-            token_ids.push(token);
-
-            if index < 5 {
-                tracing::trace!(
-                    iteration = index,
-                    token = token,
-                    num_tokens = token_ids.len(),
-                    "TrOCR: decode iteration"
-                );
-            }
-
-            if token == eos_token_id {
-                tracing::debug!(
-                    iterations = index + 1,
-                    num_tokens = token_ids.len(),
-                    "TrOCR: reached EOS token"
-                );
-                break;
-            }
-        }
-
-        Ok(token_ids)
+                logits_processor
+                    .sample(&logits)
+                    .map_err(|e| CandleOcrError::InferenceFailed(format!("Token sampling failed: {}", e)))
+            },
+        )
     }
 
     /// Process a single image and extract text via OCR.
@@ -423,17 +480,13 @@ impl TrocrEngine {
             is_structured_markdown: false,
             confidence: None,
             output_repaired: false,
+            truncated: crate::stopped_early(&token_ids, &[self.eos_token_id]),
         })
     }
 
     /// Get the variant this engine was initialized with.
     pub fn variant(&self) -> TrocrVariant {
         self.variant
-    }
-
-    /// Get model kind identifier for telemetry.
-    pub fn model_kind(&self) -> ModelKind {
-        ModelKind::Trocr
     }
 }
 
@@ -442,15 +495,9 @@ impl TrocrEngine {
 /// The German fine-tune's `tokenizer.json` has identical vocabulary and merges to the
 /// pinned repository here, so one checksum-pinned copy serves all variants. ~keep
 #[cfg(not(target_arch = "wasm32"))]
-fn load_shared_tokenizer(cache_dir: Option<&std::path::Path>) -> Result<Tokenizer> {
-    let tokenizer_file = crate::download_guard::hf_download(
-        "ToluClassics/candle-trocr-tokenizer",
-        "tokenizer.json",
-        "7253d6cb8df4b0beed072ff65092a90f22f98a89",
-        cache_dir,
-        "2f1a555a1ee93656b4e6f67aa75d492a843c225e5ef754bae24c36bd85851cd7",
-    )
-    .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Failed to download tokenizer: {}", e)))?;
+fn load_shared_tokenizer(resolve: &ResolveArtifact<'_>) -> Result<Tokenizer> {
+    let tokenizer_file = resolve(&SHARED_TOKENIZER)
+        .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Failed to download tokenizer: {}", e)))?;
 
     Tokenizer::from_file(&tokenizer_file)
         .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Failed to load tokenizer: {}", e)))
@@ -534,46 +581,16 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    #[ignore]
-    fn test_engine_creation() {
-        let device = Device::Cpu;
-        let engine = TrocrEngine::new(TrocrVariant::BasePrinted, device).expect("Engine creation failed");
-        assert_eq!(engine.variant(), TrocrVariant::BasePrinted);
-        assert_eq!(engine.model_kind(), ModelKind::Trocr);
-    }
+    fn a_decode_without_an_end_token_is_bounded_and_reported_truncated() {
+        let distinct = greedy_decode(0, 2, 512, |ids| Ok(10 + ids.len() as u32)).unwrap();
+        assert_eq!(distinct.len(), 513);
+        assert!(crate::stopped_early(&distinct, &[2]));
 
-    #[test]
-    #[ignore]
-    fn test_inference_on_real_image() {
-        use std::fs;
-        use std::path::Path;
+        let repeating = greedy_decode(0, 2, 512, |_| Ok(7)).unwrap();
+        assert_eq!(repeating, vec![0, 7]);
 
-        let image_path = Path::new("../../test_documents/images/ocr_image.jpg");
-        if !image_path.exists() {
-            tracing::warn!(
-                "Test image not found at {}; skipping real inference test",
-                image_path.display()
-            );
-            return;
-        }
-
-        let image_bytes = fs::read(image_path).expect("Failed to read test image");
-
-        let device = Device::Cpu;
-        let engine = TrocrEngine::new(TrocrVariant::BasePrinted, device).expect("Failed to create TrOCR engine");
-
-        let result = engine.process_image(&image_bytes).expect("OCR inference failed");
-
-        assert!(!result.content.is_empty(), "OCR returned empty text");
-
-        let has_letter = result.content.chars().any(|c| c.is_ascii_alphabetic());
-        assert!(
-            has_letter,
-            "OCR output contains no ASCII letters. Got: {}",
-            result.content
-        );
-
-        println!("OCR Result:\n{}", result.content);
+        assert_eq!(greedy_decode(0, 2, 512, |_| Ok(2)).unwrap(), vec![0, 2]);
     }
 }

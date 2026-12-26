@@ -3,6 +3,7 @@
 //! This module handles opening PPTX files, reading files from the ZIP archive,
 //! finding slide paths, and iterating through slides.
 
+use bytes::Bytes;
 use std::collections::HashMap;
 use std::io::{Cursor, Read, Seek};
 use std::path::Path;
@@ -10,38 +11,26 @@ use zip::ZipArchive;
 
 use super::elements::{Slide, SlideElement};
 use super::image_handling::get_full_image_path;
+use super::parser::MAX_SHAPE_NESTING;
+use super::slide_order::{SlideOrder, is_slide_part, resolve_slide_order};
 use crate::core::diagnostics::push_warning;
 use crate::error::{Result, XbergError};
-use crate::extractors::security::{SecurityLimits, ZipBombValidator};
+use crate::extraction::package::{Package, optional};
+use crate::extractors::security::SecurityLimits;
 use crate::types::ProcessingWarning;
 use crate::utils::xml_utils::{is_xml_part, package_xml_to_utf8};
 
-/// Maximum bytes read from a single PPTX zip member (slide XML, relationship
-/// XML, chart/diagram part, or embedded image).
-///
-/// The pinned `zip` crate (`zip-2.4.2/src/read.rs:444`) wraps a decompressed entry in
-/// `Crc32Reader::new(Decompressor::new(..), crc32, ..)` with no `Take` on the
-/// decompressed side -- only the *compressed* stream is bounded, and the CRC is
-/// checked at EOF, i.e. after the whole entry is already in memory. A member's
-/// declared uncompressed size (what `ZipBombValidator`/`check_entry_count` see from
-/// the central directory) is therefore not a bound on what reading it actually
-/// produces: deflate can expand a small compressed payload by roughly 1032:1. Bounding
-/// every `read_to_end` call with `Read::take` (the same pattern as
-/// `docx::MAX_UNCOMPRESSED_FILE_SIZE` and `hwpx::MAX_HWPX_MEMBER_SIZE`) is what actually
-/// caps memory here.
-const MAX_PPTX_MEMBER_SIZE: u64 = 100 * 1024 * 1024;
-
 pub(super) struct PptxContainer<R: Read + Seek> {
-    pub(super) archive: ZipArchive<R>,
-    slide_paths: Vec<String>,
+    pub(super) package: Package<R>,
+    slides: SlideOrder,
 }
 
 impl PptxContainer<std::fs::File> {
     /// `limits` is the caller's configured `SecurityLimits` (see
     /// `PptxExtractionOptions::security_limits`), not hardcoded ceilings.
     ///
-    /// `check_entry_count` and [`ZipBombValidator::validate`] both run here, once per
-    /// open. They are not redundant: `check_entry_count` produces the specific
+    /// `check_entry_count` and `ZipBombValidator::validate` (inside [`Package::new`]) both run
+    /// here, once per open. They are not redundant: `check_entry_count` produces the specific
     /// entry-count error message existing callers assert on, while `ZipBombValidator`
     /// additionally bounds aggregate declared uncompressed size and compression ratio,
     /// neither of which PPTX checked before (GH gap: PPTX had no ratio/size check at
@@ -50,7 +39,7 @@ impl PptxContainer<std::fs::File> {
         // IO errors must bubble up unchanged - file access issues need user reports ~keep
         let file = std::fs::File::open(path)?;
 
-        let mut archive = match ZipArchive::new(file) {
+        let archive = match ZipArchive::new(file) {
             Ok(arc) => arc,
             Err(zip::result::ZipError::Io(io_err)) => return Err(io_err.into()), // Bubble up IO errors ~keep
             Err(e) => {
@@ -61,11 +50,11 @@ impl PptxContainer<std::fs::File> {
             }
         };
         check_entry_count(&archive, limits.max_files_in_archive)?;
-        ZipBombValidator::new(limits.clone()).validate(&mut archive)?;
+        let mut package = Package::new(archive, limits)?;
 
-        let slide_paths = Self::find_slide_paths(&mut archive)?;
+        let slides = Self::find_slides(&mut package)?;
 
-        Ok(Self { archive, slide_paths })
+        Ok(Self { package, slides })
     }
 }
 
@@ -78,7 +67,7 @@ impl<'a> PptxContainer<Cursor<&'a [u8]>> {
     pub(super) fn from_bytes(data: &'a [u8], limits: &SecurityLimits) -> Result<Self> {
         let cursor = Cursor::new(data);
 
-        let mut archive = match ZipArchive::new(cursor) {
+        let archive = match ZipArchive::new(cursor) {
             Ok(arc) => arc,
             Err(zip::result::ZipError::Io(io_err)) => return Err(io_err.into()), // Bubble up IO errors ~keep
             Err(e) => {
@@ -89,11 +78,11 @@ impl<'a> PptxContainer<Cursor<&'a [u8]>> {
             }
         };
         check_entry_count(&archive, limits.max_files_in_archive)?;
-        ZipBombValidator::new(limits.clone()).validate(&mut archive)?;
+        let mut package = Package::new(archive, limits)?;
 
-        let slide_paths = Self::find_slide_paths(&mut archive)?;
+        let slides = Self::find_slides(&mut package)?;
 
-        Ok(Self { archive, slide_paths })
+        Ok(Self { package, slides })
     }
 }
 
@@ -103,8 +92,8 @@ impl<'a> PptxContainer<Cursor<&'a [u8]>> {
 /// truncate a list of independent embedded files and preserve partial results, the
 /// top-level container cannot: slide/relationship resolution depends on specific named
 /// parts (`ppt/presentation.xml`, `ppt/_rels/...`) that may not survive an arbitrary
-/// truncation of the ZIP's central directory. Erroring out here matches the sibling
-/// DOCX container check (`extraction::docx::parser::validate_archive_security`).
+/// truncation of the ZIP's central directory. Erroring out here matches the DOCX
+/// container, whose [`Package::open`] rejects the same excess.
 fn check_entry_count<R: Read + Seek>(archive: &ZipArchive<R>, max_entries: usize) -> Result<()> {
     if archive.len() > max_entries {
         return Err(XbergError::validation(format!(
@@ -127,77 +116,49 @@ fn part_contents(path: &str, contents: Vec<u8>) -> Vec<u8> {
 
 impl<R: Read + Seek> PptxContainer<R> {
     pub(super) fn slide_paths(&self) -> &[String] {
-        &self.slide_paths
+        &self.slides.paths
+    }
+
+    /// `p:sldId/@id` to the 1-indexed position of that slide in [`Self::slide_paths`].
+    pub(super) fn slide_id_positions(&self) -> &HashMap<u32, u32> {
+        &self.slides.id_positions
+    }
+
+    /// The warnings raised while ordering the slides; a second call returns none.
+    pub(super) fn take_slide_order_warnings(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.slides.warnings)
     }
 
     pub(super) fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
-        match self.archive.by_name(path) {
-            Ok(file) => {
-                let mut contents = Vec::new();
-                // IO errors must bubble up - file read issues need user reports ~keep
-                file.take(MAX_PPTX_MEMBER_SIZE).read_to_end(&mut contents)?;
-                Ok(part_contents(path, contents))
-            }
-            Err(zip::result::ZipError::FileNotFound) => {
-                Err(XbergError::parsing("File not found in archive".to_string()))
-            }
-            Err(zip::result::ZipError::Io(io_err)) => Err(io_err.into()), // Bubble up IO errors ~keep
-            Err(e) => Err(XbergError::parsing(format!("Zip error: {}", e))),
-        }
+        Self::read_part(&mut self.package, path)
     }
 
     pub(super) fn get_slide_rels_path(&self, slide_path: &str) -> String {
         super::image_handling::get_slide_rels_path(slide_path)
     }
 
-    fn find_slide_paths(archive: &mut ZipArchive<R>) -> Result<Vec<String>> {
-        if let Ok(rels_data) = Self::read_file_from_archive(archive, "ppt/_rels/presentation.xml.rels")
-            && let Ok(paths) = super::parser::parse_presentation_rels(&rels_data)
-        {
-            return Ok(paths);
-        }
-
-        let mut slide_paths = Vec::new();
-        for i in 0..archive.len() {
-            if let Ok(file) = archive.by_index(i) {
-                let name = file
-                    .name()
-                    .map_err(|error| XbergError::parsing(format!("Invalid ZIP entry name: {error}")))?;
-                if name.starts_with("ppt/slides/slide") && name.ends_with(".xml") {
-                    slide_paths.push(name.into_owned());
-                }
-            }
-        }
-
-        slide_paths.sort_by(|a, b| {
-            fn slide_num(s: &str) -> u32 {
-                s.rsplit('/')
-                    .next()
-                    .unwrap_or("")
-                    .strip_prefix("slide")
-                    .unwrap_or("")
-                    .strip_suffix(".xml")
-                    .unwrap_or("")
-                    .parse()
-                    .unwrap_or(u32::MAX)
-            }
-            slide_num(a).cmp(&slide_num(b))
-        });
-        Ok(slide_paths)
+    fn find_slides(package: &mut Package<R>) -> Result<SlideOrder> {
+        let presentation = optional(Self::read_part(package, "ppt/presentation.xml"))?;
+        let rels = optional(Self::read_part(package, "ppt/_rels/presentation.xml.rels"))?;
+        let part_names = package
+            .archive_mut()
+            .file_names()
+            .filter_map(std::result::Result::ok)
+            .filter(|name| is_slide_part(name))
+            .map(|name| name.into_owned())
+            .collect();
+        Ok(resolve_slide_order(
+            presentation.as_deref(),
+            rels.as_deref(),
+            part_names,
+        ))
     }
 
-    fn read_file_from_archive(archive: &mut ZipArchive<R>, path: &str) -> Result<Vec<u8>> {
-        let file = match archive.by_name(path) {
-            Ok(f) => f,
-            Err(zip::result::ZipError::Io(io_err)) => return Err(io_err.into()), // Bubble up IO errors ~keep
-            Err(e) => {
-                return Err(XbergError::parsing(format!("Failed to read file from archive: {}", e)));
-            }
-        };
-        let mut contents = Vec::new();
-        // IO errors must bubble up - file read issues need user reports ~keep
-        file.take(MAX_PPTX_MEMBER_SIZE).read_to_end(&mut contents)?;
-        Ok(part_contents(path, contents))
+    fn read_part(package: &mut Package<R>, path: &str) -> Result<Vec<u8>> {
+        package
+            .read_member(path)?
+            .map(|contents| part_contents(path, contents))
+            .ok_or_else(|| XbergError::parsing("File not found in archive".to_string()))
     }
 }
 
@@ -205,6 +166,9 @@ pub(super) struct SlideIterator<R: Read + Seek> {
     container: PptxContainer<R>,
     current_index: usize,
     total_slides: usize,
+    /// Image parts already read, by part path, so a part shown many times is read once and its
+    /// bytes are shared.
+    images: ahash::AHashMap<String, Bytes>,
 }
 
 impl<R: Read + Seek> SlideIterator<R> {
@@ -214,11 +178,17 @@ impl<R: Read + Seek> SlideIterator<R> {
             container,
             current_index: 0,
             total_slides,
+            images: ahash::AHashMap::new(),
         }
     }
 
     pub(super) fn slide_count(&self) -> usize {
         self.total_slides
+    }
+
+    /// The package, for the reads that follow the slide loop.
+    pub(super) fn container_mut(&mut self) -> &mut PptxContainer<R> {
+        &mut self.container
     }
 
     /// Read and parse the next slide, skipping (and warning about) any slide
@@ -232,6 +202,7 @@ impl<R: Read + Seek> SlideIterator<R> {
 
             let xml_data = match self.container.read_file(&slide_path) {
                 Ok(data) => data,
+                Err(error @ XbergError::Security { .. }) => return Err(error),
                 Err(e) => {
                     push_warning(
                         warnings,
@@ -246,7 +217,7 @@ impl<R: Read + Seek> SlideIterator<R> {
             };
 
             let rels_path = self.container.get_slide_rels_path(&slide_path);
-            let rels_data = self.container.read_file(&rels_path).ok();
+            let rels_data = optional(self.container.read_file(&rels_path))?;
 
             let mut slide = match Slide::from_xml(slide_number, &xml_data, rels_data.as_deref()) {
                 Ok(slide) => slide,
@@ -263,13 +234,24 @@ impl<R: Read + Seek> SlideIterator<R> {
                 }
             };
 
+            if slide.nesting_truncated {
+                push_warning(
+                    warnings,
+                    "pptx",
+                    format!(
+                        "Slide shapes are nested deeper than {MAX_SHAPE_NESTING} levels; the text below that \
+                         depth was kept without its structure"
+                    ),
+                );
+            }
+
             Self::resolve_graphic_frame_text(
                 &mut self.container,
                 &mut slide.elements,
                 &slide.rel_targets,
                 &slide_path,
                 warnings,
-            );
+            )?;
 
             return Ok(Some(slide));
         }
@@ -287,7 +269,7 @@ impl<R: Read + Seek> SlideIterator<R> {
         rel_targets: &ahash::AHashMap<String, String>,
         slide_path: &str,
         warnings: &mut Vec<ProcessingWarning>,
-    ) {
+    ) -> Result<()> {
         for elem in elements.iter_mut() {
             match elem {
                 SlideElement::Chart(chart_ref, _) => {
@@ -307,6 +289,7 @@ impl<R: Read + Seek> SlideIterator<R> {
                                 ),
                             ),
                         },
+                        Err(error @ XbergError::Security { .. }) => return Err(error),
                         Err(e) => push_warning(
                             warnings,
                             "pptx",
@@ -334,6 +317,7 @@ impl<R: Read + Seek> SlideIterator<R> {
                                 ),
                             ),
                         },
+                        Err(error @ XbergError::Security { .. }) => return Err(error),
                         Err(e) => push_warning(
                             warnings,
                             "pptx",
@@ -347,18 +331,28 @@ impl<R: Read + Seek> SlideIterator<R> {
                 _ => {}
             }
         }
+        Ok(())
     }
 
-    pub(super) fn get_slide_images(&mut self, slide: &Slide) -> Result<HashMap<String, Vec<u8>>> {
+    pub(super) fn get_slide_images(&mut self, slide: &Slide) -> Result<HashMap<String, Bytes>> {
         let mut image_data = HashMap::new();
 
         for img_ref in &slide.images {
             let slide_path = &self.container.slide_paths()[slide.slide_number as usize - 1];
             let full_path = get_full_image_path(slide_path, &img_ref.target);
 
-            if let Ok(data) = self.container.read_file(&full_path) {
-                image_data.insert(img_ref.id.clone(), data);
-            }
+            let data = match self.images.get(&full_path) {
+                Some(data) => data.clone(),
+                None => {
+                    let Some(data) = optional(self.container.read_file(&full_path))? else {
+                        continue;
+                    };
+                    let data = Bytes::from(data);
+                    self.images.insert(full_path, data.clone());
+                    data
+                }
+            };
+            image_data.insert(img_ref.id.clone(), data);
         }
 
         Ok(image_data)
@@ -419,51 +413,92 @@ mod tests {
         );
     }
 
-    /// `check_entry_count` only inspects the ZIP central directory (entry sizes as
-    /// *declared*, never decompressed); it has no way to bound what a single member
-    /// actually expands to when read. This builds one oversized member (padded past
-    /// `MAX_PPTX_MEMBER_SIZE` with a marker after the cap) and proves `read_file`
-    /// itself stops at the cap: without `Read::take(MAX_PPTX_MEMBER_SIZE)` in
-    /// `read_file`, the whole member -- including the post-cap marker -- would come
-    /// back.
     #[test]
-    fn test_read_file_bounds_an_oversized_member() {
-        let marker_before = b"BEFORE-CAP";
-        let marker_after = b"AFTER-CAP-MARKER";
-        let padding_len = MAX_PPTX_MEMBER_SIZE as usize + 4096 - marker_before.len() - marker_after.len();
-        let mut payload = Vec::with_capacity(MAX_PPTX_MEMBER_SIZE as usize + 4096);
-        payload.extend_from_slice(marker_before);
-        payload.extend(vec![b'x'; padding_len]);
-        payload.extend_from_slice(marker_after);
-
+    fn a_member_over_the_configured_limit_is_a_security_error() {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let options = zip::write::FileOptions::<()>::default().compression_method(zip::CompressionMethod::Stored);
         zip.start_file("ppt/slides/oversized.bin", options).unwrap();
-        zip.write_all(&payload).unwrap();
+        zip.write_all(&[b'x'; 65]).unwrap();
         let data = zip.finish().unwrap().into_inner();
 
         let limits = SecurityLimits {
-            max_files_in_archive: 10,
+            max_content_size: 64,
             ..Default::default()
         };
-        let mut container =
-            PptxContainer::from_bytes(&data, &limits).expect("archive under the entry-count limit opens");
-        let contents = container
-            .read_file("ppt/slides/oversized.bin")
-            .expect("a truncated read must still succeed, not error");
+        let mut container = PptxContainer::from_bytes(&data, &limits).expect("the archive opens");
 
-        assert_eq!(
-            contents.len(),
-            MAX_PPTX_MEMBER_SIZE as usize,
-            "read_file must stop at exactly MAX_PPTX_MEMBER_SIZE bytes"
-        );
-        assert!(
-            contents.starts_with(marker_before),
-            "content before the cap must be preserved"
-        );
-        assert!(
-            !contents.ends_with(marker_after.as_slice()),
-            "content after the cap must never be read; finding the marker means the read was not bounded"
-        );
+        let error = container.read_file("ppt/slides/oversized.bin").unwrap_err();
+
+        assert!(matches!(error, XbergError::Security { .. }), "{error:?}");
+    }
+
+    /// One slide that links a chart, a diagram, a picture, notes and a comment.
+    fn deck_with_every_optional_part() -> Vec<u8> {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld><p:spTree>
+            <p:graphicFrame><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId2"/></a:graphicData></a:graphic></p:graphicFrame>
+            <p:graphicFrame><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" r:dm="rId3"/></a:graphicData></a:graphic></p:graphicFrame>
+            <p:pic><p:blipFill><a:blip r:embed="rId4"/></p:blipFill></p:pic>
+        </p:spTree></p:cSld></p:sld>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+            <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/>
+            <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/>
+            <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/>
+            <Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/>
+            <Relationship Id="rId6" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments/comment1.xml"/>
+        </Relationships>"#;
+        crate::extraction::pptx::tests::build_single_slide_pptx(
+            slide,
+            Some(rels),
+            &[
+                ("ppt/charts/chart1.xml", b"<chartSpace/>"),
+                ("ppt/diagrams/data1.xml", b"<dataModel/>"),
+                ("ppt/media/image1.png", b"\x89PNG"),
+                ("ppt/notesSlides/notesSlide1.xml", b"<notes/>"),
+                ("ppt/comments/comment1.xml", b"<cmLst/>"),
+                ("ppt/commentAuthors.xml", b"<cmAuthorLst/>"),
+                ("ppt/authors.xml", b"<authorLst/>"),
+                ("docProps/custom.xml", b"<Properties/>"),
+            ],
+        )
+    }
+
+    #[test]
+    fn an_oversized_part_of_a_deck_is_a_security_error() {
+        use crate::extraction::package::test_support::{pad_member, tight_limits};
+        use crate::extraction::pptx::{PptxExtractionOptions, extract_pptx_from_bytes};
+
+        let deck = deck_with_every_optional_part();
+        let options = PptxExtractionOptions {
+            security_limits: tight_limits(),
+            ..Default::default()
+        };
+        let extract = |data: &[u8]| extract_pptx_from_bytes(data, &options, &mut Vec::new());
+        let intact = extract(&deck).expect("the deck reads under the limit");
+        assert_eq!(intact.images.len(), 1);
+
+        let mut parts = vec![
+            "ppt/presentation.xml",
+            "ppt/_rels/presentation.xml.rels",
+            "ppt/slides/slide1.xml",
+            "ppt/slides/_rels/slide1.xml.rels",
+            "ppt/charts/chart1.xml",
+            "ppt/diagrams/data1.xml",
+            "ppt/media/image1.png",
+            "ppt/notesSlides/notesSlide1.xml",
+            "ppt/comments/comment1.xml",
+            "ppt/commentAuthors.xml",
+            "ppt/authors.xml",
+        ];
+        if cfg!(feature = "office") {
+            parts.extend(["docProps/core.xml", "docProps/app.xml", "docProps/custom.xml"]);
+        }
+        for part in parts {
+            let result = extract(&pad_member(&deck, part));
+            assert!(
+                matches!(result, Err(XbergError::Security { .. })),
+                "{part}: {:?}",
+                result.map(|extraction| extraction.content)
+            );
+        }
     }
 }

@@ -18,12 +18,12 @@
 //! only (see `split_and_extract` in `alef.toml` `[crates.exclude]`).
 
 use std::borrow::Cow;
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 
 use crate::cancellation::ExtractOptions;
 use crate::core::config::{ExtractInput, ExtractionConfig};
 use crate::error::XbergError;
-use crate::types::{Chunk, DocumentCounts, ExtractedDocument, ProcessingWarning};
+use crate::types::{Chunk, DocumentCounts, ExtractedDocument, PageBoundary, ProcessingWarning};
 use crate::{Result, core};
 
 /// How to partition a multi-document PDF before extraction.
@@ -68,29 +68,30 @@ pub struct SplitSegment {
 /// partitioned into segments according to `config.strategy`. Page/table/image
 /// attribution is preserved in the original page coordinate system.
 ///
+/// With chunking enabled, a segment's `content` is the matching slice of the document
+/// rendering (in the requested output format), and every chunk's `byte_start`/`byte_end`
+/// refer to that segment `content`. Where a page's text cannot be found exactly in the
+/// rendering, the edge between two segments is estimated. A chunk that crosses a segment
+/// edge is cut there and loses its vectors and token count. A chunk whose text cannot be
+/// found in the segment is dropped, with a `split:chunking` processing warning.
+///
+/// A segment's `metadata.pages.boundaries` index the segment `content`.
+///
 /// # Errors
 ///
 /// - [`XbergError::UnsupportedFormat`] if `bytes` is not a PDF (PDF is the only
 ///   page-addressable format supported today).
 /// - [`XbergError::Validation`] for an empty document, invalid page ranges, or
 ///   `Auto` requested without the `heuristics` feature.
+/// - [`XbergError::Cancelled`] when `options.cancel` is cancelled.
 /// - Any error propagated from the underlying single-document extraction.
-pub async fn split_and_extract(bytes: &[u8], config: &SplitConfig) -> Result<Vec<SplitSegment>> {
-    split_and_extract_with_options(bytes, config, &ExtractOptions::default()).await
-}
-
-/// [`split_and_extract`] with per-call [`ExtractOptions`].
-///
-/// # Errors
-///
-/// The errors of [`split_and_extract`], plus [`XbergError::Cancelled`] when `options.cancel` is cancelled.
-#[cfg_attr(alef, alef(skip))]
-pub async fn split_and_extract_with_options(
+pub async fn split_and_extract(
     bytes: &[u8],
     config: &SplitConfig,
     options: &ExtractOptions,
 ) -> Result<Vec<SplitSegment>> {
-    let mime = core::mime::detect_mime_type_from_bytes(bytes)?;
+    let limits = config.extraction.security_limits.clone().unwrap_or_default();
+    let mime = core::mime::detect_mime_type_from_bytes_with_limits(bytes, &limits)?;
     if mime != "application/pdf" {
         return Err(XbergError::UnsupportedFormat(format!(
             "split_and_extract currently supports PDF only, got {mime}"
@@ -129,10 +130,12 @@ pub async fn split_and_extract_with_options(
     // must be treated as describing the whole source document; see its doc comment.
     let warnings = deduped_split_warnings(&doc.processing_warnings);
 
+    let page_spans = document_page_spans(&doc);
+
     Ok(ranges
         .iter()
         .enumerate()
-        .map(|(index, range)| sub_document_for_range(&doc, range, index == 0, &warnings))
+        .map(|(index, range)| sub_document_for_range(&doc, page_spans.as_deref(), range, index == 0, &warnings))
         .collect())
 }
 
@@ -229,8 +232,8 @@ fn auto_ranges(_doc: &ExtractedDocument, _total_pages: u32) -> Result<Vec<RangeI
 ///   optional and unset (e.g. a `form_field` with `page: None`) cannot be excluded
 ///   safely, so they are included in *every* segment rather than dropped.
 /// - **Whole-document descriptive/scalar fields** (`detected_languages`,
-///   `quality_score`, `summary`, `extraction_confidence`, `translation`,
-///   `structured_output`, `document`, `djot_content`, `code_intelligence`,
+///   `detected_language_confidences`, `quality_score`, `summary`, `extraction_confidence`, `translation`,
+///   `structured_output`, `document`, `code_intelligence`,
 ///   `children`) describe the source document as a whole and cannot be
 ///   meaningfully split by page range (there is, for example, no sub-tree of
 ///   `DocumentStructure` scoped to a page range without walking that module's own
@@ -243,6 +246,11 @@ fn auto_ranges(_doc: &ExtractedDocument, _total_pages: u32) -> Result<Vec<RangeI
 ///   count cost/PII findings if duplicated across segments. They are attached only to
 ///   the first segment (`is_first`); later segments get `None` rather than an
 ///   inflated or misattributed copy.
+/// - **`content`** is the slice of the source `content` spanning the range when the source
+///   has chunks and `page_spans` (see [`document_page_spans`]) has every page of the range, with a
+///   non-empty part for each page that has text, so that chunk offsets can be shifted. Otherwise it
+///   is the page texts joined. In both cases
+///   `metadata.pages.boundaries` is rebuilt to index this `content`.
 /// - **`processing_warnings`** are deduplicated once (see [`deduped_split_warnings`])
 ///   and attached to every segment, tagged to make clear they originate from the
 ///   pre-split extraction rather than per-segment processing.
@@ -251,6 +259,7 @@ fn auto_ranges(_doc: &ExtractedDocument, _total_pages: u32) -> Result<Vec<RangeI
 ///   time `crate::extract` returns; they are intentionally left at their `Default`.
 fn sub_document_for_range(
     source: &ExtractedDocument,
+    page_spans: Option<&[PageBoundary]>,
     range: &RangeInclusive<u32>,
     is_first: bool,
     warnings: &[ProcessingWarning],
@@ -267,12 +276,25 @@ fn sub_document_for_range(
         .cloned()
         .collect();
 
-    let content = pages
-        .iter()
-        .map(|page| page.content.as_str())
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    let has_part = |spans: &[PageBoundary], number: u32| {
+        spans
+            .iter()
+            .any(|span| span.page_number == number && span.byte_start < span.byte_end)
+    };
+    let span = page_spans
+        .filter(|spans| {
+            pages
+                .iter()
+                .all(|page| page.content.trim().is_empty() || has_part(spans, page.page_number))
+        })
+        .and_then(|spans| segment_span(spans, start, end));
+    let (content, boundaries) = match (&span, page_spans) {
+        (Some(span), Some(spans)) => (
+            source.content[span.clone()].to_string(),
+            rebase_boundaries(spans, start, end, span),
+        ),
+        _ => join_pages(&pages),
+    };
 
     let tables = filter_by_page(&source.tables, start, end, |table| table.page_number);
 
@@ -286,7 +308,22 @@ fn sub_document_for_range(
     let mut metadata = source.metadata.clone();
     if let Some(page_structure) = metadata.pages.as_mut() {
         page_structure.total_count = pages.len() as u32;
+        page_structure.boundaries = Some(boundaries);
     }
+
+    let mut processing_warnings = warnings.to_vec();
+    let chunks = source.chunks.as_ref().map(|chunks| {
+        let (chunks, dropped) = split_chunks(chunks, start, end, &image_index_map, &content, span.as_ref());
+        if dropped > 0 {
+            processing_warnings.push(ProcessingWarning {
+                source: Cow::Borrowed("split:chunking"),
+                message: Cow::Owned(format!(
+                    "{dropped} chunk(s) could not be located in this segment and were dropped"
+                )),
+            });
+        }
+        chunks
+    });
 
     let counts = DocumentCounts {
         pages: pages.len(),
@@ -303,22 +340,24 @@ fn sub_document_for_range(
         counts,
         // Whole-document descriptive/scalar fields: identical across every segment.
         detected_languages: source.detected_languages.clone(),
+        detected_language_confidences: source.detected_language_confidences.clone(),
         quality_score: source.quality_score,
         summary: source.summary.clone(),
-        #[cfg(feature = "heuristics")]
         extraction_confidence: source.extraction_confidence,
         translation: source.translation.clone(),
         structured_output: source.structured_output.clone(),
         document: source.document.clone(),
-        djot_content: source.djot_content.clone(),
-        #[cfg(feature = "tree-sitter")]
         code_intelligence: source.code_intelligence.clone(),
         children: source.children.clone(),
-        // Deduplicated and tagged once for the whole document; identical on every segment.
-        processing_warnings: warnings.to_vec(),
+        // The deduplicated whole-document warnings, plus this segment's own.
+        processing_warnings,
+        output_format_downgraded: source.output_format_downgraded,
         // Whole-document countable/resource lists: first segment only, see doc comment.
-        #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
-        extracted_keywords: is_first.then(|| source.extracted_keywords.clone()).flatten(),
+        extracted_keywords: if is_first {
+            source.extracted_keywords.clone()
+        } else {
+            Vec::new()
+        },
         entities: is_first.then(|| source.entities.clone()).flatten(),
         llm_usage: is_first.then(|| source.llm_usage.clone()).flatten(),
         redaction_report: is_first.then(|| source.redaction_report.clone()).flatten(),
@@ -326,16 +365,12 @@ fn sub_document_for_range(
         // Page-attributed collections: filtered to `range`.
         images,
         pages: source.pages.is_some().then_some(pages),
-        pdf_page_coordinate_frames: source
-            .pdf_page_coordinate_frames
-            .as_ref()
-            .map(|frames| filter_by_page(frames, start, end, |frame| frame.page_number))
-            .filter(|frames| !frames.is_empty()),
-        ocr_page_coordinate_frames: source
-            .ocr_page_coordinate_frames
-            .as_ref()
-            .map(|frames| filter_by_page(frames, start, end, |frame| frame.page_number))
-            .filter(|frames| !frames.is_empty()),
+        pdf_page_coordinate_frames: filter_by_page(&source.pdf_page_coordinate_frames, start, end, |frame| {
+            frame.page_number
+        }),
+        ocr_page_coordinate_frames: filter_by_page(&source.ocr_page_coordinate_frames, start, end, |frame| {
+            frame.page_number
+        }),
         elements: source
             .elements
             .as_ref()
@@ -352,10 +387,7 @@ fn sub_document_for_range(
             .uris
             .as_ref()
             .map(|items| filter_by_optional_page(items, start, end, |item| item.page)),
-        page_classifications: source
-            .page_classifications
-            .as_ref()
-            .map(|items| filter_by_page(items, start, end, |item| item.page_number)),
+        page_classifications: filter_by_page(&source.page_classifications, start, end, |item| item.page_number),
         formulas: filter_by_optional_page(&source.formulas, start, end, |formula| formula.page),
         form_fields: filter_by_optional_page(&source.form_fields, start, end, |field| field.page),
         ocr_page_failures: source
@@ -363,10 +395,7 @@ fn sub_document_for_range(
             .as_ref()
             .map(|items| filter_by_page(items, start, end, |failure| failure.page))
             .filter(|items| !items.is_empty()),
-        chunks: source
-            .chunks
-            .as_ref()
-            .map(|chunks| split_chunks(chunks, start, end, &image_index_map)),
+        chunks,
         // Pipeline-internal/transient fields: not part of the enrichment contract, left default.
         ..Default::default()
     };
@@ -431,21 +460,179 @@ fn chunk_overlaps_range(chunk: &Chunk, start: u32, end: u32) -> bool {
     }
 }
 
-/// Partition chunks by page overlap with `start..=end`, remap each surviving chunk's
-/// `image_indices` onto the split-local `images` vector via `image_index_map`, drop
-/// `page_spans` outside the range, and renumber `chunk_index`/`total_chunks` so they
-/// describe this chunk's position within the split rather than the whole document.
-fn split_chunks(chunks: &[Chunk], start: u32, end: u32, image_index_map: &[Option<u32>]) -> Vec<Chunk> {
-    let mut out: Vec<Chunk> = chunks
+/// The part of `source.content` each page covers, or `None` when no chunk's offsets index
+/// that content (there is then nothing to shift) or no page range can be derived.
+///
+/// The ranges are derived from the final content the way chunking derives them. The stored
+/// `metadata.pages.boundaries` may be absent (unmappable rendering) or describe the content
+/// before a later step rewrote it (token reduction).
+fn document_page_spans(source: &ExtractedDocument) -> Option<Vec<PageBoundary>> {
+    // A binary output format or a processor's own chunks leave offsets that index something else. ~keep
+    let indexes_content = |chunk: &Chunk| {
+        let range = chunk.metadata.byte_start..chunk.metadata.byte_end;
+        source.content.get(range) == Some(chunk.content.as_str())
+    };
+    if !source.chunks.as_ref()?.iter().any(indexes_content) {
+        return None;
+    }
+    #[cfg(feature = "chunking")]
+    let located = core::pipeline::features::recompute_boundaries_from_pages(&source.content, source.pages.as_deref()?);
+    #[cfg(not(feature = "chunking"))]
+    let located = source.metadata.pages.as_ref()?.boundaries.clone()?;
+
+    let usable = located
         .iter()
-        .filter(|chunk| chunk_overlaps_range(chunk, start, end))
-        .cloned()
+        .all(|page| source.content.get(page.byte_start..page.byte_end).is_some());
+    let has_text = located.iter().any(|page| page.byte_start < page.byte_end);
+    (usable && has_text).then(|| cover_content(&source.content, located))
+}
+
+/// Widen the located page ranges so that together they hold all of `content`: markup a
+/// renderer wrote around a page's text, or text no page matched, must not fall between two
+/// segments. Each page runs from its start to the next page's; a blank page stays empty.
+fn cover_content(content: &str, mut spans: Vec<PageBoundary>) -> Vec<PageBoundary> {
+    let mut previous = None;
+    for span in spans.iter_mut().filter(|span| span.byte_start < span.byte_end) {
+        span.byte_start = previous.map_or(0, |previous| page_start(content, previous, span.byte_start));
+        previous = Some(span.byte_start);
+    }
+
+    let mut next_start = content.len();
+    for span in spans.iter_mut().rev().filter(|span| span.byte_start < span.byte_end) {
+        span.byte_end = content[..next_start].trim_end().len().max(span.byte_start);
+        next_start = span.byte_start;
+    }
+
+    let mut previous_end = 0;
+    for span in &mut spans {
+        if span.byte_start >= span.byte_end {
+            (span.byte_start, span.byte_end) = (previous_end, previous_end);
+        }
+        previous_end = span.byte_end;
+    }
+    spans
+}
+
+/// Where a page located at `at` begins: at the start of its line when only markup precedes it
+/// there, else at the start of the word `at` falls inside, else at the next word, so an estimated
+/// offset splits no word and takes none from the page before.
+fn page_start(content: &str, previous: usize, at: usize) -> usize {
+    let before = &content[..at];
+    let line = before.rfind('\n').map_or(0, |newline| newline + 1);
+    if line > previous && !before[line..].chars().any(char::is_alphanumeric) {
+        return line;
+    }
+    let is_word = |character: char| !character.is_whitespace();
+    if !(before.chars().next_back().is_some_and(is_word) && content[at..].chars().next().is_some_and(is_word)) {
+        return content.len() - content[at..].trim_start().len();
+    }
+    before
+        .char_indices()
+        .rfind(|(_, character)| character.is_whitespace())
+        .map(|(index, character)| index + character.len_utf8())
+        .filter(|&word| word > previous)
+        .unwrap_or(at)
+}
+
+/// The byte span holding pages `start..=end`, or `None` unless every page of the range has one.
+/// Blank pages do not widen it, so it takes on no separator of a neighbouring page.
+fn segment_span(spans: &[PageBoundary], start: u32, end: u32) -> Option<Range<usize>> {
+    let mut seen = std::collections::HashSet::new();
+    let mut blank = None;
+    let mut joined: Option<Range<usize>> = None;
+    for page in spans.iter().filter(|page| (start..=end).contains(&page.page_number)) {
+        seen.insert(page.page_number);
+        if page.byte_start == page.byte_end {
+            blank.get_or_insert(page.byte_start..page.byte_end);
+            continue;
+        }
+        joined = Some(match joined {
+            Some(span) => span.start.min(page.byte_start)..span.end.max(page.byte_end),
+            None => page.byte_start..page.byte_end,
+        });
+    }
+    joined.or(blank).filter(|_| seen.len() == (start..=end).count())
+}
+
+/// The boundaries of pages `start..=end`, measured from the start of `span`.
+fn rebase_boundaries(spans: &[PageBoundary], start: u32, end: u32, span: &Range<usize>) -> Vec<PageBoundary> {
+    spans
+        .iter()
+        .filter(|page| (start..=end).contains(&page.page_number))
+        .map(|page| PageBoundary {
+            byte_start: page.byte_start.clamp(span.start, span.end) - span.start,
+            byte_end: page.byte_end.clamp(span.start, span.end) - span.start,
+            page_number: page.page_number,
+        })
+        .collect()
+}
+
+/// The page texts joined by blank lines, with each page's boundary in the result.
+fn join_pages(pages: &[crate::types::PageContent]) -> (String, Vec<PageBoundary>) {
+    let mut content = String::new();
+    let boundaries = pages
+        .iter()
+        .map(|page| {
+            if !page.content.is_empty() && !content.is_empty() {
+                content.push_str("\n\n");
+            }
+            let byte_start = content.len();
+            content.push_str(&page.content);
+            PageBoundary {
+                byte_start,
+                byte_end: content.len(),
+                page_number: page.page_number,
+            }
+        })
         .collect();
+    (content, boundaries)
+}
+
+/// Select the chunks of one segment and make their offsets index its `content`.
+///
+/// With a `span` (the slice of the whole-document content that `content` is), the chunks
+/// intersecting it are shifted by its start, and one that crosses an edge is cut there.
+/// Without one, the chunks overlapping the page range are searched for in `content`; one
+/// that extends past the range is cut to the text it shares with an edge of `content`, and
+/// one that cannot be placed is dropped. A cut chunk loses its vectors and token count.
+///
+/// Each surviving chunk has its `image_indices` remapped onto the split-local `images`
+/// vector, its pages limited to the range, and `chunk_index`/`total_chunks` renumbered.
+/// The second value is the number of chunks that could not be placed.
+fn split_chunks(
+    chunks: &[Chunk],
+    start: u32,
+    end: u32,
+    image_index_map: &[Option<u32>],
+    content: &str,
+    span: Option<&Range<usize>>,
+) -> (Vec<Chunk>, usize) {
+    let mut dropped = 0;
+    let mut out: Vec<Chunk> = match span {
+        Some(span) => chunks
+            .iter()
+            .filter(|chunk| chunk.metadata.byte_start < span.end && chunk.metadata.byte_end > span.start)
+            .filter_map(|chunk| shift_chunk(chunk, content, span))
+            .collect(),
+        None => {
+            let mut search_from = 0;
+            let overlapping = chunks.iter().filter(|chunk| chunk_overlaps_range(chunk, start, end));
+            overlapping
+                .filter_map(|chunk| {
+                    let placed = locate_chunk(chunk, content, &mut search_from, start, end);
+                    dropped += usize::from(placed.is_none());
+                    placed
+                })
+                .collect()
+        }
+    };
 
     let total_chunks = out.len();
     for (index, chunk) in out.iter_mut().enumerate() {
         chunk.metadata.chunk_index = index;
         chunk.metadata.total_chunks = total_chunks;
+        chunk.metadata.first_page = chunk.metadata.first_page.map(|page| page.clamp(start, end));
+        chunk.metadata.last_page = chunk.metadata.last_page.map(|page| page.clamp(start, end));
         chunk.metadata.image_indices = chunk
             .metadata
             .image_indices
@@ -457,7 +644,104 @@ fn split_chunks(chunks: &[Chunk], start: u32, end: u32, image_index_map: &[Optio
             .page_spans
             .retain(|span| (start..=end).contains(&span.page));
     }
-    out
+    (out, dropped)
+}
+
+/// Move a chunk that intersects `span` into the segment's coordinates. A chunk inside the
+/// span keeps its text, which may differ from the slice (a repeated table header).
+fn shift_chunk(chunk: &Chunk, content: &str, span: &Range<usize>) -> Option<Chunk> {
+    let (byte_start, byte_end) = (chunk.metadata.byte_start, chunk.metadata.byte_end);
+    let range = byte_start.max(span.start) - span.start..byte_end.min(span.end) - span.start;
+    if byte_start >= span.start && byte_end <= span.end {
+        let mut shifted = chunk.clone();
+        shifted.metadata.byte_start = range.start;
+        shifted.metadata.byte_end = range.end;
+        return Some(shifted);
+    }
+    cut_chunk(chunk, content, range)
+}
+
+/// Place a chunk in a segment `content` whose position in the whole document is unknown.
+fn locate_chunk(chunk: &Chunk, content: &str, search_from: &mut usize, start: u32, end: u32) -> Option<Chunk> {
+    let text = chunk.content.as_str();
+    let found = content[*search_from..]
+        .find(text)
+        .map(|at| *search_from + at)
+        .or_else(|| content.find(text));
+    if let Some(at) = found {
+        *search_from = at + content[at..].chars().next().map_or(0, char::len_utf8);
+        let mut placed = chunk.clone();
+        placed.metadata.byte_start = at;
+        placed.metadata.byte_end = at + text.len();
+        return Some(placed);
+    }
+
+    // Only a chunk that may reach outside the range is cut; a coincidental match would
+    // otherwise turn a chunk of another page into a fragment of this one.
+    let starts_before = chunk.metadata.first_page.is_none_or(|page| page < start);
+    let ends_after = chunk.metadata.last_page.is_none_or(|page| page > end);
+    if (starts_before || ends_after) && !content.is_empty() && text.contains(content) {
+        return cut_chunk(chunk, content, 0..content.len());
+    }
+    let head = if starts_before {
+        Some(suffix_prefix_len(text, content))
+            .filter(|&len| text[..text.len() - len].ends_with(char::is_whitespace))
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let tail = if ends_after {
+        Some(suffix_prefix_len(content, text))
+            .filter(|&len| text[len..].starts_with(char::is_whitespace))
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    match (head, tail) {
+        (0, 0) => None,
+        _ if head >= tail => cut_chunk(chunk, content, 0..head),
+        _ => cut_chunk(chunk, content, content.len() - tail..content.len()),
+    }
+}
+
+/// The part of a chunk that is `content[range]`, or `None` when that part is blank. The
+/// vectors and token count described the whole chunk, so they are removed.
+fn cut_chunk(chunk: &Chunk, content: &str, range: Range<usize>) -> Option<Chunk> {
+    let text = content.get(range.clone()).filter(|text| !text.trim().is_empty())?;
+    let mut cut = chunk.clone();
+    cut.content = text.to_string();
+    cut.metadata.byte_start = range.start;
+    cut.metadata.byte_end = range.end;
+    cut.metadata.token_count = None;
+    cut.embedding = None;
+    cut.sparse_embedding = None;
+    cut.late_interaction = None;
+    Some(cut)
+}
+
+/// Length in bytes of the longest suffix of `text` that is a prefix of `pattern`, in linear
+/// time (Knuth-Morris-Pratt). Matching whole UTF-8 strings keeps the result on a char boundary.
+fn suffix_prefix_len(text: &str, pattern: &str) -> usize {
+    let len = text.len().min(pattern.len());
+    let (text, pattern) = (&text.as_bytes()[text.len() - len..], &pattern.as_bytes()[..len]);
+    let mut fallback = vec![0usize; len];
+    let mut matched = 0;
+    for (index, &byte) in pattern.iter().enumerate().skip(1) {
+        while matched > 0 && byte != pattern[matched] {
+            matched = fallback[matched - 1];
+        }
+        matched += usize::from(byte == pattern[matched]);
+        fallback[index] = matched;
+    }
+    matched = 0;
+    for &byte in text {
+        // `text` is no longer than `pattern`, so a full match can only end on its last byte.
+        while matched > 0 && byte != pattern[matched] {
+            matched = fallback[matched - 1];
+        }
+        matched += usize::from(byte == pattern[matched]);
+    }
+    matched
 }
 
 /// Deduplicate `processing_warnings` by `(source, message)` and tag each survivor's
@@ -481,6 +765,48 @@ mod tests {
     use crate::types::page::{PageContent, PageStructure, PageUnitType};
     use crate::types::{ExtractedImage, Metadata, Table};
 
+    #[cfg(feature = "office")]
+    #[tokio::test]
+    async fn input_is_sniffed_under_the_configured_limits() {
+        use crate::core::mime::{DOCX_MIME_TYPE, docx_only_package_inspection_recognises};
+        use crate::extractors::security::SecurityLimits;
+
+        let one_file = SecurityLimits {
+            max_files_in_archive: 1,
+            ..Default::default()
+        };
+
+        for (security_limits, sniffed) in [(None, DOCX_MIME_TYPE), (Some(one_file), "application/zip")] {
+            let config = SplitConfig {
+                strategy: SplitStrategy::Auto,
+                extraction: ExtractionConfig {
+                    security_limits,
+                    ..Default::default()
+                },
+            };
+
+            let error = split_and_extract(&docx_only_package_inspection_recognises(), &config, &Default::default())
+                .await
+                .unwrap_err();
+
+            assert!(
+                matches!(&error, XbergError::UnsupportedFormat(message)
+                    if *message == format!("split_and_extract currently supports PDF only, got {sniffed}")),
+                "{error:?}"
+            );
+        }
+    }
+
+    fn sub_document_for_range(
+        source: &ExtractedDocument,
+        range: &RangeInclusive<u32>,
+        is_first: bool,
+        warnings: &[ProcessingWarning],
+    ) -> SplitSegment {
+        let page_spans = document_page_spans(source);
+        super::sub_document_for_range(source, page_spans.as_deref(), range, is_first, warnings)
+    }
+
     fn page(page_number: u32, content: &str) -> PageContent {
         PageContent {
             page_number,
@@ -490,14 +816,14 @@ mod tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }
     }
 
@@ -537,6 +863,258 @@ mod tests {
         }
     }
 
+    fn chunk_of(content: &str, range: Range<usize>, first: u32, last: u32) -> Chunk {
+        Chunk {
+            content: content[range.clone()].to_string(),
+            chunk_type: Default::default(),
+            embedding: Some(vec![0.5]),
+            sparse_embedding: None,
+            late_interaction: None,
+            metadata: crate::types::ChunkMetadata {
+                byte_start: range.start,
+                byte_end: range.end,
+                token_count: Some(3),
+                chunk_index: 0,
+                total_chunks: 4,
+                first_page: Some(first),
+                last_page: Some(last),
+                heading_context: None,
+                heading_path: Vec::new(),
+                image_indices: Vec::new(),
+                node_ids: Vec::new(),
+                page_spans: Vec::new(),
+                classifications: Vec::new(),
+            },
+        }
+    }
+
+    fn boundaries_of(document: &ExtractedDocument) -> Vec<(usize, usize, u32)> {
+        let structure = document.metadata.pages.as_ref().expect("page structure");
+        let boundaries = structure.boundaries.as_ref().expect("boundaries");
+        boundaries
+            .iter()
+            .map(|boundary| (boundary.byte_start, boundary.byte_end, boundary.page_number))
+            .collect()
+    }
+
+    /// Three pages inside `content`, with one chunk per page and a last one straddling
+    /// pages 1 and 2.
+    fn chunked_doc(content: &str, page_texts: [&str; 3]) -> ExtractedDocument {
+        let at = |needle: &str| {
+            let start = content.find(needle).expect("the content holds the page text");
+            start..start + needle.len()
+        };
+        let chunk = |range, first, last| chunk_of(content, range, first, last);
+        let mut doc = sample_doc();
+        doc.content = content.to_string();
+        doc.pages = Some((1..).zip(page_texts).map(|(n, text)| page(n, text)).collect());
+        doc.metadata.pages.as_mut().expect("page structure").boundaries = Some(
+            (1..)
+                .zip(page_texts)
+                .map(|(page_number, text)| PageBoundary {
+                    byte_start: at(text).start,
+                    byte_end: at(text).end,
+                    page_number,
+                })
+                .collect(),
+        );
+        let mut chunks: Vec<Chunk> = (1..).zip(page_texts).map(|(n, text)| chunk(at(text), n, n)).collect();
+        chunks.push(chunk(at(page_texts[0]).start + 6..at(page_texts[1]).start + 4, 1, 2));
+        doc.chunks = Some(chunks);
+        doc
+    }
+
+    fn assert_offsets_index_content(document: &ExtractedDocument) {
+        for chunk in document.chunks.as_ref().expect("chunks") {
+            assert_eq!(
+                document.content.get(chunk.metadata.byte_start..chunk.metadata.byte_end),
+                Some(chunk.content.as_str())
+            );
+        }
+    }
+
+    fn chunk_texts(document: &ExtractedDocument) -> Vec<&str> {
+        let chunks = document.chunks.as_ref().expect("chunks");
+        chunks.iter().map(|chunk| chunk.content.as_str()).collect()
+    }
+
+    #[test]
+    fn segment_chunk_offsets_index_the_segment_content() {
+        let doc = chunked_doc(
+            "first page body\n\nsecond page body\n\nthird page body",
+            ["first page body", "second page body", "third page body"],
+        );
+
+        let segments: Vec<ExtractedDocument> = [1..=1, 2..=2, 3..=3]
+            .iter()
+            .map(|range| sub_document_for_range(&doc, range, false, &[]).document)
+            .collect();
+
+        segments.iter().for_each(assert_offsets_index_content);
+        assert_eq!(chunk_texts(&segments[0]), vec!["first page body", "page body"]);
+        assert_eq!(chunk_texts(&segments[1]), vec!["second page body", "seco"]);
+        assert_eq!(chunk_texts(&segments[2]), vec!["third page body"]);
+        for segment in &segments[..2] {
+            let straddler = &segment.chunks.as_ref().expect("chunks")[1];
+            assert_eq!(straddler.embedding, None);
+            assert_eq!(straddler.metadata.token_count, None);
+        }
+        assert_eq!(boundaries_of(&segments[1]), vec![(0, 16, 2)]);
+    }
+
+    #[cfg(feature = "chunking")]
+    #[test]
+    fn markup_inside_a_page_loses_no_chunk_of_a_rendered_document() {
+        let content = "# One\n\nintro\n\n- alpha\n\n## Two\n\n- beta\n\n# Three\n\ngamma";
+        let texts = ["# One\n\nintro\n\n- alpha", "## Two\n\n- beta", "# Three\n\ngamma"];
+        let mut doc = sample_doc();
+        doc.content = content.to_string();
+        doc.pages = Some(vec![
+            page(1, "One\n\nintro\n\nalpha"),
+            page(2, "Two\n\nbeta"),
+            page(3, "Three\n\ngamma"),
+        ]);
+        doc.chunks = Some(
+            (1..)
+                .zip(texts)
+                .map(|(n, text)| {
+                    let start = content.find(text).expect("the content holds the chunk");
+                    chunk_of(content, start..start + text.len(), n, n)
+                })
+                .collect(),
+        );
+
+        for (n, text) in (1..).zip(texts) {
+            let segment = sub_document_for_range(&doc, &(n..=n), false, &[]).document;
+
+            assert_eq!(segment.content, text);
+            assert_eq!(chunk_texts(&segment), vec![text]);
+            assert_offsets_index_content(&segment);
+            assert_eq!(boundaries_of(&segment), vec![(0, text.len(), n)]);
+            assert!(segment.processing_warnings.is_empty());
+        }
+    }
+
+    #[cfg(feature = "chunking")]
+    #[test]
+    fn stale_stored_boundaries_do_not_shape_a_segment() {
+        let mut doc = chunked_doc(
+            "first page body\n\nsecond page body\n\nthird page body",
+            ["first page body", "second page body", "third page body"],
+        );
+        let structure = doc.metadata.pages.as_mut().expect("page structure");
+        structure.boundaries = Some(
+            [(0, 5, 1), (5, 20, 2), (20, 40, 3)]
+                .map(|(byte_start, byte_end, page_number)| PageBoundary {
+                    byte_start,
+                    byte_end,
+                    page_number,
+                })
+                .to_vec(),
+        );
+
+        let segment = sub_document_for_range(&doc, &(2..=2), false, &[]).document;
+
+        assert_eq!(segment.content, "second page body");
+        assert_eq!(chunk_texts(&segment), vec!["second page body", "seco"]);
+        assert_eq!(boundaries_of(&segment), vec![(0, 16, 2)]);
+    }
+
+    #[cfg(feature = "chunking")]
+    #[test]
+    fn a_page_missing_from_the_rendering_takes_no_word_from_the_page_before() {
+        let content = "first page body\n\nSECOND X\n\nthird page body";
+        let texts = ["first page body", "SECOND X", "third page body"];
+        let mut doc = sample_doc();
+        doc.content = content.to_string();
+        doc.pages = Some(vec![
+            page(1, "first page body"),
+            page(2, "second page body"),
+            page(3, "third page body"),
+        ]);
+        doc.chunks = Some(
+            (1..)
+                .zip(texts)
+                .map(|(n, text)| {
+                    let start = content.find(text).expect("the content holds the chunk");
+                    chunk_of(content, start..start + text.len(), n, n)
+                })
+                .collect(),
+        );
+
+        for (n, text) in (1..).zip(texts) {
+            let segment = sub_document_for_range(&doc, &(n..=n), false, &[]).document;
+
+            assert_eq!(segment.content, text);
+            assert_eq!(chunk_texts(&segment), vec![text]);
+            assert_eq!(segment.chunks.as_ref().expect("chunks")[0].embedding, Some(vec![0.5]));
+            assert!(segment.processing_warnings.is_empty());
+        }
+    }
+
+    #[cfg(feature = "chunking")]
+    #[test]
+    fn a_page_with_text_but_no_part_of_the_content_is_joined_from_its_text() {
+        let content = "first page body\n\nthird page body";
+        let mut doc = sample_doc();
+        doc.content = content.to_string();
+        doc.pages = Some(vec![
+            page(1, "first page body"),
+            page(2, "missing words"),
+            page(3, "third page body"),
+        ]);
+        doc.chunks = Some(vec![chunk_of(content, 0..15, 1, 1)]);
+
+        let segment = sub_document_for_range(&doc, &(2..=2), false, &[]).document;
+
+        assert_eq!(segment.content, "missing words");
+        assert_eq!(boundaries_of(&segment), vec![(0, 13, 2)]);
+    }
+
+    #[test]
+    fn a_segment_of_a_rendered_document_keeps_every_chunk() {
+        let doc = chunked_doc("# first\n\n# second\n\n# third", ["# first", "# second", "# third"]);
+
+        let segment = sub_document_for_range(&doc, &(2..=3), false, &[]).document;
+
+        assert_eq!(segment.content, "# second\n\n# third");
+        assert_eq!(chunk_texts(&segment), vec!["# second", "# third", "# se"]);
+        assert_offsets_index_content(&segment);
+        assert!(segment.processing_warnings.is_empty());
+    }
+
+    #[test]
+    fn a_chunk_that_cannot_be_located_is_dropped_with_a_warning() {
+        let mut doc = chunked_doc(
+            "first page body\n\nsecond page body\n\nthird page body",
+            ["first page body", "second page body", "third page body"],
+        );
+        // A range with a page the source does not hold cannot be sliced out of the content.
+        doc.pages.as_mut().expect("pages").truncate(2);
+        let chunks = doc.chunks.as_mut().expect("chunks");
+        chunks.remove(2);
+        chunks[0].content = "not in any page".to_string();
+
+        let segment = sub_document_for_range(&doc, &(1..=3), false, &[]).document;
+
+        assert_eq!(chunk_texts(&segment), vec!["second page body", "page body\n\nseco"]);
+        assert_offsets_index_content(&segment);
+        assert_eq!(segment.processing_warnings.len(), 1);
+        assert_eq!(segment.processing_warnings[0].source.as_ref(), "split:chunking");
+        assert_eq!(
+            segment.processing_warnings[0].message.as_ref(),
+            "1 chunk(s) could not be located in this segment and were dropped"
+        );
+    }
+
+    #[test]
+    fn suffix_prefix_len_finds_the_longest_overlap() {
+        assert_eq!(suffix_prefix_len("abcab", "cabz"), 3);
+        assert_eq!(suffix_prefix_len("aaaa", "aa"), 2);
+        assert_eq!(suffix_prefix_len("abc", "xyz"), 0);
+        assert_eq!(suffix_prefix_len("", "abc"), 0);
+    }
+
     #[test]
     #[allow(clippy::reversed_empty_ranges)]
     fn page_ranges_validation_rejects_out_of_bounds() {
@@ -570,10 +1148,23 @@ mod tests {
         assert_eq!(out.images.as_ref().unwrap().len(), 1);
         assert_eq!(out.images.as_ref().unwrap()[0].page_number, Some(2));
         assert_eq!(out.content, "page 1 text\n\npage 2 text\n\npage 3 text");
+        assert_eq!(boundaries_of(out), vec![(0, 11, 1), (13, 24, 2), (26, 37, 3)]);
         assert_eq!(out.counts.pages, 3);
         assert_eq!(out.counts.tables, 1);
         assert_eq!(out.counts.images, 1);
         assert_eq!(out.metadata.pages.as_ref().unwrap().total_count, 3);
+    }
+
+    #[test]
+    fn every_segment_keeps_the_downgraded_output_format_flag() {
+        let mut doc = sample_doc();
+        doc.output_format_downgraded = true;
+
+        let first = sub_document_for_range(&doc, &(1..=3), true, &[]);
+        let second = sub_document_for_range(&doc, &(4..=5), false, &[]);
+
+        assert!(first.document.output_format_downgraded);
+        assert!(second.document.output_format_downgraded);
     }
 
     #[test]
@@ -662,7 +1253,6 @@ mod enrichment_preservation_tests {
     use super::*;
     use crate::types::annotations::{PdfAnnotation, PdfAnnotationType};
     use crate::types::classification::{ClassificationLabel, PageClassification};
-    use crate::types::djot::DjotContent;
     use crate::types::document_structure::DocumentStructure;
     use crate::types::entity::{Entity, EntityCategory};
     use crate::types::extraction::{
@@ -680,6 +1270,16 @@ mod enrichment_preservation_tests {
     use crate::types::uri::{ExtractedUri, UriKind};
     use crate::types::{ExtractedImage, Metadata, OcrPageFailure, Table};
 
+    fn sub_document_for_range(
+        source: &ExtractedDocument,
+        range: &RangeInclusive<u32>,
+        is_first: bool,
+        warnings: &[ProcessingWarning],
+    ) -> SplitSegment {
+        let page_spans = document_page_spans(source);
+        super::sub_document_for_range(source, page_spans.as_deref(), range, is_first, warnings)
+    }
+
     fn page(page_number: u32) -> PageContent {
         PageContent {
             page_number,
@@ -689,14 +1289,14 @@ mod enrichment_preservation_tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }
     }
 
@@ -837,7 +1437,7 @@ mod enrichment_preservation_tests {
     /// - tables: 1, 6            - images: 2, 4          - annotations: 1, 4
     /// - formulas: 2, 6          - ocr_elements: 3, 6    - classifications: 2, 4
     /// - uris: 1, 6, none        - form_fields: 3, none  - elements: 1, 4, none
-    /// - chunks: 1-2, 3-4, 5-6, and one with no page attribution
+    /// - chunks: 1-2, 3-4, 5-6, and one with no page attribution, each with text found in its pages
     ///
     /// Page 5 deliberately carries no page-attributed enrichment at all.
     fn enriched_doc() -> ExtractedDocument {
@@ -862,10 +1462,10 @@ mod enrichment_preservation_tests {
             },
             detected_languages: Some(vec!["en".to_string(), "de".to_string()]),
             chunks: Some(vec![
-                chunk("alpha", Some((1, 2)), vec![0], vec![1, 2]),
-                chunk("beta", Some((3, 4)), vec![1], vec![3, 4]),
-                chunk("gamma", Some((5, 6)), Vec::new(), vec![5, 6]),
-                chunk("pageless", None, Vec::new(), Vec::new()),
+                chunk("page 1", Some((1, 2)), vec![0], vec![1, 2]),
+                chunk("page 3", Some((3, 4)), vec![1], vec![3, 4]),
+                chunk("page 5", Some((5, 6)), Vec::new(), vec![5, 6]),
+                chunk("text", None, Vec::new(), Vec::new()),
             ]),
             images: Some(vec![image(0, Some(2)), image(1, Some(4))]),
             pages: Some((1..=6).map(page).collect()),
@@ -874,16 +1474,6 @@ mod enrichment_preservation_tests {
                 element("e2", Some(4)),
                 element("e3", None),
             ]),
-            djot_content: Some(DjotContent {
-                plain_text: "djot body".to_string(),
-                blocks: Vec::new(),
-                metadata: Metadata::default(),
-                tables: Vec::new(),
-                images: Vec::new(),
-                links: Vec::new(),
-                footnotes: Vec::new(),
-                attributes: Vec::new(),
-            }),
             ocr_elements: Some(vec![ocr_element("o3", 3), ocr_element("o6", 6)]),
             document: Some(DocumentStructure {
                 nodes: Vec::new(),
@@ -891,13 +1481,19 @@ mod enrichment_preservation_tests {
                 relationships: Vec::new(),
                 node_types: vec!["paragraph".to_string()],
             }),
-            #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
-            extracted_keywords: Some(vec![crate::keywords::Keyword {
+            extracted_keywords: vec![crate::types::keywords::Keyword {
                 text: "invoice".to_string(),
                 score: 0.5,
-                algorithm: crate::keywords::KeywordAlgorithm::default(),
+                algorithm: crate::types::keywords::KeywordAlgorithm::default(),
                 positions: Some(vec![3]),
-            }]),
+            }],
+            detected_language_confidences: vec![crate::types::LanguageConfidence {
+                language: "en".to_string(),
+                confidence: 0.9,
+                proportion: 1.0,
+                script: "Latin".to_string(),
+                reliable: true,
+            }],
             quality_score: Some(0.75),
             processing_warnings: vec![
                 warning("chunking", "tokenizer fallback"),
@@ -924,7 +1520,6 @@ mod enrichment_preservation_tests {
                 delta: RevisionDelta::default(),
             }]),
             structured_output: Some(serde_json::json!({ "invoice_total": 42 })),
-            #[cfg(feature = "tree-sitter")]
             code_intelligence: Some(serde_json::json!({ "functions": 3 })),
             llm_usage: Some(vec![LlmUsage {
                 model: "gpt-test".to_string(),
@@ -947,11 +1542,10 @@ mod enrichment_preservation_tests {
                 strategy: SummaryStrategy::Extractive,
                 token_count: Some(3),
             }),
-            #[cfg(feature = "heuristics")]
-            extraction_confidence: Some(crate::heuristics::confidence::ExtractionConfidence {
+            extraction_confidence: Some(crate::types::confidence::ExtractionConfidence {
                 text_coverage: 0.8,
                 ocr_aggregate: None,
-                schema_compliance: crate::heuristics::confidence::SchemaCompliance::AllValid,
+                schema_compliance: crate::types::confidence::SchemaCompliance::AllValid,
                 combined: 0.9,
             }),
             translation: Some(Translation {
@@ -960,7 +1554,7 @@ mod enrichment_preservation_tests {
                 content: "ganzes dokument".to_string(),
                 formatted_content: None,
             }),
-            page_classifications: Some(vec![classification(2, "invoice"), classification(4, "letter")]),
+            page_classifications: vec![classification(2, "invoice"), classification(4, "letter")],
             redaction_report: Some(RedactionReport {
                 findings: vec![RedactionFinding {
                     start: 0,
@@ -970,6 +1564,7 @@ mod enrichment_preservation_tests {
                     replacement_token: "[REDACTED]".to_string(),
                     country: None,
                     identifier: None,
+                    surface: None,
                 }],
                 total_redacted: 1,
             }),
@@ -1056,6 +1651,10 @@ mod enrichment_preservation_tests {
                 "segment {index}"
             );
             assert_eq!(out.quality_score, Some(0.75), "segment {index}");
+            assert_eq!(
+                out.detected_language_confidences, source.detected_language_confidences,
+                "segment {index}"
+            );
 
             let summary = out
                 .summary
@@ -1087,14 +1686,6 @@ mod enrichment_preservation_tests {
             assert_eq!(structure.source_format.as_deref(), Some("pdf"));
             assert_eq!(structure.node_types, vec!["paragraph".to_string()]);
 
-            assert_eq!(
-                out.djot_content
-                    .as_ref()
-                    .unwrap_or_else(|| panic!("djot content on segment {index}"))
-                    .plain_text,
-                "djot body"
-            );
-
             let children = out
                 .children
                 .as_ref()
@@ -1103,7 +1694,6 @@ mod enrichment_preservation_tests {
             assert_eq!(children[0].path, "inner.txt");
             assert_eq!(children[0].mime_type, "text/plain");
 
-            #[cfg(feature = "heuristics")]
             {
                 let confidence = out
                     .extraction_confidence
@@ -1114,7 +1704,6 @@ mod enrichment_preservation_tests {
                 assert_eq!(confidence.ocr_aggregate, None);
             }
 
-            #[cfg(feature = "tree-sitter")]
             assert_eq!(
                 out.code_intelligence,
                 Some(serde_json::json!({ "functions": 3 })),
@@ -1159,12 +1748,8 @@ mod enrichment_preservation_tests {
         assert_eq!(revisions[0].revision_id, "r1");
         assert_eq!(revisions[0].kind, RevisionKind::Insertion);
 
-        #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
         {
-            let keywords = first
-                .extracted_keywords
-                .as_ref()
-                .expect("extracted keywords on first segment");
+            let keywords = &first.extracted_keywords;
             assert_eq!(keywords.len(), 1);
             assert_eq!(keywords[0].text, "invoice");
             assert_eq!(keywords[0].score, 0.5);
@@ -1180,9 +1765,8 @@ mod enrichment_preservation_tests {
             );
             assert!(out.llm_usage.is_none(), "segment {index} must not duplicate llm usage");
             assert!(out.revisions.is_none(), "segment {index} must not duplicate revisions");
-            #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
-            assert_eq!(
-                out.extracted_keywords, None,
+            assert!(
+                out.extracted_keywords.is_empty(),
                 "segment {index} must not duplicate keywords"
             );
         }
@@ -1234,10 +1818,7 @@ mod enrichment_preservation_tests {
             vec!["e=mc^2"]
         );
         assert_eq!(first.ocr_elements.as_ref().expect("ocr elements").len(), 0);
-        assert_eq!(
-            first.page_classifications.as_ref().expect("classifications"),
-            &vec![classification(2, "invoice")]
-        );
+        assert_eq!(first.page_classifications, vec![classification(2, "invoice")]);
         assert_eq!(element_texts(first), vec!["e1", "e3"]);
 
         let second = &segments[1].document;
@@ -1283,10 +1864,7 @@ mod enrichment_preservation_tests {
                 .collect::<Vec<_>>(),
             vec!["o3"]
         );
-        assert_eq!(
-            second.page_classifications.as_ref().expect("classifications"),
-            &vec![classification(4, "letter")]
-        );
+        assert_eq!(second.page_classifications, vec![classification(4, "letter")]);
         assert_eq!(element_texts(second), vec!["e2", "e3"]);
 
         let third = &segments[2].document;
@@ -1320,7 +1898,7 @@ mod enrichment_preservation_tests {
                 .collect::<Vec<_>>(),
             vec!["o6"]
         );
-        assert_eq!(third.page_classifications.as_ref().expect("classifications").len(), 0);
+        assert_eq!(third.page_classifications.len(), 0);
         assert_eq!(element_texts(third), vec!["e3"]);
     }
 
@@ -1356,9 +1934,9 @@ mod enrichment_preservation_tests {
         let source = enriched_doc();
         let segments = three_segments(&source);
 
-        assert_eq!(chunk_contents(&segments[0].document), vec!["alpha", "pageless"]);
-        assert_eq!(chunk_contents(&segments[1].document), vec!["beta", "pageless"]);
-        assert_eq!(chunk_contents(&segments[2].document), vec!["gamma", "pageless"]);
+        assert_eq!(chunk_contents(&segments[0].document), vec!["page 1", "text"]);
+        assert_eq!(chunk_contents(&segments[1].document), vec!["page 3", "text"]);
+        assert_eq!(chunk_contents(&segments[2].document), vec!["page 5", "text"]);
 
         for (index, split) in segments.iter().enumerate() {
             let chunks = split.document.chunks.as_ref().expect("chunks");
@@ -1423,7 +2001,7 @@ mod enrichment_preservation_tests {
         // in every segment, so it still occupies split-local index 0 in segment 1..=2 and
         // the page-2 image lands at split-local index 1.
         source.images = Some(vec![image(7, None), image(0, Some(2)), image(1, Some(4))]);
-        source.chunks = Some(vec![chunk("alpha", Some((1, 2)), vec![1], vec![1, 2])]);
+        source.chunks = Some(vec![chunk("page 1", Some((1, 2)), vec![1], vec![1, 2])]);
 
         let split = segment(&source, 1..=2, true);
         let images = split.document.images.as_ref().expect("images");
@@ -1480,7 +2058,7 @@ mod enrichment_preservation_tests {
         assert_eq!(out.annotations.as_ref().expect("annotations").len(), 2);
         assert_eq!(out.formulas.len(), 2);
         assert_eq!(out.ocr_elements.as_ref().expect("ocr elements").len(), 2);
-        assert_eq!(out.page_classifications.as_ref().expect("classifications").len(), 2);
+        assert_eq!(out.page_classifications.len(), 2);
         assert_eq!(
             uri_urls(out),
             vec!["https://one.example", "https://six.example", "https://pageless.example"]
@@ -1489,7 +2067,7 @@ mod enrichment_preservation_tests {
         assert_eq!(element_texts(out), vec!["e1", "e2", "e3"]);
 
         let chunks = out.chunks.as_ref().expect("chunks");
-        assert_eq!(chunk_contents(out), vec!["alpha", "beta", "gamma", "pageless"]);
+        assert_eq!(chunk_contents(out), vec!["page 1", "page 3", "page 5", "text"]);
         assert_eq!(
             chunks.iter().map(|c| c.metadata.chunk_index).collect::<Vec<_>>(),
             vec![0usize, 1, 2, 3]
@@ -1514,8 +2092,7 @@ mod enrichment_preservation_tests {
         assert_eq!(out.children.as_ref().expect("children").len(), 1);
         assert_eq!(out.processing_warnings.len(), 2);
         assert_eq!(out.ocr_page_failures.as_ref().expect("ocr page failures").len(), 2);
-        #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
-        assert_eq!(out.extracted_keywords.as_ref().expect("keywords").len(), 1);
+        assert_eq!(out.extracted_keywords.len(), 1);
     }
 
     #[test]
@@ -1540,7 +2117,7 @@ mod enrichment_preservation_tests {
         assert_eq!(out.annotations.as_ref().expect("annotations").len(), 0);
         assert_eq!(out.formulas.len(), 0);
         assert_eq!(out.ocr_elements.as_ref().expect("ocr elements").len(), 0);
-        assert_eq!(out.page_classifications.as_ref().expect("classifications").len(), 0);
+        assert_eq!(out.page_classifications.len(), 0);
 
         // Page-less enrichment still rides along.
         assert_eq!(uri_urls(out), vec!["https://pageless.example"]);
@@ -1548,7 +2125,7 @@ mod enrichment_preservation_tests {
         assert_eq!(element_texts(out), vec!["e3"]);
 
         // The 5..=6 chunk overlaps this range; its page spans are trimmed to page 5.
-        assert_eq!(chunk_contents(out), vec!["gamma", "pageless"]);
+        assert_eq!(chunk_contents(out), vec!["page 5", "text"]);
         let chunks = out.chunks.as_ref().expect("chunks");
         assert_eq!(chunks[0].metadata.page_spans, vec![PageSpan { page: 5, bbox: None }]);
         assert_eq!(chunks[0].metadata.chunk_index, 0);

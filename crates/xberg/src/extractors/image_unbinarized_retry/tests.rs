@@ -1,6 +1,5 @@
 use super::*;
 use crate::core::config::OcrConfig;
-use crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION;
 use crate::extractors::security::SecurityLimits;
 use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -146,7 +145,7 @@ fn merges_words_missing_from_the_default_read_without_losing_or_duplicating_word
             ("delta", [230, 10, 300, 40]),
         ],
     )]);
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "alpha bravo charlie delta");
     assert_eq!(
         words_of(&primary),
@@ -179,7 +178,7 @@ fn a_second_read_at_another_raster_scale_matches_its_lines_in_place() {
     );
     let original_content = primary.content.clone();
     let original_words: Vec<String> = words_of(&primary).into_iter().map(str::to_owned).collect();
-    assert!(!merge(&mut primary, &candidate));
+    assert!(!merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, original_content);
     assert_eq!(words_of(&primary), original_words);
 }
@@ -196,7 +195,7 @@ fn a_distant_framed_line_only_the_second_read_has_is_added() {
         200,
         100,
     );
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     let mut words = words_of(&primary);
     words.sort_unstable();
     assert_eq!(words, ["alpha", "alpha"]);
@@ -216,7 +215,7 @@ fn a_new_line_keeps_unique_words_that_overlap_an_existing_word_box() {
         [10, 10, 400, 40],
         &[("unique", [10, 10, 100, 40]), ("wide", [300, 10, 400, 40])],
     )]);
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     let mut words = words_of(&primary);
     words.sort_unstable();
     assert_eq!(words, ["merged", "unique", "wide"]);
@@ -246,7 +245,7 @@ fn a_framed_scale_fit_adds_a_missing_word_when_no_anchor_remains() {
         200,
         100,
     );
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "alpha alpha bravo");
     let bravo = primary
         .ocr_elements
@@ -294,7 +293,7 @@ fn a_garbled_reread_of_existing_words_adds_no_new_line() {
     );
     let original_content = primary.content.clone();
     let original_words: Vec<String> = words_of(&primary).into_iter().map(str::to_owned).collect();
-    assert!(!merge(&mut primary, &candidate));
+    assert!(!merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, original_content);
     assert_eq!(words_of(&primary), original_words);
 }
@@ -329,7 +328,7 @@ fn a_split_row_on_a_second_read_adds_no_duplicate_line() {
         1000,
         1000,
     );
-    assert!(!merge(&mut primary, &candidate));
+    assert!(!merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "Tree planting 97 623,093");
 }
 
@@ -345,7 +344,7 @@ fn a_misread_label_on_a_second_read_adds_no_duplicate_line() {
         1000,
         1000,
     );
-    assert!(!merge(&mut primary, &candidate));
+    assert!(!merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "Tree planting 97 623,093");
 }
 
@@ -376,7 +375,7 @@ fn a_repeated_number_on_the_next_row_is_still_added() {
             &[("97", [600, 140, 640, 170]), ("623,093", [780, 140, 900, 170])],
         ),
     ]);
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "prior row 97\n\n97 623,093");
 }
 
@@ -414,7 +413,7 @@ fn a_better_retry_reading_replaces_a_misread_table_cell() {
             element.confidence.recognition = 0.5;
         }
     }
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(
         primary.content.matches("Transfers In").count(),
         1,
@@ -447,7 +446,7 @@ fn an_unmatched_second_read_better_word_does_not_replace_a_non_table_word() {
         document(&[("number", [10, 10, 72, 40], &[("number", [10, 10, 72, 40])])]),
         0.9,
     );
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert!(words_of(&primary).contains(&"ranber"), "{:?}", words_of(&primary));
     assert!(words_of(&primary).contains(&"number"), "{:?}", words_of(&primary));
 }
@@ -480,7 +479,7 @@ fn duplicate_second_read_replacements_collapse_to_the_best_word() {
             element.confidence.recognition = if element.text == "In" { 0.99 } else { 0.8 };
         }
     }
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "| In |\n| --- |\n| Total |");
     assert_eq!(primary.tables[0].cells[0][0], "In");
     assert_eq!(primary.tables[0].columns.as_ref().unwrap()[0], "In");
@@ -518,7 +517,7 @@ fn a_confident_misread_does_not_replace_a_table_cell_right_word() {
         )]),
         0.9190,
     );
-    assert!(!merge(&mut primary, &candidate));
+    assert!(!merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "| Roof inspection | 1174781693 |\n| --- | --- |");
     assert_eq!(primary.tables[0].cells[0][0], "Roof inspection");
     assert_eq!(words_of(&primary), ["Roof", "inspection"]);
@@ -542,7 +541,7 @@ fn a_retry_word_beats_a_low_confidence_misreading() {
         )]),
         0.4,
     );
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert!(words_of(&primary).contains(&"reviewer"), "{:?}", words_of(&primary));
 }
 
@@ -564,7 +563,7 @@ fn a_tiny_confidence_edge_over_a_low_confidence_word_keeps_the_default_word() {
         )]),
         0.5001,
     );
-    assert!(!merge(&mut primary, &candidate));
+    assert!(!merge(&mut primary, &candidate, false));
     assert_eq!(words_of(&primary), ["resewes", "gamma"]);
 }
 
@@ -586,7 +585,7 @@ fn a_slightly_more_confident_misread_keeps_the_default_word() {
         )]),
         0.91,
     );
-    assert!(!merge(&mut primary, &candidate));
+    assert!(!merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "Harbor lights");
     assert_eq!(words_of(&primary), ["Harbor", "lights"]);
 }
@@ -616,7 +615,7 @@ fn a_noise_dominated_second_read_adds_no_fragments() {
         })
         .collect();
     let candidate = with_recognition_confidence(document_owned(&lines), 0.2);
-    assert!(!merge(&mut primary, &candidate));
+    assert!(!merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "Annual report of the city library");
     assert_eq!(words_of(&primary), ["Annual", "report", "of", "the", "city", "library"]);
 }
@@ -682,7 +681,7 @@ fn a_real_second_read_word_survives_beside_dropped_noise_fragments() {
             element.confidence.recognition = 0.2;
         }
     }
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "alpha bravo charlie");
     assert_eq!(words_of(&primary), ["alpha", "bravo", "charlie"]);
 }
@@ -733,7 +732,7 @@ fn a_corroborated_retry_word_replaces_a_misread_repeated_word() {
             element.confidence.recognition = 0.75;
         }
     }
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert!(!primary.content.contains("numbcr"), "{}", primary.content);
     assert_eq!(
         primary.content.lines().filter(|line| !line.trim().is_empty()).count(),
@@ -792,7 +791,7 @@ fn a_corroborated_retry_word_does_not_replace_an_unrelated_high_confidence_word(
             element.confidence.recognition = 0.96;
         }
     }
-    assert!(!merge(&mut primary, &candidate));
+    assert!(!merge(&mut primary, &candidate, false));
     assert_eq!(
         words_of(&primary),
         ["number", "alpha", "number", "beta", "monkey", "gamma"]
@@ -845,7 +844,7 @@ fn a_corroborated_retry_word_does_not_replace_a_confident_similar_word_without_a
             element.confidence.recognition = 0.96;
         }
     }
-    assert!(!merge(&mut primary, &candidate));
+    assert!(!merge(&mut primary, &candidate, false));
     assert_eq!(
         words_of(&primary),
         ["number", "alpha", "number", "beta", "numbcr", "gamma"]
@@ -876,7 +875,7 @@ fn a_short_low_confidence_retry_word_is_not_added_beside_real_words() {
             element.confidence.recognition = if element.text == "ia" { 0.2 } else { 0.9 };
         }
     }
-    assert!(!merge(&mut primary, &candidate));
+    assert!(!merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "alpha bravo");
     assert_eq!(words_of(&primary), ["alpha", "bravo"]);
 }
@@ -908,16 +907,30 @@ async fn a_grainy_raster_skips_the_second_unbinarized_read() {
         cancel_during_read: None,
         error: None,
     });
-    let result = retry(&backend, grainy, &scan_config(), None, primary_document())
-        .await
-        .unwrap();
+    let result = retry(
+        crate::plugins::set::default_plugin_set(),
+        &backend,
+        grainy,
+        &scan_config(),
+        None,
+        primary_document(),
+    )
+    .await
+    .unwrap();
     assert!(calls.lock().unwrap().is_empty(), "grain skips the unbinarized read");
     assert_eq!(result.content, "alpha bravo delta");
 
     let plain = sample_raster(|_, _| 240);
-    let result = retry(&backend, plain, &scan_config(), None, primary_document())
-        .await
-        .unwrap();
+    let result = retry(
+        crate::plugins::set::default_plugin_set(),
+        &backend,
+        plain,
+        &scan_config(),
+        None,
+        primary_document(),
+    )
+    .await
+    .unwrap();
     assert_eq!(calls.lock().unwrap().len(), 1, "a clean raster still takes the read");
     assert_eq!(result.content, "alpha bravo charlie delta");
 }
@@ -1111,7 +1124,7 @@ fn adds_a_line_only_the_second_read_has_in_reading_order() {
             &[("echo", [10, 100, 70, 130]), ("foxtrot", [80, 100, 160, 130])],
         ),
     ]);
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(
         primary.content, "alpha bravo\n\ncharlie delta\n\necho foxtrot",
         "the second-only line sits between its neighbours"
@@ -1133,7 +1146,7 @@ fn leaves_the_default_read_unchanged_when_the_second_read_has_no_new_words() {
     let original_content = primary.content.clone();
     let original_elements = primary.ocr_elements.clone();
     let candidate = document(lines);
-    assert!(!merge(&mut primary, &candidate));
+    assert!(!merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, original_content);
     assert_eq!(
         primary.ocr_elements.as_ref().map(|elements| elements.len()),
@@ -1157,7 +1170,7 @@ fn aligns_shifted_boxes_so_duplicates_are_not_added_and_a_gap_word_is() {
             ("delta", [240, 10, 310, 40]),
         ],
     )]);
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "alpha charlie delta");
     assert_eq!(words_of(&primary), ["alpha", "charlie", "delta"]);
 }
@@ -1178,7 +1191,7 @@ fn repeated_words_keep_the_default_occurrence_and_add_only_the_missing_one() {
             ("person", [150, 10, 230, 40]),
         ],
     )]);
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "time time person");
     let words = words_of(&primary);
     assert_eq!(words.iter().filter(|word| **word == "time").count(), 2);
@@ -1328,7 +1341,7 @@ fn identical_reads_of_repeated_paragraphs_add_no_words() {
     let candidate = repeated_prose_document(6, None, None);
     let original_content = primary.content.clone();
     let original_words: Vec<String> = words_of(&primary).into_iter().map(str::to_owned).collect();
-    assert!(!merge(&mut primary, &candidate));
+    assert!(!merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, original_content);
     assert_eq!(words_of(&primary), original_words);
 }
@@ -1339,7 +1352,7 @@ fn repeated_paragraphs_add_a_word_only_the_second_read_holds_once() {
     let candidate = repeated_prose_document(6, None, None);
     let expected_content = candidate.content.clone();
     let expected_words: Vec<String> = words_of(&candidate).into_iter().map(str::to_owned).collect();
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, expected_content);
     assert_eq!(words_of(&primary), expected_words);
 }
@@ -1359,7 +1372,7 @@ fn repeated_paragraphs_add_a_middle_line_only_the_second_read_holds_at_its_own_p
         .iter()
         .map(|element| element.text.clone())
         .collect();
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, expected_content, "the line lands in its own paragraph");
     assert_eq!(words_of(&primary), expected_words);
     let elements: Vec<String> = primary
@@ -1391,7 +1404,7 @@ fn repeated_multi_line_paragraphs_add_a_middle_line_inside_its_own_paragraph() {
         .map(|element| element.text.clone())
         .collect();
     let expected_words: Vec<String> = words_of(&candidate).into_iter().map(str::to_owned).collect();
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(
         primary.content, expected_content,
         "the recovered middle line stays between its own paragraph lines"
@@ -1448,7 +1461,7 @@ fn repeated_multi_line_paragraphs_add_a_first_or_last_line_against_a_neighbor_an
             .clone()
             .expect("paragraph has OCR geometry");
         let expected_element = &candidate.ocr_internal_document.as_ref().unwrap().elements[1];
-        assert!(merge(&mut primary, &candidate));
+        assert!(merge(&mut primary, &candidate, false));
         assert_eq!(primary.content, candidate.content);
         let internal = primary.ocr_internal_document.as_ref().unwrap();
         let element = &internal.elements[1];
@@ -1505,7 +1518,7 @@ fn repeated_paragraphs_content_fallback_inserts_a_middle_line_in_its_own_paragra
         .filter(|line| !line.trim().is_empty())
         .map(str::to_owned)
         .collect();
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     let lines: Vec<String> = primary.content.lines().map(str::to_owned).collect();
     assert_eq!(
         lines, expected,
@@ -1544,7 +1557,7 @@ fn a_repeated_line_only_the_second_read_has_is_added_at_its_own_position() {
             &[("alpha", [10, 300, 70, 330]), ("bravo", [80, 300, 140, 330])],
         ),
     ]);
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "alpha bravo\n\necho foxtrot\n\nalpha bravo");
     assert_eq!(
         words_of(&primary),
@@ -1555,7 +1568,10 @@ fn a_repeated_line_only_the_second_read_has_is_added_at_its_own_position() {
 fn scan_config() -> OcrConfig {
     OcrConfig {
         backend: "tesseract".to_owned(),
-        backend_options: Some(serde_json::json!({ KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION: true })),
+        call_context: crate::core::config::OcrCallContext {
+            known_full_page_scan: true,
+            ..Default::default()
+        },
         ..OcrConfig::default()
     }
 }
@@ -1659,6 +1675,7 @@ async fn run_retry(
         error: None,
     });
     let result = retry(
+        crate::plugins::set::default_plugin_set(),
         &(backend as Arc<dyn OcrBackend>),
         bytes::Bytes::from_static(&[1, 2, 3]),
         config,
@@ -1684,9 +1701,8 @@ async fn a_known_scan_gets_a_second_unbinarized_contrast_read_merged_additively(
     let result = result.unwrap();
     assert_eq!(calls.len(), 1, "exactly one second read");
     let preprocessing = calls[0]
-        .tesseract_config
+        .preprocessing
         .as_ref()
-        .and_then(|config| config.preprocessing.as_ref())
         .expect("the second read carries explicit preprocessing");
     assert_eq!(preprocessing.binarization_method, "none");
     assert!(preprocessing.contrast_enhance);
@@ -1702,13 +1718,7 @@ async fn a_known_scan_gets_a_second_unbinarized_contrast_read_merged_additively(
         effective.backend_options, before.backend_options,
         "the caller's configuration is not mutated"
     );
-    assert!(
-        effective
-            .tesseract_config
-            .as_ref()
-            .and_then(|config| config.preprocessing.as_ref())
-            .is_none()
-    );
+    assert!(effective.preprocessing.is_none());
 }
 
 #[tokio::test]
@@ -1725,11 +1735,9 @@ async fn the_gate_prevents_the_second_read_when_it_does_not_apply() {
         (
             "explicit preprocessing",
             OcrConfig {
-                tesseract_config: Some(crate::types::TesseractConfig {
-                    preprocessing: Some(ImagePreprocessingConfig {
-                        deskew: false,
-                        ..Default::default()
-                    }),
+                tesseract_config: Some(crate::types::TesseractConfig::default()),
+                preprocessing: Some(ImagePreprocessingConfig {
+                    deskew: false,
                     ..Default::default()
                 }),
                 ..scan_config()
@@ -1756,7 +1764,7 @@ async fn the_gate_prevents_the_second_read_when_it_does_not_apply() {
             "hocr output",
             OcrConfig {
                 tesseract_config: Some(crate::types::TesseractConfig {
-                    output_format: "hocr".to_owned(),
+                    output_format: crate::types::TesseractOutputFormat::Hocr,
                     ..Default::default()
                 }),
                 ..scan_config()
@@ -1804,6 +1812,7 @@ async fn cancellation_before_during_or_after_the_read_returns_cancelled() {
         error: None,
     });
     let result = retry(
+        crate::plugins::set::default_plugin_set(),
         &(backend as Arc<dyn OcrBackend>),
         bytes::Bytes::from_static(&[1, 2, 3]),
         &scan_config(),
@@ -1831,6 +1840,7 @@ async fn a_failed_second_read_keeps_the_default_read_and_its_warnings() {
         message: "kept".into(),
     });
     let result = retry(
+        crate::plugins::set::default_plugin_set(),
         &(backend as Arc<dyn OcrBackend>),
         bytes::Bytes::from_static(&[1, 2, 3]),
         &scan_config(),
@@ -1840,8 +1850,21 @@ async fn a_failed_second_read_keeps_the_default_read_and_its_warnings() {
     .await
     .unwrap();
     assert_eq!(result.content, "alpha bravo delta");
-    assert_eq!(result.processing_warnings.len(), 1);
-    assert_eq!(result.processing_warnings[0].source, "primary");
+    let warnings: Vec<(&str, &str)> = result
+        .processing_warnings
+        .iter()
+        .map(|warning| (warning.source.as_ref(), warning.message.as_ref()))
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            ("primary", "kept"),
+            (
+                "ocr",
+                "Optional OCR retry (unbinarized) failed (other); kept the first read."
+            ),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -1890,6 +1913,7 @@ async fn the_whole_image_route_adds_the_second_read_for_a_known_scan_and_not_oth
         let mut effective = config.clone();
         effective.tesseract_config.get_or_insert_default().psm = Some(11);
         let result = crate::extractors::image::process_whole_image_ocr_with_sparse_retry(
+            crate::plugins::set::default_plugin_set(),
             &backend,
             Arc::new(vec![1, 2, 3]),
             &config,
@@ -1926,6 +1950,7 @@ async fn a_merged_read_that_no_check_of_a_turned_page_follows_holds_no_copy_of_i
         let mut config = scan_config();
         config.tesseract_config.get_or_insert_default().psm = Some(11);
         let result = crate::extractors::image::process_whole_image_ocr_with_sparse_retry(
+            crate::plugins::set::default_plugin_set(),
             &backend,
             Arc::new(vec![1, 2, 3]),
             &config,
@@ -1968,7 +1993,7 @@ fn colliding_different_words_keep_one_reading_and_preserve_unique_words() {
             ("recovered", [270, 10, 350, 40]),
         ],
     )]);
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "moming company delta recovered");
     assert_eq!(words_of(&primary), ["moming", "company", "delta", "recovered"]);
     assert_eq!(
@@ -1989,7 +2014,7 @@ fn colliding_different_words_on_a_second_only_line_keep_one_reading_and_preserve
         [10, 10, 180, 40],
         &[("echo", [10, 10, 70, 40]), ("foxtrot", [100, 10, 180, 40])],
     )]);
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert!(!primary.content.contains("echo"), "{:?}", primary.content);
     assert_eq!(primary.content.matches("foxtrot").count(), 1, "{:?}", primary.content);
     let mut words = words_of(&primary);
@@ -2009,7 +2034,7 @@ fn a_fragmented_default_word_does_not_hide_the_complete_retry_word() {
         [10, 10, 300, 40],
         &[("fabric", [10, 10, 110, 40]), ("garden", [200, 10, 290, 40])],
     )]);
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "fabr fabric garden");
     assert!(words_of(&primary).contains(&"fabric"), "{:?}", words_of(&primary));
 }
@@ -2026,7 +2051,7 @@ fn an_equally_confident_unrelated_longer_retry_word_keeps_the_default_reading() 
         [10, 10, 300, 40],
         &[("doggy", [10, 10, 90, 40]), ("delta", [80, 10, 140, 40])],
     )]);
-    assert!(!merge(&mut primary, &candidate));
+    assert!(!merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "cat delta");
     assert_eq!(words_of(&primary), ["cat", "delta"]);
 }
@@ -2057,7 +2082,7 @@ fn a_more_confident_retry_word_is_kept_beside_a_colliding_default_word() {
         )]),
         0.9,
     );
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "ranber number delta echo");
     assert_eq!(words_of(&primary), ["ranber", "number", "delta", "echo"]);
 }
@@ -2074,7 +2099,7 @@ fn a_unique_candidate_word_that_only_clips_a_small_default_box_is_preserved() {
         [10, 10, 300, 40],
         &[("headline", [10, 10, 110, 40]), ("header", [200, 10, 300, 40])],
     )]);
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert!(words_of(&primary).contains(&"headline"), "{:?}", words_of(&primary));
 }
 
@@ -2090,7 +2115,7 @@ fn a_unique_word_on_a_token_disjoint_new_line_that_only_clips_a_small_default_bo
         [10, 10, 300, 40],
         &[("headline", [10, 10, 110, 40]), ("page", [120, 10, 180, 40])],
     )]);
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     let words = words_of(&primary);
     assert!(words.contains(&"headline"), "{words:?}");
     assert!(words.contains(&"page"), "{words:?}");
@@ -2118,7 +2143,7 @@ fn a_partial_second_read_line_with_a_new_word_keeps_its_repeated_words() {
         )]),
         0.9,
     );
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert!(
         primary.content.lines().any(|line| line.trim() == "alpha one two"),
         "the repeated word stays with the words the second read adds: {:?}",
@@ -2147,7 +2172,7 @@ fn a_full_line_duplicate_with_a_better_word_does_not_repeat_its_matching_words()
         )]),
         0.9,
     );
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(
         words_of(&primary).iter().filter(|word| **word == "reviewer").count(),
         1,
@@ -2179,7 +2204,7 @@ fn an_unmatched_full_row_candidate_does_not_repeat_a_default_word_in_its_new_lin
         )]),
         0.9,
     );
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     let new_line = primary
         .content
         .lines()
@@ -2214,7 +2239,7 @@ fn horizontal_fragments_of_one_second_only_row_keep_a_space_between_them() {
             &[("right", [130, 202, 190, 232]), ("half", [200, 202, 250, 232])],
         ),
     ]);
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert!(
         primary
             .content
@@ -2266,7 +2291,7 @@ fn horizontal_fragments_whose_right_top_sits_above_the_left_still_join() {
             &[("left", [10, 201, 60, 231]), ("half", [70, 201, 120, 231])],
         ),
     ]);
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert!(
         primary
             .content
@@ -2353,7 +2378,7 @@ fn a_changed_row_holds_the_boxes_of_the_words_it_prints() {
         [10, 10, 200, 40],
         &[("HHA", [12, 10, 80, 40]), ("Notice", [90, 10, 190, 40])],
     )]);
-    assert!(!merge(&mut primary, &candidate));
+    assert!(!merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "FRR Notice");
     let row = &word_lines_of(&primary)[0];
     assert_eq!(word_lines_of(&primary).len(), 1);
@@ -2406,7 +2431,7 @@ fn a_row_only_the_second_read_has_holds_word_boxes_too() {
             &[("echo", [10, 210, 70, 240]), ("foxtrot", [230, 210, 300, 240])],
         ),
     ]);
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert!(primary.content.contains("echo foxtrot"));
     assert_eq!(
         word_lines_of(&primary)[1],
@@ -2421,7 +2446,7 @@ fn a_row_only_the_second_read_has_holds_word_boxes_too() {
 fn a_changed_read_of_unknown_size_keeps_no_word_boxes() {
     let mut primary = primary_document();
     primary.ocr_internal_document.as_mut().unwrap().ocr_word_lines = vec![vec![word_box("alpha", [10, 10, 70, 40])]];
-    assert!(merge(&mut primary, &candidate_document()));
+    assert!(merge(&mut primary, &candidate_document(), false));
     assert!(word_lines_of(&primary).is_empty(), "{:?}", word_lines_of(&primary));
 }
 
@@ -2444,7 +2469,7 @@ fn boxes_of((_, _, words): LineSpec) -> Vec<OcrWordBox> {
 /// boxes of the row `kept` alone before.
 fn word_lines_after_the_change(kept: LineSpec) -> Vec<Vec<OcrWordBox>> {
     let mut primary = with_word_lines(document(&TWO_ALIKE[..1]), &[kept]);
-    assert!(merge(&mut primary, &document(&[ALPHA_BRAVO_DELTA])));
+    assert!(merge(&mut primary, &document(&[ALPHA_BRAVO_DELTA]), false));
     assert_eq!(primary.content, "alpha bravo delta");
     word_lines_of(&primary).to_vec()
 }
@@ -2478,7 +2503,7 @@ fn a_row_with_another_word_at_the_place_of_a_changed_one_keeps_its_boxes() {
 fn both_documents_of_a_changed_read_hold_the_boxes_of_the_words_they_print() {
     let mut primary = with_word_lines(document(&TWO_ALIKE[..1]), &TWO_ALIKE[..1]);
     primary.internal_document = primary.ocr_internal_document.clone();
-    assert!(merge(&mut primary, &document(&[ALPHA_BRAVO_DELTA])));
+    assert!(merge(&mut primary, &document(&[ALPHA_BRAVO_DELTA]), false));
     for document in [&primary.ocr_internal_document, &primary.internal_document] {
         let document = document.as_ref().unwrap();
         assert_eq!(document.elements[0].text, "alpha bravo delta");
@@ -2497,7 +2522,7 @@ fn a_changed_read_with_a_side_of_no_pixels_keeps_no_word_boxes() {
     ] {
         let mut primary = with_word_lines(document(&TWO_ALIKE[..1]), &TWO_ALIKE[..1]);
         primary.metadata.additional.insert(side.into(), 0.into());
-        assert!(merge(&mut primary, &document(&[ALPHA_BRAVO_DELTA])));
+        assert!(merge(&mut primary, &document(&[ALPHA_BRAVO_DELTA]), false));
         let kept = word_lines_of(&primary);
         assert!(kept.is_empty(), "{side}: {kept:?}");
     }
@@ -2507,7 +2532,7 @@ fn a_changed_read_with_a_side_of_no_pixels_keeps_no_word_boxes() {
 #[test]
 fn a_changed_read_with_no_word_boxes_stays_without() {
     let mut primary = with_word_lines(primary_document(), &[]);
-    assert!(merge(&mut primary, &candidate_document()));
+    assert!(merge(&mut primary, &candidate_document(), false));
     assert!(word_lines_of(&primary).is_empty(), "{:?}", word_lines_of(&primary));
 }
 
@@ -2596,7 +2621,7 @@ fn read_with_a_filtered_line() -> ExtractedDocument {
 #[test]
 fn a_changed_line_that_only_the_elements_hold_still_prints_once() {
     let mut primary = read_with_a_filtered_line();
-    assert!(merge(&mut primary, &candidate_document()));
+    assert!(merge(&mut primary, &candidate_document(), false));
     assert_eq!(primary.content, "alpha bravo charlie delta\n\necho golf");
 }
 
@@ -2604,7 +2629,7 @@ fn a_changed_line_that_only_the_elements_hold_still_prints_once() {
 fn a_changed_line_that_only_the_elements_hold_goes_into_text_without_a_document() {
     let mut primary = read_with_a_filtered_line();
     primary.ocr_internal_document = None;
-    assert!(merge(&mut primary, &candidate_document()));
+    assert!(merge(&mut primary, &candidate_document(), false));
     assert_eq!(primary.content, "alpha bravo charlie delta\necho golf");
 }
 
@@ -2613,7 +2638,7 @@ fn a_changed_line_that_the_text_holds_in_another_shape_is_not_added() {
     let mut primary = primary_document();
     primary.content = "**alpha bravo delta**".to_owned();
     primary.ocr_internal_document = None;
-    assert!(merge(&mut primary, &candidate_document()));
+    assert!(merge(&mut primary, &candidate_document(), false));
     assert_eq!(primary.content, "**alpha bravo delta**");
 }
 
@@ -2649,7 +2674,7 @@ fn a_changed_line_inside_a_table_of_the_read_is_not_added() {
         }),
         ..Default::default()
     })];
-    assert!(merge(&mut primary, &candidate_document()));
+    assert!(merge(&mut primary, &candidate_document(), false));
     assert_eq!(primary.content, "echo golf");
 }
 
@@ -2696,13 +2721,42 @@ fn a_changed_line_outside_a_table_is_added_even_when_it_is_matched_to_a_cell() {
 }
 
 #[test]
+fn a_line_only_the_second_read_has_stays_out_of_the_rows_of_a_table() {
+    let table = annotated_letters_table();
+    let markdown = crate::table_to_markdown(&table).trim_end().to_owned();
+    let mut primary = document(&[("intro", [10, 10, 70, 30], &[("intro", [10, 10, 70, 30])])]);
+    primary.content = format!("intro\n{markdown}");
+    primary.ocr_internal_document = None;
+    primary.tables = vec![Arc::new(table)];
+    let lines = build_lines(primary.ocr_elements.as_deref().unwrap(), false);
+    let new_line = |text: &str, after_line| NewLine {
+        candidate_index: 0,
+        text: text.to_owned(),
+        bounds: lines[0].bounds,
+        words: Vec::new(),
+        after_line,
+        before_line: None,
+    };
+    let new_lines = [
+        new_line("above", Some(0)),
+        new_line("below one", None),
+        new_line("below two", None),
+    ];
+    apply::apply_changes(&mut primary, &lines, &[], &new_lines);
+    assert_eq!(
+        primary.content,
+        format!("intro\nabove\n\n{markdown}\n\nbelow one\nbelow two")
+    );
+}
+
+#[test]
 fn a_changed_line_matched_to_a_table_cell_without_a_box_goes_into_the_cell_only() {
     let mut primary = read_with_a_filtered_line();
     primary.tables = vec![Arc::new(crate::types::Table {
         cells: vec![vec!["alpha bravo delta".to_owned()]],
         ..Default::default()
     })];
-    assert!(merge(&mut primary, &candidate_document()));
+    assert!(merge(&mut primary, &candidate_document(), false));
     assert_eq!(primary.content, "echo golf");
     assert_eq!(primary.tables[0].cells[0][0], "alpha bravo charlie delta");
 }
@@ -2739,7 +2793,7 @@ fn a_changed_line_that_the_text_holds_with_a_joined_word_is_not_added() {
             ("del-", [230, 10, 300, 40]),
         ],
     )]);
-    assert!(merge(&mut primary, &candidate));
+    assert!(merge(&mut primary, &candidate, false));
     assert_eq!(primary.content, "alpha bravo delta\necho");
 }
 
@@ -2759,7 +2813,7 @@ fn text_after_a_change(words: &[&str], text: &str) -> String {
     primary.ocr_internal_document = None;
     let mut longer = words.to_vec();
     longer.push("charlie");
-    assert!(merge(&mut primary, &read(&longer)));
+    assert!(merge(&mut primary, &read(&longer), false));
     primary.content
 }
 
@@ -2817,7 +2871,7 @@ fn assert_the_line_prints_once(first: &[(&str, u32)], text: &str) {
     })];
     let (changed, top) = first[0];
     let longer = format!("{changed} window");
-    assert!(merge(&mut primary, &read_of_lines(&[(&longer, top)])));
+    assert!(merge(&mut primary, &read_of_lines(&[(&longer, top)]), false));
     assert_eq!(primary.content, text);
 }
 
@@ -2847,6 +2901,138 @@ fn a_line_does_not_count_the_words_of_a_table_row_as_missing() {
     assert_the_line_prints_once(&[("alpha 12 delta", 10), ("alpha 12", 200)], "alpha 12 deta");
 }
 
+/// A first read of one table row whose label and number are separate lines, each a cell of its own.
+fn ledger_row(number: &str, confidence: f64) -> ExtractedDocument {
+    let read = document(&[
+        (
+            "Bridge repair",
+            [100, 100, 400, 140],
+            &[("Bridge", [100, 100, 220, 140]), ("repair", [230, 100, 400, 140])],
+        ),
+        (number, [600, 100, 800, 140], &[(number, [600, 100, 800, 140])]),
+    ]);
+    let mut read = with_recognition_confidence(read, confidence);
+    let table = crate::types::Table {
+        cells: vec![vec!["Bridge repair".to_owned(), number.to_owned()]],
+        page_number: 1,
+        ..Default::default()
+    };
+    read.content = crate::table_to_markdown(&table).trim_end().to_owned();
+    read.tables = vec![Arc::new(table)];
+    read
+}
+
+#[test]
+fn a_more_confident_second_number_does_not_overwrite_a_table_cell() {
+    let mut primary = ledger_row("8681326716", 0.4);
+    let candidate = with_recognition_confidence(ledger_row("6681326716", 0.9), 0.9);
+    assert!(merge(&mut primary, &candidate, false));
+    assert_eq!(primary.tables[0].cells, [["Bridge repair", "8681326716 6681326716"]]);
+    assert_eq!(primary.content, crate::table_to_markdown(&primary.tables[0]).trim_end());
+    assert_eq!(words_of(&primary), ["Bridge", "repair", "8681326716", "6681326716"]);
+}
+
+#[test]
+fn a_less_confident_second_number_is_kept_beside_the_first_one() {
+    let read = |number: &str| {
+        let text = format!("Roof inspection {number}");
+        document(&[(
+            text.as_str(),
+            [100, 100, 800, 140],
+            &[
+                ("Roof", [100, 100, 180, 140]),
+                ("inspection", [190, 100, 400, 140]),
+                (number, [600, 100, 800, 140]),
+            ],
+        )])
+    };
+    let mut primary = read("1385202731");
+    let candidate = with_recognition_confidence(read("1388202731"), 0.5);
+    assert!(merge(&mut primary, &candidate, false));
+    assert_eq!(primary.content, "Roof inspection 1385202731 1388202731");
+    assert_eq!(words_of(&primary), ["Roof", "inspection", "1385202731", "1388202731"]);
+}
+
+#[test]
+fn a_second_number_of_a_table_row_line_prints_below_the_table() {
+    let read = |number: &str| {
+        let text = format!("Playground sand {number}");
+        document(&[(
+            text.as_str(),
+            [100, 200, 800, 240],
+            &[
+                ("Playground", [100, 200, 300, 240]),
+                ("sand", [310, 200, 400, 240]),
+                (number, [600, 200, 800, 240]),
+            ],
+        )])
+    };
+    let mut primary = read("454226");
+    let table = crate::types::Table {
+        cells: vec![vec!["Playground sand".to_owned(), "454226".to_owned()]],
+        page_number: 1,
+        bounding_box: Some(BoundingBox {
+            x0: 0.0,
+            y0: 190.0,
+            x1: 900.0,
+            y1: 300.0,
+        }),
+        ..Default::default()
+    };
+    let markdown = crate::table_to_markdown(&table).trim_end().to_owned();
+    primary.content = markdown.clone();
+    primary.ocr_internal_document = None;
+    primary.tables = vec![Arc::new(table)];
+    assert!(merge(&mut primary, &read("484226"), false));
+    assert_eq!(primary.content, format!("{markdown}\n\n484226"));
+    assert_eq!(primary.tables[0].cells, [["Playground sand", "454226"]]);
+}
+
+#[tokio::test]
+async fn optional_retry_failure_of_the_unbinarized_read_is_reported() {
+    let primary = ExtractedDocument {
+        content: "alpha bravo".into(),
+        ..Default::default()
+    };
+
+    let selected = reread_if_eligible(None, Some(OcrConfig::default()), primary, |_| async {
+        Err(crate::XbergError::ocr("engine stopped at /private/model"))
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(selected.content, "alpha bravo");
+    assert_eq!(selected.processing_warnings.len(), 1);
+    assert_eq!(
+        selected.processing_warnings[0].message,
+        "Optional OCR retry (unbinarized) failed (ocr); kept the first read."
+    );
+}
+
+#[tokio::test]
+async fn an_auto_rotate_request_still_takes_the_second_read() {
+    let config = OcrConfig {
+        auto_rotate: Some(true),
+        ..scan_config()
+    };
+    let (result, calls) = run_retry(&config, primary_document(), candidate_document(), None).await;
+    assert_eq!(result.unwrap().content, "alpha bravo charlie delta");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].auto_rotate, Some(true));
+}
+
+#[tokio::test]
+async fn a_second_read_turned_another_way_is_not_merged() {
+    let mut candidate = candidate_document();
+    candidate.metadata.additional.insert(
+        crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY.into(),
+        true.into(),
+    );
+    let (result, calls) = run_retry(&scan_config(), primary_document(), candidate, None).await;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(result.unwrap().content, "alpha bravo delta");
+}
+
 #[test]
 #[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
 fn a_merged_read_keeps_the_page_as_the_first_read_left_it_when_the_caller_asks() {
@@ -2857,7 +3043,7 @@ fn a_merged_read_keeps_the_page_as_the_first_read_left_it_when_the_caller_asks()
         &[("alpha", [10, 10, 70, 40]), ("bravo", [80, 10, 140, 40])],
     )]);
     let mut merged = first.clone();
-    assert!(KEEP_FIRST_READ.sync_scope((), || merge(&mut merged, &second)));
+    assert!(merge(&mut merged, &second, true));
     assert_eq!(merged.content.trim(), "alpha bravo");
     let kept = merged.ocr_first_read.as_deref().expect("the first read is kept");
     assert_eq!(
@@ -2865,7 +3051,7 @@ fn a_merged_read_keeps_the_page_as_the_first_read_left_it_when_the_caller_asks()
         serde_json::to_string(&first).unwrap()
     );
     let mut unchanged = first.clone();
-    assert!(!KEEP_FIRST_READ.sync_scope((), || merge(&mut unchanged, &first)));
+    assert!(!merge(&mut unchanged, &first, true));
     assert!(
         unchanged.ocr_first_read.is_none(),
         "a second read that adds nothing keeps no copy"

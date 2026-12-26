@@ -63,10 +63,12 @@ impl Span {
         self.probability
     }
 
+    #[cfg(any(feature = "ort-backend", feature = "candle"))]
     fn overlaps(&self, other: &Span) -> bool {
         self.start < other.end && other.start < self.end
     }
 
+    #[cfg(any(feature = "ort-backend", feature = "candle"))]
     fn is_disjoint(&self, other: &Span) -> bool {
         !self.overlaps(other)
     }
@@ -84,8 +86,8 @@ pub struct SpanOutput {
 }
 
 impl SpanOutput {
-    /// Only constructed by the ORT decode paths ([`decode_logits`] and
-    /// `v2_decode::decode_span_scores`); dead weight without `ort-backend`.
+    /// Only constructed by the ORT decode path ([`decode_logits`]); dead weight without
+    /// `ort-backend`.
     #[cfg(feature = "ort-backend")]
     pub(crate) fn new(texts: Vec<String>, entities: Vec<String>, spans: Vec<Vec<Span>>) -> Self {
         Self { texts, entities, spans }
@@ -175,7 +177,8 @@ impl EntityContext {
 /// Span-selection thresholds and NER overlap policy for one ORT V1 decode pass.
 ///
 /// Grouped so [`decode_logits`] stays under the workspace parameter-count limit;
-/// [`greedy_search`] is public API and keeps its own individual-argument signature. ~keep
+/// [`greedy_search`] is shared with the candle backend and keeps its own individual-argument
+/// signature. ~keep
 #[cfg(feature = "ort-backend")]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DecodeOptions {
@@ -252,31 +255,32 @@ pub(crate) fn decode_logits(
     Ok(SpanOutput::new(context.texts, context.entities, decoded))
 }
 
-pub fn greedy_search(spans: &[Span], flat_ner: bool, dup_label: bool, multi_label: bool) -> Vec<Span> {
-    if spans.is_empty() {
-        return Vec::new();
-    }
+/// Select spans by descending probability, keeping each one the overlap policy allows next to
+/// every span already kept. Returns them in offset order.
+#[cfg(any(feature = "ort-backend", feature = "candle"))]
+pub(crate) fn greedy_search(spans: &[Span], flat_ner: bool, dup_label: bool, multi_label: bool) -> Vec<Span> {
+    let mut ranked: Vec<&Span> = spans.iter().collect();
+    ranked.sort_by(|a, b| {
+        b.probability
+            .total_cmp(&a.probability)
+            .then_with(|| a.start.cmp(&b.start))
+            .then_with(|| b.end.cmp(&a.end))
+    });
 
-    let mut result = Vec::with_capacity(spans.len());
-    let mut previous = 0usize;
-    let mut next = 1usize;
-
-    while next < spans.len() {
-        let previous_span = &spans[previous];
-        let next_span = &spans[next];
-        if accept_span(previous_span, next_span, flat_ner, dup_label, multi_label) {
-            result.push(previous_span.clone());
-            previous = next;
-        } else if previous_span.probability() < next_span.probability() {
-            previous = next;
+    let mut result: Vec<Span> = Vec::with_capacity(spans.len());
+    for span in ranked {
+        if result
+            .iter()
+            .all(|kept| accept_span(kept, span, flat_ner, dup_label, multi_label))
+        {
+            result.push(span.clone());
         }
-        next += 1;
     }
-
-    result.push(spans[previous].clone());
+    result.sort_by_key(Span::offsets);
     result
 }
 
+#[cfg(any(feature = "ort-backend", feature = "candle"))]
 fn accept_span(first: &Span, second: &Span, flat_ner: bool, dup_label: bool, multi_label: bool) -> bool {
     if first.is_disjoint(second) {
         true

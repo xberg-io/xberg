@@ -16,12 +16,10 @@ use xberg::core::config::ExtractionConfig;
 #[test]
 fn test_scanned_no_text_layer_pdf_ocrs_under_default_auto_config() {
     if !test_documents_available() {
-        eprintln!("test_documents not available, skipping");
         return;
     }
     let path = get_test_documents_dir().join("pdf_scanned/issue_1338_scanned_no_text_layer.pdf");
-    if !path.exists() {
-        eprintln!("fixture {path:?} not found (submodule not updated?), skipping");
+    if helpers::skip_if_missing("pdf_scanned/issue_1338_scanned_no_text_layer.pdf") {
         return;
     }
 

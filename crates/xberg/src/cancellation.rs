@@ -12,16 +12,15 @@
 //!   sync and async contexts.
 //! - `Ordering::Relaxed` is sufficient: we only need eventual visibility, not
 //!   happens-before ordering relative to other memory accesses.
-//! - The token wraps an `Arc<AtomicBool>` and can be stored in
-//!   `ExtractionConfig` without layout surprises.
+//! - The token wraps an `Arc<AtomicBool>`, so the engine can carry a clone in
+//!   `ExtractionConfig::runtime`.
 //!
 //! # Rust callers
 //!
 //! Rust callers pass one clone through [`ExtractOptions::with_cancel`] to an
-//! entry point that takes [`ExtractOptions`] (`extract_with_options`,
-//! `extract_batch_with_options`, the `*_and_call_options` variants and
-//! `split_and_extract_with_options`), or to `ExtractionRequest::with_cancel`, and
-//! retain another clone in the application layer. Calling [`CancellationToken::cancel`]
+//! entry point that takes [`ExtractOptions`] (the `*_with_options` functions at the crate
+//! root, the extraction methods of [`Engine`](crate::engine::Engine), `split_and_extract`
+//! and `extract_batch_streaming`), and retain another clone in the application layer. Calling [`CancellationToken::cancel`]
 //! requests that extraction stop when the active pipeline reaches its next
 //! cancellation checkpoint. One token passed to a batch call cancels every input
 //! of that batch. Cancellation is cooperative rather than immediate,
@@ -30,19 +29,21 @@
 //! # FFI and bindings
 //!
 //! No binding can pass this type to the pipeline: it, [`ExtractOptions`] and the
-//! `ExtractionConfig::cancel_token` field carry `#[cfg_attr(alef, alef(skip))]`.
+//! `ExtractionConfig::runtime` field carry `#[cfg_attr(alef, alef(skip))]`.
 //! The `xberg_cancel_token_*` symbols and `*_cancellable` functions of
 //! `crates/xberg-ffi` are a separate mechanism that alef generates: they race the
 //! call against their own handle and drop the future when it is cancelled.
 //!
 //! Xberg also uses the same token internally for extraction timeouts and the
-//! REST async-job cancellation path (`DELETE /jobs/{job_id}`).
+//! REST async-job cancellation path (`DELETE /v2/jobs/{job_id}`).
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use web_time::Instant;
+
+use crate::core::config::RenderAdmissionHook;
 
 /// A lightweight, cloneable, one-shot cancellation token.
 ///
@@ -72,6 +73,8 @@ use web_time::Instant;
 #[derive(Debug, Clone, Default)]
 pub struct CancellationToken {
     cancelled: Arc<AtomicBool>,
+    /// The flags of the tokens this one is a [`child`](Self::child) of.
+    inherited: Vec<Arc<AtomicBool>>,
     stop: Arc<StopState>,
     /// Per-input page budget, copied by value when scoping a request.
     pub(crate) pdf_page_limit: Option<usize>,
@@ -113,18 +116,28 @@ struct Pacing {
 /// Per-call options for the extraction entry points that accept them.
 ///
 /// Runtime state that belongs to one call rather than to the configuration. The engine installs
-/// [`cancel`](Self::cancel) into its per-call copy of the configuration, so the caller's
-/// `ExtractionConfig` is never modified. A token set here wins over one set on the configuration.
+/// [`cancel`](Self::cancel), [`render_admission_hook`](Self::render_admission_hook) and
+/// [`max_threads`](Self::max_threads) into its per-call copy of the configuration, so the caller's
+/// `ExtractionConfig` is never modified.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 #[cfg_attr(alef, alef(skip))]
 pub struct ExtractOptions {
     /// Cancels the call, or every input of a batch call, when requested.
     pub cancel: Option<CancellationToken>,
+    /// Asked with each page's planned raster size before the automatic mixed PDF OCR route
+    /// rasterizes it; `None` renders every selected page. A call with a hook neither reads nor
+    /// writes the extraction cache.
+    pub render_admission_hook: Option<RenderAdmissionHook>,
+    /// Thread budget of this call, which a batch divides between its inputs. It wins over
+    /// [`EngineBuilder::with_default_max_threads`](crate::engine::EngineBuilder::with_default_max_threads),
+    /// which wins over the configuration. It sizes the call's fan-out and never resizes the
+    /// process-wide pools. Zero fails the call with a validation error.
+    pub max_threads: Option<usize>,
 }
 
 impl ExtractOptions {
-    /// Create options with no cancellation token.
+    /// Create options with no cancellation token, render admission hook or thread budget.
     pub fn new() -> Self {
         Self::default()
     }
@@ -136,28 +149,39 @@ impl ExtractOptions {
         self
     }
 
-    /// The configuration one call runs with: `config` with this call's token installed.
-    ///
-    /// A token on the configuration and none here still cancels, with a warning, so 1.x callers keep
-    /// working; when both are set this call's token wins.
+    /// Let `hook` admit or skip each page before it is rasterized for OCR.
+    #[must_use]
+    pub fn with_render_admission_hook(mut self, hook: RenderAdmissionHook) -> Self {
+        self.render_admission_hook = Some(hook);
+        self
+    }
+
+    /// Give the call a thread budget of `max_threads`.
+    #[must_use]
+    pub fn with_max_threads(mut self, max_threads: usize) -> Self {
+        self.max_threads = Some(max_threads);
+        self
+    }
+
+    /// `config` with this call's token and hook installed. The engine adds the thread budget,
+    /// which also has an engine-wide default.
     pub(crate) fn apply<'a>(
         &self,
         config: &'a crate::core::config::ExtractionConfig,
     ) -> std::borrow::Cow<'a, crate::core::config::ExtractionConfig> {
-        match (&self.cancel, &config.cancel_token) {
-            (Some(token), _) => {
-                let mut resolved = config.clone();
-                resolved.cancel_token = Some(token.clone());
-                std::borrow::Cow::Owned(resolved)
-            }
-            (None, Some(_)) => {
-                tracing::warn!(
-                    "ExtractionConfig::cancel_token is engine-owned runtime state; pass the token through ExtractOptions"
-                );
-                std::borrow::Cow::Borrowed(config)
-            }
-            (None, None) => std::borrow::Cow::Borrowed(config),
+        if self.cancel.is_none() && self.render_admission_hook.is_none() {
+            return std::borrow::Cow::Borrowed(config);
         }
+        let mut resolved = config.clone();
+        if let Some(token) = &self.cancel {
+            resolved.runtime.cancel_token = Some(token.clone());
+        }
+        if let Some(hook) = &self.render_admission_hook {
+            resolved.runtime.render_admission_hook = Some(hook.clone());
+            // A hook's decisions are part of no cache key.
+            resolved.use_cache = false;
+        }
+        std::borrow::Cow::Owned(resolved)
     }
 }
 
@@ -191,6 +215,8 @@ struct StopState {
     )]
     active_page_loops: AtomicUsize,
     first_unread_page: AtomicU32,
+    /// A pass that only decorates pages already read stopped early.
+    page_pass_cut: AtomicBool,
     // Written by the picture reads and read by the native timeout wrapper. ~keep
     #[cfg_attr(
         not(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32")))),
@@ -232,6 +258,7 @@ impl Default for StopState {
             requested: AtomicBool::new(false),
             active_page_loops: AtomicUsize::new(0),
             first_unread_page: AtomicU32::new(NO_UNREAD_PAGE),
+            page_pass_cut: AtomicBool::new(false),
             background_read_overtaken: AtomicBool::new(false),
             unread_pictures: AtomicUsize::new(0),
             first_page_with_an_unread_picture: AtomicU32::new(NO_UNREAD_PAGE),
@@ -258,11 +285,21 @@ impl Default for StopState {
 const NO_UNREAD_PAGE: u32 = u32::MAX;
 
 /// Marks a page loop that honours the soft stop as running; dropping it marks the loop as done.
-#[cfg(any(test, feature = "pdf", feature = "ocr"))]
+#[cfg(any(
+    test,
+    feature = "pdf",
+    feature = "ocr",
+    all(feature = "tokio-runtime", not(target_arch = "wasm32"))
+))]
 #[derive(Debug)]
 pub(crate) struct PageLoopGuard(Arc<StopState>);
 
-#[cfg(any(test, feature = "pdf", feature = "ocr"))]
+#[cfg(any(
+    test,
+    feature = "pdf",
+    feature = "ocr",
+    all(feature = "tokio-runtime", not(target_arch = "wasm32"))
+))]
 impl Drop for PageLoopGuard {
     fn drop(&mut self) {
         self.0.active_page_loops.fetch_sub(1, Ordering::Relaxed);
@@ -293,34 +330,46 @@ impl CancellationToken {
     /// Request cancellation for a hard timeout and report whether this request set the flag.
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     pub(crate) fn cancel_for_timeout(&self) -> bool {
-        !self.cancelled.swap(true, Ordering::Relaxed)
+        !self.cancelled_above() && !self.cancelled.swap(true, Ordering::Relaxed)
     }
 
-    /// Returns `true` if cancellation has been requested on any clone.
+    /// Returns `true` if cancellation has been requested on any clone, or on a token this one is a
+    /// [`child`](Self::child) of.
     ///
     /// This reports the token's request flag. It does not prove that a particular
     /// extraction terminated because cancellation can race with normal completion.
     #[inline]
     pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Relaxed)
+        self.cancelled.load(Ordering::Relaxed) || self.cancelled_above()
     }
 
-    /// A token that shares this token's cancellation but has its own soft-stop state.
-    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
-    pub(crate) fn scoped(&self) -> Self {
+    #[inline]
+    fn cancelled_above(&self) -> bool {
+        self.inherited.iter().any(|flag| flag.load(Ordering::Relaxed))
+    }
+
+    /// A token for one input of a call: cancelled when this token is, while cancelling it, or
+    /// reaching its time limit, leaves this token untouched.
+    ///
+    /// The timer around this token still sees the paced page reads of the child, and no other
+    /// child does, so inputs that share a token do not give one another the grace of a timer.
+    #[must_use]
+    pub fn child(&self) -> Self {
+        let mut inherited = self.inherited.clone();
+        inherited.push(Arc::clone(&self.cancelled));
         Self {
-            cancelled: Arc::clone(&self.cancelled),
+            cancelled: Arc::default(),
+            inherited,
             stop: Arc::default(),
             pdf_page_limit: self.pdf_page_limit,
-            pacing: Arc::clone(&self.pacing),
+            #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+            pacing: Arc::new(self.child_pacing()),
         }
     }
 
-    /// The token for the work under one more outer timer. That timer sees only the reads of its own
-    /// work, so a token that several documents or calls share does not give one the grace of another.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    pub(crate) fn timer_scope(&self) -> Self {
-        let pacing = Pacing {
+    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    fn child_pacing(&self) -> Pacing {
+        Pacing {
             #[cfg(all(
                 any(feature = "ocr", feature = "ocr-pipeline"),
                 feature = "pdf",
@@ -342,10 +391,18 @@ impl CancellationToken {
                 not(target_arch = "wasm32")
             ))]
             job: Arc::clone(&self.pacing.job),
-        };
+        }
+    }
+
+    /// A token that shares this token's cancellation but has its own soft-stop state.
+    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    pub(crate) fn scoped(&self) -> Self {
         Self {
-            pacing: Arc::new(pacing),
-            ..self.clone()
+            cancelled: Arc::clone(&self.cancelled),
+            inherited: self.inherited.clone(),
+            stop: Arc::default(),
+            pdf_page_limit: self.pdf_page_limit,
+            pacing: Arc::clone(&self.pacing),
         }
     }
 
@@ -418,7 +475,14 @@ impl CancellationToken {
     }
 
     /// Whether page reads under this token are paced, so that an outer timer owes them the grace.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(all(
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32"),
+        any(
+            feature = "api",
+            all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf")
+        )
+    ))]
     pub(crate) fn has_paced_reads(&self) -> bool {
         #[cfg(all(
             any(feature = "ocr", feature = "ocr-pipeline"),
@@ -475,7 +539,13 @@ impl CancellationToken {
     /// Mark a page loop that honours [`stop_requested`](Self::stop_requested) as running, so the
     /// timeout wrapper knows that waiting for it can return a partial result. The mark ends when
     /// the guard is dropped, so a timeout in a later stage does not wait for a loop that is over.
-    #[cfg(any(test, feature = "pdf", feature = "ocr"))]
+    /// Offloaded post-processing stages hold it too: the limit can fire while one of them runs.
+    #[cfg(any(
+        test,
+        feature = "pdf",
+        feature = "ocr",
+        all(feature = "tokio-runtime", not(target_arch = "wasm32"))
+    ))]
     pub(crate) fn enter_page_loop(&self) -> PageLoopGuard {
         self.stop.active_page_loops.fetch_add(1, Ordering::Relaxed);
         PageLoopGuard(Arc::clone(&self.stop))
@@ -487,10 +557,14 @@ impl CancellationToken {
     }
 
     /// Whether an extraction at its limit can still return a partial result: a page loop is running,
-    /// or its page reads are paced, so a read may have given up and the rest of the work remains.
+    /// or its page reads are paced, so a read may have given up and the rest of the work remains. So
+    /// does one that the limit already cut: only the later stages of the pages it kept remain.
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     pub(crate) fn keeps_partial_result(&self) -> bool {
-        self.own_reads_are_paced() || self.page_loop_running()
+        self.own_reads_are_paced()
+            || self.page_loop_running()
+            || self.first_unread_page().is_some()
+            || self.result_is_partial()
     }
 
     /// Whether the page reads of this extraction are paced. The grace period is then theirs, and what
@@ -563,11 +637,31 @@ impl CancellationToken {
         self.stop.first_unread_page.fetch_min(page, Ordering::Relaxed);
     }
 
+    /// Put the first unread page back to `page` after a run whose result is not returned.
+    #[cfg(all(
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    pub(crate) fn restore_first_unread_page(&self, page: Option<u32>) {
+        self.stop
+            .first_unread_page
+            .store(page.unwrap_or(NO_UNREAD_PAGE), Ordering::Relaxed);
+    }
+
+    /// Record that a table or structure pass stopped early. The text of its pages is already read,
+    /// so no page is reported as unread.
+    #[cfg(any(feature = "pdf", all(test, feature = "tokio-runtime")))]
+    pub(crate) fn note_page_pass_cut(&self) {
+        self.stop.page_pass_cut.store(true, Ordering::Relaxed);
+    }
+
     /// Whether the extraction time limit cut a page loop short: the stop was requested and a loop left
-    /// pages unread. The stages after such a loop only decorate the pages already read, so they give way
-    /// to returning them inside the grace period.
+    /// pages unread, or a table or structure pass stopped early. The stages after such a loop only
+    /// decorate the pages already read, so they give way to returning them inside the grace period.
     pub(crate) fn cut_short_by_time_limit(&self) -> bool {
-        self.stop_requested() && self.first_unread_page().is_some()
+        self.stop_requested() && (self.first_unread_page().is_some() || self.stop.page_pass_cut.load(Ordering::Relaxed))
     }
 
     /// The lowest page (1-based) a stopped page loop did not read, if any loop stopped early.
@@ -589,12 +683,13 @@ pub(crate) fn check_cancelled(token: Option<&CancellationToken>) -> crate::Resul
 /// Fails with [`crate::XbergError::Cancelled`] once the token is cancelled or the extraction time
 /// limit is reached. For loops with no partial result to return: the timeout wrapper discards
 /// what such a loop would still produce.
-// Read only by the PST, PPTX, GLiNER and transcription loops, which are feature-gated. ~keep
+// Read only by the PST, PPTX, NER model and transcription loops, which are feature-gated. ~keep
 #[cfg_attr(
     not(any(
         feature = "email",
         feature = "office",
         feature = "ner-onnx",
+        feature = "ner-candle-backend",
         feature = "transcription"
     )),
     allow(dead_code)
@@ -621,8 +716,8 @@ impl CancelOnDrop {
         Self(Some(CancellationToken::new()))
     }
 
-    /// The guarded token, for callers that do not go through [`ExtractOptions`].
-    #[cfg(feature = "api")]
+    /// The guarded token, for tests that assert it is cancelled.
+    #[cfg(all(test, feature = "api"))]
     pub(crate) fn token(&self) -> CancellationToken {
         self.0
             .clone()
@@ -631,7 +726,10 @@ impl CancelOnDrop {
 
     /// Per-call options carrying the guarded token.
     pub(crate) fn options(&self) -> ExtractOptions {
-        ExtractOptions { cancel: self.0.clone() }
+        ExtractOptions {
+            cancel: self.0.clone(),
+            ..Default::default()
+        }
     }
 
     pub(crate) fn disarm(mut self) {
@@ -666,6 +764,7 @@ impl<'de> Deserialize<'de> for CancellationToken {
         let cancelled = bool::deserialize(deserializer)?;
         Ok(CancellationToken {
             cancelled: Arc::new(AtomicBool::new(cancelled)),
+            inherited: Vec::new(),
             stop: Arc::default(),
             pdf_page_limit: None,
             #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
@@ -709,8 +808,7 @@ pub(crate) mod probe {
     #[async_trait::async_trait]
     impl PostProcessor for TokenProbe {
         async fn process(&self, result: &mut ExtractedDocument, config: &ExtractionConfig) -> crate::Result<()> {
-            #[allow(deprecated)] // the engine carries the per-call token in this field
-            let token = config.cancel_token.clone();
+            let token = config.runtime.cancel_token.clone();
             if let Some(sender) = routes().lock().unwrap().get(&result.content) {
                 let _ = sender.send(token);
             }
@@ -741,7 +839,7 @@ pub(crate) mod probe {
             // between this registration and the extraction's processor snapshot.
             for _ in 0..1000 {
                 match register_post_processor(Arc::new(TokenProbe)) {
-                    Err(crate::XbergError::Other(message)) if message.contains("retry the lifecycle mutation") => {
+                    Err(crate::XbergError::RegistryBusy { .. }) => {
                         std::thread::sleep(Duration::from_millis(10));
                     }
                     _ => break,
@@ -783,41 +881,53 @@ pub(crate) mod probe {
 mod tests {
     use super::*;
 
-    #[derive(Clone, Default)]
-    struct WarningCounter(Arc<std::sync::atomic::AtomicUsize>);
+    #[test]
+    fn a_render_admission_hook_is_installed_in_the_runtime_of_the_call() {
+        let hook = RenderAdmissionHook::new(|_| crate::core::config::RenderAdmissionDecision::Skip);
+        let options = ExtractOptions::new().with_render_admission_hook(hook);
+        let config = crate::core::config::ExtractionConfig::default();
 
-    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for WarningCounter {
-        fn on_event(&self, event: &tracing::Event<'_>, _context: tracing_subscriber::layer::Context<'_, S>) {
-            let metadata = event.metadata();
-            if *metadata.level() == tracing::Level::WARN && metadata.target() == "xberg::cancellation" {
-                self.0.fetch_add(1, Ordering::Relaxed);
-            }
-        }
+        let applied = options.apply(&config);
+
+        assert!(applied.runtime.render_admission_hook.is_some());
+        assert!(applied.runtime.cancel_token.is_none());
+        assert!(config.runtime.render_admission_hook.is_none());
     }
 
-    #[allow(deprecated)] // the warning is about callers that still set the field
     #[test]
-    fn only_a_token_left_on_the_config_warns() {
-        use tracing_subscriber::layer::SubscriberExt;
-
-        let counter = WarningCounter::default();
-        let subscriber = tracing_subscriber::registry().with(counter.clone());
-        let with_config_token = crate::core::config::ExtractionConfig {
-            cancel_token: Some(CancellationToken::new()),
+    fn a_call_with_a_render_admission_hook_does_not_use_the_extraction_cache() {
+        let hook = RenderAdmissionHook::new(|_| crate::core::config::RenderAdmissionDecision::Skip);
+        let config = crate::core::config::ExtractionConfig {
+            use_cache: true,
             ..Default::default()
         };
-        let plain = crate::core::config::ExtractionConfig::default();
-        let per_call = ExtractOptions::new().with_cancel(CancellationToken::new());
 
-        tracing::subscriber::with_default(subscriber, || {
-            let _ = per_call.apply(&plain);
-            let _ = per_call.apply(&with_config_token);
-            let _ = ExtractOptions::new().apply(&plain);
-            assert_eq!(counter.0.load(Ordering::Relaxed), 0);
+        let hooked = ExtractOptions::new().with_render_admission_hook(hook);
+        let cancellable = ExtractOptions::new().with_cancel(CancellationToken::new());
 
-            let _ = ExtractOptions::new().apply(&with_config_token);
-            assert_eq!(counter.0.load(Ordering::Relaxed), 1);
-        });
+        assert!(!hooked.apply(&config).use_cache);
+        assert!(cancellable.apply(&config).use_cache);
+    }
+
+    #[test]
+    fn options_without_a_token_borrow_the_configuration() {
+        let config = crate::core::config::ExtractionConfig::default();
+
+        assert!(matches!(
+            ExtractOptions::new().apply(&config),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let token = CancellationToken::new();
+        let applied = ExtractOptions::new().with_cancel(token.clone()).apply(&config);
+        token.cancel();
+        assert!(
+            applied
+                .runtime
+                .cancel_token
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
+        );
+        assert!(config.runtime.cancel_token.is_none());
     }
 
     #[test]
@@ -901,6 +1011,42 @@ mod tests {
         assert!(!next_extraction.stop_requested());
     }
 
+    #[test]
+    fn cancelling_a_child_leaves_its_parent_and_siblings_running() {
+        let parent = CancellationToken::new();
+        let (child, sibling) = (parent.child(), parent.child());
+
+        child.cancel();
+
+        assert!(child.is_cancelled());
+        assert!(!parent.is_cancelled());
+        assert!(!sibling.is_cancelled());
+    }
+
+    #[test]
+    fn cancelling_a_parent_cancels_its_descendants() {
+        let mut parent = CancellationToken::new();
+        parent.pdf_page_limit = Some(3);
+        let child = parent.child();
+        let grandchild = child.child();
+
+        parent.cancel();
+
+        assert!(child.is_cancelled());
+        assert!(grandchild.is_cancelled());
+        assert_eq!(grandchild.pdf_page_limit, Some(3));
+    }
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_time_limit_after_the_parent_was_cancelled_is_not_the_cause() {
+        let parent = CancellationToken::new();
+        let child = parent.child();
+        parent.cancel();
+
+        assert!(!child.cancel_for_timeout());
+    }
+
     #[cfg(all(
         any(feature = "ocr", feature = "ocr-pipeline"),
         feature = "pdf",
@@ -910,7 +1056,7 @@ mod tests {
     #[test]
     fn paced_reads_reach_their_own_timer_and_the_one_around_it_only() {
         let job = CancellationToken::new();
-        let (first, second) = (job.timer_scope(), job.timer_scope());
+        let (first, second) = (job.child(), job.child());
         let reads = first.scoped();
         reads.set_deadline(Instant::now());
         reads.pace_page_reads();
@@ -921,7 +1067,7 @@ mod tests {
             "the timer around the document owes the grace too"
         );
         assert!(!second.has_paced_reads(), "another document must not get the grace");
-        assert!(!job.timer_scope().has_paced_reads(), "a later document must not get it");
+        assert!(!job.child().has_paced_reads(), "a later document must not get it");
         job.cancel();
         assert!(first.is_cancelled());
     }

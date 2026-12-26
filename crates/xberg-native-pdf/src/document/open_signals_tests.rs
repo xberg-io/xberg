@@ -411,3 +411,28 @@ fn page_with_unreadable_form(content: &str, first: &str, filter: &str) -> PdfDoc
     }
     PdfDocument::from_bytes(pdf_from_objects(&bodies)).expect("fixture must open")
 }
+
+#[test]
+fn image_placements_follow_the_saved_transform_and_refuse_an_unpaired_save_or_restore() {
+    let placements = |content: &str| {
+        let resources = "<</XObject <</Im0 5 0 R>>>>";
+        let image = "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8";
+        PdfDocument::from_bytes(pdf_from_objects(&[
+            b"<</Type /Catalog /Pages 2 0 R>>".to_vec(),
+            b"<</Type /Pages /Kids [3 0 R] /Count 1>>".to_vec(),
+            format!("<</Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources {resources}>>")
+                .into_bytes(),
+            stream_object("", content.as_bytes()),
+            stream_object(image, &[0]),
+        ]))
+        .expect("fixture must open")
+        .bounded_page_image_placements(0)
+    };
+    let rect = crate::geometry::Rect::new;
+    assert_eq!(
+        placements("q 10 0 0 20 5 6 cm /Im0 Do Q 30 0 0 40 7 8 cm /Im0 Do"),
+        Some(vec![rect(5.0, 6.0, 10.0, 20.0), rect(7.0, 8.0, 30.0, 40.0)])
+    );
+    assert_eq!(placements("Q /Im0 Do"), None);
+    assert_eq!(placements("q /Im0 Do"), None);
+}

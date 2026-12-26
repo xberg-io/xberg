@@ -1,9 +1,9 @@
 ```typescript title="TypeScript"
-import { ExtractInputKind, extract } from "@xberg-io/xberg";
+import { type ExtractionConfig, ExtractInputKind, extract, ReductionLevel } from "@xberg-io/xberg";
 
-const config = {
+const config: ExtractionConfig = {
   tokenReduction: {
-    level: "Moderate",
+    mode: ReductionLevel.Moderate,
     preserveImportantWords: true,
   },
 };

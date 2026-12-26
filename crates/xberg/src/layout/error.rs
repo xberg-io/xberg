@@ -3,6 +3,7 @@ use thiserror::Error;
 /// Errors that can occur during layout detection inference or model management.
 #[cfg_attr(alef, alef(skip))]
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum LayoutError {
     /// ONNX Runtime returned an error during session creation or inference.
     ///

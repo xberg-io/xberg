@@ -45,9 +45,7 @@ pub(crate) fn adopt_public_ocr_document(result: &mut ExtractedDocument, limits: 
     validate_structure(structure)?;
     validate_serialized_payload_size(result, limits)?;
     let mut doc = InternalDocument::new(structure.source_format.as_deref().unwrap_or("ocr"));
-    doc.metadata
-        .additional
-        .insert(super::ADOPTED_OCR_DOCUMENT_KEY.into(), serde_json::Value::Bool(true));
+    doc.adopted_ocr_document = true;
     for node in &structure.nodes {
         doc.push_element(convert_node(node)?);
     }
@@ -80,14 +78,7 @@ fn validate_metadata(
     for node in &structure.nodes {
         metadata.charge(node.annotations.len())?;
     }
-    metadata.json_values(
-        result
-            .metadata
-            .additional
-            .values()
-            .chain(result.metadata.json_schema.iter()),
-    )?;
-    #[cfg(feature = "office")]
+    metadata.json_values(result.metadata.additional.values())?;
     if let Some(crate::types::FormatMetadata::Docx(docx)) = result.metadata.format.as_ref()
         && let Some(properties) = docx.custom_properties.as_ref()
     {
@@ -99,7 +90,6 @@ fn validate_metadata(
             metadata.json_values(element.backend_metadata.values())?;
         }
     }
-    #[cfg(feature = "tree-sitter")]
     if let Some(crate::types::FormatMetadata::Code(code)) = result.metadata.format.as_ref()
         && let Some(data) = code.data.as_ref()
     {
@@ -235,15 +225,12 @@ fn validate_payload_fields(result: &ExtractedDocument) -> crate::Result<()> {
             "unsupported derived OCR output or document-level annotations",
         ));
     }
-    #[cfg(feature = "tree-sitter")]
     if result.code_intelligence.is_some() {
         return Err(invalid_document("unsupported derived OCR code intelligence"));
     }
-    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
-    if result.extracted_keywords.is_some() {
+    if !result.extracted_keywords.is_empty() {
         return Err(invalid_document("unsupported derived OCR keywords"));
     }
-    #[cfg(feature = "heuristics")]
     if result.extraction_confidence.is_some() {
         return Err(invalid_document("unsupported derived OCR confidence"));
     }
@@ -254,7 +241,6 @@ fn has_document_outputs(result: &ExtractedDocument) -> bool {
     result.pages.is_some()
         || result.chunks.is_some()
         || result.elements.is_some()
-        || result.djot_content.is_some()
         || result.annotations.is_some()
         || result.children.is_some()
         || result.revisions.is_some()
@@ -266,18 +252,17 @@ fn has_enrichment_outputs(result: &ExtractedDocument) -> bool {
         || result.entities.is_some()
         || result.summary.is_some()
         || result.translation.is_some()
-        || result.page_classifications.is_some()
+        || !result.page_classifications.is_empty()
         || result.redaction_report.is_some()
         || result.formatted_content.is_some()
         || result.detected_languages.is_some()
-        || result.detected_language_confidences.is_some()
+        || !result.detected_language_confidences.is_empty()
         || result.quality_score.is_some()
         || result.ocr_page_failures.is_some()
 }
 
 enum MetadataNode<'a> {
     Json(&'a serde_json::Value),
-    #[cfg(feature = "tree-sitter")]
     Code(&'a crate::types::metadata::CodeDataNode),
 }
 
@@ -340,7 +325,6 @@ impl<'a> MetadataTraversal<'a> {
                     }
                 }
                 MetadataNode::Json(_) => {}
-                #[cfg(feature = "tree-sitter")]
                 MetadataNode::Code(node) => {
                     for child in &node.children {
                         self.enqueue(MetadataNode::Code(child), child_depth)?;
@@ -352,7 +336,7 @@ impl<'a> MetadataTraversal<'a> {
     }
 }
 
-#[cfg(all(test, feature = "tree-sitter"))]
+#[cfg(test)]
 mod recursive_metadata_tests {
     use super::*;
 
@@ -391,5 +375,60 @@ mod recursive_metadata_tests {
         adopt_public_ocr_document(&mut result, &limits).unwrap();
         assert_eq!(serde_json::to_value(&result.metadata.format).unwrap(), before);
         assert!(result.ocr_internal_document.is_some());
+    }
+
+    fn rejection_for(format: crate::types::FormatMetadata) -> String {
+        let mut result = ExtractedDocument {
+            content: "Text".into(),
+            document: Some(
+                serde_json::from_value(
+                    serde_json::json!({"nodes": [{"content": {"node_type": "paragraph", "text": "Text"}}]}),
+                )
+                .unwrap(),
+            ),
+            ..Default::default()
+        };
+        result.metadata.format = Some(format);
+        let limits = SecurityLimits {
+            max_nesting_depth: 1,
+            ..Default::default()
+        };
+        match adopt_public_ocr_document(&mut result, &limits) {
+            Err(crate::XbergError::Validation { message, .. }) => message,
+            other => panic!("expected a validation error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn recursive_metadata_code_over_deep_is_rejected_in_every_build() {
+        let node = |children| crate::types::metadata::CodeDataNode {
+            kind: crate::types::metadata::CodeDataNodeKind::Sequence,
+            key: None,
+            value: None,
+            attributes: vec![],
+            children,
+            byte_start: 0,
+            byte_end: 1,
+        };
+        let message = rejection_for(crate::types::FormatMetadata::Code(
+            crate::types::metadata::CodeMetadata {
+                chunks: vec![],
+                data: Some(node(vec![node(vec![])])),
+            },
+        ));
+        assert_eq!(
+            message,
+            "Invalid structured OCR document: metadata exceeds security nesting limit"
+        );
+    }
+
+    #[test]
+    fn recursive_metadata_docx_properties_over_deep_are_rejected_in_every_build() {
+        let docx = serde_json::from_value(serde_json::json!({"custom_properties": {"owner": {"name": "a"}}})).unwrap();
+        let message = rejection_for(crate::types::FormatMetadata::Docx(Box::new(docx)));
+        assert_eq!(
+            message,
+            "Invalid structured OCR document: metadata exceeds security nesting limit"
+        );
     }
 }

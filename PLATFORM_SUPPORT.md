@@ -8,28 +8,28 @@ Legend: ✅ prebuilt shipped · ❌ not shipped · — not applicable
 
 ## Desktop / server
 
-| Binding (registry) | Linux x64 (glibc) | Linux arm64 (glibc) | Linux x64 (musl) | Linux arm64 (musl) | macOS arm64 | Windows x64 |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|
-| **CLI** (standalone + npm proxy) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Java** (Maven Central) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **C#** (NuGet) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Elixir** (Hex) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Node** (npm) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Python** (PyPI) | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| **Go** (module + C FFI) ¹⁰ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **PHP** (Composer / PIE) ² | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| **Dart** (pub.dev) ³ | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| **C FFI** (GitHub release) | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| **Zig** (Zig package) ⁴ | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| **Ruby** (RubyGems) | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ |
+| Binding (registry)               | Linux x64 (glibc) | Linux arm64 (glibc) | Linux x64 (musl) | Linux arm64 (musl) | macOS arm64 | Windows x64 |
+| -------------------------------- | :---------------: | :-----------------: | :--------------: | :----------------: | :---------: | :---------: |
+| **CLI** (standalone + npm proxy) |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **Java** (Maven Central)         |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **C#** (NuGet)                   |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **Elixir** (Hex)                 |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **Node** (npm)                   |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **Python** (PyPI)                |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ✅      |
+| **Go** (module + C FFI) ¹⁰       |        ✅         |         ✅          |        ✅        |         ✅         |     ✅      |     ✅      |
+| **PHP** (Composer / PIE) ²       |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ✅      |
+| **Dart** (pub.dev) ³             |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ✅      |
+| **C FFI** (GitHub release)       |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ✅      |
+| **Zig** (Zig package) ⁴          |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ✅      |
+| **Ruby** (RubyGems)              |        ✅         |         ✅          |        ❌        |         ❌         |     ✅      |     ❌      |
 
 ## Apple / mobile / portable
 
-| Binding (registry) | macOS arm64 | iOS arm64 | Android arm64-v8a | Android x86_64 | wasm32 |
-|---|:---:|:---:|:---:|:---:|:---:|
-| **Swift** (SwiftPM artifactbundle) ⁵ | ✅ | ✅ | — | — | — |
-| **Kotlin / Android** (Maven Central) ⁶ | — | — | ✅ | ✅ | — |
-| **WASM** (npm) | — | — | — | — | ✅ ⁷ |
+| Binding (registry)                     | macOS arm64 | iOS arm64 | Android arm64-v8a | Android x86_64 | wasm32 |
+| -------------------------------------- | :---------: | :-------: | :---------------: | :------------: | :----: |
+| **Swift** (SwiftPM artifactbundle) ⁵   |     ✅      |    ✅     |         —         |       —        |   —    |
+| **Kotlin / Android** (Maven Central) ⁶ |      —      |     —     |        ✅         |       ✅       |   —    |
+| **WASM** (npm)                         |      —      |     —     |         —         |       —        |  ✅ ⁷  |
 
 ## Known gaps & rationale
 
@@ -72,7 +72,7 @@ Legend: ✅ prebuilt shipped · ❌ not shipped · — not applicable
    640², ~1650 ms / 981 MiB at 960², and ~4038 ms / 1652 MiB at 1280² (macOS arm64, single run,
    indicative), with the
    `mobile` tier 5-6x cheaper at every size. On tract targets, prefer the `mobile` detection tier with a
-   lower `det_limit_side_len` (~640); the default is 4096 (builder clamp 64-4096). TATR, SLANeXT, and
+   lower `det_limit_side_len` (~640); the default is 4096 (range 64-4096). TATR, SLANeXT, and
    PP-DocLayout-V3 remain ONNX Runtime-only.
 9. **In-browser entity detection.** The WASM build exposes `NerModel`, which runs GLiNER2 named-entity
    recognition entirely inside the page — no server round-trip and no ONNX Runtime, through the

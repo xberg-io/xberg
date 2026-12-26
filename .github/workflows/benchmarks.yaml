@@ -289,8 +289,19 @@ jobs:
         # ~keep failures in the other targets (observed in run 31632507453).
         run: >-
           cargo test --locked -p benchmark-harness --no-fail-fast
-          --test validate_artifacts --test lossless_aggregation
+          --lib --test validate_artifacts --test lossless_aggregation
           --test fixture_validation --test aggregate_schema
+
+      # Per-document minimum scores for real extraction. The corpus run needs an optimized build,
+      # so it drops fat LTO rather than paying for another whole-program link. ~keep
+      - name: Enforce quality guardrails
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+        run: >-
+          cargo run --locked --release -p benchmark-harness -- compare
+          --fixtures tools/benchmark-harness/fixtures --pipelines baseline,layout
+          --guardrails --guardrails-file tools/benchmark-harness/guardrails.json
 
   prefetch-tika:
     if: github.ref == 'refs/heads/main' && inputs.profile != 'smoke'
@@ -571,8 +582,8 @@ jobs:
           set -euo pipefail
           for attempt in 1 2 3; do
             if ./target/release/xberg extract test_documents/images/test_hello_world.png \
-              --ocr true --force-ocr true --ocr-backend paddle-ocr --ocr-language eng \
-              --no-cache true --format json >/dev/null; then
+              --ocr --force-ocr --ocr-backend paddle-ocr --ocr-language eng \
+              --no-cache --format json >/dev/null; then
               exit 0
             fi
             echo "::warning::PaddleOCR model pre-warm attempt $attempt failed" >&2
@@ -590,7 +601,7 @@ jobs:
         run: |
           set -euo pipefail
           result="$(./target/release/xberg extract test_documents/images/cord_receipt_02.jpg \
-            --ocr-language eng --no-cache true --format json)"
+            --ocr-language eng --no-cache --format json)"
           page_backend="$(jq -r '.result.pages[0].ocr_confidence.backend // "none"' <<<"$result")"
           fallback_backend="$(jq -r '.result.metadata.ocr_fallback_backend // "none"' <<<"$result")"
           if [ "$page_backend" != "paddle-ocr" ] && [ "$fallback_backend" != "paddle-ocr" ]; then
@@ -608,16 +619,16 @@ jobs:
           for language in eng deu jpn; do
             args=(
               extract test_documents/images/test_hello_world.png
-              --ocr true
-              --force-ocr true
+              --ocr
+              --force-ocr
               --ocr-backend sceptre
               --ocr-backend-options '{"model":{"backend":"ort"}}'
               --ocr-language "$language"
-              --no-cache true
+              --no-cache
               --format json
             )
             if [[ "$PIPELINE" == "sceptre-ort-autorotate" ]]; then
-              args+=(--ocr-auto-rotate true)
+              args+=(--ocr-auto-rotate)
             fi
             ./target/release/xberg "${args[@]}" >/dev/null
           done
@@ -809,16 +820,16 @@ jobs:
           fi
           args=(
             extract test_documents/images/test_hello_world.png
-            --ocr true
-            --force-ocr true
+            --ocr
+            --force-ocr
             --ocr-backend sceptre
             --ocr-backend-options "{\"model\":{\"backend\":\"${backend}\"}}"
             --ocr-language eng
-            --no-cache true
+            --no-cache
             --format json
           )
           if [[ "$PIPELINE" == "sceptre-ort-autorotate" ]]; then
-            args+=(--ocr-auto-rotate true)
+            args+=(--ocr-auto-rotate)
           fi
           ./target/release/xberg "${args[@]}" >/dev/null
 

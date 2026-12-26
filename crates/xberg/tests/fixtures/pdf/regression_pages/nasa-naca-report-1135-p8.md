@@ -84,7 +84,7 @@ sound and limiting speed:
 
 **7**
 
-*T,,= T,* 2.1 [- (5"+ 1) *M,* * -- [_ &#95;+\! *.T* -1 =L(_ i-)&#95;,-_ 2]'-' L2,&#95;M,'-(5"- l)j [adiab, perf] (88b)
+*T,,= T,* 2 1 [- (5"+ 1) *M,* * -- [_ &#95;+\! *.T* -1 =L(_ i-)&#95;,-_ 2]'-' L2,&#95;M,'-(5"- l)j [adiab, perf] (88b)
 
 $$
 ah=at2
@@ -164,7 +164,9 @@ equations (93), (94), (95), (96), (99), and (100) (with 5"=7/5) are given in tab
 
 Many relations for normal shock waves are conveniently
 
-For weak expressed in terms of either upstream Mach number *M_* or the following ttm static-pressure ratio across the shock &#95;---p2/px. The following relations apply to adiabatic flow of a completely &#95;= perfect fluid. The last form of each equation holds for Ph
+For weak expressed in terms of either upstream Mach number *M_* or
+
+the following ttm static-pressure ratio across the shock &#95;---p2/px. The following relations apply to adiabatic flow of a completely &#95;= perfect fluid. The last form of each equation holds for Ph
 
 &#95;=7/5.
 
@@ -190,9 +192,7 @@ For weak expressed in terms of either upstream Mach number *M_* or the following
 
 =2_
 
-&#95;----&#95;a *a..2_--'&#95;--(5"* -I) *M,2+2--M'&#95;%5*
-
-shock waves (M_ only slightly greater than unity) series are useful:
+&#95;----&#95;a *a..2_--'&#95;--(5"* -I) *M,2+2--M'&#95;%5* shock waves (M_ only slightly greater than unity) series are useful:
 
 **1)s+ 25"2**
 

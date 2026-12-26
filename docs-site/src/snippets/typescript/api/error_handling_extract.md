@@ -8,19 +8,19 @@ async function extractDocument(): Promise<void> {
   formData.append("files", new Blob([fileData]), "document.pdf");
 
   try {
-    const response = await fetch("http://localhost:8000/extract", {
+    const response = await fetch("http://localhost:8000/v2/extract", {
       method: "POST",
       body: formData,
     });
 
     if (!response.ok) {
       const error = await response.json();
-      console.error(`Error: ${error.error_type}: ${error.message}`);
+      console.error(`Error: ${error.code}: ${error.message}`);
       return;
     }
 
-    const results = await response.json();
-    console.log(`Extracted ${results.length} documents`);
+    const body = await response.json();
+    console.log(`Extracted ${body.results.length} documents`);
   } catch (error: unknown) {
     if (error instanceof Error) {
       console.error(`Request failed: ${error.message}`);

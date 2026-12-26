@@ -15,6 +15,8 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![cfg(all(feature = "structured", feature = "pdf", not(target_arch = "wasm32")))]
 
+mod helpers;
+
 use serde_json::json;
 
 use xberg::{ExtractInput, ExtractionConfig, LlmConfig, StructuredExtractionConfig, extract};
@@ -27,7 +29,7 @@ macro_rules! require_env {
         match std::env::var($var) {
             Ok(value) if !value.is_empty() => value,
             _ => {
-                eprintln!("SKIP: {} not set, skipping live test", $var);
+                helpers::require_or_skip("XBERG_REQUIRE_LLM", $var);
                 return;
             }
         }

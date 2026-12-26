@@ -48,11 +48,11 @@ Or in a config file:
 
 ```toml
 [keywords]
-algorithm = "rake"       # "yake" or "rake"
-max_keywords = 10        # default 10
-min_score = 0.0          # filter below this score (normalized 0.0-1.0 for both algorithms)
-ngram_range = [1, 3]     # unigrams..trigrams (default); config-file only
-language = "en"          # stopword language; omit to skip stopword filtering
+algorithm = "rake" # "yake" or "rake"
+max_keywords = 10 # default 10
+min_score = 0.0 # filter below this score (normalized 0.0-1.0 for both algorithms)
+ngram_range = [1, 3] # unigrams..trigrams (default); config-file only
+language = "en" # stopword language; omit to skip stopword filtering
 ```
 
 ```bash
@@ -63,7 +63,7 @@ Field notes:
 
 - `max_keywords` caps how many keywords are returned (default 10).
 - `min_score` filters low-scoring keywords. Both YAKE and RAKE normalize
-  their scores to the `0.0`-`1.0` range with *higher-is-better*, so
+  their scores to the `0.0`-`1.0` range with _higher-is-better_, so
   `min_score` retains keywords with `score >= min_score` identically for
   either algorithm.
 - `ngram_range` is `[min, max]`: `[1,1]` unigrams only, `[1,2]` adds
@@ -78,7 +78,7 @@ Language detection is a real CLI flag: `--detect-language`. Detected
 languages appear on `result.detected_languages`:
 
 ```bash
-xberg extract multilingual.pdf --detect-language true --format json \
+xberg extract multilingual.pdf --detect-language --format json \
   | jq '.result.detected_languages'
 ```
 
@@ -114,16 +114,15 @@ Presets for the local provider: `fast`, `balanced` (default), `quality`,
 
 `--provider` selects the embedding source:
 
-| Provider | Flag                                  | Notes                                         |
-| -------- | ------------------------------------- | --------------------------------------------- |
-| `local`  | `--preset <fast\|balanced\|quality\|multilingual>` | **Default.** ONNX model, no API key. |
-| `llm`    | `--model <id>` `--api-key <key>`      | liter-llm routing, e.g. `openai/text-embedding-3-small`. |
-| `plugin` | `--plugin <name>`                     | A backend pre-registered in-process via the plugin API. |
+| Provider | Flag                                                        | Notes                                                                                               |
+| -------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `local`  | `--preset <fast\|balanced\|quality\|multilingual>`          | **Default.** ONNX model, no API key.                                                                |
+| `llm`    | `--model <id>` `--api-key-file <path>` `--timeout-secs <n>` | liter-llm routing, e.g. `openai/text-embedding-3-small`. The key may come from `XBERG_LLM_API_KEY`. |
 
 ```bash
 # Provider-hosted embeddings via an LLM
 xberg embed --text "query text" \
-  --provider llm --model openai/text-embedding-3-small --api-key "$OPENAI_API_KEY"
+  --provider llm --model openai/text-embedding-3-small --api-key-file openai.key
 ```
 
 Local embedding presets must be downloaded first if not cached. Pre-warm

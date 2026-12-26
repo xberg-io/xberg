@@ -136,14 +136,13 @@ impl crate::plugins::OcrBackend for TextBackend {
 /// The OCR layout pass opens the source for its own page rasters; its failure to open is the
 /// layout warning's text, so a pass that opened the document has none of it.
 #[tokio::test]
-#[serial_test::serial]
 async fn the_ocr_layout_pass_opens_a_user_password_pdf_with_the_configured_password() {
     const BACKEND: &str = "reopen-password-layout-backend";
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(TextBackend)).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(TextBackend)]);
     let pdf = rotated_password_pdf(0);
     let mut open_failed = Vec::new();
     for passwords in [Some(PASSWORD), None] {
-        let mut config = config(passwords);
+        let mut config = config(passwords).with_plugin_set(plugins.clone());
         config.ocr = Some(crate::core::config::OcrConfig {
             backend: BACKEND.to_string(),
             ..Default::default()
@@ -163,12 +162,13 @@ async fn the_ocr_layout_pass_opens_a_user_password_pdf_with_the_configured_passw
         )
         .await;
         let failed = match run {
-            Ok((.., warning, _, _)) => warning.is_some_and(|warning| warning.message.contains("failed to open PDF")),
+            Ok(read) => read
+                .layout_warning
+                .is_some_and(|warning| warning.message.contains("failed to open PDF")),
             Err(_) => true,
         };
         open_failed.push((passwords, failed));
     }
-    crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
     assert_eq!(open_failed, [(Some(PASSWORD), false), (None, true)]);
 }
 
@@ -176,10 +176,9 @@ async fn the_ocr_layout_pass_opens_a_user_password_pdf_with_the_configured_passw
 /// source is a warning of the run, so a pass that opened the document has none of it.
 #[cfg(feature = "ocr")]
 #[tokio::test]
-#[serial_test::serial]
 async fn the_mixed_route_layout_pass_opens_a_user_password_pdf_with_the_configured_password() {
     const BACKEND: &str = "reopen-password-layout-backend";
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(TextBackend)).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(TextBackend)]);
     let pdf = rotated_password_pdf(0);
     let page = "the committee reviewed the annual budget and approved the design of the new archive reader";
     let boundaries = vec![crate::types::PageBoundary {
@@ -189,7 +188,7 @@ async fn the_mixed_route_layout_pass_opens_a_user_password_pdf_with_the_configur
     }];
     let mut open_failed = Vec::new();
     for passwords in [Some(PASSWORD), None] {
-        let mut config = config(passwords);
+        let mut config = config(passwords).with_plugin_set(plugins.clone());
         config.ocr = Some(crate::core::config::OcrConfig {
             backend: BACKEND.to_string(),
             ..Default::default()
@@ -207,14 +206,13 @@ async fn the_mixed_route_layout_pass_opens_a_user_password_pdf_with_the_configur
         .await;
         let failed = match run {
             Ok(run) => run
-                .output
-                .8
+                .pages
+                .warnings
                 .iter()
                 .any(|warning| warning.message.contains("failed to open PDF")),
             Err(_) => true,
         };
         open_failed.push((passwords, failed));
     }
-    crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
     assert_eq!(open_failed, [(Some(PASSWORD), false), (None, true)]);
 }

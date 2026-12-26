@@ -743,34 +743,6 @@ fn test_builder_default_permissions() {
 }
 
 #[test]
-fn test_generate_file_id_returns_16_bytes() {
-    let (id1, id2) = generate_file_id();
-    assert_eq!(id1.len(), 16);
-    assert_eq!(id2.len(), 16);
-}
-
-#[test]
-fn test_generate_file_id_both_equal() {
-    let (id1, id2) = generate_file_id();
-    assert_eq!(id1, id2);
-}
-
-#[test]
-fn test_generate_file_id_unique() {
-    let (id1, _) = generate_file_id();
-    let (id2, _) = generate_file_id();
-    // It's extremely unlikely these would be equal ~keep
-    assert_ne!(id1, id2);
-}
-
-#[test]
-fn test_generate_file_id_uniqueness() {
-    let id1 = generate_file_id();
-    let id2 = generate_file_id();
-    assert_ne!(id1, id2, "file IDs must be unique across calls");
-}
-
-#[test]
 fn test_encrypt_dict_roundtrip_v1() {
     let original = EncryptDict {
         filter: "Standard".to_string(),

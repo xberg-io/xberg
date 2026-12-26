@@ -12,7 +12,10 @@
 //! `core::extractor::cache_context`): a cold and a warm model cache key differently, and no
 //! extraction is kept out of the cache because of this fallback.
 
-use super::{has_robust_word_confidence_distribution, is_implicit_horizontal_tesseract, usable_word_confidences};
+use super::{
+    has_robust_word_confidence_distribution, is_implicit_horizontal_tesseract, merge_primary_warnings_into_selected,
+    optional_read_failed, usable_word_confidences,
+};
 use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::{ExtractionConfig, OcrConfig, OcrQualityThresholds, VlmFallbackPolicy};
 use crate::plugins::OcrBackend;
@@ -31,7 +34,7 @@ pub(super) const FALLBACK_BACKEND_METADATA_KEY: &str = "ocr_fallback_backend";
 
 /// Lossy camera formats. A PNG, BMP, GIF or TIFF is a screenshot, slide, form or scan; HEIC
 /// reaches OCR already converted to PNG, so it does not qualify either.
-const CAMERA_IMAGE_TYPES: &[&str] = &["image/jpeg", "image/jpg", "image/pjpeg", "image/webp"];
+const CAMERA_IMAGE_TYPES: &[&str] = &["image/jpeg", "image/webp"];
 
 /// PaddleOCR script families the fallback was measured on (English receipts and scene text).
 const MEASURED_SCRIPT_FAMILIES: &[&str] = &["english", "latin"];
@@ -73,7 +76,7 @@ pub(super) fn backend(
         && registry.has_builtin_paddle()
         && eligible(config, ocr, mime_type)
         && is_camera_photo(content, mime_type, &config.security_limits.clone().unwrap_or_default()))
-    .then(|| registry.get("paddleocr").ok())
+    .then(|| registry.get(PADDLE_BACKEND).ok())
     .flatten()
 }
 
@@ -94,8 +97,9 @@ pub(super) fn eligible(config: &ExtractionConfig, ocr: &OcrConfig, mime_type: &s
     ocr.image_paddle_fallback
         && !layout
         && !config.include_document_structure
-        && is_implicit_horizontal_tesseract(ocr)
+        && is_implicit_horizontal_tesseract(config.plugins(), ocr)
         && ocr.tesseract_config.is_none()
+        && ocr.preprocessing.is_none()
         && ocr.element_config.is_none()
         && ocr.paddle_ocr_settings.is_none()
         && ocr.tessdata_path.is_none()
@@ -138,7 +142,9 @@ fn reads_one_latin_language(ocr: &OcrConfig) -> bool {
         languages.as_slice(),
         [language] if crate::paddle_ocr::map_language_code(language)
             .is_some_and(|code| MEASURED_SCRIPT_FAMILIES.contains(&crate::paddle_ocr::language_to_script_family(code)))
-    ) && ocr.effective_tesseract_language() == languages
+    ) && ocr.tesseract_languages().iter().eq(languages
+        .iter()
+        .map(|language| crate::ocr_language::tesseract_name(language)))
 }
 
 /// Whether `doc` was built from a read this fallback adopted, so a later Tesseract re-read of
@@ -355,8 +361,10 @@ pub(crate) fn model_request(config: &ExtractionConfig, mime: Option<&str>) -> Op
     if !config.use_cache || config.effective_disable_ocr() {
         return None;
     }
+    // The request's declared type may be an alias; the lists below name canonical types. ~keep
     let mime = mime
         .map(|mime| mime.split(';').next().unwrap_or_default().trim())
+        .map(|mime| crate::core::mime::canonical_mime_type(mime).unwrap_or(mime))
         .unwrap_or_default();
     let reaches_image_extractor = mime.is_empty()
         || is_camera_type(mime)
@@ -410,16 +418,18 @@ fn model_state_of(set: crate::Result<crate::paddle_ocr::RequiredModelSet>) -> bl
 /// `paddle` is the built-in PaddleOCR backend, or `None` when it is not registered or the
 /// request is not [`eligible`]; then the primary read is returned unchanged.
 pub(super) async fn retry(
+    plugins: &crate::plugins::set::PluginSet,
     paddle: Option<Arc<dyn OcrBackend>>,
     bytes: impl Into<super::ocr_page::OcrPage>,
     configs: (&OcrConfig, &OcrConfig),
     cancel: Option<&CancellationToken>,
     primary: ExtractedDocument,
 ) -> crate::Result<(ExtractedDocument, Option<Arc<dyn OcrBackend>>)> {
-    retry_with(paddle, bytes.into(), configs, cancel, primary, models_ready).await
+    retry_with(plugins, paddle, bytes.into(), configs, cancel, primary, models_ready).await
 }
 
 async fn retry_with(
+    plugins: &crate::plugins::set::PluginSet,
     paddle: Option<Arc<dyn OcrBackend>>,
     page: super::ocr_page::OcrPage,
     (original, effective): (&OcrConfig, &OcrConfig),
@@ -438,14 +448,19 @@ async fn retry_with(
         );
         return Ok((primary, None));
     }
-    let config = paddle_read_config(effective);
+    let mut config = paddle_read_config(effective);
+    // The Tesseract config kept the hints in the call context only; a registered backend standing
+    // in under another spelling of PaddleOCR reads them from the options. ~keep
+    config.republish_call_hints(plugins);
     if !ready(&config).await {
         tracing::debug!(target: "xberg::ocr", "PaddleOCR image fallback skipped: models are not cached locally");
         return Ok((primary, None));
     }
+    if !effective.admit_optional_read() {
+        return Ok((primary, None));
+    }
     let thresholds = original.effective_thresholds();
-    let span =
-        tracing::debug_span!(target: "xberg::ocr", "xberg::ocr::paddle_fallback", adopted = tracing::field::Empty);
+    let span = tracing::debug_span!(target: "xberg::ocr", "xberg.ocr.paddle_fallback", adopted = tracing::field::Empty);
     let (selected, adopted) = tracing::Instrument::instrument(
         read_if_better(
             cancel,
@@ -463,7 +478,7 @@ async fn retry_with(
 async fn read_if_better(
     cancel: Option<&CancellationToken>,
     read: impl AsyncFnOnce() -> crate::Result<ExtractedDocument>,
-    primary: ExtractedDocument,
+    mut primary: ExtractedDocument,
     thresholds: &OcrQualityThresholds,
 ) -> crate::Result<(ExtractedDocument, bool)> {
     check_cancelled(cancel)?;
@@ -476,6 +491,7 @@ async fn read_if_better(
                 std::borrow::Cow::Borrowed(FALLBACK_BACKEND_METADATA_KEY),
                 serde_json::Value::String(PADDLE_BACKEND.to_string()),
             );
+            merge_primary_warnings_into_selected(&primary, &mut candidate);
             Ok((candidate, true))
         }
         Ok(_) => {
@@ -485,6 +501,7 @@ async fn read_if_better(
         Err(error @ crate::XbergError::Cancelled) => Err(error),
         Err(error) => {
             tracing::warn!(%error, "PaddleOCR image fallback failed; keeping the Tesseract read");
+            optional_read_failed(&mut primary.processing_warnings, "paddle fallback", &error);
             Ok((primary, false))
         }
     }

@@ -4,7 +4,7 @@
 #![cfg(feature = "office")]
 
 mod helpers;
-use helpers::extract_uri_document;
+use helpers::{extract_uri_document, skip_if_missing};
 
 use xberg::ExtractionConfig;
 
@@ -17,8 +17,7 @@ async fn test_docx_full_metadata_extraction() {
         .expect("Operation failed");
     let test_file = workspace_root.join("test_documents/docx/word_sample.docx");
 
-    if !test_file.exists() {
-        println!("Skipping test: Test file not found at {:?}", test_file);
+    if skip_if_missing("docx/word_sample.docx") {
         return;
     }
 
@@ -100,8 +99,7 @@ async fn test_docx_minimal_metadata_extraction() {
         .expect("Operation failed");
     let test_file = workspace_root.join("test_documents/docx/lorem_ipsum.docx");
 
-    if !test_file.exists() {
-        println!("Skipping test: Test file not found at {:?}", test_file);
+    if skip_if_missing("docx/lorem_ipsum.docx") {
         return;
     }
 

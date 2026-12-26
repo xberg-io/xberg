@@ -4,9 +4,13 @@ use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::transform::normalize_line_endings;
 use crate::extractors::SyncExtractor;
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::extractors::security::{
+    SecurityBudget, SecurityLimits, charge_child_output, is_cancelled, table_grid_cells,
+};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
-use crate::types::internal::InternalDocument;
+use crate::types::internal::{
+    ADMONITION_DEPTH_ATTRIBUTE, ElementKind, InternalDocument, InternalElement, MARKDOWN_PLAIN_TEXT_ATTRIBUTE,
+};
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::Metadata;
 use crate::types::{ArchiveEntry, EmailMetadata, ProcessingWarning};
@@ -31,7 +35,6 @@ const EMAIL_STRUCT_KEYS: &[&str] = &[
     "email_cc",
     "email_bcc",
 ];
-const INLINED_ATTACHMENT_ELEMENT_COUNT: usize = 2;
 #[cfg_attr(alef, alef(skip))]
 /// Email message extractor.
 ///
@@ -50,16 +53,22 @@ impl EmailExtractor {
     }
 }
 
+/// An extracted attachment, with the document to inline into the message when there is one.
+struct Attachment {
+    entry: ArchiveEntry,
+    source: Option<InternalDocument>,
+}
+
 impl EmailExtractor {
-    /// Build an `InternalDocument` from extracted email content.
+    /// Build an `InternalDocument` from the message itself.
     ///
-    /// Pushes email headers as a metadata block, body content as paragraphs, and
-    /// successful nonblank attachment content under level-two headings.
+    /// Pushes email headers as a metadata block, body content as paragraphs, and the
+    /// attachment list.
     fn build_internal_document(
         email_result: &crate::types::EmailExtractionResult,
         limits: &SecurityLimits,
-        extracted_attachments: &[ArchiveEntry],
-    ) -> InternalDocument {
+        cancel: Option<&crate::cancellation::CancellationToken>,
+    ) -> Result<InternalDocument> {
         let mut builder = InternalDocumentBuilder::new("email");
 
         let header_entries = Self::header_entries(email_result);
@@ -74,10 +83,12 @@ impl EmailExtractor {
             .as_deref()
             .filter(|html| crate::extraction::html::enforce_html_element_cap(html, limits).is_ok());
         if let Some(html) = html_body {
-            let html_doc = crate::extraction::html::structure::build_document_structure(html);
+            let html_doc = crate::extraction::html::structure::build_document_structure_within(html, limits, cancel);
+            // One budget for every table of the message.
+            let mut table_budget = SecurityBudget::from_limits(limits).with_cancel(cancel);
             for (idx, node) in html_doc.nodes.iter().enumerate() {
                 if node.parent.is_none() {
-                    process_node(&html_doc, idx, &mut builder);
+                    process_node(&html_doc, idx, &mut builder, &mut table_budget)?;
                 }
             }
         } else {
@@ -106,16 +117,7 @@ impl EmailExtractor {
             }
         }
 
-        for attachment in extracted_attachments {
-            let content = attachment.result.content.trim();
-            if content.is_empty() {
-                continue;
-            }
-            builder.push_heading(2, &attachment.path, None, None);
-            builder.push_paragraph(content, vec![], None, None);
-        }
-
-        builder.build()
+        Ok(builder.build())
     }
 
     /// The message headers, in the order they are shown.
@@ -178,16 +180,15 @@ impl EmailExtractor {
         email_result: &crate::types::EmailExtractionResult,
         mime_type: &str,
         config: &ExtractionConfig,
-        extracted_attachments: &[ArchiveEntry],
+        attachments: &[Attachment],
     ) -> Result<InternalDocument> {
         let default_limits = SecurityLimits::default();
         let limits = config.security_limits.as_ref().unwrap_or(&default_limits);
-        let mut doc = Self::build_internal_document(email_result, limits, extracted_attachments);
+        let body = Self::build_internal_document(email_result, limits, config.runtime.cancel_token.as_ref())?;
+        let mut budget = SecurityBudget::from_config(config);
+        let mut doc = inline_attachments(body, attachments, &mut budget, limits.max_table_cells)?;
         doc.mime_type = mime_type.to_string();
         doc.metadata = Self::build_document_metadata(email_result);
-
-        let mut budget = SecurityBudget::from_config(config);
-        retain_budgeted_attachment_content(&mut doc, extracted_attachments, &mut budget)?;
 
         Ok(doc)
     }
@@ -217,74 +218,190 @@ impl EmailExtractor {
 
         let authors = from_name.filter(|name| !name.is_empty()).map(|name| vec![name]);
 
-        Metadata {
+        let mut metadata = Metadata {
             format: Some(crate::types::FormatMetadata::Email(email_metadata)),
             subject: email_result.subject.clone(),
             authors,
-            created_at: email_result.date.clone(),
             additional,
             ..Default::default()
-        }
+        };
+        metadata.record_created_at(email_result.date.as_deref());
+        metadata
     }
 }
 
-fn retain_budgeted_attachment_content(
-    doc: &mut InternalDocument,
-    extracted_attachments: &[ArchiveEntry],
+/// Append each nonblank attachment to the message under a level-two heading, while its text fits
+/// the content budget and its tables fit in `max_table_cells`. The message's own text and tables
+/// are accounted first.
+fn inline_attachments(
+    body: InternalDocument,
+    attachments: &[Attachment],
     budget: &mut SecurityBudget,
-) -> Result<()> {
-    let inlined_attachment_count = extracted_attachments
-        .iter()
-        .filter(|attachment| !attachment.result.content.trim().is_empty())
-        .count();
-    let attachment_element_count = inlined_attachment_count.saturating_mul(INLINED_ATTACHMENT_ELEMENT_COUNT);
-    let attachment_elements = doc
-        .elements
-        .split_off(doc.elements.len().saturating_sub(attachment_element_count));
-
-    for element in &doc.elements {
+    max_table_cells: usize,
+) -> Result<InternalDocument> {
+    for element in &body.elements {
         budget.account_text(element.text.len())?;
     }
+    // The registry holds the message to the limit over all its tables, attachments' included.
+    let mut table_cells = body.tables.iter().map(table_grid_cells).fold(0, usize::saturating_add);
 
-    for (attachment, elements) in extracted_attachments
-        .iter()
-        .filter(|attachment| !attachment.result.content.trim().is_empty())
-        .zip(
-            attachment_elements
-                .as_chunks::<INLINED_ATTACHMENT_ELEMENT_COUNT>()
-                .0
-                .iter(),
-        )
-    {
-        let mut candidate_budget = budget.clone();
-        let fits_budget = elements
+    let mut builder = InternalDocumentBuilder::new("email");
+    builder.append_document(body);
+    let mut warnings = Vec::new();
+
+    for attachment in attachments {
+        let content = attachment.entry.result.content.trim();
+        if content.is_empty() {
+            continue;
+        }
+        let path = &attachment.entry.path;
+        let mut section = InternalDocumentBuilder::new("email");
+        section.push_heading(2, path, None, None);
+        match &attachment.source {
+            Some(source) => section.append_document(inline_fragment(source)),
+            None => {
+                section.push_paragraph(content, vec![], None, None);
+            }
+        }
+        let section = section.build();
+
+        let section_cells = section
+            .tables
             .iter()
-            .all(|element| candidate_budget.account_text(element.text.len()).is_ok());
-        if fits_budget {
-            *budget = candidate_budget;
-            doc.elements.extend_from_slice(elements);
-        } else {
-            doc.processing_warnings.push(ProcessingWarning {
+            .map(table_grid_cells)
+            .fold(0, usize::saturating_add);
+        if section_cells > 0 && table_cells.saturating_add(section_cells) > max_table_cells {
+            warnings.push(ProcessingWarning {
                 source: Cow::Borrowed("email_attachment_inlining"),
                 message: Cow::Owned(format!(
-                    "Skipped inlining attachment '{}': extracted text exceeds the remaining content security limit",
-                    attachment.path
+                    "Skipped inlining attachment '{path}': its tables exceed the remaining table-cell limit \
+                     (`security_limits.max_table_cells` is {max_table_cells})"
+                )),
+            });
+            continue;
+        }
+
+        let cells = section.tables.iter().flat_map(|table| table.cells.iter().flatten());
+        let mut candidate_budget = budget.clone();
+        let fits_budget = section
+            .elements
+            .iter()
+            .map(|element| &element.text)
+            .chain(cells)
+            .all(|text| candidate_budget.account_text(text.len()).is_ok());
+        if fits_budget {
+            *budget = candidate_budget;
+            table_cells = table_cells.saturating_add(section_cells);
+            builder.append_document(section);
+        } else {
+            warnings.push(ProcessingWarning {
+                source: Cow::Borrowed("email_attachment_inlining"),
+                message: Cow::Owned(format!(
+                    "Skipped inlining attachment '{path}': extracted text exceeds the remaining content security limit"
                 )),
             });
         }
     }
 
-    Ok(())
+    let mut doc = builder.build();
+    doc.processing_warnings = warnings;
+    Ok(doc)
+}
+
+/// The elements of an attachment's document, ready to append to the message. The message renders
+/// them in its own output format, so the attachment's rendering is never escaped a second time.
+///
+/// Elements are only rewritten, never removed, because relationships refer to them by index.
+fn inline_fragment(source: &InternalDocument) -> InternalDocument {
+    let is_html = source.source_format == "html";
+    let mut fragment = InternalDocument::new("email");
+    fragment.tables = source.tables.clone();
+    fragment.relationships = source.relationships.clone();
+    fragment.elements = source
+        .elements
+        .iter()
+        .map(|element| {
+            let mut element = InternalElement {
+                page: None,
+                bbox: None,
+                ocr_geometry: None,
+                ocr_source_spans: Vec::new(),
+                ..element.clone()
+            };
+            match element.kind {
+                // The same rule as for an HTML message body: head metadata and scripts are not text. ~keep
+                ElementKind::MetadataBlock | ElementKind::RawBlock if is_html => {
+                    element.kind = ElementKind::Paragraph;
+                    element.text.clear();
+                    element.annotations.clear();
+                }
+                // A raw block of an attachment must not reach the message's output unescaped. ~keep
+                ElementKind::RawBlock => element.kind = ElementKind::Code,
+                // The picture stays with the attachment's own result; the message keeps its caption.
+                ElementKind::Image { image_index } => {
+                    if element.text.is_empty() {
+                        element.text = source
+                            .images
+                            .get(image_index as usize)
+                            .and_then(|image| image.description.clone())
+                            .unwrap_or_default();
+                    }
+                    element.kind = ElementKind::Paragraph;
+                    element.annotations.clear();
+                    // The caption stays in the body of an alert that holds the picture. ~keep
+                    element.attributes = element.attributes.take().and_then(|mut attributes| {
+                        attributes.retain(|key, _| key == ADMONITION_DEPTH_ATTRIBUTE);
+                        (!attributes.is_empty()).then_some(attributes)
+                    });
+                }
+                ElementKind::Heading { .. } => resolve_heading_attributes(&mut element, &source.source_format),
+                _ => {}
+            }
+            element
+        })
+        .collect();
+    fragment
+}
+
+/// Write into a heading the attribute text that `source_format` gives it, which the renderers would
+/// not add for the message's own format. Plain output appends every attribute itself, so it is
+/// given the heading as it was.
+fn resolve_heading_attributes(element: &mut InternalElement, source_format: &str) {
+    let text = crate::rendering::common::heading_attribute_text(source_format, element.attributes.as_ref());
+    if text.is_empty() {
+        return;
+    }
+    if let Some(attributes) = element.attributes.as_mut() {
+        attributes
+            .entry(MARKDOWN_PLAIN_TEXT_ATTRIBUTE.to_string())
+            .or_insert_with(|| element.text.clone());
+    }
+    element.text.push_str(&text);
+}
+
+/// The attachment's own document, unless it cannot stand for the attachment's rendered text: it
+/// has no elements, or the pipeline adds text from its pictures (OCR, captions) after this point.
+fn inlinable_source(
+    source: Option<InternalDocument>,
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Option<InternalDocument> {
+    let reads_pictures = config.runs_ocr_on_embedded_images() || config.captioning.is_some();
+    source.filter(|source| {
+        !(source.elements.is_empty() || reads_pictures && (!source.images.is_empty() || mime_type == "application/pdf"))
+    })
 }
 
 fn process_children(
     doc: &crate::types::document_structure::DocumentStructure,
     children: &[crate::types::document_structure::NodeIndex],
     builder: &mut InternalDocumentBuilder,
-) {
+    budget: &mut SecurityBudget,
+) -> Result<()> {
     for child_idx in children {
-        process_node(doc, child_idx.0 as usize, builder);
+        process_node(doc, child_idx.0 as usize, builder, budget)?;
     }
+    Ok(())
 }
 
 /// Whether the list holding `node` is numbered; an item outside a list is not.
@@ -299,14 +416,21 @@ fn parent_list_is_ordered(
     )
 }
 
-fn push_grid_table(grid: &crate::types::document_structure::TableGrid, builder: &mut InternalDocumentBuilder) {
+fn push_grid_table(
+    grid: &crate::types::document_structure::TableGrid,
+    builder: &mut InternalDocumentBuilder,
+    budget: &mut SecurityBudget,
+) -> Result<()> {
     let rows = crate::extraction::grid_flatten::flatten_positioned_cells(
         grid.rows as usize,
         grid.cells
             .iter()
             .map(|c| (c.row, c.row_span, c.col_span, c.content.clone())),
-    );
-    builder.push_table_from_cells(&rows, None, None);
+        budget,
+    )?;
+    let has_header = grid.cells.iter().any(|c| c.row == 0 && c.is_header);
+    builder.push_table_from_cells_with_header(&rows, has_header, None, None, None);
+    Ok(())
 }
 
 /// Recursively process a `DocumentNode` and its children into the `InternalDocumentBuilder`.
@@ -314,7 +438,8 @@ fn process_node(
     doc: &crate::types::document_structure::DocumentStructure,
     node_idx: usize,
     builder: &mut InternalDocumentBuilder,
-) {
+    budget: &mut SecurityBudget,
+) -> Result<()> {
     if let Some(node) = doc.nodes.get(node_idx) {
         match &node.content {
             crate::types::NodeContent::Paragraph { text } => {
@@ -331,15 +456,15 @@ fn process_node(
             }
             crate::types::NodeContent::List { ordered } => {
                 builder.push_list(*ordered);
-                process_children(doc, &node.children, builder);
+                process_children(doc, &node.children, builder, budget)?;
                 builder.end_list();
             }
             crate::types::NodeContent::ListItem { text } => {
                 let ordered = parent_list_is_ordered(doc, node);
                 builder.push_list_item(text.as_str(), ordered, node.annotations.clone(), None, None);
-                process_children(doc, &node.children, builder);
+                process_children(doc, &node.children, builder, budget)?;
             }
-            crate::types::NodeContent::Table { grid } => push_grid_table(grid, builder),
+            crate::types::NodeContent::Table { grid } => push_grid_table(grid, builder, budget)?,
             crate::types::NodeContent::Code { text, language } => {
                 builder.push_code(text.as_str(), language.as_deref(), None, None);
             }
@@ -352,17 +477,17 @@ fn process_node(
             crate::types::NodeContent::MetadataBlock { .. } | crate::types::NodeContent::RawBlock { .. } => {}
             crate::types::NodeContent::Quote => {
                 builder.push_quote_start();
-                process_children(doc, &node.children, builder);
+                process_children(doc, &node.children, builder, budget)?;
                 builder.push_quote_end();
             }
             crate::types::NodeContent::Group { label, .. } => {
                 builder.push_group_start(label.as_deref(), None);
-                process_children(doc, &node.children, builder);
+                process_children(doc, &node.children, builder, budget)?;
                 builder.push_group_end();
             }
             crate::types::NodeContent::Admonition { kind, title } => {
                 builder.push_admonition(kind, title.as_deref(), None);
-                process_children(doc, &node.children, builder);
+                process_children(doc, &node.children, builder, budget)?;
             }
             crate::types::NodeContent::Image { description, .. } => {
                 let text = description.as_deref().unwrap_or("[Image]");
@@ -378,6 +503,7 @@ fn process_node(
             }
         }
     }
+    Ok(())
 }
 
 impl Plugin for EmailExtractor {
@@ -402,8 +528,13 @@ impl SyncExtractor for EmailExtractor {
     fn extract_sync(&self, content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
         let fallback_codepage = config.email.as_ref().and_then(|e| e.msg_fallback_codepage);
         let security_limits = config.security_limits.clone().unwrap_or_default();
-        let parsed =
-            crate::extraction::email::extract_email_content(content, mime_type, fallback_codepage, &security_limits)?;
+        let parsed = crate::extraction::email::extract_email_content(
+            content,
+            mime_type,
+            fallback_codepage,
+            &security_limits,
+            config.runtime.cancel_token.as_ref(),
+        )?;
         let mut doc = Self::build_extracted_document(&parsed.result, mime_type, config, &[])?;
         doc.processing_warnings.extend(parsed.warnings);
         Ok(doc)
@@ -419,24 +550,23 @@ impl InternalDocumentExtractor for EmailExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        tracing::debug!(format = "email", size_bytes = content.len(), "extraction starting");
-        let parsed = crate::core::runtime::offload_cpu(
-            content.len(),
-            || {
-                let (content, mime_type, config) = (content.to_vec(), mime_type.to_owned(), config.clone());
-                move || parse_email(&content, &mime_type, &config)
-            },
-            || parse_email(content, mime_type, config),
-        )
-        .await?;
-        Self::finish_extraction(parsed, mime_type, config).await
+        Self::extract_with_owner(content, None, mime_type, config).await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        Self::extract_with_owner(&content, Some(content.clone()), mime_type, config).await
     }
 
     #[cfg(feature = "tokio-runtime")]
     #[cfg_attr(feature = "otel", tracing::instrument(
         skip(self, path, config),
         fields(
-            extractor.name = self.name(),
+            { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
         )
     ))]
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
@@ -452,7 +582,7 @@ impl InternalDocumentExtractor for EmailExtractor {
                 parse_email(&bytes, &owned_mime, &owned_config)
             })
             .await
-            .map_err(|error| crate::XbergError::parsing(format!("Email extraction task failed: {error}")))??
+            .map_err(crate::core::runtime::join_error)??
         };
         #[cfg(target_arch = "wasm32")]
         let parsed = {
@@ -485,13 +615,42 @@ fn parse_email(
             fallback_codepage,
             config.max_embedded_file_bytes,
             &security_limits,
+            config.runtime.cancel_token.as_ref(),
         )
     } else {
-        crate::extraction::email::extract_email_content(content, mime_type, fallback_codepage, &security_limits)
+        crate::extraction::email::extract_email_content(
+            content,
+            mime_type,
+            fallback_codepage,
+            &security_limits,
+            config.runtime.cancel_token.as_ref(),
+        )
     }
 }
 
 impl EmailExtractor {
+    /// Parse `content`, on the blocking pool when it is large; `owner` is its shared handle,
+    /// without which that hop copies it.
+    async fn extract_with_owner(
+        content: &[u8],
+        owner: Option<bytes::Bytes>,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        tracing::debug!(format = "email", size_bytes = content.len(), "extraction starting");
+        let parsed = crate::core::runtime::offload_cpu(
+            content.len(),
+            || {
+                let content = crate::core::io::owned_or_copy(owner, content);
+                let (mime_type, config) = (mime_type.to_owned(), config.clone());
+                move || parse_email(&content, &mime_type, &config)
+            },
+            || parse_email(content, mime_type, config),
+        )
+        .await?;
+        Self::finish_extraction(parsed, mime_type, config).await
+    }
+
     async fn finish_extraction(
         parsed: crate::extraction::email::ParsedEmailContent,
         mime_type: &str,
@@ -500,9 +659,12 @@ impl EmailExtractor {
         let mut children = Vec::new();
         let mut warnings = parsed.warnings;
 
+        // One configuration, so one budget, for all of this message's children.
+        let child_config = config.child_for_container();
+
         if config.max_archive_depth > 0 {
             let (attachment_children, attachment_warnings) =
-                extract_attachment_children(&parsed.result.attachments, config).await;
+                extract_inlinable_attachments(&parsed.result.attachments, &child_config).await;
             children = attachment_children;
             warnings.extend(attachment_warnings);
 
@@ -516,20 +678,21 @@ impl EmailExtractor {
             // content (#307, #153). ~keep
             if !parsed.nested_embedded_messages.is_empty() {
                 let (embedded_children, embedded_warnings) =
-                    extract_nested_embedded_message_children(&parsed.nested_embedded_messages, config).await;
+                    extract_nested_embedded_message_children(&parsed.nested_embedded_messages, &child_config).await;
                 children.extend(embedded_children);
                 warnings.extend(embedded_warnings);
             }
         }
 
         let mut doc = Self::build_extracted_document(&parsed.result, mime_type, config, &children)?;
+        let mut children: Vec<ArchiveEntry> = children.into_iter().map(|attachment| attachment.entry).collect();
 
         // MIME `message/rfc822` sub-parts are a body structure, not an
         // attachment, so they stay children-only and are deliberately not
         // inlined into the parent's elements.
         if config.max_archive_depth > 0 && mime_type == "message/rfc822" {
             let (nested_children, nested_warnings) =
-                extract_nested_message_children(&parsed.nested_messages, config).await;
+                extract_nested_message_children(&parsed.nested_messages, &child_config).await;
             children.extend(nested_children);
             warnings.extend(nested_warnings);
         }
@@ -555,19 +718,29 @@ fn attachment_warning(message: String) -> ProcessingWarning {
     }
 }
 
-/// The attachment's MIME type from its bytes, then its file extension, then the declared type.
-fn detect_attachment_mime(attachment: &crate::types::EmailAttachment, filename: &str, bytes: &[u8]) -> Option<String> {
-    crate::core::mime::detect_mime_type_from_bytes(bytes)
-        .ok()
-        .or_else(|| {
-            std::path::Path::new(filename)
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .and_then(|ext| mime_guess::from_ext(ext).first())
-                .map(|m| m.to_string())
+/// Charge an extracted child to the output budget the siblings share. When it does not fit, the
+/// returned message says why, and no further child should be extracted.
+fn exceeds_child_budget(child: &ArchiveEntry, child_config: &ExtractionConfig) -> Option<String> {
+    charge_child_output(child_config, child.result.content.len())
+        .err()
+        .map(|error| {
+            format!(
+                "Skipped '{}' and the remaining children: extracted output across the container exceeds the \
+                 max_content_size budget ({error})",
+                child.path
+            )
         })
-        .or_else(|| attachment.mime_type.clone())
-        .filter(|m| m != "application/octet-stream")
+}
+
+/// The attachment's MIME type, from its bytes, name and declared type.
+fn detect_attachment_mime(
+    attachment: &crate::types::EmailAttachment,
+    filename: &str,
+    bytes: &[u8],
+    config: &ExtractionConfig,
+) -> Option<String> {
+    let limits = config.security_limits.clone().unwrap_or_default();
+    crate::core::mime::member_mime_type(filename, bytes, attachment.mime_type.as_deref(), &limits)
 }
 
 /// Recursively extract content from email attachments.
@@ -576,14 +749,35 @@ fn detect_attachment_mime(attachment: &crate::types::EmailAttachment, filename: 
 /// to the appropriate extractor. Follows the same pattern as archive extractors.
 /// Errors on individual attachments are captured as warnings, never failing
 /// the whole extraction.
+///
+/// `child_config` is the container's [`ExtractionConfig::child_for_container`].
 pub(crate) async fn extract_attachment_children(
     attachments: &[crate::types::EmailAttachment],
-    config: &ExtractionConfig,
+    child_config: &ExtractionConfig,
 ) -> (Vec<ArchiveEntry>, Vec<ProcessingWarning>) {
+    let (children, warnings) = extract_inlinable_attachments(attachments, child_config).await;
+    (
+        children.into_iter().map(|attachment| attachment.entry).collect(),
+        warnings,
+    )
+}
+
+/// [`extract_attachment_children`] that keeps each attachment's document for inlining.
+async fn extract_inlinable_attachments(
+    attachments: &[crate::types::EmailAttachment],
+    child_config: &ExtractionConfig,
+) -> (Vec<Attachment>, Vec<ProcessingWarning>) {
     let mut children = Vec::new();
     let mut warnings = Vec::new();
 
     for (idx, attachment) in attachments.iter().enumerate() {
+        if is_cancelled(child_config) {
+            warnings.push(attachment_warning(
+                "Extraction cancelled; remaining attachments were not processed".to_string(),
+            ));
+            break;
+        }
+
         if attachment
             .mime_type
             .as_deref()
@@ -609,7 +803,7 @@ pub(crate) async fn extract_attachment_children(
             }
         };
 
-        let Some(file_mime) = detect_attachment_mime(attachment, &filename, bytes) else {
+        let Some(file_mime) = detect_attachment_mime(attachment, &filename, bytes, child_config) else {
             warnings.push(attachment_warning(format!(
                 "Skipped attachment '{}': could not determine MIME type",
                 filename
@@ -617,11 +811,11 @@ pub(crate) async fn extract_attachment_children(
             continue;
         };
 
-        if config
+        if child_config
             .max_embedded_file_bytes
             .is_some_and(|cap| bytes.len() as u64 > cap)
         {
-            let cap = config.max_embedded_file_bytes.unwrap_or(0);
+            let cap = child_config.max_embedded_file_bytes.unwrap_or(0);
             warnings.push(attachment_warning(format!(
                 "Skipped attachment '{}': size {} bytes exceeds cap {} bytes",
                 filename,
@@ -631,16 +825,19 @@ pub(crate) async fn extract_attachment_children(
             continue;
         }
 
-        let mut child_config = config.clone();
-        child_config.max_archive_depth = config.max_archive_depth.saturating_sub(1);
-
-        match crate::core::extractor::extract_bytes(bytes, &file_mime, &child_config).await {
-            Ok(result) => {
-                children.push(ArchiveEntry {
+        match crate::core::extractor::extract_bytes_with_source(bytes, &file_mime, child_config).await {
+            Ok((result, source)) => {
+                let source = inlinable_source(source, &file_mime, child_config);
+                let entry = ArchiveEntry {
                     path: filename,
                     mime_type: file_mime,
                     result: Box::new(result),
-                });
+                };
+                if let Some(message) = exceeds_child_budget(&entry, child_config) {
+                    warnings.push(attachment_warning(message));
+                    break;
+                }
+                children.push(Attachment { entry, source });
             }
             Err(e) => warnings.push(attachment_warning(format!("Failed to extract '{}': {}", filename, e))),
         }
@@ -659,7 +856,7 @@ pub(crate) async fn extract_attachment_children(
 /// / `collect_nested_message_html`.
 async fn extract_nested_message_children(
     nested_messages: &[crate::extraction::email::NestedMessagePayload],
-    config: &ExtractionConfig,
+    child_config: &ExtractionConfig,
 ) -> (Vec<ArchiveEntry>, Vec<ProcessingWarning>) {
     let mut children = Vec::new();
     let mut warnings = Vec::new();
@@ -667,8 +864,16 @@ async fn extract_nested_message_children(
     for (nested_idx, payload) in nested_messages.iter().enumerate() {
         let filename = format!("nested_message_{nested_idx}.eml");
 
+        if is_cancelled(child_config) {
+            warnings.push(ProcessingWarning {
+                source: Cow::Borrowed("nested_message_extraction"),
+                message: Cow::Borrowed("Extraction cancelled; remaining nested messages were not processed"),
+            });
+            break;
+        }
+
         let Some(raw_bytes) = payload.data.as_ref() else {
-            let cap = config.max_embedded_file_bytes.unwrap_or(0);
+            let cap = child_config.max_embedded_file_bytes.unwrap_or(0);
             warnings.push(ProcessingWarning {
                 source: Cow::Borrowed("nested_message_extraction"),
                 message: Cow::Owned(format!(
@@ -679,16 +884,21 @@ async fn extract_nested_message_children(
             continue;
         };
 
-        let mut child_config = config.clone();
-        child_config.max_archive_depth = config.max_archive_depth.saturating_sub(1);
-
-        match crate::core::extractor::extract_bytes(raw_bytes, "message/rfc822", &child_config).await {
+        match crate::core::extractor::extract_bytes(raw_bytes, "message/rfc822", child_config).await {
             Ok(result) => {
-                children.push(ArchiveEntry {
+                let child = ArchiveEntry {
                     path: filename,
                     mime_type: "message/rfc822".to_string(),
                     result: Box::new(result),
-                });
+                };
+                if let Some(message) = exceeds_child_budget(&child, child_config) {
+                    warnings.push(ProcessingWarning {
+                        source: Cow::Borrowed("nested_message_extraction"),
+                        message: Cow::Owned(message),
+                    });
+                    break;
+                }
+                children.push(child);
             }
             Err(e) => {
                 warnings.push(ProcessingWarning {
@@ -720,25 +930,32 @@ async fn extract_nested_message_children(
 /// ever re-extracts messages that were actually parsed.
 async fn extract_nested_embedded_message_children(
     nested_embedded_messages: &[crate::types::EmailExtractionResult],
-    config: &ExtractionConfig,
-) -> (Vec<ArchiveEntry>, Vec<ProcessingWarning>) {
+    child_config: &ExtractionConfig,
+) -> (Vec<Attachment>, Vec<ProcessingWarning>) {
     let mut children = Vec::new();
     let mut warnings = Vec::new();
+
+    let grandchild_config = child_config.child_for_container();
 
     for (idx, nested) in nested_embedded_messages.iter().enumerate() {
         let filename = format!("embedded_message_{idx}.msg");
 
-        let mut child_config = config.clone();
-        child_config.max_archive_depth = config.max_archive_depth.saturating_sub(1);
+        if is_cancelled(child_config) {
+            warnings.push(ProcessingWarning {
+                source: Cow::Borrowed("msg_embedded_message_extraction"),
+                message: Cow::Borrowed("Extraction cancelled; remaining embedded messages were not processed"),
+            });
+            break;
+        }
 
         let (grandchildren, grandchild_warnings) =
-            extract_attachment_children(&nested.attachments, &child_config).await;
+            extract_inlinable_attachments(&nested.attachments, &grandchild_config).await;
         warnings.extend(grandchild_warnings);
 
         let mut internal_doc = match EmailExtractor::build_extracted_document(
             nested,
             "application/vnd.ms-outlook",
-            &child_config,
+            child_config,
             &grandchildren,
         ) {
             Ok(doc) => doc,
@@ -750,20 +967,29 @@ async fn extract_nested_embedded_message_children(
                 continue;
             }
         };
+        let source = inlinable_source(Some(internal_doc.clone()), "application/vnd.ms-outlook", child_config);
         // The embedded message's own attachments are inlined into its text by
         // `build_extracted_document`; keep them addressable as structured
         // children too, exactly as a top-level message's attachments are.
         if !grandchildren.is_empty() {
-            internal_doc.children = Some(grandchildren);
+            internal_doc.children = Some(grandchildren.into_iter().map(|attachment| attachment.entry).collect());
         }
 
-        match crate::core::pipeline::run_pipeline(internal_doc, &child_config).await {
+        match crate::core::pipeline::run_pipeline(internal_doc, child_config).await {
             Ok(result) => {
-                children.push(ArchiveEntry {
+                let entry = ArchiveEntry {
                     path: filename,
                     mime_type: "application/vnd.ms-outlook".to_string(),
                     result: Box::new(result),
-                });
+                };
+                if let Some(message) = exceeds_child_budget(&entry, child_config) {
+                    warnings.push(ProcessingWarning {
+                        source: Cow::Borrowed("msg_embedded_message_extraction"),
+                        message: Cow::Owned(message),
+                    });
+                    break;
+                }
+                children.push(Attachment { entry, source });
             }
             Err(e) => {
                 warnings.push(ProcessingWarning {
@@ -778,4 +1004,71 @@ async fn extract_nested_embedded_message_children(
 }
 
 #[cfg(test)]
+mod attachment_heading_tests;
+#[cfg(test)]
 mod tests;
+
+#[cfg(all(test, feature = "office"))]
+mod sniff_limit_tests {
+    use super::*;
+    use crate::core::mime::{DOCX_MIME_TYPE, docx_only_package_inspection_recognises};
+    use crate::extractors::security::SecurityLimits;
+
+    #[test]
+    fn attachments_are_sniffed_under_the_configured_limits() {
+        let bytes = docx_only_package_inspection_recognises();
+        let attachment = crate::types::EmailAttachment {
+            name: None,
+            filename: None,
+            mime_type: None,
+            size: Some(bytes.len()),
+            is_image: false,
+            data: None,
+        };
+        let one_file = SecurityLimits {
+            max_files_in_archive: 1,
+            ..Default::default()
+        };
+
+        for (security_limits, expected) in [(None, DOCX_MIME_TYPE), (Some(one_file), "application/zip")] {
+            let config = ExtractionConfig {
+                security_limits,
+                ..Default::default()
+            };
+            let detected = detect_attachment_mime(&attachment, "package.bin", &bytes, &config);
+
+            assert_eq!(detected.as_deref(), Some(expected));
+        }
+    }
+}
+
+#[cfg(test)]
+mod attachment_mime_tests {
+    use super::*;
+
+    #[test]
+    fn should_type_a_plain_text_attachment_by_its_extension_or_declared_type() {
+        let config = ExtractionConfig::default();
+        let cases = [
+            ("data.csv", None, "text/csv"),
+            ("data", Some("text/csv"), "text/csv"),
+            ("data", Some("application/pdf"), "text/plain"),
+            ("notes.unknownext", None, "text/plain"),
+            ("export.xls", Some("application/vnd.ms-excel"), "text/plain"),
+        ];
+
+        for (filename, declared, expected) in cases {
+            let attachment = crate::types::EmailAttachment {
+                name: None,
+                filename: None,
+                mime_type: declared.map(str::to_string),
+                size: None,
+                is_image: false,
+                data: None,
+            };
+            let detected = detect_attachment_mime(&attachment, filename, b"a,b\n1,2\n", &config);
+
+            assert_eq!(detected.as_deref(), Some(expected), "{filename} {declared:?}");
+        }
+    }
+}

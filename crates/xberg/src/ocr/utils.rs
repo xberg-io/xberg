@@ -1,13 +1,11 @@
 /// Minimal supported Tesseract version
+#[cfg(test)]
 pub const MINIMAL_SUPPORTED_TESSERACT_VERSION: u32 = 5;
 
 /// TSV confidence-level value that corresponds to individual word entries.
 pub const TSV_WORD_LEVEL: u32 = 5;
 /// Minimum number of tab-separated fields expected per TSV word line.
 pub const TSV_MIN_FIELDS: usize = 12;
-
-/// Table formatting constants
-pub const MIN_COLUMN_WIDTH: usize = 3;
 
 /// Compute a blake3 hash string from input data.
 ///

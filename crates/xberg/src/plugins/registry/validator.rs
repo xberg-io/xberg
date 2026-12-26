@@ -1,5 +1,6 @@
 //! Validator registry implementation.
 
+use super::named::{self, NamedRegistry};
 use crate::Result;
 use crate::plugins::Validator;
 use indexmap::IndexMap;
@@ -28,44 +29,35 @@ impl ValidatorRegistry {
         self.generation
     }
 
+    /// Whether a validator is registered. The crate registers none of its own.
+    pub(crate) fn has_custom(&self) -> bool {
+        !self.validators.is_empty()
+    }
+
     /// Register a validator.
     ///
     /// # Arguments
     ///
     /// * `validator` - The validator to register
+    ///
+    /// # Errors
+    ///
+    /// Fails if a validator with the same name is registered at any priority, if the name is
+    /// invalid or if `initialize()` fails. [`replace`](Self::replace) swaps a registered validator.
     pub fn register(&mut self, validator: Arc<dyn Validator>) -> Result<()> {
-        let name = validator.name().to_string();
-        let priority = validator.priority();
+        named::register(self, validator)
+    }
 
-        if let Err(e) = super::validate_plugin_name(&name) {
-            tracing::warn!(
-                "Failed to validate validator name '{}': {}. \
-                 Registration aborted. Plugin names must be non-empty and contain only alphanumeric characters, hyphens, and underscores.",
-                name,
-                e
-            );
-            return Err(e);
-        }
-
-        if let Err(e) = validator.initialize() {
-            tracing::error!(
-                "Failed to initialize validator '{}' with priority {}: {}. \
-                 Validation step will not be executed.",
-                name,
-                priority,
-                e
-            );
-            return Err(e);
-        }
-
-        self.validators
-            .entry(priority)
-            .or_default()
-            .insert(name.clone(), validator);
-        self.generation = self.generation.wrapping_add(1);
-        tracing::debug!("Registered validator '{}' with priority {}", name, priority);
-
-        Ok(())
+    /// Register `validator`, then shut down any validator it displaces under its name.
+    ///
+    /// Returns `true` when a validator was replaced and `false` when the name was free.
+    ///
+    /// # Errors
+    ///
+    /// If the name is invalid or `initialize()` fails, the registry is unchanged. An error from
+    /// the displaced validator's `shutdown()` is returned with the new one already registered.
+    pub fn replace(&mut self, validator: Arc<dyn Validator>) -> Result<bool> {
+        named::replace(self, validator)
     }
 
     /// Get all validators in priority order.
@@ -87,75 +79,73 @@ impl ValidatorRegistry {
 
     /// List all registered validator names.
     pub fn list(&self) -> Vec<String> {
-        let mut names = std::collections::HashSet::new();
-        for validators in self.validators.values() {
-            names.extend(validators.keys().cloned());
-        }
-        names.into_iter().collect()
+        self.validators
+            .values()
+            .flat_map(|validators| validators.keys().cloned())
+            .collect()
     }
 
     /// Remove a validator from the registry.
     pub fn remove(&mut self, name: &str) -> Result<()> {
-        let mut validator_to_shutdown: Option<Arc<dyn Validator>> = None;
-        let mut found = false;
-
-        for validators in self.validators.values_mut() {
-            if let Some(validator) = validators.shift_remove(name)
-                && validator_to_shutdown.is_none()
-            {
-                validator_to_shutdown = Some(validator);
-                found = true;
-            }
-        }
-
-        if !found {
-            tracing::debug!(
-                "Validator '{}' not found in registry (already removed or never registered)",
-                name
-            );
-        }
-
-        if let Some(validator) = validator_to_shutdown {
-            self.generation = self.generation.wrapping_add(1);
-            if let Err(e) = validator.shutdown() {
-                tracing::warn!(
-                    "Failed to shutdown validator '{}': {}. \
-                     Resources may not have been properly released.",
-                    name,
-                    e
-                );
-                return Err(e);
-            }
-            tracing::debug!("Successfully removed and shut down validator '{}'", name);
-        }
-
-        self.validators.retain(|_, validators| !validators.is_empty());
-
-        Ok(())
+        named::remove(self, name)
     }
 
-    /// Shutdown all validators and clear the registry.
+    /// Remove every validator and shut each one down, returning the first error.
     pub fn shutdown_all(&mut self) -> Result<()> {
-        let names = self.list();
-        let count = names.len();
-
-        if count > 0 {
-            tracing::debug!("Shutting down {} validators", count);
-        }
-
-        for name in names {
-            self.remove(&name)?;
-        }
-
-        if count > 0 {
-            tracing::debug!("Successfully shut down all {} validators", count);
-        }
-        Ok(())
+        named::shutdown_all(self)
     }
 
     /// Drain the registry. Alias for `shutdown_all` used by alef trait-bridge codegen.
     pub fn clear(&mut self) -> Result<()> {
         self.shutdown_all()
+    }
+}
+
+impl NamedRegistry for ValidatorRegistry {
+    type Entry = Arc<dyn Validator>;
+
+    const KIND: &'static str = "Validator";
+
+    fn entry_name(entry: &Self::Entry) -> String {
+        entry.name().to_string()
+    }
+
+    fn initialize_entry(entry: &Self::Entry) -> Result<()> {
+        entry.initialize()
+    }
+
+    fn shutdown_entry(entry: &Self::Entry) -> Result<()> {
+        entry.shutdown()
+    }
+
+    fn same_instance(left: &Self::Entry, right: &Self::Entry) -> bool {
+        Arc::ptr_eq(left, right)
+    }
+
+    fn entry(&self, name: &str) -> Option<&Self::Entry> {
+        self.validators.values().find_map(|validators| validators.get(name))
+    }
+
+    fn insert_entry(&mut self, entry: Self::Entry) {
+        let name = Self::entry_name(&entry);
+        let priority = entry.priority();
+        tracing::debug!("Registered validator '{}' with priority {}", name, priority);
+        self.validators.entry(priority).or_default().insert(name, entry);
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    fn take_entry(&mut self, name: &str) -> Option<Self::Entry> {
+        let taken = self
+            .validators
+            .values_mut()
+            .find_map(|validators| validators.shift_remove(name))?;
+        self.validators.retain(|_, validators| !validators.is_empty());
+        self.generation = self.generation.wrapping_add(1);
+        Some(taken)
+    }
+
+    fn entry_names(&self) -> Vec<String> {
+        self.list()
     }
 }
 
@@ -203,6 +193,21 @@ mod tests {
         fn priority(&self) -> i32 {
             self.priority
         }
+    }
+
+    #[test]
+    fn any_registered_validator_is_custom() {
+        let mut registry = ValidatorRegistry::new();
+        assert!(!registry.has_custom());
+        registry
+            .register(Arc::new(MockValidator {
+                name: "caller-validator".to_string(),
+                priority: 10,
+            }))
+            .unwrap();
+        assert!(registry.has_custom());
+        registry.remove("caller-validator").unwrap();
+        assert!(!registry.has_custom());
     }
 
     #[test]
@@ -464,6 +469,62 @@ mod tests {
 
         registry.register(validator).unwrap();
         assert_eq!(registry.get_all().len(), 1);
+    }
+
+    #[test]
+    fn a_validator_registered_twice_is_rejected_and_replace_keeps_one() {
+        struct Counted {
+            priority: i32,
+            shutdowns: Arc<std::sync::atomic::AtomicUsize>,
+        }
+
+        impl Plugin for Counted {
+            fn name(&self) -> &str {
+                "v"
+            }
+            fn shutdown(&self) -> Result<()> {
+                self.shutdowns.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }
+        }
+
+        #[async_trait]
+        impl Validator for Counted {
+            async fn validate(&self, _: &ExtractedDocument, _: &ExtractionConfig) -> Result<()> {
+                Ok(())
+            }
+            fn priority(&self) -> i32 {
+                self.priority
+            }
+        }
+
+        let shutdowns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let at = |priority| {
+            Arc::new(Counted {
+                priority,
+                shutdowns: Arc::clone(&shutdowns),
+            })
+        };
+        let mut registry = ValidatorRegistry::new();
+        registry.register(at(10)).unwrap();
+
+        let error = registry.register(at(20)).unwrap_err();
+
+        assert!(
+            matches!(
+                &error,
+                XbergError::Plugin { message, .. } if message == "Validator 'v' is already registered"
+            ),
+            "{error}"
+        );
+        assert_eq!(registry.get_all().len(), 1);
+        assert_eq!(registry.get_all()[0].priority(), 10);
+
+        assert!(registry.replace(at(20)).unwrap());
+
+        assert_eq!(registry.get_all().len(), 1);
+        assert_eq!(registry.get_all()[0].priority(), 20);
+        assert_eq!(shutdowns.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]

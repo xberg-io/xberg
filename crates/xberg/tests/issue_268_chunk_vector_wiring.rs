@@ -112,8 +112,11 @@ mod sparse_wiring_live {
             .as_ref()
             .expect("sparse_embedding must be attached when ChunkingConfig::sparse_embedding is set");
 
-        let direct = xberg::embed_sparse(vec![chunks[0].content.clone()], &SparseEmbeddingConfig::default())
-            .expect("direct sparse embed must succeed");
+        let direct = xberg::embed_sparse(
+            std::slice::from_ref(&chunks[0].content),
+            &SparseEmbeddingConfig::default(),
+        )
+        .expect("direct sparse embed must succeed");
         let expected = &direct[0];
 
         assert_eq!(
@@ -172,9 +175,9 @@ mod late_interaction_wiring_live {
             .expect("late_interaction must be attached when ChunkingConfig::late_interaction is set");
 
         let direct = xberg::embed_multi_vector(
-            vec![chunks[0].content.clone()],
+            std::slice::from_ref(&chunks[0].content),
             &LateInteractionConfig::default(),
-            false,
+            xberg::EmbedRole::Document,
         )
         .expect("direct late-interaction embed must succeed");
         let expected = &direct[0];

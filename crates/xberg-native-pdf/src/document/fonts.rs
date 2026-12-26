@@ -554,7 +554,7 @@ impl PdfDocument {
         let resources_dict = match resources_obj.as_dict() {
             Some(d) => d,
             None => {
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     "Resources is not a dictionary (type: {}), treating as empty",
                     resources_obj.type_name()
                 );
@@ -791,7 +791,7 @@ impl PdfDocument {
                                 extractor.add_font_shared((*name).clone(), arc);
                             }
                             Err(error) => {
-                                tracing::warn!(
+                                crate::diagnostics::diag_warn!(
                                     target: crate::LOG_TARGET_ROOT,
                                     operation = "load_font_resource",
                                     error_code = error.telemetry_code(),
@@ -812,7 +812,7 @@ impl PdfDocument {
                                 extractor.add_font_shared((*name).clone(), arc);
                             }
                             Err(error) => {
-                                tracing::warn!(
+                                crate::diagnostics::diag_warn!(
                                     target: crate::LOG_TARGET_ROOT,
                                     operation = "load_font_resource",
                                     error_code = error.telemetry_code(),

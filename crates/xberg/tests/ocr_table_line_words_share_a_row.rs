@@ -25,14 +25,14 @@ fn a_label_word_with_a_stretched_box_stays_in_the_row_of_its_line() {
             backend: "tesseract".to_string(),
             tesseract_config: Some(TesseractConfig {
                 psm: Some(11),
-                use_cache: false,
                 enable_table_detection: true,
-                preprocessing: Some(xberg::types::ImagePreprocessingConfig {
-                    normalize_shaded_rows: true,
-                    ..Default::default()
-                }),
                 ..Default::default()
             }),
+            preprocessing: Some(xberg::types::ImagePreprocessingConfig {
+                normalize_shaded_rows: true,
+                ..Default::default()
+            }),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         }),
         ..Default::default()

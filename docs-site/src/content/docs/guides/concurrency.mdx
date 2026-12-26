@@ -42,12 +42,12 @@ max_threads = 16
 <TabItem label="Rust">
 
 ```rust
-use xberg::core::config::ConcurrencyConfig;
+use xberg::{ConcurrencyConfig, configure_runtime};
 
-let config = ConcurrencyConfig {
+configure_runtime(&ConcurrencyConfig {
     max_threads: Some(16),
     max_concurrent_ocr: None,
-};
+})?;
 ```
 
 </TabItem>
@@ -55,9 +55,13 @@ let config = ConcurrencyConfig {
 
 `max_threads` takes priority over both the host core count and any detected cgroup CPU quota.
 
+Thread pools and recognition sessions are built once per process, so size them before the first extraction. In Rust, call `configure_runtime` (or `EngineBuilder::with_concurrency`); a second call with different values is an error. To limit the fan-out of one call, pass `ExtractOptions::with_max_threads` to `extract_with_options` or `extract_batch_with_options`; it resizes no pool. The `[concurrency]` section of a config file sizes the process when the CLI or a server loads the file. `ExtractionConfig` has no concurrency field, so API and MCP requests that send `concurrency` are rejected.
+
 ## ONNX Runtime: one shared thread pool and pooled sessions
 
-Every ONNX Runtime session in the process computes on one shared intra-op thread pool instead of a pool per session. The first model load creates it, with `OrtSessionOptions::max_threads` threads when that option is set or the thread budget above otherwise (each raised to at least one). The pool has one inter-op thread and intra-op spinning is off. Its size is fixed for the life of the process: a later `OrtSessionOptions::max_threads` change does not resize it and logs a warning, so set it before the first model load. Because the pool is shared, layout detection, TATR, SLANet and table-classifier session caches omit the per-session thread budget from their keys, and a different budget reuses the resident session.
+Builds with the `sceptre-ocr-ort` feature (enabled by `sceptre-ocr`, which `full` includes) have no shared pool: Sceptre creates the ONNX Runtime environment, so each session owns its intra-op threads, and the layout detection, TATR, SLANet and table-classifier session cache keys keep the thread budget, so a different budget does not reuse the resident session.
+
+In other builds, every ONNX Runtime session in the process computes on one shared intra-op thread pool instead of a pool per session. The first model load creates it, with `OrtSessionOptions::max_threads` threads when that option is set or the thread budget above otherwise (each raised to at least one). The pool has one inter-op thread and intra-op spinning is off. Its size is fixed for the life of the process: a later `OrtSessionOptions::max_threads` change does not resize it and logs a warning, so set it before the first model load. Because the pool is shared, layout detection, TATR, SLANet and table-classifier session caches omit the per-session thread budget from their keys, and a different budget reuses the resident session.
 
 Dense-embedding, reranker, sparse-embedding, late-interaction and Whisper transcription models can keep more than one session per model so concurrent requests run in parallel. Set `XBERG_ORT_SESSIONS_PER_MODEL` to a value from 1 to 16 (default 1; values below 1, including negative ones, are raised to 1 and values above 16 are clamped to 16) before loading a model, or call `set_ort_sessions_per_model` (available from every language binding). The sessions of one model share one prepacked-weights container and the model initializers they can share (raw or external tensor data of the supported numeric types), while each still holds its own model graph and any remaining initializers, so resident memory grows with the count. A changed count clears the engine caches.
 
@@ -67,7 +71,7 @@ Concurrent Tesseract recognition follows the thread budget, reduced to the numbe
 
 `ConcurrencyConfig::max_concurrent_ocr` sets the session count on its own. Use it when the host has cores to spare but not the memory to run a recognition session on each of them. The value is applied as given: neither `max_threads` nor the free-memory reading reduces it.
 
-The first extraction in a process fixes the session count for the rest of that process. A later extraction that names a different `max_concurrent_ocr` keeps the first one and logs a one-time `WARN`. The admission semaphore and the Tesseract handle pool that enforce the limit are built once and the pool's capacity is fixed when it is constructed, so a later value could be reported but never applied. Set the value on the first extraction, or run one process per value.
+The session count is fixed for the life of the process. The admission semaphore and the Tesseract handle pool that enforce the limit are built once, and the pool's capacity is fixed when it is constructed. Set the value with `configure_runtime` before the first extraction, or run one process per value; `configure_runtime` returns an error for a value that differs from the one already built.
 
 <Tabs syncKey="lang">
 <TabItem label="CLI">
@@ -89,18 +93,30 @@ max_concurrent_ocr = 8
 <TabItem label="Rust">
 
 ```rust
-use xberg::core::config::ConcurrencyConfig;
+use xberg::{ConcurrencyConfig, configure_runtime};
 
-let config = ConcurrencyConfig {
+configure_runtime(&ConcurrencyConfig {
     max_threads: Some(32),
     max_concurrent_ocr: Some(8),
-};
+})?;
 ```
 
 </TabItem>
 </Tabs>
 
 Releases up to 1.2.6 fixed recognition at four sessions whatever the thread budget was. Set `max_concurrent_ocr` to `4` to keep that behaviour.
+
+## OCR page rasters: one limit for the process
+
+A PDF page rendered for OCR keeps its raster in memory until its batch of pages is processed. All extractions of a process share one limit on those pages, equal to the process thread budget, so concurrent extractions wait for each other instead of each holding a full batch. No batch is wider than that limit, including in a call whose `with_max_threads` asks for more. Waiting counts towards `extraction_timeout_secs`, and cancellation ends it.
+
+With layout detection enabled, the page images rendered for layout detection are held for the whole extraction and do not count against this limit.
+
+A custom OCR backend must not run OCR on another PDF from inside a read: the inner extraction can wait for pages that the outer one holds.
+
+## OCR retries: a limit per page
+
+OCR reads a page once and may read it again to improve the result: source strips of a tall page, turned or re-segmented reads, and reads of the page's embedded images. Each page allows 48 such reads. The first read is never refused. A page that reaches the limit keeps what it has, and the document carries one `ocr` entry in `processing_warnings`. The limit is not configurable.
 
 ## Containers: cgroup v2 CPU quota is honoured
 
@@ -160,8 +176,8 @@ Your application can start several extractions at once with the concurrency prim
 For a fixed list of documents, prefer `extract_batch`. It divides the budget between document workers for you. See [Batch Processing](/guides/extraction/#batch-processing).
 
 A single process-wide document semaphore, sized to the same thread budget, bounds how many
-documents extract at once across synchronous API requests, async jobs, MCP calls and embedded
-`ExtractionService` calls. Nested extractions of embedded documents (archive members, email
+documents extract at once across synchronous API requests, async jobs, MCP calls and library
+calls. Nested extractions of embedded documents (archive members, email
 attachments and the like) reuse the slot of the document that started them.
 
 ## Forking after use

@@ -6,7 +6,6 @@ use crate::plugins::{Plugin, PostProcessor, ProcessingStage};
 use crate::types::ClassificationLabel;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use async_trait::async_trait;
-use serial_test::serial;
 use std::sync::Arc;
 #[cfg(feature = "embeddings")]
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -96,7 +95,6 @@ async fn run_doc_with_processor(
 }
 
 #[tokio::test]
-#[serial]
 async fn middle_stage_chunk_classifications_reach_the_result() {
     let result = run_with_processor(
         ChunkEditor {
@@ -121,7 +119,6 @@ async fn middle_stage_chunk_classifications_reach_the_result() {
 }
 
 #[tokio::test]
-#[serial]
 async fn middle_stage_chunk_text_edits_reach_the_result() {
     let result = run_with_processor(
         ChunkEditor {
@@ -139,7 +136,6 @@ async fn middle_stage_chunk_text_edits_reach_the_result() {
 }
 
 #[tokio::test]
-#[serial]
 async fn classifications_follow_their_text_when_content_changes_after_the_first_pass() {
     let result = run_with_processor(
         ChunkEditor {
@@ -169,11 +165,19 @@ async fn classifications_follow_their_text_when_content_changes_after_the_first_
 mod vector_count {
     use super::*;
     use crate::plugins::EmbeddingBackend;
-    use crate::plugins::embedding::{register_embedding_backend, unregister_embedding_backend};
+    use crate::plugins::set::PluginSet;
 
-    static EMBEDDED_TEXTS: AtomicUsize = AtomicUsize::new(0);
+    #[derive(Default)]
+    struct CountingBackend {
+        embedded: Arc<AtomicUsize>,
+    }
 
-    struct CountingBackend;
+    /// A set of its own, so each test counts only the texts its own run embeds.
+    fn embedding_set(backend: Arc<dyn EmbeddingBackend>) -> Arc<PluginSet> {
+        let plugins = PluginSet::isolated();
+        plugins.register_embedding_backend(backend).unwrap();
+        plugins
+    }
 
     impl Plugin for CountingBackend {
         fn name(&self) -> &str {
@@ -196,7 +200,7 @@ mod vector_count {
             3
         }
         async fn embed(&self, texts: Vec<String>) -> Result<Vec<Vec<f32>>> {
-            EMBEDDED_TEXTS.fetch_add(texts.len(), Ordering::SeqCst);
+            self.embedded.fetch_add(texts.len(), Ordering::SeqCst);
             Ok(texts.iter().map(|_| vec![0.5; 3]).collect())
         }
     }
@@ -212,20 +216,10 @@ mod vector_count {
         config
     }
 
-    struct Registered;
-
-    impl Drop for Registered {
-        fn drop(&mut self) {
-            let _ = unregister_embedding_backend("chunk-once-counting");
-        }
-    }
-
     async fn embedded_texts_and_chunks(with_processor: bool) -> (usize, ExtractedDocument) {
-        let _ = unregister_embedding_backend("chunk-once-counting");
-        register_embedding_backend(Arc::new(CountingBackend)).unwrap();
-        let _registered = Registered;
-        EMBEDDED_TEXTS.store(0, Ordering::SeqCst);
-        let config = embedding_config();
+        let backend = CountingBackend::default();
+        let embedded = Arc::clone(&backend.embedded);
+        let config = embedding_config().with_plugin_set(embedding_set(Arc::new(backend)));
         let result = if with_processor {
             run_with_processor(
                 ChunkEditor {
@@ -239,7 +233,7 @@ mod vector_count {
         } else {
             run_pipeline(long_doc(), &config).await.unwrap()
         };
-        let count = EMBEDDED_TEXTS.load(Ordering::SeqCst);
+        let count = embedded.load(Ordering::SeqCst);
         (count, result)
     }
 
@@ -256,14 +250,12 @@ mod vector_count {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[serial]
     async fn chunk_vectors_are_computed_once_with_a_chunk_processor() {
         let (count, result) = embedded_texts_and_chunks(true).await;
         assert_each_chunk_embedded_once(count, result);
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[serial]
     async fn chunk_vectors_are_computed_once_without_a_chunk_processor() {
         let (count, result) = embedded_texts_and_chunks(false).await;
         assert_each_chunk_embedded_once(count, result);
@@ -271,9 +263,7 @@ mod vector_count {
 
     /// Code chunks come from tree-sitter and are attached on a path of their own. With the semantic
     /// chunker configured both passes attach dense vectors, and the second takes them from the first.
-    #[cfg(feature = "tree-sitter")]
     #[tokio::test(flavor = "multi_thread")]
-    #[serial]
     async fn code_chunk_vectors_are_reused_across_both_chunking_passes() {
         use crate::types::metadata::{CodeChunkInfo, CodeMetadata, FormatMetadata};
 
@@ -300,10 +290,9 @@ mod vector_count {
         chunking.chunker_type = crate::ChunkerType::Semantic;
         chunking.embedding.as_mut().unwrap().normalize = false;
 
-        let _ = unregister_embedding_backend("chunk-once-counting");
-        register_embedding_backend(Arc::new(CountingBackend)).unwrap();
-        let _registered = Registered;
-        EMBEDDED_TEXTS.store(0, Ordering::SeqCst);
+        let backend = CountingBackend::default();
+        let embedded = Arc::clone(&backend.embedded);
+        let config = config.with_plugin_set(embedding_set(Arc::new(backend)));
         let processor = ChunkEditor {
             name: "chunk-once-code-classifier",
             translate: false,
@@ -316,17 +305,18 @@ mod vector_count {
         assert_eq!(texts, functions);
         assert!(chunks.iter().all(|chunk| chunk.embedding == Some(vec![0.5; 3])));
         assert_eq!(
-            EMBEDDED_TEXTS.load(Ordering::SeqCst),
+            embedded.load(Ordering::SeqCst),
             2,
             "each code chunk is embedded exactly once"
         );
     }
 
-    static SENT_TEXTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
     /// Records every text it is asked to embed; the vector follows the text's topic, so
     /// the semantic chunker splits where the topic changes.
-    struct TopicBackend;
+    #[derive(Default)]
+    struct TopicBackend {
+        sent: Arc<std::sync::Mutex<Vec<String>>>,
+    }
 
     fn topic_vector(text: &str) -> Vec<f32> {
         let chars = text.len() as f32;
@@ -358,16 +348,8 @@ mod vector_count {
             3
         }
         async fn embed(&self, texts: Vec<String>) -> Result<Vec<Vec<f32>>> {
-            SENT_TEXTS.lock().unwrap().extend(texts.iter().cloned());
+            self.sent.lock().unwrap().extend(texts.iter().cloned());
             Ok(texts.iter().map(|text| topic_vector(text)).collect())
-        }
-    }
-
-    struct TopicRegistered;
-
-    impl Drop for TopicRegistered {
-        fn drop(&mut self) {
-            let _ = unregister_embedding_backend("chunk-once-topic");
         }
     }
 
@@ -388,10 +370,8 @@ mod vector_count {
     }
 
     async fn semantic_sent_texts(with_processor: bool) -> (Vec<String>, ExtractedDocument) {
-        let _ = unregister_embedding_backend("chunk-once-topic");
-        register_embedding_backend(Arc::new(TopicBackend)).unwrap();
-        let _registered = TopicRegistered;
-        SENT_TEXTS.lock().unwrap().clear();
+        let backend = TopicBackend::default();
+        let sent_texts = Arc::clone(&backend.sent);
         let mut config = embedding_config();
         let chunking = config.chunking.as_mut().unwrap();
         chunking.chunker_type = crate::ChunkerType::Semantic;
@@ -400,6 +380,7 @@ mod vector_count {
             name: "chunk-once-topic".to_string(),
         };
         chunking.embedding.as_mut().unwrap().normalize = false;
+        let config = config.with_plugin_set(embedding_set(Arc::new(backend)));
 
         let result = if with_processor {
             let processor = ChunkEditor {
@@ -416,7 +397,7 @@ mod vector_count {
         } else {
             run_pipeline(two_topic_doc(), &config).await.unwrap()
         };
-        let sent = SENT_TEXTS.lock().unwrap().clone();
+        let sent = sent_texts.lock().unwrap().clone();
         (sent, result)
     }
 
@@ -436,14 +417,12 @@ mod vector_count {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[serial]
     async fn semantic_chunks_reuse_segment_vectors() {
         let (sent, result) = semantic_sent_texts(false).await;
         assert_each_text_sent_once(&sent, &result);
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[serial]
     async fn semantic_vectors_are_reused_across_both_chunking_passes() {
         let (sent, result) = semantic_sent_texts(true).await;
         assert_each_text_sent_once(&sent, &result);

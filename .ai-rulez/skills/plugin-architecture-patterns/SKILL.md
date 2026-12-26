@@ -17,17 +17,17 @@ x-ai-rulez:
 
 ## Plugin Types
 
-| Type | Trait | Location |
-| --- | --- | --- |
-| Document extractor (binding-facing) | `DocumentExtractor: Plugin` | `plugins/extractor/trait.rs` |
-| Document extractor (in-crate) | `InternalDocumentExtractor: Plugin` | `plugins/extractor/trait.rs` |
-| OCR backend | `OcrBackend: Plugin` | `plugins/ocr.rs` (a file, not a directory) |
-| Post processor | `PostProcessor: Plugin` | `plugins/processor/trait.rs` |
-| Validator | `Validator: Plugin` | `plugins/validator/trait.rs` |
-| Embedding backend | `EmbeddingBackend: Plugin` | `plugins/embedding.rs` |
-| Reranker backend | `RerankerBackend: Plugin` | `plugins/reranker.rs` |
-| Tokenizer backend | `TokenizerBackend: Plugin` | `plugins/tokenizer.rs` |
-| Renderer | `Renderer: Plugin` | `plugins/renderer.rs` |
+| Type                                | Trait                               | Location                                   |
+| ----------------------------------- | ----------------------------------- | ------------------------------------------ |
+| Document extractor (binding-facing) | `DocumentExtractor: Plugin`         | `plugins/extractor/trait.rs`               |
+| Document extractor (in-crate)       | `InternalDocumentExtractor: Plugin` | `plugins/extractor/trait.rs`               |
+| OCR backend                         | `OcrBackend: Plugin`                | `plugins/ocr.rs` (a file, not a directory) |
+| Post processor                      | `PostProcessor: Plugin`             | `plugins/processor/trait.rs`               |
+| Validator                           | `Validator: Plugin`                 | `plugins/validator/trait.rs`               |
+| Embedding backend                   | `EmbeddingBackend: Plugin`          | `plugins/embedding.rs`                     |
+| Reranker backend                    | `RerankerBackend: Plugin`           | `plugins/reranker.rs`                      |
+| Tokenizer backend                   | `TokenizerBackend: Plugin`          | `plugins/tokenizer.rs`                     |
+| Renderer                            | `Renderer: Plugin`                  | `plugins/renderer.rs`                      |
 
 `Plugin` (`plugins/traits.rs`) is `Send + Sync` and requires `name()`; `version()`,
 `initialize()`, `shutdown()`, `description()`, and `author()` have defaults. There is no
@@ -63,12 +63,12 @@ support is the separate `SyncExtractor` trait — see `wasm-constraints`.
 
 ## Priority System
 
-| Range | Use |
-| --- | --- |
-| 0-25 | Fallback/low-quality |
-| 26-49 | Alternative extractors |
-| **50** | **Default (built-in)** |
-| 51-75 | Premium/enhanced |
+| Range  | Use                       |
+| ------ | ------------------------- |
+| 0-25   | Fallback/low-quality      |
+| 26-49  | Alternative extractors    |
+| **50** | **Default (built-in)**    |
+| 51-75  | Premium/enhanced          |
 | 76-100 | Specialized/high-priority |
 
 The registry selects the **highest priority** extractor for each MIME type. The ranges are

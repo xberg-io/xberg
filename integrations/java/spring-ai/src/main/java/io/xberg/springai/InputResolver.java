@@ -3,6 +3,7 @@ package io.xberg.springai;
 import io.xberg.ExtractInput;
 import io.xberg.ExtractInputKind;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URLConnection;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,19 +45,30 @@ final class InputResolver {
 
   private ExtractInput toInput(Resource resource) throws IOException {
     if (resource instanceof FileSystemResource) {
-      return ExtractInput.builder()
+      ExtractInput.Builder input = ExtractInput.builder()
           .withKind(ExtractInputKind.URI)
           .withUri(resource.getFile().getAbsolutePath())
-          .withFilename(resource.getFilename())
-          .build();
+          .withFilename(resource.getFilename());
+      // Without an override Xberg detects the type from the file itself.
+      if (overridesMimeType()) {
+        input.withMimeType(mimeType);
+      }
+      return input.build();
     }
-    byte[] bytes = resource.getInputStream().readAllBytes();
+    byte[] bytes;
+    try (InputStream stream = resource.getInputStream()) {
+      bytes = stream.readAllBytes();
+    }
     return ExtractInput.builder()
         .withKind(ExtractInputKind.BYTES)
         .withBytes(bytes)
         .withMimeType(resolveMimeType(resource))
         .withFilename(resource.getFilename())
         .build();
+  }
+
+  private boolean overridesMimeType() {
+    return mimeType != null && resources.size() == 1;
   }
 
   String resolveSource(Resource resource) {
@@ -68,7 +80,7 @@ final class InputResolver {
   }
 
   String resolveMimeType(Resource resource) {
-    if (mimeType != null && resources.size() == 1) {
+    if (overridesMimeType()) {
       return mimeType;
     }
     String filename = resource.getFilename();

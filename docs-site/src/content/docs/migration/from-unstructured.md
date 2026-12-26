@@ -16,7 +16,7 @@ curl -X POST "https://api.unstructured.io/general/v0/general" \
 **Xberg API**:
 
 ```bash
-curl -X POST "http://localhost:8000/extract" \
+curl -X POST "http://localhost:8000/v2/extract" \
   -F 'files=@document.pdf' \
   -F 'config={"result_format":"element_based"}'
 ```
@@ -112,16 +112,15 @@ Xberg's default output provides richer metadata than Unstructured:
 
 ## API Endpoint Mapping
 
-| Unstructured               | Xberg          | Notes                             |
-| -------------------------- | ------------------ | --------------------------------- |
-| `POST /general/v0/general` | `POST /extract`    | Single/batch extraction           |
-| N/A                        | `POST /embed`      | Built-in embeddings (ONNX models) |
-| N/A                        | `GET /health`      | Health check                      |
-| N/A                        | `GET /cache/stats` | Cache statistics                  |
+| Unstructured               | Xberg                    | Notes                   |
+| -------------------------- | ------------------------ | ----------------------- |
+| `POST /general/v0/general` | `POST /v2/extract`       | Single/batch extraction |
+| N/A                        | `GET /health`            | Health check            |
+| N/A                        | `GET /admin/cache/stats` | Cache statistics        |
 
 ## Element Type Mapping
 
-| Unstructured    | Xberg        | Notes                               |
+| Unstructured    | Xberg            | Notes                               |
 | --------------- | ---------------- | ----------------------------------- |
 | `Title`         | `title`          | PDF hierarchy (h1-h6) detection     |
 | `NarrativeText` | `narrative_text` | Paragraphs split on double newlines |
@@ -253,12 +252,12 @@ curl -X POST "https://api.unstructured.io/general/v0/general" \
 
 ```bash
 # Element-based output
-curl -X POST "http://localhost:8000/extract" \
+curl -X POST "http://localhost:8000/v2/extract" \
   -F 'files=@document.pdf' \
   -F 'config={"result_format":"element_based"}'
 
 # With configuration JSON
-curl -X POST "http://localhost:8000/extract" \
+curl -X POST "http://localhost:8000/v2/extract" \
   -F 'files=@document.pdf' \
   -F 'config={"result_format":"element_based","pages":{"extract_pages":true}}'
 ```
@@ -269,10 +268,10 @@ curl -X POST "http://localhost:8000/extract" \
 
 1. **Richer Metadata**: Format-specific discriminated unions (PDF, Excel, Email, etc.)
 2. **Native Per-Page**: `PageContent` with byte offsets, hierarchy, tables, images per page
-3. **116 Formats**: vs Unstructured's ~30 formats
+3. **134 Formats**: vs Unstructured's ~30 formats
 4. **Performance**: Rust-based native implementation (vs Python-based)
 5. **15 Language Bindings**: Rust, Python, TypeScript/Node, Ruby, PHP, Go, Java, C#, Elixir, Dart, Kotlin Android, Swift, Zig, WASM, C FFI
-6. **Built-in Embeddings**: ONNX models via `/embed` endpoint (no external API)
+6. **Built-in Embeddings**: ONNX models via `chunking.embedding` on `/v2/extract` or the `xberg embed` command (no external API). The REST API has no embedding route
 7. **Smart Hierarchy**: PDF font-size clustering for h1-h6 detection
 8. **Bounding Boxes**: Preserved from PDF source in element coordinates
 
@@ -285,13 +284,13 @@ curl -X POST "http://localhost:8000/extract" \
 
 ## Configuration Mapping
 
-| Unstructured Parameter                | Xberg Config                     | Notes                              |
+| Unstructured Parameter                | Xberg Config                         | Notes                              |
 | ------------------------------------- | ------------------------------------ | ---------------------------------- |
 | `strategy=hi_res`                     | `pdf_options.hierarchy.enabled=true` | PDF hierarchy extraction           |
 | `coordinates=true`                    | Always included when available       | Bounding boxes in element metadata |
 | `languages=["eng"]`                   | `ocr.language="eng"`                 | OCR language                       |
 | `extract_image_block_types=["image"]` | `images.extract_images=true`         | Image extraction                   |
-| `chunking_strategy="by_title"`        | `chunking.max_size=1000`            | Text chunking (basic)              |
+| `chunking_strategy="by_title"`        | `chunking.max_size=1000`             | Text chunking (basic)              |
 | `embedding_model="..."`               | `chunking.embedding.model="..."`     | Embedding generation               |
 
 ## Migration Checklist
@@ -343,10 +342,10 @@ asyncio.run(main(pdf_bytes))
 
 ## Performance Tips
 
-1. **Enable Caching**: `use_cache: true` (default) for repeated extractions
+1. **Enable Caching**: set `use_cache: true` (default `false`) for repeated extractions
 2. **Disable OCR**: For native text only (no OCR fallback, even on images), set `ocr_mode: {"mode": "disabled"}`. Searchable PDFs already skip OCR by default (`{"mode": "auto"}`)
 3. **Limit Page Extraction**: Only enable `pages` if you need per-page content
-4. **Batch Processing**: Send multiple files in single request (up to 10MB total)
+4. **Batch Processing**: Send multiple files in single request (up to 100 MB total by default, set by `max_request_body_bytes`)
 5. **Use Embeddings Wisely**: Enable only for chunked content destined for vector DB
 
 ## Getting Help

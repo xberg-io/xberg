@@ -10,7 +10,11 @@ import io.xberg.ExtractInputKind;
 import io.xberg.ExtractionConfig;
 import io.xberg.ExtractionResult;
 import io.xberg.Xberg;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -53,6 +57,53 @@ class XbergDocumentReaderResourceExtractionTest {
         assertThat(input.uri()).endsWith("sample.pdf");
         assertThat(input.filename()).isEqualTo("sample.pdf");
       }
+    }
+
+    @Test
+    void shouldPassMimeTypeOverrideForFileSystemResource() throws Exception {
+      FileSystemResource resource =
+          new FileSystemResource("src/test/resources/fixtures/sample.pdf");
+      ExtractionResult result = createResult("""
+					{"content":"Hello","mime_type":"application/pdf","metadata":{},\
+					"tables":[],"detected_languages":[],"chunks":[],"images":[],\
+					"pages":[],"elements":[]}""");
+
+      try (MockedStatic<Xberg> mocked = Mockito.mockStatic(Xberg.class)) {
+        mockExtract(mocked, result);
+
+        XbergDocumentReader.builder()
+            .resource(resource)
+            .mimeType("text/plain")
+            .build()
+            .get();
+
+        ArgumentCaptor<ExtractInput> captor =
+            ArgumentCaptor.forClass(ExtractInput.class);
+        mocked.verify(
+            () -> Xberg.extract(captor.capture(), any(ExtractionConfig.class)));
+        assertThat(captor.getValue().mimeType()).isEqualTo("text/plain");
+      }
+    }
+
+    @Test
+    void shouldCloseResourceStreamAfterReadingBytes() throws Exception {
+      AtomicBoolean closed = new AtomicBoolean();
+      ByteArrayResource resource = new ByteArrayResource(new byte[] {1}) {
+        @Override
+        public InputStream getInputStream() throws IOException {
+          return new FilterInputStream(super.getInputStream()) {
+            @Override
+            public void close() throws IOException {
+              closed.set(true);
+              super.close();
+            }
+          };
+        }
+      };
+
+      new InputResolver(List.of(resource), "text/plain").buildInputs();
+
+      assertThat(closed).isTrue();
     }
 
     @Test

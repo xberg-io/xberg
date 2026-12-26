@@ -3,31 +3,32 @@
 //! This module provides functionality for extracting metadata from PPTX files
 //! and extracting notes from slides.
 
+use crate::types::metadata_keys;
 use std::collections::HashMap;
 use std::io::{Read, Seek};
-use zip::ZipArchive;
 
 use crate::core::diagnostics::push_warning;
 use crate::error::Result;
+use crate::extraction::package::{Package, optional};
 use crate::text::utf8_validation;
 use crate::types::ProcessingWarning;
 use crate::types::metadata::PptxMetadata;
 use roxmltree::Document;
 
 #[cfg(feature = "office")]
+use crate::error::XbergError;
+#[cfg(feature = "office")]
 use crate::extraction::office_metadata::{
     app_properties::{DOC_SECURITY_KEY, PptxAppProperties, decode_doc_security_flags},
     core_properties::CoreProperties,
-    extract_core_properties, extract_custom_properties, extract_pptx_app_properties,
+    parse_core_properties, parse_custom_properties, parse_pptx_app_properties, read_properties,
 };
 #[cfg(feature = "office")]
 use serde_json::Value;
 
 use super::container::PptxContainer;
 
-use crate::extraction::ooxml_constants::{
-    DRAWINGML_NAMESPACE, PRESENTATIONML_2010_NAMESPACE, PRESENTATIONML_NAMESPACE,
-};
+use crate::extraction::ooxml_constants::{DRAWINGML_NAMESPACE, PRESENTATIONML_2010_NAMESPACE};
 
 /// Extract comprehensive metadata from PPTX using office_metadata module.
 ///
@@ -39,36 +40,36 @@ use crate::extraction::ooxml_constants::{
 #[cfg(feature = "office")]
 fn merge_core_properties(metadata_map: &mut HashMap<String, String>, core: CoreProperties) {
     if let Some(title) = core.title {
-        metadata_map.insert("title".to_string(), title);
+        metadata_map.insert(metadata_keys::TITLE.to_string(), title);
     }
     if let Some(creator) = core.creator {
-        metadata_map.insert("author".to_string(), creator.clone());
-        metadata_map.insert("created_by".to_string(), creator);
+        metadata_map.insert(metadata_keys::AUTHOR.to_string(), creator.clone());
+        metadata_map.insert(metadata_keys::CREATED_BY.to_string(), creator);
     }
     if let Some(subject) = core.subject {
-        metadata_map.insert("subject".to_string(), subject.clone());
-        metadata_map.insert("summary".to_string(), subject);
+        metadata_map.insert(metadata_keys::SUBJECT.to_string(), subject.clone());
+        metadata_map.insert(metadata_keys::SUMMARY.to_string(), subject);
     }
     if let Some(keywords) = core.keywords {
-        metadata_map.insert("keywords".to_string(), keywords);
+        metadata_map.insert(metadata_keys::KEYWORDS.to_string(), keywords);
     }
     if let Some(description) = core.description {
-        metadata_map.insert("description".to_string(), description);
+        metadata_map.insert(metadata_keys::DESCRIPTION.to_string(), description);
     }
     if let Some(modified_by) = core.last_modified_by {
-        metadata_map.insert("modified_by".to_string(), modified_by);
+        metadata_map.insert(metadata_keys::MODIFIED_BY.to_string(), modified_by);
     }
     if let Some(created) = core.created {
-        metadata_map.insert("created_at".to_string(), created);
+        metadata_map.insert(metadata_keys::CREATED_AT.to_string(), created);
     }
     if let Some(modified) = core.modified {
-        metadata_map.insert("modified_at".to_string(), modified);
+        metadata_map.insert(metadata_keys::MODIFIED_AT.to_string(), modified);
     }
     if let Some(revision) = core.revision {
-        metadata_map.insert("revision".to_string(), revision);
+        metadata_map.insert(metadata_keys::REVISION.to_string(), revision);
     }
     if let Some(category) = core.category {
-        metadata_map.insert("category".to_string(), category);
+        metadata_map.insert(metadata_keys::CATEGORY.to_string(), category);
     }
 }
 
@@ -81,30 +82,30 @@ fn merge_app_properties(metadata_map: &mut HashMap<String, String>, app: PptxApp
     let mut slide_names = Vec::new();
 
     if let Some(slides) = app.slides {
-        metadata_map.insert("slide_count".to_string(), slides.to_string());
+        metadata_map.insert(metadata_keys::SLIDE_COUNT.to_string(), slides.to_string());
         slide_count = slides.max(0) as usize;
     }
     if let Some(notes) = app.notes {
-        metadata_map.insert("notes_count".to_string(), notes.to_string());
+        metadata_map.insert(metadata_keys::NOTES_COUNT.to_string(), notes.to_string());
     }
     if let Some(hidden_slides) = app.hidden_slides {
-        metadata_map.insert("hidden_slides".to_string(), hidden_slides.to_string());
+        metadata_map.insert(metadata_keys::HIDDEN_SLIDES.to_string(), hidden_slides.to_string());
     }
     if !app.slide_titles.is_empty() {
         slide_names = app.slide_titles.clone();
-        metadata_map.insert("slide_titles".to_string(), app.slide_titles.join(", "));
+        metadata_map.insert(metadata_keys::SLIDE_TITLES.to_string(), app.slide_titles.join(", "));
     }
     if let Some(presentation_format) = app.presentation_format {
-        metadata_map.insert("presentation_format".to_string(), presentation_format);
+        metadata_map.insert(metadata_keys::PRESENTATION_FORMAT.to_string(), presentation_format);
     }
     if let Some(company) = app.company {
-        metadata_map.insert("organization".to_string(), company);
+        metadata_map.insert(metadata_keys::ORGANIZATION.to_string(), company);
     }
     if let Some(application) = app.application {
-        metadata_map.insert("application".to_string(), application);
+        metadata_map.insert(metadata_keys::APPLICATION.to_string(), application);
     }
     if let Some(app_version) = app.app_version {
-        metadata_map.insert("application_version".to_string(), app_version);
+        metadata_map.insert(metadata_keys::APPLICATION_VERSION.to_string(), app_version);
     }
     // #230: surface the raw DocSecurity integer plus its decoded ECMA-376
     // flags. `PptxAppProperties` never reaches `FormatMetadata::Pptx`, so
@@ -129,23 +130,24 @@ fn merge_custom_properties(metadata_map: &mut HashMap<String, String>, custom: H
             Value::Null => "null".to_string(),
             Value::Array(_) | Value::Object(_) => value.to_string(),
         };
-        metadata_map.insert(format!("custom_{}", key), value_str);
+        metadata_map.insert([metadata_keys::CUSTOM_PREFIX, key.as_str()].concat(), value_str);
     }
 }
 
 #[cfg_attr(not(feature = "office"), allow(unused_variables))]
 pub(super) fn extract_metadata<R: Read + Seek>(
-    archive: &mut ZipArchive<R>,
+    package: &mut Package<R>,
     warnings: &mut Vec<ProcessingWarning>,
-) -> (PptxMetadata, HashMap<String, String>) {
+) -> Result<(PptxMetadata, HashMap<String, String>)> {
     #[cfg(feature = "office")]
     {
         let mut metadata_map = HashMap::new();
         let mut slide_count = 0;
         let mut slide_names = Vec::new();
 
-        match extract_core_properties(archive) {
+        match read_properties(package, "docProps/core.xml", parse_core_properties) {
             Ok(core) => merge_core_properties(&mut metadata_map, core),
+            Err(error @ XbergError::Security { .. }) => return Err(error),
             Err(e) => push_warning(
                 warnings,
                 "pptx",
@@ -156,8 +158,9 @@ pub(super) fn extract_metadata<R: Read + Seek>(
             ),
         }
 
-        match extract_pptx_app_properties(archive) {
+        match read_properties(package, "docProps/app.xml", parse_pptx_app_properties) {
             Ok(app) => (slide_count, slide_names) = merge_app_properties(&mut metadata_map, app),
+            Err(error @ XbergError::Security { .. }) => return Err(error),
             Err(e) => push_warning(
                 warnings,
                 "pptx",
@@ -168,8 +171,9 @@ pub(super) fn extract_metadata<R: Read + Seek>(
             ),
         }
 
-        match extract_custom_properties(archive) {
+        match read_properties(package, "docProps/custom.xml", parse_custom_properties) {
             Ok(custom) => merge_custom_properties(&mut metadata_map, custom),
+            Err(error @ XbergError::Security { .. }) => return Err(error),
             Err(e) => push_warning(
                 warnings,
                 "pptx",
@@ -180,7 +184,7 @@ pub(super) fn extract_metadata<R: Read + Seek>(
             ),
         }
 
-        (
+        Ok((
             PptxMetadata {
                 slide_count: slide_count as u32,
                 slide_names,
@@ -188,18 +192,41 @@ pub(super) fn extract_metadata<R: Read + Seek>(
                 table_count: None,
             },
             metadata_map,
-        )
+        ))
     }
 
     #[cfg(not(feature = "office"))]
     {
-        (
+        Ok((
             PptxMetadata {
                 slide_count: 0,
                 slide_names: Vec::new(),
             },
             HashMap::new(),
-        )
+        ))
+    }
+}
+
+/// Drop the skipped slides' titles from the `docProps/app.xml` list. The list states no slide
+/// numbers, so it maps to the slides only when it has one title per slide; otherwise none is kept.
+pub(super) fn drop_skipped_slide_titles(
+    metadata: &mut PptxMetadata,
+    office_metadata: &mut std::collections::HashMap<String, String>,
+    skipped_slides: &[u32],
+    slide_count: usize,
+) {
+    let titles = std::mem::take(&mut metadata.slide_names);
+    office_metadata.remove(metadata_keys::SLIDE_TITLES);
+    if titles.len() != slide_count {
+        return;
+    }
+    metadata.slide_names = (1u32..)
+        .zip(titles)
+        .filter(|(number, _)| skipped_slides.binary_search(number).is_err())
+        .map(|(_, title)| title)
+        .collect();
+    if !metadata.slide_names.is_empty() {
+        office_metadata.insert(metadata_keys::SLIDE_TITLES.to_string(), metadata.slide_names.join(", "));
     }
 }
 
@@ -220,6 +247,7 @@ pub(super) fn extract_all_notes<R: Read + Seek>(
         let notes_path = match resolve_notes_path(container, slide_path) {
             Ok(Some(path)) => path,
             Ok(None) => continue,
+            Err(error @ crate::error::XbergError::Security { .. }) => return Err(error),
             Err(error) => {
                 push_warning(
                     warnings,
@@ -233,9 +261,8 @@ pub(super) fn extract_all_notes<R: Read + Seek>(
                 continue;
             }
         };
-        let notes_xml = match container.read_file(&notes_path) {
-            Ok(data) => data,
-            Err(_) => continue,
+        let Some(notes_xml) = optional(container.read_file(&notes_path))? else {
+            continue;
         };
         match extract_notes_text(&notes_xml) {
             Ok(note_text) => {
@@ -259,7 +286,7 @@ pub(super) fn extract_all_notes<R: Read + Seek>(
 
 fn resolve_notes_path<R: Read + Seek>(container: &mut PptxContainer<R>, slide_path: &str) -> Result<Option<String>> {
     let rels_path = container.get_slide_rels_path(slide_path);
-    if container.archive.index_for_name(&rels_path).is_none() {
+    if !container.package.contains(&rels_path) {
         return Ok(None);
     }
     let rels_data = container.read_file(&rels_path)?;
@@ -272,32 +299,6 @@ fn resolve_notes_path<R: Read + Seek>(container: &mut PptxContainer<R>, slide_pa
         .map_err(|error| {
             crate::error::XbergError::parsing(format!("Invalid speaker notes relationship target: {error}"))
         })
-}
-
-/// Build the slide-id -> 1-indexed-position map from the document's `<p:sldIdLst>`.
-fn build_slide_id_positions(doc: &Document) -> HashMap<u32, u32> {
-    let mut id_to_position: HashMap<u32, u32> = HashMap::new();
-    let Some(sld_id_lst) = doc
-        .descendants()
-        .find(|node| node.has_tag_name((PRESENTATIONML_NAMESPACE, "sldIdLst")))
-    else {
-        return id_to_position;
-    };
-
-    let mut position: u32 = 1;
-    for child in sld_id_lst.children() {
-        if !child.has_tag_name((PRESENTATIONML_NAMESPACE, "sldId")) {
-            continue;
-        }
-        if let Some(id_str) = child.attribute("id")
-            && let Ok(id) = id_str.parse::<u32>()
-        {
-            id_to_position.insert(id, position);
-        }
-        position += 1;
-    }
-
-    id_to_position
 }
 
 /// Map each slide id in `sld_id_lst`'s `<p14:sectionSldId>` children to `name` in `result`,
@@ -356,9 +357,8 @@ fn build_section_names(doc: &Document, id_to_position: &HashMap<u32, u32>) -> Ha
 /// each slide position (1-indexed) to the name of the section it belongs to.
 /// Returns an empty map when no sections exist or the feature is unavailable.
 pub(super) fn extract_section_names<R: Read + Seek>(container: &mut PptxContainer<R>) -> Result<HashMap<u32, String>> {
-    let xml = match container.read_file("ppt/presentation.xml") {
-        Ok(data) => data,
-        Err(_) => return Ok(HashMap::new()),
+    let Some(xml) = optional(container.read_file("ppt/presentation.xml"))? else {
+        return Ok(HashMap::new());
     };
 
     let xml_str = match crate::text::utf8_validation::from_utf8(&xml) {
@@ -372,12 +372,7 @@ pub(super) fn extract_section_names<R: Read + Seek>(container: &mut PptxContaine
         Err(_) => return Ok(HashMap::new()),
     };
 
-    let id_to_position = build_slide_id_positions(&doc);
-    if id_to_position.is_empty() {
-        return Ok(HashMap::new());
-    }
-
-    Ok(build_section_names(&doc, &id_to_position))
+    Ok(build_section_names(&doc, container.slide_id_positions()))
 }
 
 fn extract_notes_text(notes_xml: &[u8]) -> Result<String> {

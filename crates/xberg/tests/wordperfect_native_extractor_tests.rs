@@ -9,11 +9,13 @@
 //! structure present, error paths never panic) rather than an exact string
 //! match against the ground-truth fixtures: the exact markdown rendering of
 //! notes/superscripts/tables is the shared derive pipeline's concern and is
-//! covered by unit tests here and in `xberg-libwpd`. Every test skips when the
-//! submodule is absent or its LFS objects are unfetched.
+//! covered by unit tests here and in `xberg-libwpd`. A missing or unfetched
+//! fixture skips locally and fails when `XBERG_REQUIRE_TEST_FIXTURES=1`.
 
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![cfg(feature = "wordperfect")]
+
+mod helpers;
 
 use std::path::PathBuf;
 use xberg::ExtractInput;
@@ -27,11 +29,18 @@ fn test_documents() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test_documents")
 }
 
-/// Reads a corpus file, or returns `None` when the submodule is absent or the
-/// file is still an unfetched git-LFS pointer (mirrors the libwpd corpus tests).
+/// Reads a corpus file, or returns `None` when it is absent or still an unfetched
+/// git-LFS pointer and the corpus is not required.
 fn corpus(rel: &str) -> Option<Vec<u8>> {
-    let bytes = std::fs::read(test_documents().join(rel)).ok()?;
+    if helpers::skip_if_missing(rel) {
+        return None;
+    }
+    let bytes = std::fs::read(test_documents().join(rel)).unwrap_or_else(|error| panic!("read {rel}: {error}"));
     if bytes.starts_with(b"version https://git-lfs") {
+        helpers::require_or_skip(
+            "XBERG_REQUIRE_TEST_FIXTURES",
+            &format!("{rel} (unfetched git-LFS pointer)"),
+        );
         return None;
     }
     Some(bytes)
@@ -58,7 +67,7 @@ async fn every_corpus_document_extracts_non_empty_text() {
         "wordperfect/wp42.wp",
         "wordperfect/wp50.wp",
         "wordperfect/wp51.wp",
-        "wordperfect/wp6.wp",
+        "wordperfect/wp6.wpd",
         "wordperfect/corel_wp6.wpd",
         "wordperfect/wp_mac1.wpd",
         "wordperfect/wp_mac3.wpd",
@@ -76,7 +85,7 @@ async fn every_corpus_document_extracts_non_empty_text() {
         assert_eq!(result.mime_type.as_ref(), WPD_MIME, "{rel}: mime propagated");
         checked += 1;
     }
-    eprintln!("extracted {checked}/{} documents", docs.len());
+    assert_eq!(checked, docs.len(), "every WordPerfect corpus document must be read");
 }
 
 #[tokio::test]

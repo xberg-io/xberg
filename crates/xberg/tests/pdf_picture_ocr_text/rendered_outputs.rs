@@ -1,6 +1,6 @@
 use super::*;
 use crate::helpers::{FixedLineRenderer, PageWritingRenderer};
-use xberg::plugins::register_renderer;
+use xberg::plugins::{register_renderer, replace_renderer};
 
 /// The name of the registered custom renderer, whose output is one line without the words.
 const FIXED_LINE_RENDERER: &str = "pdf-picture-text-fixed-line";
@@ -51,17 +51,34 @@ fn plain_page_content_built_from_elements_has_the_picture_words_as_plain_content
     assert_eq!(words_in(run.page_content(1)), 1, "page 1: {:?}", run.page_content(1));
 }
 
+/// A registered renderer whose render call fails, so its output falls back to plain `content`.
+struct UnwritableRenderer(&'static str);
+
+impl xberg::plugins::Plugin for UnwritableRenderer {
+    fn name(&self) -> &str {
+        self.0
+    }
+}
+
+impl xberg::plugins::Renderer for UnwritableRenderer {
+    fn render_result(&self, _result: &xberg::ExtractedDocument) -> xberg::Result<String> {
+        Err(xberg::XbergError::validation("the renderer failed"))
+    }
+}
+
 #[test]
-fn a_custom_format_name_with_no_renderer_gives_plain_page_content_built_from_elements_with_the_words() {
+fn a_failing_custom_renderer_gives_plain_page_content_built_from_elements_with_the_words() {
+    const UNWRITABLE: &str = "pdf-picture-text-unwritable-pages";
+    register_renderer(Arc::new(UnwritableRenderer(UNWRITABLE))).expect("the renderer registers");
     let backends = [
-        "picture-text-built-page-no-renderer-append-on",
-        "picture-text-built-page-no-renderer-append-off",
+        "picture-text-built-page-failing-renderer-append-on",
+        "picture-text-built-page-failing-renderer-append-off",
     ];
 
     for ((setting, append_ocr_text), backend) in APPEND_ON_AND_OFF.into_iter().zip(backends) {
         let run = extract_with_page_content_built_from_elements(
             backend,
-            OutputFormat::Custom("no-such-renderer".to_string()),
+            OutputFormat::Custom(UNWRITABLE.to_string()),
             append_ocr_text,
         );
 
@@ -81,11 +98,11 @@ fn a_custom_format_name_with_no_renderer_gives_plain_page_content_built_from_ele
 }
 
 /// Pages are not requested, so the result has none and `content` is all there is to check: JSON
-/// output, the built-in custom renderer `dot` and a registered custom renderer do not carry the
-/// picture words, with `append_ocr_text` on and off.
+/// output carries the picture words once, while the built-in custom renderer `dot` and a
+/// registered custom renderer do not carry them, with `append_ocr_text` on and off.
 #[test]
-fn json_dot_and_custom_renderer_content_has_no_picture_words_when_pages_are_not_requested() {
-    register_renderer(Arc::new(FixedLineRenderer {
+fn only_json_of_json_dot_and_custom_renderer_content_has_the_picture_words_without_pages() {
+    replace_renderer(Arc::new(FixedLineRenderer {
         name: FIXED_LINE_RENDERER,
         line: FIXED_LINE,
     }))
@@ -134,8 +151,8 @@ fn json_dot_and_custom_renderer_content_has_no_picture_words_when_pages_are_not_
     assert_eq!(
         counts,
         vec![
-            ("json", "append_ocr_text on", 0),
-            ("json", "append_ocr_text off", 0),
+            ("json", "append_ocr_text on", 1),
+            ("json", "append_ocr_text off", 1),
             ("dot", "append_ocr_text on", 0),
             ("dot", "append_ocr_text off", 0),
             ("custom renderer", "append_ocr_text on", 0),
@@ -146,11 +163,11 @@ fn json_dot_and_custom_renderer_content_has_no_picture_words_when_pages_are_not_
 }
 
 /// With pages requested, page 1 follows the rule `content` follows for the same output format
-/// and `append_ocr_text` setting: JSON output, the built-in custom renderer `dot` and a
-/// registered custom renderer carry no picture words in either (#4231).
+/// and `append_ocr_text` setting: JSON output carries the picture words once in both, and the
+/// built-in custom renderer `dot` and a registered custom renderer carry none in either (#4231).
 #[test]
 fn json_dot_and_custom_renderer_page_content_has_the_picture_words_content_has() {
-    register_renderer(Arc::new(FixedLineRenderer {
+    replace_renderer(Arc::new(FixedLineRenderer {
         name: FIXED_LINE_RENDERER,
         line: FIXED_LINE,
     }))
@@ -186,8 +203,8 @@ fn json_dot_and_custom_renderer_page_content_has_the_picture_words_content_has()
     assert_eq!(
         counts,
         vec![
-            ("json", "append_ocr_text on", 0, 0),
-            ("json", "append_ocr_text off", 0, 0),
+            ("json", "append_ocr_text on", 1, 1),
+            ("json", "append_ocr_text off", 1, 1),
             ("dot", "append_ocr_text on", 0, 0),
             ("dot", "append_ocr_text off", 0, 0),
             ("custom renderer", "append_ocr_text on", 0, 0),
@@ -215,7 +232,7 @@ fn markdown_page_content_and_content_both_have_the_picture_words_with_append_ocr
 /// in page 1 alike, or in neither (#4231).
 #[test]
 fn page_content_has_the_words_of_an_anchored_picture_when_content_has_them() {
-    register_renderer(Arc::new(FixedLineRenderer {
+    replace_renderer(Arc::new(FixedLineRenderer {
         name: FIXED_LINE_RENDERER,
         line: FIXED_LINE,
     }))
@@ -654,6 +671,8 @@ fn page_content_keeps_the_picture_words_when_a_custom_renderer_fails() {
 /// page-content picture rule does not apply to it.
 #[test]
 fn document_content_keeps_the_picture_words_for_every_format_and_setting() {
+    const UNWRITABLE: &str = "pdf-picture-text-unwritable-matrix";
+    register_renderer(Arc::new(UnwritableRenderer(UNWRITABLE))).expect("the renderer registers");
     let cases: [(&str, OutputFormat, [usize; 2]); 7] = [
         ("plain", OutputFormat::Plain, [1, 1]),
         ("markdown", OutputFormat::Markdown, [1, 0]),
@@ -662,8 +681,8 @@ fn document_content_keeps_the_picture_words_for_every_format_and_setting() {
         ("custom html", OutputFormat::Custom("html".to_string()), [1, 0]),
         ("custom plain", OutputFormat::Custom("plain".to_string()), [1, 1]),
         (
-            "custom no renderer",
-            OutputFormat::Custom("no-such-renderer".to_string()),
+            "custom failing renderer",
+            OutputFormat::Custom(UNWRITABLE.to_string()),
             [1, 1],
         ),
     ];
@@ -674,14 +693,14 @@ fn document_content_keeps_the_picture_words_for_every_format_and_setting() {
         "picture-text-matrix-custom-markdown-on",
         "picture-text-matrix-custom-html-on",
         "picture-text-matrix-custom-plain-on",
-        "picture-text-matrix-custom-none-on",
+        "picture-text-matrix-custom-failing-on",
         "picture-text-matrix-plain-off",
         "picture-text-matrix-markdown-off",
         "picture-text-matrix-html-off",
         "picture-text-matrix-custom-markdown-off",
         "picture-text-matrix-custom-html-off",
         "picture-text-matrix-custom-plain-off",
-        "picture-text-matrix-custom-none-off",
+        "picture-text-matrix-custom-failing-off",
     ];
     let mut backends = backends.into_iter();
     let mut counts = Vec::new();

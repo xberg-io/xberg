@@ -94,7 +94,7 @@ pub(crate) fn recover(data: &[u8]) -> Option<DiagramGraph> {
 /// elements. This is not a general XML/SVG parser and does not try to be
 /// one: it only has to bound the depth `usvg` will see, and returns as soon
 /// as the bound is crossed.
-fn exceeds_max_nesting(data: &[u8]) -> bool {
+pub(crate) fn exceeds_max_nesting(data: &[u8]) -> bool {
     let mut depth: usize = 0;
     let mut index = 0;
 

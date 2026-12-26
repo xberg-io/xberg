@@ -16,33 +16,24 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use tower::Service;
 
-use crate::service::ExtractionRequest;
+use crate::core::config::request_security::is_config_field;
+use crate::service::remote::RemotePolicy;
 
 use super::{
     error::{ApiError, MultipartApi},
     handlers::{
         JobAbortGuard, JobCapacity, queued_bytes_error, resolve_job_timeout_secs, settle_job, too_many_jobs_error,
     },
+    jobs::job_error,
+    multipart::MaxFieldBytes,
     types::{
         ApiState, DoclingCompatDocument, DoclingCompatError, DoclingCompatResponse, DoclingTaskStatusResponse,
-        ErrorResponse, JobState, OpenWebDocumentMetadata, OpenWebDocumentResponse,
+        ErrorCode, JobState, OpenWebDocumentMetadata, OpenWebDocumentResponse,
     },
 };
 
 fn openweb_config(
-    operator: &crate::core::config::ExtractionConfig,
-    config_json: Option<&str>,
-) -> Result<crate::core::config::ExtractionConfig, ApiError> {
-    openweb_config_with(
-        operator,
-        config_json,
-        crate::core::config::request_security::caller_llm_env_credentials_allowed(),
-    )
-}
-
-fn openweb_config_with(
     operator: &crate::core::config::ExtractionConfig,
     config_json: Option<&str>,
     allow_caller_llm_env_credentials: bool,
@@ -52,12 +43,9 @@ fn openweb_config_with(
         .map(serde_json::from_str::<serde_json::Value>)
         .transpose()
         .map_err(|error| validation_error(format!("Failed to parse override JSON: {error}")))?;
-    crate::core::config::request_security::resolve_remote_caller_extraction_config(
-        operator,
-        caller.as_ref(),
-        allow_caller_llm_env_credentials,
-    )
-    .map_err(ApiError::caller_config)
+    RemotePolicy::http(false, allow_caller_llm_env_credentials)
+        .resolve_request(operator, caller.as_ref())
+        .map_err(ApiError::caller_config)
 }
 
 async fn resolve_openweb_bytes(
@@ -66,9 +54,31 @@ async fn resolve_openweb_bytes(
     filename: Option<String>,
     config: &crate::core::config::ExtractionConfig,
 ) -> Result<(Bytes, String), ApiError> {
-    crate::core::mime::resolve_owned_bytes_mime(data, filename, Some(mime_type), config.mime_detection_policy)
+    let limits = config.security_limits.clone().unwrap_or_default();
+    crate::core::mime::resolve_owned_bytes_mime(data, filename, Some(mime_type), config.mime_detection_policy, limits)
         .await
         .map_err(ApiError::from)
+}
+
+/// Run one uploaded document through the engine, as `/extract` does.
+async fn extract_document(
+    data: Bytes,
+    mime_type: String,
+    #[cfg_attr(not(feature = "url-ingestion"), allow(unused_mut))] mut config: crate::core::config::ExtractionConfig,
+    options: crate::cancellation::ExtractOptions,
+) -> crate::Result<crate::types::ExtractedDocument> {
+    // These routes answer with one document, so anything fetched for its links would be discarded.
+    #[cfg(feature = "url-ingestion")]
+    {
+        config.url.crawl.follow_document_urls = false;
+    }
+    let input = crate::ExtractInput::from_bytes(data, mime_type, None);
+    let output = crate::extract_with_options(input, &config, &options).await?;
+    output
+        .results
+        .into_iter()
+        .next()
+        .ok_or_else(|| crate::XbergError::Other("extraction returned no document".to_string()))
 }
 
 /// OpenWebUI "External" engine handler.
@@ -125,28 +135,18 @@ pub(crate) async fn openweb_external_handler(
     let filename = filename_hint.clone().unwrap_or_else(|| "unknown".to_string());
 
     // Honor the server's user config as the base, then merge the per-request config
-    // supplied via the `X-Config` header (JSON) — same capability as `/extract`.
+    // supplied via the `X-Config` header (JSON) — same capability as `/v2/extract`.
     let config_json = headers.get("X-Config").and_then(|value| value.to_str().ok());
-    let mut config = openweb_config(&state.default_config, config_json)?;
-    // OpenWebUI's external loader consumes rendered content, so default to Markdown only
-    // when neither the user's server config nor the request selects a format (`Plain` is
-    // the struct default, i.e. "unspecified").
-    if config.output_format == crate::core::config::OutputFormat::Plain {
-        config.output_format = crate::core::config::OutputFormat::Markdown;
-    }
-
+    let config = openweb_config(
+        &state.default_config,
+        config_json,
+        state.allow_caller_llm_env_credentials,
+    )?;
     let (data, mime_type) = resolve_openweb_bytes(body, mime_type, filename_hint, &config).await?;
     let cancel_on_drop = crate::cancellation::CancelOnDrop::new();
-    let request = ExtractionRequest::bytes(data, mime_type, config).with_cancel(cancel_on_drop.token());
-    let mut svc = state
-        .extraction_service
-        .lock()
-        .expect("extraction service lock poisoned")
-        .clone();
-    let result = super::admission::run_holding_admission(permit.map(|axum::Extension(permit)| permit), async move {
-        svc.call(request).await
-    })
-    .await??;
+    let extraction = extract_document(data, mime_type, config, cancel_on_drop.options());
+    let result =
+        super::admission::run_holding_admission(permit.map(|axum::Extension(permit)| permit), extraction).await??;
     cancel_on_drop.disarm();
 
     Ok(Json(OpenWebDocumentResponse {
@@ -165,10 +165,11 @@ struct PreparedDoclingRequest {
 /// Parse a Docling multipart request, resolve the file MIME type and merge its config.
 async fn prepare_docling_request(
     state: &ApiState,
+    limit: Option<axum::Extension<MaxFieldBytes>>,
     multipart: axum::extract::Multipart,
 ) -> Result<PreparedDoclingRequest, ApiError> {
-    let DoclingFormParts { file_data, config_json } =
-        collect_docling_form_parts(multipart, &state.default_config).await?;
+    let limit = limit.map(|axum::Extension(limit)| limit).unwrap_or_default();
+    let DoclingFormParts { file_data, config_json } = collect_docling_form_parts(multipart, limit).await?;
 
     let (data, mime_type, filename) = file_data.ok_or_else(|| {
         ApiError::validation(crate::error::XbergError::validation(
@@ -177,11 +178,12 @@ async fn prepare_docling_request(
     })?;
 
     // Honor the server's user config as the base, then merge the per-request config —
-    // same capability as `/extract`.
-    let mut config = openweb_config(&state.default_config, config_json.as_deref())?;
-    if config.output_format == crate::core::config::OutputFormat::Plain {
-        config.output_format = crate::core::config::OutputFormat::Markdown;
-    }
+    // same capability as `/v2/extract`.
+    let config = openweb_config(
+        &state.default_config,
+        config_json.as_deref(),
+        state.allow_caller_llm_env_credentials,
+    )?;
 
     let (data, mime_type) = resolve_openweb_bytes(data, mime_type, filename, &config).await?;
     Ok(PreparedDoclingRequest {
@@ -235,26 +237,24 @@ fn docling_failure(message: String) -> DoclingCompatResponse {
 )]
 #[cfg_attr(
     feature = "otel",
-    tracing::instrument(name = "api.openweb_docling", skip(state, permit, multipart))
+    tracing::instrument(name = "api.openweb_docling", skip(state, permit, limit, multipart))
 )]
 pub(crate) async fn openweb_docling_handler(
     State(state): State<ApiState>,
     permit: Option<axum::Extension<super::admission::AdmissionPermit>>,
+    limit: Option<axum::Extension<MaxFieldBytes>>,
     MultipartApi(multipart): MultipartApi,
 ) -> Result<Json<DoclingCompatResponse>, ApiError> {
-    let prepared = prepare_docling_request(&state, multipart).await?;
+    let prepared = prepare_docling_request(&state, limit, multipart).await?;
     let cancel_on_drop = crate::cancellation::CancelOnDrop::new();
-    let request = ExtractionRequest::bytes(prepared.data, prepared.mime_type, prepared.config)
-        .with_cancel(cancel_on_drop.token());
-    let mut svc = state
-        .extraction_service
-        .lock()
-        .expect("extraction service lock poisoned")
-        .clone();
-    let result = super::admission::run_holding_admission(permit.map(|axum::Extension(permit)| permit), async move {
-        svc.call(request).await
-    })
-    .await??;
+    let extraction = extract_document(
+        prepared.data,
+        prepared.mime_type,
+        prepared.config,
+        cancel_on_drop.options(),
+    );
+    let result =
+        super::admission::run_holding_admission(permit.map(|axum::Extension(permit)| permit), extraction).await??;
     cancel_on_drop.disarm();
 
     Ok(Json(docling_success(result.content)))
@@ -284,14 +284,15 @@ pub(crate) async fn openweb_docling_handler(
 )]
 #[cfg_attr(
     feature = "otel",
-    tracing::instrument(name = "api.openweb_docling_async", skip(state, _capacity, multipart))
+    tracing::instrument(name = "api.openweb_docling_async", skip(state, _capacity, limit, multipart))
 )]
 pub(crate) async fn openweb_docling_async_handler(
     State(state): State<ApiState>,
     _capacity: JobCapacity,
+    limit: Option<axum::Extension<MaxFieldBytes>>,
     MultipartApi(multipart): MultipartApi,
 ) -> Result<Json<DoclingTaskStatusResponse>, ApiError> {
-    let prepared = prepare_docling_request(&state, multipart).await?;
+    let prepared = prepare_docling_request(&state, limit, multipart).await?;
     let input_bytes = prepared.data.len();
     let Some(reservation) = state.job_store.reserve_bytes(input_bytes) else {
         return Err(queued_bytes_error());
@@ -306,14 +307,12 @@ pub(crate) async fn openweb_docling_async_handler(
         job_id: job_id.clone(),
         _input_bytes: reservation,
     };
-    let extraction_service = Arc::clone(&state.extraction_service);
     let job_timeout_secs = state.job_timeout_secs;
     tokio::spawn(run_docling_extraction_job(
         guard,
         prepared,
         cancel_token,
         job_timeout_secs,
-        extraction_service,
     ));
 
     Ok(Json(DoclingTaskStatusResponse {
@@ -331,11 +330,6 @@ async fn run_docling_extraction_job(
     prepared: PreparedDoclingRequest,
     cancel_token: Option<crate::cancellation::CancellationToken>,
     job_timeout_secs: u64,
-    extraction_service: Arc<
-        std::sync::Mutex<
-            tower::util::BoxCloneService<ExtractionRequest, crate::types::ExtractedDocument, crate::error::XbergError>,
-        >,
-    >,
 ) {
     let store = Arc::clone(&guard.store);
     let job_id = guard.job_id.clone();
@@ -346,34 +340,27 @@ async fn run_docling_extraction_job(
 
     let timeout_secs = resolve_job_timeout_secs(prepared.config.extraction_timeout_secs, job_timeout_secs);
     let timeout_dur = Duration::from_secs(timeout_secs);
-    let mut request = ExtractionRequest::bytes(prepared.data, prepared.mime_type, prepared.config);
-    if let Some(token) = cancel_token.clone() {
-        request = request.with_cancel(token);
-    }
-    let mut svc = extraction_service
-        .lock()
-        .expect("extraction service lock poisoned")
-        .clone();
+    let options = crate::cancellation::ExtractOptions {
+        cancel: cancel_token.clone(),
+        ..Default::default()
+    };
+    let extraction = extract_document(prepared.data, prepared.mime_type, prepared.config, options);
     let extraction_fut = async move {
-        match svc.call(request).await {
+        match extraction.await {
             Ok(document) => serde_json::to_value(docling_success(document.content))
-                .map_err(|error| format!("failed to serialize result: {error}")),
-            Err(error) => Err(ApiError::from(error).body.message),
+                .map_err(|error| job_error(ErrorCode::Serialization, format!("failed to serialize result: {error}"))),
+            Err(error) => Err(ApiError::from(error).body),
         }
     };
     settle_job(&store, &job_id, timeout_dur, cancel_token, extraction_fut).await;
 }
 
 fn task_not_found(task_id: &str) -> ApiError {
-    ApiError {
-        status: StatusCode::NOT_FOUND,
-        body: ErrorResponse {
-            error_type: "NotFoundError".to_string(),
-            message: format!("Task '{task_id}' not found or expired"),
-            traceback: None,
-            status_code: StatusCode::NOT_FOUND.as_u16(),
-        },
-    }
+    ApiError::with_message(
+        StatusCode::NOT_FOUND,
+        ErrorCode::NotFound,
+        format!("Task '{task_id}' not found or expired"),
+    )
 }
 
 /// Docling-compatible task status polling handler.
@@ -447,26 +434,18 @@ pub(crate) async fn openweb_docling_result_handler(
         return Err(task_not_found(&task_id));
     };
     match snapshot.state {
-        JobState::Pending | JobState::Running => Err(ApiError {
-            status: StatusCode::NOT_FOUND,
-            body: ErrorResponse {
-                error_type: "NotFoundError".to_string(),
-                message: "Task result not found. Please wait for a completion status.".to_string(),
-                traceback: None,
-                status_code: StatusCode::NOT_FOUND.as_u16(),
-            },
-        }),
+        JobState::Pending | JobState::Running => Err(ApiError::with_message(
+            StatusCode::NOT_FOUND,
+            ErrorCode::NotFound,
+            "Task result not found. Please wait for a completion status.",
+        )),
         JobState::Completed => {
             let Some(result) = snapshot.result_json() else {
-                return Err(ApiError {
-                    status: StatusCode::INTERNAL_SERVER_ERROR,
-                    body: ErrorResponse {
-                        error_type: "SerializationError".to_string(),
-                        message: "completed task has no stored result".to_string(),
-                        traceback: None,
-                        status_code: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
-                    },
-                });
+                return Err(ApiError::with_message(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    ErrorCode::Serialization,
+                    "completed task has no stored result",
+                ));
             };
             Ok(([(header::CONTENT_TYPE, "application/json")], result.to_string()).into_response())
         }
@@ -492,21 +471,11 @@ struct DoclingFormParts {
 /// Drain the multipart body of a `/v1/convert/file` request into its file and config parts.
 async fn collect_docling_form_parts(
     mut multipart: axum::extract::Multipart,
-    default_config: &crate::core::config::ExtractionConfig,
+    limit: MaxFieldBytes,
 ) -> Result<DoclingFormParts, ApiError> {
     let mut file_data: Option<(Bytes, String, Option<String>)> = None;
     let mut config_json: Option<String> = None;
     let mut flat_config = serde_json::Map::new();
-
-    // OpenWebUI's Docling client sends one form field per parameter rather than a JSON blob,
-    // so the keys of the serialized base config are what identify a field as configuration.
-    // Matching on them keeps Docling's own knobs (`image_export_mode`,
-    // `md_page_break_placeholder`) ignored instead of failing the whole request against
-    // `ExtractionConfig`'s `deny_unknown_fields`.
-    let config_keys = match serde_json::to_value(default_config) {
-        Ok(serde_json::Value::Object(keys)) => keys,
-        _ => serde_json::Map::new(),
-    };
 
     while let Some(field) = multipart
         .next_field()
@@ -519,41 +488,57 @@ async fn collect_docling_form_parts(
             "files" | "file" => {
                 let file_name = field.file_name().map(|s| s.to_string());
                 let content_type = field.content_type().map(|s| s.to_string());
-                let data = field
-                    .bytes()
-                    .await
-                    .map_err(|e| ApiError::validation(crate::error::XbergError::validation(e.to_string())))?;
+                let data = limit.read(field).await?;
 
                 let mime_type = content_type.unwrap_or_else(|| crate::core::mime::OCTET_STREAM_MIME_TYPE.to_string());
                 file_data = Some((data, mime_type, file_name));
             }
-            // A client that sends the whole config as one JSON blob: the /extract field name
+            // A client that sends the whole config as one JSON blob: the /v2/extract field name
             // "config", or the "parameters" label.
             "config" | "parameters" => {
-                let text = field
-                    .text()
-                    .await
-                    .map_err(|e| ApiError::validation(crate::error::XbergError::validation(e.to_string())))?;
+                let text = limit.read_text(field).await?;
                 if !text.trim().is_empty() {
                     config_json = Some(text);
                 }
             }
-            name if config_keys.contains_key(name) => {
-                let text = field
-                    .text()
-                    .await
-                    .map_err(|e| ApiError::validation(crate::error::XbergError::validation(e.to_string())))?;
+            // OpenWebUI's Docling client sends one form field per parameter. A field named after
+            // a setting is configuration; Docling's own knobs (`image_export_mode`,
+            // `md_page_break_placeholder`) stay ignored.
+            name if is_config_field(name) => {
+                let text = limit.read_text(field).await?;
                 flat_config.insert(name.to_string(), form_value_to_json(&text));
             }
             _ => {}
         }
     }
 
-    if config_json.is_none() && !flat_config.is_empty() {
-        config_json = Some(serde_json::Value::Object(flat_config).to_string());
+    if !flat_config.is_empty() {
+        config_json = Some(add_flat_fields(config_json, flat_config));
     }
 
     Ok(DoclingFormParts { file_data, config_json })
+}
+
+/// Add the flat form fields to the config blob, which keeps precedence where both set a value. A
+/// blob that is not a JSON object is left as it is, for config resolution to refuse.
+fn add_flat_fields(blob: Option<String>, flat: serde_json::Map<String, serde_json::Value>) -> String {
+    let Some(blob) = blob else {
+        return serde_json::Value::Object(flat).to_string();
+    };
+    let Ok(serde_json::Value::Object(mut config)) = serde_json::from_str(&blob) else {
+        return blob;
+    };
+    // The merge refuses `ocr_mode` beside a 1.x switch, and the blob wins over both.
+    let is_switch = |name: &str| matches!(name, "force_ocr" | "force_ocr_pages" | "disable_ocr" | "ocr_strategy");
+    let has_mode = config.contains_key("ocr_mode");
+    let has_switch = config.keys().any(|name| is_switch(name));
+    for (name, value) in flat {
+        let superseded = (has_mode && is_switch(&name)) || (has_switch && name == "ocr_mode");
+        if !superseded {
+            config.entry(name).or_insert(value);
+        }
+    }
+    serde_json::Value::Object(config).to_string()
 }
 
 /// Convert one multipart form value into JSON for the config merge.
@@ -574,11 +559,40 @@ mod tests {
         Router,
         body::Body,
         http::{Request, StatusCode},
-        routing::{post, put},
+        routing::{get, post, put},
     };
     use tower::ServiceExt;
 
     use super::*;
+
+    #[cfg(feature = "office")]
+    #[tokio::test]
+    async fn uploads_are_sniffed_under_the_configured_limits() {
+        use crate::core::mime::{DOCX_MIME_TYPE, docx_only_package_inspection_recognises};
+        use crate::extractors::security::SecurityLimits;
+
+        let one_file = SecurityLimits {
+            max_files_in_archive: 1,
+            ..Default::default()
+        };
+
+        for (security_limits, expected) in [(None, DOCX_MIME_TYPE), (Some(one_file), "application/zip")] {
+            let config = crate::ExtractionConfig {
+                security_limits,
+                ..Default::default()
+            };
+            let (_, mime_type) = resolve_openweb_bytes(
+                docx_only_package_inspection_recognises().into(),
+                "application/octet-stream".to_string(),
+                None,
+                &config,
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(mime_type, expected);
+        }
+    }
 
     #[test]
     fn openweb_config_rejects_caller_transport_settings_before_merge() {
@@ -586,6 +600,7 @@ mod tests {
         let error = openweb_config(
             &operator,
             Some(r#"{"ner":{"llm":{"load_env":false}},"use_cache":"invalid"}"#),
+            false,
         )
         .expect_err("caller transport settings must be rejected");
         assert_eq!(error.status, StatusCode::BAD_REQUEST);
@@ -594,7 +609,7 @@ mod tests {
 
     #[test]
     fn openweb_config_rejects_caller_llm_stage_on_server_env_credentials() {
-        let error = openweb_config_with(
+        let error = openweb_config(
             &crate::ExtractionConfig::default(),
             Some(r#"{"ocr":{"vlm_config":{"model":"openai/gpt-4o-mini"}}}"#),
             false,
@@ -611,8 +626,9 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(feature = "redaction", feature = "ner"))]
     fn openweb_config_rejects_redaction_llm_stage_on_server_env_credentials() {
-        let error = openweb_config_with(
+        let error = openweb_config(
             &crate::ExtractionConfig::default(),
             Some(r#"{"redaction":{"ner":{"backend":"llm","llm":{"model":"openai/gpt-4o-mini"}}}}"#),
             false,
@@ -633,6 +649,7 @@ mod tests {
         let error = openweb_config(
             &crate::ExtractionConfig::default(),
             Some(r#"{"ocr":{"tessdata_path":"/tmp/attacker-tessdata"}}"#),
+            false,
         )
         .expect_err("caller tessdata_path must be rejected");
 
@@ -646,13 +663,15 @@ mod tests {
     #[test]
     fn openweb_config_keeps_operator_timeout_when_caller_removes_it() {
         let operator = crate::ExtractionConfig {
-            extraction_timeout_secs: Some(30),
+            extraction_timeout_secs: 30,
             ..Default::default()
         };
 
-        let config = openweb_config(&operator, Some(r#"{"extraction_timeout_secs":null}"#)).unwrap();
+        let config = openweb_config(&operator, Some(r#"{"extraction_timeout_secs":null}"#), false).unwrap();
 
-        assert_eq!(config.extraction_timeout_secs, Some(30));
+        assert_eq!(config.extraction_timeout_secs, 30);
+        let config = openweb_config(&operator, Some(r#"{"extraction_timeout_secs":0}"#), false).unwrap();
+        assert_eq!(config.extraction_timeout_secs, 30);
     }
 
     #[test]
@@ -660,11 +679,13 @@ mod tests {
     fn openweb_config_preserves_operator_egress_and_valid_overrides() {
         let mut operator = crate::ExtractionConfig::default();
         operator.url.crawl.ssrf.max_redirects = 2;
+        operator.url.crawl.max_depth = Some(10);
         operator.output_format = crate::core::config::OutputFormat::Json;
 
         let config = openweb_config(
             &operator,
             Some(r#"{"url":{"crawl":{"max_depth":3}},"use_cache":false}"#),
+            false,
         )
         .unwrap();
         assert_eq!(config.url.crawl.max_depth, Some(3));
@@ -685,16 +706,14 @@ mod tests {
     }
 
     fn test_router_with_config(config: crate::ExtractionConfig) -> Router {
-        let extraction_service = crate::service::ExtractionServiceBuilder::new()
-            .build()
-            .expect("default extraction service configuration should be valid");
         let state = ApiState {
             default_config: std::sync::Arc::new(config),
-            extraction_service: std::sync::Arc::new(std::sync::Mutex::new(extraction_service)),
             #[cfg(feature = "api")]
             job_store: std::sync::Arc::new(crate::api::jobs::JobStore::new()),
             #[cfg(feature = "api")]
             job_timeout_secs: crate::core::ServerConfig::default().job_timeout_secs,
+            allow_local_uri_inputs: false,
+            allow_caller_llm_env_credentials: false,
             #[cfg(feature = "prometheus")]
             prometheus_registry: crate::telemetry::init_prometheus(),
         };
@@ -702,6 +721,10 @@ mod tests {
         Router::new()
             .route("/process", put(openweb_external_handler))
             .route("/v1/convert/file", post(openweb_docling_handler))
+            .route("/v1/convert/file/async", post(openweb_docling_async_handler))
+            .route("/v1/status/poll/{task_id}", get(openweb_docling_status_handler))
+            .route("/v1/result/{task_id}", get(openweb_docling_result_handler))
+            .route("/v2/extract", post(crate::api::handlers::extract_handler))
             .with_state(state)
     }
 
@@ -812,6 +835,295 @@ mod tests {
             .expect("response parses")
             .document
             .md_content
+    }
+
+    /// Passes config resolution and is refused only when extraction starts.
+    const REFUSED_AT_EXTRACTION: &str = r#"{"ocr_mode":{"mode":"force"},"ocr":{"enabled":false}}"#;
+
+    async fn send(app: &Router, request: Request<Body>) -> (StatusCode, serde_json::Value) {
+        let response = app.clone().oneshot(request).await.expect("handler responded");
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body bytes readable");
+        (status, serde_json::from_slice(&bytes).expect("response JSON"))
+    }
+
+    fn multipart_request(uri: &str, body: Vec<u8>) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "multipart/form-data; boundary=b")
+            .body(Body::from(body))
+            .expect("valid request")
+    }
+
+    fn get_request(uri: String) -> Request<Body> {
+        Request::builder().uri(uri).body(Body::empty()).expect("valid request")
+    }
+
+    /// Submit an async Docling conversion and return its task id and terminal status.
+    async fn run_docling_job(app: &Router, body: Vec<u8>) -> (String, DoclingTaskStatusResponse) {
+        let (status, submitted) = send(app, multipart_request("/v1/convert/file/async", body)).await;
+        assert_eq!(status, StatusCode::OK, "{submitted}");
+        let task_id = submitted["task_id"].as_str().expect("task id").to_owned();
+        let snapshot = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                let (_, body) = send(app, get_request(format!("/v1/status/poll/{task_id}"))).await;
+                let snapshot: DoclingTaskStatusResponse = serde_json::from_value(body).expect("status response");
+                if snapshot.task_status == "success" || snapshot.task_status == "failure" {
+                    return snapshot;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the job must finish");
+        (task_id, snapshot)
+    }
+
+    /// The status and message `/v2/extract` answers for [`REFUSED_AT_EXTRACTION`].
+    async fn extract_refusal(app: &Router) -> (StatusCode, serde_json::Value) {
+        let body =
+            format!(r#"{{"inputs":[{{"text":"body","mime_type":"text/plain"}}],"config":{REFUSED_AT_EXTRACTION}}}"#);
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v2/extract")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("valid request");
+        let (status, mut body) = send(app, request).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        (status, body["message"].take())
+    }
+
+    #[tokio::test]
+    async fn openweb_process_refuses_a_config_that_extract_refuses() {
+        let app = test_router();
+        let expected = extract_refusal(&app).await;
+        let request = Request::builder()
+            .method("PUT")
+            .uri("/process")
+            .header("content-type", "text/plain")
+            .header("X-Config", REFUSED_AT_EXTRACTION)
+            .body(Body::from("body"))
+            .expect("valid request");
+
+        let (status, mut body) = send(&app, request).await;
+
+        assert_eq!((status, body["message"].take()), expected);
+    }
+
+    #[tokio::test]
+    async fn a_docling_job_fails_with_the_message_extract_gives_for_its_config() {
+        let app = test_router();
+        let (_, message) = extract_refusal(&app).await;
+
+        let (_, snapshot) = run_docling_job(&app, docling_body("b", Some(REFUSED_AT_EXTRACTION))).await;
+
+        assert_eq!(snapshot.task_status, "failure");
+        assert_eq!(snapshot.error_message.as_deref(), message.as_str());
+    }
+
+    #[cfg(all(feature = "url-ingestion", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn openweb_process_does_not_follow_document_urls() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_raw("linked page", "text/plain"))
+            .mount(&server)
+            .await;
+        let mut operator = crate::ExtractionConfig::default();
+        operator.url.crawl = crawlberg::CrawlConfig::builder()
+            .allow_private_networks(true)
+            .respect_robots_txt(false)
+            .build();
+        operator.url.crawl.download_documents = true;
+        operator.url.crawl.follow_document_urls = true;
+        operator.url.crawl.document_url_depth = Some(1);
+        let app = test_router_with_config(operator);
+        let text = format!("see {}/linked", server.uri());
+        let request = Request::builder()
+            .method("PUT")
+            .uri("/process")
+            .header("content-type", "text/plain")
+            .body(Body::from(text.clone()))
+            .expect("valid request");
+
+        let (status, body) = send(&app, request).await;
+
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            server.received_requests().await.expect("requests are recorded").len(),
+            0
+        );
+
+        // The same operator config does fetch on `/v2/extract`, so the count above can fail.
+        let extract = Request::builder()
+            .method("POST")
+            .uri("/v2/extract")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({"inputs": [{"text": text, "mime_type": "text/plain"}]}).to_string(),
+            ))
+            .expect("valid request");
+        let (status, body) = send(&app, extract).await;
+
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            server.received_requests().await.expect("requests are recorded").len(),
+            1
+        );
+    }
+
+    #[cfg(all(feature = "url-ingestion", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn a_callers_url_is_fetched_without_the_operators_crawl_credentials() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_raw("page", "text/plain"))
+            .mount(&server)
+            .await;
+        let mut operator = crate::ExtractionConfig::default();
+        operator.url.crawl = crawlberg::CrawlConfig::builder()
+            .allow_private_networks(true)
+            .respect_robots_txt(false)
+            .build();
+        operator.url.crawl.auth =
+            serde_json::from_value(serde_json::json!({"type": "bearer", "token": "t"})).expect("auth config");
+        operator
+            .url
+            .crawl
+            .custom_headers
+            .insert("x-operator".to_string(), "t".to_string());
+        let app = test_router_with_config(operator);
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v2/extract")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({"inputs": [{"kind": "uri", "uri": format!("{}/page", server.uri())}]}).to_string(),
+            ))
+            .expect("valid request");
+
+        let (status, body) = send(&app, request).await;
+
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let requests = server.received_requests().await.expect("requests are recorded");
+        assert_eq!(requests.len(), 1);
+        assert!(!requests[0].headers.contains_key("authorization"));
+        assert!(!requests[0].headers.contains_key("x-operator"));
+    }
+
+    #[tokio::test]
+    async fn openweb_routes_keep_their_response_shapes() {
+        let app = test_router();
+        let octet_stream = crate::core::mime::OCTET_STREAM_MIME_TYPE;
+        let docling = serde_json::json!({"document": {"md_content": "kind: report\n"}, "status": "success"});
+
+        let process = Request::builder()
+            .method("PUT")
+            .uri("/process")
+            .header("content-type", octet_stream)
+            .header("X-Filename", "report.txt")
+            .body(Body::from(r#"{"kind":"report"}"#))
+            .expect("valid request");
+        assert_eq!(
+            send(&app, process).await,
+            (
+                StatusCode::OK,
+                serde_json::json!({"page_content": "kind: report\n", "metadata": {"source": "report.txt"}})
+            )
+        );
+
+        let convert = multipart_request("/v1/convert/file", docling_json_body("b", octet_stream, None));
+        assert_eq!(send(&app, convert).await, (StatusCode::OK, docling.clone()));
+
+        let (task_id, snapshot) = run_docling_job(&app, docling_json_body("b", octet_stream, None)).await;
+        assert_eq!(snapshot.task_status, "success", "{:?}", snapshot.error_message);
+        let result = send(&app, get_request(format!("/v1/result/{task_id}"))).await;
+        assert_eq!(result, (StatusCode::OK, docling));
+    }
+
+    #[cfg(feature = "html")]
+    const HEADING_HTML: &str = "<html><body><h1>Title</h1></body></html>";
+
+    #[cfg(feature = "html")]
+    async fn heading_page_content(config: Option<&str>) -> String {
+        let mut builder = Request::builder()
+            .method("PUT")
+            .uri("/process")
+            .header("content-type", "text/html");
+        if let Some(config) = config {
+            builder = builder.header("X-Config", config);
+        }
+        let response = test_router()
+            .oneshot(builder.body(Body::from(HEADING_HTML)).expect("valid request"))
+            .await
+            .expect("handler responded");
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body bytes readable");
+        serde_json::from_slice::<OpenWebDocumentResponse>(&bytes)
+            .expect("response parses")
+            .page_content
+    }
+
+    #[cfg(feature = "html")]
+    async fn heading_md_content(config: Option<&str>) -> String {
+        let boundary = "headingboundary";
+        let mut body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"heading.html\"\r\n\
+             Content-Type: text/html\r\n\r\n{HEADING_HTML}\r\n"
+        );
+        if let Some(config) = config {
+            body.push_str(&format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n{config}\r\n"
+            ));
+        }
+        body.push_str(&format!("--{boundary}--\r\n"));
+        let response = test_router()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/convert/file")
+                    .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                    .body(Body::from(body))
+                    .expect("valid request"),
+            )
+            .await
+            .expect("handler responded");
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body bytes readable");
+        serde_json::from_slice::<DoclingCompatResponse>(&bytes)
+            .expect("response parses")
+            .document
+            .md_content
+    }
+
+    #[cfg(feature = "html")]
+    #[tokio::test]
+    async fn openweb_process_returns_plain_text_when_the_request_selects_plain() {
+        let plain = heading_page_content(Some(r#"{"output_format":"plain"}"#)).await;
+        assert!(plain.contains("Title"), "{plain:?}");
+        assert!(!plain.contains("# Title"), "{plain:?}");
+
+        let unspecified = heading_page_content(None).await;
+        assert!(unspecified.contains("# Title"), "{unspecified:?}");
+    }
+
+    #[cfg(feature = "html")]
+    #[tokio::test]
+    async fn openweb_docling_returns_plain_text_when_the_request_selects_plain() {
+        let plain = heading_md_content(Some(r#"{"output_format":"plain"}"#)).await;
+        assert!(plain.contains("Title"), "{plain:?}");
+        assert!(!plain.contains("# Title"), "{plain:?}");
+
+        let unspecified = heading_md_content(None).await;
+        assert!(unspecified.contains("# Title"), "{unspecified:?}");
     }
 
     #[tokio::test]
@@ -1157,6 +1469,96 @@ mod tests {
         assert_ne!(markdown, json, "the flattened parameters must reach the config");
     }
 
+    async fn docling_config(fields: &[(&str, &str)]) -> crate::ExtractionConfig {
+        use axum::extract::FromRequest;
+
+        let boundary = "fieldboundary";
+        let request = Request::builder()
+            .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+            .body(Body::from(docling_body_with_fields(boundary, fields)))
+            .expect("valid request");
+        let multipart = axum::extract::Multipart::from_request(request, &())
+            .await
+            .expect("multipart body");
+        let state = ApiState {
+            default_config: std::sync::Arc::new(crate::ExtractionConfig::default()),
+            #[cfg(feature = "api")]
+            job_store: std::sync::Arc::new(crate::api::jobs::JobStore::new()),
+            #[cfg(feature = "api")]
+            job_timeout_secs: crate::core::ServerConfig::default().job_timeout_secs,
+            allow_local_uri_inputs: false,
+            allow_caller_llm_env_credentials: false,
+            #[cfg(feature = "prometheus")]
+            prometheus_registry: crate::telemetry::init_prometheus(),
+        };
+        prepare_docling_request(&state, None, multipart)
+            .await
+            .expect("the request is accepted")
+            .config
+    }
+
+    #[tokio::test]
+    async fn openweb_docling_applies_the_1x_ocr_switches() {
+        let forced = docling_config(&[("force_ocr", "True")]).await;
+        assert!(forced.ocr_mode.forces_all());
+
+        let disabled = docling_config(&[("disable_ocr", "True")]).await;
+        assert_eq!(disabled.ocr_mode, crate::core::config::OcrMode::Disabled);
+    }
+
+    #[tokio::test]
+    async fn openweb_docling_blob_ocr_setting_wins_over_the_other_spelling_in_a_field() {
+        let mode_field = [
+            ("config", r#"{"disable_ocr":true}"#),
+            ("ocr_mode", r#"{"mode":"force"}"#),
+        ];
+        assert_eq!(
+            docling_config(&mode_field).await.ocr_mode,
+            crate::core::config::OcrMode::Disabled
+        );
+
+        let switch_field = [("config", r#"{"ocr_mode":{"mode":"force"}}"#), ("disable_ocr", "True")];
+        assert!(docling_config(&switch_field).await.ocr_mode.forces_all());
+    }
+
+    #[tokio::test]
+    async fn openweb_docling_applies_settings_that_are_unset_by_default() {
+        let fields = [("redaction", r#"{"categories":["email"]}"#)];
+        let redaction = docling_config(&fields).await.redaction.expect("redaction is set");
+        assert_eq!(
+            redaction.categories,
+            std::collections::HashSet::from([crate::types::PiiCategory::Email])
+        );
+
+        let beside_a_blob = [fields[0], ("config", r#"{"output_format":"markdown"}"#)];
+        assert!(docling_config(&beside_a_blob).await.redaction.is_some());
+    }
+
+    #[cfg(feature = "redaction")]
+    #[tokio::test]
+    async fn openweb_docling_redacts_when_the_form_asks_for_it() {
+        let boundary = "redactboundary";
+        let body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\n\
+             Content-Type: text/plain\r\n\r\nwrite to jane.doe@example.com today\r\n\
+             --{boundary}\r\nContent-Disposition: form-data; name=\"redaction\"\r\n\r\n\
+             {{\"categories\":[\"email\"]}}\r\n--{boundary}--\r\n"
+        );
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/convert/file")
+            .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+            .body(Body::from(body))
+            .expect("valid request");
+
+        let (status, json) = send(&test_router(), request).await;
+
+        assert_eq!(status, StatusCode::OK, "{json}");
+        let content = json["document"]["md_content"].as_str().expect("content");
+        assert!(content.contains("write to"), "{content}");
+        assert!(!content.contains("jane.doe@example.com"), "{content}");
+    }
+
     /// An explicit JSON blob keeps precedence over flattened fields.
     #[tokio::test]
     async fn openweb_docling_config_blob_wins_over_flat_fields() {
@@ -1304,14 +1706,12 @@ mod tests {
     }
 
     async fn assert_drop_cancels(request: Request<Body>, mut probe: crate::cancellation::probe::Probe) {
-        let extraction_service = crate::service::ExtractionServiceBuilder::new()
-            .build()
-            .expect("default extraction service configuration should be valid");
         let state = ApiState {
             default_config: std::sync::Arc::new(crate::ExtractionConfig::default()),
-            extraction_service: std::sync::Arc::new(std::sync::Mutex::new(extraction_service)),
             job_store: std::sync::Arc::new(crate::api::jobs::JobStore::new()),
             job_timeout_secs: crate::core::ServerConfig::default().job_timeout_secs,
+            allow_local_uri_inputs: false,
+            allow_caller_llm_env_credentials: false,
             #[cfg(feature = "prometheus")]
             prometheus_registry: crate::telemetry::init_prometheus(),
         };

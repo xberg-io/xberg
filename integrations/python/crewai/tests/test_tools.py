@@ -1,11 +1,20 @@
 """Tests for crewai-xberg tools."""
 
+import asyncio
 import re
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from xberg import ExtractedDocument, ExtractionErrorItem, ExtractionResult, IoError, Table
+from xberg import (
+    ExtractedDocument,
+    ExtractInput,
+    ExtractionErrorItem,
+    ExtractionResult,
+    IoError,
+    Table,
+    extract,
+)
 
 from crewai_xberg.tools import (
     ExtractBatchInput,
@@ -100,8 +109,8 @@ def test_format_document_plain_returns_content_only() -> None:
     assert _format_document(document) == "hello world"
 
 
-def test_format_document_appends_languages_and_tables() -> None:
-    """Detected languages and rendered tables are surfaced when present.
+def test_format_document_appends_languages_but_not_tables() -> None:
+    """Detected languages are appended; tables are already part of ``content``.
 
     The formatter is duck-typed over the extracted-document attributes, so a
     namespace stub deterministically drives the rich-result branches (the native
@@ -112,10 +121,16 @@ def test_format_document_appends_languages_and_tables() -> None:
         detected_languages=["en", "de"],
         tables=[Table(cells=[["a", "b"]])],
     )
-    rendered = _format_document(document)
-    assert "body text" in rendered
-    assert "## Detected languages\nen, de" in rendered
-    assert "| a | b |" in rendered
+    assert _format_document(document) == "body text\n\n## Detected languages\nen, de"
+
+
+def test_extracted_table_cells_appear_once() -> None:
+    """A real extraction renders each table cell exactly once."""
+    html = b"<p>Totals</p><table><tr><th>Item</th><th>Qty</th></tr><tr><td>Walnut</td><td>37</td></tr></table>"
+    document = asyncio.run(extract(ExtractInput(kind="bytes", bytes=html, mime_type="text/html"))).results[0]
+
+    assert len(document.tables) == 1
+    assert _format_document(document).count("Walnut") == 1
 
 
 def test_format_document_appends_keywords_and_entities() -> None:
@@ -322,3 +337,12 @@ async def test_metadata_tool_file_not_found() -> None:
     tool = XbergExtractMetadataTool()
     with pytest.raises(IoError, match=r"^IO error:"):
         await tool.arun(file_path=MISSING_FILE)
+
+
+def test_run_inside_a_running_event_loop() -> None:
+    """The sync entry point works from a notebook cell or any other running loop."""
+
+    async def run() -> str:
+        return XbergExtractTool()._run(file_path=SAMPLE_TXT)
+
+    assert asyncio.run(run()) == XbergExtractTool()._run(file_path=SAMPLE_TXT)

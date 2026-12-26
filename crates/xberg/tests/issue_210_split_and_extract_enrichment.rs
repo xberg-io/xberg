@@ -62,7 +62,6 @@ async fn whole_document(bytes: &[u8]) -> ExtractedDocument {
 
 fn read_fixture() -> Option<Vec<u8>> {
     if skip_if_missing(FIXTURE) {
-        eprintln!("skipping: fixture {FIXTURE} not found");
         return None;
     }
     Some(std::fs::read(get_test_file_path(FIXTURE)).expect("read multi_page.pdf"))
@@ -88,7 +87,7 @@ async fn should_repeat_detected_languages_on_every_segment_when_split_into_three
         "precondition: the fixture must yield at least one detected language"
     );
 
-    let segments = split_and_extract(&bytes, &split_config())
+    let segments = split_and_extract(&bytes, &split_config(), &Default::default())
         .await
         .expect("split_and_extract must succeed");
     assert_eq!(segments.len(), 3);
@@ -106,29 +105,25 @@ async fn should_repeat_detected_languages_on_every_segment_when_split_into_three
 async fn should_attach_extracted_keywords_to_the_first_segment_only_when_split_into_three() {
     let Some(bytes) = read_fixture() else { return };
     let whole = whole_document(&bytes).await;
-    let expected = whole
-        .extracted_keywords
-        .clone()
-        .expect("precondition: keyword extraction must populate the whole document");
+    let expected = whole.extracted_keywords.clone();
     assert!(
         !expected.is_empty(),
         "precondition: the fixture must yield at least one keyword"
     );
 
-    let segments = split_and_extract(&bytes, &split_config())
+    let segments = split_and_extract(&bytes, &split_config(), &Default::default())
         .await
         .expect("split_and_extract must succeed");
 
     assert_eq!(
-        segments[0].document.extracted_keywords.as_ref(),
-        Some(&expected),
+        segments[0].document.extracted_keywords, expected,
         "the first segment carries the whole-document keywords verbatim"
     );
-    assert_eq!(
-        segments[1].document.extracted_keywords, None,
+    assert!(
+        segments[1].document.extracted_keywords.is_empty(),
         "later segments must not duplicate whole-document keywords"
     );
-    assert_eq!(segments[2].document.extracted_keywords, None);
+    assert!(segments[2].document.extracted_keywords.is_empty());
 }
 
 #[tokio::test]
@@ -144,7 +139,7 @@ async fn should_partition_chunks_by_page_and_renumber_them_per_segment() {
         "precondition: the fixture must produce at least one chunk"
     );
 
-    let segments = split_and_extract(&bytes, &split_config())
+    let segments = split_and_extract(&bytes, &split_config(), &Default::default())
         .await
         .expect("split_and_extract must succeed");
 
@@ -167,10 +162,24 @@ async fn should_partition_chunks_by_page_and_renumber_them_per_segment() {
             panic!("segment {index} must carry chunks");
         });
         assert_eq!(
-            actual.iter().map(|chunk| chunk.content.as_str()).collect::<Vec<_>>(),
-            expected,
+            actual.len(),
+            expected.len(),
             "segment {index} must carry exactly the chunks overlapping pages {start}..={end}"
         );
+        for (chunk, whole_content) in actual.iter().zip(&expected) {
+            assert!(
+                whole_content.contains(&chunk.content),
+                "segment {index} chunk must be a whole-document chunk, possibly cut at a segment edge"
+            );
+            assert_eq!(
+                segment
+                    .document
+                    .content
+                    .get(chunk.metadata.byte_start..chunk.metadata.byte_end),
+                Some(chunk.content.as_str()),
+                "segment {index} chunk offsets must index the segment content"
+            );
+        }
         assert_eq!(
             actual
                 .iter()
@@ -219,7 +228,7 @@ async fn should_tag_and_dedupe_processing_warnings_on_every_segment() {
         .map(|warning| (format!("split:{}", warning.source), warning.message.to_string()))
         .collect();
 
-    let segments = split_and_extract(&bytes, &split_config())
+    let segments = split_and_extract(&bytes, &split_config(), &Default::default())
         .await
         .expect("split_and_extract must succeed");
 
@@ -244,7 +253,7 @@ async fn should_slice_pages_tables_and_images_by_page_range_when_split_into_thre
     let whole_pages = whole.pages.as_ref().expect("precondition: per-page content required");
     assert_eq!(whole_pages.len(), 5, "fixture multi_page.pdf must have 5 pages");
 
-    let segments = split_and_extract(&bytes, &split_config())
+    let segments = split_and_extract(&bytes, &split_config(), &Default::default())
         .await
         .expect("split_and_extract must succeed");
     assert_eq!(segments.len(), 3);
@@ -257,7 +266,8 @@ async fn should_slice_pages_tables_and_images_by_page_range_when_split_into_thre
         let expected_content = whole_pages
             .iter()
             .filter(|page| (start..=end).contains(&page.page_number))
-            .map(|page| page.content.as_str())
+            // A segment is a slice of the rendering, where a blank line stands between two pages.
+            .map(|page| page.content.trim_end())
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");
@@ -307,7 +317,7 @@ async fn should_preserve_enrichment_when_document_splits_into_one_segment() {
         strategy: SplitStrategy::PageRanges(std::iter::once(1..=5).collect()),
         extraction: enriching_config(),
     };
-    let segments = split_and_extract(&bytes, &config)
+    let segments = split_and_extract(&bytes, &config, &Default::default())
         .await
         .expect("split_and_extract must succeed");
     assert_eq!(segments.len(), 1);

@@ -280,18 +280,15 @@ def extraction_command(binary: Path, fixture: Path, backend: str, job: OcrJob | 
         "--config-json",
         json.dumps(config, separators=(",", ":")),
         "--ocr",
-        "true",
         "--force-ocr",
-        "true",
         "--ocr-backend",
         backend,
         "--ocr-language",
         job.language,
         "--no-cache",
-        "true",
     ]
     if backend == "paddle-ocr" and job.auto_rotate:
-        command.extend(["--ocr-auto-rotate", "true"])
+        command.extend(["--ocr-auto-rotate"])
     return command
 
 

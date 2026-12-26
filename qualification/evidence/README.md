@@ -8,24 +8,24 @@ Both workloads fail the preregistered bar. No default, preset, bundle or support
 changes: every artifact here says `qualified: false`, and `decision.json` says
 `defaults_changed: false`.
 
-| workload | verdict | decisive numbers |
-| --- | --- | --- |
-| classification (NLI-MiniLM2, int8) | **no-go** | macro-F1 0.3214, CI95 [0.2305, 0.3849]; every class below the recall floor except `proposed rule`; 71.0% abstention; ECE 0.2044 |
-| captioning (SmolVLM-256M/500M, fp32+int8) | **no-go** | reference-term recall 0.1971–0.2222 (floor 0.35); reference-number recall 0.00–0.05 (floor 0.20) |
-| Florence-2-base | **not measured** | the adapter refuses the merged decoder before any image is read (see `florence-refusal.txt`) |
+| workload                                  | verdict          | decisive numbers                                                                                                                |
+| ----------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| classification (NLI-MiniLM2, int8)        | **no-go**        | macro-F1 0.3214, CI95 [0.2305, 0.3849]; every class below the recall floor except `proposed rule`; 71.0% abstention; ECE 0.2044 |
+| captioning (SmolVLM-256M/500M, fp32+int8) | **no-go**        | reference-term recall 0.1971–0.2222 (floor 0.35); reference-number recall 0.00–0.05 (floor 0.20)                                |
+| Florence-2-base                           | **not measured** | the adapter refuses the merged decoder before any image is read (see `florence-refusal.txt`)                                    |
 
 ## Inputs
 
-| item | value |
-| --- | --- |
+| item                  | value                                                                                                                                                                                                                             |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | classification corpus | `../classification/federal-register-2026/manifest.json`, 408 documents, digest `19ec5bb7b332ff89be30eed720d446fd138670144e4f8fb0b7ea02d78d68eba2`, file sha256 `a59a67c614bc451c7de925f2b91b3cd9951fabb15cb5a3451990f2b2b5150d4d` |
-| captioning corpus | `../captioning/coco-val2017/manifest.json`, 30 images, digest `1bf64e698dbc64ea7a2c3ecbe1ceb6596bd0e1edfa3525810e45065c2f721ba6`, file sha256 `ff07b9971f8f8210e21c76cb5a7d209c97dfd93721fd8fd7ea5c0b4ed8f55cc4` |
-| classification plan | `classification/plan.json`, sha256 `4a71679b3a0ff0409ffdec969e16e4488157ff30b20431d83b567720b019215b`, 273 documents × 1 model × 1 arm × 3 repeats = 819 rows |
-| captioning plan | `captioning/plan.json`, sha256 `599bc9c7581fb98ca1401f6b727707291b54c47a8e247c1dd13e3cc13074ca2a`, 30 images × 2 models × 2 arms × 1 repeat = 120 rows |
-| candidate revisions | `xberg-io/classification-models@a29f2096c723fd39c45b7c21690ea0318866bd0b`, `xberg-io/captioning-models@7b8359d8ab0086922b91b7dfde6577c1a30f7442` |
-| runner | `0755ab073af1c255f48eb246a3999ff4861fdcbc5d56cb97a0307e3ec566d189` (this package, `runtime` feature) |
-| runtime | ORT 1.24.2, `git-commit-id=058787ceea`, Release; ort crate 2.0.0-rc.15; threads 0 (SDK default), serial runner |
-| host | Apple M4 Pro, 48 GiB, macOS 27.2.1; **shared and busy** (see `host-and-load.md`; no timing claim is made) |
+| captioning corpus     | `../captioning/coco-val2017/manifest.json`, 30 images, digest `1bf64e698dbc64ea7a2c3ecbe1ceb6596bd0e1edfa3525810e45065c2f721ba6`, file sha256 `ff07b9971f8f8210e21c76cb5a7d209c97dfd93721fd8fd7ea5c0b4ed8f55cc4`                  |
+| classification plan   | `classification/plan.json`, sha256 `4a71679b3a0ff0409ffdec969e16e4488157ff30b20431d83b567720b019215b`, 273 documents × 1 model × 1 arm × 3 repeats = 819 rows                                                                     |
+| captioning plan       | `captioning/plan.json`, sha256 `599bc9c7581fb98ca1401f6b727707291b54c47a8e247c1dd13e3cc13074ca2a`, 30 images × 2 models × 2 arms × 1 repeat = 120 rows                                                                            |
+| candidate revisions   | `xberg-io/classification-models@a29f2096c723fd39c45b7c21690ea0318866bd0b`, `xberg-io/captioning-models@7b8359d8ab0086922b91b7dfde6577c1a30f7442`                                                                                  |
+| runner                | `0755ab073af1c255f48eb246a3999ff4861fdcbc5d56cb97a0307e3ec566d189` (this package, `runtime` feature)                                                                                                                              |
+| runtime               | ORT 1.24.2, `git-commit-id=058787ceea`, Release; ort crate 2.0.0-rc.15; threads 0 (SDK default), serial runner                                                                                                                    |
+| host                  | Apple M4 Pro, 48 GiB, macOS 27.2.1; **shared and busy** (see `host-and-load.md`; no timing claim is made)                                                                                                                         |
 
 Every declared count was asserted before scoring and is recorded in `*/score.json`. All 9
 classification and 9 captioning assertions matched; the runs would have been refused otherwise.
@@ -37,25 +37,25 @@ computed by the tool, not the SHA-256 of the file bytes.
 `nli-minilm2-l6-h768`, quantized arm, held-out 138 known-class documents + 48 unknown-class
 documents (presidential documents outside the vocabulary), threshold 0.50, repeats 1–3.
 
-| metric | value |
-| --- | --- |
-| macro-F1 | **0.3214** (CI95 0.2305–0.3849, 24 source-family clusters, 2000 replicates) |
-| micro accuracy | 0.2319 (32/138) |
-| abstention on known classes | 0.7101 (98/138) |
-| selective accuracy (answered only) | 0.8000 (32/40) |
-| unknown-class rejection | 0.7917 (38/48 abstained) |
-| forced label on unknown class | 0.2083 (10/48, all `public notice`) |
-| ECE (10 bins, answered only) | 0.2044 |
-| repeat stability | 0.0 across three repeats |
+| metric                             | value                                                                       |
+| ---------------------------------- | --------------------------------------------------------------------------- |
+| macro-F1                           | **0.3214** (CI95 0.2305–0.3849, 24 source-family clusters, 2000 replicates) |
+| micro accuracy                     | 0.2319 (32/138)                                                             |
+| abstention on known classes        | 0.7101 (98/138)                                                             |
+| selective accuracy (answered only) | 0.8000 (32/40)                                                              |
+| unknown-class rejection            | 0.7917 (38/48 abstained)                                                    |
+| forced label on unknown class      | 0.2083 (10/48, all `public notice`)                                         |
+| ECE (10 bins, answered only)       | 0.2044                                                                      |
+| repeat stability                   | 0.0 across three repeats                                                    |
 
 Per class:
 
-| class | support | recall | precision | F1 |
-| --- | --- | --- | --- | --- |
-| final rule | 49 | 0.0204 | 1.0000 | 0.0400 |
-| proposed rule | 48 | 0.4583 | 0.7333 | 0.5641 |
-| public notice | 41 | 0.2195 | 1.0000 | 0.3600 |
-| unknown (no vocabulary label) | 48 | — | — | — |
+| class                         | support | recall | precision | F1     |
+| ----------------------------- | ------- | ------ | --------- | ------ |
+| final rule                    | 49      | 0.0204 | 1.0000    | 0.0400 |
+| proposed rule                 | 48      | 0.4583 | 0.7333    | 0.5641 |
+| public notice                 | 41      | 0.2195 | 1.0000    | 0.3600 |
+| unknown (no vocabulary label) | 48      | —      | —         | —      |
 
 Confusion (gold → predicted, top rows): `final rule → abstain` 45, `unknown → abstain` 38,
 `public notice → abstain` 27, `proposed rule → abstain` 26, `proposed rule → proposed rule` 22,
@@ -95,12 +95,12 @@ Adverse examples (`classification/score.json` keeps twelve):
 
 Two candidates, both arms, 30 held-out COCO val2017 images, one repeat.
 
-| candidate / arm | reference-term recall (CI95) | reference-number recall | images with an invented number | median latency |
-| --- | --- | --- | --- | --- |
-| smolvlm-256m / fp32 | 0.2222 (0.1921–0.2551) | 0.050 (n=10) | 0.1333 | 1.8 s |
-| smolvlm-256m / int8 | 0.2180 (0.1800–0.2590) | 0.000 (n=10) | 0.0333 | 2.1 s |
-| smolvlm-500m / fp32 | 0.2255 (0.1813–0.2758) | 0.000 (n=10) | 0.0667 | 3.4 s |
-| smolvlm-500m / int8 | 0.1971 (0.1633–0.2354) | 0.000 (n=10) | 0.0667 | 3.3 s |
+| candidate / arm     | reference-term recall (CI95) | reference-number recall | images with an invented number | median latency |
+| ------------------- | ---------------------------- | ----------------------- | ------------------------------ | -------------- |
+| smolvlm-256m / fp32 | 0.2222 (0.1921–0.2551)       | 0.050 (n=10)            | 0.1333                         | 1.8 s          |
+| smolvlm-256m / int8 | 0.2180 (0.1800–0.2590)       | 0.000 (n=10)            | 0.0333                         | 2.1 s          |
+| smolvlm-500m / fp32 | 0.2255 (0.1813–0.2758)       | 0.000 (n=10)            | 0.0667                         | 3.4 s          |
+| smolvlm-500m / int8 | 0.1971 (0.1633–0.2354)       | 0.000 (n=10)            | 0.0667                         | 3.3 s          |
 
 Paired fp32 − int8 differences (per image, 95% image-cluster bootstrap):
 

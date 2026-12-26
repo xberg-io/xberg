@@ -11,7 +11,9 @@ pub(super) fn supports(config: &crate::core::config::ExtractionConfig, page_coun
     }
     page_count == Some(1)
         && config.ocr.as_ref().is_none_or(|ocr| ocr.auto_rotate.is_none())
-        && !config.use_cache
+        // This moves boxes into page points and changes no text. A structured format assembles
+        // headings and tables from the raster-frame boxes, so the move is verified for Plain
+        // output only. ~keep
         && config.output_format == crate::core::config::OutputFormat::Plain
         && config.content_filter.is_none()
         && !crate::image::dpi::images_block_is_set(config.images.as_ref())
@@ -173,53 +175,89 @@ pub(super) fn scale_tables_into_render(
     if processed == render || [processed.0, processed.1, render.0, render.1].contains(&0) {
         return false;
     }
-    let scale_x = f64::from(render.0) / f64::from(processed.0);
-    let scale_y = f64::from(render.1) / f64::from(processed.1);
-    scale_table_rects(tables, (scale_x, scale_y));
+    let scale = (
+        f64::from(render.0) / f64::from(processed.0),
+        f64::from(render.1) / f64::from(processed.1),
+    );
+    move_table_rects(
+        tables,
+        TableFrame {
+            origin: (0.0, 0.0),
+            scale,
+        },
+    );
     true
 }
 
-/// Scale the rectangle of each table by per-axis factors.
-pub(super) fn scale_table_rects(tables: &mut [crate::types::Table], (sx, sy): (f64, f64)) {
-    for bbox in tables.iter_mut().filter_map(|table| table.bounding_box.as_mut()) {
-        bbox.x0 *= sx;
-        bbox.x1 *= sx;
-        bbox.y0 *= sy;
-        bbox.y1 *= sy;
+/// A move of table rectangles into another frame: the point `origin` becomes zero, then each axis
+/// is scaled.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct TableFrame {
+    origin: (f64, f64),
+    scale: (f64, f64),
+}
+
+impl TableFrame {
+    fn apply(self, bbox: crate::types::BoundingBox) -> crate::types::BoundingBox {
+        let ((x, y), (sx, sy)) = (self.origin, self.scale);
+        crate::types::BoundingBox {
+            x0: (bbox.x0 - x) * sx,
+            x1: (bbox.x1 - x) * sx,
+            y0: (bbox.y0 - y) * sy,
+            y1: (bbox.y1 - y) * sy,
+        }
     }
 }
 
-/// The factors that carry a page's table rectangles from page points into the raster pixels that
-/// its paragraphs are read in. A page read sideways keeps its rectangles, as its paragraphs do.
+/// The frame of a page whose paragraphs are in points counted from the MediaBox corner `(x, y)`.
+pub(super) fn points_from_corner((x, y): (f32, f32)) -> TableFrame {
+    TableFrame {
+        origin: (f64::from(x), f64::from(y)),
+        scale: (1.0, 1.0),
+    }
+}
+
+/// Move the rectangle of each table into `frame`.
+pub(super) fn move_table_rects(tables: &mut [crate::types::Table], frame: TableFrame) {
+    for bbox in tables.iter_mut().filter_map(|table| table.bounding_box.as_mut()) {
+        *bbox = frame.apply(*bbox);
+    }
+}
+
+/// The frame that carries a page's table rectangles from PDF user space into the raster pixels
+/// that its paragraphs are read in, counted from the MediaBox corner `origin`. A page read sideways
+/// keeps its rectangles, as its paragraphs do.
 pub(super) fn table_scale_into_raster(
     (width_px, height_px): (u32, u32),
     (width_pt, height_pt): (f32, f32),
+    (x, y): (f32, f32),
     sideways: bool,
-) -> Option<(f64, f64)> {
+) -> Option<TableFrame> {
     if sideways || width_px == 0 || height_px == 0 || width_pt <= 0.0 || height_pt <= 0.0 {
         return None;
     }
-    Some((
-        f64::from(width_px) / f64::from(width_pt),
-        f64::from(height_px) / f64::from(height_pt),
-    ))
+    Some(TableFrame {
+        origin: (f64::from(x), f64::from(y)),
+        scale: (
+            f64::from(width_px) / f64::from(width_pt),
+            f64::from(height_px) / f64::from(height_pt),
+        ),
+    })
 }
 
-/// Put the table rectangles of a page document back where [`scale_table_rects`] moved them. A
-/// rectangle that is none of the scaled originals is left alone.
+/// Put the table rectangles of a page document back where [`move_table_rects`] moved them from. A
+/// rectangle that is none of the moved originals is left alone.
 pub(super) fn restore_table_rects(
     document: &mut crate::types::internal::InternalDocument,
     originals: &[crate::types::Table],
-    (sx, sy): (f64, f64),
+    frame: TableFrame,
 ) {
     use crate::types::internal::ElementKind;
-    let original_of = |scaled: crate::types::BoundingBox| {
-        originals.iter().filter_map(|table| table.bounding_box).find(|bbox| {
-            scaled.x0 == bbox.x0 * sx
-                && scaled.x1 == bbox.x1 * sx
-                && scaled.y0 == bbox.y0 * sy
-                && scaled.y1 == bbox.y1 * sy
-        })
+    let original_of = |moved: crate::types::BoundingBox| {
+        originals
+            .iter()
+            .filter_map(|table| table.bounding_box)
+            .find(|bbox| frame.apply(*bbox) == moved)
     };
     for table in &mut document.tables {
         if let Some(original) = table.bounding_box.and_then(original_of) {
@@ -235,21 +273,57 @@ pub(super) fn restore_table_rects(
     }
 }
 
+/// Assemble the page document of paragraphs in points from the MediaBox corner. The tables, in user
+/// space, are placed among them from that corner and keep their own rectangles. `corner` is `None`
+/// for a page whose paragraphs are not in points, which is assembled as given.
+pub(super) fn assemble_rebuilt_page(
+    paragraphs: Vec<crate::pdf::structure::types::PdfParagraph>,
+    tables: &[crate::types::Table],
+    images: &[crate::types::ExtractedImage],
+    corner: Option<(f32, f32)>,
+) -> crate::types::internal::InternalDocument {
+    let Some(corner) = corner else {
+        return crate::pdf::structure::assemble_single_page_document(paragraphs, tables, Some(images));
+    };
+    let frame = points_from_corner(corner);
+    let mut moved = tables.to_vec();
+    move_table_rects(&mut moved, frame);
+    let mut document = crate::pdf::structure::assemble_single_page_document(paragraphs, &moved, Some(images));
+    restore_table_rects(&mut document, tables, frame);
+    document
+}
+
+/// The correction that brings the text of a page [`read_sideways`] upright from its raster.
+#[cfg(feature = "pdf")]
+pub(super) fn sideways_correction(metadata: &crate::types::Metadata) -> Option<u16> {
+    quarter_turn(metadata).map(|degrees| 360 - degrees)
+}
+
 /// Whether recognition certified this page as read sideways (90 or 270 degrees) by auto-rotate.
 pub(super) fn read_sideways(metadata: &crate::types::Metadata) -> bool {
-    use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
-    metadata
-        .additional
-        .get(OCR_AUTO_ROTATED_METADATA_KEY)
+    quarter_turn(metadata).is_some()
+}
+
+/// How far the text of an auto-rotated page lies from upright in its raster, when that is a quarter
+/// turn. The backend read the raster as the page route had turned it, so both turns count: a page
+/// whose detected turn only takes back the route's own is upright.
+fn quarter_turn(metadata: &crate::types::Metadata) -> Option<u16> {
+    use crate::ocr_metadata_keys::{
+        OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY, OCR_PAGE_CORRECTION_METADATA_KEY,
+    };
+    let value = |key: &str| metadata.additional.get(key);
+    if !value(OCR_AUTO_ROTATED_METADATA_KEY)
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false)
-        && matches!(
-            metadata
-                .additional
-                .get(OCR_ORIENTATION_DEGREES_METADATA_KEY)
-                .and_then(serde_json::Value::as_i64),
-            Some(90 | 270)
-        )
+    {
+        return None;
+    }
+    let detected = value(OCR_ORIENTATION_DEGREES_METADATA_KEY).and_then(serde_json::Value::as_u64)?;
+    let route = value(OCR_PAGE_CORRECTION_METADATA_KEY)
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    let degrees = (detected % 360 + 360 - route % 360) % 360;
+    matches!(degrees, 90 | 270).then_some(degrees as u16)
 }
 
 /// Scale bottom-left paragraph geometry per axis, e.g. from a raster's pixels to PDF points.
@@ -287,7 +361,7 @@ mod tests {
     };
 
     #[test]
-    fn only_uncached_single_page_plain_structure_is_supported() {
+    fn only_single_page_plain_structure_is_supported() {
         let mut config = ExtractionConfig {
             use_cache: false,
             include_document_structure: true,
@@ -298,8 +372,7 @@ mod tests {
         assert!(!supports(&config, Some(2)));
         assert!(!supports(&config, None));
         config.use_cache = true;
-        assert!(!supports(&config, Some(1)));
-        config.use_cache = false;
+        assert!(supports(&config, Some(1)), "caching must not change the route");
         config.output_format = OutputFormat::Markdown;
         assert!(!supports(&config, Some(1)));
     }
@@ -638,9 +711,9 @@ mod tests {
             },
             Table::default(),
         ];
-        let scale = table_scale_into_raster((2550, 3300), (612.0, 792.0), false).unwrap();
+        let scale = table_scale_into_raster((2550, 3300), (612.0, 792.0), (0.0, 0.0), false).unwrap();
         let mut scaled = originals.clone();
-        scale_table_rects(&mut scaled, scale);
+        move_table_rects(&mut scaled, scale);
         let moved = scaled[0].bounding_box.unwrap();
         assert!((moved.x1 - 568.0 * 2550.0 / 612.0).abs() < 1e-9, "{moved:?}");
         assert_eq!(scaled[1].bounding_box, None);
@@ -673,13 +746,16 @@ mod tests {
             bounding_box: Some(bbox),
             ..Default::default()
         }];
-        let scale = (2.0, 4.0);
+        let scale = TableFrame {
+            origin: (0.0, 0.0),
+            scale: (2.0, 4.0),
+        };
         for side in 0..4 {
             let mut other = BoundingBox {
-                x0: bbox.x0 * scale.0,
-                y0: bbox.y0 * scale.1,
-                x1: bbox.x1 * scale.0,
-                y1: bbox.y1 * scale.1,
+                x0: bbox.x0 * 2.0,
+                y0: bbox.y0 * 4.0,
+                x1: bbox.x1 * 2.0,
+                y1: bbox.y1 * 4.0,
             };
             match side {
                 0 => other.x0 += 1.0,
@@ -703,14 +779,14 @@ mod tests {
 
     #[test]
     fn a_sideways_or_degenerate_page_has_no_table_scale() {
-        assert!(table_scale_into_raster((2550, 3300), (612.0, 792.0), false).is_some());
-        assert!(table_scale_into_raster((2550, 3300), (612.0, 792.0), true).is_none());
-        assert!(table_scale_into_raster((0, 3300), (612.0, 792.0), false).is_none());
-        assert!(table_scale_into_raster((2550, 0), (612.0, 792.0), false).is_none());
-        assert!(table_scale_into_raster((2550, 3300), (0.0, 792.0), false).is_none());
-        assert!(table_scale_into_raster((2550, 3300), (612.0, 0.0), false).is_none());
-        assert!(table_scale_into_raster((2550, 3300), (-612.0, 792.0), false).is_none());
-        assert!(table_scale_into_raster((2550, 3300), (612.0, -792.0), false).is_none());
+        assert!(table_scale_into_raster((2550, 3300), (612.0, 792.0), (0.0, 0.0), false).is_some());
+        assert!(table_scale_into_raster((2550, 3300), (612.0, 792.0), (0.0, 0.0), true).is_none());
+        assert!(table_scale_into_raster((0, 3300), (612.0, 792.0), (0.0, 0.0), false).is_none());
+        assert!(table_scale_into_raster((2550, 0), (612.0, 792.0), (0.0, 0.0), false).is_none());
+        assert!(table_scale_into_raster((2550, 3300), (0.0, 792.0), (0.0, 0.0), false).is_none());
+        assert!(table_scale_into_raster((2550, 3300), (612.0, 0.0), (0.0, 0.0), false).is_none());
+        assert!(table_scale_into_raster((2550, 3300), (-612.0, 792.0), (0.0, 0.0), false).is_none());
+        assert!(table_scale_into_raster((2550, 3300), (612.0, -792.0), (0.0, 0.0), false).is_none());
     }
 
     #[test]
@@ -727,5 +803,120 @@ mod tests {
         assert!(!read_sideways(&metadata(true, 0)));
         assert!(!read_sideways(&metadata(false, 90)));
         assert!(!read_sideways(&crate::types::Metadata::default()));
+    }
+
+    fn user_table(bottom: f64) -> Table {
+        Table {
+            cells: vec![
+                vec!["Item".to_string(), "Count".to_string()],
+                vec!["Crate".to_string(), "17".to_string()],
+            ],
+            bounding_box: Some(BoundingBox {
+                x0: 50.0,
+                y0: bottom + 300.0,
+                x1: 500.0,
+                y1: bottom + 500.0,
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn table_rectangles_are_counted_from_the_media_box_corner() {
+        for bottom in [0.0_f32, 100.0] {
+            let originals = vec![user_table(f64::from(bottom))];
+            let frame = table_scale_into_raster((1224, 1584), (612.0, 792.0), (0.0, bottom), false).unwrap();
+            let mut moved = originals.clone();
+            move_table_rects(&mut moved, frame);
+            let expected = BoundingBox {
+                x0: 100.0,
+                y0: 600.0,
+                x1: 1000.0,
+                y1: 1000.0,
+            };
+            assert_eq!(moved[0].bounding_box, Some(expected), "bottom {bottom}");
+
+            let mut document = InternalDocument::new("pdf");
+            document.tables = moved;
+            restore_table_rects(&mut document, &originals, frame);
+            assert_eq!(
+                document.tables[0].bounding_box, originals[0].bounding_box,
+                "bottom {bottom}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_page_in_points_counts_its_tables_from_the_media_box_corner() {
+        for bottom in [0.0_f32, 100.0] {
+            let mut tables = vec![user_table(f64::from(bottom))];
+            move_table_rects(&mut tables, points_from_corner((0.0, bottom)));
+            assert_eq!(tables[0].bounding_box, user_table(0.0).bounding_box, "bottom {bottom}");
+        }
+    }
+
+    #[test]
+    fn a_rebuilt_page_places_its_table_from_the_media_box_corner() {
+        let paragraph = |text: &str, top: f32| crate::pdf::structure::types::PdfParagraph {
+            text: text.to_string(),
+            lines: Vec::new(),
+            dominant_font_size: 12.0,
+            heading_level: None,
+            is_bold: false,
+            is_list_item: false,
+            is_code_block: false,
+            is_formula: false,
+            is_page_furniture: false,
+            layout_class: None,
+            layout_region_path: None,
+            ocr_source_spans: Vec::new(),
+            caption_for: None,
+            block_bbox: Some((50.0, top - 12.0, 500.0, top)),
+            word_count: text.split_whitespace().count(),
+        };
+        for bottom in [0.0_f32, 100.0] {
+            let tables = vec![user_table(f64::from(bottom))];
+            let paragraphs = vec![paragraph("Above the table", 550.0), paragraph("Below the table", 100.0)];
+
+            let document = assemble_rebuilt_page(paragraphs, &tables, &[], Some((0.0, bottom)));
+
+            let kinds: Vec<_> = document.elements.iter().map(|element| element.kind).collect();
+            assert_eq!(
+                kinds,
+                [
+                    ElementKind::Paragraph,
+                    ElementKind::Table { table_index: 0 },
+                    ElementKind::Paragraph
+                ],
+                "bottom {bottom}"
+            );
+            assert_eq!(document.elements[1].bbox, tables[0].bounding_box, "bottom {bottom}");
+            assert_eq!(
+                document.tables[0].bounding_box, tables[0].bounding_box,
+                "bottom {bottom}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_turn_of_the_page_route_counts_towards_a_sideways_read() {
+        let correction = |detected: i64, route: i64| {
+            let mut metadata = crate::types::Metadata::default();
+            metadata.additional.insert("auto_rotated".into(), true.into());
+            metadata
+                .additional
+                .insert("orientation_degrees".into(), detected.into());
+            metadata
+                .additional
+                .insert("ocr_page_correction_degrees".into(), route.into());
+            sideways_correction(&metadata)
+        };
+        assert_eq!(correction(270, 0), Some(90));
+        assert_eq!(correction(90, 0), Some(270));
+        assert_eq!(correction(270, 270), None);
+        assert_eq!(correction(90, 90), None);
+        assert_eq!(correction(90, 270), None);
+        assert_eq!(correction(180, 90), Some(270));
+        assert_eq!(correction(180, 270), Some(90));
     }
 }

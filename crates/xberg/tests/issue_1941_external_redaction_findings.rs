@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use xberg::engine::Engine;
-use xberg::engine::seams::CacheBackend;
+use xberg::engine::seams::{CacheBackend, CacheKey};
 use xberg::extractors::security::SecurityLimits;
 use xberg::plugins::PostProcessor;
 use xberg::plugins::processor::builtin::redaction::RedactionProcessor;
@@ -19,12 +19,19 @@ use xberg::types::redaction::PiiCategory;
 use xberg::types::tables::Table;
 use xberg::types::{Chunk, ChunkMetadata, ChunkType};
 use xberg::{
-    ExternalRedactionFinding, ExtractInput, ExtractedDocument, ExtractionConfig, ExtractionResult, RedactionConfig,
-    RedactionOffsetEncoding, extract, extract_with_external_redaction as extract_with_external_redaction_json,
-    redact_external as redact_external_json,
+    ExternalRedactionFinding, ExtractInput, ExtractedDocument, ExtractionConfig, ExtractionResult, OutputFormat,
+    RedactionConfig, RedactionOffsetEncoding, extract,
+    extract_with_external_redaction as extract_with_external_redaction_json, redact_external as redact_external_json,
 };
 
 const MASK: &str = "[REDACTED]";
+
+fn plain_config() -> ExtractionConfig {
+    ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    }
+}
 
 fn run_extraction_test<T, F>(future: F) -> T
 where
@@ -319,14 +326,14 @@ fn should_redact_every_text_field_and_populate_the_report() {
     assert_eq!(output.tables[0].cells[0][1], MASK);
     assert_eq!(
         xberg::table_to_markdown(&output.tables[0]),
-        format!("| Signatory | {MASK} |\n| --- |\n")
+        format!("| Signatory | {MASK} |\n| --- | --- |\n")
     );
     assert_eq!(output.metadata.subject, Some(format!("Agreement with {MASK}")));
     assert_eq!(
         categories(&output),
         HashSet::from([PiiCategory::Custom("PERSON".to_string())])
     );
-    assert_eq!(output.redaction_report.as_ref().expect("report").total_redacted, 8);
+    assert_eq!(output.redaction_report.as_ref().expect("report").total_redacted, 7);
 }
 
 #[test]
@@ -459,6 +466,7 @@ fn should_accept_configured_and_request_findings_at_the_iteration_limit() {
                 max_iterations: 10,
                 ..Default::default()
             }),
+            output_format: OutputFormat::Plain,
             ..Default::default()
         };
         let output = extract_with_external_redaction(
@@ -527,7 +535,10 @@ fn should_apply_only_external_matchers_when_base_redaction_is_absent() {
         .await
         .expect("extraction must succeed");
 
-        assert_eq!(output.results[0].content, format!("{MASK} emailed alice@example.com."));
+        assert_eq!(
+            output.results[0].content,
+            format!("{MASK} emailed alice@example.com.\n")
+        );
     });
 }
 
@@ -545,7 +556,7 @@ fn should_combine_external_findings_with_per_input_redaction() {
 
         let output = extract_with_external_redaction(
             input,
-            &ExtractionConfig::default(),
+            &plain_config(),
             vec![text_finding("PERSON", "Zarnak Quorlim")],
             Some("unicode_code_points"),
             Some(10),
@@ -563,7 +574,7 @@ fn should_isolate_concurrent_external_redaction_scopes() {
         let first = tokio::spawn(async {
             extract_with_external_redaction(
                 ExtractInput::from_bytes(b"Zarnak Quorlim met Blorp Nazzle.".to_vec(), "text/plain", None),
-                &ExtractionConfig::default(),
+                &plain_config(),
                 vec![text_finding("PERSON", "Zarnak Quorlim")],
                 Some("unicode_code_points"),
                 Some(10),
@@ -573,7 +584,7 @@ fn should_isolate_concurrent_external_redaction_scopes() {
         let second = tokio::spawn(async {
             extract_with_external_redaction(
                 ExtractInput::from_bytes(b"Zarnak Quorlim met Blorp Nazzle.".to_vec(), "text/plain", None),
-                &ExtractionConfig::default(),
+                &plain_config(),
                 vec![text_finding("PERSON", "Blorp Nazzle")],
                 Some("unicode_code_points"),
                 Some(10),
@@ -593,7 +604,7 @@ fn should_isolate_concurrent_external_redaction_scopes() {
 
         let ordinary = extract(
             ExtractInput::from_bytes(b"Zarnak Quorlim met Blorp Nazzle.".to_vec(), "text/plain", None),
-            &ExtractionConfig::default(),
+            &plain_config(),
         )
         .await
         .expect("ordinary extraction");
@@ -610,12 +621,12 @@ struct CountingCache {
 
 #[async_trait]
 impl CacheBackend for CountingCache {
-    async fn get(&self, _key: &str) -> xberg::Result<Option<bytes::Bytes>> {
+    async fn get(&self, _key: &CacheKey<'_>) -> xberg::Result<Option<bytes::Bytes>> {
         self.gets.fetch_add(1, Ordering::SeqCst);
         Ok(self.cached.clone().map(bytes::Bytes::from))
     }
 
-    async fn put(&self, _key: &str, _value: Vec<u8>, _ttl: Option<std::time::Duration>) {
+    async fn put(&self, _key: &CacheKey<'_>, _value: Vec<u8>, _ttl: Option<std::time::Duration>) {
         self.puts.fetch_add(1, Ordering::SeqCst);
     }
 }
@@ -627,21 +638,21 @@ struct MemoryCache {
 
 #[async_trait]
 impl CacheBackend for MemoryCache {
-    async fn get(&self, key: &str) -> xberg::Result<Option<bytes::Bytes>> {
+    async fn get(&self, key: &CacheKey<'_>) -> xberg::Result<Option<bytes::Bytes>> {
         Ok(self
             .values
             .lock()
             .expect("memory cache lock")
-            .get(key)
+            .get(key.digest)
             .cloned()
             .map(bytes::Bytes::from))
     }
 
-    async fn put(&self, key: &str, value: Vec<u8>, _ttl: Option<std::time::Duration>) {
+    async fn put(&self, key: &CacheKey<'_>, value: Vec<u8>, _ttl: Option<std::time::Duration>) {
         self.values
             .lock()
             .expect("memory cache lock")
-            .insert(key.to_string(), value);
+            .insert(key.digest.to_string(), value);
     }
 }
 
@@ -651,7 +662,8 @@ fn findings_file_config(path: &std::path::Path) -> ExtractionConfig {
             findings_path: Some(path.to_path_buf()),
             ..Default::default()
         }),
-        ..Default::default()
+        use_cache: true,
+        ..plain_config()
     }
 }
 
@@ -669,6 +681,7 @@ fn should_not_reuse_single_input_cache_when_findings_file_changes() {
             .extract(
                 ExtractInput::from_bytes(b"Zarnak Quorlim".to_vec(), "text/plain", None),
                 &config,
+                &Default::default(),
             )
             .await
             .expect("first extraction");
@@ -679,6 +692,7 @@ fn should_not_reuse_single_input_cache_when_findings_file_changes() {
             .extract(
                 ExtractInput::from_bytes(b"Zarnak Quorlim".to_vec(), "text/plain", None),
                 &config,
+                &Default::default(),
             )
             .await
             .expect("second extraction");
@@ -697,11 +711,17 @@ fn should_not_reuse_batch_cache_when_findings_file_changes() {
         let inputs = || vec![ExtractInput::from_bytes(b"Zarnak Quorlim".to_vec(), "text/plain", None)];
 
         std::fs::write(&path, r#"[{"label":"PERSON","text":"Zarnak"}]"#).expect("first findings");
-        let first = engine.extract_batch(inputs(), &config).await.expect("first batch");
+        let first = engine
+            .extract_batch(inputs(), &config, &Default::default())
+            .await
+            .expect("first batch");
         assert_eq!(first.results[0].content, format!("{MASK} Quorlim"));
 
         std::fs::write(&path, r#"[{"label":"PERSON","text":"Quorlim"}]"#).expect("second findings");
-        let second = engine.extract_batch(inputs(), &config).await.expect("second batch");
+        let second = engine
+            .extract_batch(inputs(), &config, &Default::default())
+            .await
+            .expect("second batch");
         assert_eq!(second.results[0].content, format!("Zarnak {MASK}"));
     });
 }
@@ -719,10 +739,14 @@ fn should_bypass_engine_and_extraction_caches_for_scoped_findings() {
         let output = engine
             .extract_with_external_redaction(
                 ExtractInput::from_bytes(b"Zarnak Quorlim".to_vec(), "text/plain", None),
-                &ExtractionConfig::default(),
+                &ExtractionConfig {
+                    use_cache: true,
+                    ..plain_config()
+                },
                 vec![text_finding("PERSON", "Zarnak Quorlim")],
                 RedactionOffsetEncoding::UnicodeCodePoints,
                 Some(10),
+                &Default::default(),
             )
             .await
             .expect("extraction must succeed");
@@ -734,10 +758,14 @@ fn should_bypass_engine_and_extraction_caches_for_scoped_findings() {
         let second = engine
             .extract_with_external_redaction(
                 ExtractInput::from_bytes(b"Zarnak Quorlim".to_vec(), "text/plain", None),
-                &ExtractionConfig::default(),
+                &ExtractionConfig {
+                    use_cache: true,
+                    ..plain_config()
+                },
                 vec![text_finding("PERSON", "Quorlim")],
                 RedactionOffsetEncoding::UnicodeCodePoints,
                 Some(10),
+                &Default::default(),
             )
             .await
             .expect("second extraction must succeed");
@@ -804,7 +832,7 @@ fn should_reject_uri_input_and_leave_no_scope_after_an_error() {
     run_extraction_test(async {
         let error = extract_with_external_redaction(
             ExtractInput::from_uri("document.txt"),
-            &ExtractionConfig::default(),
+            &plain_config(),
             vec![text_finding("PERSON", "Zarnak")],
             Some("unicode_code_points"),
             Some(10),
@@ -815,7 +843,7 @@ fn should_reject_uri_input_and_leave_no_scope_after_an_error() {
 
         let ordinary = extract(
             ExtractInput::from_bytes(b"Zarnak".to_vec(), "text/plain", None),
-            &ExtractionConfig::default(),
+            &plain_config(),
         )
         .await
         .expect("ordinary extraction after error");
@@ -823,29 +851,28 @@ fn should_reject_uri_input_and_leave_no_scope_after_an_error() {
     });
 }
 
-#[allow(deprecated)] // sets the token through the config field, as 1.x callers do
 #[test]
 fn should_leave_no_scope_after_cancellation() {
     run_extraction_test(async {
         let token = xberg::cancellation::CancellationToken::new();
         token.cancel();
-        let config = ExtractionConfig {
-            cancel_token: Some(token),
-            ..Default::default()
-        };
-        extract_with_external_redaction(
+        let options = xberg::cancellation::ExtractOptions::new().with_cancel(token);
+        let findings_json =
+            serde_json::to_string(&vec![text_finding("PERSON", "Zarnak")]).expect("serialize typed findings");
+        xberg::extract_with_external_redaction_with_options(
             ExtractInput::from_bytes(b"Zarnak".to_vec(), "text/plain", None),
-            &config,
-            vec![text_finding("PERSON", "Zarnak")],
+            &ExtractionConfig::default(),
+            &findings_json,
             Some("unicode_code_points"),
             Some(10),
+            &options,
         )
         .await
         .expect_err("cancelled extraction must fail");
 
         let ordinary = extract(
             ExtractInput::from_bytes(b"Zarnak".to_vec(), "text/plain", None),
-            &ExtractionConfig::default(),
+            &plain_config(),
         )
         .await
         .expect("ordinary extraction after cancellation");

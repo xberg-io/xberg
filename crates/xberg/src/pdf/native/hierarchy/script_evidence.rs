@@ -12,7 +12,9 @@ use crate::pdf::hierarchy::SegmentData;
 
 mod decimal_power;
 mod literal_prime;
+mod owner_index;
 pub(super) use literal_prime::{LiteralPrimeWitness, capture_literal_primes};
+use owner_index::SpanIndex;
 
 // The native SnapBaseSearch already admits `bfs * 0.5`. This private lane uses
 // that domain; the shared core 0.35em script predicate remains unchanged. ~keep
@@ -209,7 +211,7 @@ impl ScriptOwner {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct NativePageSegments {
     pub(crate) segments: Vec<SegmentData>,
     /// The page's push button captions, which layout analysis does not read. ~keep
@@ -439,7 +441,7 @@ fn has_indented_variable_source(base: &TextSpan, script: &TextSpan) -> bool {
         && has_matching_source_evidence_with_leading_offset(base, script, true)
 }
 
-fn has_indented_exponent_context(spans: &[TextSpan], base: &TextSpan, script: &TextSpan) -> bool {
+fn has_indented_exponent_context(index: &SpanIndex<'_>, base: &TextSpan, script: &TextSpan) -> bool {
     if !has_indented_variable_source(base, script) || script.bbox.x >= base.bbox.right() {
         return true;
     }
@@ -449,15 +451,12 @@ fn has_indented_exponent_context(spans: &[TextSpan], base: &TextSpan, script: &T
     let Some(operator_sequence) = script.sequence.checked_add(1) else {
         return false;
     };
-    let mut labels = spans.iter().filter(|span| span.sequence == label_sequence);
-    let mut operators = spans.iter().filter(|span| span.sequence == operator_sequence);
-    let (Some(label), Some(operator)) = (labels.next(), operators.next()) else {
+    let (Some(label), Some(operator)) = (index.unique_span(label_sequence), index.unique_span(operator_sequence))
+    else {
         return false;
     };
     // The raised digit must sit inside a numbered expression with a source-backed continuation. ~keep
-    labels.next().is_none()
-        && operators.next().is_none()
-        && same_context(base, label)
+    same_context(base, label)
         && same_context(base, operator)
         && has_adjacent_source(script, operator)
         && label.text.strip_suffix('.').is_some_and(is_numeric_span)
@@ -560,25 +559,15 @@ fn candidate_bases(
 }
 
 fn complete_run(
-    spans: &[TextSpan],
+    index: &SpanIndex<'_>,
     base: usize,
     first: usize,
     occupied_sequences: &HashSet<usize>,
 ) -> Option<Vec<usize>> {
-    let mut row: Vec<_> = spans
-        .iter()
-        .enumerate()
-        .filter(|(_, span)| {
-            baseline(span).to_bits() == baseline(&spans[first]).to_bits()
-                && span.font_size.to_bits() == spans[first].font_size.to_bits()
-                && span.bbox.x >= spans[first].bbox.x
-        })
-        .map(|(index, _)| index)
-        .collect();
-    row.sort_by(|&left, &right| spans[left].bbox.x.total_cmp(&spans[right].bbox.x));
+    let spans = index.spans;
     let mut members = Vec::new();
     let mut right = spans[first].bbox.x;
-    for index in row {
+    for index in index.row_from(first) {
         let span = &spans[index];
         if span.bbox.x - right > spans[base].font_size * super::INLINE_SCRIPT_MAX_SUFFIX_GAP_EM {
             break;
@@ -627,39 +616,45 @@ fn is_complete_numeric_suffix(
             .all(|pair| has_adjacent_source(&spans[pair[0]], &spans[pair[1]]))
 }
 
-fn has_stacked_counterpart(spans: &[TextSpan], base: usize, members: &[usize]) -> bool {
-    let base = &spans[base];
-    spans.iter().any(|lower| {
-        let shift = baseline(base) - baseline(lower);
-        let ratio = lower.font_size / base.font_size;
-        // Opposing geometry invalidates the attachment proof even when semantic or style metadata differs. ~keep
-        super::has_valid_span_geometry(lower)
-            && super::has_same_rotation(base, lower)
-            && (super::INLINE_SCRIPT_MIN_FONT_RATIO..=super::INLINE_SCRIPT_MAX_FONT_RATIO).contains(&ratio)
-            && shift > 0.0
-            && shift <= base.font_size * ROW_CANDIDATE_MAX_SHIFT_EM
-            && members
-                .iter()
-                .any(|&member| lower.bbox.x < spans[member].bbox.right() && lower.bbox.right() > spans[member].bbox.x)
+fn has_stacked_counterpart(index: &SpanIndex<'_>, base: usize, members: &[usize]) -> bool {
+    let base = &index.spans[base];
+    let limit = base.font_size * ROW_CANDIDATE_MAX_SHIFT_EM;
+    // Both bounds compare the shift computed below, at the ends of a baseline range. ~keep
+    let window = |low: f32, high: f32| baseline(base) - low > 0.0 && baseline(base) - high <= limit;
+    members.iter().any(|&member| {
+        let member = &index.spans[member];
+        index.any_within((member.bbox.x, member.bbox.right()), window, |_, lower| {
+            let shift = baseline(base) - baseline(lower);
+            let ratio = lower.font_size / base.font_size;
+            // Opposing geometry invalidates the attachment proof even when semantic or style metadata differs. ~keep
+            super::has_same_rotation(base, lower)
+                && (super::INLINE_SCRIPT_MIN_FONT_RATIO..=super::INLINE_SCRIPT_MAX_FONT_RATIO).contains(&ratio)
+                && shift > 0.0
+                && shift <= limit
+                && lower.bbox.x < member.bbox.right()
+                && lower.bbox.right() > member.bbox.x
+        })
     })
 }
 
-fn has_unclaimed_cohort_record(spans: &[TextSpan], base: usize, members: &[usize]) -> bool {
+fn has_unclaimed_cohort_record(index: &SpanIndex<'_>, base: usize, members: &[usize]) -> bool {
     let Some((&first, &last)) = members.first().zip(members.last()) else {
         return true;
     };
-    let base = &spans[base];
+    let base = &index.spans[base];
     let gap = base.font_size * super::INLINE_SCRIPT_MAX_SUFFIX_GAP_EM;
-    let left = spans[first].bbox.x - gap;
-    let right = spans[last].bbox.right() + gap;
+    let left = index.spans[first].bbox.x - gap;
+    let right = index.spans[last].bbox.right() + gap;
+    let lowest = base.font_size * crate::script_run::SCRIPT_RUN_MAX_BASELINE_FONT_FACTOR;
+    let highest = base.font_size * ROW_CANDIDATE_MAX_SHIFT_EM;
+    let window = |low: f32, high: f32| high - baseline(base) > lowest && low - baseline(base) <= highest;
     // A different font or role cannot hide a missing member, including an overlapping decimal point. ~keep
-    spans.iter().enumerate().any(|(index, span)| {
+    index.any_within((left, right), window, |candidate, span| {
         let shift = baseline(span) - baseline(base);
-        !members.contains(&index)
-            && super::has_valid_span_geometry(span)
+        !members.contains(&candidate)
             && super::has_same_rotation(base, span)
-            && shift > base.font_size * crate::script_run::SCRIPT_RUN_MAX_BASELINE_FONT_FACTOR
-            && shift <= base.font_size * ROW_CANDIDATE_MAX_SHIFT_EM
+            && shift > lowest
+            && shift <= highest
             && span.bbox.x <= right
             && span.bbox.right() >= left
     })
@@ -682,6 +677,7 @@ fn collect_owners(spans: &[TextSpan], projected: &[SegmentData]) -> Vec<ScriptOw
     let mut claimed = HashSet::new();
     let occupied_sequences = spans.iter().map(|span| span.sequence).collect();
     let notes = super::super::text::numeric_notes(spans);
+    let index = SpanIndex::new(spans);
     for (first, _) in spans.iter().enumerate().filter(|(_, span)| compact_marker(span)) {
         if claimed.contains(&first) {
             continue;
@@ -692,13 +688,13 @@ fn collect_owners(spans: &[TextSpan], projected: &[SegmentData]) -> Vec<ScriptOw
         let [base] = candidates.as_slice() else {
             continue;
         };
-        if !has_indented_exponent_context(spans, &spans[*base], &spans[first]) {
+        if !has_indented_exponent_context(&index, &spans[*base], &spans[first]) {
             continue;
         }
-        let Some(members) = complete_run(spans, *base, first, &occupied_sequences) else {
+        let Some(members) = complete_run(&index, *base, first, &occupied_sequences) else {
             continue;
         };
-        if has_stacked_counterpart(spans, *base, &members) || has_unclaimed_cohort_record(spans, *base, &members) {
+        if has_stacked_counterpart(&index, *base, &members) || has_unclaimed_cohort_record(&index, *base, &members) {
             continue;
         }
         if members.iter().any(|&member| {
@@ -735,13 +731,27 @@ fn collect_owners(spans: &[TextSpan], projected: &[SegmentData]) -> Vec<ScriptOw
     owners
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Makes the next segment read on this thread ask for a stop first, standing in for a time
+    /// limit that ends between the earlier page loops and this one.
+    pub(crate) static STOP_BEFORE_SEGMENT_CARRIERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub(crate) fn extract_all_segment_carriers(
     doc: &super::NativeDocument,
     artifacts: ArtifactRetention,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> crate::pdf::error::Result<(Vec<NativePageSegments>, bool)> {
-    let _span = tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::segment_carriers").entered();
+    let _span = tracing::debug_span!(target: "xberg::pdf", "xberg.pdf.segment_carriers").entered();
+    #[cfg(test)]
+    if STOP_BEFORE_SEGMENT_CARRIERS.take()
+        && let Some(token) = cancel
+    {
+        token.request_stop();
+    }
     if let Some(page_roles) = super::structure_tree_page_roles(doc)? {
-        let pages = super::read_pages(page_roles.len(), |page| {
+        let pages = super::read_pages(page_roles.len(), cancel, |page| {
             extract_page(doc, page, &page_roles[page], artifacts, ScriptGeometry::Preserve)
         })?;
         super::log_structure_tree_roles(&pages, |page| {
@@ -759,7 +769,7 @@ pub(crate) fn extract_all_segment_carriers(
         .page_count()
         .map_err(|error| crate::pdf::error::PdfError::TextExtractionFailed(error.to_string()))?;
     let no_roles = HashMap::new();
-    let pages = super::read_pages(count, |page| {
+    let pages = super::read_pages(count, cancel, |page| {
         extract_page(doc, page, &no_roles, artifacts, ScriptGeometry::Preserve)
     })?;
     Ok((pages, false))

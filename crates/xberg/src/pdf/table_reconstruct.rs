@@ -60,6 +60,21 @@ use super::hierarchy::{SegmentData, has_oblique_overlay};
 #[cfg(feature = "pdf")]
 use super::structure::lines::{leading_opener_touches, segments_are_touching, trailing_marker_touches};
 
+/// Confidence given to a word read from the text layer. Native text carries no recognition score.
+#[cfg(feature = "pdf")]
+const NATIVE_WORD_CONFIDENCE: f64 = 95.0;
+
+/// Largest coordinate or extent a word made from a segment takes. It is far beyond any page, and
+/// low enough that adding two of them cannot overflow a `u32`. ~keep
+#[cfg(feature = "pdf")]
+const MAX_WORD_COORD: u32 = u32::MAX / 4;
+
+/// Round a page measurement to a word coordinate within `0..=MAX_WORD_COORD`.
+#[cfg(feature = "pdf")]
+fn word_coord(value: f32) -> u32 {
+    (value.round().max(0.0) as u32).min(MAX_WORD_COORD)
+}
+
 /// Convert a PDF `SegmentData` to an `HocrWord` for table reconstruction, adding
 /// `advance_offset`/`top_offset` to the segment's upright-frame position before
 /// clamping to the unsigned `HocrWord` fields.
@@ -95,14 +110,14 @@ use super::structure::lines::{leading_opener_touches, segments_are_touching, tra
 #[cfg(feature = "pdf")]
 fn segment_to_hocr_word_lifted(seg: &SegmentData, page_height: f32, advance_offset: f32, top_offset: f32) -> HocrWord {
     let (advance, cross) = seg.upright_origin();
-    let top_image = (page_height - (cross + seg.height) + top_offset).round().max(0.0) as u32;
+    let top_image = word_coord(page_height - (cross + seg.height) + top_offset);
     HocrWord {
         text: seg.text.clone(),
-        left: (advance + advance_offset).round().max(0.0) as u32,
+        left: word_coord(advance + advance_offset),
         top: top_image,
-        width: seg.width.round().max(0.0) as u32,
-        height: seg.height.round().max(0.0) as u32,
-        confidence: 95.0,
+        width: word_coord(seg.width),
+        height: word_coord(seg.height),
+        confidence: NATIVE_WORD_CONFIDENCE,
     }
 }
 
@@ -158,8 +173,8 @@ fn split_segment_to_words_lifted(
     // below advances along via `frac_start * seg.width` — consistent
     // whether or not the run is rotated.
     let (advance, cross) = seg.upright_origin();
-    let top_image = (page_height - (cross + seg.height) + top_offset).round().max(0.0) as u32;
-    let seg_height = seg.height.round().max(0.0) as u32;
+    let top_image = word_coord(page_height - (cross + seg.height) + top_offset);
+    let seg_height = word_coord(seg.height);
 
     let mut search_start = 0;
     let spans: Vec<(&str, usize)> = text
@@ -172,8 +187,8 @@ fn split_segment_to_words_lifted(
         .collect();
     if let Some(fields) = fixed_width_fortran_fields(&seg.text, seg.is_monospace) {
         let (advance, cross) = seg.upright_origin();
-        let top_image = (page_height - (cross + seg.height) + top_offset).round().max(0.0) as u32;
-        let seg_height = seg.height.round().max(0.0) as u32;
+        let top_image = word_coord(page_height - (cross + seg.height) + top_offset);
+        let seg_height = word_coord(seg.height);
         return fields
             .into_iter()
             .map(|(start, end, text)| {
@@ -181,11 +196,11 @@ fn split_segment_to_words_lifted(
                 let frac_width = (end - start) as f32 / total_bytes;
                 HocrWord {
                     text,
-                    left: (advance + advance_offset + frac_start * seg.width).round().max(0.0) as u32,
+                    left: word_coord(advance + advance_offset + frac_start * seg.width),
                     top: top_image,
-                    width: (frac_width * seg.width).round().max(1.0) as u32,
+                    width: word_coord((frac_width * seg.width).max(1.0)),
                     height: seg_height,
-                    confidence: 95.0,
+                    confidence: NATIVE_WORD_CONFIDENCE,
                 }
             })
             .collect();
@@ -197,8 +212,8 @@ fn split_segment_to_words_lifted(
         let visible_width = crate::rendering::table_scripts::script_free_byte_len(word);
         let frac_start = visible_offset as f32 / total_bytes;
         let frac_width = visible_width as f32 / total_bytes;
-        let left = (advance + advance_offset + frac_start * seg.width).round().max(0.0) as u32;
-        let mut width = (frac_width * seg.width).round().max(1.0) as u32;
+        let left = word_coord(advance + advance_offset + frac_start * seg.width);
+        let mut width = word_coord((frac_width * seg.width).max(1.0));
         // A turned run's words are placed proportionally by byte count, where the whitespace
         // between them takes an average glyph's width. That overstates the real space so a
         // multi-word cell in a turned table can split into columns. Give each word but the
@@ -207,7 +222,7 @@ fn split_segment_to_words_lifted(
             && let Some(&(_, next_offset)) = spans.get(index + 1)
         {
             let gap = next_offset.saturating_sub(offset + word.len()) as f32;
-            width += (gap * 0.5 * seg.width / total_bytes).round().max(0.0) as u32;
+            width = (width + word_coord(gap * 0.5 * seg.width / total_bytes)).min(MAX_WORD_COORD);
         }
         words.push(HocrWord {
             text: word.to_string(),
@@ -215,7 +230,7 @@ fn split_segment_to_words_lifted(
             top: top_image,
             width,
             height: seg_height,
-            confidence: 95.0,
+            confidence: NATIVE_WORD_CONFIDENCE,
         });
     }
 
@@ -510,8 +525,8 @@ fn merge_touching_segment_boundaries(
 fn merge_hocr_words(prev: HocrWord, next: HocrWord) -> HocrWord {
     let left = prev.left.min(next.left);
     let top = prev.top.min(next.top);
-    let right = (prev.left + prev.width).max(next.left + next.width);
-    let bottom = (prev.top + prev.height).max(next.top + next.height);
+    let right = prev.right().max(next.right());
+    let bottom = prev.bottom().max(next.bottom());
 
     let mut text = prev.text;
     text.push_str(&next.text);
@@ -849,7 +864,7 @@ fn post_process_table_inner(
     } else {
         Vec::new()
     };
-    let has_header = !header_rows.is_empty();
+    let has_header = !header_rows.is_empty() || first_row_heads_the_values_below(&table);
     let mut data_rows = table[data_start..].to_vec();
 
     if header_rows.len() > MAX_MERGED_HEADER_ROWS {
@@ -1535,10 +1550,19 @@ fn post_process_table_inner(
     let numeric_columns: Vec<bool> = (0..processed[0].len())
         .map(|col| column_is_numeric_for_normalization(&processed, col))
         .collect();
+    let sign_columns: Vec<bool> = (0..processed[0].len())
+        .map(|col| next_column_holds_only_signed_numbers(&processed, col))
+        .collect();
 
     for row in processed.iter_mut().skip(1) {
-        for (col, cell) in row.iter_mut().enumerate() {
-            if numeric_columns.get(col).copied().unwrap_or(false) {
+        for col in 0..row.len() {
+            let signs_next = sign_columns.get(col).copied().unwrap_or(false)
+                && is_lone_dash_cell(row[col].trim())
+                && row.get(col + 1).is_some_and(|next| !next.trim().is_empty());
+            let cell = &mut row[col];
+            if signs_next {
+                *cell = "-".to_string();
+            } else if numeric_columns.get(col).copied().unwrap_or(false) {
                 normalize_data_cell(cell);
             } else {
                 let trimmed = cell.trim().to_string();
@@ -1599,6 +1623,7 @@ fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {
         return 1;
     }
     let first_numeric_row = earliest_data_row_before(table, first_numeric_row);
+    let first_numeric_row = before_misread_code_rows(table, first_numeric_row);
     if !layout_guided
         && first_numeric_row > 0
         && table.get(first_numeric_row).is_some_and(|row| {
@@ -1661,6 +1686,42 @@ fn earliest_data_row_before(table: &[Vec<String>], first_numeric_row: usize) -> 
                 .count()
                 >= required
         })
+        .unwrap_or(first_numeric_row)
+}
+
+/// Rows that must open with one code shape before a row above them counts as a misread one.
+const CODE_ROW_MIN_REPEATS: usize = 3;
+
+/// The shape of a code of ASCII capitals and digits, such as `99H` for `01H`, with each `O` taken
+/// as the zero it can be misread from. `None` without a capital that is no `O`, or without a digit.
+fn code_shape(cell: &str) -> Option<String> {
+    let shape: String = cell
+        .trim()
+        .chars()
+        .map(|c| if c.is_ascii_digit() || c == 'O' { '9' } else { c })
+        .collect();
+    let is_code = shape.chars().all(|c| c == '9' || c.is_ascii_uppercase())
+        && shape.contains('9')
+        && shape.contains(|c: char| c.is_ascii_uppercase());
+    is_code.then_some(shape)
+}
+
+/// OCR reads the code `00H` as `OOH`. Such a row holds no digit, so the digit count takes it as
+/// the last line of the header. It is data when its first cell has the shape of the codes that
+/// open the rows below. ~keep
+fn before_misread_code_rows(table: &[Vec<String>], first_numeric_row: usize) -> usize {
+    let shape = |row: usize| table.get(row)?.first().and_then(|cell| code_shape(cell));
+    let Some(code) = shape(first_numeric_row) else {
+        return first_numeric_row;
+    };
+    let repeats = |row: usize| shape(row).as_ref() == Some(&code);
+    if !(first_numeric_row..first_numeric_row + CODE_ROW_MIN_REPEATS).all(repeats) {
+        return first_numeric_row;
+    }
+    (0..first_numeric_row)
+        .rev()
+        .take_while(|&row| repeats(row))
+        .last()
         .unwrap_or(first_numeric_row)
 }
 
@@ -1790,6 +1851,18 @@ fn row_reads_as_year_header(row: &[String]) -> bool {
             cell.strip_prefix("Year ")
                 .is_some_and(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
         })
+}
+
+/// Whether the first row holds column labels over values. Period labels that carry digits
+/// (`Metric | FY 2021 | FY 2022`) count as numeric cells, so such a row looks like data. ~keep
+pub(crate) fn first_row_heads_the_values_below(table: &[Vec<String>]) -> bool {
+    let [first, second, ..] = table else {
+        return false;
+    };
+    let (Some((corner, labels)), Some((_, values))) = (first.split_first(), second.split_first()) else {
+        return false;
+    };
+    !corner.chars().any(|character| character.is_ascii_digit()) && row_reads_as_structural_period_header(labels, values)
 }
 
 /// A neutral period-header row is identified by its relationship to the first amount row, not by
@@ -3996,6 +4069,26 @@ fn is_lone_dash_cell(text: &str) -> bool {
     matches!(text, "-" | "\u{2014}" | "\u{2013}" | "\u{2212}")
 }
 
+/// Whether the column after `col` holds numbers only in data rows where `col` holds no value
+/// of its own, and at least one of those rows holds a lone dash. Such a dash is the minus sign of
+/// the number beside it, printed in a column of its own, and not a nil value: a column of amounts
+/// is also filled in rows where the one before it holds a number. A row with an empty cell before
+/// its number does not decide, so one dash that OCR missed does not erase the others.
+fn next_column_holds_only_signed_numbers(table: &[Vec<String>], col: usize) -> bool {
+    let mut signed = false;
+    for row in table.iter().skip(1) {
+        let Some(next) = row.get(col + 1).map(|cell| cell.trim()).filter(|cell| !cell.is_empty()) else {
+            continue;
+        };
+        let sign = row[col].trim();
+        if !next.starts_with(|c: char| c.is_ascii_digit()) || !(sign.is_empty() || is_lone_dash_cell(sign)) {
+            return false;
+        }
+        signed |= !sign.is_empty();
+    }
+    signed
+}
+
 /// Whether `text` — already run through [`normalize_dash_glyphs_and_spacing`] — is a bare
 /// numeric literal: an optional leading `-`, a mantissa as [`is_numeric_mantissa`] reads it, and
 /// an optional exponent (`e`/`E`, optional sign, one or more digits). Anything containing a
@@ -4074,6 +4167,24 @@ mod tests {
             text_style: None,
             inferred_space_offsets: Vec::new(),
         }
+    }
+
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn word_geometry_from_a_segment_is_capped_at_the_coordinate_limit() {
+        let seg = make_seg("Hello", 1.0e12, -1.0e12, 1.0e12, 1.0e12);
+        let word = &split_segment_to_words(&seg, 800.0)[0];
+        assert_eq!(
+            (word.left, word.top, word.width, word.height),
+            (MAX_WORD_COORD, 800, MAX_WORD_COORD, MAX_WORD_COORD)
+        );
+
+        let seg = make_seg("Col A", 1.0e12, 500.0, 1.0e12, 12.0);
+        let words = split_segment_to_words(&seg, 800.0);
+        assert_eq!(
+            words.iter().map(|word| word.left).collect::<Vec<_>>(),
+            vec![MAX_WORD_COORD; 2]
+        );
     }
 
     #[cfg(feature = "pdf")]
@@ -4725,6 +4836,31 @@ mod tests {
                 &["Refund", "", "300", "2000"],
             ]);
             assert_eq!(find_data_start(&table, true), 1, "{balance}");
+        }
+    }
+
+    #[test]
+    fn a_code_misread_without_digits_opens_the_data() {
+        let table = |codes: [&str; 4]| -> Vec<Vec<String>> {
+            [
+                ["", "", "Table 3-12.", "Encoding of Descriptors"],
+                ["Value", "Type", "", "Description"],
+                [codes[0], "General", "", "Null descriptor"],
+                [codes[1], "TLB: 4", "", "KByte pages, 4-way"],
+                [codes[2], "TLB: 4", "", "MByte pages, fully associative"],
+                [codes[3], "TLB: 4", "", "KByte pages, 64 entries"],
+            ]
+            .iter()
+            .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+            .collect()
+        };
+
+        for layout_guided in [false, true] {
+            let start = |codes| find_data_start(&table(codes), layout_guided);
+            assert_eq!(start(["OOH", "01H", "02H", "03H"]), 2);
+            assert_eq!(start(["Code", "01H", "02H", "03H"]), 3, "a label stays in the header");
+            assert_eq!(start(["ISO", "100", "200", "400"]), 3, "plain numbers are no codes");
+            assert_eq!(start(["OOH", "01H", "02K", "03H"]), 3, "the shape must repeat");
         }
     }
 
@@ -7334,6 +7470,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_minus_sign_in_a_column_of_its_own_is_kept() {
+        let row = |cells: [&str; 5]| cells.map(str::to_string).to_vec();
+        let table = vec![
+            row(["Item", "Amount", "Level", "Mark", ""]),
+            row(["Harbour", "2.29", "2.16", "\u{2212}", "2.45"]),
+            row(["Meadow", "3.42", "8.29", "9.58", ""]),
+            row(["Quarry", "5.55", "5.42", "-", "8.71"]),
+            row(["Orchard", "6.68", "2.55", "6.84", ""]),
+            row(["Lighthouse", "8.81", "8.68", "-", ""]),
+            row(["Windmill", "1.04", "4.10", "", "5.97"]),
+        ];
+        let processed = post_process_table(table, false, false).expect("amount table must be accepted");
+        assert_eq!(processed[1], row(["Harbour", "2.29", "2.16", "-", "2.45"]));
+        assert_eq!(processed[3], row(["Quarry", "5.55", "5.42", "-", "8.71"]));
+        assert_eq!(processed[5], row(["Lighthouse", "8.81", "8.68", "", ""]));
+        assert_eq!(processed[6], row(["Windmill", "1.04", "4.10", "", "5.97"]));
+    }
+
     /// Commas count as thousands separators only in groups of three digits after a first
     /// group of one to three digits (xberg-io/xberg#1914).
     #[test]
@@ -7730,6 +7885,32 @@ mod tests {
             };
             assert_eq!(processed[1], expected);
         }
+    }
+
+    #[test]
+    fn a_first_row_of_labels_with_digits_is_the_header_and_a_data_row_is_not() {
+        let row = |cells: [&str; 4]| cells.map(String::from).to_vec();
+        let body = [
+            row(["Cash", "1,204", "1,263", "1,322"]),
+            row(["Inventory", "1,521", "1,580", "1,639"]),
+        ];
+        for header in [
+            ["Metric", "FY 2021", "FY 2022", "FY 2023"],
+            ["", "Q1", "Q2", "Q3"],
+            ["Metric", "2021", "2022", "2023"],
+        ] {
+            let table = [&[row(header)], &body[..]].concat();
+            assert!(first_row_heads_the_values_below(&table), "{header:?}");
+        }
+        assert!(!first_row_heads_the_values_below(&body));
+        let dated = [
+            row(["2020", "FY 2021", "FY 2022", "FY 2023"]),
+            row(["2021", "1", "2", "3"]),
+        ];
+        assert!(
+            !first_row_heads_the_values_below(&dated),
+            "the first column holds a value"
+        );
     }
 
     #[test]

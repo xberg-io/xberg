@@ -160,38 +160,6 @@ impl PathGraphicsState {
     }
 }
 
-/// Graphics state stack using [`PathGraphicsState`]; save/restore clones it, allocating only while a dash is set.
-pub(crate) struct PathGraphicsStateStack {
-    stack: Vec<PathGraphicsState>,
-}
-
-impl PathGraphicsStateStack {
-    pub fn new() -> Self {
-        Self {
-            stack: vec![PathGraphicsState::new()],
-        }
-    }
-
-    pub fn current(&self) -> &PathGraphicsState {
-        self.stack.last().expect("Stack should never be empty")
-    }
-
-    pub fn current_mut(&mut self) -> &mut PathGraphicsState {
-        self.stack.last_mut().expect("Stack should never be empty")
-    }
-
-    pub fn save(&mut self) {
-        let state = self.current().clone();
-        self.stack.push(state);
-    }
-
-    pub fn restore(&mut self) {
-        if self.stack.len() > 1 {
-            self.stack.pop();
-        }
-    }
-}
-
 /// The dash pattern as drawn, in page space, or `None` when it paints a solid line: an empty array,
 /// lengths that are negative or non-finite, a collapsed CTM scale, or gaps of zero length (§8.4.3.6).
 fn visible_dash((array, phase): &(Vec<f32>, f32), scale: f32) -> Option<(Vec<f32>, f32)> {
@@ -340,6 +308,8 @@ pub struct PathExtractor {
     /// inherits the layer already in effect. The top entry is therefore
     /// always the active layer, making `current_layer` O(1).
     oc_layer_stack: Vec<Option<String>>,
+    /// Entries of `oc_layer_stack` below this belong to an enclosing content stream. ~keep
+    oc_layer_floor: usize,
 }
 
 /// Resources, XObject name cache, and ExtGState caches of the scope a Form XObject replaced.
@@ -374,12 +344,13 @@ impl PathExtractor {
             resources: None,
             xobject_processing_stack: Vec::new(),
             processed_xobjects: std::collections::HashMap::new(),
-            max_xobject_depth: 100,
+            max_xobject_depth: crate::limits::ResourceLimits::default().max_form_depth as usize,
             cached_xobject_dict: None,
             extgstate_cache: PathExtGStateCache::default(),
             failed_path_references: std::sync::Mutex::default(),
             path_recovery_epoch: 0,
             oc_layer_stack: Vec::new(),
+            oc_layer_floor: 0,
         }
     }
 
@@ -404,7 +375,14 @@ impl PathExtractor {
     /// No-op if the stack is empty — keeps extraction robust against PDFs
     /// with unbalanced markers.
     pub fn pop_oc_layer(&mut self) {
-        self.oc_layer_stack.pop();
+        if self.oc_layer_stack.len() > self.oc_layer_floor {
+            self.oc_layer_stack.pop();
+        }
+    }
+
+    /// Keep `EMC` from popping entries below `floor`; returns the previous floor.
+    pub(crate) fn set_oc_layer_floor(&mut self, floor: usize) -> usize {
+        std::mem::replace(&mut self.oc_layer_floor, floor)
     }
 
     /// Current marked-content nesting depth. Paired with [`truncate_oc_layers`]
@@ -662,6 +640,11 @@ impl PathExtractor {
             layer: self.current_layer(),
             clip_region: self.active_clip().key_bits(),
         }
+    }
+
+    /// Replace the number of Forms read inside one another.
+    pub(crate) fn set_max_form_depth(&mut self, depth: u32) {
+        self.max_xobject_depth = depth as usize;
     }
 
     pub(crate) fn can_process_xobject(&self, xobject_ref: crate::object::ObjectRef) -> bool {

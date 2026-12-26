@@ -10,8 +10,8 @@
 //! constructor (e.g. [`crate::XbergError::embedding`] or
 //! [`crate::XbergError::reranking`]) — so callers keep their module-tagged error
 //! variant without this module needing to know which capability it serves.
-//! ONNX-Runtime-missing failures are reported as [`crate::XbergError::MissingDependency`]
-//! regardless of the caller.
+//! An ONNX Runtime library that cannot be resolved or loaded is reported as
+//! [`crate::XbergError::MissingDependency`] regardless of the caller.
 //!
 //! The tokenizer configuration (`configure_tokenizer`, `add_declared_special_tokens`,
 //! `check_special_token_room` and `check_pair_truncation`) is derived from fastembed-rs
@@ -25,6 +25,7 @@
 #[cfg(onnx_retrieval)]
 use crate::core::config::DownloadProgress;
 use crate::ort_options::OrtSessionOptions;
+use crate::ort_options::intra_thread_count;
 #[cfg(onnx_retrieval)]
 use crate::ort_options::ort_session_options;
 #[cfg(any(test, onnx_retrieval))]
@@ -33,74 +34,16 @@ use std::path::Path;
 use std::path::PathBuf;
 
 #[cfg(onnx_retrieval)]
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct OnnxAccelerationCacheKey {
-    provider: crate::core::config::acceleration::ExecutionProviderType,
-    device_id: u32,
-}
+pub(crate) use crate::ort_options::OnnxAccelerationCacheKey;
 
 #[cfg(onnx_retrieval)]
-impl OnnxAccelerationCacheKey {
-    pub(crate) fn new(acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>) -> Self {
-        let provider = crate::ort_discovery::resolve_execution_provider(acceleration);
-        Self::from_resolved(provider, acceleration.map_or(0, |config| config.device_id))
-    }
-
-    pub(crate) fn from_resolved(
-        provider: crate::core::config::acceleration::ExecutionProviderType,
-        configured_device_id: u32,
-    ) -> Self {
-        let device_id = match provider {
-            crate::core::config::acceleration::ExecutionProviderType::Cuda
-            | crate::core::config::acceleration::ExecutionProviderType::TensorRt => configured_device_id,
-            _ => 0,
-        };
-        Self { provider, device_id }
-    }
-}
+pub(crate) mod family;
 
 /// A module-specific error constructor, e.g. `crate::XbergError::embedding::<String>`.
 ///
 /// Threaded through the fallible helpers so each caller keeps its own
 /// module-tagged [`crate::XbergError`] variant.
 pub(crate) type ErrCtor = fn(String) -> crate::XbergError;
-
-/// Returns installation instructions for ONNX Runtime.
-pub(crate) fn onnx_runtime_install_message() -> String {
-    #[cfg(all(windows, target_env = "gnu"))]
-    {
-        return "ONNX Runtime is not supported on Windows MinGW builds. \
-        ONNX Runtime requires MSVC toolchain. \
-        Please use Windows MSVC builds or disable ONNX-backed features."
-            .to_string();
-    }
-
-    #[cfg(not(all(windows, target_env = "gnu")))]
-    {
-        "ONNX Runtime is required for this functionality. \
-        Install: \
-        macOS: 'brew install onnxruntime', \
-        Linux (Ubuntu/Debian): 'apt install libonnxruntime libonnxruntime-dev', \
-        Linux (Fedora): 'dnf install onnxruntime onnxruntime-devel', \
-        Linux (Arch): 'pacman -S onnxruntime', \
-        Windows (MSVC): Download from https://github.com/microsoft/onnxruntime/releases and add to PATH. \
-        \
-        Alternatively, set ORT_DYLIB_PATH environment variable to the ONNX Runtime library path."
-            .to_string()
-    }
-}
-
-/// Check if an error message looks like an ONNX Runtime missing dependency.
-pub(crate) fn looks_like_ort_error(msg: &str) -> bool {
-    msg.contains("onnxruntime")
-        || msg.contains("ORT")
-        || msg.contains("libonnxruntime")
-        || msg.contains("onnxruntime.dll")
-        || msg.contains("Unable to load")
-        || msg.contains("library load failed")
-        || msg.contains("attempting to load")
-        || msg.contains("An error occurred while")
-}
 
 /// Convert a panic payload to a string message.
 pub(crate) fn panic_to_string(payload: Box<dyn std::any::Any + Send>) -> String {
@@ -110,16 +53,6 @@ pub(crate) fn panic_to_string(payload: Box<dyn std::any::Any + Send>) -> String 
         s.clone()
     } else {
         "Unknown panic".to_string()
-    }
-}
-
-/// Map a failure message to either `MissingDependency` (when it looks like an ORT
-/// load failure) or the caller's module-specific error.
-fn ort_missing_or(err: ErrCtor, msg: String) -> crate::XbergError {
-    if looks_like_ort_error(&msg) {
-        crate::XbergError::MissingDependency(format!("ONNX Runtime - {}", onnx_runtime_install_message()))
-    } else {
-        err(msg)
     }
 }
 
@@ -147,12 +80,11 @@ pub(crate) struct DownloadedModel {
 /// cross-process advisory lock, and self-heals stale `.lock`/`.part` files.
 ///
 /// `manifest` is the module's checked-in `presets.sha256sum` (compiled in via
-/// `include_str!`). Every downloaded file whose repo-relative path appears in the
-/// manifest is verified against its pinned SHA-256 and the download fails on a
-/// mismatch (fail-closed against a tampered/rolled-back mirror). Files absent from
-/// the manifest — `Custom` repos, which ship no manifest — are downloaded without
-/// verification, preserving the existing behaviour for user-supplied models. Pass
-/// `None` to skip verification entirely.
+/// `include_str!`). A supplied manifest must list every file that is resolved, each
+/// of which is verified against its pinned SHA-256; the download fails on an
+/// unlisted file or a mismatch (fail-closed against a tampered/rolled-back mirror).
+/// `None` means the repository is caller-managed (`Custom` models) and nothing is
+/// verified.
 ///
 /// `progress` carries the capability config's `show_download_progress` setting down to the
 /// Hugging Face client, so every file this helper fetches honours it (#279).
@@ -183,7 +115,7 @@ pub(crate) fn download_model_files(
         Ok(result) => result,
         Err(payload) => {
             let panic_msg = panic_to_string(payload);
-            Err(ort_missing_or(err, format!("Model download panicked: {panic_msg}")))
+            Err(err(format!("Model download panicked: {panic_msg}")))
         }
     }
 }
@@ -199,6 +131,7 @@ pub(crate) fn download_model_files(
 ///
 /// Returns the local cache path plus the repo-relative path that actually
 /// resolved, so the caller can look that path up in the sha256 manifest.
+/// A failure reports the most serious [`CompanionMiss`] of the candidates.
 #[cfg(onnx_retrieval)]
 fn fetch_companion(
     repo_name: &str,
@@ -208,17 +141,17 @@ fn fetch_companion(
     cache_directory: Option<&Path>,
     progress: DownloadProgress,
     manifest: &[(String, String)],
-) -> Result<(PathBuf, String), String> {
+) -> Result<(PathBuf, String), (CompanionMiss, String)> {
     let candidates: Vec<String> = match model_dir {
         Some(dir) if !dir.is_empty() => vec![format!("{dir}/{file_name}"), file_name.to_string()],
         _ => vec![file_name.to_string()],
     };
-    let mut last_err = String::new();
+    let mut worst = (CompanionMiss::Absent, String::new());
     for candidate in candidates {
         let expected = match manifest_checksum(manifest, &candidate) {
             Ok(expected) => expected,
             Err(error) => {
-                last_err = error;
+                worst = (CompanionMiss::Failed, error);
                 continue;
             }
         };
@@ -231,15 +164,95 @@ fn fetch_companion(
             progress,
         ) {
             Ok(path) => return Ok((path, candidate)),
-            Err(e) => last_err = e,
+            Err(error) => {
+                let miss = CompanionMiss::of_candidate(&error, repo_name, &candidate, revision, cache_directory);
+                if miss >= worst.0 {
+                    worst = (miss, error.to_string());
+                }
+            }
         }
     }
-    Err(last_err)
+    Err(worst)
+}
+
+/// Why a companion file could not be resolved, ordered by how much it says about the file
+/// possibly existing.
+#[cfg(onnx_retrieval)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum CompanionMiss {
+    /// The repository does not have the file.
+    Absent,
+    /// Offline mode: the file is not cached, so whether the repository has it is unknown.
+    Unverified,
+    /// Anything else, such as a network or cache failure.
+    Failed,
+}
+
+#[cfg(onnx_retrieval)]
+impl CompanionMiss {
+    fn of(error: &crate::model_download::ModelDownloadError) -> Self {
+        use crate::model_download::ModelDownloadError;
+        match error {
+            ModelDownloadError::Offline(_) => Self::Unverified,
+            ModelDownloadError::Transport { source, .. }
+                if matches!(
+                    source.downcast_ref::<hf_hub::HFError>(),
+                    Some(hf_hub::HFError::EntryNotFound { .. })
+                ) =>
+            {
+                Self::Absent
+            }
+            _ => Self::Failed,
+        }
+    }
+
+    /// [`Self::of`], counting a failed request for a file already recorded as absent as `Absent`.
+    fn of_candidate(
+        error: &crate::model_download::ModelDownloadError,
+        repo_name: &str,
+        candidate: &str,
+        revision: Option<&str>,
+        cache_directory: Option<&Path>,
+    ) -> Self {
+        match Self::of(error) {
+            Self::Failed if recorded_absent(repo_name, candidate, revision, cache_directory) => Self::Absent,
+            miss => miss,
+        }
+    }
+}
+
+/// Whether the model store or the download cache records that the repository lacks `file_name`.
+///
+/// hf-hub ignores its own `.no_exist` marker when the request fails in transit and returns the
+/// transport error, so the marker is read here with a cache-only lookup.
+#[cfg(onnx_retrieval)]
+fn recorded_absent(repo_name: &str, file_name: &str, revision: Option<&str>, cache_directory: Option<&Path>) -> bool {
+    let (owner, name) = hf_hub::split_id(repo_name);
+    let store_roots = crate::cache_dir::model_store_roots();
+    let mut caches = store_roots
+        .iter()
+        .map(|root| Some(root.as_path()))
+        .chain([cache_directory]);
+    caches.any(|cache| {
+        let Ok(client) = crate::model_download::hf_client(cache) else {
+            return false;
+        };
+        let repository = client.model(owner, name);
+        let request = repository.download_file().filename(file_name).local_files_only(true);
+        let result = match revision {
+            Some(revision) => request.revision(revision).send(),
+            None => request.send(),
+        };
+        matches!(result, Err(hf_hub::HFError::EntryNotFound { .. }))
+    })
 }
 
 /// Fetch optional tokenizer metadata without weakening a preset manifest.
-/// Missing, unpinned metadata is allowed; once a preset pins either candidate,
-/// every resolution or integrity error is fatal.
+///
+/// A preset that pins neither candidate does not ship the file; once it pins one, every
+/// resolution or integrity error is fatal. A caller-managed repository may lack the file, but
+/// any other resolution error is fatal. Offline, where an uncached file cannot be told from a
+/// missing one, it is skipped with a warning.
 #[cfg(onnx_retrieval)]
 fn fetch_optional_companion(
     repo_name: &str,
@@ -257,6 +270,10 @@ fn fetch_optional_companion(
         .iter()
         .any(|(path, _)| path == file_name || nested_path.as_ref().is_some_and(|nested| path == nested));
 
+    if !is_pinned && !manifest.is_empty() {
+        return Ok((PathBuf::new(), String::new()));
+    }
+
     match fetch_companion(
         repo_name,
         model_dir,
@@ -267,9 +284,53 @@ fn fetch_optional_companion(
         manifest,
     ) {
         Ok(resolved) => Ok(resolved),
-        Err(error) if is_pinned => Err(error),
-        Err(_) => Ok((PathBuf::new(), String::new())),
+        Err((_, error)) if is_pinned => Err(error),
+        Err((miss, error)) => skip_optional_companion(repo_name, file_name, miss, error),
     }
+}
+
+/// The empty paths of an optional file the load goes on without, or its error when the file may
+/// exist and could not be resolved.
+#[cfg(onnx_retrieval)]
+fn skip_optional_companion(
+    repo_name: &str,
+    file_name: &str,
+    miss: CompanionMiss,
+    error: String,
+) -> Result<(PathBuf, String), String> {
+    match miss {
+        CompanionMiss::Absent => {}
+        CompanionMiss::Unverified => tracing::warn!(
+            repo = repo_name,
+            file = file_name,
+            %error,
+            "Loading without an optional model file that is not cached; defaults apply"
+        ),
+        CompanionMiss::Failed => return Err(error),
+    }
+    Ok((PathBuf::new(), String::new()))
+}
+
+/// The revision and checksum manifest to read `repo_name` with. An owned repository is always read
+/// at its pinned revision, and `requested` may only repeat it; any other repository is read at
+/// `requested` and has no manifest.
+#[cfg(onnx_retrieval)]
+pub(crate) fn model_source<'a>(
+    repo_name: &str,
+    requested: Option<&'a str>,
+    owned_repo: &str,
+    pinned_revision: &'static str,
+    manifest: &'static str,
+) -> crate::Result<(Option<&'a str>, Option<&'static str>)> {
+    if repo_name != owned_repo {
+        return Ok((requested, None));
+    }
+    if let Some(requested) = requested.filter(|requested| *requested != pinned_revision) {
+        return Err(crate::XbergError::validation(format!(
+            "{repo_name} is read at its pinned revision {pinned_revision}; revision '{requested}' cannot be used"
+        )));
+    }
+    Ok((Some(pinned_revision), Some(manifest)))
 }
 
 /// Return a pinned checksum for a preset artifact. Custom repositories have no
@@ -296,11 +357,24 @@ fn verify_downloaded(manifest: &[(String, String)], repo_path: &str, local: &Pat
         return Ok(());
     }
     if let Some((_, sha256)) = manifest.iter().find(|(path, _)| path == repo_path) {
-        crate::model_download::verify_sha256(local, sha256, repo_path).map_err(err)?;
+        crate::model_download::verify_sha256(local, sha256, repo_path).map_err(|e| err(e.to_string()))?;
     } else if !manifest.is_empty() {
         return Err(err(format!("SHA-256 manifest does not list {repo_path}")));
     }
     Ok(())
+}
+
+/// A configured model file names a path inside the repository snapshot.
+#[cfg(any(test, onnx_retrieval))]
+fn check_repository_path(file: &str) -> Result<(), String> {
+    let mut components = Path::new(file).components().peekable();
+    if components.peek().is_some() && components.all(|part| matches!(part, std::path::Component::Normal(_))) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Model file must be a relative path inside the repository: {file:?}"
+        ))
+    }
 }
 
 #[cfg(any(test, onnx_retrieval))]
@@ -342,6 +416,9 @@ fn download_model_files_inner(
     manifest: Option<&str>,
     err: ErrCtor,
 ) -> crate::Result<DownloadedModel> {
+    for file in std::iter::once(model_file).chain(additional_files.iter().map(String::as_str)) {
+        check_repository_path(file).map_err(err)?;
+    }
     let manifest = model_file_manifest(manifest, model_file, additional_files)
         .map_err(|error| err(format!("Invalid sha256 manifest for {repo_name}: {error}")))?;
 
@@ -389,7 +466,7 @@ fn download_model_files_inner(
         progress,
         &manifest,
     )
-    .map_err(|e| err(format!("Failed to download tokenizer.json: {e}")))?;
+    .map_err(|(_, e)| err(format!("Failed to download tokenizer.json: {e}")))?;
     verify_downloaded(&manifest, &tokenizer_rel, &tokenizer, err)?;
 
     let (config, config_rel) = fetch_companion(
@@ -401,7 +478,7 @@ fn download_model_files_inner(
         progress,
         &manifest,
     )
-    .map_err(|e| err(format!("Failed to download config.json: {e}")))?;
+    .map_err(|(_, e)| err(format!("Failed to download config.json: {e}")))?;
     verify_downloaded(&manifest, &config_rel, &config, err)?;
 
     let (special_tokens, special_tokens_rel) = fetch_optional_companion(
@@ -454,11 +531,15 @@ pub(crate) fn load_tokenizer(
     )
     .map_err(|e| err(format!("Failed to parse config.json: {e}")))?;
 
-    let tokenizer_config: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(&files.tokenizer_config)
-            .map_err(|e| err(format!("Failed to read tokenizer_config.json: {e}")))?,
-    )
-    .map_err(|e| err(format!("Failed to parse tokenizer_config.json: {e}")))?;
+    let tokenizer_config: serde_json::Value = if files.tokenizer_config.as_os_str().is_empty() {
+        serde_json::Value::Object(Default::default())
+    } else {
+        serde_json::from_slice(
+            &std::fs::read(&files.tokenizer_config)
+                .map_err(|e| err(format!("Failed to read tokenizer_config.json: {e}")))?,
+        )
+        .map_err(|e| err(format!("Failed to parse tokenizer_config.json: {e}")))?
+    };
 
     let tokenizer = tokenizers::Tokenizer::from_file(&files.tokenizer)
         .map_err(|e| err(format!("Failed to load tokenizer: {e}")))?;
@@ -620,6 +701,118 @@ pub(crate) fn check_pair_truncation(tokenizer: &tokenizers::Tokenizer, err: ErrC
     }
 }
 
+/// The `[batch, seq]` input tensors of one encoded batch.
+#[cfg(onnx_retrieval)]
+pub(crate) struct BatchTensors {
+    pub input_ids: ndarray::Array2<i64>,
+    pub attention_mask: ndarray::Array2<i64>,
+    pub token_type_ids: Option<ndarray::Array2<i64>>,
+}
+
+/// Stack token rows of one length into `[batch, seq]` tensors.
+///
+/// # Errors
+///
+/// [`ndarray::ShapeError`] when the row counts differ, or any row's length differs from the first
+/// id row's.
+#[cfg(onnx_retrieval)]
+pub(crate) fn batch_tensors<R: AsRef<[T]>, T: Copy + Into<i64>>(
+    id_rows: &[R],
+    mask_rows: &[R],
+    type_id_rows: Option<&[R]>,
+) -> Result<BatchTensors, ndarray::ShapeError> {
+    let batch = id_rows.len();
+    let seq = id_rows.first().map_or(0, |row| row.as_ref().len());
+    let stack = |rows: &[R]| {
+        if rows.len() != batch || rows.iter().any(|row| row.as_ref().len() != seq) {
+            return Err(ndarray::ShapeError::from_kind(ndarray::ErrorKind::IncompatibleShape));
+        }
+        let flat: Vec<i64> = rows
+            .iter()
+            .flat_map(|row| row.as_ref().iter().map(|&value| value.into()))
+            .collect();
+        ndarray::Array2::from_shape_vec((batch, seq), flat)
+    };
+    Ok(BatchTensors {
+        input_ids: stack(id_rows)?,
+        attention_mask: stack(mask_rows)?,
+        token_type_ids: type_id_rows.map(stack).transpose()?,
+    })
+}
+
+/// [`batch_tensors`] of tokenizer output, with the token type ids only if the model takes them.
+#[cfg(any(feature = "embeddings", feature = "reranker", feature = "sparse-embeddings"))]
+pub(crate) fn encoding_tensors(
+    encodings: &[tokenizers::Encoding],
+    with_type_ids: bool,
+) -> Result<BatchTensors, ndarray::ShapeError> {
+    let id_rows: Vec<&[u32]> = encodings.iter().map(tokenizers::Encoding::get_ids).collect();
+    let mask_rows: Vec<&[u32]> = encodings.iter().map(tokenizers::Encoding::get_attention_mask).collect();
+    let type_id_rows: Option<Vec<&[u32]>> =
+        with_type_ids.then(|| encodings.iter().map(tokenizers::Encoding::get_type_ids).collect());
+    batch_tensors(&id_rows, &mask_rows, type_id_rows.as_deref())
+}
+
+/// Run `run` over `items` in batches of `batch_size` taken longest first by token count, so that
+/// inputs of similar length share a batch and little of it is padding. The results, one per item,
+/// come back in the order of `items`.
+///
+/// `lengths` gives the token count of each item of a batch. It is not called, and `items` run as
+/// given, when they fit in one batch or each batch holds one item.
+#[cfg(onnx_retrieval)]
+pub(crate) fn run_in_length_order<I: Copy, O, E>(
+    items: &[I],
+    batch_size: usize,
+    mut lengths: impl FnMut(&[I]) -> Result<Vec<usize>, E>,
+    mut run: impl FnMut(&[I]) -> Result<Vec<O>, E>,
+) -> Result<Vec<O>, E> {
+    let batch_size = batch_size.max(1);
+    let mut results = Vec::with_capacity(items.len());
+    if batch_size == 1 || items.len() <= batch_size {
+        for batch in items.chunks(batch_size) {
+            results.extend(run(batch)?);
+        }
+        return Ok(results);
+    }
+
+    let mut token_counts = Vec::with_capacity(items.len());
+    for batch in items.chunks(batch_size) {
+        token_counts.extend(lengths(batch)?);
+    }
+    let order = length_order(&token_counts);
+    let ordered: Vec<I> = order.iter().map(|&index| items[index]).collect();
+    for batch in ordered.chunks(batch_size) {
+        results.extend(run(batch)?);
+    }
+    Ok(restore_order(&order, results))
+}
+
+/// The indices of `lengths` from the largest length to the smallest; equal lengths keep their order.
+#[cfg(onnx_retrieval)]
+fn length_order(lengths: &[usize]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..lengths.len()).collect();
+    order.sort_by_key(|&index| std::cmp::Reverse(lengths[index]));
+    order
+}
+
+/// Undo [`length_order`]: `results[i]` belongs at position `order[i]`.
+#[cfg(onnx_retrieval)]
+fn restore_order<O>(order: &[usize], results: Vec<O>) -> Vec<O> {
+    debug_assert_eq!(order.len(), results.len());
+    let mut placed: Vec<(usize, O)> = order.iter().copied().zip(results).collect();
+    placed.sort_unstable_by_key(|&(index, _)| index);
+    placed.into_iter().map(|(_, result)| result).collect()
+}
+
+/// The tokens of each encoding, padding excluded.
+#[cfg(onnx_retrieval)]
+pub(crate) fn token_counts(encodings: &[tokenizers::Encoding]) -> Vec<usize> {
+    encodings
+        .iter()
+        .map(|encoding| encoding.get_attention_mask().iter().filter(|&&mask| mask != 0).count())
+        .collect()
+}
+
 /// Pick the model output to read: the only output if there is one, else the first name in
 /// `precedence` that the model exposes, else the first output.
 #[cfg(any(test, feature = "embeddings", feature = "reranker", feature = "sparse-embeddings"))]
@@ -632,17 +825,6 @@ pub(crate) fn select_output_name<'a>(names: &[&'a str], precedence: &[&str]) -> 
         .find_map(|wanted| names.iter().find(|name| *name == wanted))
         .or_else(|| names.first())
         .copied()
-}
-
-/// Intra-op thread count for `options`: the explicit cap, else the default budget.
-///
-/// A value below 1 — including a negative one a binding handed over as-is — is raised to
-/// 1 rather than rejected or let through as a cast-wrapped `usize`.
-fn intra_thread_count(options: &OrtSessionOptions) -> usize {
-    match options.max_threads {
-        Some(n) => usize::try_from(n.max(1)).unwrap_or(1),
-        None => crate::core::config::concurrency::resolve_thread_budget(None),
-    }
 }
 
 /// Re-exported for the engines that hold a [`SessionPool`].
@@ -675,6 +857,18 @@ pub(crate) fn build_session_pool(
     })
 }
 
+/// Only a runtime library that could not be loaded is a missing dependency: an [`ort::Error`]
+/// exists only once the runtime is loaded or linked. The message names every path searched.
+fn environment_error(err: ErrCtor, error: crate::ort_discovery::OrtSessionError) -> crate::XbergError {
+    match error {
+        #[cfg(ort_dynamic_discovery)]
+        crate::ort_discovery::OrtSessionError::Runtime(_) => {
+            crate::XbergError::MissingDependency(format!("ONNX Runtime - {error}"))
+        }
+        crate::ort_discovery::OrtSessionError::Ort(_) => err(format!("Failed to create ONNX session: {error}")),
+    }
+}
+
 /// [`build_session_with_weights`] with explicit options and a caller-supplied commit step
 /// (file or memory), so tests never touch the process-global options.
 #[cfg(any(test, feature = "classification-onnx", feature = "captioning-onnx"))]
@@ -700,17 +894,8 @@ pub(crate) fn build_session_with_weights(
 ) -> crate::Result<ort::session::Session> {
     let thread_budget = intra_thread_count(options);
     // Resolved before any ort call: an unloaded runtime must not become an `ort::Error`, whose
-    // construction makes ort retry its own library search. The message names every path
-    // searched, so it is kept rather than replaced by the generic install hint. ~keep
-    let environment = crate::ort_discovery::ort_environment().map_err(|e| match e {
-        #[cfg(ort_dynamic_discovery)]
-        crate::ort_discovery::OrtSessionError::Runtime(_) => {
-            crate::XbergError::MissingDependency(format!("ONNX Runtime - {e}"))
-        }
-        crate::ort_discovery::OrtSessionError::Ort(_) => {
-            ort_missing_or(err, format!("Failed to create ONNX session: {e}"))
-        }
-    })?;
+    // construction makes ort retry its own library search. ~keep
+    let environment = crate::ort_discovery::ort_environment().map_err(|e| environment_error(err, e))?;
 
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut builder = ort::session::Session::builder(environment)?;
@@ -718,11 +903,6 @@ pub(crate) fn build_session_with_weights(
             .with_optimization_level(ort::session::builder::GraphOptimizationLevel::All)
             .map_err(|e| ort::Error::new(e.message()))?;
         builder = crate::ort_discovery::with_session_threads(builder, thread_budget)?;
-        if !options.memory_pattern {
-            builder = builder
-                .with_memory_pattern(false)
-                .map_err(|e| ort::Error::new(e.message()))?;
-        }
         builder = crate::ort_discovery::apply_execution_providers(builder, accel)?;
         if let Some(weights) = weights {
             builder = builder
@@ -734,22 +914,16 @@ pub(crate) fn build_session_with_weights(
             });
         }
         builder = crate::ort_pool::with_shared_initializers(builder, shared_initializers)?;
-        if !options.cpu_arena {
-            // Only sets the session-wide CPU arena flag; it does not change which
-            // execution providers run the graph.
-            builder = builder
-                .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
-                .map_err(|e| ort::Error::new(e.message()))?;
-        }
+        builder = crate::ort_options::apply_memory_options(builder, options)?;
         commit(&mut builder)
     }))
     .map_err(|payload| {
-        ort_missing_or(
-            err,
-            format!("ONNX Runtime initialization panicked: {}", panic_to_string(payload)),
-        )
+        err(format!(
+            "ONNX Runtime initialization panicked: {}",
+            panic_to_string(payload)
+        ))
     })?
-    .map_err(|e| ort_missing_or(err, format!("Failed to create ONNX session: {e}")))
+    .map_err(|e| err(format!("Failed to create ONNX session: {e}")))
 }
 
 #[cfg(test)]
@@ -771,6 +945,53 @@ mod tests {
 
     fn embed_err(msg: String) -> crate::XbergError {
         crate::XbergError::embedding(msg)
+    }
+
+    #[cfg(onnx_retrieval)]
+    #[test]
+    fn should_refuse_a_model_file_outside_the_repository_before_resolving_it() {
+        let error = download_model_files(
+            "org/model",
+            "onnx/model.onnx",
+            &["../model.onnx_data".to_string()],
+            None,
+            None,
+            DownloadProgress::SILENT,
+            None,
+            embed_err,
+        )
+        .err()
+        .map(|error| error.to_string());
+        assert_eq!(
+            error,
+            Some(
+                embed_err(
+                    "Model file must be a relative path inside the repository: \"../model.onnx_data\"".to_string()
+                )
+                .to_string()
+            ),
+        );
+    }
+
+    #[test]
+    fn should_accept_only_relative_paths_inside_the_repository() {
+        for file in ["model.onnx", "onnx/model.onnx", "a/b/model.onnx_data"] {
+            assert_eq!(check_repository_path(file), Ok(()), "{file}");
+        }
+        for file in [
+            "",
+            "/srv/model.onnx",
+            "../model.onnx",
+            "onnx/../../model.onnx",
+            "./model.onnx",
+        ] {
+            assert_eq!(
+                check_repository_path(file),
+                Err(format!(
+                    "Model file must be a relative path inside the repository: {file:?}"
+                )),
+            );
+        }
     }
 
     #[cfg(any(
@@ -810,6 +1031,195 @@ mod tests {
             event.record(&mut message);
             self.0.lock().unwrap().push(message.0);
         }
+    }
+
+    #[cfg(onnx_retrieval)]
+    #[test]
+    fn batch_tensors_stacks_rows_of_one_length() {
+        let ids: [Vec<u32>; 2] = [vec![1, 4, 2], vec![1, 2, 3]];
+        let mask: [Vec<u32>; 2] = [vec![1, 1, 1], vec![1, 1, 0]];
+        let types: [Vec<u32>; 2] = [vec![0, 0, 0], vec![0, 1, 1]];
+
+        let tensors = batch_tensors(&ids, &mask, Some(&types[..])).expect("rows of one length");
+
+        assert_eq!(tensors.input_ids, ndarray::array![[1_i64, 4, 2], [1, 2, 3]]);
+        assert_eq!(tensors.attention_mask, ndarray::array![[1_i64, 1, 1], [1, 1, 0]]);
+        assert_eq!(tensors.token_type_ids, Some(ndarray::array![[0_i64, 0, 0], [0, 1, 1]]));
+        assert!(batch_tensors(&ids, &mask, None).expect("rows").token_type_ids.is_none());
+    }
+
+    #[cfg(onnx_retrieval)]
+    #[test]
+    fn batch_tensors_rejects_ragged_or_missing_rows() {
+        // Six values in two rows, so only a per-row length check can refuse them.
+        let ragged: [Vec<i64>; 2] = [vec![1, 2], vec![3, 4, 5, 6]];
+        let even: [Vec<i64>; 2] = [vec![1, 2, 3], vec![4, 5, 6]];
+
+        assert!(batch_tensors(&ragged, &ragged, None).is_err());
+        assert!(batch_tensors(&even, &ragged, None).is_err());
+        assert!(batch_tensors(&even, &even[..1], None).is_err());
+    }
+
+    #[cfg(onnx_retrieval)]
+    #[test]
+    fn length_order_is_longest_first_and_keeps_ties_in_place() {
+        assert_eq!(length_order(&[2, 5, 2, 9, 5]), [3, 1, 4, 0, 2]);
+        assert_eq!(length_order(&[4, 4, 4]), [0, 1, 2]);
+        assert_eq!(length_order(&[7]), [0]);
+        assert!(length_order(&[]).is_empty());
+    }
+
+    #[cfg(onnx_retrieval)]
+    #[test]
+    fn restore_order_inverts_length_order() {
+        let lengths = [2_usize, 5, 2, 9, 5];
+        let order = length_order(&lengths);
+        let sorted: Vec<(usize, usize)> = order.iter().map(|&index| (index, lengths[index])).collect();
+
+        assert_eq!(restore_order(&order, sorted), [(0, 2), (1, 5), (2, 2), (3, 9), (4, 5)]);
+        assert_eq!(restore_order(&[0], vec!['a']), ['a']);
+        assert!(restore_order(&[], Vec::<char>::new()).is_empty());
+    }
+
+    #[cfg(onnx_retrieval)]
+    #[test]
+    fn run_in_length_order_batches_by_length_and_returns_the_caller_order() {
+        let mut batches = Vec::new();
+        let results = run_in_length_order(
+            &["a", "ccc", "bb", "dddd", "e"],
+            2,
+            |batch| Ok::<_, ()>(batch.iter().map(|item| item.len()).collect()),
+            |batch| {
+                batches.push(batch.to_vec());
+                Ok(batch.iter().map(|item| item.to_uppercase()).collect())
+            },
+        );
+
+        assert_eq!(results.unwrap(), ["A", "CCC", "BB", "DDDD", "E"]);
+        assert_eq!(batches, [vec!["dddd", "ccc"], vec!["bb", "a"], vec!["e"]]);
+    }
+
+    #[cfg(onnx_retrieval)]
+    #[test]
+    fn run_in_length_order_measures_nothing_when_order_cannot_change_padding() {
+        for (items, batch_size, expected) in [
+            (&[1_u8, 2, 3][..], 3, vec![vec![1, 2, 3]]),
+            (&[1, 2, 3][..], 1, vec![vec![1], vec![2], vec![3]]),
+            (&[1][..], 8, vec![vec![1]]),
+            (&[][..], 8, vec![]),
+        ] {
+            let mut batches = Vec::new();
+            let results = run_in_length_order(
+                items,
+                batch_size,
+                |_| Err("lengths must not be asked for"),
+                |batch| {
+                    batches.push(batch.to_vec());
+                    Ok(batch.to_vec())
+                },
+            );
+
+            assert_eq!(results.unwrap(), items);
+            assert_eq!(batches, expected);
+        }
+    }
+
+    #[cfg(onnx_retrieval)]
+    #[test]
+    fn token_counts_leave_out_padding() {
+        let mut tokenizer = test_models::word_tokenizer();
+        tokenizer.with_padding(Some(tokenizers::PaddingParams::default()));
+        let encodings = tokenizer
+            .encode_batch(vec!["hello", "hello world hello"], true)
+            .expect("encode");
+
+        assert_eq!(encodings[0].len(), 5);
+        assert_eq!(token_counts(&encodings), [3, 5]);
+    }
+
+    #[cfg(onnx_retrieval)]
+    #[test]
+    fn load_tokenizer_accepts_a_repository_without_tokenizer_config() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let files = DownloadedModel {
+            model: dir.path().join("model.onnx"),
+            tokenizer: dir.path().join("tokenizer.json"),
+            config: dir.path().join("config.json"),
+            special_tokens: PathBuf::new(),
+            tokenizer_config: PathBuf::new(),
+        };
+        test_models::word_tokenizer()
+            .save(&files.tokenizer, false)
+            .expect("write tokenizer.json");
+        std::fs::write(&files.config, "{}").expect("write config.json");
+
+        let tokenizer = load_tokenizer(&files, 16, embed_err).expect("tokenizer loads");
+        let encoding = tokenizer.encode("hello", true).expect("encodes");
+
+        assert_eq!(encoding.get_ids(), [1, 4, 2]);
+    }
+
+    #[cfg(onnx_retrieval)]
+    #[test]
+    fn only_a_file_the_repository_lacks_counts_as_an_absent_companion() {
+        use crate::model_download::ModelDownloadError;
+
+        let transport = |source: hf_hub::HFError| ModelDownloadError::Transport {
+            context: "Failed to download".to_owned(),
+            source: Box::new(source),
+        };
+        let not_found = transport(hf_hub::HFError::EntryNotFound {
+            path: "tokenizer_config.json".to_owned(),
+            repo_id: "owner/repo".to_owned(),
+            context: None,
+        });
+
+        assert_eq!(CompanionMiss::of(&not_found), CompanionMiss::Absent);
+        assert_eq!(
+            CompanionMiss::of(&transport(hf_hub::HFError::Other("connection reset".to_owned()))),
+            CompanionMiss::Failed
+        );
+        assert_eq!(
+            CompanionMiss::of(&ModelDownloadError::Timeout("deadline".to_owned())),
+            CompanionMiss::Failed
+        );
+        assert_eq!(
+            CompanionMiss::of(&ModelDownloadError::Offline("not cached".to_owned())),
+            CompanionMiss::Unverified
+        );
+    }
+
+    #[cfg(onnx_retrieval)]
+    #[test]
+    fn a_recorded_absence_outranks_a_failed_request_for_the_file() {
+        const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+        let cache = tempfile::tempdir().expect("temp dir");
+        let error = crate::model_download::ModelDownloadError::Transport {
+            context: "Failed to download".to_owned(),
+            source: Box::new(hf_hub::HFError::Other("connection refused".to_owned())),
+        };
+        let miss =
+            || CompanionMiss::of_candidate(&error, "owner/repo", "tokenizer_config.json", None, Some(cache.path()));
+        let repo = cache.path().join("models--owner--repo");
+        std::fs::create_dir_all(repo.join("refs")).expect("create refs");
+        std::fs::write(repo.join("refs/main"), COMMIT).expect("write refs/main");
+        assert_eq!(miss(), CompanionMiss::Failed);
+
+        let absent = repo.join(".no_exist").join(COMMIT);
+        std::fs::create_dir_all(&absent).expect("create .no_exist");
+        std::fs::write(absent.join("tokenizer_config.json"), "").expect("write marker");
+        assert_eq!(miss(), CompanionMiss::Absent);
+    }
+
+    #[cfg(onnx_retrieval)]
+    #[test]
+    fn an_optional_companion_that_may_exist_fails_the_load() {
+        let skip = |miss| skip_optional_companion("owner/repo", "tokenizer_config.json", miss, "reset".to_owned());
+        let empty = (PathBuf::new(), String::new());
+
+        assert_eq!(skip(CompanionMiss::Absent), Ok(empty.clone()));
+        assert_eq!(skip(CompanionMiss::Unverified), Ok(empty));
+        assert_eq!(skip(CompanionMiss::Failed), Err("reset".to_owned()));
     }
 
     #[test]
@@ -1023,13 +1433,6 @@ mod tests {
     }
 
     #[test]
-    fn looks_like_ort_error_detects_keywords() {
-        assert!(looks_like_ort_error("failed to load libonnxruntime.so"));
-        assert!(looks_like_ort_error("An error occurred while loading the model"));
-        assert!(!looks_like_ort_error("some unrelated parsing failure"));
-    }
-
-    #[test]
     fn panic_to_string_handles_str_and_string_and_other() {
         assert_eq!(panic_to_string(Box::new("boom")), "boom");
         assert_eq!(panic_to_string(Box::new(String::from("kaboom"))), "kaboom");
@@ -1037,11 +1440,88 @@ mod tests {
     }
 
     #[test]
-    fn ort_missing_or_maps_ort_errors_to_missing_dependency() {
-        let e = ort_missing_or(embed_err, "libonnxruntime not found".to_string());
-        assert!(matches!(e, crate::XbergError::MissingDependency(_)));
-        let e = ort_missing_or(embed_err, "generic failure".to_string());
-        assert!(matches!(e, crate::XbergError::Embedding { .. }));
+    fn an_onnx_runtime_error_stays_a_module_error_whatever_its_text() {
+        // Building an `ort::Error` needs the runtime loaded.
+        crate::ort_discovery::ort_environment().expect("ONNX Runtime");
+        let cause = ort::Error::new("ORT: An error occurred while attempting to load libonnxruntime");
+
+        let error = environment_error(embed_err, crate::ort_discovery::OrtSessionError::Ort(cause));
+
+        assert!(matches!(error, crate::XbergError::Embedding { .. }), "{error:?}");
+        assert_eq!(
+            error.to_string(),
+            "Embedding error: Failed to create ONNX session: \
+             ORT: An error occurred while attempting to load libonnxruntime"
+        );
+    }
+
+    #[test]
+    fn a_failed_session_commit_stays_a_module_error_whatever_its_text() {
+        if crate::ort_discovery::test_ort_environment("a_failed_session_commit_stays_a_module_error_whatever_its_text")
+            .is_none()
+        {
+            return;
+        }
+
+        let result = build_session_with(&OrtSessionOptions::default(), Some(&cpu_accel()), embed_err, |_| {
+            Err(ort::Error::new(
+                "ORT: An error occurred while attempting to load libonnxruntime",
+            ))
+        });
+
+        let Err(error) = result else {
+            panic!("the commit step failed");
+        };
+        assert!(matches!(error, crate::XbergError::Embedding { .. }), "{error:?}");
+        assert_eq!(
+            error.to_string(),
+            "Embedding error: Failed to create ONNX session: \
+             ORT: An error occurred while attempting to load libonnxruntime"
+        );
+    }
+
+    #[test]
+    fn a_panicking_session_commit_stays_a_module_error_whatever_its_text() {
+        if crate::ort_discovery::test_ort_environment(
+            "a_panicking_session_commit_stays_a_module_error_whatever_its_text",
+        )
+        .is_none()
+        {
+            return;
+        }
+
+        let result = build_session_with(&OrtSessionOptions::default(), Some(&cpu_accel()), embed_err, |_| {
+            panic!("ORT: An error occurred while attempting to load libonnxruntime")
+        });
+
+        let Err(error) = result else {
+            panic!("the commit step panicked");
+        };
+        assert!(matches!(error, crate::XbergError::Embedding { .. }), "{error:?}");
+        assert_eq!(
+            error.to_string(),
+            "Embedding error: ONNX Runtime initialization panicked: \
+             ORT: An error occurred while attempting to load libonnxruntime"
+        );
+    }
+
+    #[cfg(ort_dynamic_discovery)]
+    #[test]
+    fn an_unresolved_runtime_is_a_missing_dependency() {
+        let cause = crate::ort_discovery::OrtRuntimeError::RelativeOverride {
+            value: "runtime.so".into(),
+        };
+        let expected = format!("ONNX Runtime - {cause}");
+
+        let error = environment_error(
+            embed_err,
+            crate::ort_discovery::OrtSessionError::Runtime(std::sync::Arc::new(cause)),
+        );
+
+        let crate::XbergError::MissingDependency(message) = error else {
+            panic!("expected a missing dependency, got {error:?}");
+        };
+        assert_eq!(message, expected);
     }
 
     #[test]

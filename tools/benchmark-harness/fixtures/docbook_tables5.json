@@ -5,7 +5,8 @@
 	"expected_frameworks": ["xberg"],
 	"metadata": {
 		"description": "DocBook 5 table examples with simple, multiline, and headerless tables",
-		"category": "documentation"
+		"category": "documentation",
+		"role": "eval"
 	},
 	"ground_truth": {
 		"text_file": "../../../test_documents/ground_truth/docbook/tables.txt",

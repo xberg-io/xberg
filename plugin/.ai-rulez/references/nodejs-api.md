@@ -102,12 +102,17 @@ Configuration object controlling extraction behavior. All fields optional; field
 ```typescript
 interface ExtractionConfig {
   // Caching and processing
-  useCache?: boolean; // default: true
+  useCache?: boolean; // default: false
   enableQualityProcessing?: boolean; // default: true
 
   // OCR
   ocr?: OcrConfig;
-  forceOcr?: boolean; // default: false
+  ocrMode?: // default: { mode: "auto" }
+    | { mode: "auto" }
+    | { mode: "scanned_pages"; minConfidence: number }
+    | { mode: "force_pages"; pages: number[] } // 1-indexed
+    | { mode: "force" }
+    | { mode: "disabled" };
 
   // Document processing
   chunking?: ChunkingConfig;
@@ -122,7 +127,7 @@ interface ExtractionConfig {
 
   // Output control
   maxConcurrentExtractions?: number;
-  outputFormat?: "plain" | "markdown" | "djot" | "html" | "json" | "doctags" | string; // default: 'plain'
+  outputFormat?: "plain" | "markdown" | "djot" | "html" | "json" | "doctags" | string; // default: 'markdown'
   resultFormat?: "unified" | "element_based"; // default: 'unified'
   securityLimits?: SecurityLimits;
 }
@@ -136,7 +141,7 @@ const config: ExtractionConfig = {
   enableQualityProcessing: true,
   outputFormat: "markdown",
   ocr: { backend: "tesseract", language: ["eng", "deu"], tesseractConfig: { psm: 6 } },
-  chunking: { maxCharacters: 1000, overlap: 200 },
+  chunking: { maxSize: 1000, overlap: 200 },
 };
 
 const output = await extract({ kind: "uri", uri: "document.pdf" }, config);
@@ -147,7 +152,7 @@ console.log(output.results[0].content);
 
 ```typescript
 interface ChunkingConfig {
-  maxCharacters?: number; // max characters per chunk
+  maxSize?: number; // max size per chunk
   overlap?: number; // overlap between chunks
   chunkerType?: "text" | "markdown" | "semantic";
   embedding?: { model?: { type: "preset"; name: string } } | Record<string, unknown>; // embedding config
@@ -155,12 +160,12 @@ interface ChunkingConfig {
 }
 ```
 
-**Key Point**: Use `maxCharacters` and `overlap` (there are no `maxChars`/`maxOverlap` fields).
+**Key Point**: The fields are `maxSize` and `overlap`.
 
 ```typescript
 const config = {
   chunking: {
-    maxCharacters: 1000,
+    maxSize: 1000,
     overlap: 200,
     embedding: { model: { type: "preset", name: "balanced" } },
   },
@@ -451,7 +456,7 @@ Embedding models are selected inside `chunking.embedding` via a `model` tagged u
 ```typescript
 const config = {
   chunking: {
-    maxCharacters: 512,
+    maxSize: 512,
     embedding: { model: { type: "preset", name: "balanced" } },
   },
 };
@@ -476,4 +481,4 @@ console.log(listSupportedFormats());
 
 ## Supported Document Formats
 
-Xberg supports 116 formats across 152 file extensions: PDF, Office, eBooks, images, HTML/XML/SVG, email, archives, structured data, academic formats, and source code. See [supported-formats.md](supported-formats.md) for the complete list.
+Xberg supports 134 formats across 165 file extensions: PDF, Office, eBooks, images, HTML/XML/SVG, email, archives, structured data, academic formats, and source code. See [supported-formats.md](supported-formats.md) for the complete list.

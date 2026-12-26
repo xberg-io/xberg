@@ -268,18 +268,6 @@ fn test_page_count_returns_correct_value() {
 }
 
 #[test]
-fn test_open_with_config() {
-    let pdf = build_minimal_pdf(b"");
-    let dir = tempfile::tempdir().expect("create temp dir");
-    let tmp_path = dir.path().join("native_pdf_test_open_with_config.pdf");
-    std::fs::write(&tmp_path, &pdf).unwrap();
-    let config = 42u32;
-    let result = PdfDocument::open_with_config(&tmp_path, config);
-    let _ = std::fs::remove_file(&tmp_path);
-    assert!(result.is_ok());
-}
-
-#[test]
 fn test_extract_paths_in_rect_empty_page() {
     let pdf = build_minimal_pdf(b"");
     let doc = PdfDocument::from_bytes(pdf).unwrap();
@@ -710,9 +698,7 @@ fn test_authentication_drops_page_caches_filled_before_it() {
     let doc = PdfDocument::open(pdf_path).expect("open should succeed");
     doc.begin_page_passes();
     let before = reads(&doc);
-    drop(doc.search_page_index(0));
     assert!(doc.authenticate(b"secret").expect("authenticate"));
-    assert!(doc.search_index.lock().unwrap().is_empty());
 
     let fresh = PdfDocument::open(pdf_path).expect("open should succeed");
     assert!(fresh.authenticate(b"secret").expect("authenticate"));

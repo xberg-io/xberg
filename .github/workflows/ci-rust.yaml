@@ -24,7 +24,7 @@ on:
       - "mise-tasks/nli/**"
       - "tools/benchmark-harness/nli_qualification/**"
       - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the publish-crates step. ~keep
+      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
       - ".github/workflows/publish.yaml"
       - "scripts/ci/install-system-deps/**"
       - ".github/actions/install-system-deps/**"
@@ -34,11 +34,14 @@ on:
       # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
       # pin bump changes what this workflow actually verifies. ~keep
       - "test_documents"
+  schedule:
+    - cron: "43 1 * * *"
   workflow_dispatch:
 
 concurrency:
   group: ci-rust-${{ github.ref }}
-  cancel-in-progress: true
+  # A push or a scheduled run never cancels a running one; only a manual dispatch does. ~keep
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -139,7 +142,7 @@ jobs:
         shell: bash
 
       - name: Clippy full ORT surface (layout + OCR + ML)
-        run: mise run rust:lint:features full,classification-onnx,captioning-onnx
+        run: mise run rust:lint:features full,api-compat,classification-onnx,captioning-onnx
         shell: bash
 
       - name: Clippy no-ORT tract engine
@@ -412,6 +415,9 @@ jobs:
           XBERG_TEST_PHASES: ${{ matrix.phases }}
           XBERG_TEST_SHARD: ${{ matrix.shard }}
           XBERG_REQUIRE_TEST_FIXTURES: "1"
+          # ~keep Not XBERG_REQUIRE_MODELS: tests read that one as "the orientation and candle models are
+          # provisioned", which this job does not do.
+          XBERG_REQUIRE_TESSDATA: "1"
           # ~keep Optimize macOS tests to shrink __eh_frame below the compact-unwind table's 16 MB offset limit.
           CARGO_PROFILE_TEST_OPT_LEVEL: "${{ runner.os == 'macOS' && '1' || '0' }}"
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH || '' }}
@@ -434,9 +440,9 @@ jobs:
       - name: Run doctests
         if: matrix.doctests
         run: |
-          features=full,formula-recognition,classification-onnx,bundle-tessdata-eng
+          features=full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
           if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "aarch64" ]; then
-            features=full-no-candle,formula-recognition,classification-onnx,bundle-tessdata-eng
+            features=full-no-candle,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
           fi
           echo "xberg doctest features: ${features}"
 
@@ -726,48 +732,57 @@ jobs:
         with: { models: doc-ori, cache-key-suffix: document-orientation-onnx }
       - uses: ./.github/actions/qualify-ocr-orientation
 
+  # The legs of `narrow-feature-legs`, read from the file that `mise run rust:check:feature-matrix` runs. ~keep
+  feature-matrix:
+    name: Feature matrix
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.read.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the feature matrix
+        id: read
+        run: |
+          set -euo pipefail
+          matrix="$(bash mise-tasks/rust/check/feature-matrix.sh --json)"
+          echo "matrix=${matrix}" >>"$GITHUB_OUTPUT"
+        shell: bash
+
   # Isolated feature closures catch cfg dependencies hidden by `full` (#741).
   # `no-ort-target` and `formats-no-heic` cover the PDF closure used by shipping
   # mobile, desktop and Swift configurations. Independent matrix legs with
   # `fail-fast: false` expose every broken closure even when another leg fails.
   #
-  # Only the Sceptre ORT leg provisions ONNX Runtime; the other feature sets need
-  # no ORT or Tesseract setup. The email leg lints test targets
-  # without Tokio so fixture constants gated wider than their callers fail CI (#2281).
-  # XML and HWPX each lint the library alone so helpers only called by other features
-  # fail as dead code rather than passing cargo check with warnings (#2243). ~keep
+  # The feature sets, and what each leg provisions, are in scripts/ci/rust/feature-matrix.txt.
+  # The email leg lints test targets without Tokio so fixture constants gated wider than their
+  # callers fail CI (#2281). XML and HWPX each lint the library alone so helpers only called by
+  # other features fail as dead code rather than passing cargo check with warnings (#2243). ~keep
   narrow-feature-legs:
     name: Narrow feature leg (${{ matrix.name }})
+    needs: feature-matrix
     if: >-
       ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: pdf
-            features: pdf
-          - name: pdf-ocr-pipeline
-            features: pdf,ocr-pipeline
-          - name: pdf-ocr-pipeline-tokio
-            features: pdf,ocr-pipeline,tokio-runtime
-          - name: sceptre-ocr-ort
-            features: sceptre-ocr-ort
-          - name: no-ort-target
-            features: no-ort-target
-          - name: formats-no-heic
-            features: formats-no-heic
-          - name: email
-            features: email
-          - name: xml
-            features: xml
-          - name: hwpx
-            features: hwpx
+      matrix: ${{ fromJSON(needs.feature-matrix.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+
+      # The `full`, `server` and `mobile` sets link every native dependency, too large for the stock disk. ~keep
+      - name: Free disk space
+        if: matrix.system_deps
+        uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
 
       - name: Setup Rust
         uses: xberg-io/actions/setup-rust@v1
@@ -775,32 +790,105 @@ jobs:
           cache-key-prefix: rust-feature-leg-${{ matrix.name }}
           use-sccache: "true"
 
-      - name: Setup ONNX Runtime for standalone Sceptre ORT
-        if: matrix.name == 'sceptre-ocr-ort'
+      - name: Install system dependencies
+        if: matrix.system_deps
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        if: matrix.ort
         uses: ./.github/actions/setup-onnx-runtime
         with:
           dest-dir: crates/xberg-ffi
 
+      - name: Setup Tesseract cache
+        if: matrix.system_deps
+        uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: feature-leg-${{ matrix.name }}
+
       - name: cargo clippy -p xberg --no-default-features --features ${{ matrix.features }} --all-targets
-        if: matrix.name != 'email' && matrix.name != 'xml' && matrix.name != 'hwpx'
+        if: matrix.mode == 'all'
         run: cargo clippy --locked -p xberg --no-default-features --features "${{ matrix.features }}" --all-targets -- -D warnings
         shell: bash
 
-      - name: Install mise
-        if: matrix.name == 'email' || matrix.name == 'xml' || matrix.name == 'hwpx'
-        uses: xberg-io/actions/setup-mise@v1
+      - name: cargo clippy -p xberg --no-default-features --features ${{ matrix.features }} --lib
+        if: matrix.mode == 'lib'
+        run: cargo clippy --locked -p xberg --no-default-features --features "${{ matrix.features }}" --lib -- -D warnings
+        shell: bash
+
+  # Tests that no broad test cell runs; see scripts/ci/rust/run-feature-test-leg.sh. ~keep
+  feature-test-legs:
+    name: Feature test leg (${{ matrix.name }})
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mcp-http, system_deps: false, ort: false }
+          - { name: plan-regions, system_deps: false, ort: false }
+          - { name: ocr-wasm, system_deps: true, ort: false }
+          - { name: tract-parity, system_deps: true, ort: true }
+          - { name: no-tokio, system_deps: false, ort: false }
+          - { name: no-optional, system_deps: false, ort: false }
+          - { name: captioning-onnx, system_deps: false, ort: true }
+          - { name: ner-candle, system_deps: false, ort: false }
+          - { name: prometheus, system_deps: false, ort: false }
+          - { name: no-paddle-pdf, system_deps: true, ort: false }
+          - { name: installed-tessdata, system_deps: true, ort: false }
+          - { name: cli, system_deps: true, ort: true }
+    steps:
+      - uses: actions/checkout@v7
         with:
-          install: "false"
+          submodules: recursive
 
-      - name: Clippy email without Tokio
-        if: matrix.name == 'email'
-        run: mise run rust:lint:email
+      # The CLI builds with its default features, which pull every backend. ~keep
+      - name: Free disk space
+        if: matrix.name == 'cli'
+        uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+
+      # The library test harness embeds fixtures with include_bytes!, so every leg needs the corpus. ~keep
+      - name: Fetch test_documents fixtures
+        uses: xberg-io/actions/fetch-test-documents@v1
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-feature-test-${{ matrix.name }}
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        if: matrix.system_deps
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        if: matrix.ort
+        uses: ./.github/actions/setup-onnx-runtime
+
+      - name: Setup Tesseract cache
+        if: matrix.system_deps
+        uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: feature-test-${{ matrix.name }}
+
+      - name: Install the Khmer and German OCR models
+        if: matrix.name == 'installed-tessdata'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr-khm tesseract-ocr-deu
         shell: bash
 
-      - name: Clippy standalone library feature
-        if: matrix.name == 'xml' || matrix.name == 'hwpx'
-        run: mise run rust:lint:feature "${{ matrix.features }}"
+      - name: Run the ${{ matrix.name }} tests
+        run: bash scripts/ci/rust/run-feature-test-leg.sh "${{ matrix.name }}"
         shell: bash
+        env:
+          XBERG_REQUIRE_TEST_FIXTURES: "1"
 
   # GH#2085: chunking cost must stay linear in document size. The `chunking_pipeline` tests
   # include a ratio-based scaling guard that is only meaningful with optimizations on, and the
@@ -839,7 +927,7 @@ jobs:
   # standalone at default features, where Cargo 1.100's `unused_dependencies` lint fired on
   # dependencies only optional features use, and `build.warnings = deny` failed it. Workspace
   # builds unify features across members and never see that, so this leg packages and verifies
-  # the publish-crates list the same way, before a tag does. ~keep
+  # the PUBLISH_CRATES list the same way, before a tag does. ~keep
   crate-packages:
     name: Crate package verification
     if: >-
@@ -1199,6 +1287,10 @@ jobs:
           show-initial: "false"
           show-final: "true"
 
+      # The library test harness embeds fixtures with include_bytes!. ~keep
+      - name: Fetch test_documents fixtures
+        uses: xberg-io/actions/fetch-test-documents@v1
+
       - name: Setup Rust
         uses: xberg-io/actions/setup-rust@v1
         with:
@@ -1254,6 +1346,30 @@ jobs:
           RUST_LOG: warn
           # Cold downloads of large ONNX models on a slow HF day exceed the 300s production default;
           # raise the watchdog for CI only (still bounded well under the 45-min job timeout). ~keep
+          XBERG_MODEL_DOWNLOAD_TIMEOUT_SECS: "900"
+
+      - name: Run the tests the unit legs skip
+        run: |
+          for attempt in 1 2 3; do
+            if [ $attempt -gt 1 ]; then
+              backoff=$((15 * 3 ** (attempt - 2)))
+              echo "::warning::skipped-test run failed; retry attempt $attempt/3 after ${backoff}s backoff..."
+              sleep $backoff
+            fi
+
+            if bash scripts/ci/rust/run-live-hf-skipped-tests.sh; then
+              exit 0
+            fi
+          done
+
+          echo "::error::the tests the unit legs skip failed after 3 attempts"
+          exit 1
+        shell: bash
+        env:
+          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH || '' }}
+          DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
+          DYLD_FALLBACK_LIBRARY_PATH: ${{ env.DYLD_FALLBACK_LIBRARY_PATH || '' }}
+          RUST_LOG: warn
           XBERG_MODEL_DOWNLOAD_TIMEOUT_SECS: "900"
 
       - name: Run tract/ORT parity tests

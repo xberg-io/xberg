@@ -43,9 +43,7 @@ impl BBox {
 
     /// Intersection over Union with another bounding box.
     pub(crate) fn iou(&self, other: &BBox) -> f32 {
-        let inter = self.intersection_area(other);
-        let union = self.area() + other.area() - inter;
-        if union <= 0.0 { 0.0 } else { inter / union }
+        iou_from_areas(self.intersection_area(other), self.area(), other.area())
     }
 
     /// Fraction of `other` that is contained within `self`.
@@ -65,6 +63,19 @@ impl BBox {
             return 0.0;
         }
         self.area() / page_area
+    }
+}
+
+/// Intersection over union of two rectangles, from their areas. 0.0 when the union is empty.
+pub(crate) fn iou_from_areas<T>(intersection: T, first_area: T, second_area: T) -> T
+where
+    T: Copy + Default + PartialOrd + std::ops::Add<Output = T> + std::ops::Sub<Output = T> + std::ops::Div<Output = T>,
+{
+    let union = first_area + second_area - intersection;
+    if union <= T::default() {
+        T::default()
+    } else {
+        intersection / union
     }
 }
 
@@ -459,5 +470,25 @@ mod clamp_tests {
         let back: DetectionResult = serde_json::from_str(&json).unwrap();
         assert_eq!(back.detections[0].quad.as_ref().unwrap(), &quad);
         assert_eq!(back.deformation, Some(deformation));
+    }
+}
+
+#[cfg(test)]
+mod iou_tests {
+    use super::*;
+
+    #[test]
+    fn overlapping_boxes_share_a_seventh_of_their_union() {
+        let first = BBox::new(0.0, 0.0, 2.0, 2.0);
+
+        assert_eq!(first.iou(&BBox::new(1.0, 1.0, 3.0, 3.0)), 1.0 / 7.0);
+        assert_eq!(first.iou(&first), 1.0);
+        assert_eq!(first.iou(&BBox::new(5.0, 5.0, 6.0, 6.0)), 0.0);
+    }
+
+    #[test]
+    fn an_empty_union_is_no_overlap() {
+        assert_eq!(iou_from_areas(0.0_f64, 0.0, 0.0), 0.0);
+        assert_eq!(iou_from_areas(1.0_f64, 2.0, 3.0), 0.25);
     }
 }

@@ -146,7 +146,7 @@ docker run \
 [server]
 host = "0.0.0.0"
 port = 8000
-max_upload_mb = 100
+max_request_body_bytes = 104857600
 
 [ocr]
 backend = "tesseract"
@@ -167,7 +167,7 @@ language = "eng"
 server:
   host: "0.0.0.0"
   port: 8000
-  max_upload_mb: 100
+  max_request_body_bytes: 104857600
 
 ocr:
   backend: "tesseract"
@@ -189,7 +189,7 @@ ocr:
   "server": {
     "host": "0.0.0.0",
     "port": 8000,
-    "max_upload_mb": 100
+    "max_request_body_bytes": 104857600
   },
   "ocr": {
     "backend": "tesseract",

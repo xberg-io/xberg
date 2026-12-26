@@ -10,9 +10,9 @@
 
 #![cfg(feature = "url-ingestion")]
 
-use serde_json::Value;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
+use xberg::cancellation::ExtractOptions;
 use xberg::engine::Engine;
 use xberg::{ExtractInput, ExtractionConfig, ExtractionResult, UrlExtractionMode};
 
@@ -37,11 +37,11 @@ fn url_config(mode: UrlExtractionMode) -> ExtractionConfig {
 }
 
 fn source_index(result: &xberg::types::ExtractedDocument) -> Option<u64> {
-    result.metadata.additional.get("source_index").and_then(Value::as_u64)
+    result.metadata.source.as_ref().map(|source| source.index)
 }
 
 fn source_uri(result: &xberg::types::ExtractedDocument) -> Option<&str> {
-    result.metadata.additional.get("source_uri").and_then(Value::as_str)
+    result.metadata.source.as_ref().map(|source| source.uri.as_str())
 }
 
 /// Find the single result annotated with the given input index.
@@ -86,7 +86,7 @@ async fn batch_preserves_input_order_for_shared_urls() {
     ];
 
     let output = Engine::new_default()
-        .extract_batch(inputs, &url_config(UrlExtractionMode::Document))
+        .extract_batch(inputs, &url_config(UrlExtractionMode::Document), &Default::default())
         .await
         .expect("shared-URL batch must succeed");
 
@@ -122,7 +122,7 @@ async fn batch_maps_duplicate_urls_to_correct_indices() {
     ];
 
     let output = Engine::new_default()
-        .extract_batch(inputs, &url_config(UrlExtractionMode::Document))
+        .extract_batch(inputs, &url_config(UrlExtractionMode::Document), &Default::default())
         .await
         .expect("duplicate-URL batch must succeed");
 
@@ -160,7 +160,7 @@ async fn batch_isolates_a_single_failing_url() {
     ];
 
     let output = Engine::new_default()
-        .extract_batch(inputs, &url_config(UrlExtractionMode::Document))
+        .extract_batch(inputs, &url_config(UrlExtractionMode::Document), &Default::default())
         .await
         .expect("batch with one failing URL must still succeed as a whole");
 
@@ -190,10 +190,10 @@ async fn batch_conversion_timeout_governs_shared_url_results() {
 
     let url = format!("{}/timed.html", server.uri());
     let mut config = url_config(UrlExtractionMode::Document);
-    config.extraction_timeout_secs = Some(30);
+    config.extraction_timeout_secs = 30;
 
     let output = Engine::new_default()
-        .extract_batch(vec![ExtractInput::from_uri(url.clone())], &config)
+        .extract_batch(vec![ExtractInput::from_uri(url.clone())], &config, &Default::default())
         .await
         .expect("shared-URL batch with generous timeout must succeed");
 
@@ -220,7 +220,7 @@ async fn batch_mixing_bytes_and_urls_keeps_input_slots() {
     ];
 
     let output = Engine::new_default()
-        .extract_batch(inputs, &url_config(UrlExtractionMode::Document))
+        .extract_batch(inputs, &url_config(UrlExtractionMode::Document), &Default::default())
         .await
         .expect("mixed batch must succeed");
 
@@ -239,7 +239,6 @@ async fn batch_mixing_bytes_and_urls_keeps_input_slots() {
 async fn streamed_shared_urls_are_delivered_before_a_later_slow_window_finishes() {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
-    use xberg::ExtractInputWithOptions;
 
     const FAST: usize = 16;
     const SLOW_DELAY: Duration = Duration::from_secs(3);
@@ -248,10 +247,7 @@ async fn streamed_shared_urls_are_delivered_before_a_later_slow_window_finishes(
     let mut inputs = Vec::new();
     for n in 0..FAST {
         mount_html(&server, &format!("/fast{n}.html"), &format!("FAST{n}")).await;
-        inputs.push(ExtractInputWithOptions::new(ExtractInput::from_uri(format!(
-            "{}/fast{n}.html",
-            server.uri()
-        ))));
+        inputs.push(ExtractInput::from_uri(format!("{}/fast{n}.html", server.uri())));
     }
     Mock::given(method("GET"))
         .and(path("/slow.html"))
@@ -263,18 +259,20 @@ async fn streamed_shared_urls_are_delivered_before_a_later_slow_window_finishes(
         )
         .mount(&server)
         .await;
-    inputs.push(ExtractInputWithOptions::new(ExtractInput::from_uri(format!(
-        "{}/slow.html",
-        server.uri()
-    ))));
+    inputs.push(ExtractInput::from_uri(format!("{}/slow.html", server.uri())));
 
     let started = Instant::now();
     let arrivals: Arc<Mutex<Vec<Duration>>> = Arc::default();
     let sink_arrivals = Arc::clone(&arrivals);
     Engine::new_default()
-        .extract_batch_streaming(inputs, &url_config(UrlExtractionMode::Document), move |_| {
-            sink_arrivals.lock().unwrap().push(started.elapsed());
-        })
+        .extract_batch_streaming(
+            inputs,
+            &url_config(UrlExtractionMode::Document),
+            move |_| {
+                sink_arrivals.lock().unwrap().push(started.elapsed());
+            },
+            &ExtractOptions::new(),
+        )
         .await
         .expect("streamed shared-URL batch must succeed");
 
@@ -294,7 +292,6 @@ async fn streamed_shared_urls_are_delivered_before_a_later_slow_window_finishes(
 #[tokio::test]
 async fn streamed_shared_urls_stop_fetching_after_cancellation() {
     use std::sync::{Arc, Mutex};
-    use xberg::ExtractInputWithOptions;
 
     const WINDOW: usize = 16;
     const TOTAL: usize = WINDOW + 4;
@@ -303,25 +300,24 @@ async fn streamed_shared_urls_stop_fetching_after_cancellation() {
     let mut inputs = Vec::new();
     for n in 0..TOTAL {
         mount_html(&server, &format!("/page{n}.html"), &format!("PAGE{n}")).await;
-        inputs.push(ExtractInputWithOptions::new(ExtractInput::from_uri(format!(
-            "{}/page{n}.html",
-            server.uri()
-        ))));
+        inputs.push(ExtractInput::from_uri(format!("{}/page{n}.html", server.uri())));
     }
 
     let token = xberg::cancellation::CancellationToken::new();
-    let mut config = url_config(UrlExtractionMode::Document);
-    #[allow(deprecated)]
-    {
-        config.cancel_token = Some(token.clone());
-    }
+    let config = url_config(UrlExtractionMode::Document);
+    let options = ExtractOptions::new().with_cancel(token.clone());
     let delivered: Arc<Mutex<Vec<ExtractionResult>>> = Arc::default();
     let sink_delivered = Arc::clone(&delivered);
     let _ = Engine::new_default()
-        .extract_batch_streaming(inputs, &config, move |item| {
-            token.cancel();
-            sink_delivered.lock().unwrap().push(item);
-        })
+        .extract_batch_streaming(
+            inputs,
+            &config,
+            move |item| {
+                token.cancel();
+                sink_delivered.lock().unwrap().push(item);
+            },
+            &options,
+        )
         .await;
 
     let fetched = server.received_requests().await.unwrap().len();

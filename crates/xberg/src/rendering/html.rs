@@ -51,10 +51,7 @@ fn render_html_inner(
             .elements
             .iter()
             .any(|element| matches!(element.kind, crate::types::internal::ElementKind::RawBlock));
-    let mut options = comrak_options();
-    options.render.r#unsafe = true;
-    options.render.github_pre_lang = true;
-    options.render.full_info_string = true;
+    let options = html_options();
 
     let mut marked = String::new();
     let mut segments = None;
@@ -114,19 +111,36 @@ fn render_html_inner(
             .expect("comrak HTML formatting should not fail");
     }
 
-    if let Some(annotations) = doc.annotations.as_deref() {
-        marked.push_str(&render_annotations_html(annotations));
-    }
-    let output = marked;
-
-    let verified =
-        plain.is_some_and(|plain| doc.annotations.as_ref().is_none_or(Vec::is_empty) && html_body_matches(root, plain));
+    let (output, verified) = finish_body(doc, root, marked, plain);
     (output, verified, segments)
 }
 
-struct CountingWriter {
-    out: String,
-    len: Rc<Cell<usize>>,
+pub(super) fn html_options<'a>() -> comrak::Options<'a> {
+    let mut options = comrak_options();
+    options.render.r#unsafe = true;
+    options.render.github_pre_lang = true;
+    options.render.full_info_string = true;
+    options
+}
+
+/// Append the document annotations and check whether the visible text of the body is `plain`.
+pub(super) fn finish_body<'a>(
+    doc: &InternalDocument,
+    root: &'a AstNode<'a>,
+    mut body: String,
+    plain: Option<&str>,
+) -> (String, bool) {
+    if let Some(annotations) = doc.annotations.as_deref() {
+        body.push_str(&render_annotations_html(annotations));
+    }
+    let verified =
+        plain.is_some_and(|plain| doc.annotations.as_ref().is_none_or(Vec::is_empty) && html_body_matches(root, plain));
+    (body, verified)
+}
+
+pub(super) struct CountingWriter {
+    pub(super) out: String,
+    pub(super) len: Rc<Cell<usize>>,
 }
 
 impl Write for CountingWriter {
@@ -247,7 +261,7 @@ impl<'a> HtmlBody<'a> {
     }
 }
 
-fn format_html_node<'a, T>(
+pub(super) fn format_html_node<'a, T>(
     context: &mut Context<'_, '_, T>,
     node: &'a AstNode<'a>,
     entering: bool,
@@ -324,5 +338,82 @@ mod tests {
         let doc = builder.build();
         let (_, verified) = render_html_checked(&doc, Some("_x_ and __init__"));
         assert!(verified);
+    }
+
+    fn raw_blocks(blocks: &[(&str, &str)]) -> InternalDocument {
+        let mut builder = InternalDocumentBuilder::new("test");
+        for (format, content) in blocks {
+            builder.push_raw_block(format, content, None);
+        }
+        builder.build()
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    async fn pipeline_html(doc: InternalDocument, allow_raw_html: bool) -> String {
+        let config = crate::core::config::ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Html,
+            allow_raw_html,
+            ..Default::default()
+        };
+        crate::core::pipeline::run_pipeline(doc, &config).await.unwrap().content
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn html_output_escapes_source_markup_by_default() {
+        for format in ["html", "jsx", "orgmode", "odp-speaker-notes", "odp-master-page"] {
+            let doc = raw_blocks(&[(format, "<b>x</b>")]);
+            assert_eq!(
+                render_html(&doc),
+                "<pre><code>&lt;b&gt;x&lt;/b&gt;\n</code></pre>\n",
+                "{format}"
+            );
+            let output = pipeline_html(doc, false).await;
+            assert!(
+                output.contains("&lt;b&gt;x&lt;/b&gt;") && !output.contains("<b>"),
+                "{format}: {output}"
+            );
+        }
+    }
+
+    #[test]
+    fn consecutive_escaped_raw_blocks_share_one_code_block() {
+        let doc = raw_blocks(&[("html", "<div>"), ("html", "</div>")]);
+        assert_eq!(
+            render_html(&doc),
+            "<pre><code>&lt;div&gt;\n&lt;/div&gt;\n</code></pre>\n"
+        );
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn allowed_raw_html_keeps_only_html_blocks_verbatim() {
+        let doc = raw_blocks(&[("html", "<b>x</b>"), ("jsx", "<i>y</i>")]);
+        let output = pipeline_html(doc, true).await;
+        assert!(output.contains("<b>x</b>"), "{output}");
+        assert!(
+            output.contains("&lt;i&gt;y&lt;/i&gt;") && !output.contains("<i>"),
+            "{output}"
+        );
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn page_markers_stay_verbatim_in_html_output() {
+        let mut builder = InternalDocumentBuilder::new("pdf");
+        builder.push_paragraph("Text.", vec![], Some(1), None);
+        let config = crate::core::config::ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Html,
+            pages: Some(crate::core::config::PageConfig {
+                insert_page_markers: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let output = crate::core::pipeline::run_pipeline(builder.build(), &config)
+            .await
+            .unwrap()
+            .content;
+        assert!(output.contains("<!-- PAGE 1 -->"), "{output}");
     }
 }

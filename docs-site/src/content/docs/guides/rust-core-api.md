@@ -24,7 +24,7 @@ pub async fn extract_batch(
 ) -> Result<ExtractionResult>;
 ```
 
-`extract_batch` processes inputs concurrently when the `tokio-runtime` feature is active; otherwise it uses a sequential loop. Set `ExtractionConfig::concurrency` with `xberg::ConcurrencyConfig` to constrain Rust-side worker and thread budgets.
+`extract_batch` processes inputs concurrently when the `tokio-runtime` feature is active; otherwise it uses a sequential loop. Call `xberg::configure_runtime` with a `xberg::ConcurrencyConfig` before the first extraction to size the process, or pass `ExtractOptions::with_max_threads` to `extract_batch_with_options` to limit one call.
 
 Both functions return an `ExtractionResult` envelope rather than a bare document vector. A URI may expand to multiple documents through crawling, so even `extract` can return more than one result. Initial batch outcomes are collected in input order, and each input may contribute zero or more documents; recursively followed document URLs are appended in traversal order. Per-input failures are recorded in `errors` while successful inputs remain in `results`. An outer `Err` means the operation itself could not run, for example because configuration validation failed or the operation was cancelled. An empty batch returns an empty successful envelope.
 
@@ -66,7 +66,7 @@ pub struct ExtractedDocument {
     pub content: String,
     pub mime_type: Cow<'static, str>,
     pub metadata: Metadata,
-    pub tables: Vec<Table>,
+    pub tables: Vec<Arc<Table>>,
     pub extraction_method: Option<ExtractionMethod>,
     pub detected_languages: Option<Vec<String>>,
     pub chunks: Option<Vec<Chunk>>,
@@ -83,19 +83,19 @@ pub struct ExtractedDocument {
 
 Key sub-configs that unlock capabilities at the field level:
 
-| Field on `ExtractionConfig` | Type | Capability |
-|---|---|---|
-| `ocr` | `Option<OcrConfig>` | OCR backend selection and language |
-| `chunking` | `Option<ChunkingConfig>` | Text chunking |
-| `images` | `Option<ImageExtractionConfig>` | Image extraction |
-| `pdf_options` | `Option<PdfConfig>` | PDF hierarchy and page settings |
-| `ner` | `Option<NerConfig>` | Named-entity recognition |
-| `redaction` | `Option<RedactionConfig>` | PII redaction patterns |
-| `summarization` | `Option<SummarizationConfig>` | Document summarization |
-| `translation` | `Option<TranslationConfig>` | Output translation |
-| `layout` | `Option<LayoutDetectionConfig>` | Table and layout detection |
-| `tree_sitter` | `Option<TreeSitterConfig>` | Code intelligence |
-| `security_limits` | `Option<SecurityLimits>` | Archive and size caps |
+| Field on `ExtractionConfig` | Type                            | Capability                         |
+| --------------------------- | ------------------------------- | ---------------------------------- |
+| `ocr`                       | `Option<OcrConfig>`             | OCR backend selection and language |
+| `chunking`                  | `Option<ChunkingConfig>`        | Text chunking                      |
+| `images`                    | `Option<ImageExtractionConfig>` | Image extraction                   |
+| `pdf_options`               | `Option<PdfConfig>`             | PDF hierarchy and page settings    |
+| `ner`                       | `Option<NerConfig>`             | Named-entity recognition           |
+| `redaction`                 | `Option<RedactionConfig>`       | PII redaction patterns             |
+| `summarization`             | `Option<SummarizationConfig>`   | Document summarization             |
+| `translation`               | `Option<TranslationConfig>`     | Output translation                 |
+| `layout`                    | `Option<LayoutDetectionConfig>` | Table and layout detection         |
+| `tree_sitter`               | `Option<TreeSitterConfig>`      | Code intelligence                  |
+| `security_limits`           | `Option<SecurityLimits>`        | Archive and size caps              |
 
 See [`docs/reference/configuration.md`](/reference/configuration/) for all fields and defaults.
 
@@ -213,10 +213,14 @@ Requires the `embeddings` / `embedding-presets` feature for embeddings; `reranke
 
 ```rust
 // Synchronous (all targets)
-pub fn embed_texts(texts: Vec<String>, config: &EmbeddingConfig) -> Result<Vec<Vec<f32>>>;
+pub fn embed_texts(texts: &[String], config: &EmbeddingConfig, role: EmbedRole) -> Result<Vec<Vec<f32>>>;
 
 // Async (requires tokio-runtime feature)
-pub async fn embed_texts_async(texts: Vec<String>, config: &EmbeddingConfig) -> Result<Vec<Vec<f32>>>;
+pub async fn embed_texts_async(
+    texts: Vec<String>,
+    config: &EmbeddingConfig,
+    role: EmbedRole,
+) -> Result<Vec<Vec<f32>>>;
 
 // Preset discovery
 pub fn list_embedding_presets() -> Vec<String>;
@@ -231,7 +235,7 @@ pub fn get_embedding_preset(name: &str) -> Option<EmbeddingPreset>;
 // Synchronous
 pub fn rerank(
     query: String,
-    documents: Vec<String>,
+    documents: &[String],
     config: &RerankerConfig,
 ) -> Result<Vec<RerankedDocument>>;
 
@@ -273,7 +277,7 @@ Both backend types implement `NerBackend`. Each `Entity` carries category, span 
 pub async fn enrich(
     extraction: ExtractedDocument,
     config: &EnrichmentConfig,
-) -> Result<EnrichedResult>;
+) -> std::result::Result<EnrichedResult, EnrichError>;
 ```
 
 `EnrichmentConfig` holds optional sub-configs:
@@ -289,7 +293,9 @@ pub struct EnrichmentConfig {
 
 `EnrichedResult` fields mirror the enabled stages.
 
-`xberg::enrichment` is a separate schema-only module. Its `EnrichOptions`, `EnrichResult`, and `EnrichStatus` types are serializable request and lifecycle shapes for external enrichment workers; they do not execute the stages above.
+A failing stage returns `EnrichError`. Its `extraction` holds the document with what the earlier stages wrote
+onto it, and its `source` holds the `XbergError`. `?` in a function returning `xberg::Result` keeps only the
+error.
 
 ### Image Captioning
 
@@ -373,7 +379,7 @@ Requires the `pdf` feature. Renders PDF pages to PNG bytes using the bundled `xb
 pub fn render_pdf_page_to_png(
     pdf_bytes: &[u8],
     page_index: usize,    // 0-indexed
-    dpi: Option<i32>,     // None → auto-safe DPI (caps at 16 384 px per dimension)
+    dpi: Option<i32>,     // None → DEFAULT_RENDER_DPI (150)
     password: Option<&str>,
 ) -> Result<Vec<u8>>;
 
@@ -395,7 +401,9 @@ impl PdfRenderSession {
 }
 ```
 
-Import `PdfRenderSession` from `xberg::pdf`. Use it when rendering multiple pages from one document: the session opens and authenticates the PDF once, then reuses that parsed document for every page. The standalone functions remain convenient for one page or a page-count-only call.
+`PdfRenderSession` and `BoundedPdfRenderSession`, both in `xberg::pdf::render`, are the canonical render surface. A session opens and authenticates the PDF once, then reuses that parsed document for every page. The standalone functions open a session for one call, so they suit one page or a page-count-only call; a loop over them parses the document once per call.
+
+A page index past the last page is a validation error on every render path.
 
 The renderer automatically reduces DPI on very wide pages to avoid exceeding the 16 384 px dimension cap.
 
@@ -403,17 +411,13 @@ For bounded previews, `render_pdf_page_to_png_with_limits` checks explicit input
 
 ## Code Intelligence
 
-Requires the `tree-sitter` feature. Delegates to `tree_sitter_language_pack::process`, re-exported as `process_code`.
+Requires the `tree-sitter` feature. Source files are analyzed with `tree-sitter-language-pack`, and the result is returned in `ExtractedDocument.code_intelligence` as a `serde_json::Value`.
 
-```rust
-// Alias for tree_sitter_language_pack::process
-pub use tree_sitter_language_pack::process as process_code;
-```
-
-Configure via `TreeSitterProcessConfig` (structure extraction, imports, exports, symbols, comments, docstrings, diagnostics, chunk size, content mode). The result type is `ProcessResult`, which contains `Vec<CodeChunk>`, `FileMetrics`, and collected `StructureItem`s.
+Configure via `TreeSitterProcessConfig` (structure extraction, imports, exports, symbols, comments, docstrings, diagnostics, chunk size, content mode).
 
 Config types re-exported at root: `TreeSitterConfig`, `TreeSitterProcessConfig`, `CodeContentMode`.
-Result and data types re-exported at root: `ProcessResult`, `CodeChunk`, `StructureItem`, `StructureKind`, `SymbolInfo`, `SymbolKind`, `FileMetrics`, `ImportInfo`, `ExportInfo`, `CommentInfo`, `DocstringInfo`, `Span`, `Diagnostic`, `DiagnosticSeverity`.
+With `tree-sitter`, these `tree-sitter-language-pack` types are also re-exported at root: `ProcessConfig`, `StructureKind`, `ExportKind`, `CommentKind`, `DiagnosticSeverity`, `FileMetrics`.
+For the other result types or the `process` function, depend on `tree-sitter-language-pack` directly.
 
 ## Diff
 
@@ -429,14 +433,14 @@ pub fn compare(
 
 `DiffOptions` has three fields: `include_metadata`, `include_embedded`, and `max_content_chars` (truncates `content` before diffing; `None` means no truncation). `ExtractionDiff` contains:
 
-| Field | Type | Description |
-|---|---|---|
-| `content_diff` | `Vec<DiffHunk>` | Unified-diff hunks over plain text |
-| `tables_added` | `Vec<Table>` | Tables only in `b` |
-| `tables_removed` | `Vec<Table>` | Tables only in `a` |
-| `tables_changed` | `Vec<TableDiff>` | Per-cell changes for matching tables |
-| `metadata_changed` | `serde_json::Value` | Field-level metadata diff |
-| `embedded_changes` | `EmbeddedChanges` | Added/removed/changed embedded files |
+| Field              | Type                  | Description                                                                       |
+| ------------------ | --------------------- | --------------------------------------------------------------------------------- |
+| `content_diff`     | `Vec<DiffHunk>`       | Unified-diff hunks over plain text                                                |
+| `tables_added`     | `Vec<Table>`          | Tables only in `b`                                                                |
+| `tables_removed`   | `Vec<Table>`          | Tables only in `a`                                                                |
+| `tables_changed`   | `Vec<TableDiff>`      | Per-cell changes for matching tables                                              |
+| `metadata_changed` | `Vec<MetadataChange>` | Differing top-level metadata fields (`field`, `before`, `after`), sorted by field |
+| `embedded_changes` | `EmbeddedChanges`     | Added/removed/changed embedded files                                              |
 
 `DiffLine` and `CellChange` are always available (no feature gate) via `pub use types::*`.
 

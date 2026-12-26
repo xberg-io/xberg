@@ -7,7 +7,9 @@
 //! cell. Splitting on the measured glyph advances keeps each cell's own box and text.
 //!
 //! A drawn space widened by word spacing (`Tw`) is not such a gap: it is the producer's own
-//! word separator, so the neighbours cannot fuse and the line stays one span.
+//! word separator, so the neighbours cannot fuse and the line stays one span. A space the pen was
+//! set back to draw separates no word from the text before it: it only carries the pen to the next
+//! column.
 
 use super::*;
 use crate::layout::TextStyles;
@@ -111,7 +113,9 @@ fn visible_segments(
     for index in 1..=chars.len() {
         if index == chars.len()
             || (positions[index] - positions[index - 1] > threshold
-                && !(word_spaced && is_drawn_space(span, chars[index - 1])))
+                && !(word_spaced
+                    && is_drawn_space(span, chars[index - 1])
+                    && !pen_set_back_before(positions, index - 1)))
         {
             let visible = |index: &usize| !chars[*index].1.is_whitespace();
             if let Some(first) = (start..index).find(visible)
@@ -123,6 +127,12 @@ fn visible_segments(
         }
     }
     segments
+}
+
+/// Whether the glyph at `index` starts left of the glyph before it, as after a `TJ` offset larger
+/// than that glyph's advance.
+fn pen_set_back_before(positions: &[f32], index: usize) -> bool {
+    index > 0 && positions[index] < positions[index - 1]
 }
 
 /// Whether the character is a space the file itself draws, which word spacing widens. An
@@ -317,6 +327,19 @@ mod tests {
         let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
 
         assert_eq!(texts, vec!["3", "0"]);
+    }
+
+    #[test]
+    fn a_word_spaced_space_drawn_after_the_pen_is_set_back_splits_the_columns() {
+        let mut span = span_with_glyphs("38 17", vec![5.0, -20.0, 60.0, 5.0, 5.0], Vec::new());
+        span.word_spacing = 9.0;
+
+        let pieces = split_spans_at_glyph_gaps(vec![span], &HashSet::new());
+        let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
+
+        assert_eq!(texts, vec!["38", "17"]);
+        assert_eq!(pieces[0].bbox.x, 0.0);
+        assert_eq!(pieces[1].bbox.x, 45.0);
     }
 
     #[test]

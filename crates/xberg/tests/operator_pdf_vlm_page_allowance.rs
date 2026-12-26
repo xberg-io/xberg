@@ -13,7 +13,7 @@ use lopdf::{Document, Object, Stream, dictionary};
 use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
-use xberg::core::config::{ConcurrencyConfig, ExtractionConfig, LlmConfig, OcrConfig, PageConfig, VlmFallbackPolicy};
+use xberg::core::config::{ExtractionConfig, LlmConfig, OcrConfig, PageConfig, VlmFallbackPolicy};
 use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
 use xberg::types::ExtractedDocument;
 
@@ -171,6 +171,11 @@ async fn provider_pages(server: &MockServer) -> BTreeSet<usize> {
 }
 
 fn config(server: &MockServer, max_pages: usize) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(3),
+        max_concurrent_ocr: Some(3),
+    })
+    .expect("size the process before the first extraction");
     ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: LOCAL_BACKEND.into(),
@@ -190,10 +195,6 @@ fn config(server: &MockServer, max_pages: usize) -> ExtractionConfig {
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()
-        }),
-        concurrency: Some(ConcurrencyConfig {
-            max_threads: Some(3),
-            max_concurrent_ocr: Some(3),
         }),
         use_cache: false,
         ..Default::default()

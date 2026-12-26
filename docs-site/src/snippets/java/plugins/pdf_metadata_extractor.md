@@ -40,17 +40,12 @@ public class PdfMetadataExtractorExample implements IPostProcessor {
 
     @Override
     public String processing_stage() throws Exception {
-        return "pdf-metadata-extractor";
+        return "\"Middle\""; // a JSON string: "Early", "Middle" or "Late"
     }
 
     @Override
     public boolean should_process(ExtractedDocument _result, ExtractionConfig _config) throws Exception {
         return true;
-    }
-
-    @Override
-    public long estimated_duration_ms(ExtractedDocument _result) throws Exception {
-        return 0;
     }
 
     @Override

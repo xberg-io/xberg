@@ -2,8 +2,7 @@
 
 use super::super::span_geometry::page_advance_midpoint;
 use super::{NativeDocument, is_script_run_of, sort_spans_in_reading_order};
-use crate::rendering::table_scripts::CellScriptAnnotation;
-use crate::types::{AnnotationKind, ProcessingWarning, TextAnnotation};
+use crate::types::{AnnotationKind, ProcessingWarning, TableCellAnnotation, TextAnnotation};
 use xberg_native_pdf::layout::TextSpan;
 use xberg_native_pdf::structure::table_extractor::{Table, TableCell};
 
@@ -16,7 +15,7 @@ pub(super) struct PageSpans {
 #[derive(Debug)]
 pub(crate) struct TableScripts {
     pub cells: Vec<Vec<String>>,
-    pub annotations: Vec<CellScriptAnnotation>,
+    pub annotations: Vec<TableCellAnnotation>,
 }
 
 pub(super) fn page_spans(doc: &NativeDocument, page: usize, warnings: &mut Vec<ProcessingWarning>) -> PageSpans {
@@ -72,11 +71,7 @@ pub(super) fn capture(table: &Table, cells: &[Vec<String>], spans: &PageSpans) -
                 return;
             };
             for annotation in cell_annotations(cell, text, spans) {
-                annotations.push(CellScriptAnnotation {
-                    row: row as usize,
-                    col: col as usize,
-                    annotation,
-                });
+                annotations.push(TableCellAnnotation { row, col, annotation });
             }
         },
     );
@@ -88,13 +83,18 @@ pub(super) fn capture(table: &Table, cells: &[Vec<String>], spans: &PageSpans) -
 
 fn cell_annotations(cell: &TableCell, text: &str, spans: &PageSpans) -> Vec<TextAnnotation> {
     let Some(bounds) = cell.bbox else { return Vec::new() };
+    let (near, far) = (bounds.y, bounds.y + bounds.height);
+    if !(near.is_finite() && far.is_finite()) {
+        return Vec::new();
+    }
+    let (low, high) = (near.min(far), near.max(far));
     let start = spans
         .spans
-        .partition_point(|span| page_advance_midpoint(span).1 < bounds.y - spans.margin);
+        .partition_point(|span| page_advance_midpoint(span).1 < low - spans.margin);
     let end = spans
         .spans
-        .partition_point(|span| page_advance_midpoint(span).1 <= bounds.y + bounds.height + spans.margin);
-    let nearby = &spans.spans[start..end];
+        .partition_point(|span| page_advance_midpoint(span).1 <= high + spans.margin);
+    let nearby = spans.spans.get(start..end).unwrap_or_default();
     // A script sits half outside a short cell, but the neighbouring row's text can then fall inside
     // the same margin, so the cell's own spans are tried first and the margin only when they do not
     // spell the cell text.
@@ -110,10 +110,7 @@ fn cell_annotations(cell: &TableCell, text: &str, spans: &PageSpans) -> Vec<Text
                     } else {
                         0.0
                     };
-                    x >= bounds.x
-                        && x <= bounds.x + bounds.width
-                        && y >= bounds.y - margin
-                        && y <= bounds.y + bounds.height + margin
+                    x >= bounds.x && x <= bounds.x + bounds.width && y >= low - margin && y <= high + margin
                 })
                 .collect();
             let selected = sort_spans_in_reading_order(selected);

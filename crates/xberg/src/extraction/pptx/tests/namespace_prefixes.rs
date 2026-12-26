@@ -254,7 +254,10 @@ fn test_strict_presentation_rels_discover_slides() {
   <Relationship Id="rId3" Type="http://purl.oclc.org/ooxml/officeDocument/relationships/slide" Target="slides/slide1.xml"/>
 </Relationships>"#;
     assert_eq!(
-        super::parser::parse_presentation_rels(rels).unwrap(),
-        vec!["ppt/slides/slide1.xml".to_string(), "ppt/slides/slide2.xml".to_string()]
+        super::parser::parse_presentation_slide_rels(rels).unwrap(),
+        vec![
+            ("rId2".to_string(), "ppt/slides/slide2.xml".to_string()),
+            ("rId3".to_string(), "ppt/slides/slide1.xml".to_string()),
+        ]
     );
 }

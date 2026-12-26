@@ -17,18 +17,18 @@ const MAX_CERTIFICATE_TEXT_BYTES: usize = 512 * 1024;
 /// A prose read is text only when its median word box is at least this fraction of the page's longer side.
 const PROSE_BOX_DIVISOR: u32 = 300;
 
-pub(super) fn eligible(config: &OcrConfig) -> bool {
+pub(super) fn eligible(plugins: &crate::plugins::set::PluginSet, config: &OcrConfig) -> bool {
     config.enabled
-        && config.backend == "tesseract"
+        && crate::plugins::registry::uses_stock_tesseract_profile(plugins, &config.backend)
         && config.auto_rotate.is_none()
         && !language_selects_vertical_psm(config)
         && config.pipeline.is_none()
         && !config.has_tuning_backend_options()
         && config.output_format.is_none()
+        && config.preprocessing.is_none()
         && config.tesseract_config.as_ref().is_none_or(|tess| {
             tess.psm.is_none()
-                && tess.preprocessing.is_none()
-                && tess.output_format == "markdown"
+                && tess.output_format == crate::types::TesseractOutputFormat::Markdown
                 && tess.enable_table_detection
         })
 }
@@ -36,7 +36,7 @@ pub(super) fn eligible(config: &OcrConfig) -> bool {
 fn language_selects_vertical_psm(config: &OcrConfig) -> bool {
     // A *_vert language selects PSM5 even when the caller leaves psm unset. ~keep
     config
-        .effective_tesseract_language()
+        .tesseract_languages()
         .iter()
         .flat_map(|language| language.split('+'))
         .any(|language| language.trim().to_ascii_lowercase().ends_with("_vert"))
@@ -66,7 +66,7 @@ pub(super) fn existing_osd_directory(config: &OcrConfig) -> Option<String> {
 
 fn existing_osd_directory_in(config: &OcrConfig, environment: &TessdataEnv) -> Option<String> {
     let directory = existing_tessdata_dir_for(
-        &config.effective_tesseract_language(),
+        &config.tesseract_languages(),
         config.tessdata_path.as_deref(),
         environment,
     )?;
@@ -96,7 +96,6 @@ fn plain_primary_but_for_tables(result: &ExtractedDocument, tables_allowed: bool
     !result.content.trim().is_empty()
         && result.formulas.is_empty()
         && result.document.is_none()
-        && result.djot_content.is_none()
         && result.elements.as_ref().is_none_or(Vec::is_empty)
         && result.annotations.as_ref().is_none_or(Vec::is_empty)
         && result.uris.as_ref().is_none_or(Vec::is_empty)
@@ -1521,22 +1520,25 @@ mod tests {
 
     #[test]
     fn explicit_psm_preprocessing_payload_modes_and_disabled_ocr_are_preserved() {
-        assert!(eligible(&OcrConfig::default()));
+        assert!(eligible(
+            crate::plugins::set::default_plugin_set(),
+            &OcrConfig::default()
+        ));
         let mut config = OcrConfig::default();
         config.tesseract_config.get_or_insert_default().psm = Some(11);
-        assert!(!eligible(&config));
+        assert!(!eligible(crate::plugins::set::default_plugin_set(), &config));
         config.tesseract_config.as_mut().unwrap().psm = None;
-        config.tesseract_config.as_mut().unwrap().preprocessing = Some(Default::default());
-        assert!(!eligible(&config));
-        config.tesseract_config.as_mut().unwrap().preprocessing = None;
-        config.tesseract_config.as_mut().unwrap().output_format = "hocr".into();
-        assert!(!eligible(&config));
+        config.preprocessing = Some(Default::default());
+        assert!(!eligible(crate::plugins::set::default_plugin_set(), &config));
+        config.preprocessing = None;
+        config.tesseract_config.as_mut().unwrap().output_format = crate::types::TesseractOutputFormat::Hocr;
+        assert!(!eligible(crate::plugins::set::default_plugin_set(), &config));
         config.tesseract_config = None;
         config.enabled = false;
-        assert!(!eligible(&config));
+        assert!(!eligible(crate::plugins::set::default_plugin_set(), &config));
         config.enabled = true;
         config.auto_rotate = Some(true);
-        assert!(!eligible(&config));
+        assert!(!eligible(crate::plugins::set::default_plugin_set(), &config));
     }
 
     #[test]
@@ -1723,23 +1725,27 @@ mod tests {
                 ..Default::default()
             },
             OcrConfig {
-                tesseract_config: Some(crate::types::TesseractConfig {
-                    language: vec!["jpn_vert".into()],
-                    ..Default::default()
-                }),
+                tesseract_config: Some(crate::types::TesseractConfig::default()),
+                language: vec!["jpn_vert".into()],
                 ..Default::default()
             },
         ];
         for config in configurations {
             assert!(
-                !eligible(&config),
+                !eligible(crate::plugins::set::default_plugin_set(), &config),
                 "preserve the existing language-selected vertical PSM policy"
             );
         }
-        assert!(eligible(&OcrConfig {
-            language: vec!["eng".into(), "jpn".into()],
-            ..Default::default()
-        }));
-        assert!(eligible(&OcrConfig::default()));
+        assert!(eligible(
+            crate::plugins::set::default_plugin_set(),
+            &OcrConfig {
+                language: vec!["eng".into(), "jpn".into()],
+                ..Default::default()
+            }
+        ));
+        assert!(eligible(
+            crate::plugins::set::default_plugin_set(),
+            &OcrConfig::default()
+        ));
     }
 }

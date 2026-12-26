@@ -7,7 +7,35 @@
 //! normalizes both shapes to verbatim `RawBlock` marker elements.
 
 use crate::core::config::page::marker_line_regex;
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement, VERBATIM_HTML_ATTRIBUTE};
+
+/// Decide which source raw blocks HTML output writes as they are: those that declare themselves
+/// HTML, and only when `allow_raw_html`. Run before [`inject_page_marker_elements`], which marks
+/// its own markers.
+pub(crate) fn mark_verbatim_source_blocks(doc: &mut InternalDocument, allow_raw_html: bool) {
+    for element in &mut doc.elements {
+        if !matches!(element.kind, ElementKind::RawBlock) {
+            continue;
+        }
+        let is_html = element
+            .attributes
+            .as_ref()
+            .and_then(|attributes| attributes.get("format"))
+            .is_some_and(|format| format == "html");
+        if allow_raw_html && is_html {
+            mark_verbatim(element);
+        } else if let Some(attributes) = element.attributes.as_mut() {
+            attributes.remove(VERBATIM_HTML_ATTRIBUTE);
+        }
+    }
+}
+
+fn mark_verbatim(element: &mut InternalElement) {
+    element
+        .attributes
+        .get_or_insert_with(Default::default)
+        .insert(VERBATIM_HTML_ATTRIBUTE.to_string(), "true".to_string());
+}
 
 /// Represent page markers as `RawBlock` elements so renderers emit them verbatim.
 ///
@@ -28,6 +56,7 @@ pub(crate) fn inject_page_marker_elements(doc: &mut InternalDocument, marker_for
         if matches!(elem.kind, ElementKind::Paragraph) && marker_re.is_match(elem.text.trim()) {
             elem.kind = ElementKind::RawBlock;
             elem.text = elem.text.trim().to_string();
+            mark_verbatim(elem);
             converted = true;
         }
     }
@@ -41,7 +70,11 @@ pub(crate) fn inject_page_marker_elements(doc: &mut InternalDocument, marker_for
             .trim()
             .to_string()
     };
-    let marker_elem = |page: u32| InternalElement::text(ElementKind::RawBlock, render_marker(page), 0);
+    let marker_elem = |page: u32| {
+        let mut element = InternalElement::text(ElementKind::RawBlock, render_marker(page), 0);
+        mark_verbatim(&mut element);
+        element
+    };
 
     if !doc.page_numbers.is_empty() {
         insert_markers_for_listed_pages(doc, &marker_elem);
@@ -362,5 +395,54 @@ mod tests {
         // prose paragraph stays a paragraph.
         assert!(matches!(doc.elements[0].kind, ElementKind::RawBlock));
         assert!(matches!(doc.elements[1].kind, ElementKind::Paragraph));
+    }
+
+    fn raw_block(format: &str, text: &str) -> InternalElement {
+        let mut element = InternalElement::text(ElementKind::RawBlock, text, 0);
+        element
+            .attributes
+            .get_or_insert_with(Default::default)
+            .insert("format".to_string(), format.to_string());
+        mark_verbatim(&mut element);
+        element
+    }
+
+    fn marked(doc: &InternalDocument) -> Vec<bool> {
+        doc.elements
+            .iter()
+            .map(|element| {
+                element
+                    .attributes
+                    .as_ref()
+                    .is_some_and(|attributes| attributes.contains_key(VERBATIM_HTML_ATTRIBUTE))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_allowed_html_source_blocks_stay_marked_verbatim() {
+        let mut doc = InternalDocument::new("markdown");
+        doc.push_element(raw_block("html", "<b>x</b>"));
+        doc.push_element(raw_block("jsx", "<B />"));
+
+        mark_verbatim_source_blocks(&mut doc, false);
+        assert_eq!(marked(&doc), [false, false]);
+
+        mark_verbatim_source_blocks(&mut doc, true);
+        assert_eq!(marked(&doc), [true, false]);
+    }
+
+    #[test]
+    fn injected_page_markers_are_marked_verbatim() {
+        let mut flat = InternalDocument::new("pdf");
+        flat.push_element(paragraph("<!-- PAGE 1 -->"));
+        flat.push_element(paragraph("Text."));
+        inject_page_marker_elements(&mut flat, DEFAULT_FORMAT);
+        assert_eq!(marked(&flat), [true, false]);
+
+        let mut structured = InternalDocument::new("pdf");
+        structured.push_element(paragraph("Text."));
+        inject_page_marker_elements(&mut structured, DEFAULT_FORMAT);
+        assert_eq!(marked(&structured), [true, false]);
     }
 }

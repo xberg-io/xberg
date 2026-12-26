@@ -24,7 +24,9 @@ bit pattern *i*<sub>*1*</sub>*…i*<sub>*m*</sub>*;* let *v*<sub>*i1*</sub> deno
 
 *...i*<sub>*m*</sub> <sub>− *1*</sub>
 
-*v*<sub>*i1*</sub> denote the frequency of the (*m-2)*-bit pattern *i*<sub>*1*</sub>*…i*<sub>*m-2*</sub>*.*
+*v*<sub>*i1*</sub>
+
+denote the frequency of the (*m-2)*-bit pattern *i*<sub>*1*</sub>*…i*<sub>*m-2*</sub>*.*
 
 *...i*<sub>*m*</sub> <sub>− *2*</sub>
 

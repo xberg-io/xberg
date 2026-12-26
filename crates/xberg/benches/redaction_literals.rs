@@ -3,7 +3,7 @@ use std::hint::black_box;
 
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use xberg::ExtractedDocument;
-use xberg::core::config::redaction::{RedactionConfig, RedactionTerm};
+use xberg::core::config::redaction::{ExternalRedactionFinding, RedactionConfig, RedactionTerm};
 use xberg::text::redaction::redact;
 use xberg::types::redaction::PiiCategory;
 
@@ -130,5 +130,89 @@ fn bench_literal_redaction(criterion: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_literal_redaction);
+const MATCH_LINES: usize = 10_000;
+const LINE_BYTES: usize = 512;
+/// External finding counts; the text is the same for each, so only the matcher set grows.
+const FINDING_COUNTS: &[usize] = &[50, 500, 5_000];
+
+/// About 5 MB with one mention per line, `MATCH_LINES` matches in all.
+fn many_match_text(mention: impl Fn(usize) -> String) -> String {
+    (0..MATCH_LINES)
+        .map(|index| {
+            let mention = mention(index);
+            let filler = "public material ".repeat(LINE_BYTES / 16);
+            format!("{mention} {}\n", &filler[..LINE_BYTES - mention.len() - 2])
+        })
+        .collect()
+}
+
+fn bench_large_redaction(criterion: &mut Criterion) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("benchmark runtime");
+    let mut group = criterion.benchmark_group("large_redaction");
+    group.sample_size(10);
+
+    let categories = HashSet::from([PiiCategory::Custom("literal".into())]);
+    let mut cases = vec![(
+        BenchmarkId::new("matches", MATCH_LINES),
+        many_match_text(|_| "needle".to_string()),
+        RedactionConfig {
+            categories: categories.clone(),
+            custom_terms: vec![RedactionTerm::labeled("literal", "needle")],
+            ..Default::default()
+        },
+    )];
+    for &count in FINDING_COUNTS {
+        let findings = (0..count)
+            .map(|index| ExternalRedactionFinding {
+                label: "literal".to_string(),
+                text: Some(format!("subject-{index:04}")),
+                ..Default::default()
+            })
+            .collect();
+        cases.push((
+            BenchmarkId::new("external-findings", count),
+            many_match_text(|index| format!("subject-{:04}", index % FINDING_COUNTS[0])),
+            RedactionConfig {
+                categories: categories.clone(),
+                findings,
+                ..Default::default()
+            },
+        ));
+    }
+
+    for (id, input, config) in cases {
+        let make_document = || {
+            let mut document = ExtractedDocument::default();
+            document.content = input.clone();
+            document
+        };
+        let mut probe = make_document();
+        runtime
+            .block_on(redact(&mut probe, &config))
+            .expect("redact benchmark probe");
+        assert_eq!(
+            probe.redaction_report.expect("redaction report").total_redacted,
+            MATCH_LINES as u32,
+        );
+
+        group.throughput(Throughput::Bytes(input.len() as u64));
+        group.bench_with_input(id, &config, |bencher, config| {
+            bencher.iter_batched(
+                make_document,
+                |mut document| {
+                    runtime
+                        .block_on(redact(&mut document, black_box(config)))
+                        .expect("redact benchmark input");
+                    black_box(document);
+                },
+                BatchSize::LargeInput,
+            );
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench_literal_redaction, bench_large_redaction);
 criterion_main!(benches);

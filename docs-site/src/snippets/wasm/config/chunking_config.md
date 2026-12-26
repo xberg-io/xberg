@@ -9,7 +9,7 @@ import init, { WasmChunkingConfig, WasmExtractInput, WasmExtractionConfig, extra
 await init();
 
 const chunking = WasmChunkingConfig.default();
-chunking.maxCharacters = 1000;
+chunking.maxSize = 1000;
 chunking.overlap = 100;
 
 const config = WasmExtractionConfig.default();
@@ -33,7 +33,7 @@ await init();
 const chunking = WasmChunkingConfig.default();
 chunking.chunkerType = WasmChunkerType.Markdown;
 // WASM uses character-based sizing.
-chunking.maxCharacters = 2000;
+chunking.maxSize = 2000;
 
 const config = WasmExtractionConfig.default();
 config.chunking = chunking;

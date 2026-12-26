@@ -1,9 +1,8 @@
 use super::*;
 use crate::core::config::{OcrConfig, OcrQualityThresholds};
 use crate::extractors::security::SecurityLimits;
-use crate::plugins::{
-    ConfidenceSemantics, OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend,
-};
+use crate::plugins::set::PluginSet;
+use crate::plugins::{ConfidenceSemantics, OcrBackend, OcrBackendType, Plugin};
 use crate::types::ImagePreprocessingMetadata;
 use lopdf::{Document, Object, Stream, dictionary};
 use std::sync::Arc;
@@ -110,7 +109,7 @@ async fn the_whole_document_collection_keeps_the_retained_warning_of_the_read_it
     });
     let mut budget = crate::extractors::security::SecurityBudget::from_limits(&Default::default());
     let thresholds = OcrQualityThresholds::default();
-    let mut context = XObjectRecoveryContext::with_budget(&mut budget, None);
+    let mut context = XObjectRecoveryContext::with_budget(crate::plugins::set::default_plugin_set(), &mut budget, None);
     context.proven_read = Some(ProvenReadPolicy {
         thresholds: &thresholds,
         warn_when_kept: true,
@@ -135,13 +134,6 @@ async fn the_whole_document_collection_keeps_the_retained_warning_of_the_read_it
         "{:?}",
         outcome.warnings
     );
-}
-
-struct BackendGuard;
-impl Drop for BackendGuard {
-    fn drop(&mut self) {
-        let _ = unregister_ocr_backend(BACKEND);
-    }
 }
 
 /// One page with two JPEG images that each cover it, so each has a proven resolution.
@@ -194,13 +186,11 @@ async fn read_two_image_page(
     pipeline: bool,
     table: bool,
 ) -> (Vec<crate::types::ProcessingWarning>, Vec<crate::types::OcrPageFailure>) {
-    register_ocr_backend(Arc::new(ClampedThenFragmented {
+    let plugins = PluginSet::with_ocr_backends([Arc::new(ClampedThenFragmented {
         next: AtomicUsize::new(0),
         clamped: first_read_clamped,
         table,
-    }))
-    .unwrap();
-    let _guard = BackendGuard;
+    })]);
     let config = ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: BACKEND.to_owned(),
@@ -217,6 +207,7 @@ async fn read_two_image_page(
         use_cache: false,
         ..Default::default()
     };
+    let config = config.with_plugin_set(plugins.clone());
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
         byte_end: 0,
@@ -247,7 +238,11 @@ async fn read_two_image_page(
     )
     .await
     .unwrap_or_else(|failed| panic!("{:?}", failed.error));
-    let (_, _, _, _, _, _, _, _, warnings, failures) = run.output;
+    let MixedOcrPages {
+        warnings,
+        page_failures: failures,
+        ..
+    } = run.pages;
     (warnings, failures)
 }
 
@@ -262,7 +257,6 @@ fn retained(warnings: &[crate::types::ProcessingWarning]) -> usize {
 /// whole, so the "text was retained" warning of its fragmented second read must not stay. The same
 /// page with an unclamped first read keeps both reads and the warning.
 #[tokio::test]
-#[serial_test::serial]
 async fn a_page_the_pipeline_route_refuses_keeps_no_retained_warning() {
     let (warnings, failures) = read_two_image_page(false, true, false).await;
     assert_eq!(retained(&warnings), 1, "{warnings:?}");
@@ -281,7 +275,6 @@ async fn a_page_the_pipeline_route_refuses_keeps_no_retained_warning() {
 /// (the page-level gate warns for adopted pages), so no such warning reaches the page. The
 /// unclamped first read keeps both reads and warns once.
 #[tokio::test]
-#[serial_test::serial]
 async fn a_page_the_direct_route_refuses_keeps_no_retained_warning() {
     let (warnings, failures) = read_two_image_page(false, false, false).await;
     assert_eq!(retained(&warnings), 1, "{warnings:?}");
@@ -299,7 +292,6 @@ async fn a_page_the_direct_route_refuses_keeps_no_retained_warning() {
 /// the page text was discarded and the table kept; it never says the text was retained. The page
 /// is recovered as table-only.
 #[tokio::test]
-#[serial_test::serial]
 async fn a_refused_read_that_keeps_its_table_warns_that_its_text_was_discarded() {
     let (warnings, failures) = read_two_image_page(true, true, true).await;
     assert_eq!(retained(&warnings), 0, "{warnings:?}");

@@ -1075,6 +1075,29 @@ fn segmenting_ocr_text(element: &crate::types::internal::InternalElement) -> boo
         && element.annotations.is_empty()
 }
 
+/// Whether a page's structure is only OCR text blocks and tables, whatever words they hold: no
+/// image, link, formula, markup or metadata beside them.
+#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+pub(super) fn ocr_page_holds_only_text_and_tables_with(
+    doc: &crate::types::internal::InternalDocument,
+    is_private_metadata: impl Fn(&str, &serde_json::Value) -> bool,
+) -> bool {
+    use crate::types::internal::ElementKind;
+
+    let mut metadata = doc.metadata.clone();
+    metadata.additional.retain(|key, value| {
+        key != crate::ocr_metadata_keys::OCR_PAGE_SEGMENTATION_MODES_METADATA_KEY && !is_private_metadata(key, value)
+    });
+    no_ocr_rich_assets_besides_tables(doc)
+        && metadata.is_empty()
+        && doc.elements.iter().all(|element| {
+            segmenting_ocr_text(element)
+                || (matches!(element.kind, ElementKind::Table { .. })
+                    && element.layer == crate::types::document_structure::ContentLayer::Body
+                    && element.annotations.is_empty())
+        })
+}
+
 /// Whether a page's structure holds nothing but its read text cut into blocks: the same words,
 /// each once, in blocks that carry no table, image, link, formula or markup. ~keep
 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
@@ -1284,7 +1307,7 @@ pub(in crate::extractors::pdf) fn budget_recovery_preserves_native(config: &Extr
     match config.ocr.as_ref() {
         Some(ocr) => ocr.element_config.is_none() && automatic_tesseract_page_settings(config, ocr, page),
         None => {
-            crate::plugins::registry::automatic_ocr_backend_is_registered()
+            crate::plugins::registry::automatic_ocr_backend_is_registered(config.plugins())
                 && automatic_tesseract_page_settings(config, &OcrConfig::default(), page)
         }
     }
@@ -1306,12 +1329,15 @@ fn automatic_tesseract_page_settings(config: &ExtractionConfig, ocr: &OcrConfig,
     }
     !config.ocr_mode.forces_all()
         && !config.requested_ocr_pages().is_some_and(|pages| pages.contains(&page))
-        && !config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled())
+        && !config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
         && !config.images.as_ref().is_some_and(|images| images.include_page_rasters)
         && ocr.enabled
-        && ocr.backend == "tesseract"
+        && crate::plugins::registry::uses_stock_tesseract_profile(config.plugins(), &ocr.backend)
         && ocr.pipeline.is_none()
-        && ocr.auto_rotate != Some(true)
 }
 
 /// Whether a page with lost-glyph markers is judged on its readable text when OCR may replace it.
@@ -1464,6 +1490,8 @@ pub(super) struct Type0ReadEvidence<'a> {
     pub(super) ink_owned: bool,
     pub(super) words_covered: bool,
     pub(super) placed_words: &'a std::collections::HashSet<String>,
+    /// The page's noise verdict judged the read low in confidence.
+    pub(super) noisy_read: bool,
 }
 
 /// A native layer that lost Type0 ink survives only when the page also shows it is visible
@@ -1479,7 +1507,87 @@ pub(super) fn type0_native_is_corroborated(
     (evidence.ink_owned
         || evidence.words_covered
         || native_spells_read(native, read, evidence.placed_words, thresholds))
-        && native_survives_type0_ink_loss(native, read, thresholds)
+        && (native_survives_type0_ink_loss(native, read, thresholds)
+            || (evidence.noisy_read && native_survives_noisy_type0_read(native, read, thresholds)))
+}
+
+/// Whether a low-confidence read leaves most broken words of a clean layer unrepaired. Such a read holds the
+/// layer's words only as a second, noisy copy, however large its share of them. Noise matches a few broken words
+/// by chance, so half must be repaired (see [`read_repairs_word`]). A lost glyph beside a digit can be a sign or a
+/// decimal point, so such a layer is left to the share rule. ~keep
+#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+pub(super) fn native_survives_noisy_type0_read(native: &str, read: &str, thresholds: &OcrQualityThresholds) -> bool {
+    use super::super::unmapped_glyphs::{is_lost_glyph, strip_native_fragment};
+
+    if lost_glyph_marks_a_number(native) {
+        return false;
+    }
+    let mut cleaned = native.to_owned();
+    strip_native_fragment(&mut cleaned);
+    if !super::scoring::native_layer_is_clean(&cleaned, thresholds) {
+        return false;
+    }
+    let letters = |token: &str| -> Vec<char> {
+        token
+            .trim_matches(|c: char| !c.is_alphanumeric() && !is_lost_glyph(c))
+            .chars()
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let broken: std::collections::HashSet<Vec<char>> = native
+        .split_whitespace()
+        .filter(|token| token.contains(is_lost_glyph) && token.contains(char::is_alphanumeric))
+        .map(letters)
+        .collect();
+    let read: std::collections::HashSet<Vec<char>> = read.split_whitespace().map(letters).collect();
+    let repaired = broken
+        .iter()
+        .filter(|word| read.iter().any(|candidate| read_repairs_word(word, candidate)))
+        .count();
+    broken.len() >= thresholds.min_meaningful_words.max(1) && repaired * 2 < broken.len()
+}
+
+/// Whether `seen` reads the word `broken`: each lost glyph stands for one to three letters or digits, as a
+/// ligature does, and every other character matches. ~keep
+#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+fn read_repairs_word(broken: &[char], seen: &[char]) -> bool {
+    use super::super::unmapped_glyphs::is_lost_glyph;
+
+    const MAX_LETTERS_PER_GLYPH: usize = 3;
+    // A longer token is no word, and the match costs the product of the two lengths. ~keep
+    const MAX_WORD_CHARS: usize = 64;
+    if broken.len() > MAX_WORD_CHARS || seen.len() < broken.len() || seen.len() > broken.len() * MAX_LETTERS_PER_GLYPH {
+        return false;
+    }
+    // `reached[n]`: the part of `broken` matched so far can read as the first `n` characters of `seen`.
+    let mut reached = vec![false; seen.len() + 1];
+    reached[0] = true;
+    for &glyph in broken {
+        let mut next = vec![false; seen.len() + 1];
+        for start in (0..seen.len()).filter(|&start| reached[start]) {
+            if is_lost_glyph(glyph) {
+                let letters = seen[start..].iter().take(MAX_LETTERS_PER_GLYPH);
+                for (offset, _) in letters.take_while(|letter| letter.is_alphanumeric()).enumerate() {
+                    next[start + offset + 1] = true;
+                }
+            } else if seen[start] == glyph {
+                next[start + 1] = true;
+            }
+        }
+        reached = next;
+    }
+    reached[seen.len()]
+}
+
+/// Whether a lost glyph of `native` touches a digit.
+#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+fn lost_glyph_marks_a_number(native: &str) -> bool {
+    use super::super::unmapped_glyphs::is_lost_glyph;
+
+    native
+        .chars()
+        .zip(native.chars().skip(1))
+        .any(|(a, b)| (is_lost_glyph(a) && b.is_numeric()) || (a.is_numeric() && is_lost_glyph(b)))
 }
 
 /// Compare recoverable native word occurrences only after the same page render lost Type0 ink. ~keep
@@ -1524,14 +1632,10 @@ pub(super) fn native_survives_type0_ink_loss(native: &str, read: &str, threshold
 fn read_brings_nothing_to_broken_words(native: &str, cleaned: &str, read: &str) -> bool {
     use super::super::unmapped_glyphs::is_lost_glyph;
 
-    let marks_a_number = native
-        .chars()
-        .zip(native.chars().skip(1))
-        .any(|(a, b)| (is_lost_glyph(a) && b.is_numeric()) || (a.is_numeric() && is_lost_glyph(b)));
     let marks_a_word = native
         .split_whitespace()
         .any(|token| token.contains(is_lost_glyph) && token.contains(char::is_alphanumeric));
-    if marks_a_number || !marks_a_word {
+    if lost_glyph_marks_a_number(native) || !marks_a_word {
         return false;
     }
     const SIGNS: &str = "$%+-<=>\u{a2}\u{a3}\u{a4}\u{a5}\u{ac}\u{b0}\u{b1}\u{d7}\u{f7}";
@@ -3393,16 +3497,10 @@ pub(super) fn undo_auto_rotate_document_bboxes(
     // Prefer the backend's own reported processed-image size; fall back to the
     // swap a lossless quarter-turn of the original raster implies, in case a
     // future backend sets `auto_rotated` without the paired width/height keys.
-    let reported_dimensions = metadata
-        .additional
-        .get(crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)
+    let (reported_width, reported_height) = crate::ocr_receipt::processed_size_values(metadata);
+    let reported_dimensions = reported_width
         .and_then(serde_json::Value::as_u64)
-        .zip(
-            metadata
-                .additional
-                .get(crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)
-                .and_then(serde_json::Value::as_u64),
-        );
+        .zip(reported_height.and_then(serde_json::Value::as_u64));
     let (processed_width, processed_height) = match reported_dimensions {
         Some((width, height)) => (width as f64, height as f64),
         None if matches!(correction_degrees, 90 | 270) => (f64::from(render_height), f64::from(render_width)),
@@ -3737,11 +3835,12 @@ pub(super) fn single_stage_pipeline_for_layout(
         stages: vec![crate::core::config::OcrPipelineStage {
             backend: ocr_config.backend.clone(),
             priority: 100,
-            language: if ocr_config.language.len() == 1 && ocr_config.language[0] == "eng" {
+            language: if crate::ocr_language::is_default_language(&ocr_config.language) {
                 None
             } else {
                 Some(ocr_config.language.clone())
             },
+            preprocessing: None,
             tesseract_config: ocr_config.tesseract_config.clone(),
             paddle_ocr_settings: None,
             vlm_config: ocr_config.vlm_config.clone(),
@@ -4502,12 +4601,6 @@ pub(super) fn analyze_container_markers(
 // than from `crate::ocr`: this PDF OCR path also compiles under `ocr-pipeline` (VLM OCR,
 // e.g. the `binstall` CLI) or under `layout-detection` alone (layout without any OCR
 // backend enabled), where the `ocr` module — gated on `ocr`/`ocr-wasm` — is absent. ~keep
-#[cfg(any(
-    feature = "ocr",
-    feature = "ocr-wasm",
-    all(feature = "ocr-pipeline", feature = "pdf")
-))]
-use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
 // The render-space adapter needs this import only with layout detection; the shared resolver imports it locally.
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 use crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY;
@@ -4531,19 +4624,10 @@ pub(super) fn valid_ocr_layout_dimension(value: &serde_json::Value) -> Option<u3
     all(feature = "ocr-pipeline", feature = "pdf")
 ))]
 pub(super) fn processed_ocr_layout_dimensions(metadata: &crate::types::Metadata) -> Option<(u32, u32)> {
-    let width = metadata
-        .additional
-        .get(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)
-        .and_then(valid_ocr_layout_dimension);
-    let height = metadata
-        .additional
-        .get(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)
-        .and_then(valid_ocr_layout_dimension);
-
-    match (width, height) {
-        (Some(width), Some(height)) => Some((width, height)),
-        _ => None,
-    }
+    let (width, height) = crate::ocr_receipt::processed_size_values(metadata);
+    width
+        .and_then(valid_ocr_layout_dimension)
+        .zip(height.and_then(valid_ocr_layout_dimension))
 }
 
 // Defined exactly where it is called, which is not a single feature set. Three
@@ -5394,7 +5478,7 @@ pub(super) fn heuristically_restructured_ocr_pages_with_furniture_strip(
             inject_placeholders: false,
             layout_hints: None,
             allow_single_column: true,
-            cancel_token: config.cancel_token.as_ref(),
+            cancel_token: config.runtime.cancel_token.as_ref(),
             #[cfg(feature = "layout-detection")]
             layout_images: None,
             #[cfg(feature = "layout-detection")]

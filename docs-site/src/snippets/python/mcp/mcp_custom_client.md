@@ -15,9 +15,11 @@ async def main() -> None:
             tool_names: list[str] = [t.name for t in tools.tools]
             print(f"Available tools: {tool_names}")
             result = await session.call_tool(
-                "extract", arguments={"path": "document.pdf", "async": True}
+                "extract",
+                arguments={"input": {"kind": "uri", "uri": "document.pdf"}},
             )
-            print(result)
+            # The text block holds the extraction result as JSON.
+            print(result.content[0].text)
 
 asyncio.run(main())
 ```

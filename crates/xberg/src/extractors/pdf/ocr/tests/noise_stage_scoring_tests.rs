@@ -2,7 +2,6 @@
 /// scoring judges the text the backend produced and pruning cannot change stage selection.
 #[cfg(feature = "ocr")]
 #[tokio::test]
-#[serial_test::serial]
 async fn pruned_page_returns_its_unpruned_text_for_stage_scoring() {
     use crate::core::config::{OcrConfig, OcrQualityThresholds};
     use crate::plugins::{ConfidenceSemantics, OcrBackend, OcrBackendType, Plugin};
@@ -58,7 +57,7 @@ async fn pruned_page_returns_its_unpruned_text_for_stage_scoring() {
         }
     }
 
-    crate::plugins::register_ocr_backend(Arc::new(NoisyBackend)).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(NoisyBackend)]);
     let config = ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: BACKEND_NAME.to_string(),
@@ -66,7 +65,8 @@ async fn pruned_page_returns_its_unpruned_text_for_stage_scoring() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let images = [image::DynamicImage::new_rgb8(100, 100)];
     let result = extract_with_ocr_for_page(
         None,
@@ -84,7 +84,6 @@ async fn pruned_page_returns_its_unpruned_text_for_stage_scoring() {
     )
     .await
     .unwrap();
-    crate::plugins::unregister_ocr_backend(BACKEND_NAME).unwrap();
 
     assert_eq!(result.0, REAL_LINE);
     let unpruned = result

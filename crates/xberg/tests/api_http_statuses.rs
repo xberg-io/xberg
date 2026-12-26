@@ -54,14 +54,14 @@ impl Drop for Registered {
 }
 
 fn create_router() -> Router {
-    xberg::api::create_router_with_auth(
+    xberg::api::router(
         ExtractionConfig {
             use_cache: false,
             ..Default::default()
         },
-        xberg::api::ApiSizeLimits::default(),
-        xberg::api::ApiAuth::new(None, false),
+        xberg::ServerConfig::default(),
     )
+    .expect("valid server configuration")
 }
 
 async fn json_body(response: axum::response::Response) -> serde_json::Value {
@@ -87,13 +87,13 @@ async fn failed_async_job_still_returns_200_with_the_error_recorded() {
     let app = create_router();
 
     tokio::time::timeout(DEADLINE, async {
-        let response = app.clone().oneshot(post("/extract-async")).await.expect("submitted");
+        let response = app.clone().oneshot(post("/v2/extract-async")).await.expect("submitted");
         assert_eq!(response.status(), StatusCode::ACCEPTED);
         let job_id = json_body(response).await["job_id"].as_str().expect("job id").to_owned();
 
         loop {
             let poll = Request::builder()
-                .uri(format!("/jobs/{job_id}"))
+                .uri(format!("/v2/jobs/{job_id}"))
                 .body(Body::empty())
                 .expect("valid poll");
             let response = app.clone().oneshot(poll).await.expect("polled");

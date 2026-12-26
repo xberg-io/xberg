@@ -1,7 +1,7 @@
 //! PDF object types.
 
 use crate::error::{Error, Result};
-use crate::parser_config::ParserOptions;
+use crate::limits::ResourceLimits;
 use std::borrow::Cow;
 
 /// PDF object representation.
@@ -258,6 +258,16 @@ impl Object {
         self.decode_stream_data_with_decryption(None, 0, 0)
     }
 
+    /// [`Self::decode_stream_data`] under the given limits instead of the defaults.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::LimitExceeded`] when the decoded data passes a limit, and the errors of
+    /// [`Self::decode_stream_data`] otherwise.
+    pub fn decode_stream_data_with_limits(&self, limits: &ResourceLimits) -> Result<Vec<u8>> {
+        self.decode_stream_data_with_decryption_and_expected_size(None, 0, 0, None, false, None, limits)
+    }
+
     /// Decode a stream the reader parses as an object stream.
     ///
     /// A stream with `/Type /ObjStm` draws its inflate past 100:1 from the document's budget, because the
@@ -287,7 +297,7 @@ impl Object {
         let options = if typed {
             budget.options_for(decrypted_data.len())
         } else {
-            ParserOptions::default()
+            budget.limits().clone()
         };
         let decoded = crate::decoders::decode_stream_with_options(
             &decrypted_data,
@@ -301,8 +311,20 @@ impl Object {
         Ok(decoded)
     }
 
-    pub(crate) fn decode_image_stream_data(&self, expected_filter_output_size: Option<usize>) -> Result<Vec<u8>> {
-        self.decode_stream_data_with_decryption_and_expected_size(None, 0, 0, expected_filter_output_size, true, None)
+    pub(crate) fn decode_image_stream_data(
+        &self,
+        expected_filter_output_size: Option<usize>,
+        limits: &ResourceLimits,
+    ) -> Result<Vec<u8>> {
+        self.decode_stream_data_with_decryption_and_expected_size(
+            None,
+            0,
+            0,
+            expected_filter_output_size,
+            true,
+            None,
+            limits,
+        )
     }
 
     /// Decode stream data with optional decryption.
@@ -325,7 +347,15 @@ impl Object {
         obj_num: u32,
         gen_num: u32,
     ) -> Result<Vec<u8>> {
-        self.decode_stream_data_with_decryption_and_expected_size(decryption_fn, obj_num, gen_num, None, false, None)
+        self.decode_stream_data_with_decryption_and_expected_size(
+            decryption_fn,
+            obj_num,
+            gen_num,
+            None,
+            false,
+            None,
+            &ResourceLimits::default(),
+        )
     }
 
     pub(crate) fn decode_stream_data_with_decryption_and_expected_size(
@@ -336,6 +366,7 @@ impl Object {
         expected_filter_output_size: Option<usize>,
         image_stream: bool,
         byte_limit: Option<usize>,
+        limits: &ResourceLimits,
     ) -> Result<Vec<u8>> {
         match self {
             Object::Stream { dict, data } => {
@@ -373,11 +404,12 @@ impl Object {
                             &filters,
                             &predictors,
                             expected_filter_output_size,
+                            limits,
                         );
                     }
                     let decode_parms = dict.get("DecodeParms");
                     if let Some(limit) = byte_limit {
-                        return decode_bounded_form_filters(&decrypted_data, &filters, decode_parms, limit);
+                        return decode_bounded_form_filters(&decrypted_data, &filters, decode_parms, limit, limits);
                     }
                     let decode_params = extract_decode_params(decode_parms);
 
@@ -387,9 +419,15 @@ impl Object {
                             &filters,
                             decode_params.as_ref(),
                             expected_size,
+                            limits,
                         )
                     } else {
-                        crate::decoders::decode_stream_with_params(&decrypted_data, &filters, decode_params.as_ref())
+                        crate::decoders::decode_stream_with_options(
+                            &decrypted_data,
+                            &filters,
+                            decode_params.as_ref(),
+                            Some(limits),
+                        )
                     }
                 }
             }
@@ -397,13 +435,13 @@ impl Object {
                 // Per ISO 32000, every stream is a dictionary. Some PDFs (e.g.,
                 // SafeDocs Dialect-StreamIsDict.pdf) store objects as plain
                 // dictionaries where a stream is expected. Treat as empty stream. ~keep
-                tracing::warn!("dictionary used where stream expected; treating as empty stream");
+                crate::diagnostics::diag_warn!("dictionary used where stream expected; treating as empty stream");
                 let filters = dict.get("Filter").map(extract_filter_names).unwrap_or_default();
                 if filters.is_empty() {
                     Ok(Vec::new())
                 } else {
                     let decode_params = extract_decode_params(dict.get("DecodeParms"));
-                    crate::decoders::decode_stream_with_params(&[], &filters, decode_params.as_ref())
+                    crate::decoders::decode_stream_with_options(&[], &filters, decode_params.as_ref(), Some(limits))
                 }
             }
             _ => Err(Error::InvalidObjectType {
@@ -427,13 +465,14 @@ fn decode_bounded_form_filters(
     filters: &[String],
     decode_parms: Option<&Object>,
     limit: usize,
+    limits: &ResourceLimits,
 ) -> Result<Vec<u8>> {
-    let defaults = ParserOptions::default();
-    let options = ParserOptions {
-        // The decoder API reserves zero for an unlimited cap.
-        max_decompressed_size: defaults.max_decompressed_size.min(limit.max(1)),
-        ..defaults
+    // The decoder API reserves zero for an unlimited cap.
+    let cap = match limits.max_decompressed_size {
+        0 => limit.max(1),
+        size => size.min(limit.max(1)),
     };
+    let options = limits.clone().with_max_decompressed_size(cap);
     let predictors = extract_decode_params(decode_parms);
     let early_changes = form_lzw_early_changes(filters, decode_parms)?;
     let decoded =
@@ -524,7 +563,7 @@ fn decrypt_stream_data<'a>(
             Ok(Cow::Owned(data))
         }
         Err(error) => {
-            tracing::error!(
+            crate::diagnostics::diag_error!(
                 object_id = obj_num,
                 generation = gen_num,
                 error_code = error.telemetry_code(),

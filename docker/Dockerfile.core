@@ -194,8 +194,8 @@ RUN ldconfig
 COPY --from=builder /build/xberg /usr/local/bin/xberg
 COPY LICENSE THIRD_PARTY_LICENSES.md /usr/local/share/licenses/xberg/
 
-RUN groupadd -r xberg && \
-    useradd -r -g xberg -d /app -s /sbin/nologin xberg && \
+RUN groupadd -g 10001 xberg && \
+    useradd -u 10001 -g xberg -d /app -s /sbin/nologin xberg && \
     mkdir -p /app/.xberg && \
     chown -R xberg:xberg /app
 
@@ -235,12 +235,14 @@ ENV XBERG_CACHE_DIR=/app/.xberg \
     PDFIUM_DYNAMIC_LIB_PATH=/usr/local/lib \
     XBERG_BUILD_ID=${XBERG_BUILD_ID}
 
-USER xberg
+USER 10001:10001
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD ["/usr/local/bin/xberg", "--version"]
+# Probes the server the default CMD starts. A container that runs another command, or serves on
+# another port, needs --no-healthcheck or its own check. ~keep
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD ["curl", "-fsS", "--noproxy", "*", "http://127.0.0.1:8000/health"]
 
 ENTRYPOINT ["/usr/bin/tini", "--", "xberg"]
 CMD ["serve", "--host", "0.0.0.0", "--port", "8000"]
@@ -279,4 +281,4 @@ RUN set -eu; \
         apt-get clean && \
         rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*; \
     fi
-USER xberg
+USER 10001:10001

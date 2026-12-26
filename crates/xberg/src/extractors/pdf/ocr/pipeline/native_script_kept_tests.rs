@@ -1,6 +1,7 @@
 use super::*;
 use crate::core::config::OcrConfig;
-use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use crate::plugins::set::PluginSet;
+use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use std::sync::Arc;
 
 const BACKEND: &str = "native-script-kept-fixed";
@@ -41,13 +42,6 @@ impl OcrBackend for FixedBackend {
     }
 }
 
-struct BackendGuard;
-impl Drop for BackendGuard {
-    fn drop(&mut self) {
-        let _ = unregister_ocr_backend(BACKEND);
-    }
-}
-
 /// Reads the one-page native text with a backend that returns `read`, the page being listed in
 /// `native_script` or not. Returns the text and the warnings.
 async fn read_page(
@@ -55,8 +49,7 @@ async fn read_page(
     read: &'static str,
     native_script: &[u32],
 ) -> (String, Vec<crate::types::ProcessingWarning>) {
-    let _guard = BackendGuard;
-    register_ocr_backend(Arc::new(FixedBackend(read))).unwrap();
+    let plugins = PluginSet::with_ocr_backends([Arc::new(FixedBackend(read))]);
     let config = ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: BACKEND.to_owned(),
@@ -66,6 +59,7 @@ async fn read_page(
         use_cache: false,
         ..Default::default()
     };
+    let config = config.with_plugin_set(plugins.clone());
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
         byte_end: native.len(),
@@ -83,11 +77,10 @@ async fn read_page(
     )
     .await
     .unwrap();
-    (run.output.0, run.output.8)
+    (run.pages.text, run.pages.warnings)
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_read_without_the_native_script_keeps_the_native_page() {
     let fully_mapped = KHMER.replace('\u{FFFD}', "");
     for (native, lost) in [(fully_mapped.as_str(), 0), (KHMER, 7)] {
@@ -117,7 +110,6 @@ async fn a_read_without_the_native_script_keeps_the_native_page() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_read_in_the_native_script_replaces_the_native_page() {
     let (text, warnings) = read_page(KHMER, KHMER_READ, &[1]).await;
     assert_eq!(text.trim(), KHMER_READ);
@@ -125,7 +117,6 @@ async fn a_read_in_the_native_script_replaces_the_native_page() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_page_the_script_rule_did_not_mark_is_replaced_by_any_read() {
     let (text, warnings) = read_page(KHMER, LATIN_READ, &[]).await;
     assert_eq!(text.trim(), LATIN_READ);

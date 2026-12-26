@@ -156,11 +156,17 @@ async fn an_eligible_deadline_cut_hands_off_primary_and_blocks_cache_publication
                 let primary = page_read(11, "completed primary", &words);
                 let (read, witness) = tokio::time::timeout(
                     Duration::from_secs(1),
-                    super::retry_order_read(primary, "tesseract", Some(&token), || async {
-                        assert!(!stopped_before, "a stopped operation started an optional OCR read");
-                        stop();
-                        pending().await
-                    }),
+                    super::retry_order_read(
+                        crate::plugins::set::default_plugin_set(),
+                        primary,
+                        "tesseract",
+                        Some(&token),
+                        || async {
+                            assert!(!stopped_before, "a stopped operation started an optional OCR read");
+                            stop();
+                            pending().await
+                        },
+                    ),
                 )
                 .await
                 .expect("stalled optional read must release the completed page")
@@ -188,13 +194,20 @@ fn adoption_discards_the_candidate_when_the_deadline_expires_between_phases() {
         let token = CancellationToken::new();
         let candidate = page_read(3, "reordered candidate", &reordered);
         let mut checks = 0;
-        let selected = super::adopt(&primary, candidate, "tesseract", FRAME, || {
-            checks += 1;
-            if stop_at == Some(checks) {
-                token.set_deadline(Instant::now());
-            }
-            super::stop_retry(Some(&token))
-        });
+        let selected = super::adopt(
+            crate::plugins::set::default_plugin_set(),
+            &primary,
+            candidate,
+            "tesseract",
+            FRAME,
+            || {
+                checks += 1;
+                if stop_at == Some(checks) {
+                    token.set_deadline(Instant::now());
+                }
+                super::stop_retry(Some(&token))
+            },
+        );
         assert_eq!(checks, stop_at.unwrap_or(4));
         assert_eq!(
             selected.as_ref().unwrap_or(&primary).content,
@@ -214,9 +227,13 @@ async fn rejects_reordered_read_that_loses_a_source_passage_at_adoption() {
     reordered.sort_by_key(|w| (w.bounds[0] >= 674, w.bounds[1], w.bounds[0]));
     assert!(interleaving(&words, FRAME) >= 12);
     assert_eq!(interleaving(&reordered, FRAME), 0);
-    let accepted = super::retry_read(page_read(11, "primary", &words), "tesseract", None, || async {
-        Ok(page_read(3, "source-complete retry", &reordered))
-    })
+    let accepted = super::retry_read(
+        crate::plugins::set::default_plugin_set(),
+        page_read(11, "primary", &words),
+        "tesseract",
+        None,
+        || async { Ok(page_read(3, "source-complete retry", &reordered)) },
+    )
     .await
     .unwrap();
     assert_eq!(accepted.content, "source-complete retry");
@@ -224,9 +241,13 @@ async fn rejects_reordered_read_that_loses_a_source_passage_at_adoption() {
     assert_eq!(words.len() - reordered.len(), 12);
     assert!(reordered.len() * 100 >= words.len() * 92);
     assert_eq!(interleaving(&reordered, FRAME), 0);
-    let baseline = super::retry_read(page_read(11, "primary", &words), "tesseract", None, || async {
-        Ok(page_read(3, "retry with deleted passage", &reordered))
-    })
+    let baseline = super::retry_read(
+        crate::plugins::set::default_plugin_set(),
+        page_read(11, "primary", &words),
+        "tesseract",
+        None,
+        || async { Ok(page_read(3, "retry with deleted passage", &reordered)) },
+    )
     .await
     .unwrap();
     assert_eq!(baseline.content, "primary");
@@ -238,10 +259,16 @@ async fn rejects_reordered_read_that_loses_a_source_passage_at_adoption() {
 async fn explicit_cancellation_during_retry_stays_an_error() {
     let token = CancellationToken::new();
     let words = source_page();
-    let result = super::retry_read(page_read(11, "primary", &words), "tesseract", Some(&token), || async {
-        token.cancel();
-        pending().await
-    })
+    let result = super::retry_read(
+        crate::plugins::set::default_plugin_set(),
+        page_read(11, "primary", &words),
+        "tesseract",
+        Some(&token),
+        || async {
+            token.cancel();
+            pending().await
+        },
+    )
     .await;
     assert!(matches!(result, Err(crate::XbergError::Cancelled)));
     assert!(!token.result_is_partial());
@@ -328,9 +355,15 @@ async fn restores_exact_source_occurrences_to_blocks_lines_and_words_or_keeps_pr
     reordered.retain(|word| !missing.contains(&word.bounds));
     let primary = structured_read(11, &old, None);
     let retry = structured_read(3, &reordered, None);
-    let result = super::retry_read(primary.clone(), "tesseract", None, || async { Ok(retry.clone()) })
-        .await
-        .unwrap();
+    let result = super::retry_read(
+        crate::plugins::set::default_plugin_set(),
+        primary.clone(),
+        "tesseract",
+        None,
+        || async { Ok(retry.clone()) },
+    )
+    .await
+    .unwrap();
     assert_eq!(result.content, expected.content);
     assert_eq!(
         serde_json::to_value(&result.ocr_elements).unwrap(),
@@ -346,21 +379,34 @@ async fn restores_exact_source_occurrences_to_blocks_lines_and_words_or_keeps_pr
     for stop_at in 1..=4 {
         let token = CancellationToken::new();
         let mut checks = 0;
-        let adopted = super::adopt(&primary, retry.clone(), "tesseract", FRAME, || {
-            checks += 1;
-            if checks == stop_at {
-                token.set_deadline(Instant::now());
-            }
-            super::stop_retry(Some(&token))
-        });
+        let adopted = super::adopt(
+            crate::plugins::set::default_plugin_set(),
+            &primary,
+            retry.clone(),
+            "tesseract",
+            FRAME,
+            || {
+                checks += 1;
+                if checks == stop_at {
+                    token.set_deadline(Instant::now());
+                }
+                super::stop_retry(Some(&token))
+            },
+        );
         assert_eq!(checks, stop_at);
         assert!(adopted.is_none());
     }
 
     let crossed = structured_read(3, &reordered, Some(120));
-    let crossed_result = super::retry_read(primary.clone(), "tesseract", None, || async { Ok(crossed) })
-        .await
-        .unwrap();
+    let crossed_result = super::retry_read(
+        crate::plugins::set::default_plugin_set(),
+        primary.clone(),
+        "tesseract",
+        None,
+        || async { Ok(crossed) },
+    )
+    .await
+    .unwrap();
     assert_eq!(crossed_result.content, primary.content);
     assert_eq!(
         serde_json::to_value(&crossed_result.ocr_elements).unwrap(),
@@ -375,9 +421,15 @@ async fn restores_exact_source_occurrences_to_blocks_lines_and_words_or_keeps_pr
         .unwrap()
         .clone();
     elements.push(first_line);
-    let result = super::retry_read(primary.clone(), "tesseract", None, || async { Ok(ambiguous) })
-        .await
-        .unwrap();
+    let result = super::retry_read(
+        crate::plugins::set::default_plugin_set(),
+        primary.clone(),
+        "tesseract",
+        None,
+        || async { Ok(ambiguous) },
+    )
+    .await
+    .unwrap();
     assert_eq!(result.content, primary.content);
     assert_eq!(
         serde_json::to_value(&result.ocr_elements).unwrap(),
@@ -398,9 +450,15 @@ async fn restores_whole_line_from_unique_source_between_two_matched_column_neigh
     reordered.retain(|word| !missing(word));
     let primary = structured_read(11, &original, None);
     let retry = structured_read(3, &reordered, None);
-    let restored = super::retry_read(primary.clone(), "tesseract", None, || async { Ok(retry.clone()) })
-        .await
-        .unwrap();
+    let restored = super::retry_read(
+        crate::plugins::set::default_plugin_set(),
+        primary.clone(),
+        "tesseract",
+        None,
+        || async { Ok(retry.clone()) },
+    )
+    .await
+    .unwrap();
     assert_eq!(restored.content, expected.content);
     assert_eq!(
         serde_json::to_value(&restored.ocr_elements).unwrap(),
@@ -459,10 +517,16 @@ async fn assert_whole_line_retry_keeps_primary(
     let expected_content = primary.content.clone();
     let expected_elements = serde_json::to_value(&primary.ocr_elements).unwrap();
     let read_started = std::cell::Cell::new(false);
-    let result = super::retry_read(primary, "tesseract", None, || async {
-        read_started.set(true);
-        Ok(retry)
-    })
+    let result = super::retry_read(
+        crate::plugins::set::default_plugin_set(),
+        primary,
+        "tesseract",
+        None,
+        || async {
+            read_started.set(true);
+            Ok(retry)
+        },
+    )
     .await
     .unwrap();
     assert!(read_started.get(), "the matched control must reach retry adoption");
@@ -472,30 +536,44 @@ async fn assert_whole_line_retry_keeps_primary(
 }
 
 #[tokio::test]
-async fn transient_order_retry_error_keeps_primary_and_invalidates_cache() {
+async fn optional_retry_error_of_the_column_read_is_reported_and_invalidates_cache() {
     use crate::core::extractor::cacheability;
     let words = source_page();
     let primary = page_read(11, "completed primary", &words);
     cacheability::scope(async {
         assert!(cacheability::can_publish_outer_result());
-        let (result, witness) = super::retry_order_read(primary.clone(), "tesseract", None, || async {
-            Err(crate::XbergError::Plugin {
-                message: "temporary backend failure".into(),
-                plugin_name: "tesseract".into(),
-            })
-        })
+        let (result, witness) = super::retry_order_read(
+            crate::plugins::set::default_plugin_set(),
+            primary.clone(),
+            "tesseract",
+            None,
+            || async {
+                Err(crate::XbergError::Plugin {
+                    message: "temporary backend failure".into(),
+                    plugin_name: "tesseract".into(),
+                })
+            },
+        )
         .await
         .unwrap();
         assert_eq!(result.content, primary.content);
-        assert!(result.processing_warnings.is_empty());
+        assert_eq!(result.processing_warnings.len(), 1);
+        assert_eq!(
+            result.processing_warnings[0].message,
+            "Optional OCR retry (column) failed (plugin); kept the first read."
+        );
         assert!(witness.is_none());
         assert!(!cacheability::can_publish_outer_result());
     })
     .await;
     cacheability::scope(async {
-        let (result, witness) = super::retry_order_read(primary.clone(), "tesseract", None, || async {
-            Ok(page_read(3, "ordinary no-op", &words))
-        })
+        let (result, witness) = super::retry_order_read(
+            crate::plugins::set::default_plugin_set(),
+            primary.clone(),
+            "tesseract",
+            None,
+            || async { Ok(page_read(3, "ordinary no-op", &words)) },
+        )
         .await
         .unwrap();
         assert_eq!(result.content, primary.content);
@@ -557,7 +635,13 @@ fn regroup_splits_row_spanning_sparse_lines_into_witnessed_column_order() {
     };
     let before = tokens(&primary);
 
-    assert!(super::regroup::regroup(&mut primary, &retry, "tesseract", FRAME));
+    assert!(super::regroup::regroup(
+        crate::plugins::set::default_plugin_set(),
+        &mut primary,
+        &retry,
+        "tesseract",
+        FRAME
+    ));
 
     let doc = primary.ocr_internal_document.as_ref().unwrap();
     let expected: Vec<String> = column_major(&words)
@@ -587,6 +671,7 @@ fn regroup_keeps_the_primary_when_the_witness_is_not_an_automatic_read_or_does_n
     let mut unchanged = primary.clone();
     let sparse_witness = structured_read(11, &column_major(&words), None);
     assert!(!super::regroup::regroup(
+        crate::plugins::set::default_plugin_set(),
         &mut unchanged,
         &sparse_witness,
         "tesseract",
@@ -602,6 +687,7 @@ fn regroup_keeps_the_primary_when_the_witness_is_not_an_automatic_read_or_does_n
         ..Default::default()
     }));
     assert!(!super::regroup::regroup(
+        crate::plugins::set::default_plugin_set(),
         &mut unchanged,
         &row_witness_auto,
         "tesseract",
@@ -678,10 +764,16 @@ async fn a_page_without_column_interleaving_never_pays_for_the_automatic_read() 
     let single_column: Vec<Word<'static>> = source_page().into_iter().filter(|word| word.bounds[0] < 674).collect();
     let baseline = page_read(11, "single column", &single_column);
     let reads = std::sync::atomic::AtomicUsize::new(0);
-    let (kept, order) = super::retry_order_read(baseline, "tesseract", None, || async {
-        reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(page_read(3, "automatic read", &single_column))
-    })
+    let (kept, order) = super::retry_order_read(
+        crate::plugins::set::default_plugin_set(),
+        baseline,
+        "tesseract",
+        None,
+        || async {
+            reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(page_read(3, "automatic read", &single_column))
+        },
+    )
     .await
     .unwrap();
     assert!(order.is_none());
@@ -691,4 +783,80 @@ async fn a_page_without_column_interleaving_never_pays_for_the_automatic_read() 
         0,
         "no PSM 3 pass for an unflagged page"
     );
+}
+
+fn turned(mut read: crate::types::ExtractedDocument) -> crate::types::ExtractedDocument {
+    use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
+    read.metadata
+        .additional
+        .insert(OCR_AUTO_ROTATED_METADATA_KEY.into(), true.into());
+    read.metadata
+        .additional
+        .insert(OCR_ORIENTATION_DEGREES_METADATA_KEY.into(), 90.into());
+    read
+}
+
+/// The boxes of a turned read are in the frame its text reads upright, so its columns are
+/// regrouped as an upright page's are.
+#[tokio::test]
+async fn a_page_read_sideways_comes_out_in_column_order() {
+    let interleaved = source_page();
+    let mut by_column = interleaved.clone();
+    by_column.sort_by_key(|word| (word.bounds[0] >= 674, word.bounds[1], word.bounds[0]));
+    let expected = structured_read(3, &by_column, None).content;
+    let primary = turned(structured_read(11, &interleaved, None));
+    assert_ne!(primary.content, expected);
+    let retry = turned(structured_read(3, &by_column, None));
+
+    let (result, order) = super::retry_order_read(
+        crate::plugins::set::default_plugin_set(),
+        primary.clone(),
+        "tesseract",
+        None,
+        || async { Ok(retry) },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(result.content, expected);
+    assert!(order.is_none());
+
+    let upright_retry = structured_read(3, &by_column, None);
+    let (kept, _) = super::retry_order_read(
+        crate::plugins::set::default_plugin_set(),
+        primary.clone(),
+        "tesseract",
+        None,
+        || async { Ok(upright_retry) },
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept.content, primary.content);
+}
+
+#[test]
+fn the_automatic_read_turns_the_raster_only_for_a_turned_baseline() {
+    use crate::core::config::OcrConfig;
+    let upright = page_read(11, "", &source_page());
+    let config = super::automatic_read_config(&OcrConfig::default(), &upright);
+    assert_eq!(config.auto_rotate, None);
+    assert_eq!(config.tesseract_config.unwrap().psm, Some(3));
+    let config = super::automatic_read_config(&OcrConfig::default(), &turned(upright));
+    assert_eq!(config.auto_rotate, Some(true));
+}
+
+#[test]
+fn an_auto_rotate_request_admits_the_column_retry_and_a_refusal_of_it_does_not() {
+    use crate::core::config::{ExtractionConfig, OcrConfig};
+    for (auto_rotate, admitted) in [(None, true), (Some(true), true), (Some(false), false)] {
+        let ocr = OcrConfig {
+            auto_rotate,
+            ..Default::default()
+        };
+        assert_eq!(
+            super::request_admits_retry(&ExtractionConfig::default(), &ocr),
+            admitted,
+            "{auto_rotate:?}"
+        );
+    }
 }

@@ -14,7 +14,6 @@ pub mod parser;
 pub mod section;
 pub mod styles;
 pub mod table;
-pub mod theme;
 
 #[cfg(test)]
 use crate::error::{Result, XbergError};
@@ -25,12 +24,6 @@ use crate::types::PageBoundary;
 #[cfg(test)]
 use std::io::Cursor;
 
-/// Maximum uncompressed size per file in a DOCX archive (100 MB).
-pub const MAX_UNCOMPRESSED_FILE_SIZE: u64 = 100 * 1024 * 1024;
-/// Maximum total uncompressed size of all files in a DOCX archive (500 MB).
-pub const MAX_TOTAL_UNCOMPRESSED_SIZE: u64 = 500 * 1024 * 1024;
-/// Maximum image file size for extraction (100 MB).
-pub const MAX_IMAGE_FILE_SIZE: u64 = 100 * 1024 * 1024;
 /// EMUs (English Metric Units) per inch.
 pub const EMUS_PER_INCH: i64 = 914_400;
 /// EMUs per pixel at 96 DPI.

@@ -23,6 +23,8 @@ enum Lines {
     OmitLast,
     /// Every line element is placed in the blank rows below its ink.
     Misplaced,
+    /// The read of the strip fails.
+    Fail,
 }
 
 struct StripBackend {
@@ -65,6 +67,9 @@ impl OcrBackend for StripBackend {
             .lock()
             .unwrap()
             .push(image::load_from_memory(image_bytes).unwrap().height());
+        if self.lines == Lines::Fail {
+            return Err(crate::XbergError::ocr("engine stopped at /private/model"));
+        }
         if self.lines == Lines::Absent {
             return Ok(recognized(WORDS, 95.0, 0.0, 20));
         }
@@ -395,5 +400,21 @@ async fn short_gaps_in_a_gray_scan_below_150_dpi_are_certified_line_by_line() {
     assert_eq!(
         original.content.lines().filter(|line| !line.is_empty()).count(),
         source_lines(is_ink_row_between_short_gaps)
+    );
+}
+
+#[tokio::test]
+async fn optional_retry_failure_of_a_source_strip_is_reported() {
+    let document = scan_pdf_at(GRAY, &gray_samples(is_ink_row), 144.0);
+    let (_, refused, ..) = replace_reporting(&document, RENDERED, None, Lines::Absent).await;
+    let (replaced, failed, asked, _) = replace_reporting(&document, RENDERED, None, Lines::Fail).await;
+
+    assert!(!replaced);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(failed.content, "one two three");
+    assert_eq!(failed.processing_warnings.len(), refused.processing_warnings.len() + 1);
+    assert_eq!(
+        failed.processing_warnings[0].message,
+        "Optional OCR retry (source strips) failed (ocr); kept the first read."
     );
 }

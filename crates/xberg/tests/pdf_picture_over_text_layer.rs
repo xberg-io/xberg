@@ -807,7 +807,9 @@ async fn a_request_that_chooses_pages_prints_each_line_once() {
             strategy: SplitStrategy::PageRanges(vec![2..=2, 1..=2]),
             extraction: config.clone(),
         };
-        let segments = xberg::split_and_extract(&bytes, &split).await.expect("the pages split");
+        let segments = xberg::split_and_extract(&bytes, &split, &Default::default())
+            .await
+            .expect("the pages split");
         printed.push(("page 2 alone", segments[0].document.content.clone(), LOWER.to_vec()));
         printed.push((
             "pages 1 to 2",
@@ -815,11 +817,9 @@ async fn a_request_that_chooses_pages_prints_each_line_once() {
             [&UPPER[..], &LOWER[..]].concat(),
         ));
 
-        let mut limited = xberg::core::config::ExtractInputWithOptions::new(input());
+        let mut limited = input();
         limited.pdf_page_limit = Some(1);
-        let first = xberg::core::extract::extract_with_input_options(limited, &config)
-            .await
-            .expect("the first page extracts");
+        let first = xberg::extract(limited, &config).await.expect("the first page extracts");
         printed.push(("a limit of 1 page", first.results[0].content.clone(), UPPER.to_vec()));
 
         let forced = ExtractionConfig {

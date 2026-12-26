@@ -8,6 +8,7 @@ async fn main() -> xberg::Result<()> {
             labels: vec!["invoice".into(), "contract".into(), "id_document".into(), "receipt".into()],
             multi_label: false,
             prompt_template: None,
+            max_pages: None,
             llm: LlmConfig {
                 model: "openai/gpt-4o-mini".to_string(),
                 ..Default::default()

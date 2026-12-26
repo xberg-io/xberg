@@ -23,20 +23,29 @@
 //!
 //! The CLI supports configuration files in TOML, YAML, or JSON formats:
 //! - Explicit: `--config path/to/config.toml`
-//! - Auto-discovery: Searches for `xberg.{toml,yaml,yml,json}` in current and parent directories
+//! - Auto-discovery: Searches for `xberg.{toml,yaml,yml,json}` in the current directory and its
+//!   parents, up to the repository root or home directory, then the user config directory
 //! - Inline JSON: `--config-json '{"ocr": {"backend": "tesseract"}}'`
 //! - Command-line flags override config file settings
 //!
-//! Configuration precedence (highest to lowest):
-//! 1. Individual CLI flags (--output-format, --ocr, etc.)
-//! 2. Inline JSON config (--config-json or --config-json-base64)
-//! 3. Config file (--config path.toml)
-//! 4. Default values
+//! Configuration precedence of `extract` and `batch` (highest to lowest):
+//! 1. Individual CLI flags (--content-format, --ocr, etc.)
+//! 2. XBERG_OCR_TESSDATA_MODEL, the only variable that overrides the config here
+//!    (XBERG_LLM_API_KEY fills an API key nothing else set)
+//! 3. Inline JSON config (--config-json or --config-json-base64)
+//! 4. Config file (--config path.toml, or the discovered xberg.toml/yaml/yml/json)
+//! 5. Default values
+//!
+//! `serve` and `mcp` apply the XBERG_* variables over the config file; see their help.
 //!
 //! # Exit Codes
 //!
 //! - 0: Success
-//! - Non-zero: Error (see stderr for details)
+//! - 1: Extraction or other failure
+//! - 2: Usage error
+//! - 3: Batch with some inputs failed
+//! - 4: Missing dependency or model
+//! - 5: Invalid configuration
 //!
 //! # Examples
 //!
@@ -45,13 +54,13 @@
 //! xberg extract document.pdf
 //!
 //! # Extract with OCR enabled
-//! xberg extract scanned.pdf --ocr true
+//! xberg extract scanned.pdf --ocr
 //!
 //! # Extract with inline JSON config
 //! xberg extract doc.pdf --config-json '{"ocr":{"backend":"tesseract"}}'
 //!
-//! # Batch processing
-//! xberg batch *.pdf --output-format json
+//! # Batch processing, writing one Markdown file per input
+//! xberg batch *.pdf --content-format markdown --output-dir out
 //!
 //! # Detect MIME type
 //! xberg detect unknown-file.bin
@@ -60,6 +69,7 @@
 #![deny(unsafe_code)]
 
 mod commands;
+mod exit;
 mod input;
 #[cfg(any(target_os = "macos", test))]
 mod large_blocks;
@@ -77,17 +87,17 @@ use clap::{CommandFactory, Parser, Subcommand};
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
-    feature = "captioning-onnx"
+    feature = "captioning-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
 ))]
 use commands::cache::WarmOptions;
+use commands::configure_process_runtime;
 #[cfg(feature = "embeddings")]
 use commands::embed_command;
-#[cfg(any(
-    feature = "api",
-    feature = "mcp",
-    feature = "core-cli",
-    all(test, feature = "ocr-surface")
-))]
+#[cfg(any(feature = "core-cli", all(test, feature = "ocr-surface")))]
 use commands::load_config;
 use commands::overrides::ExtractionOverrides;
 #[cfg(all(
@@ -98,7 +108,11 @@ use commands::overrides::ExtractionOverrides;
         feature = "paddle-ocr",
         feature = "ner-onnx",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     )
 ))]
 use commands::seal_model_store_command;
@@ -113,19 +127,24 @@ use commands::serve_command;
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
-    feature = "captioning-onnx"
+    feature = "captioning-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
 ))]
 use commands::warm_command;
 use commands::{
-    BatchInputFormat, batch_command, clear_command, compiled_in_formats, doctor_command, extract_command,
-    manifest_command, stats_command, validate_file_exists, validate_output_dir,
+    BatchInputFormat, batch_command, clear_command, compiled_in_formats, doctor_command, extension_label,
+    extract_command, manifest_command, stats_command, validate_file_exists, validate_output_dir,
 };
 #[cfg(feature = "tree-sitter")]
 use commands::{cache_dir_command, clean_command, download_command, list_command};
 #[cfg(feature = "core-cli")]
 use commands::{chunk_command, validate_chunk_params};
 #[cfg(feature = "mcp")]
-use commands::{mcp_command, resolve_mcp_allowed_hosts};
+use commands::{mcp_command, resolve_mcp_settings};
+use exit::{CliExit, ExitWith};
 use input::{
     extraction_config, resolve_batch_inputs, resolve_extract_input, validate_batch_input_uris, validate_extract_input,
 };
@@ -134,7 +153,8 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::Instant;
 use tracing_subscriber::util::SubscriberInitExt as _;
-use xberg::{OutputFormat as ContentOutputFormat, detect_mime_type};
+use xberg::service::file_mime::detect_file_mime_type;
+use xberg::{OutputFormat as ContentOutputFormat, SecurityLimits};
 
 #[cfg(all(feature = "mimalloc", target_os = "linux", target_env = "musl"))]
 #[global_allocator]
@@ -172,11 +192,11 @@ enum Commands {
         /// URI to the document. Local paths and file:// URIs are supported in this checkout.
         #[cfg_attr(
             feature = "url-surface",
-            arg(value_name = "URI", required_unless_present_any = ["url", "stdin"])
+            arg(value_name = "URI", value_parser = parse_document_uri, required_unless_present_any = ["url", "stdin"])
         )]
         #[cfg_attr(
             not(feature = "url-surface"),
-            arg(value_name = "URI", required_unless_present = "stdin")
+            arg(value_name = "URI", value_parser = parse_document_uri, required_unless_present = "stdin")
         )]
         uri: Option<String>,
 
@@ -193,7 +213,7 @@ enum Commands {
         #[cfg_attr(not(feature = "url-surface"), arg(long, conflicts_with = "uri"))]
         stdin: bool,
 
-        /// Path to config file (TOML, YAML, or JSON). If not specified, searches for xberg.toml/yaml/yml/json in current and parent directories.
+        /// Path to config file (TOML, YAML, or JSON). If not specified, searches for xberg.toml/yaml/yml/json in the current directory and its parents, up to the repository root or home directory, then the user config directory.
         #[arg(short, long)]
         config: Option<PathBuf>,
 
@@ -229,13 +249,13 @@ enum Commands {
 
         /// Directory where extracted image files are written (text/toon output only).
         ///
-        /// When `--extract-images true` is used with text or toon format, the markdown content
+        /// When `--extract-images` is used with text or toon format, the markdown content
         /// references image files by name (e.g. `image_0.png`). Pass this flag to control where
         /// those files land. Defaults to the current working directory when not specified.
         /// Ignored for `--format json` because JSON embeds image bytes inline.
         /// The directory must already exist.
-        #[arg(long)]
-        output_dir: Option<PathBuf>,
+        #[arg(long, value_name = "DIR")]
+        image_dir: Option<PathBuf>,
 
         /// Write extracted content to this file instead of stdout.
         ///
@@ -251,6 +271,7 @@ enum Commands {
     /// Batch extract from multiple documents
     Batch {
         /// Paths to documents
+        #[arg(value_parser = parse_batch_path)]
         paths: Vec<PathBuf>,
 
         /// JSON or JSONL manifest containing batch inputs.
@@ -261,7 +282,7 @@ enum Commands {
         #[arg(long, value_enum)]
         input_format: Option<BatchInputFormat>,
 
-        /// Path to config file (TOML, YAML, or JSON). If not specified, searches for xberg.toml/yaml/yml/json in current and parent directories.
+        /// Path to config file (TOML, YAML, or JSON). If not specified, searches for xberg.toml/yaml/yml/json in the current directory and its parents, up to the repository root or home directory, then the user config directory.
         #[arg(short, long)]
         config: Option<PathBuf>,
 
@@ -284,25 +305,25 @@ enum Commands {
         /// Output format for CLI results (text or json).
         ///
         /// Controls how the CLI displays results, not the extraction content format.
-        #[arg(short, long, default_value = "json")]
+        #[arg(short, long, default_value = "text")]
         format: WireFormat,
 
         /// Directory where extracted image files are written (text/toon output only).
         ///
-        /// When `--extract-images true` is used with text or toon format, the markdown content
+        /// When `--extract-images` is used with text or toon format, the markdown content
         /// references image files by name (e.g. `image_0.png`). Pass this flag to control where
         /// those files land. Defaults to the current working directory when not specified.
         /// Ignored for `--format json` because JSON embeds image bytes inline.
         /// The directory must already exist.
-        #[arg(long)]
-        output_dir: Option<PathBuf>,
+        #[arg(long, value_name = "DIR")]
+        image_dir: Option<PathBuf>,
 
-        /// Write each extracted document to this directory.
+        /// Write each extracted document to a file in this directory.
         ///
         /// Output names are derived from input names and the content format. The directory must
         /// already exist; existing files and colliding input names are rejected.
-        #[arg(short, long)]
-        output: Option<PathBuf>,
+        #[arg(long, value_name = "DIR")]
+        output_dir: Option<PathBuf>,
 
         /// Write results as they finish instead of after the whole batch; URL inputs arrive in windows.
         ///
@@ -319,6 +340,7 @@ enum Commands {
 
         /// Path to a JSON file mapping file paths to per-file extraction config overrides.
         /// The JSON should be an object where keys are file paths and values are FileExtractionConfig objects.
+        /// Each section is merged over the batch config section, so unnamed fields are kept; null inherits.
         /// Example: {"doc1.pdf": {"ocr_mode": {"mode": "force"}}, "doc2.pdf": {"output_format": "markdown"}}
         #[arg(long)]
         file_configs: Option<PathBuf>,
@@ -363,7 +385,7 @@ enum Commands {
 
     /// Probe configured backends and report what will actually execute on this host
     Doctor {
-        /// Path to config file (TOML, YAML, or JSON). If not specified, searches for xberg.toml/yaml/yml/json in current and parent directories.
+        /// Path to config file (TOML, YAML, or JSON). If not specified, searches for xberg.toml/yaml/yml/json in the current directory and its parents, up to the repository root or home directory, then the user config directory.
         #[arg(short, long)]
         config: Option<PathBuf>,
 
@@ -419,11 +441,16 @@ enum Commands {
     ///
     /// Configuration is loaded with the following precedence (highest to lowest):
     /// 1. CLI arguments (--host, --port, --warm)
-    /// 2. Environment variables (XBERG_HOST, XBERG_PORT, XBERG_WARM)
+    /// 2. Environment variables (XBERG_HOST, XBERG_PORT, XBERG_WARM and the extraction
+    ///    variables such as XBERG_OCR_BACKEND)
     /// 3. Config file (TOML, YAML, or JSON)
     /// 4. Built-in defaults (127.0.0.1:8000)
     ///
-    /// The config file can contain both extraction and server settings under `[server]` section.
+    /// A request's config applies over the server's, and a per-input config over the request's.
+    ///
+    /// The config file can hold both extraction settings and a `[server]` table. The table is read
+    /// only from a file passed with --config; a discovered file that sets something in it stops
+    /// the command.
     #[cfg(feature = "api")]
     Serve {
         /// Host to bind to (e.g., "127.0.0.1" or "0.0.0.0"). CLI arg overrides config file and env vars.
@@ -438,21 +465,35 @@ enum Commands {
         #[arg(long, value_name = "FAMILIES")]
         warm: Option<String>,
 
-        /// Path to config file (TOML, YAML, or JSON). If not specified, searches for xberg.toml/yaml/yml/json in current and parent directories.
+        /// Path to config file (TOML, YAML, or JSON). If not specified, searches for xberg.toml/yaml/yml/json in the current directory and its parents, up to the repository root or home directory, then the user config directory.
         #[arg(short, long)]
         config: Option<PathBuf>,
+
+        /// Skip project and user config discovery and start from built-in defaults.
+        #[arg(long, conflicts_with = "config")]
+        no_config_discovery: bool,
     },
 
     /// Start the MCP (Model Context Protocol) server
+    ///
+    /// The extraction config is the config file (given or discovered) with the XBERG_*
+    /// extraction variables applied over it. The HTTP address comes from --host and --port only.
+    ///
+    /// The `[mcp]` table is read only from a file passed with --config; a discovered file that
+    /// sets something in it stops the command.
     #[cfg(feature = "mcp")]
     Mcp {
-        /// Path to config file (TOML, YAML, or JSON). If not specified, searches for xberg.toml/yaml/yml/json in current and parent directories.
+        /// Path to config file (TOML, YAML, or JSON). If not specified, searches for xberg.toml/yaml/yml/json in the current directory and its parents, up to the repository root or home directory, then the user config directory.
         #[arg(short, long)]
         config: Option<PathBuf>,
 
-        /// Transport mode: stdio (default) or http
-        #[arg(long, default_value = "stdio")]
-        transport: String,
+        /// Skip project and user config discovery and start from built-in defaults.
+        #[arg(long, conflicts_with = "config")]
+        no_config_discovery: bool,
+
+        /// Transport mode
+        #[arg(long, value_enum, ignore_case = true, default_value = "stdio")]
+        transport: commands::McpTransport,
 
         /// HTTP host (only for --transport http)
         #[arg(long, default_value = "127.0.0.1")]
@@ -493,7 +534,7 @@ enum Commands {
         #[arg(long, default_value = "balanced")]
         preset: String,
 
-        /// Embedding provider: "local" (default, ONNX), "llm" (liter-llm), or "plugin" (registered in-process backend)
+        /// Embedding provider: "local" (default, ONNX) or "llm" (liter-llm)
         #[arg(long, default_value = "local")]
         provider: String,
 
@@ -502,16 +543,14 @@ enum Commands {
         #[arg(long)]
         model: Option<String>,
 
-        /// API key for the LLM provider
-        #[arg(long)]
-        api_key: Option<String>,
+        /// File holding the API key for the LLM provider. Falls back to XBERG_LLM_API_KEY.
+        #[arg(long, value_name = "PATH")]
+        api_key_file: Option<PathBuf>,
 
-        /// Name of a pre-registered in-process embedding backend.
-        /// Required when --provider is "plugin". The backend must have been
-        /// registered via `xberg::plugins::register_embedding_backend`
-        /// before this command runs.
+        /// Time limit in seconds for the embedding call, not counting a local model's download
+        /// and load. 0 disables the limit [default: 60]
         #[arg(long)]
-        plugin: Option<String>,
+        timeout_secs: Option<u64>,
 
         /// Output format (text or json)
         #[arg(short, long, default_value = "json")]
@@ -584,7 +623,7 @@ enum ApiCommands {
 enum CacheCommands {
     /// Show cache statistics
     Stats {
-        /// Cache directory (default: .xberg in current directory)
+        /// Cache base directory (default: XBERG_CACHE_DIR, else the platform cache directory for xberg)
         #[arg(short, long)]
         cache_dir: Option<PathBuf>,
 
@@ -595,7 +634,7 @@ enum CacheCommands {
 
     /// Clear the Xberg-managed cache (does not clear shared Hugging Face files)
     Clear {
-        /// Cache directory (default: .xberg in current directory)
+        /// Cache base directory (default: XBERG_CACHE_DIR, else the platform cache directory for xberg)
         #[arg(short, long)]
         cache_dir: Option<PathBuf>,
 
@@ -623,7 +662,11 @@ enum CacheCommands {
             feature = "paddle-ocr",
             feature = "ner-onnx",
             feature = "classification-onnx",
-            feature = "captioning-onnx"
+            feature = "captioning-onnx",
+            feature = "reranker",
+            feature = "sparse-embeddings",
+            feature = "late-interaction",
+            feature = "transcription"
         )
     ))]
     /// Record the SHA-256 identity of every file in a read-only model store
@@ -675,7 +718,11 @@ enum CacheCommands {
         feature = "tree-sitter",
         feature = "ner-onnx",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     ))]
     Warm {
         /// Xberg cache directory; for HF models, an explicit HF cache root
@@ -754,6 +801,54 @@ enum CacheCommands {
         #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long)]
         all_ner_models: bool,
+
+        /// Download every reranker model preset
+        #[cfg(feature = "reranker")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
+        #[arg(long)]
+        all_reranker_models: bool,
+
+        /// Download a specific reranker preset
+        #[cfg(feature = "reranker")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
+        #[arg(long, value_name = "PRESET")]
+        reranker_model: Option<String>,
+
+        /// Download every sparse embedding model preset
+        #[cfg(feature = "sparse-embeddings")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
+        #[arg(long)]
+        all_sparse_embedding_models: bool,
+
+        /// Download a specific sparse embedding preset
+        #[cfg(feature = "sparse-embeddings")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
+        #[arg(long, value_name = "PRESET")]
+        sparse_embedding_model: Option<String>,
+
+        /// Download every late-interaction model preset
+        #[cfg(feature = "late-interaction")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
+        #[arg(long)]
+        all_late_interaction_models: bool,
+
+        /// Download a specific late-interaction preset
+        #[cfg(feature = "late-interaction")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
+        #[arg(long, value_name = "PRESET")]
+        late_interaction_model: Option<String>,
+
+        /// Download every Whisper transcription model
+        #[cfg(feature = "transcription")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
+        #[arg(long)]
+        all_whisper_models: bool,
+
+        /// Download a specific Whisper model: tiny, base, small, medium or large_v3
+        #[cfg(feature = "transcription")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
+        #[arg(long, value_name = "MODEL")]
+        whisper_model: Option<String>,
 
         /// Stage an experimental local captioning candidate so its first request needs no network
         #[cfg(feature = "captioning-onnx")]
@@ -872,6 +967,31 @@ enum TreeSitterCommands {
     },
 }
 
+/// The error for a `true` or `false` given where a document belongs: the on/off flags take no
+/// value, so the word after one would otherwise be read as an input.
+fn reject_boolean_word(value: &str) -> std::result::Result<(), String> {
+    if matches!(value, "true" | "false") {
+        return Err(format!(
+            "`{value}` is not a document: on/off flags take no value, so use --x or --no-x \
+             (write ./{value} for a file of that name)"
+        ));
+    }
+    Ok(())
+}
+
+fn parse_document_uri(value: &str) -> std::result::Result<String, String> {
+    reject_boolean_word(value)?;
+    Ok(value.to_string())
+}
+
+fn parse_batch_path(value: &str) -> std::result::Result<PathBuf, String> {
+    reject_boolean_word(value)?;
+    if value.is_empty() {
+        return Err("a document path cannot be empty".to_string());
+    }
+    Ok(PathBuf::from(value))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WireFormat {
     Text,
@@ -942,7 +1062,7 @@ fn detect_command(path: PathBuf, format: WireFormat) -> Result<()> {
     validate_file_exists(&path)?;
 
     let path_str = path.to_string_lossy().to_string();
-    let mime_type = detect_mime_type(path_str.clone(), true).with_context(|| {
+    let mime_type = detect_file_mime_type(&path, &SecurityLimits::default()).with_context(|| {
         format!(
             "Failed to detect MIME type for file '{}'. Ensure the file is readable.",
             path.display()
@@ -1011,11 +1131,23 @@ fn version_command(format: WireFormat) -> Result<()> {
     Ok(())
 }
 
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            use std::io::Write as _;
+            // A closed stderr must not replace the exit code with a panic.
+            let _ = writeln!(std::io::stderr(), "Error: {error:?}");
+            std::process::ExitCode::from(exit::exit_code(&error) as u8)
+        }
+    }
+}
+
 #[expect(
     clippy::print_stdout,
     reason = "formats/api-schema results are the CLI's stdout output contract"
 )]
-fn main() -> Result<()> {
+fn run() -> Result<()> {
     #[cfg(all(target_os = "macos", feature = "ocr"))]
     large_blocks::map_large_pix_data();
 
@@ -1033,18 +1165,6 @@ fn main() -> Result<()> {
         .with_writer(std::io::stderr)
         .finish();
 
-    // The PDF glyph-drop capture is COMPOSED IN, not installed on its own. `tracing` has a
-    // single global dispatcher slot and the `try_init()` below claims it at the top of
-    // `main()`, so a capture that called `set_global_default` for itself would simply lose the
-    // race and go dark here -- invisibly, because a test binary installs no `fmt` subscriber
-    // and so wins the slot and passes. Warnings arriving in a test say nothing about whether
-    // they arrive in the CLI. See `xberg::pdf::render::install_pdf_render_diagnostics`. ~keep
-    #[cfg(feature = "pdf-surface")]
-    let subscriber = {
-        use tracing_subscriber::layer::SubscriberExt as _;
-        subscriber.with(xberg::pdf::render::glyph_drop_capture_layer())
-    };
-
     let _ = subscriber.try_init();
 
     match cli.command {
@@ -1060,7 +1180,7 @@ fn main() -> Result<()> {
             mime_type,
             format,
             pdf_page_limit,
-            output_dir,
+            image_dir,
             output,
             overrides,
         } => {
@@ -1071,27 +1191,28 @@ fn main() -> Result<()> {
                 stdin,
             )?;
             validate_extract_input(&input)?;
-            if let Some(ref dir) = output_dir {
+            if let Some(ref dir) = image_dir {
                 validate_output_dir(dir)?;
             }
-            overrides.validate()?;
+            overrides.validate().exit_with(CliExit::Usage)?;
             #[cfg(feature = "redaction")]
             let overrides = overrides.read_redaction_findings_stdin(stdin)?;
 
-            let config = extraction_config(
+            let (config, runtime) = extraction_config(
                 config_path,
                 !no_config_discovery,
                 config_json,
                 config_json_base64,
                 overrides,
             )?;
+            configure_process_runtime(&runtime)?;
 
             extract_command(
                 input,
                 config,
                 mime_type,
                 format,
-                commands::extract::ExtractDestinations { output_dir, output },
+                commands::extract::ExtractDestinations { image_dir, output },
                 pdf_page_limit,
                 process_start,
             )?;
@@ -1106,47 +1227,59 @@ fn main() -> Result<()> {
             config_json,
             config_json_base64,
             format,
+            image_dir,
             output_dir,
-            output,
             stream,
             overrides,
             file_configs,
         } => {
             let input_uris = resolve_batch_inputs(paths, input, input_format)?;
             validate_batch_input_uris(&input_uris)?;
+            if let Some(ref dir) = image_dir {
+                validate_output_dir(dir)?;
+            }
             if let Some(ref dir) = output_dir {
                 validate_output_dir(dir)?;
             }
-            if let Some(ref dir) = output {
-                validate_output_dir(dir)?;
-            }
-            overrides.validate()?;
+            overrides.validate().exit_with(CliExit::Usage)?;
             #[cfg(feature = "redaction")]
             let overrides = overrides.read_redaction_findings_stdin(false)?;
 
-            let config = extraction_config(
+            let (config, runtime) = extraction_config(
                 config_path,
                 !no_config_discovery,
                 config_json,
                 config_json_base64,
                 overrides,
             )?;
+            configure_process_runtime(&runtime)?;
 
             let file_configs_map = if let Some(file_configs_path) = file_configs {
                 let file_configs_json = std::fs::read_to_string(&file_configs_path)
-                    .with_context(|| format!("Failed to read file configs from '{}'", file_configs_path.display()))?;
+                    .with_context(|| format!("Failed to read file configs from '{}'", file_configs_path.display()))
+                    .exit_with(CliExit::InvalidConfig)?;
                 let map: std::collections::HashMap<String, serde_json::Value> =
-                    serde_json::from_str(&file_configs_json).with_context(|| {
-                        format!(
-                            "Failed to parse file configs JSON from '{}'",
-                            file_configs_path.display()
-                        )
-                    })?;
+                    serde_json::from_str(&file_configs_json)
+                        .with_context(|| {
+                            format!(
+                                "Failed to parse file configs JSON from '{}'",
+                                file_configs_path.display()
+                            )
+                        })
+                        .exit_with(CliExit::InvalidConfig)?;
                 Some(map)
             } else {
                 None
             };
-            batch_command(input_uris, file_configs_map, config, format, output_dir, output, stream)?;
+            batch_command(
+                input_uris,
+                file_configs_map,
+                config,
+                format,
+                image_dir,
+                output_dir,
+                stream,
+            )?;
         }
 
         Commands::Detect { path, format } => detect_command(path, format)?,
@@ -1160,7 +1293,7 @@ fn main() -> Result<()> {
                     println!("{:<15} {}", style::label("EXTENSION"), style::label("MIME TYPE"));
                     println!("{}", style::dim(&format!("{:<15} ---------", "---------")));
                     for f in &formats {
-                        println!("{:<15} {}", style::success(&format!(".{}", f.extension)), f.mime_type);
+                        println!("{:<15} {}", style::success(&extension_label(&f.extension)), f.mime_type);
                     }
                 }
                 WireFormat::Json => {
@@ -1186,15 +1319,25 @@ fn main() -> Result<()> {
             port: cli_port,
             warm: cli_warm,
             config: config_path,
+            no_config_discovery,
         } => {
-            let mut extraction_config = load_config(config_path.clone(), true)?;
-            extraction_config.apply_env_overrides()?;
+            let (mut extraction_config, runtime) = commands::config::load_server_command_config(
+                config_path.clone(),
+                !no_config_discovery,
+                "server",
+                commands::config::holds_server_settings,
+            )?;
+            configure_process_runtime(&runtime)?;
+            extraction_config
+                .apply_env_overrides()
+                .exit_with(CliExit::InvalidConfig)?;
             serve_command(cli_host, cli_port, cli_warm, extraction_config, config_path)?;
         }
 
         #[cfg(feature = "mcp")]
         Commands::Mcp {
             config: config_path,
+            no_config_discovery,
             transport,
             #[cfg(feature = "mcp-http")]
             host,
@@ -1206,15 +1349,17 @@ fn main() -> Result<()> {
             port,
             allowed_host,
         } => {
-            let allowed_hosts = resolve_mcp_allowed_hosts(&allowed_host, config_path.as_deref())?;
-            let mut config = load_config(config_path, true)?;
-            config.apply_env_overrides()?;
-            let http_options = commands::server::McpTransportOptions {
-                host,
-                port,
-                allowed_hosts,
-            };
-            mcp_command(config, transport, http_options)?;
+            let settings = resolve_mcp_settings(&allowed_host, config_path.as_deref())?;
+            let (mut config, runtime) = commands::config::load_server_command_config(
+                config_path,
+                !no_config_discovery,
+                "mcp",
+                commands::config::holds_mcp_settings,
+            )?;
+            configure_process_runtime(&runtime)?;
+            config.apply_env_overrides().exit_with(CliExit::InvalidConfig)?;
+            let http_options = commands::server::McpTransportOptions { host, port };
+            mcp_command(config, transport, settings, http_options)?;
         }
 
         Commands::Cache { command } => match command {
@@ -1235,7 +1380,11 @@ fn main() -> Result<()> {
                     feature = "paddle-ocr",
                     feature = "ner-onnx",
                     feature = "classification-onnx",
-                    feature = "captioning-onnx"
+                    feature = "captioning-onnx",
+                    feature = "reranker",
+                    feature = "sparse-embeddings",
+                    feature = "late-interaction",
+                    feature = "transcription"
                 )
             ))]
             CacheCommands::SealModelStore { root, format } => {
@@ -1252,7 +1401,11 @@ fn main() -> Result<()> {
                 feature = "tree-sitter",
                 feature = "ner-onnx",
                 feature = "classification-onnx",
-                feature = "captioning-onnx"
+                feature = "captioning-onnx",
+                feature = "reranker",
+                feature = "sparse-embeddings",
+                feature = "late-interaction",
+                feature = "transcription"
             ))]
             CacheCommands::Warm {
                 cache_dir,
@@ -1277,6 +1430,22 @@ fn main() -> Result<()> {
                 ner_model,
                 #[cfg(feature = "ner-onnx")]
                 all_ner_models,
+                #[cfg(feature = "reranker")]
+                all_reranker_models,
+                #[cfg(feature = "reranker")]
+                reranker_model,
+                #[cfg(feature = "sparse-embeddings")]
+                all_sparse_embedding_models,
+                #[cfg(feature = "sparse-embeddings")]
+                sparse_embedding_model,
+                #[cfg(feature = "late-interaction")]
+                all_late_interaction_models,
+                #[cfg(feature = "late-interaction")]
+                late_interaction_model,
+                #[cfg(feature = "transcription")]
+                all_whisper_models,
+                #[cfg(feature = "transcription")]
+                whisper_model,
                 #[cfg(feature = "captioning-onnx")]
                 captioning_model,
                 #[cfg(feature = "captioning-onnx")]
@@ -1317,6 +1486,22 @@ fn main() -> Result<()> {
                     ner_model,
                     #[cfg(feature = "ner-onnx")]
                     all_ner_models,
+                    #[cfg(feature = "reranker")]
+                    all_reranker_models,
+                    #[cfg(feature = "reranker")]
+                    reranker_model,
+                    #[cfg(feature = "sparse-embeddings")]
+                    all_sparse_embedding_models,
+                    #[cfg(feature = "sparse-embeddings")]
+                    sparse_embedding_model,
+                    #[cfg(feature = "late-interaction")]
+                    all_late_interaction_models,
+                    #[cfg(feature = "late-interaction")]
+                    late_interaction_model,
+                    #[cfg(feature = "transcription")]
+                    all_whisper_models,
+                    #[cfg(feature = "transcription")]
+                    whisper_model,
                     #[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
                     onnx: commands::onnx_candidates::StageSelection {
                         #[cfg(feature = "captioning-onnx")]
@@ -1422,8 +1607,8 @@ fn main() -> Result<()> {
             preset,
             provider,
             model,
-            api_key,
-            plugin,
+            api_key_file,
+            timeout_secs,
             format,
         } => {
             let texts = if text.is_empty() {
@@ -1435,8 +1620,8 @@ fn main() -> Result<()> {
                 preset,
                 provider,
                 llm_model: model,
-                llm_api_key: api_key,
-                plugin_name: plugin,
+                llm_api_key_file: api_key_file,
+                timeout_secs,
             };
             embed_command(texts, options, format)?;
         }
@@ -1457,7 +1642,7 @@ fn main() -> Result<()> {
                 None => commands::read_stdin().context("No --text provided and failed to read from stdin")?,
             };
 
-            validate_chunk_params(chunk_size, chunk_overlap)?;
+            validate_chunk_params(chunk_size, chunk_overlap).exit_with(CliExit::Usage)?;
 
             let base_config = load_config(config_path, true)?;
             let mut chunking_config = base_config.chunking.unwrap_or_default();
@@ -1507,6 +1692,57 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod feature_profile_tests {
     use super::*;
+
+    fn parse_exit_code(args: &[&str]) -> Option<i32> {
+        Cli::try_parse_from(args).err().map(|error| error.exit_code())
+    }
+
+    #[test]
+    fn an_api_key_is_not_a_flag_value() {
+        assert_eq!(
+            parse_exit_code(&["xberg", "extract", "a.txt", "--api-key", "x"]),
+            Some(2)
+        );
+        #[cfg(feature = "ocr-surface")]
+        assert_eq!(
+            parse_exit_code(&["xberg", "extract", "a.txt", "--vlm-api-key", "x"]),
+            Some(2)
+        );
+        #[cfg(feature = "embeddings")]
+        assert_eq!(parse_exit_code(&["xberg", "embed", "--api-key", "x"]), Some(2));
+        assert_eq!(
+            parse_exit_code(&["xberg", "extract", "a.txt", "--api-key-file", "key"]),
+            None
+        );
+    }
+
+    #[cfg(feature = "api")]
+    #[test]
+    fn serve_accepts_no_config_discovery() {
+        let cli = Cli::try_parse_from(["xberg", "serve", "--no-config-discovery"]).expect("clap should parse serve");
+        let Commands::Serve {
+            no_config_discovery, ..
+        } = cli.command
+        else {
+            panic!("expected Commands::Serve");
+        };
+        assert!(no_config_discovery);
+        assert!(Cli::try_parse_from(["xberg", "serve", "--no-config-discovery", "--config", "x.toml"]).is_err());
+    }
+
+    #[cfg(feature = "mcp")]
+    #[test]
+    fn mcp_accepts_no_config_discovery() {
+        let cli = Cli::try_parse_from(["xberg", "mcp", "--no-config-discovery"]).expect("clap should parse mcp");
+        let Commands::Mcp {
+            no_config_discovery, ..
+        } = cli.command
+        else {
+            panic!("expected Commands::Mcp");
+        };
+        assert!(no_config_discovery);
+        assert!(Cli::try_parse_from(["xberg", "mcp", "--no-config-discovery", "--config", "x.toml"]).is_err());
+    }
 
     #[cfg(feature = "api")]
     #[test]
@@ -1609,48 +1845,130 @@ mod feature_profile_tests {
         }
     }
 
+    fn extract_overrides(flags: &[&str]) -> ExtractionOverrides {
+        let args = ["xberg", "extract", "a.txt"].into_iter().chain(flags.iter().copied());
+        match Cli::try_parse_from(args).expect("clap should parse extract").command {
+            Commands::Extract { overrides, .. } => overrides,
+            _ => panic!("expected Commands::Extract"),
+        }
+    }
+
     #[test]
     fn spreadsheet_final_view_flag_does_not_consume_the_document_path() {
-        let cli = Cli::try_parse_from([
-            "xberg",
-            "extract",
-            "--spreadsheet-final-view",
-            "book.xlsx",
-            "--no-config-discovery",
-        ])
-        .expect("a bare --spreadsheet-final-view must leave the path as the positional argument");
+        let cli = Cli::try_parse_from(["xberg", "extract", "--spreadsheet-final-view", "book.xlsx"])
+            .expect("a bare --spreadsheet-final-view must leave the path as the positional argument");
         let Commands::Extract { uri, overrides, .. } = cli.command else {
             panic!("expected Commands::Extract");
         };
         assert_eq!(uri.as_deref(), Some("book.xlsx"));
-        assert_eq!(overrides.spreadsheet_final_view, Some(true));
+        assert_eq!(overrides.spreadsheet_final_view.value(), Some(true));
+        assert_eq!(
+            extract_overrides(&["--no-spreadsheet-final-view"])
+                .spreadsheet_final_view
+                .value(),
+            Some(false)
+        );
+        assert_eq!(
+            parse_exit_code(&["xberg", "extract", "a.txt", "--spreadsheet-final-view=false"]),
+            Some(2)
+        );
+    }
 
-        let cli = Cli::try_parse_from([
-            "xberg",
-            "extract",
-            "book.xlsx",
-            "--spreadsheet-final-view=false",
-            "--no-config-discovery",
-        ])
-        .expect("the explicit equals form must still parse");
-        let Commands::Extract { overrides, .. } = cli.command else {
-            panic!("expected Commands::Extract");
+    #[test]
+    fn an_on_off_flag_pair_is_unset_by_default_and_the_last_one_wins() {
+        assert_eq!(extract_overrides(&[]).no_cache.value(), None);
+        assert_eq!(extract_overrides(&["--no-cache"]).no_cache.value(), Some(true));
+        assert_eq!(extract_overrides(&["--cache"]).no_cache.value(), Some(false));
+        assert_eq!(
+            extract_overrides(&["--page-markers", "--no-page-markers"])
+                .page_markers
+                .value(),
+            Some(false)
+        );
+        assert_eq!(
+            extract_overrides(&["--no-page-markers", "--page-markers"])
+                .page_markers
+                .value(),
+            Some(true)
+        );
+        #[cfg(feature = "ocr-surface")]
+        assert_eq!(extract_overrides(&["--ocr", "--no-ocr"]).ocr.value(), Some(false));
+    }
+
+    #[test]
+    fn a_boolean_word_is_not_read_as_a_document() {
+        for args in [
+            &["xberg", "extract", "a.txt", "--page-markers", "true"][..],
+            &["xberg", "extract", "--page-markers", "false"],
+            &["xberg", "batch", "a.txt", "--page-markers", "true"],
+            &["xberg", "batch", "--page-markers", "false", "a.txt"],
+        ] {
+            assert_eq!(parse_exit_code(args), Some(2), "{args:?}");
+        }
+        assert_eq!(parse_exit_code(&["xberg", "batch", "./true"]), None);
+    }
+
+    #[test]
+    fn removed_path_and_format_flags_are_usage_errors() {
+        for args in [
+            &["xberg", "extract", "a.txt", "--output-format", "json"][..],
+            &["xberg", "extract", "a.txt", "--output-dir", "out"],
+            &["xberg", "batch", "a.txt", "--output", "out"],
+            &["xberg", "batch", "a.txt", "-o", "out"],
+        ] {
+            assert_eq!(parse_exit_code(args), Some(2), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn extract_and_batch_default_to_text_output() {
+        for command in ["extract", "batch"] {
+            let cli = Cli::try_parse_from(["xberg", command, "a.txt"]).expect("clap should parse");
+            let (Commands::Extract { format, .. } | Commands::Batch { format, .. }) = cli.command else {
+                panic!("expected extract or batch");
+            };
+            assert_eq!(format, WireFormat::Text, "{command}");
+        }
+    }
+
+    #[cfg(feature = "mcp")]
+    #[test]
+    fn mcp_transport_is_a_closed_set_in_any_case() {
+        let cli = Cli::try_parse_from(["xberg", "mcp", "--transport", "HTTP"]).expect("clap should parse mcp");
+        let Commands::Mcp { transport, .. } = cli.command else {
+            panic!("expected Commands::Mcp");
         };
-        assert_eq!(overrides.spreadsheet_final_view, Some(false));
+        assert_eq!(transport, commands::McpTransport::Http);
+        assert_eq!(parse_exit_code(&["xberg", "mcp", "--transport", "sse"]), Some(2));
     }
 
     #[cfg(feature = "ocr-surface")]
     #[test]
-    fn should_hard_disable_ocr_when_extract_parses_ocr_false() {
-        let cli = Cli::try_parse_from([
-            "xberg",
-            "extract",
-            "scan.pdf",
-            "--ocr",
-            "false",
-            "--no-config-discovery",
-        ])
-        .expect("clap should parse --ocr false");
+    fn ocr_mode_excludes_the_flags_that_select_a_mode() {
+        for flag in [
+            "--force-ocr",
+            "--no-force-ocr",
+            "--disable-ocr",
+            "--no-disable-ocr",
+            "--ocr-scanned-pages",
+        ] {
+            assert_eq!(
+                parse_exit_code(&["xberg", "extract", "a.txt", "--ocr-mode", "force", flag]),
+                Some(2),
+                "{flag}"
+            );
+        }
+        assert_eq!(
+            extract_overrides(&["--ocr-mode", "scanned-pages"]).ocr_mode,
+            Some(commands::overrides::OcrModeArg::ScannedPages)
+        );
+    }
+
+    #[cfg(feature = "ocr-surface")]
+    #[test]
+    fn should_hard_disable_ocr_when_extract_parses_no_ocr() {
+        let cli = Cli::try_parse_from(["xberg", "extract", "scan.pdf", "--no-ocr", "--no-config-discovery"])
+            .expect("clap should parse --no-ocr");
 
         let Commands::Extract {
             config: config_path,
@@ -1667,9 +1985,9 @@ mod feature_profile_tests {
 
         assert!(
             config.ocr_mode.is_disabled(),
-            "--ocr false should hard-disable implicit OCR fallback"
+            "--no-ocr should hard-disable implicit OCR fallback"
         );
-        assert!(config.ocr.is_none(), "--ocr false should clear OCR backend settings");
+        assert!(config.ocr.is_none(), "--no-ocr should clear OCR backend settings");
     }
 
     #[cfg(feature = "ocr-surface")]
@@ -1681,7 +1999,6 @@ mod feature_profile_tests {
                 "extract",
                 "scan.pdf",
                 "--ocr",
-                "true",
                 "--ocr-tessdata-model",
                 value,
                 "--no-config-discovery",
@@ -1767,7 +2084,11 @@ mod feature_profile_tests {
         feature = "tree-sitter",
         feature = "ner-onnx",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     )))]
     #[test]
     fn lean_profile_omits_warm_command() {
@@ -1783,7 +2104,11 @@ mod feature_profile_tests {
         feature = "tree-sitter",
         feature = "ner-onnx",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     ))]
     #[test]
     fn warm_capable_profile_exposes_warm_command() {
@@ -1975,6 +2300,14 @@ mod tree_sitter_cli_tests {
         should_reject_tessdata_only_with_ner: "ner-onnx" => ["--ner"],
         should_reject_tessdata_only_with_ner_model: "ner-onnx" => ["--ner-model", "x"],
         should_reject_tessdata_only_with_all_ner_models: "ner-onnx" => ["--all-ner-models"],
+        should_reject_tessdata_only_with_all_reranker_models: "reranker" => ["--all-reranker-models"],
+        should_reject_tessdata_only_with_reranker_model: "reranker" => ["--reranker-model", "balanced"],
+        should_reject_tessdata_only_with_all_sparse_models: "sparse-embeddings" => ["--all-sparse-embedding-models"],
+        should_reject_tessdata_only_with_sparse_model: "sparse-embeddings" => ["--sparse-embedding-model", "splade"],
+        should_reject_tessdata_only_with_all_late_models: "late-interaction" => ["--all-late-interaction-models"],
+        should_reject_tessdata_only_with_late_model: "late-interaction" => ["--late-interaction-model", "colbert"],
+        should_reject_tessdata_only_with_all_whisper_models: "transcription" => ["--all-whisper-models"],
+        should_reject_tessdata_only_with_whisper_model: "transcription" => ["--whisper-model", "tiny"],
         should_reject_tessdata_only_with_captioning_model: "captioning-onnx" => ["--captioning-model", "x"],
         should_reject_tessdata_only_with_captioning_precision: "captioning-onnx" => ["--captioning-precision", "fp32"],
         should_reject_tessdata_only_with_captioning_backend: "captioning-onnx" => ["--captioning-backend", "onnx_cpu"],
@@ -2162,8 +2495,70 @@ mod tessdata_env_tests {
                 config_json,
                 config_json_base64,
                 overrides,
-            ),
+            )
+            .map(|(config, _)| config),
             _ => panic!("expected extract or batch"),
+        }
+    }
+
+    #[test]
+    fn concurrency_limits_come_from_the_file_then_inline_json_then_flags() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("xberg.toml");
+        std::fs::write(&path, "[concurrency]\nmax_threads = 2\nmax_concurrent_ocr = 3\n").expect("write config");
+        let path = path.to_str().expect("utf-8 path");
+
+        let runtime = |extra: &[&str]| {
+            let args = [&["xberg", "extract", "scan.pdf", "--config", path][..], extra].concat();
+            let Commands::Extract {
+                config,
+                config_json,
+                overrides,
+                ..
+            } = Cli::try_parse_from(args)
+                .expect("clap should parse the command")
+                .command
+            else {
+                panic!("expected Commands::Extract");
+            };
+            let (_, runtime) =
+                extraction_config(config, false, config_json, None, overrides).expect("the config resolves");
+            (runtime.max_threads, runtime.max_concurrent_ocr)
+        };
+
+        const INLINE: &str = r#"{"concurrency":{"max_threads":4}}"#;
+        assert_eq!(runtime(&[]), (Some(2), Some(3)));
+        assert_eq!(runtime(&["--config-json", INLINE]), (Some(4), Some(3)));
+        assert_eq!(
+            runtime(&["--config-json", INLINE, "--max-threads", "5"]),
+            (Some(5), Some(3))
+        );
+    }
+
+    #[test]
+    fn extract_and_batch_cache_unless_told_otherwise() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let off = directory.path().join("off.toml");
+        std::fs::write(&off, "use_cache = false\n").expect("write config");
+        let silent = directory.path().join("silent.toml");
+        std::fs::write(&silent, "strict_parse = true\n").expect("write config");
+        let off = off.to_str().expect("utf-8 path");
+        let silent = silent.to_str().expect("utf-8 path");
+
+        const NO_FILE: &str = "--no-config-discovery";
+        for command in ["extract", "batch"] {
+            for (extra, use_cache) in [
+                (&[NO_FILE] as &[&str], true),
+                (&["--config", silent], true),
+                (&["--config", off], false),
+                (&[NO_FILE, "--no-cache"], false),
+                (&[NO_FILE, "--config-json", r#"{"use_cache":false}"#], false),
+                (&["--config", off, "--cache"], true),
+            ] {
+                let args = [&["xberg", command, "scan.pdf"][..], extra].concat();
+                let config = resolved(&args).expect("the config resolves");
+                assert_eq!(config.use_cache, use_cache, "{args:?}");
+            }
         }
     }
 

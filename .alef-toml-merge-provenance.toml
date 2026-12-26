@@ -155,11 +155,6 @@ values = [
 
 [[entries]]
 relative_path = "poly.toml"
-key_path = "engines.rumdl.lang.markdown.format.disable"
-values = ["MD012", "MD013", "MD024", "MD033", "MD036", "MD041", "MD046", "MD051", "MD076", "MD025"]
-
-[[entries]]
-relative_path = "poly.toml"
 key_path = "engines.rumdl.lang.markdown.lint.disable"
 values = ["MD012", "MD013", "MD024", "MD033", "MD036", "MD041", "MD046", "MD051", "MD076"]
 
@@ -822,6 +817,11 @@ values = ["cyclomatic-complexity", "file-too-long", "function-too-long"]
 
 [[entries]]
 relative_path = "poly.toml"
+key_path = "per_file_ignores.crates/xberg-native-pdf/src/content/parser/tests.rs"
+values = ["file-too-long"]
+
+[[entries]]
+relative_path = "poly.toml"
 key_path = "per_file_ignores.crates/xberg-native-pdf/src/document/annotations.rs"
 values = ["cyclomatic-complexity", "function-too-long", "nesting-too-deep"]
 
@@ -952,6 +952,11 @@ values = ["cyclomatic-complexity", "file-too-long", "function-too-long"]
 
 [[entries]]
 relative_path = "poly.toml"
+key_path = "per_file_ignores.crates/xberg-native-pdf/src/pipeline/reading_order/xycut/tests.rs"
+values = ["file-too-long", "function-too-long"]
+
+[[entries]]
+relative_path = "poly.toml"
 key_path = "per_file_ignores.crates/xberg-native-pdf/src/rendering/mesh_shading.rs"
 values = ["file-too-long", "function-too-long", "too-many-parameters"]
 
@@ -1023,11 +1028,6 @@ values = [
 relative_path = "poly.toml"
 key_path = "per_file_ignores.crates/xberg-node/index.js"
 values = ["no-unused-vars"]
-
-[[entries]]
-relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg-paddle-ocr/src/ocr_lite.rs"
-values = ["too-many-parameters"]
 
 [[entries]]
 relative_path = "poly.toml"
@@ -1335,7 +1335,32 @@ values = ["cyclomatic-complexity", "file-too-long", "function-too-long", "nestin
 [[entries]]
 relative_path = "poly.toml"
 key_path = "per_file_ignores.crates/xberg/src/ocr/processor/execution.rs"
-values = ["cyclomatic-complexity", "file-too-long", "function-too-long", "too-many-parameters"]
+values = ["file-too-long", "function-too-long", "too-many-parameters"]
+
+[[entries]]
+relative_path = "poly.toml"
+key_path = "per_file_ignores.crates/xberg/src/ocr/processor/execution/hocr_receipt.rs"
+values = ["cyclomatic-complexity", "function-too-long", "too-many-parameters"]
+
+[[entries]]
+relative_path = "poly.toml"
+key_path = "per_file_ignores.crates/xberg/src/ocr/processor/execution/iterator_elements.rs"
+values = ["function-too-long"]
+
+[[entries]]
+relative_path = "poly.toml"
+key_path = "per_file_ignores.crates/xberg/src/ocr/processor/execution/preprocessing_decision.rs"
+values = ["function-too-long", "too-many-parameters"]
+
+[[entries]]
+relative_path = "poly.toml"
+key_path = "per_file_ignores.crates/xberg/src/ocr/processor/execution/quantity_retry.rs"
+values = ["too-many-parameters"]
+
+[[entries]]
+relative_path = "poly.toml"
+key_path = "per_file_ignores.crates/xberg/src/ocr/processor/execution/tests.rs"
+values = ["file-too-long", "function-too-long"]
 
 [[entries]]
 relative_path = "poly.toml"

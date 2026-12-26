@@ -39,7 +39,11 @@ impl PostProcessor for DeadlineProcessor {
             return Ok(());
         }
 
-        let token = config.cancel_token.as_ref().expect("timed extraction provides a token");
+        let token = config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .expect("timed extraction provides a token");
         let started = Instant::now();
         // The outer Tokio timeout cannot poll while this processor is in flight. ~keep
         while !token.time_limit_reached() && started.elapsed() < FAILSAFE {
@@ -82,7 +86,7 @@ async fn assert_entry_point_deadline(file: bool) {
     let _wait = Registered::new(WAIT, ProcessingStage::Early, &observed_deadline);
     let _skipped = Registered::new(SKIPPED, ProcessingStage::Late, &observed_deadline);
     let config = ExtractionConfig {
-        extraction_timeout_secs: Some(LIMIT_SECS),
+        extraction_timeout_secs: LIMIT_SECS,
         use_cache: false,
         postprocessor: Some(PostProcessorConfig {
             enabled_processors: Some(vec![WAIT.into(), SKIPPED.into()]),
@@ -176,8 +180,11 @@ fn run_isolated_deadline_case(name: &str, file: bool) {
     let module = module_path!().split_once("::").expect("crate module prefix").1;
     let qualified = format!("{module}::{name}");
     if std::env::var(CHILD).as_deref() == Ok(qualified.as_str()) {
+        // The paused Tokio clock keeps the outer timer from firing while work ahead of the processor
+        // is on the blocking pool, however long it takes. The armed deadline runs on the real clock. ~keep
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
+            .start_paused(true)
             .build()
             .unwrap()
             .block_on(Box::pin(assert_entry_point_deadline(file)));
@@ -249,6 +256,11 @@ async fn extract_slot_input(
 }
 
 async fn assert_slot_wait_counts_toward_timeout(file: bool, entered: &Arc<AtomicBool>, release: &Arc<AtomicBool>) {
+    crate::configure_runtime(&crate::core::config::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("one document slot");
     let directory = tempfile::tempdir().unwrap();
     let path = |name: &str| directory.path().join(name);
     let hold = if file {
@@ -267,11 +279,7 @@ async fn assert_slot_wait_counts_toward_timeout(file: bool, entered: &Arc<Atomic
     release.store(false, Ordering::SeqCst);
     let base = ExtractionConfig {
         use_cache: false,
-        extraction_timeout_secs: None,
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
-            max_threads: Some(1),
-            ..Default::default()
-        }),
+        extraction_timeout_secs: 0,
         postprocessor: Some(PostProcessorConfig {
             enabled_processors: Some(vec![WAIT_HOLD.into()]),
             ..Default::default()
@@ -290,7 +298,7 @@ async fn assert_slot_wait_counts_toward_timeout(file: bool, entered: &Arc<Atomic
     .expect("the first extraction must enter its post-processor and hold the only document slot");
 
     let second_config = ExtractionConfig {
-        extraction_timeout_secs: Some(LIMIT_SECS),
+        extraction_timeout_secs: LIMIT_SECS,
         ..base
     };
     let started = Instant::now();

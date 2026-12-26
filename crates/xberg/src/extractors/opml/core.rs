@@ -9,6 +9,8 @@ use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
 use crate::types::metadata::Metadata;
+#[cfg(feature = "office")]
+use crate::types::metadata_keys;
 use async_trait::async_trait;
 
 #[cfg(feature = "office")]
@@ -49,14 +51,6 @@ impl Plugin for OpmlExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts content and metadata from OPML (Outline Processor Markup Language) documents"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg(feature = "office")]
@@ -68,8 +62,8 @@ impl InternalDocumentExtractor for OpmlExtractor {
         tracing::instrument(
             skip(self, content, config),
             fields(
-                extractor.name = self.name(),
-                content.size_bytes = content.len(),
+                { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+                { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
             )
         )
     )]
@@ -81,31 +75,36 @@ impl InternalDocumentExtractor for OpmlExtractor {
     ) -> Result<InternalDocument> {
         tracing::debug!(format = "opml", size_bytes = content.len(), "extraction starting");
         let mut budget = SecurityBudget::from_config(config);
-        let (_extracted_content, mut metadata_map) = parser::extract_content_and_metadata(content, &mut budget)?;
+        let mut metadata_map = parser::extract_metadata(content, &mut budget)?;
 
         let meta_title = metadata_map
-            .remove("title")
+            .remove(metadata_keys::TITLE)
             .and_then(|v| v.as_str().map(|s| s.to_string()));
         let meta_created_by = metadata_map
-            .remove("ownerName")
+            .remove(metadata_keys::OWNER_NAME)
             .and_then(|v| v.as_str().map(|s| s.to_string()));
-        let meta_created_at = metadata_map
-            .remove("dateCreated")
+        let date_created = metadata_map
+            .remove(metadata_keys::DATE_CREATED)
             .and_then(|v| v.as_str().map(|s| s.to_string()));
-        let meta_modified_at = metadata_map
-            .remove("dateModified")
+        let date_modified = metadata_map
+            .remove(metadata_keys::DATE_MODIFIED)
             .and_then(|v| v.as_str().map(|s| s.to_string()));
 
-        let mut doc = parser::build_internal_document(content, &mut budget)?;
+        let prose_paragraphs = config.output_format != crate::core::config::OutputFormat::Plain;
+        let mut doc = parser::build_internal_document(content, &mut budget, prose_paragraphs)?;
         doc.mime_type = mime_type.to_string();
         doc.metadata = Metadata {
             title: meta_title,
             created_by: meta_created_by,
-            created_at: meta_created_at,
-            modified_at: meta_modified_at,
             additional: metadata_map,
             ..Default::default()
         };
+        if let Some(date) = date_created {
+            crate::extractors::frontmatter_utils::set_created_date(&mut doc.metadata, &date);
+        }
+        if let Some(date) = date_modified {
+            crate::extractors::frontmatter_utils::set_modified_date(&mut doc.metadata, &date);
+        }
 
         tracing::debug!(
             element_count = doc.elements.len(),
@@ -115,8 +114,12 @@ impl InternalDocumentExtractor for OpmlExtractor {
         Ok(doc)
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        &["text/x-opml", "application/xml+opml", "application/x-opml+xml"]
+        &["application/xml+opml"]
     }
 
     fn priority(&self) -> i32 {
@@ -127,6 +130,25 @@ impl InternalDocumentExtractor for OpmlExtractor {
 #[cfg(all(test, feature = "office"))]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn should_report_the_head_dates_as_rfc3339() {
+        let opml = br#"<opml version="2.0"><head>
+            <dateCreated>Tue, 05 Mar 2024 10:30:00 GMT</dateCreated>
+            <dateModified>2024-03-06</dateModified>
+        </head><body><outline text="Item" /></body></opml>"#;
+
+        let document = OpmlExtractor::new()
+            .extract_content(opml, "application/xml+opml", &ExtractionConfig::default())
+            .await
+            .expect("extraction should succeed");
+
+        assert_eq!(
+            document.metadata.created_at.as_deref(),
+            Some("2024-03-05T10:30:00+00:00")
+        );
+        assert_eq!(document.metadata.modified_at.as_deref(), Some("2024-03-06T00:00:00Z"));
+    }
 
     #[test]
     fn test_opml_extractor_plugin_interface() {
@@ -153,10 +175,7 @@ mod tests {
     #[test]
     fn test_opml_supported_mime_types() {
         let extractor = OpmlExtractor::new();
-        let supported = extractor.supported_mime_types();
-        assert!(supported.contains(&"text/x-opml"));
-        assert!(supported.contains(&"application/xml+opml"));
-        assert!(supported.contains(&"application/x-opml+xml"));
+        assert_eq!(extractor.supported_mime_types(), &["application/xml+opml"]);
     }
 
     #[tokio::test]

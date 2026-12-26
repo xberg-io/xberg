@@ -6,7 +6,8 @@
 	"metadata": {
 		"description": "PPTX test document: simple",
 		"source": "pandoc-generated",
-		"size_category": "small"
+		"size_category": "small",
+		"role": "eval"
 	},
 	"ground_truth": {
 		"markdown_file": "../../../../test_documents/ground_truth/pptx/simple.md",

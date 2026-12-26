@@ -8,8 +8,7 @@ config = Xberg::ExtractionConfig.new(
     hierarchy: Xberg::HierarchyConfig.new(
       enabled: true,
       k_clusters: 6,
-      include_bbox: true,
-      ocr_coverage_threshold: 0.8
+      include_bbox: true
     )
   )
 )
@@ -21,8 +20,7 @@ config = Xberg::ExtractionConfig.new(
     hierarchy: {
       enabled: true,
       k_clusters: 6,
-      include_bbox: true,
-      ocr_coverage_threshold: 0.8
+      include_bbox: true
     }
   )
 )

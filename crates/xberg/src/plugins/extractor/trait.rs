@@ -114,6 +114,9 @@ pub trait DocumentExtractor: Plugin {
     /// Allows for more sophisticated detection beyond MIME types.
     /// Defaults to `true` (rely on MIME type matching).
     ///
+    /// Only path inputs ask it. A bytes input never does: every extractor registered for its MIME
+    /// type is a candidate.
+    ///
     /// # Arguments
     ///
     /// * `path` - Path to the file to check
@@ -125,6 +128,25 @@ pub trait DocumentExtractor: Plugin {
     fn can_handle(&self, _path: &Path, _mime_type: &str) -> bool {
         true
     }
+}
+
+/// Which built-in extractor produced a document, for the pipeline steps that apply to one only.
+///
+/// `pub` in a private module: the trait below names it, but code outside the crate cannot,
+/// so no external extractor can claim to be a built-in.
+#[cfg_attr(alef, alef(skip))]
+#[cfg_attr(
+    not(all(feature = "pdf", feature = "html", feature = "redaction")),
+    allow(dead_code, reason = "a variant's extractor or pipeline step is compiled out")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuiltinExtractor {
+    /// The PDF extractor.
+    Pdf,
+    /// The HTML extractor.
+    Html,
+    /// Every other extractor.
+    Other,
 }
 
 /// Low-level extraction capability used by native Rust extractors.
@@ -189,8 +211,29 @@ pub trait InternalDocumentExtractor: Plugin {
     }
 
     /// Check if this extractor can handle a specific path and MIME type.
+    ///
+    /// Only path inputs ask it. A bytes input never does: every extractor registered for its MIME
+    /// type is a candidate.
     fn can_handle(&self, _path: &Path, _mime_type: &str) -> bool {
         true
+    }
+
+    /// Whether extraction is synchronous CPU work that the registry moves to the blocking pool
+    /// for large inputs. An extractor that offloads its own work leaves this `false`.
+    fn is_cpu_bound(&self) -> bool {
+        false
+    }
+
+    /// Whether the registry holds this extractor's document to `max_table_cells`. An extractor
+    /// that bounds its tables some other way returns `false`.
+    fn enforces_table_cell_limit(&self) -> bool {
+        true
+    }
+
+    /// The built-in extractor this is. A wrapper around another extractor must forward it.
+    #[doc(hidden)]
+    fn builtin_kind(&self) -> BuiltinExtractor {
+        BuiltinExtractor::Other
     }
 }
 
@@ -222,7 +265,8 @@ where
             }
         };
 
-        Ok(crate::extraction::derive::derive_extraction_result(
+        Ok(crate::extraction::derive::derive_extraction_result_in(
+            config.plugins(),
             doc,
             config.include_document_structure,
             config.output_format.clone(),

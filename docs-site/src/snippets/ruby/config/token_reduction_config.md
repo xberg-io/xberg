@@ -2,11 +2,9 @@
 require 'xberg'
 
 config = Xberg::ExtractionConfig.new(
-  token_reduction: Xberg::TokenReductionConfig.new(
+  token_reduction: Xberg::TokenReductionOptions.new(
     mode: 'moderate',
-    preserve_markdown: true,
-    preserve_code: true,
-    language_hint: 'eng'
+    preserve_important_words: true
   )
 )
 ```

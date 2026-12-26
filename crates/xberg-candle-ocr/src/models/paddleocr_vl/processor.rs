@@ -34,12 +34,17 @@ impl PaddleOCRVLProcessor {
         let img_h = img.height();
         let img_w = img.width();
 
+        let (min_pixels, max_pixels) = crate::bounded_pixel_budget(
+            self.process_cfg.patch_size,
+            self.process_cfg.min_pixels as usize,
+            self.process_cfg.max_pixels as usize,
+        );
         let (resize_h, resize_w) = img_smart_resize(
             img_h,
             img_w,
             (self.process_cfg.patch_size * self.process_cfg.merge_size) as u32,
-            self.process_cfg.min_pixels,
-            self.process_cfg.max_pixels,
+            u32::try_from(min_pixels).unwrap_or(u32::MAX),
+            u32::try_from(max_pixels).unwrap_or(u32::MAX),
         )?;
 
         let img = img.resize_exact(resize_w, resize_h, image::imageops::FilterType::CatmullRom);
@@ -104,31 +109,6 @@ impl PaddleOCRVLProcessor {
             .map_err(|e| CandleOcrError::InferenceFailed(format!("Grid tensor: {}", e)))?;
 
         Ok((img_tensor, grid_thw))
-    }
-
-    /// Process multiple images for batch processing.
-    pub fn process_images(
-        &self,
-        imgs: &[DynamicImage],
-        img_mean: &Tensor,
-        img_std: &Tensor,
-    ) -> Result<(Tensor, Tensor)> {
-        let mut pixel_values_vec = Vec::new();
-        let mut vision_grid_thws_vec = Vec::new();
-
-        for img in imgs {
-            let img_tensor = self.process_img(img, img_mean, img_std)?;
-            let (img_tensor, grid_thw) = self.process_vision_tensor(&img_tensor)?;
-            pixel_values_vec.push(img_tensor);
-            vision_grid_thws_vec.push(grid_thw);
-        }
-
-        let pixel_values = Tensor::cat(&pixel_values_vec, 0)
-            .map_err(|e| CandleOcrError::InferenceFailed(format!("Cat pixel values: {}", e)))?;
-        let vision_grid_thws = Tensor::cat(&vision_grid_thws_vec, 0)
-            .map_err(|e| CandleOcrError::InferenceFailed(format!("Cat grid thws: {}", e)))?;
-
-        Ok((pixel_values, vision_grid_thws))
     }
 }
 
@@ -230,5 +210,35 @@ mod tests {
     fn test_aspect_ratio_check() {
         let result = img_smart_resize(100, 30000, 28, 147_384, 2_822_400);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn process_img_caps_the_patch_count_whatever_max_pixels_says() {
+        let config = PaddleOCRVLPreprocessorConfig {
+            do_convert_rgb: true,
+            do_normalize: true,
+            do_rescale: true,
+            do_resize: true,
+            image_mean: vec![0.5; 3],
+            image_std: vec![0.5; 3],
+            max_pixels: u32::MAX,
+            merge_size: 2,
+            min_pixels: 147_384,
+            patch_size: 14,
+            resample: 3,
+            rescale_factor: 1.0 / 255.0,
+            size: None,
+            temporal_patch_size: 1,
+        };
+        let device = Device::Cpu;
+        let processor = PaddleOCRVLProcessor::new(config, &device, DType::F32).unwrap();
+        let mean = Tensor::new(&[0.5f32; 3], &device).unwrap().reshape((3, 1, 1)).unwrap();
+        let img = DynamicImage::new_rgb8(3104, 3104);
+
+        let pixels = processor.process_img(&img, &mean, &mean).unwrap();
+        let (patches, grid) = processor.process_vision_tensor(&pixels).unwrap();
+
+        assert_eq!(patches.dims(), &[9_216, 3, 14, 14]);
+        assert_eq!(grid.to_vec2::<u32>().unwrap(), vec![vec![1, 96, 96]]);
     }
 }

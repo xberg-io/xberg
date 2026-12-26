@@ -4,6 +4,7 @@
 use super::{mixed_route_config, one_page, readable_page_with_lost_glyphs};
 use crate::core::config::{ExtractionConfig, PdfConfig};
 use crate::extractors::pdf::ocr::pipeline::extract_mixed_ocr_native;
+use crate::extractors::pdf::page_model::MixedOcrPages;
 
 const READ: &str = "two stray words only";
 const PASSWORD: &str = "secret";
@@ -53,15 +54,14 @@ fn with_passwords(mut config: ExtractionConfig, passwords: Option<&str>) -> Extr
 /// The mixed route (single backend, configured pipeline, forced page) reads a user-password PDF
 /// with the configured password and fails to open it without one.
 #[tokio::test]
-#[serial_test::serial]
 async fn the_mixed_route_reads_a_user_password_pdf_only_with_the_configured_password() {
     const BACKEND: &str = "reopen-password-mixed-backend";
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(super::super::StageBackend {
-        name: BACKEND,
-        text: READ,
-        noisy: false,
-    }))
-    .unwrap();
+    let plugins =
+        crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(super::super::StageBackend {
+            name: BACKEND,
+            text: READ,
+            noisy: false,
+        })]);
     let pdf = password_pdf();
     let page = readable_page_with_lost_glyphs();
     let mut outcomes = Vec::new();
@@ -75,25 +75,25 @@ async fn the_mixed_route_reads_a_user_password_pdf_only_with_the_configured_pass
             if forced {
                 config.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] };
             }
-            let config = with_passwords(config, passwords);
+            let config = with_passwords(config, passwords).with_plugin_set(plugins.clone());
             let run = extract_mixed_ocr_native(&page, &one_page(&page), &[1], &pdf, &config, None).await;
             outcomes.push((name, passwords, run));
         }
     }
-    crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
     assert_eq!(outcomes.len(), 6);
     for (name, passwords, run) in outcomes {
         match passwords {
             Some(_) => {
-                let (_, replaced, ..) = run.unwrap_or_else(|error| panic!("{name} with the password: {error:?}"));
+                let MixedOcrPages {
+                    results_map: replaced, ..
+                } = run.unwrap_or_else(|error| panic!("{name} with the password: {error:?}"));
                 assert!(
                     replaced.get(&1).is_some_and(|text| text.contains(READ)),
                     "{name}: the password-protected page is read: {replaced:?}"
                 );
             }
             None => assert!(
-                run.as_ref()
-                    .map_or(true, |(_, replaced, ..)| !replaced.contains_key(&1)),
+                run.as_ref().map_or(true, |pages| !pages.results_map.contains_key(&1)),
                 "{name}: without the password nothing is read"
             ),
         }
@@ -191,15 +191,14 @@ async fn read_whole_document(
 
 /// The whole-document route opens the PDF itself to render pages.
 #[tokio::test]
-#[serial_test::serial]
 async fn the_whole_document_route_renders_a_user_password_pdf_only_with_the_configured_password() {
     const BACKEND: &str = "reopen-password-whole-backend";
     let backend = CapturingBackend::new(BACKEND, false);
-    crate::plugins::register_ocr_backend(backend.clone()).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend.clone()]);
     let pdf = password_pdf();
-    let with = read_whole_document(&pdf, None, &whole_document_config(BACKEND, Some(PASSWORD))).await;
-    let without = read_whole_document(&pdf, None, &whole_document_config(BACKEND, None)).await;
-    crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
+    let config = |passwords| whole_document_config(BACKEND, passwords).with_plugin_set(plugins.clone());
+    let with = read_whole_document(&pdf, None, &config(Some(PASSWORD))).await;
+    let without = read_whole_document(&pdf, None, &config(None)).await;
     assert!(with.as_deref().is_ok_and(|text| text.contains(READ)), "{with:?}");
     assert!(without.is_err(), "{without:?}");
 }
@@ -207,7 +206,6 @@ async fn the_whole_document_route_renders_a_user_password_pdf_only_with_the_conf
 /// Pre-rendered pages take their resolution hint from the source document's MediaBox, which is
 /// only readable once the source is opened with the password.
 #[tokio::test]
-#[serial_test::serial]
 async fn pre_rendered_pages_get_their_resolution_hint_only_when_the_password_opens_the_source() {
     const BACKEND: &str = "reopen-password-geometry-backend";
     let pdf = password_pdf();
@@ -215,14 +213,13 @@ async fn pre_rendered_pages_get_their_resolution_hint_only_when_the_password_ope
     let mut hints = Vec::new();
     for passwords in [Some(PASSWORD), None] {
         let backend = CapturingBackend::new(BACKEND, false);
-        crate::plugins::register_ocr_backend(backend.clone()).unwrap();
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend.clone()]);
         let run = read_whole_document(
             &pdf,
             Some(std::slice::from_ref(&raster)),
-            &whole_document_config(BACKEND, passwords),
+            &whole_document_config(BACKEND, passwords).with_plugin_set(plugins),
         )
         .await;
-        crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
         assert!(run.is_ok(), "{passwords:?}: {run:?}");
         let configs = backend.configs.lock().unwrap();
         assert_eq!(configs.len(), 1);
@@ -240,7 +237,6 @@ async fn pre_rendered_pages_get_their_resolution_hint_only_when_the_password_ope
 /// A page read as blank retries the images embedded in it; the retry opens the source itself on
 /// the pre-rendered route.
 #[tokio::test]
-#[serial_test::serial]
 async fn the_embedded_image_retry_on_pre_rendered_pages_opens_a_user_password_pdf_with_the_password() {
     const BACKEND: &str = "reopen-password-xobject-backend";
     let pdf = password_scan_pdf();
@@ -248,14 +244,13 @@ async fn the_embedded_image_retry_on_pre_rendered_pages_opens_a_user_password_pd
     let mut calls = Vec::new();
     for passwords in [Some(PASSWORD), None] {
         let backend = CapturingBackend::new(BACKEND, true);
-        crate::plugins::register_ocr_backend(backend.clone()).unwrap();
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend.clone()]);
         let run = read_whole_document(
             &pdf,
             Some(std::slice::from_ref(&raster)),
-            &whole_document_config(BACKEND, passwords),
+            &whole_document_config(BACKEND, passwords).with_plugin_set(plugins),
         )
         .await;
-        crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
         calls.push((
             backend.calls.load(std::sync::atomic::Ordering::SeqCst),
             run.is_ok_and(|text| text.contains(READ)),

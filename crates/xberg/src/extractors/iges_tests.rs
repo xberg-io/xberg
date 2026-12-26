@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::metadata::format_json;
 
 fn limits() -> IgesLimits {
     IgesLimits::with_content_limit(10 * 1024 * 1024)
@@ -434,13 +435,14 @@ async fn the_extractor_renders_the_summary_tables_and_metadata() {
     assert_eq!(doc.tables[0].cells[4], ["406", "Property", "1"]);
     assert_eq!(doc.tables[1].cells[2], ["General Note", "NOTE2", "Dim 3,5; ok second"]);
 
-    let summary = &doc.metadata.additional["iges_summary"];
+    let summary = &format_json(&doc.metadata);
+    assert_eq!(summary["format_type"], "iges");
     assert_eq!(summary["product"], "PART");
     assert_eq!(summary["entity_count"], 5);
     assert_eq!(summary["entity_types"]["212 General Note"], 2);
     assert_eq!(summary["text_entity_count"], 3);
     assert_eq!(summary["units_name"], "millimeters");
-    assert_eq!(doc.metadata.created_at.as_deref(), Some("2025-01-01T09:00:00"));
+    assert_eq!(doc.metadata.created_at.as_deref(), Some("2025-01-01T09:00:00Z"));
     assert_eq!(doc.metadata.title.as_deref(), Some("PART"));
     assert_eq!(doc.metadata.authors, Some(vec!["Ada".to_string()]));
 }
@@ -606,11 +608,8 @@ fn an_unknown_entity_kind_is_named_by_its_number() {
         ]
     );
     let document = build_document(&summary);
-    assert_eq!(document.metadata.additional["iges_summary"]["entity_types"]["999"], 1);
-    assert_eq!(
-        document.metadata.additional["iges_summary"]["entity_types"]["110 Line"],
-        2
-    );
+    assert_eq!(format_json(&document.metadata)["entity_types"]["999"], 1);
+    assert_eq!(format_json(&document.metadata)["entity_types"]["110 Line"], 2);
 }
 
 #[test]
@@ -637,10 +636,7 @@ fn every_units_flag_resolves_to_its_name_in_the_header_and_the_summary() {
             "{flag}"
         );
         let document = build_document(&summary);
-        assert_eq!(
-            document.metadata.additional["iges_summary"]["units_name"], name,
-            "{flag}"
-        );
+        assert_eq!(format_json(&document.metadata)["units_name"], name, "{flag}");
     }
     for flag in [0, 3, 12] {
         assert_eq!(units_name(flag), None);
@@ -648,10 +644,7 @@ fn every_units_flag_resolves_to_its_name_in_the_header_and_the_summary() {
     let custom = GLOBAL.replace(",2,2HMM,", ",3,6HFURLOG,");
     let content = build_records(&entities(), &["x"], &custom).join("\n");
     let summary = parse_iges(content.as_bytes(), &limits()).unwrap();
-    assert_eq!(
-        build_document(&summary).metadata.additional["iges_summary"]["units_name"],
-        "FURLOG"
-    );
+    assert_eq!(format_json(&build_document(&summary).metadata)["units_name"], "FURLOG");
 }
 
 #[test]
@@ -772,7 +765,29 @@ fn a_global_date_that_is_not_a_date_leaves_the_created_date_empty() {
     let content = build_records(&entities(), &["x"], &global).join("\n");
     let summary = parse_iges(content.as_bytes(), &limits()).unwrap();
     assert_eq!(summary.global.field(25), Some("not a date..."));
-    assert_eq!(build_document(&summary).metadata.created_at, None);
+    let metadata = build_document(&summary).metadata;
+    assert_eq!(metadata.created_at, None);
+    assert_eq!(
+        metadata.additional.get("source_date"),
+        Some(&serde_json::json!("not a date..."))
+    );
+}
+
+#[test]
+fn global_dates_are_reported_as_rfc3339() {
+    for (date, expected) in [
+        ("13H20250101.0900", "2025-01-01T09:00:00Z"),
+        ("13H250101.090507", "2025-01-01T09:05:07Z"),
+    ] {
+        let global = GLOBAL.replace("13H20250101.0900", date);
+        let content = build_records(&entities(), &["x"], &global).join("\n");
+        let summary = parse_iges(content.as_bytes(), &limits()).unwrap();
+        assert_eq!(
+            build_document(&summary).metadata.created_at.as_deref(),
+            Some(expected),
+            "{date}"
+        );
+    }
 }
 
 #[tokio::test]

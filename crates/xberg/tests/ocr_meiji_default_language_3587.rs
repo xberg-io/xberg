@@ -126,7 +126,7 @@ fn recovered_fraction_counts_only_characters_read_in_order() {
 #[allow(clippy::print_stderr)]
 fn meiji_vertical_pages_read_japanese_with_the_default_language() {
     let Some(tessdata) = installed_vertical_japanese() else {
-        eprintln!("skipped: jpn_vert.traineddata is not installed");
+        helpers::require_or_skip("XBERG_REQUIRE_TESSDATA", "jpn_vert.traineddata");
         return;
     };
     let default = ExtractionConfig {

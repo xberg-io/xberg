@@ -1,5 +1,7 @@
 import ast
+import importlib.util
 import itertools
+import json
 import os
 import re
 import shlex
@@ -8,7 +10,8 @@ import subprocess
 import tempfile
 import textwrap
 import tomllib
-from collections.abc import Iterator
+import zipfile
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -20,10 +23,12 @@ WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "publish.yaml"
 GO_SETUP = Path(__file__).parents[2] / "packages" / "go" / "cmd" / "setup" / "main.go"
 GO_RELEASE_SCRIPT = Path(__file__).parent / "package-go-release.sh"
 GO_MUSL_RELEASE_SCRIPT = Path(__file__).parent / "package-go-musl-release.sh"
+PREPARE_SWIFT_WORKFLOW = WORKFLOW.parent / "prepare-swift-release.yaml"
 DOCKER_WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "publish-docker.yaml"
 PUBDEV_WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "publish-pubdev.yaml"
 CI_WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "ci-lint.yaml"
 RUST_UNIT_SCRIPT = Path(__file__).parent / "rust" / "run-unit-tests.sh"
+CRATE_PACKAGES_SCRIPT = Path(__file__).parent / "rust" / "verify-crate-packages.py"
 PHP_ABI_SCRIPT = Path(__file__).parent / "verify-php-linux-abi.sh"
 PHP_STAGE_SCRIPT = Path(__file__).parent / "stage-php-linux-ort.sh"
 PUBLISHER_BOT = "xberg-dev-publisher[bot]"
@@ -110,6 +115,9 @@ def evaluate_expression(expression: str, context: dict[str, object]) -> object:
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "cancelled":
             assert not node.args and not node.keywords
             return context["cancelled"]
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "always":
+            assert not node.args and not node.keywords
+            return True
         if isinstance(node, ast.Attribute):
             return attribute_value(node, context)
         if isinstance(node, ast.Constant) and isinstance(node.value, (str, bool)):
@@ -225,7 +233,7 @@ def run_homebrew_push_script(
 ) -> subprocess.CompletedProcess[str]:
     step = "Commit and push to tap" if job == "publish-homebrew-formula" else "Commit and push bottle DSL"
     script = step_script(job_block(WORKFLOW.read_text(), job), step)
-    script = script.replace("${{ needs.prepare.outputs.version }}", "1.1.0")
+    env = {**(os.environ if env is None else env), "RELEASE_VERSION": "1.1.0"}
     return run(["bash", "-euo", "pipefail", "-c", script], runner, env)
 
 
@@ -272,7 +280,7 @@ def test_plugin_only_dispatch_skips_every_core_release_job() -> None:
     workflow = WORKFLOW.read_text().split("\njobs:\n", 1)[1]
     jobs = re.findall(r"(?m)^  ([a-zA-Z0-9_-]+):$", workflow)
     core_jobs = [job for job in jobs if job not in ("dispatch-plugin-npm", "dispatch-plugin-hermes")]
-    assert len(core_jobs) == 87
+    assert len(core_jobs) == 84
     for job in core_jobs:
         expression = job_if_expression(job_block(workflow, job))
         assert expression.startswith("!inputs.plugins-only && ("), job
@@ -292,6 +300,7 @@ def test_node_sha_dry_run_builds_and_packs_without_publishing() -> None:
             "prepare": {"result": "success", "outputs": outputs},
             "check_npm": {"result": "skipped", "outputs": {"node_exists": ""}},
             "publish_crates": {"result": "skipped"},
+            "validate_versions": {"result": "success"},
             **{name.replace("-", "_"): {"result": "success"} for name in matrices},
         },
     }
@@ -352,6 +361,7 @@ def test_npm_integrations_require_an_available_core_version() -> None:
                 "check_npm": {"result": "success", "outputs": {"node_exists": node_exists}},
                 "publish_node": {"result": node_result},
                 "publish_crates": {"result": "success"},
+                "validate_versions": {"result": "success"},
             },
         }
         assert evaluate_condition(expression, context) is expected, (node_result, node_exists, dry_run)
@@ -417,6 +427,7 @@ def test_android_dry_run_and_live_release_gates() -> None:
         "prepare": {"result": "success", "outputs": outputs},
         "check_maven": {"result": "skipped", "outputs": {"kotlin_exists": ""}},
         "publish_crates": {"result": "skipped"},
+        "validate_versions": {"result": "success"},
         "kotlin_android_natives": {"result": "success"},
     }
     context = {"inputs": {"plugins_only": False}, "cancelled": False, "needs": needs}
@@ -697,6 +708,8 @@ def test_php_partial_retry_publishes_packagist_only_after_successful_upload() ->
         "php_extension": {"result": "success"},
         "upload_php_pie_release": {"result": "success"},
         "check_php_pie": {"outputs": {"exists": "false"}},
+        "validate_versions": {"result": "success"},
+        "finalize_github_release_after_uploads": {"result": "success"},
     }
     context = {"needs": needs}
     for build, upload, pie, expected in (
@@ -737,7 +750,7 @@ def test_cli_asset_list_is_shared_by_check_upload_and_verify() -> None:
     assert len(names) == 8
 
     check_cli = job_block(workflow, "check-cli")
-    assert "assets: ${{ needs.prepare.outputs.cli_assets }}" in check_cli
+    assert "ASSETS: ${{ needs.prepare.outputs.cli_assets }}" in check_cli
     for job in ("upload-cli-release", "verify-assets"):
         block = job_block(workflow, job)
         assert "expected-assets: ${{ needs.prepare.outputs.cli_assets_multiline }}" in block, job
@@ -893,6 +906,240 @@ def test_release_finalization_requires_successful_asset_verification() -> None:
     assert "needs.finalize-github-release-after-uploads.result != 'failure'" not in second_condition
 
 
+def test_release_cannot_finalize_with_a_selected_channel_unpublished() -> None:
+    jobs = release_jobs(WORKFLOW)
+    assert "continue-on-error" not in jobs["wasm-bindings"]
+    condition = job_if_expression(job_block(WORKFLOW.read_text(), "release-finalize"))
+    channels = (
+        "publish-crates",
+        "publish-node",
+        "publish-kotlin-android",
+        "publish-wasm",
+        "tag-go-module",
+        "publish-cli-proxy",
+        "cli-proxy",
+        "publish-mcp-registry",
+    )
+    assert set(channels) <= set(needs_of(jobs["release-finalize"]))
+
+    def finalizes(overrides: dict[str, str], **outputs: str) -> bool:
+        keys = ("all_exist", "node_exists", "kotlin_exists", "wasm_exists", "npm_exists", "pypi_exists")
+        exists = {key: outputs.pop(key, "false") for key in keys}
+        prepare = {
+            "is_tag": "true",
+            "dry_run": "false",
+            "force_republish": "false",
+            "release_crates": "true",
+            "release_node": "true",
+            "release_kotlin_android": "true",
+            "release_kotlin": "false",
+            "release_wasm": "true",
+            "release_go": "true",
+            "release_cli": "true",
+            **outputs,
+        }
+        needs: dict[str, object] = {
+            name.replace("-", "_"): {"result": overrides.get(name, "success"), "outputs": exists}
+            for name in needs_of(jobs["release-finalize"])
+        }
+        needs["prepare"] = {"result": "success", "outputs": prepare}
+        context = {"inputs": {"plugins_only": False}, "cancelled": False, "needs": needs}
+        return evaluate_condition(condition, context)
+
+    assert finalizes({})
+    for channel in channels:
+        for result in ("skipped", "failure", "cancelled"):
+            assert not finalizes({channel: result}), (channel, result)
+
+    for channel, selection, key in (
+        ("publish-crates", "release_crates", "all_exist"),
+        ("publish-node", "release_node", "node_exists"),
+        ("publish-kotlin-android", "release_kotlin_android", "kotlin_exists"),
+    ):
+        assert finalizes({channel: "skipped"}, **{selection: "false"}), channel
+        assert finalizes({channel: "skipped"}, **{key: "true"}), channel
+        assert not finalizes({channel: "skipped"}, **{key: "true", "force_republish": "true"}), channel
+    assert not finalizes({"publish-kotlin-android": "skipped"}, release_kotlin_android="false", release_kotlin="true")
+
+    skipped = {"publish-wasm": "skipped"}
+    assert finalizes(skipped, release_wasm="false")
+    assert finalizes(skipped, wasm_exists="true")
+    assert not finalizes(skipped, wasm_exists="true", force_republish="true")
+    assert finalizes({"tag-go-module": "skipped"}, release_go="false")
+    for channel, key in (("publish-cli-proxy", "pypi_exists"), ("cli-proxy", "npm_exists")):
+        assert finalizes({channel: "skipped"}, **{key: "true"}), channel
+        assert not finalizes({channel: "skipped"}, **{key: "true", "force_republish": "true"}), channel
+    cli = ("publish-cli-proxy", "cli-proxy", "publish-mcp-registry")
+    assert finalizes(dict.fromkeys(cli, "skipped"), release_cli="false")
+
+
+def test_a_release_is_announced_only_after_it_is_finalized() -> None:
+    jobs = release_jobs(WORKFLOW)
+    condition = job_if_expression(job_block(WORKFLOW.read_text(), "announce-discord"))
+    no_failures = " && !contains(needs.*.result, 'failure')"
+    assert no_failures in condition
+    condition = condition.replace(no_failures, "")
+    prepare = {"is_tag": "true", "dry_run": "false", "is_prerelease": "false", "release_targets": "all"}
+    needs: dict[str, object] = {
+        name.replace("-", "_"): {"result": "success"} for name in needs_of(jobs["announce-discord"])
+    }
+    needs["prepare"] = {"result": "success", "outputs": prepare}
+    context = {"inputs": {"plugins_only": False}, "cancelled": False, "needs": needs}
+    assert evaluate_condition(condition, context)
+    for result in ("skipped", "failure", "cancelled"):
+        needs["release_finalize"] = {"result": result}
+        assert not evaluate_condition(condition, context), result
+
+
+def test_only_the_highest_stable_release_moves_the_stable_package_manifests() -> None:
+    jobs = release_jobs(WORKFLOW)
+    for job, selection, writer in (
+        ("publish-homebrew-formula", "release_homebrew", "Commit and push to tap"),
+        ("publish-scoop-manifest", "release_scoop", "xberg-io/actions/publish-scoop-manifests@v1"),
+    ):
+        condition = job_if_expression(job_block(WORKFLOW.read_text(), job))
+        prepare = {
+            selection: "true",
+            "is_tag": "true",
+            "dry_run": "false",
+            "is_prerelease": "false",
+            "force_republish": "false",
+        }
+        needs: dict[str, object] = {
+            name.replace("-", "_"): {"result": "success", "outputs": {"exists": "false"}}
+            for name in needs_of(jobs[job])
+        }
+        needs["prepare"] = {"result": "success", "outputs": prepare}
+        context = {"inputs": {"plugins_only": False}, "cancelled": False, "needs": needs}
+        assert evaluate_condition(condition, context), job
+        prepare["is_prerelease"] = "true"
+        assert not evaluate_condition(condition, context), job
+
+        # Decided in the writing job itself: a re-run of failed jobs reuses the outputs of `prepare`.
+        steps = jobs[job]["steps"]
+        [check] = [i for i, step in enumerate(steps) if step.get("id") == "channel"]
+        assert steps[check]["run"] == ".channel-tools/scripts/publish/check-highest-stable.sh", job
+        [write] = [i for i, step in enumerate(steps) if writer in (step.get("name"), step.get("uses"))]
+        assert check < write, job
+        assert "steps.channel.outputs.highest == 'true'" in steps[write]["if"], job
+
+    condition = job_if_expression(job_block(WORKFLOW.read_text(), "homebrew-bottles"))
+    needs = {
+        "publish_homebrew_formula": {"result": "success", "outputs": {"highest": "true"}},
+        "finalize_github_release_after_uploads": {"result": "success"},
+        "prepare": {"result": "success", "outputs": {"release_homebrew": "true", "is_tag": "true"}},
+    }
+    context = {"inputs": {"plugins_only": False}, "cancelled": False, "needs": needs}
+    assert evaluate_condition(condition, context)
+    needs["publish_homebrew_formula"] = {"result": "success", "outputs": {"highest": "false"}}
+    assert not evaluate_condition(condition, context)
+
+
+def test_go_module_tags_wait_for_the_published_release() -> None:
+    jobs = release_jobs(WORKFLOW)
+    condition = job_if_expression(job_block(WORKFLOW.read_text(), "tag-go-module"))
+    needs: dict[str, object] = {
+        name.replace("-", "_"): {"result": "success", "outputs": {"exists": "false"}}
+        for name in needs_of(jobs["tag-go-module"])
+    }
+    needs["prepare"] = {"result": "success", "outputs": {"is_tag": "true", "dry_run": "false"}}
+    context = {"inputs": {"plugins_only": False}, "cancelled": False, "needs": needs}
+    assert evaluate_condition(condition, context)
+    for result in ("failure", "skipped", "cancelled"):
+        needs["finalize_github_release_after_uploads"] = {"result": result}
+        assert not evaluate_condition(condition, context), result
+
+
+def test_a_failed_wasm_build_fails_the_publish_job_by_name() -> None:
+    needs = {"wasm_bindings": {"result": "success"}, "validate_versions": {"result": "success"}}
+    assert gate_passes("publish-wasm", {"needs": needs})
+    for result in ("failure", "skipped", "cancelled"):
+        needs["wasm_bindings"]["result"] = result
+        assert not gate_passes("publish-wasm", {"needs": needs}), result
+
+
+def test_channels_that_download_release_assets_wait_for_the_published_release() -> None:
+    jobs = release_jobs(WORKFLOW)
+    finalize = "finalize-github-release-after-uploads"
+    for job in ("trigger-pubdev", "publish-hex", "publish-packagist"):
+        assert finalize in needs_of(jobs[job]), job
+        needs: dict[str, object] = {name.replace("-", "_"): {"result": "success"} for name in needs_of(jobs[job])}
+        needs["check_php_pie"] = {"result": "success", "outputs": {"exists": "false"}}
+        context = {"needs": needs}
+        assert gate_passes(job, context), job
+        for result in ("failure", "skipped", "cancelled"):
+            needs["finalize_github_release_after_uploads"] = {"result": result}
+            assert not gate_passes(job, context), (job, result)
+
+
+def test_every_npm_publish_names_its_dist_tag() -> None:
+    steps = [
+        (name, step)
+        for name, job in release_jobs(WORKFLOW).items()
+        for step in job.get("steps", [])
+        if str(step.get("uses", "")).startswith("xberg-io/actions/publish-npm@")
+    ]
+    assert "cli-proxy" in {name for name, _ in steps}
+    for name, step in steps:
+        expected = "steps.package.outputs.tag" if name == "dispatch-plugin-npm" else "needs.prepare.outputs.npm_tag"
+        assert step["with"].get("npm-tag") == f"${{{{ {expected} }}}}", name
+
+
+def test_cli_proxy_npm_package_ships_the_archive_digests() -> None:
+    [step] = [
+        s for s in release_jobs(WORKFLOW)["cli-proxy"]["steps"] if s.get("name") == "Publish the platform packages"
+    ]
+    assert "cp cli-npm-packages/root/cli-checksums.json cli-proxy/npm/cli-checksums.json\n" in step["run"]
+    manifest = (WORKFLOW.parents[2] / "cli-proxy/npm/package.json").read_text()
+    assert "cli-checksums.json" in json.loads(manifest)["files"]
+
+
+def test_cli_proxy_sdist_digests_come_from_the_published_release() -> None:
+    steps = release_jobs(WORKFLOW)["publish-cli-proxy"]["steps"]
+    names = [step.get("name") for step in steps]
+    record = names.index("Record the release archive digests for the downloader")
+    assert record < names.index("Build CLI proxy sdist (fallback with downloader)")
+    assert steps[record]["if"] == "${{ needs.prepare.outputs.dry_run != 'true' }}"
+
+    def digest(character: str) -> str:
+        return "sha256:" + character * 64
+
+    def generate(tag: str, assets: list[dict[str, object]]) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "cli-proxy/pypi/xberg_cli").mkdir(parents=True)
+            (root / "bin").mkdir()
+            (root / "release.json").write_text(json.dumps({"assets": assets}))
+            gh = root / "bin/gh"
+            gh.write_text(f"#!/bin/sh\ncat '{root}/release.json'\n")
+            gh.chmod(0o755)
+            env = {
+                **os.environ,
+                "PATH": f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                "TAG": tag,
+                "GITHUB_REPOSITORY": "owner/repo",
+            }
+            result = run(["bash", "-c", steps[record]["run"]], root, env)
+            written = root / "cli-proxy/pypi/xberg_cli/cli-checksums.json"
+            return result.returncode, written.read_text() if written.is_file() else ""
+
+    linux, windows = "xberg-cli-x86_64-unknown-linux-gnu.tar.gz", "xberg-cli-x86_64-pc-windows-msvc.zip"
+    code, text = generate(
+        "v2.0.0-rc.1",
+        [
+            {"name": linux, "digest": digest("a")},
+            {"name": windows, "digest": digest("b")},
+            {"name": "xberg-cli-binstall-x86_64-unknown-linux-musl.tar.gz", "digest": digest("c")},
+            {"name": "xberg-ffi-linux-x86_64.tar.gz", "digest": digest("d")},
+            {"name": "xberg-cli-aarch64-apple-darwin.tar.gz", "digest": None},
+        ],
+    )
+    assert code == 0
+    assert json.loads(text) == {"tag": "v2.0.0-rc.1", "assets": {linux: "a" * 64, windows: "b" * 64}}
+    assert generate("v2.0.0", [])[0] != 0
+    assert generate("2.0.0", [{"name": linux, "digest": digest("a")}])[0] != 0
+
+
 def test_pubdev_publish_action_tracks_v1_and_verifies_the_version() -> None:
     workflow = PUBDEV_WORKFLOW.read_text()
     assert "      - uses: xberg-io/actions/publish-pub@v1\n" in workflow
@@ -987,21 +1234,79 @@ def test_homebrew_push_aborts_rebase_conflict_without_force() -> None:
         assert (verification / "Formula" / "xberg.rb").read_text() == "competitor version\n"
 
 
-def test_swift_dry_run_checks_run_artifact_without_release_mutation() -> None:
-    block = job_block(WORKFLOW.read_text(), "update-swift-package-manifest")
-    assert "name: swift-artifactbundle" in block
-    assert "needs.prepare.outputs.dry_run == 'true'" in block
-    assert 'if [ "$DRY_RUN" != "true" ]; then' in block
-    assert "gh release download" in block
+def test_no_release_workflow_moves_a_git_ref() -> None:
+    forced = re.compile(r"tag -f|push origin -f|push [^\n]*--force")
+    assert forced.search("git tag -f v1.0.0"), "the pattern no longer matches a forced tag"
+    for workflow in (WORKFLOW, PREPARE_SWIFT_WORKFLOW):
+        assert not forced.findall(workflow.read_text()), workflow.name
 
-    for step in (
-        "Update Package.swift with version and checksum",
-        "Commit and push Package.swift",
+
+def test_swift_checksum_is_pinned_before_the_tag_is_created() -> None:
+    workflow = yaml.safe_load(PREPARE_SWIFT_WORKFLOW.read_text())
+    assert workflow["permissions"] == {"contents": "read"}
+    jobs = workflow["jobs"]
+
+    def commands(job: str) -> list[str]:
+        steps = jobs[job]["steps"]
+        return [s["with"]["command"] for s in steps if "/prepare-swift-release@" in str(s.get("uses"))]
+
+    assert commands("resolve") == ["resolve"]
+    resolve = jobs["resolve"]["steps"]
+    [validate] = [i for i, s in enumerate(resolve) if "/validate-versions@" in str(s.get("uses"))]
+    assert resolve[validate - 1]["id"] == "resolve", resolve
+    assert resolve[validate]["with"] == {"version": "${{ steps.resolve.outputs.version }}"}
+    assert commands("assemble") == ["pin", "verify", "finalize"]
+    assert commands("finalize") == ["verify", "finalize"]
+    [plan] = [s for s in jobs["assemble"]["steps"] if (s.get("with") or {}).get("command") == "finalize"]
+    assert plan["with"]["dry-run"] == "true"
+    assert plan["if"] == "${{ inputs.dry-run }}"
+    assert jobs["finalize"]["if"] == "${{ !inputs.dry-run }}"
+    assert needs_of(jobs["finalize"]) == ["resolve", "assemble"]
+    # A dry run skips `finalize`, and with it everything that needs it. ~keep
+    assert "finalize" in needs_of(jobs["release"])
+    assert "if" not in jobs["release"]
+
+
+def test_publish_verifies_the_swift_pin_instead_of_rewriting_it() -> None:
+    jobs = release_jobs(WORKFLOW)
+    removed = {"check-swift", "swift-target", "swift-artifactbundle", "upload-swift-bundle"}
+    assert not (removed | {"update-swift-package-manifest"}) & set(jobs)
+    verify = jobs["verify-swift-release"]
+    assert verify["permissions"] == {"contents": "read"}
+    [publish] = [s for s in verify["steps"] if "/publish-swift-release@" in str(s.get("uses"))]
+    app_output = "${{ steps.app-token.outputs.token }}"
+    expected_inputs = {"tag": "${{ needs.prepare.outputs.tag }}", "token": app_output}
+    assert publish["with"] == expected_inputs, "an upload would replace the pinned bytes"
+    [checkout] = [s for s in verify["steps"] if str(s.get("uses")).startswith("actions/checkout@")]
+    assert (checkout["with"]["token"], checkout["with"]["persist-credentials"]) == (app_output, True), checkout
+
+    def context(dry_run: str, release_swift: str, results: dict[str, str]) -> dict[str, object]:
+        outputs = {"dry_run": dry_run, "release_swift": release_swift, "is_tag": "true"}
+        needs: dict[str, object] = {name: {"result": result} for name, result in results.items()}
+        needs["prepare"] = {"outputs": outputs}
+        return {"inputs": {"plugins_only": False}, "cancelled": False, "needs": needs}
+
+    condition = job_if_expression(job_block(WORKFLOW.read_text(), "verify-swift-release"))
+    for dry_run, versions, expected in (
+        ("false", "success", True),
+        ("true", "success", False),
+        ("false", "failure", False),
     ):
-        mutation = block.index(f"- name: {step}")
-        next_step = block.find("\n      - ", mutation + 1)
-        step_block = block[mutation : next_step if next_step >= 0 else None]
-        assert "needs.prepare.outputs.dry_run != 'true'" in step_block
+        state = context(dry_run, "true", {"validate_versions": versions})
+        assert evaluate_condition(condition, state) is expected, (dry_run, versions)
+
+    finalize = jobs["finalize-github-release-after-uploads"]
+    condition = job_if_expression(job_block(WORKFLOW.read_text(), "finalize-github-release-after-uploads"))
+    for release_swift, verified, expected in (
+        ("true", "success", True),
+        ("true", "failure", False),
+        ("true", "skipped", False),
+        ("false", "skipped", True),
+    ):
+        results = {name.replace("-", "_"): "success" for name in needs_of(finalize) if name != "prepare"}
+        results["verify_swift_release"] = verified
+        state = context("false", release_swift, results)
+        assert evaluate_condition(condition, state) is expected, (release_swift, verified)
 
 
 def test_glibc_ffi_jobs_build_lzma_statically() -> None:
@@ -1039,6 +1344,113 @@ def test_windows_c_ffi_release_uses_the_reviewed_vs2022_runner() -> None:
     assert '-NativeGlob "xberg_ffi.dll" -ArtifactKind raw -RequireCrtNotices' in block
 
 
+def prepare_native_assets(version: str) -> dict[str, list[str]]:
+    """Run `prepare`'s Go, C FFI and Dart asset step and read back its outputs."""
+    [step] = [s for s in release_jobs(WORKFLOW)["prepare"]["steps"] if s.get("id") == "native-assets"]
+    with tempfile.TemporaryDirectory() as directory:
+        output = Path(directory) / "output"
+        env = {**os.environ, "VERSION": version, "GITHUB_OUTPUT": str(output)}
+        result = run(["bash", "-c", step["run"]], Path(directory), env)
+        assert result.returncode == 0, result.stderr
+        text = output.read_text()
+    assets = {key: names.split(",") for key, names in re.findall(r"(?m)^(go|c_ffi|dart)=(.+)$", text)}
+    for key, names in assets.items():
+        assert f"{key}_multiline<<EOF\n" + "".join(f"{name}\n" for name in names) + "EOF\n" in text, key
+    return assets
+
+
+def test_native_asset_lists_match_the_build_matrices_and_the_dart_loader() -> None:
+    jobs = release_jobs(WORKFLOW)
+    version = "2.0.0"
+    assets = prepare_native_assets(version)
+
+    def matrix(job: str, key: str) -> list[str]:
+        return [leg[key] for leg in jobs[job]["strategy"]["matrix"]["include"]]
+
+    def with_sidecars(prefix: str, platforms: list[str]) -> set[str]:
+        archives = {f"{prefix}{platform}.tar.gz" for platform in platforms}
+        return archives | {f"{archive}.sha256" for archive in archives}
+
+    expected = {
+        "go": with_sidecars(f"xberg-go-v{version}-", matrix("go-ffi-libraries", "platform")),
+        "c_ffi": {f"xberg-ffi-{platform}.tar.gz" for platform in matrix("c-ffi-libraries", "platform")},
+        "dart": with_sidecars(f"xberg-dart-v{version}-", matrix("dart-server-natives", "blob")),
+    }
+    assert {key: set(names) for key, names in assets.items()} == expected
+    assert [len(assets[key]) for key in ("go", "c_ffi", "dart")] == [12, 4, 8]
+
+    loader = (WORKFLOW.parents[2] / "packages/dart/lib/src/native_loader.dart").read_text()
+    # The loader composes `<os>-<arch>` and downloads `<prefix>-dart-v<version>-<blob>`. ~keep
+    assert "'$nativeAssetPrefix-dart-v$version-${nativeAssetBlob()}'" in loader
+    assert "return '$os-$arch';" in loader
+    for name in ("'macos'", "'linux'", "'windows'", "'aarch64'", "'x86_64'"):
+        assert name in loader, name
+
+
+def test_the_dart_package_downloads_the_natives_of_its_own_version() -> None:
+    # `version:sync` moves the pubspec, but only a regeneration moves the loader. ~keep
+    root = WORKFLOW.parents[2]
+    package = root / "packages/dart"
+    pubspec = yaml.safe_load((package / "pubspec.yaml").read_text())["version"]
+    loader = re.findall(
+        r"^const String nativeModuleVersion = '([^']+)';", (package / "lib/src/native_loader.dart").read_text(), re.M
+    )
+    assert loader == [pubspec], (loader, pubspec)
+
+
+def test_no_asset_gate_before_finalize_accepts_a_glob() -> None:
+    steps = release_jobs(WORKFLOW)["verify-assets"]["steps"]
+    expected = {
+        step["name"]: step["with"]["expected-assets"]
+        for step in steps
+        if step.get("name", "").startswith(("Verify Go", "Verify C FFI", "Verify Dart"))
+    }
+    assert expected == {
+        "Verify Go FFI release assets": "${{ needs.prepare.outputs.go_assets_multiline }}",
+        "Verify C FFI release assets": "${{ needs.prepare.outputs.c_ffi_assets_multiline }}",
+        "Verify Dart release assets": "${{ needs.prepare.outputs.dart_assets_multiline }}",
+    }
+    jobs = release_jobs(WORKFLOW)
+    for job in ("verify-assets", "finalize-github-release-after-uploads"):
+        assert "upload-dart-release" in needs_of(jobs[job]), job
+    condition = str(jobs["finalize-github-release-after-uploads"]["if"])
+    for upload in ("upload-dart-release", "upload-php-pie-release"):
+        assert f"needs.{upload}.result != 'failure'" in condition, upload
+
+
+def test_zig_bundle_requires_a_shared_library_for_every_platform() -> None:
+    [step] = [
+        s
+        for s in release_jobs(WORKFLOW)["publish-zig"]["steps"]
+        if s.get("name") == "Lay out FFI artifacts for multi-platform Zig bundle"
+    ]
+    assert "::warning::" not in step["run"]
+    platforms = ("linux-x86_64", "linux-aarch64", "macos-arm64", "windows-x86_64")
+
+    def lay_out(present: tuple[str, ...], with_library: tuple[str, ...]) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            release = root / "dist/c-ffi-downloaded/release"
+            release.mkdir(parents=True)
+            for platform in present:
+                stage = root / "stage" / platform
+                (stage / "lib").mkdir(parents=True)
+                (stage / "include").mkdir()
+                (stage / "include/xberg.h").touch()
+                if platform in with_library:
+                    (stage / "lib/libxberg_ffi.so").touch()
+                archive = str(release / f"xberg-ffi-{platform}.tar.gz")
+                assert run(["tar", "-czf", archive, "-C", str(root / "stage"), platform], root).returncode == 0
+            return run(["bash", "-c", step["run"]], root)
+
+    complete = lay_out(platforms, platforms)
+    assert complete.returncode == 0, complete.stdout + complete.stderr
+    for missing in platforms:
+        others = tuple(p for p in platforms if p != missing)
+        assert lay_out(platforms, others).returncode != 0, f"{missing} has no library"
+        assert lay_out(others, others).returncode != 0, f"{missing} has no archive"
+
+
 def test_go_release_matrix_covers_every_generated_setup_platform() -> None:
     block = job_block(WORKFLOW.read_text(), "go-ffi-libraries")
     expected = {
@@ -1063,9 +1475,9 @@ def test_go_preflight_requires_every_archive_and_checksum() -> None:
     check = job_block(workflow, "check-go")
     build = job_block(workflow, "go-ffi-libraries")
     assert "asset-prefix:" not in check, "Go preflight must use exact asset names"
-    [assets] = re.findall(r"(?m)^            (xberg-go-.+)$", check)
+    assert "ASSETS: ${{ needs.prepare.outputs.go_assets }}" in check
     version = "1.4.0"
-    required = assets.replace("${{ needs.prepare.outputs.version }}", version).split(",")
+    required = prepare_native_assets(version)["go"]
     platforms = re.findall(r"platform: ([^, }]+), target:", build)
     assert len(platforms) == 6 and len(required) == 12
     archives = {f"xberg-go-v{version}-{platform}.tar.gz" for platform in platforms}
@@ -1131,6 +1543,222 @@ def rejected_contract(message: str) -> Iterator[None]:
             raise
     else:
         raise AssertionError(f"expected rejection: {message}")
+
+
+def runs_on(prefix: str) -> Callable[[dict], bool]:
+    return lambda leg: str(leg.get("os") or leg["platform"]["os"]).startswith(prefix)
+
+
+def every_leg(_leg: dict) -> bool:
+    return True
+
+
+# job -> (smoke step, its `if`, the smoke program it runs, the legs it covers) ~keep
+NATIVE_SMOKES = {
+    "python-wheels": [
+        ("Smoke-test wheel (real extraction, not just import)", None, "smoke_test_python_wheel.py", every_leg),
+    ],
+    "python-wheels-musl": [
+        (
+            "Smoke-test musl wheel (real extraction, not just import)",
+            None,
+            "smoke-test-musl-python-wheel.sh",
+            every_leg,
+        ),
+    ],
+    "node-bindings": [
+        ("Extract a document through the packaged Node binding", None, "smoke-test-musl-node-binding.sh", every_leg),
+    ],
+    "node-bindings-musl": [
+        (
+            "Smoke-test musl Node binding (real extraction, not just require)",
+            None,
+            "smoke-test-musl-node-binding.sh",
+            every_leg,
+        ),
+    ],
+    "node-bindings-manylinux": [
+        ("Extract a document through the packaged Node binding", None, "smoke-test-musl-node-binding.sh", every_leg),
+    ],
+    "ruby-gem": [
+        ("Extract a document through the built Ruby gem", None, "smoke-test-ruby-gem.sh", every_leg),
+    ],
+    "php-extension": [
+        (
+            "Load PHP extension on Debian 12",
+            "contains(matrix.platform.target, '-linux-gnu')",
+            "smoke-test-php-debian12.sh",
+            runs_on("ubuntu"),
+        ),
+        (
+            "Load the macOS extension and decode HEIC and AVIF",
+            "runner.os == 'macOS'",
+            "smoke-php-macos-extension.sh",
+            runs_on("macos"),
+        ),
+        (
+            "Extract a document through the Windows PHP extension",
+            "runner.os == 'Windows'",
+            "smoke-test-php-windows.sh",
+            runs_on("windows"),
+        ),
+    ],
+    "cli-binaries": [("Package CLI artifact", None, "smoke-cli-heic.sh", every_leg)],
+    "cli-binaries-musl": [
+        ("Smoke test packaged Linux CLI in a clean container", None, "smoke-test-cli-installer.sh", every_leg),
+    ],
+    "cli-binaries-binstall": [
+        ("Extract a document through the binstall CLI", None, "smoke-test-cli-binary.sh", every_leg),
+    ],
+    "go-ffi-libraries": [("Extract a document through the Go FFI archive", None, "smoke-test-ffi.sh", every_leg)],
+    "c-ffi-libraries": [("Extract a document through the C FFI archive", None, "smoke-test-ffi.sh", every_leg)],
+    "java-natives": [("Extract a document through the Java binding", None, "smoke-test-musl-java-ffi.sh", every_leg)],
+    "java-natives-musl": [
+        (
+            "Smoke-test musl Java native (real extraction, not just symbol presence)",
+            None,
+            "smoke-test-musl-java-ffi.sh",
+            every_leg,
+        ),
+    ],
+    "csharp-natives": [("Extract a document through the C# binding", None, "smoke-test-musl-csharp-ffi.sh", every_leg)],
+    "csharp-natives-musl": [
+        (
+            "Smoke-test musl C# native (real extraction, not just P/Invoke resolution)",
+            None,
+            "smoke-test-musl-csharp-ffi.sh",
+            every_leg,
+        ),
+    ],
+    "elixir-natives": [
+        (
+            "Stage notices and smoke-test the macOS Elixir NIF archive",
+            "runner.os == 'macOS' && needs.prepare.outputs.dry_run != 'true'",
+            "smoke_macos_elixir_archive.exs",
+            runs_on("macos"),
+        ),
+        (
+            "Extract a document through the Windows Elixir NIF",
+            "runner.os == 'Windows' && needs.prepare.outputs.dry_run != 'true'",
+            "smoke-test-musl-elixir-nif.sh",
+            runs_on("windows"),
+        ),
+    ],
+    "elixir-natives-musl": [
+        (
+            "Smoke-test the staged musl Elixir NIF archive",
+            None,
+            "smoke-test-musl-elixir-nif.sh",
+            every_leg,
+        ),
+    ],
+    "elixir-natives-manylinux": [
+        (
+            "Extract a document through the glibc Elixir NIF",
+            "needs.prepare.outputs.dry_run != 'true'",
+            "smoke-test-musl-elixir-nif.sh",
+            every_leg,
+        ),
+    ],
+    "dart-server-natives": [
+        ("Extract a document through the Dart binding", None, "smoke-test-dart-native.sh", every_leg)
+    ],
+    "cli-proxy-wheels": [
+        (
+            "Smoke-test wheel payload",
+            None,
+            '"$STAGE/xberg" --version',
+            lambda leg: leg["target"] in {"x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"},
+        ),
+    ],
+}
+
+# job -> (why its remaining legs run no smoke, the legs that reason excuses) ~keep
+UNSMOKED_LEGS = {
+    "cli-proxy-wheels": (
+        "the x86_64 Linux runner cannot execute these targets; the payload is the smoked CLI archive",
+        lambda leg: not leg["target"].startswith("x86_64-unknown-linux"),
+    ),
+    "kotlin-android-natives": ("Android libraries cannot execute on the runner", every_leg),
+    "homebrew-bottles": ("bottles are built from the published formula after the release", every_leg),
+    "publish-integrations-npm": ("publishes JavaScript packages and builds no native artifact", every_leg),
+}
+
+
+def matrix_legs(matrix: dict) -> list[dict]:
+    axes = {key: values for key, values in matrix.items() if key not in {"include", "exclude"}}
+    include = matrix.get("include", [])
+    if not axes:
+        return include
+    legs = [dict(zip(axes, values, strict=True)) for values in itertools.product(*axes.values())]
+    for entry in include:
+        matched = [leg for leg in legs if all(leg[key] == entry[key] for key in axes if key in entry)]
+        for leg in matched:
+            leg.update(entry)
+        if not matched:
+            legs.append(entry)
+    return legs
+
+
+def unsmoked_native_legs(jobs: dict) -> list[str]:
+    missing = []
+    for name, job in jobs.items():
+        matrix = job.get("strategy", {}).get("matrix")
+        if matrix is None:
+            continue
+        steps = {step.get("name"): step for step in job["steps"]}
+        covered = []
+        for step_name, condition, program, covers in NATIVE_SMOKES.get(name, []):
+            step = steps.get(step_name)
+            if step is not None and step.get("if") == condition and program in step.get("run", ""):
+                covered.append(covers)
+        _, excused = UNSMOKED_LEGS.get(name, ("", lambda _leg: False))
+        for leg in matrix_legs(matrix):
+            if not excused(leg) and not any(covers(leg) for covers in covered):
+                missing.append(f"{name}: {leg}")
+    return missing
+
+
+def test_every_native_build_leg_runs_an_extraction_smoke() -> None:
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    assert unsmoked_native_legs(jobs) == []
+
+    ffi = jobs["c-ffi-libraries"]
+    smoke = "Extract a document through the C FFI archive"
+    without = {**ffi, "steps": [step for step in ffi["steps"] if step.get("name") != smoke]}
+    assert len(unsmoked_native_legs({"c-ffi-libraries": without})) == 4
+    assert unsmoked_native_legs({"new-natives": {"strategy": {"matrix": {"os": ["macos-26"]}}, "steps": []}}) == [
+        "new-natives: {'os': 'macos-26'}"
+    ]
+
+
+def test_extraction_smokes_run_from_the_workflow_revision_before_the_upload() -> None:
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    checked = 0
+    for name, job in jobs.items():
+        steps = job.get("steps", [])
+        smokes = [index for index, step in enumerate(steps) if ".smoke-tools/" in step.get("run", "")]
+        if not smokes:
+            continue
+        [checkout] = [index for index, step in enumerate(steps) if step.get("with", {}).get("path") == ".smoke-tools"]
+        assert steps[checkout]["with"]["ref"] == "${{ github.workflow_sha }}", name
+        assert steps[checkout]["with"]["sparse-checkout"] == "scripts/ci/", name
+        uploads = [index for index, step in enumerate(steps) if "actions/upload-artifact@" in step.get("uses", "")]
+        assert checkout < smokes[0] < uploads[0], name
+        checked += 1
+    assert checked == 12
+
+
+def test_php_smoke_checkout_carries_the_probe_and_fixture() -> None:
+    block = job_block(WORKFLOW.read_text(), "php-extension")
+    tools = block.split("      - name: Checkout release verification tools", 1)[1].split("      - name:", 1)[0]
+    for path in (
+        "scripts/ci/smoke-test-php-debian12.sh",
+        "scripts/ci/smoke-test-php-windows.sh",
+        "scripts/ci/smoke_test_php_extension.php",
+        "scripts/ci/fixtures/musl-python-smoke.pdf",
+    ):
+        assert f"\n            {path}\n" in tools, path
 
 
 def test_node_musl_smoke_uses_workflow_launcher_with_release_checkout() -> None:
@@ -1221,6 +1849,25 @@ def test_glibc_native_closures_are_strictly_verified() -> None:
         vendor = block.index("scripts/ci/vendor-native-closure.sh")
         verify = block.index("scripts/ci/verify-glibc-floor.sh")
         assert vendor < verify, f"{job} verifies before vendoring its closure"
+
+
+def test_gnu_cli_glibc_floor_matches_the_wheel_tags_and_is_gated() -> None:
+    workflow = WORKFLOW.read_text()
+    root = WORKFLOW.parents[2]
+    floor = re.search(r'(?m)^  CLI_GNU_GLIBC_FLOOR: "(\d+)\.(\d+)"$', workflow)
+    assert floor is not None
+    tags = re.findall(r'"manylinux_(\d+)_(\d+)_\w+"', (root / "cli-proxy/pypi/hatch_build.py").read_text())
+    assert tags == [floor.groups()] * 2
+    downloader = (root / "cli-proxy/pypi/xberg_cli/downloader.py").read_text()
+    assert f"_MIN_GNU_GLIBC = ({floor[1]}, {floor[2]})" in downloader
+
+    block = job_block(workflow, "cli-binaries")
+    gate = (
+        'run: bash .release-tools/scripts/ci/verify-glibc-floor.sh "xberg-cli-${TARGET}.tar.gz" "$CLI_GNU_GLIBC_FLOOR"'
+    )
+    assert block.count(gate) == 1
+    assert block.index("      - name: Package CLI artifact\n") < block.index(gate)
+    assert "            scripts/ci/verify-glibc-floor.sh\n" in block
 
 
 def test_cli_release_enables_metal_only_for_macos_arm64() -> None:
@@ -1513,7 +2160,8 @@ def test_rust_ci_enables_bundled_oem_regressions_on_every_platform() -> None:
             assert result.returncode == 0, result.stderr
             features = set(result.stdout.splitlines()[-1].split(","))
             base = {"full-no-candle"} if (system, machine) == ("Linux", "aarch64") else {"full"}
-            assert features == base | {"formula-recognition", "classification-onnx", "bundle-tessdata-eng"}, (
+            required = {"api-compat", "formula-recognition", "classification-onnx", "bundle-tessdata-eng"}
+            assert features == base | required, (
                 system,
                 machine,
                 variable,
@@ -1598,12 +2246,187 @@ def test_release_retag_skips_boolean_and_string_dry_runs_in_both_channels() -> N
     assert not mismatches, mismatches
 
 
+def test_releases_are_serialised_per_tag_on_every_trigger() -> None:
+    concurrency = yaml.safe_load(WORKFLOW.read_text())["concurrency"]
+    assert concurrency == {
+        "group": "publish-${{ inputs.tag || github.event.release.tag_name || github.event.client_payload.tag "
+        "|| inputs.ref || github.ref_name }}",
+        "cancel-in-progress": False,
+    }
+
+
+def test_republish_validates_versions_before_moving_the_tag() -> None:
+    steps = release_jobs(WORKFLOW)["prepare"]["steps"]
+    names = [step.get("name") for step in steps]
+    read = names.index("Read the version of the tag being republished")
+    validate = names.index("Validate versions before retagging")
+    retag = names.index("Retag for republish")
+    assert names.index("Checkout") < read < validate < retag
+    assert steps[validate]["uses"] == "xberg-io/actions/validate-versions@v1"
+    assert steps[validate]["with"] == {"version": "${{ steps.retag-version.outputs.version }}"}
+    assert steps[read]["if"] == steps[validate]["if"] == steps[retag]["if"]
+
+    with tempfile.TemporaryDirectory() as directory:
+        output = Path(directory) / "output"
+        env = {**os.environ, "TAG": "v2.0.0-rc.1", "GITHUB_OUTPUT": str(output)}
+        result = run(["bash", "-c", steps[read]["run"]], Path(directory), env)
+        assert result.returncode == 0, result.stderr
+        assert output.read_text() == "version=2.0.0-rc.1\n"
+        assert run(["bash", "-c", steps[read]["run"]], Path(directory), {**env, "TAG": ""}).returncode != 0
+
+
+def run_dry_run_gate(artifacts: list[dict], runs: dict[int, dict]) -> subprocess.CompletedProcess[str]:
+    [step] = [
+        s
+        for s in release_jobs(WORKFLOW)["prepare"]["steps"]
+        if s.get("name") == "Require a green dry run of this commit"
+    ]
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "artifacts.json").write_text(json.dumps({"artifacts": artifacts}))
+        for run_id, body in runs.items():
+            (root / f"run-{run_id}.json").write_text(json.dumps(body))
+        gh = root / "gh"
+        gh.write_text(
+            "#!/bin/sh\n"
+            'case "$2" in\n'
+            f"  'repos/owner/repo/actions/artifacts?name=publish-dry-run-abc123&per_page=100') cat '{root}/artifacts.json' ;;\n"
+            f"""  repos/owner/repo/actions/runs/*) cat "{root}/run-${{2##*/}}.json" ;;\n"""
+            '  *) echo "unexpected: $2" >&2; exit 3 ;;\n'
+            "esac\n"
+        )
+        gh.chmod(0o755)
+        env = {
+            **os.environ,
+            "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+            "GITHUB_REPOSITORY": "owner/repo",
+            "COMMIT": "abc123",
+            "TAG": "v2.0.0",
+        }
+        return run(["bash", "-c", step["run"]], root, env)
+
+
+def test_a_real_release_requires_a_green_dry_run_of_the_same_commit() -> None:
+    green = {"conclusion": "success", "path": ".github/workflows/publish.yaml@main", "event": "workflow_dispatch"}
+    found = [{"expired": False, "workflow_run": {"id": 7}}]
+    passed = run_dry_run_gate(found, {7: green})
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+
+    command = (
+        "gh workflow run publish.yaml --ref <a branch or tag at abc123> -f tag=v2.0.0 -f ref=abc123 -f dry_run=true"
+    )
+    rejected = {
+        "no dry run": ([], {}),
+        "expired": ([{"expired": True, "workflow_run": {"id": 7}}], {7: green}),
+        "failed": (found, {7: {**green, "conclusion": "failure"}}),
+        "still running": (found, {7: {**green, "conclusion": None}}),
+        "other workflow": (found, {7: {**green, "path": ".github/workflows/ci-lint.yaml"}}),
+        "pull request": (found, {7: {**green, "event": "pull_request"}}),
+    }
+    for case, (artifacts, runs) in rejected.items():
+        result = run_dry_run_gate(artifacts, runs)
+        assert result.returncode == 1, (case, result.stdout, result.stderr)
+        assert command in result.stdout, case
+
+
+def test_the_dry_run_gate_precedes_every_tag_and_release_mutation() -> None:
+    prepare = release_jobs(WORKFLOW)["prepare"]
+    assert prepare["permissions"] == {"contents": "read", "actions": "read"}
+    names = [step.get("name") for step in prepare["steps"]]
+    gate = names.index("Require a green dry run of this commit")
+    assert names.index("Checkout") < gate < names.index("Retag for republish")
+    assert gate < names.index("Ensure GitHub Release exists for tag")
+    [upload] = [s for s in prepare["steps"] if "/upload-artifact@" in str(s.get("uses"))]
+    assert upload["with"]["name"] == "publish-dry-run-${{ steps.meta.outputs.target_sha }}"
+
+    condition = job_if_expression_of(prepare["steps"][gate])
+    for dry_input, dry_payload, expected in (
+        (False, None, True),
+        (None, None, True),
+        (True, None, False),
+        ("true", None, False),
+        (None, True, False),
+        (None, "true", False),
+    ):
+        context = {"inputs": {"dry_run": dry_input}, "github": {"event": {"client_payload": {"dry_run": dry_payload}}}}
+        assert evaluate_condition(condition, context) is expected, (dry_input, dry_payload)
+
+    recorded = job_if_expression_of(upload)
+    for dry_run, targets, expected in (
+        ("true", "", True),
+        ("true", "all", True),
+        ("true", "python", False),
+        ("false", "all", False),
+    ):
+        context = {
+            "steps": {"meta": {"outputs": {"dry_run": dry_run}}},
+            "inputs": {"targets": targets},
+            "github": {"event": {"client_payload": {"targets": ""}}},
+        }
+        assert evaluate_condition(recorded, context) is expected, (dry_run, targets)
+
+
+def test_a_dry_run_fails_unless_it_builds_the_commit_it_names() -> None:
+    steps = release_jobs(WORKFLOW)["prepare"]["steps"]
+    names = [step.get("name") for step in steps]
+    guard = steps[names.index("Require a dry run to build the requested commit")]
+    record = names.index("Record the commit this dry run builds")
+    assert names.index("Resolve release metadata") < steps.index(guard) < record
+    assert guard["if"] == "steps.meta.outputs.dry_run == 'true'"
+    assert guard["env"] == {
+        "COMMIT": "${{ steps.release-source.outputs.commit }}",
+        "BUILT": "${{ steps.meta.outputs.target_sha }}",
+    }
+    assert steps[record]["env"] == {"COMMIT": "${{ steps.meta.outputs.target_sha }}"}
+
+    for commit, built, expected in (("abc123", "abc123", 0), ("abc123", "def456", 1), ("abc123", "", 1)):
+        env = {**os.environ, "COMMIT": commit, "BUILT": built}
+        result = run(["bash", "-c", guard["run"]], WORKFLOW.parents[2], env)
+        assert result.returncode == expected, (commit, built, result.stdout, result.stderr)
+
+
+def job_if_expression_of(step: dict) -> str:
+    return " ".join(str(step["if"]).split()).removeprefix("${{").removesuffix("}}").strip()
+
+
 def test_every_release_zigbuild_consumer_uses_the_verified_tool() -> None:
-    validate_zigbuild_workflow(WORKFLOW.read_text())
+    validate_zigbuild_workflow(WORKFLOW.read_text() + PREPARE_SWIFT_WORKFLOW.read_text())
 
 
 def test_zigbuild_wiring_gate_rejects_missing_wrong_and_early_installers() -> None:
-    assert_zigbuild_negative_controls(WORKFLOW.read_text())
+    assert_zigbuild_negative_controls(WORKFLOW.read_text() + PREPARE_SWIFT_WORKFLOW.read_text())
+
+
+def test_helm_publish_reads_dry_run_from_every_trigger() -> None:
+    workflow = (WORKFLOW.parent / "publish-helm.yaml").read_text()
+    [expression] = re.findall(r'(?m)^ +DRY_RUN="\$\{\{ (.+) \}\}"$', workflow)
+    for dry_input, dry_payload, expected in (
+        (True, None, "true"),
+        ("true", None, "true"),
+        (None, True, "true"),
+        (None, "true", "true"),
+        (False, None, "false"),
+        (None, None, "false"),
+    ):
+        context = {"inputs": {"dry_run": dry_input}, "github": {"event": {"client_payload": {"dry_run": dry_payload}}}}
+        rendered = str(evaluate_expression(expression, context)).lower()
+        assert rendered == expected, (dry_input, dry_payload)
+
+
+def test_the_chart_validator_is_installed_only_from_a_pinned_archive() -> None:
+    workflow = yaml.safe_load((WORKFLOW.parent / "publish-helm.yaml").read_text())
+    [step] = [s for s in workflow["jobs"]["publish-helm"]["steps"] if s.get("name") == "Install kubeconform"]
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "curl").write_text('#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\necho other-bytes > "$2"\n')
+        (root / "sudo").write_text(f"#!/bin/sh\ntouch '{root}/installed'\n")
+        for name in ("curl", "sudo"):
+            (root / name).chmod(0o755)
+        env = {**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "RUNNER_TEMP": directory}
+        result = run(["bash", "-e", "-c", step["run"]], root, env)
+        assert result.returncode != 0, result.stdout + result.stderr
+        assert "FAILED" in result.stdout, result.stdout + result.stderr
+        assert not (root / "installed").exists()
 
 
 def test_helm_publish_does_not_depend_on_the_cli_image_manifest() -> None:
@@ -1646,7 +2469,7 @@ def test_system_dependency_changes_trigger_rust_and_e2e_ci() -> None:
 
 
 def test_swift_static_library_builds_disable_host_extension_symbol_lookup() -> None:
-    workflow = WORKFLOW.read_text()
+    workflow = PREPARE_SWIFT_WORKFLOW.read_text()
     swift = job_block(workflow, "swift-target")
     setup = re.search(r"(?ms)^      - uses: xberg-io/actions/setup-rust@[^\n]+\n(.*?)(?=^      - |\Z)", swift)
     assert setup is not None
@@ -1709,7 +2532,7 @@ def test_swift_ios_builds_pin_the_deployment_target_to_the_manifest_floor() -> N
     manifest = (Path(__file__).parents[2] / "Package.swift").read_text()
     floor = re.search(r"\.iOS\(\.v(\d+)\)", manifest)
     assert floor is not None, "Package.swift declares no iOS floor"
-    swift = job_block(WORKFLOW.read_text(), "swift-target")
+    swift = job_block(PREPARE_SWIFT_WORKFLOW.read_text(), "swift-target")
     build = re.search(
         r"(?ms)^      - uses: xberg-io/actions/build-swift-artifactbundle@[^\n]+\n(.*?)(?=^      - |\Z)", swift
     )
@@ -1724,7 +2547,7 @@ def test_swift_macos_builds_pin_the_deployment_target_to_the_manifest_floor() ->
     # The floor follows Apple's supported releases, and the bundled ONNX Runtime prebuilt
     # requires macOS 13.4, so the floor must never fall below it. ~keep
     assert (floor, 0) >= (13, 4), f"macOS floor {floor} is below the bundled ONNX Runtime's 13.4"
-    swift = job_block(WORKFLOW.read_text(), "swift-target")
+    swift = job_block(PREPARE_SWIFT_WORKFLOW.read_text(), "swift-target")
     build = re.search(
         r"(?ms)^      - uses: xberg-io/actions/build-swift-artifactbundle@[^\n]+\n(.*?)(?=^      - |\Z)", swift
     )
@@ -1892,36 +2715,19 @@ def test_caption_ci_selects_its_locked_python_without_changing_the_baseline() ->
 def test_standalone_sceptre_ort_ci_checks_its_independent_feature_closure() -> None:
     workflow = (WORKFLOW.parent / "ci-rust.yaml").read_text()
     job = job_block(workflow, "narrow-feature-legs")
-    legs = re.findall(r"(?m)^          - name: (\S+)\n            features: (\S+)$", job)
-    selected = [leg for leg in legs if leg[0] == "sceptre-ocr-ort"]
-    assert len(selected) == 1, "standalone Sceptre ORT matrix leg must exist exactly once"
-    assert selected[0][1] == "sceptre-ocr-ort", "Sceptre ORT leg must compile only its standalone closure"
-    assert [name for name, _ in legs] == [
-        "pdf",
-        "pdf-ocr-pipeline",
-        "pdf-ocr-pipeline-tokio",
-        "sceptre-ocr-ort",
-        "no-ort-target",
-        "formats-no-heic",
-        "email",
-        "xml",
-        "hwpx",
-    ], "retain every existing feature leg alongside Sceptre ORT"
+    # scripts/ci/rust/test_feature_matrix.py checks the legs themselves, the Sceptre ORT one included. ~keep
+    assert "      matrix: ${{ fromJSON(needs.feature-matrix.outputs.matrix) }}\n" in job
     steps = re.split(r"(?m)^(?=      - )", job)
-    checks = [step for step in steps if step.startswith("      - name: cargo clippy -p xberg --no-default-features")]
+    checks = [step for step in steps if "        if: matrix.mode == 'all'\n" in step]
     assert len(checks) == 1, "the standalone leg must use the actual narrow feature check"
     commands = re.findall(r"(?m)^        run: ([^\n]+)$", checks[0])
     assert commands == [
         'cargo clippy --locked -p xberg --no-default-features --features "${{ matrix.features }}" --all-targets -- -D warnings'
     ], "standalone Sceptre ORT check must retain its locked independent command"
-    conditions = re.findall(r"(?m)^        if: ([^\n]+)$", checks[0])
-    assert conditions == ["matrix.name != 'email' && matrix.name != 'xml' && matrix.name != 'hwpx'"], (
-        "the real feature check must not skip the Sceptre ORT leg"
-    )
     setup = [step for step in steps if "        uses: ./.github/actions/setup-onnx-runtime\n" in step]
     assert len(setup) == 1, "standalone Sceptre ORT needs one runtime setup step"
-    assert re.findall(r"(?m)^        if: ([^\n]+)$", setup[0]) == ["matrix.name == 'sceptre-ocr-ort'"], (
-        "runtime setup must select exactly the standalone Sceptre ORT leg"
+    assert re.findall(r"(?m)^        if: ([^\n]+)$", setup[0]) == ["matrix.ort"], (
+        "runtime setup must select the legs the matrix marks as needing ONNX Runtime"
     )
     assert not re.search(r"(?m)^          ort-version:", setup[0]), "use the shared action version default"
     assert not re.search(r"(?m)^ +ORT_VERSION:", workflow), "do not duplicate the shared runtime version"
@@ -1947,8 +2753,9 @@ def test_live_release_assets_verify_only_selected_groups() -> None:
     } | {f"php_xberg-*-{version}-nts-vs17-x86_64.zip" for version in ("8.3", "8.4", "8.5")}
     groups = {
         "release_cli": set(CLI_RELEASE_ASSETS),
-        "release_go": {"xberg-go-*.tar.gz"},
-        "release_c_ffi": {"xberg-ffi-*.tar.gz"},
+        "release_go": set(prepare_native_assets("2.0.0")["go"]),
+        "release_c_ffi": set(prepare_native_assets("2.0.0")["c_ffi"]),
+        "release_dart": set(prepare_native_assets("2.0.0")["dart"]),
         "release_php": php,
         "release_elixir": set(elixir.splitlines()),
     }
@@ -1959,7 +2766,10 @@ def test_live_release_assets_verify_only_selected_groups() -> None:
     ):
         outputs = {group: str(group in selected).lower() for group in groups}
         outputs.update(
-            dry_run=dry_run, elixir_assets_multiline=elixir, cli_assets_multiline="\n".join(CLI_RELEASE_ASSETS)
+            dry_run=dry_run,
+            elixir_assets_multiline=elixir,
+            cli_assets_multiline="\n".join(CLI_RELEASE_ASSETS),
+            **{f"{key}_assets_multiline": "\n".join(names) for key, names in prepare_native_assets("2.0.0").items()},
         )
         context = {"needs": {"prepare": {"outputs": outputs}}}
         required = []
@@ -1981,11 +2791,16 @@ def test_dry_release_assets_verify_only_selected_groups() -> None:
     [verify] = [step for step in steps if step.startswith("      - name: Verify locally built release assets\n")]
     header, script = verify.split("        run: |\n", 1)
     bindings = re.findall(r"(?m)^          ([A-Z_]+): \$\{\{ (.+) \}\}$", header)
+    native = prepare_native_assets("2.0.0")
+    archives = {key: tuple(n for n in names if not n.endswith(".sha256")) for key, names in native.items()}
+    dart_blobs = ("linux-x86_64", "linux-aarch64", "macos-aarch64", "windows-x86_64")
     assets = {
         "cli": ("release_cli", CLI_RELEASE_ASSETS),
-        "go-ffi": ("release_go", ("xberg-go-linux.tar.gz",)),
-        "c-ffi": ("release_c_ffi", ("xberg-ffi-linux.tar.gz",)),
+        "go-ffi": ("release_go", archives["go"]),
+        "c-ffi": ("release_c_ffi", archives["c_ffi"]),
+        "dart": ("release_dart", tuple(f"dart-server-{blob}/libxberg_dart" for blob in dart_blobs)),
     }
+    assert [len(names) for _, names in assets.values()] == [8, 6, 4, 4]
     with tempfile.TemporaryDirectory() as temp:
         for selected in itertools.product((False, True), repeat=len(assets)):
             arm = Path(temp) / "".join(str(int(value)) for value in selected)
@@ -1993,7 +2808,9 @@ def test_dry_release_assets_verify_only_selected_groups() -> None:
             outputs = {
                 "dry_run": "true",
                 "release_swift": "true",
+                "version": "2.0.0",
                 "cli_assets_multiline": "\n".join(CLI_RELEASE_ASSETS),
+                **{f"{key}_assets_multiline": "\n".join(names) for key, names in native.items()},
             }
             expected = []
             for (group, (output, names)), enabled in zip(assets.items(), selected, strict=True):
@@ -2003,8 +2820,13 @@ def test_dry_release_assets_verify_only_selected_groups() -> None:
             for path in expected:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
-            context = {"needs": {"prepare": {"outputs": outputs}}}
-            env = os.environ | {name: str(evaluate_expression(expr, context)) for name, expr in bindings}
+            context = {"needs": {"prepare": {"outputs": outputs}, "upload_dart_release": {"result": "success"}}}
+            env = os.environ | {
+                name: str(value).lower()
+                if isinstance(value := evaluate_expression(expr, context), bool)
+                else str(value)
+                for name, expr in bindings
+            }
             result = run(["bash", "-e", "-o", "pipefail", "-c", textwrap.dedent(script)], arm, env)
             assert result.returncode == 0, (outputs, result.stdout, result.stderr)
             assert result.stdout.count("OK: ") == len(expected), (outputs, result.stdout)
@@ -2012,11 +2834,12 @@ def test_dry_release_assets_verify_only_selected_groups() -> None:
                 path.unlink()
                 result = run(["bash", "-e", "-o", "pipefail", "-c", textwrap.dedent(script)], arm, env)
                 assert result.returncode == 1, (outputs, path, result.stdout, result.stderr)
-                assert f"no local asset matched {path.parent.relative_to(arm)}/" in result.stderr
+                assert "no local asset matched dist/verify-assets/" in result.stderr
                 path.touch()
             for group, (output, _) in assets.items():
                 [download] = [step for step in steps if f"path: dist/verify-assets/{group}\n" in step]
-                [condition] = re.findall(r"(?m)^        if: \$\{\{ (.+) \}\}$", download)
+                [condition] = re.findall(r"(?ms)^        if: (?:>-\n\s+)?\$\{\{ (.+?) \}\}$", download)
+                condition = " ".join(condition.split())
                 assert evaluate_condition(condition, context) == (outputs[output] == "true")
                 outputs["dry_run"] = "false"
                 assert not evaluate_condition(condition, context)
@@ -2285,6 +3108,27 @@ def test_benchmark_cli_matches_the_release_layout_on_aarch64() -> None:
     assert not aarch64.get("order_file"), "the release leg the benchmark matches carries no order file"
 
 
+def test_the_declared_rust_version_is_the_one_the_toolchain_builds_with() -> None:
+    root = WORKFLOW.parents[2]
+    channel = tomllib.loads((root / "rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"]
+    manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
+    declared = manifest["workspace"]["package"]["rust-version"]
+    assert declared.split(".")[:2] == channel.split(".")[:2], (declared, channel)
+
+
+def test_the_benchmarks_workflow_keeps_its_guardrails_validation_step() -> None:
+    job = workflow_job(BENCHMARKS_WORKFLOW, "validate-harness")
+    [step] = [step for step in job["steps"] if step.get("name") == "Enforce quality guardrails"]
+    assert "if" not in step and "continue-on-error" not in step, "the guardrails step must run and must fail the job"
+    command = shlex.split(step["run"])
+    assert command[: command.index("--")] == ["cargo", "run", "--locked", "--release", "-p", "benchmark-harness"]
+    arguments = command[command.index("--") + 1 :]
+    assert arguments[0] == "compare" and "--guardrails" in arguments
+    guardrails = arguments[arguments.index("--guardrails-file") + 1]
+    assert guardrails == "tools/benchmark-harness/guardrails.json"
+    assert (WORKFLOW.parents[2] / guardrails).is_file()
+
+
 def test_docker_arm64_core_and_full_build_with_thin_lto() -> None:
     block = workflow_job(DOCKER_WORKFLOW, "build-docker")
     entries = matrix_entries(block)
@@ -2465,7 +3309,7 @@ JAVA_NATIVES_STAGE = "xberg-io/actions/stage-java-natives@v1"
 JAVA_JAR_BUILD = "Build jar before deploy"
 JAVA_PUBLISH = "xberg-io/actions/publish-maven@v1"
 JAVA_LINUX_CLASSIFIERS = ("linux-x86_64", "linux-aarch64", "linux-musl-x86_64", "linux-musl-aarch64")
-JAVA_JAR = '"packages/java/target/xberg-${{ needs.prepare.outputs.version }}.jar"'
+JAVA_JAR = '"packages/java/target/xberg-${RELEASE_VERSION}.jar"'
 # Gate step name -> the command it must run and where it sits. A `before` gate runs after the stage action and
 # before the jar build, with the stage action's resources-dir in place of {resources}. An `after` gate runs
 # after the jar build and before the publish action, which rebuilds the same jar and uploads it.
@@ -2602,6 +3446,646 @@ def test_java_natives_gates_must_keep_their_place_around_the_jar_build() -> None
         assert moved != workflow
         with rejected_contract(message):
             assert_java_natives_gates(moved)
+
+
+def test_the_maven_jar_carries_the_microsoft_runtime_notice() -> None:
+    steps = release_jobs(WORKFLOW)["publish-maven"]["steps"]
+    names = [step.get("name") or step.get("uses") for step in steps]
+    stage = names.index("Stage the Microsoft runtime notice into the Maven resources")
+    check = names.index("Verify the jar carries the Microsoft runtime notice")
+    assert names.index(JAVA_NATIVES_STAGE) < stage < names.index(JAVA_JAR_BUILD) < check < names.index(JAVA_PUBLISH)
+    assert not {"if", "continue-on-error"} & (set(steps[stage]) | set(steps[check]))
+
+    notice = b'{"files": []}\n'
+    member = "natives/windows-x86_64/MICROSOFT_VC_RUNTIME.json"
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        source = root / "artifacts/java-natives/native/windows-x86_64/MICROSOFT_VC_RUNTIME.json"
+        resources = root / "packages/java/src/main/resources"
+        jar = root / "packages/java/target/xberg-1.2.3.jar"
+        for parent in (source.parent, resources / "natives/windows-x86_64", jar.parent):
+            parent.mkdir(parents=True)
+        env = {**os.environ, "RELEASE_VERSION": "1.2.3"}
+        assert run(["bash", "-c", steps[stage]["run"]], root, env=env).returncode != 0, "a missing notice must fail"
+        source.write_bytes(notice)
+        assert run(["bash", "-c", steps[stage]["run"]], root, env=env).returncode == 0
+        assert (resources / member).read_bytes() == notice
+        for content, expected in ((None, False), (b"{}", False), (notice, True)):
+            with zipfile.ZipFile(jar, "w") as archive:
+                archive.writestr("META-INF/LICENSE", b"")
+                if content is not None:
+                    archive.writestr(member, content)
+            assert (run(["bash", "-c", steps[check]["run"]], root, env=env).returncode == 0) is expected, content
+
+
+def release_jobs(workflow: Path) -> dict[str, dict]:
+    return yaml.safe_load(workflow.read_text())["jobs"]
+
+
+def needs_of(job: dict) -> list[str]:
+    needs = job.get("needs", [])
+    return [needs] if isinstance(needs, str) else list(needs)
+
+
+def render(value: str, context: dict[str, object]) -> object:
+    if not value.startswith("${{"):
+        return value
+    return evaluate_expression(value.removeprefix("${{").removesuffix("}}").strip(), context)
+
+
+def test_release_builds_restore_no_shared_caches() -> None:
+    # A real release compiles from the released source only; dry runs may keep caches. ~keep
+    seen = {"setup-rust@v1": 0, "install-system-deps": 0, "setup-onnx-runtime": 0}
+    for name, job in release_jobs(WORKFLOW).items():
+        for step in job.get("steps", []):
+            uses = step.get("uses", "")
+            assert not uses.startswith("actions/cache"), (name, uses)
+            kind = uses.rsplit("/", 1)[-1]
+            if kind not in seen:
+                continue
+            seen[kind] += 1
+            assert "prepare" in needs_of(job), name
+            inputs = step.get("with") or {}
+            for dry_run, runner in itertools.product(("true", "false"), ("Linux", "Windows")):
+                context = {"needs": {"prepare": {"outputs": {"dry_run": dry_run}}}, "runner": {"os": runner}}
+                label = (name, uses, dry_run, runner)
+                if kind != "setup-rust@v1":
+                    assert render(inputs["use-cache"], context) == dry_run, label
+                    continue
+                if dry_run == "false":
+                    assert render(inputs["disable-cache"], context) == "true", label
+                    assert render(inputs["use-sccache"], context) == "false", label
+                else:
+                    sccache = "false" if name == "ruby-gem" and runner == "Windows" else "true"
+                    assert render(inputs["use-sccache"], context) == sccache, label
+    assert seen == {"setup-rust@v1": 23, "install-system-deps": 17, "setup-onnx-runtime": 12}, seen
+    # This input only configures Gradle's caches; the action installs no Gradle. ~keep
+    gradle = [
+        step.get("with") or {}
+        for job in release_jobs(WORKFLOW).values()
+        for step in job.get("steps", [])
+        if "/publish-maven-gradle@" in str(step.get("uses"))
+    ]
+    assert len(gradle) == 1, gradle
+    for dry_run in ("true", "false"):
+        context = {"needs": {"prepare": {"outputs": {"dry_run": dry_run}}}}
+        assert render(gradle[0]["setup-gradle"], context) == dry_run, dry_run
+    # Preparing the Swift bundle has no dry-run output to key on, so its build caches are always off.
+    # The alef binary cache inside install-alef is not covered. ~keep
+    prepared = [
+        (step["uses"].rsplit("/", 1)[-1], step.get("with") or {})
+        for job in release_jobs(PREPARE_SWIFT_WORKFLOW).values()
+        for step in job["steps"]
+        if step.get("uses", "").rsplit("/", 1)[-1] in seen
+    ]
+    assert [kind for kind, _ in prepared] == ["setup-rust@v1", "install-system-deps", "setup-rust@v1"], prepared
+    for kind, inputs in prepared:
+        if kind == "setup-rust@v1":
+            assert (inputs["disable-cache"], inputs["use-sccache"]) == ("true", "false"), inputs
+        else:
+            assert inputs["use-cache"] == "false", inputs
+
+
+def test_release_composite_actions_can_skip_every_cache() -> None:
+    for action, expected in (("install-system-deps", 6), ("setup-onnx-runtime", 1)):
+        definition = yaml.safe_load((WORKFLOW.parents[1] / "actions" / action / "action.yml").read_text())
+        caches = [step for step in definition["runs"]["steps"] if step.get("uses", "").startswith("actions/cache@")]
+        assert len(caches) == expected, (action, len(caches))
+        for step in caches:
+            assert step["if"].split(" && ")[-1] == "inputs.use-cache == 'true'", (action, step["name"])
+
+
+BUILD_REQUIREMENTS = WORKFLOW.parents[2] / "scripts" / "publish" / "python" / "build-requirements.txt"
+BUILD_TOOLS = {"build", "cibuildwheel", "hatchling", "maturin", "uv"}
+
+
+def unlocked_build_tool_installs(text: str) -> list[str]:
+    installs = re.findall(r"pip3? install [^\n&\"']*", text.replace("\\\n", " "))
+    return [
+        install
+        for install in installs
+        if BUILD_TOOLS & {re.split(r"[\[<>=!~]", word)[0] for word in install.split()[2:]}
+    ]
+
+
+def test_release_dockerfiles_install_only_locked_build_tools() -> None:
+    root = WORKFLOW.parents[2]
+    built = sorted(set(re.findall(r"docker build -f (docker/Dockerfile[\w.-]*)", WORKFLOW.read_text())))
+    assert "docker/Dockerfile.musl-python" in built, built
+    for path in built:
+        unlocked = unlocked_build_tool_installs("\n".join(live_lines((root / path).read_text())))
+        assert not unlocked, (path, unlocked)
+
+    musl = live_lines((root / "docker" / "Dockerfile.musl-python").read_text())
+    assert "COPY scripts/publish/python/build-requirements.txt /tmp/build-requirements.txt" in musl
+    assert "    /venv/bin/pip install --no-cache-dir --require-hashes -r /tmp/build-requirements.txt && \\" in musl
+    assert "!scripts/publish/python/build-requirements.txt" in (root / ".dockerignore").read_text().splitlines()
+
+
+def test_release_python_build_tools_install_only_locked_hashes() -> None:
+    text = WORKFLOW.read_text()
+    unlocked = unlocked_build_tool_installs(text)
+    assert not unlocked, unlocked
+    locked = re.findall(
+        r"pip install --require-hashes -r (?:\{project\}/|\.\./\.\./)?"
+        r"\.build-tools/scripts/publish/python/build-requirements\.txt",
+        text,
+    )
+    assert len(locked) == 5, locked
+    # An isolated build would fetch the backend again, outside the lock. ~keep
+    builds = re.findall(r"python -m build [^\n]*", text)
+    assert len(builds) == 2 and all("--no-isolation" in build for build in builds), builds
+
+    jobs = release_jobs(WORKFLOW)
+    for name in ("python-wheels", "cli-proxy-wheels", "publish-cli-proxy"):
+        steps = jobs[name]["steps"]
+        [checkout] = [i for i, step in enumerate(steps) if (step.get("with") or {}).get("path") == ".build-tools"]
+        assert steps[checkout]["with"]["ref"] == "${{ github.workflow_sha }}", name
+        users = [i for i, step in enumerate(steps) if "build-requirements.txt" in str(step)]
+        assert users and min(users) > checkout, (name, checkout, users)
+
+    [wheels] = [s for s in jobs["python-wheels"]["steps"] if "build-python-wheels@" in str(s.get("uses"))]
+    # cibuildwheel compiles the wheels, so its frontend must use the preinstalled backend. ~keep
+    frontends = {f"CIBW_BUILD_FRONTEND_{os}": "build; args: --no-isolation" for os in ("LINUX", "MACOS", "WINDOWS")}
+    assert wheels["env"] == frontends, wheels["env"]
+    for platform in ("linux", "macos", "windows"):
+        assert "build-requirements.txt" in wheels["with"][f"cibw-before-build-{platform}"], platform
+    # Without isolation a missing cargo is an unmet build requirement instead of a bootstrap download. ~keep
+    assert wheels["with"]["cibw-environment"].startswith("PATH=$HOME/.cargo/bin:$PATH ")
+    for arch in ("x86_64", "aarch64"):
+        image = wheels["with"][f"manylinux-{arch}-image"]
+        assert re.fullmatch(rf"quay\.io/pypa/manylinux_2_28_{arch}:[0-9.-]+@sha256:[0-9a-f]{{64}}", image), image
+
+
+def test_release_python_build_requirements_are_hash_locked() -> None:
+    declared = BUILD_REQUIREMENTS.with_suffix(".in").read_text().split()
+    assert {re.split(r"[<>=]", line)[0] for line in declared} == BUILD_TOOLS, declared
+    locked = BUILD_REQUIREMENTS.read_text()
+    entries = re.findall(r"(?m)^([A-Za-z0-9._-]+)==[^\n]*(?:\n[ \t]+[^\n]*)*", locked)
+    assert set(entries) >= BUILD_TOOLS, sorted(BUILD_TOOLS - set(entries))
+    blocks = re.split(r"(?m)^(?=[A-Za-z0-9._-]+==)", locked)[1:]
+    assert len(blocks) == len(entries) and all("--hash=sha256:" in block for block in blocks)
+    # The wheels build without isolation, so the locked backend must satisfy the package's requirement. ~keep
+    project = tomllib.loads((WORKFLOW.parents[2] / "packages" / "python" / "pyproject.toml").read_text())
+    assert project["build-system"]["requires"] == ["maturin>=1.15,<2"]
+    [maturin] = re.findall(r"(?m)^maturin==(\d+)\.(\d+)\.", locked)
+    assert maturin[0] == "1" and int(maturin[1]) >= 15, maturin
+
+
+def test_python_archive_checks_the_pypi_spelling_of_the_version() -> None:
+    # The archive compares its expected version with the dist metadata verbatim. ~keep
+    steps = release_jobs(WORKFLOW)["publish-pypi"]["steps"]
+    [archive] = [step for step in steps if "/archive-python@" in str(step.get("uses"))]
+    assert archive["with"]["expected-version"] == "${{ needs.prepare.outputs.pypi_version }}"
+    versions = [step["env"]["RELEASE_VERSION"] for step in steps if "RELEASE_VERSION" in step.get("env", {})]
+    assert versions == ["${{ needs.prepare.outputs.pypi_version }}"] * 2, versions
+
+
+def test_crates_io_check_covers_every_published_crate() -> None:
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    crates = workflow["env"]["PUBLISH_CRATES"].split()
+    assert crates == [
+        "xberg-tesseract",
+        "xberg-model2vec",
+        "xberg-paddle-ocr",
+        "xberg-candle-ocr",
+        "xberg-gliner",
+        "xberg-libwpd",
+        "xberg-native-pdf",
+        "xberg",
+        "xberg-cli",
+    ], crates
+
+    [publish] = [s for s in workflow["jobs"]["publish-crates"]["steps"] if "publish-crates@" in str(s.get("uses"))]
+    assert publish["with"]["crates"] == "${{ env.PUBLISH_CRATES }}"
+
+    steps = {step["id"]: step for step in workflow["jobs"]["check-cratesio"]["steps"]}
+    assert steps["check"]["with"]["package"] == "xberg"
+    assert steps["check"]["with"]["extra-packages"] == "${{ steps.crates.outputs.extra }}"
+    with tempfile.TemporaryDirectory() as directory:
+        output = Path(directory) / "output"
+        env = {**os.environ, "PUBLISH_CRATES": " ".join(crates), "GITHUB_OUTPUT": str(output)}
+        result = run(["bash", "-c", steps["crates"]["run"]], Path(directory), env)
+        assert result.returncode == 0, result.stderr
+        assert output.read_text().splitlines() == [
+            "extra<<EOF",
+            "tesseract_exists=xberg-tesseract",
+            "model2vec_exists=xberg-model2vec",
+            "paddle_ocr_exists=xberg-paddle-ocr",
+            "candle_ocr_exists=xberg-candle-ocr",
+            "gliner_exists=xberg-gliner",
+            "libwpd_exists=xberg-libwpd",
+            "native_pdf_exists=xberg-native-pdf",
+            "cli_exists=xberg-cli",
+            "EOF",
+        ]
+    spec = importlib.util.spec_from_file_location("verify_crate_packages", CRATE_PACKAGES_SCRIPT)
+    assert spec is not None and spec.loader is not None
+    verifier = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verifier)
+    assert verifier.publish_crates() == crates
+
+
+def test_release_installs_only_the_committed_lockfile() -> None:
+    text = WORKFLOW.read_text()
+    assert "no-frozen-lockfile" not in text
+    assert text.count("run: pnpm install --frozen-lockfile\n") == 7
+    steps = release_jobs(WORKFLOW)["publish-wasm"]["steps"]
+    [install] = [i for i, step in enumerate(steps) if "pnpm install" in str(step.get("run", ""))]
+    [bundle] = [i for i, step in enumerate(steps) if (step.get("with") or {}).get("name") == "wasm-bundle"]
+    assert install < bundle, "the bundle replaces a workspace manifest the frozen install checks"
+
+
+def test_release_values_reach_shell_scripts_only_through_the_environment() -> None:
+    scripts = [
+        (name, step.get("name"), step["run"])
+        for name, job in release_jobs(WORKFLOW).items()
+        for step in job.get("steps", [])
+        if "run" in step
+    ]
+    assert len(scripts) > 150, len(scripts)
+    expanded = re.compile(r"\$\{\{[^}]*needs\.prepare\.outputs\.(?:tag|version|checkout_ref)\b")
+    offenders = [(name, step) for name, step, script in scripts if expanded.search(script)]
+    assert not offenders, offenders
+
+
+# These take `version`, or publish no registry package whose artifact carries one.
+NO_EXPECTED_VERSION_INPUT = {
+    "publish-crates",
+    "publish-github-release",
+    "publish-packagist",
+    "publish-scoop-manifests",
+    "publish-swift-release",
+    "publish-zig",
+}
+
+
+def test_every_publish_action_checks_the_artifact_version() -> None:
+    checked = 0
+    missing = []
+    for name, job in release_jobs(WORKFLOW).items():
+        for step in job.get("steps", []):
+            action = str(step.get("uses", "")).removeprefix("xberg-io/actions/").removesuffix("@v1")
+            if not action.startswith("publish-") or action in NO_EXPECTED_VERSION_INPUT:
+                continue
+            checked += 1
+            if not (step.get("with") or {}).get("expected-version"):
+                missing.append((name, action))
+    assert not missing, missing
+    assert checked == 18, checked
+
+
+def test_prerelease_versions_are_spelled_as_artifact_names_carry_them() -> None:
+    [step] = [s for s in release_jobs(WORKFLOW)["prepare"]["steps"] if s.get("id") == "package-versions"]
+    cases = {
+        "2.0.0": ("2.0.0", "2.0.0"),
+        "v2.0.0-rc.1": ("2.0.0rc1", "2.0.0.pre.rc.1"),
+        "2.0.0-beta.2": ("2.0.0b2", "2.0.0.pre.beta.2"),
+        "2.0.0-alpha.3": ("2.0.0a3", "2.0.0.pre.alpha.3"),
+        "2.0.0-dryrun-0a1b2c3": ("2.0.0", "2.0.0"),
+    }
+    with tempfile.TemporaryDirectory() as directory:
+        for index, (version, (pypi, gem)) in enumerate(cases.items()):
+            output = Path(directory) / f"output-{index}"
+            env = {**os.environ, "VERSION": version, "GITHUB_OUTPUT": str(output)}
+            result = run(["bash", "-c", step["run"]], Path(directory), env)
+            assert result.returncode == 0, result.stderr
+            assert output.read_text().splitlines() == [f"pypi={pypi}", f"gem={gem}"], version
+
+
+class DefaultOutputs(dict):
+    """Job outputs for a full release of an unpublished version: every target selected, nothing exists yet."""
+
+    def __contains__(self, key: object) -> bool:
+        """Report every output as present."""
+        return True
+
+    def __missing__(self, key: str) -> str:
+        """Select every release target and leave every other output empty."""
+        return "true" if key.startswith("release_") else ""
+
+
+def release_publisher_results(overrides: dict[str, str]) -> dict[str, str]:
+    """Run every publishing job and what it needs through a real tag release; `overrides` fixes results."""
+    jobs = release_jobs(WORKFLOW)
+    prepare = DefaultOutputs(
+        release_targets="all",
+        is_tag="true",
+        dry_run="false",
+        force_republish="false",
+        tag="v2.0.0",
+    )
+    results: dict[str, str] = {}
+
+    def resolve(name: str) -> str:
+        if name in overrides:
+            return overrides[name]
+        if name in results:
+            return results[name]
+        job = jobs[name]
+        needs = {need: resolve(need) for need in needs_of(job)}
+        context = {
+            "inputs": DefaultOutputs(plugins_only=False),
+            "github": DefaultOutputs(event_name="workflow_dispatch"),
+            "cancelled": False,
+            "needs": {
+                need.replace("-", "_"): {
+                    "result": result,
+                    "outputs": prepare
+                    if need == "prepare"
+                    else DefaultOutputs(highest="true")
+                    if need == "publish-homebrew-formula"
+                    else DefaultOutputs(),
+                }
+                for need, result in needs.items()
+            },
+        }
+        condition = " ".join(str(job.get("if", "true")).split())
+        condition = condition.removeprefix("${{").removesuffix("}}").strip()
+        status_checked = "cancelled()" in condition or "always()" in condition
+        blocked = not status_checked and any(result != "success" for result in needs.values())
+        if blocked or not evaluate_condition(condition, context):
+            results[name] = "skipped"
+        elif "require-job-results@" in str(job["steps"][0].get("uses")) and not gate_passes(name, context):
+            results[name] = "failure"
+        else:
+            results[name] = "success"
+        return results[name]
+
+    publishers = [
+        name for name in jobs if name.startswith(("publish-", "trigger-")) or name in {"cli-proxy", "tag-go-module"}
+    ]
+    return {name: resolve(name) for name in publishers}
+
+
+def test_no_channel_publishes_when_version_validation_did_not_succeed() -> None:
+    # The positive control: without it, a condition that is false for another reason proves nothing. ~keep
+    allowed = release_publisher_results({"prepare": "success", "validate-versions": "success"})
+    assert len(allowed) >= 24, sorted(allowed)
+    assert set(allowed.values()) == {"success"}, {k: v for k, v in allowed.items() if v != "success"}
+    for result in ("failure", "cancelled", "skipped"):
+        blocked = release_publisher_results({"prepare": "success", "validate-versions": result})
+        published = [name for name, outcome in blocked.items() if outcome == "success"]
+        assert not published, (result, published)
+
+
+# (job, step id) -> the only permissions that App token may carry ~keep
+APP_TOKEN_PERMISSIONS = {
+    ("prepare", "app-token"): {"contents": "write", "workflows": "write"},
+    ("upload-dart-release", "app-token"): {"contents": "write"},
+    ("upload-cli-release", "app-token"): {"contents": "write"},
+    ("upload-go-release", "app-token"): {"contents": "write"},
+    ("tag-go-module", "app-token"): {"contents": "write", "workflows": "write"},
+    ("upload-c-ffi-release", "app-token"): {"contents": "write"},
+    ("upload-elixir-release", "app-token"): {"contents": "write"},
+    ("upload-php-pie-release", "app-token"): {"contents": "write"},
+    ("verify-swift-release", "app-token"): {"contents": "write", "workflows": "write"},
+    ("verify-assets", "app-token"): {"contents": "write"},
+    ("finalize-github-release-after-uploads", "app-token"): {"contents": "write"},
+    ("trigger-pubdev", "app-token"): {"actions": "write"},
+    ("publish-zig", "app-token"): {"contents": "write"},
+    ("publish-homebrew-formula", "app-token"): {"contents": "write"},
+    ("publish-homebrew-formula", "tap-token"): {"contents": "write"},
+    ("publish-scoop-manifest", "bucket-token"): {"contents": "write"},
+    ("publish-scoop-manifest", "source-token"): {"contents": "read"},
+    ("homebrew-bottles", "app-token"): {"contents": "write"},
+    ("publish-homebrew-bottles", "tap-token"): {"contents": "write"},
+    ("release-finalize", "app-token"): {"contents": "write"},
+    ("announce-discord", "app-token"): {"contents": "read"},
+    ("publish-pypi", "archive-token"): {"contents": "write"},
+}
+PYPI_PUBLISHERS = {
+    "publish-pypi",
+    "publish-cli-proxy",
+    "publish-integrations-pypi",
+    "publish-plugin-hermes",
+    "dispatch-plugin-hermes",
+}
+# Maven Central and Hex authenticate with secrets, so their jobs are not here. ~keep
+OIDC_PUBLISHERS = PYPI_PUBLISHERS | {
+    "publish-crates",
+    "publish-node",
+    "publish-wasm",
+    "cli-proxy",
+    "publish-integrations-npm",
+    "publish-plugin-opencode",
+    "dispatch-plugin-npm",
+    "publish-nuget",
+    "publish-rubygems",
+    "publish-mcp-registry",
+}
+
+
+def test_only_publishing_jobs_can_mint_an_oidc_token() -> None:
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    assert workflow["permissions"] == {"contents": "read"}
+    minting = {
+        name for name, job in workflow["jobs"].items() if (job.get("permissions") or {}).get("id-token") == "write"
+    }
+    assert minting == OIDC_PUBLISHERS
+
+
+def test_only_the_pypi_jobs_name_an_environment() -> None:
+    """The trusted publishers of the other registries are configured without one."""
+    jobs = release_jobs(WORKFLOW)
+    environments = {name: job["environment"] for name, job in jobs.items() if "environment" in job}
+    assert environments == dict.fromkeys(PYPI_PUBLISHERS, "pypi")
+
+
+def test_the_node_binding_build_uses_only_the_frozen_workspace_install() -> None:
+    builds = [
+        (job, index, step)
+        for job in release_jobs(WORKFLOW).values()
+        for index, step in enumerate(job.get("steps", []))
+        if "actions/build-node-napi@" in str(step.get("uses"))
+    ]
+    assert len(builds) == 1
+    job, index, step = builds[0]
+    assert "pnpm install --frozen-lockfile" in [before.get("run", "").strip() for before in job["steps"][:index]]
+    inputs = step["with"]
+    assert inputs.get("install-deps") == "false" or inputs.get("frozen-lockfile") == "true"
+
+
+def test_every_app_token_is_limited_to_named_repositories_and_permissions() -> None:
+    found = {}
+    for name, job in release_jobs(WORKFLOW).items():
+        for step in job.get("steps", []):
+            if "create-github-app-token@" not in str(step.get("uses")):
+                continue
+            inputs = step["with"]
+            assert inputs.get("repositories"), (name, step["id"])
+            found[(name, step["id"])] = {
+                key.removeprefix("permission-"): value for key, value in inputs.items() if key.startswith("permission-")
+            }
+    assert found == APP_TOKEN_PERMISSIONS
+
+    swift = [
+        step["with"]
+        for job in release_jobs(WORKFLOW.with_name("prepare-swift-release.yaml")).values()
+        for step in job["steps"]
+        if "create-github-app-token@" in str(step.get("uses"))
+    ]
+    assert len(swift) == 2
+    for inputs in swift:
+        assert inputs["repositories"] == "${{ github.event.repository.name }}"
+        assert {key for key in inputs if key.startswith("permission-")} == {"permission-contents"}
+
+
+def test_every_job_uploading_a_release_asset_from_a_script_can_write_contents() -> None:
+    root = WORKFLOW.parents[2]
+    uploaders = set()
+    for name, job in release_jobs(WORKFLOW).items():
+        for step in job.get("steps", []):
+            run = str(step.get("run", ""))
+            scripts = [root / path for path in re.findall(r"(?<![\w./-])scripts/[\w./-]+\.sh", run)]
+            if not any("gh release upload" in text for text in [run, *(s.read_text() for s in scripts if s.is_file())]):
+                continue
+            uploaders.add(name)
+            token = (step.get("env") or {}).get("GH_TOKEN", "")
+            minted = re.fullmatch(r"\$\{\{ steps\.([\w-]+)\.outputs\.token \}\}", token)
+            assert minted, (name, token)
+            permissions = APP_TOKEN_PERMISSIONS[(name, minted[1])]
+            assert permissions.get("contents") == "write", (name, permissions)
+    assert uploaders == {"homebrew-bottles", "publish-homebrew-formula"}, uploaders
+
+
+def test_a_finalized_release_dispatches_the_registry_smoke() -> None:
+    jobs = release_jobs(WORKFLOW)
+    dispatch = jobs["registry-smoke"]
+    assert needs_of(dispatch) == ["prepare", "release-finalize"]
+    assert "needs.release-finalize.result == 'success'" in dispatch["if"]
+    assert dispatch["permissions"] == {"actions": "write"}
+    [step] = dispatch["steps"]
+    assert "gh workflow run ci-registry-smoke.yaml" in step["run"]
+    assert "--ref main -f version=" in step["run"]
+    assert [name for name, job in jobs.items() if "registry-smoke" in needs_of(job)] == []
+
+
+def test_the_registry_smoke_covers_every_language_the_task_knows() -> None:
+    root = WORKFLOW.parents[2]
+    listed = subprocess.run(
+        ["bash", str(root / "mise-tasks/release/smoke/registry.sh"), "--list"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    workflow = yaml.safe_load(WORKFLOW.with_name("ci-registry-smoke.yaml").read_text(encoding="utf-8"))
+    legs = [leg["language"] for leg in workflow["jobs"]["smoke"]["strategy"]["matrix"]["include"]]
+    assert legs == listed
+    assert listed == [
+        "python",
+        "node",
+        "wasm",
+        "ruby",
+        "rust",
+        "cli",
+        "java",
+        "csharp",
+        "go",
+        "elixir",
+        "php",
+        "dart",
+        "c",
+        "zig",
+        "swift",
+    ]
+    report = workflow["jobs"]["report"]
+    assert report["permissions"] == {"issues": "write"}
+    assert needs_of(report) == ["smoke"]
+
+
+def test_every_release_target_has_a_registry_smoke_leg_or_a_stated_exclusion() -> None:
+    script = WORKFLOW.parents[2] / "mise-tasks/release/smoke/registry.sh"
+
+    def output(flag: str) -> list[str]:
+        result = subprocess.run(["bash", str(script), flag], capture_output=True, text=True, check=True)
+        return result.stdout.splitlines()
+
+    targets = set(release_jobs(WORKFLOW)["prepare"]["outputs"])
+    targets = {name.removeprefix("release_") for name in targets if name.startswith("release_")}
+    targets -= {"any", "targets"}
+    excluded = dict(line.split(": ", 1) for line in output("--excluded"))
+    assert set(excluded) == {"homebrew", "scoop", "kotlin", "kotlin_android"}
+    assert all(reason.strip() for reason in excluded.values())
+    assert "bionic" in excluded["kotlin_android"]
+    legs = {"crates": "rust", "c_ffi": "c"}
+    assert {legs.get(target, target) for target in targets - set(excluded)} == set(output("--list"))
+
+
+def test_the_registry_smoke_probes_the_module_path_of_the_major_version() -> None:
+    script = (WORKFLOW.parents[2] / "mise-tasks/release/smoke/registry.sh").read_text(encoding="utf-8")
+    selection = re.search(r'(?ms)^  module="github\.com.*?^  fi\n', script)
+    assert selection, "smoke_go no longer selects the module path"
+    for version, module in (
+        ("1.5.4", "github.com/xberg-io/xberg/packages/go"),
+        ("2.0.0", "github.com/xberg-io/xberg/packages/go/v2"),
+        ("10.1.0-rc.1", "github.com/xberg-io/xberg/packages/go/v10"),
+    ):
+        command = f'version="{version}"\n{selection[0]}printf %s "$module"'
+        result = subprocess.run(["bash", "-euc", command], capture_output=True, text=True, check=True)
+        assert result.stdout == module, version
+    body = script[script.index("smoke_go() {") : script.index("smoke_elixir() {")]
+    assert "packages/go/v2" not in body
+    assert 'xberg "$module"' in body
+    assert 'go get "$module@v$version"' in body
+    assert 'go run "$module/cmd/setup"' in body
+
+
+def test_the_registry_smoke_rejects_a_version_that_is_not_a_release() -> None:
+    script = WORKFLOW.parents[2] / "mise-tasks/release/smoke/registry.sh"
+    for arguments, message in (
+        (["python", '1.0.0"; true'], "not a release version"),
+        (["cobol", "1.0.0"], "unknown language: cobol"),
+    ):
+        result = subprocess.run(["bash", str(script), *arguments], capture_output=True, text=True, check=False)
+        assert result.returncode == 1
+        assert message in result.stderr, result.stderr
+
+
+def test_every_job_reading_the_draft_release_can_see_it() -> None:
+    # Before `finalize` the release is a draft, invisible to a token without push access. ~keep
+    jobs = release_jobs(WORKFLOW)
+
+    def after_finalize(name: str) -> bool:
+        return any(
+            need == "finalize-github-release-after-uploads" or after_finalize(need) for need in needs_of(jobs[name])
+        )
+
+    reads = re.compile(r"gh release download|drop-existing-release-assets\.sh|registry: github-release")
+    readers = [name for name, job in jobs.items() if reads.search(yaml.safe_dump(job)) and not after_finalize(name)]
+    expected = {"check-php-pie", "check-zig", "check-cli", "check-go", "check-c-ffi", "check-elixir-release"}
+    assert expected | {"publish-zig"} <= set(readers), readers
+    for name in readers:
+        writes = (jobs[name].get("permissions") or {}).get("contents") == "write"
+        app = any("create-github-app-token@" in str(step.get("uses")) for step in jobs[name]["steps"])
+        github_token = "github.token" in yaml.safe_dump(jobs[name])
+        assert writes or (app and not github_token), name
+    # The by-tag endpoint the registry action reads never returns a draft. ~keep
+    assert "registry: github-release" not in WORKFLOW.read_text()
+
+
+def test_no_release_upload_replaces_a_published_asset() -> None:
+    uploads = 0
+    for name, job in release_jobs(WORKFLOW).items():
+        steps = job.get("steps", [])
+        for index, step in enumerate(steps):
+            if "/upload-release-assets@" not in str(step.get("uses")):
+                continue
+            uploads += 1
+            inputs = step["with"]
+            assert inputs["clobber"] == "false", name
+            assert inputs["fail-if-empty"] == "${{ steps.drop.outputs.all_dropped != 'true' && 'true' || 'false' }}"
+            drop = steps[index - 1]
+            assert drop.get("id") == "drop", name
+            assert drop["run"] == ".release-tools/scripts/ci/drop-existing-release-assets.sh", name
+            env = drop["env"]
+            assert env["ASSETS"] == inputs["assets"], name
+            assert env["TAG"] == inputs["tag"], name
+            assert env.get("ASSET_DIR") == inputs.get("working-directory"), name
+            assert env["GH_TOKEN"] == inputs.get("token", "${{ github.token }}"), name
+    assert uploads == 7, uploads
+    [zig] = [s for s in release_jobs(WORKFLOW)["publish-zig"]["steps"] if "/publish-zig@" in str(s.get("uses"))]
+    assert zig["with"]["update-existing"] == "false"
 
 
 if __name__ == "__main__":

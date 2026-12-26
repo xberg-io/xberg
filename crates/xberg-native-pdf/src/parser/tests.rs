@@ -1,5 +1,5 @@
 use super::*;
-use crate::extractors::warnings::{WarningCategory, WarningSink};
+use crate::diagnostics::warnings::{WarningCategory, WarningSink};
 
 #[test]
 fn strict_object_parses_an_ordinary_indirect_reference() {

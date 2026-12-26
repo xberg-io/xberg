@@ -27,8 +27,8 @@ async fn publishable_after(error: XbergError) -> bool {
 }
 
 #[tokio::test]
-async fn a_missing_dependency_still_caches() {
-    assert!(publishable_after(XbergError::MissingDependency("feature".to_string())).await);
+async fn a_missing_dependency_keeps_the_result_out_of_the_cache() {
+    assert!(!publishable_after(XbergError::MissingDependency("onnxruntime".to_string())).await);
 }
 
 /// `Validation` is not evidence of a permanent failure: a failed tokenizer download has that type.
@@ -179,7 +179,7 @@ async fn a_failed_item_does_not_mark_the_next_item_of_its_batch_child() {
     };
     let batch = crate::engine::Engine::builder()
         .build()
-        .extract_batch(inputs, &config)
+        .extract_batch(inputs, &config, &Default::default())
         .await;
     crate::plugins::unregister_post_processor("stage-failure-first-batch-item").unwrap();
 

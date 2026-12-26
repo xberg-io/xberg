@@ -79,8 +79,8 @@ struct Operation {
 }
 
 /// Whether a stage failed and left the result without its output. Each item of a batch has its
-/// own, so one failed item does not keep the others out of the cache; it also marks the batch,
-/// whose cache entry holds every item.
+/// own, so one failed item does not keep the others out of the cache. A failure also marks the
+/// operation the batch runs in, whose outer result includes that item.
 #[derive(Default)]
 struct StageFailure {
     failed: AtomicBool,
@@ -225,7 +225,9 @@ pub(crate) fn can_publish_outer_result() -> bool {
     })
 }
 
-#[cfg(feature = "ocr")]
+/// Keep the current result out of the extraction cache because its key does not describe it.
+// Callers are feature-gated, so a narrow build has none. ~keep
+#[allow(dead_code)]
 pub(crate) fn block_outer_result_publication() {
     if let Some(context) = current() {
         context.0.outer_publication_blocked.store(true, Ordering::Release);
@@ -245,16 +247,14 @@ pub(crate) fn block_publication_after_untyped_stage_failure() {
 /// without its output: a provider outage or a failed model download would otherwise be served
 /// until the entry expires.
 ///
-/// Two failures still cache: [`MissingDependency`](crate::XbergError::MissingDependency), a cargo
-/// feature or a runtime library this installation lacks, and a provider rejection the provider
-/// repeats for the same request (bad request, context window, content policy, not found), found
-/// through the error's source chain. No other variant proves that the next run fails the same way.
-/// `Validation` also covers a tokenizer download, an unreadable credential file and a malformed
-/// model reply; authentication, rate limit, quota and server errors clear on their own.
+/// One failure still caches: a provider rejection the provider repeats for the same request (bad
+/// request, context window, content policy, not found), found through the error's source chain. No
+/// other error proves that the next run fails the same way.
+/// [`MissingDependency`](crate::XbergError::MissingDependency) clears once the runtime library is
+/// installed; `Validation` also covers a tokenizer download, an unreadable credential file and a
+/// malformed model reply; authentication, rate limit, quota and server errors clear on their own.
+#[cfg_attr(not(feature = "liter-llm"), allow(unused_variables))]
 pub(crate) fn block_publication_after_stage_failure(error: &crate::XbergError) {
-    if matches!(error, crate::XbergError::MissingDependency(_)) {
-        return;
-    }
     #[cfg(feature = "liter-llm")]
     if crate::llm::provider_failure::is_permanent_provider_failure(error) {
         return;
@@ -376,11 +376,7 @@ async fn scope_with<F: Future>(context: Cacheability, future: F) -> F::Output {
     }
 }
 
-#[cfg(all(
-    feature = "tokio-runtime",
-    any(test, feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")),
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) fn inherit<F: Future>(future: F) -> impl Future<Output = F::Output> {
     run_in(current(), future)
 }
@@ -395,6 +391,8 @@ pub(crate) fn inherit_batch_item<F: Future>(future: F) -> impl Future<Output = F
 fn run_in<F: Future>(context: Option<Cacheability>, future: F) -> impl Future<Output = F::Output> {
     use tracing::instrument::WithSubscriber;
 
+    #[cfg(feature = "liter-llm")]
+    let future = crate::llm::transport::inherit(future);
     // A spawned task runs on a worker with no thread-local dispatcher, so a caller scoped with
     // `with_default` / `set_default` would lose the spans of every spawned batch or OCR task.
     async move {
@@ -440,6 +438,8 @@ impl Drop for BlockingScope {
 pub(crate) fn blocking<F: FnOnce() -> T, T>(operation: F) -> impl FnOnce() -> T {
     let inherited = current();
     let tracing_context = crate::core::worker_context::WorkerContext::capture();
+    #[cfg(feature = "liter-llm")]
+    let operation = crate::llm::transport::blocking(operation);
     move || {
         let _restore = BlockingScope(BLOCKING_CONTEXT.with(|slot| slot.replace(inherited)));
         tracing_context.run(operation)
@@ -459,20 +459,6 @@ pub(crate) fn defer_ocr_cache_write(write: impl FnOnce() + Send + 'static) {
     }
     if let Some(models) = current().and_then(|context| context.3) {
         models.defer(write);
-    } else {
-        write();
-    }
-}
-
-/// Like [`defer_ocr_cache_write`], for a whole-extraction write: it runs after the request's
-/// OCR writes and is never displaced by them.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-pub(crate) fn defer_outer_cache_write(write: impl FnOnce() + Send + 'static) {
-    if ocr_stop_requested() {
-        return;
-    }
-    if let Some(models) = current().and_then(|context| context.3) {
-        models.defer_outer(write);
     } else {
         write();
     }
@@ -716,3 +702,89 @@ mod tests;
 
 #[cfg(test)]
 mod stage_failure_tests;
+
+#[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
+mod blocking_hop_tests {
+    use std::sync::{Arc, Mutex};
+    use std::thread::{self, ThreadId};
+
+    use async_trait::async_trait;
+
+    use crate::Result;
+    use crate::cancellation::CancellationToken;
+    use crate::core::config::ExtractionConfig;
+    use crate::core::extractor::document_slot::scoped;
+    use crate::core::runtime::{OFFLOAD_MIN_TEXT_BYTES, block_on_shared_runtime};
+    use crate::plugins::registry::DocumentExtractorRegistry;
+    use crate::plugins::{InternalDocumentExtractor, Plugin};
+    use crate::types::internal::InternalDocument;
+
+    const PROBE_MIME: &str = "application/x-slot-probe";
+
+    /// Records where it ran and whether it was inside a document slot there.
+    #[derive(Default)]
+    struct SlotProbe {
+        seen: Mutex<Option<(ThreadId, bool)>>,
+    }
+
+    impl Plugin for SlotProbe {
+        fn name(&self) -> &str {
+            "slot-probe"
+        }
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+    }
+
+    #[async_trait]
+    impl InternalDocumentExtractor for SlotProbe {
+        async fn extract_content(&self, _: &[u8], mime_type: &str, _: &ExtractionConfig) -> Result<InternalDocument> {
+            // A nested call inside a slot runs at once. Outside one it waits for a permit, and a
+            // cancelled token turns that wait into an error.
+            let token = CancellationToken::new();
+            token.cancel();
+            let mut cancelled = ExtractionConfig::default();
+            cancelled.runtime.cancel_token = Some(token);
+            let held = scoped(&cancelled, async { Ok(()) }).await.is_ok();
+            *self.seen.lock().unwrap() = Some((thread::current().id(), held));
+            Ok(InternalDocument::new(mime_type))
+        }
+
+        fn supported_mime_types(&self) -> &[&str] {
+            &[PROBE_MIME]
+        }
+
+        fn is_cpu_bound(&self) -> bool {
+            true
+        }
+    }
+
+    /// Whether the probe left the calling thread, and whether it was inside a slot.
+    fn run(inside_slot: bool) -> (bool, bool) {
+        let probe = Arc::new(SlotProbe::default());
+        let mut registry = DocumentExtractorRegistry::new();
+        registry.register_internal(Arc::clone(&probe)).unwrap();
+        let entry = registry.get_registered(PROBE_MIME).unwrap();
+        let content = vec![b'a'; OFFLOAD_MIN_TEXT_BYTES];
+        let config = ExtractionConfig::default();
+
+        let caller = block_on_shared_runtime(async {
+            let extraction = entry.extract_content(&content, PROBE_MIME, &config);
+            if inside_slot {
+                scoped(&config, extraction).await.unwrap();
+            } else {
+                extraction.await.unwrap();
+            }
+            thread::current().id()
+        })
+        .unwrap();
+        let (ran_on, held) = probe.seen.lock().unwrap().expect("the probe ran");
+        (ran_on != caller, held)
+    }
+
+    #[test]
+    fn the_blocking_hop_keeps_the_document_slot_of_its_caller() {
+        assert_eq!(run(true), (true, true));
+        assert_eq!(run(false), (true, false));
+    }
+}

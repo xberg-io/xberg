@@ -9,12 +9,9 @@
 //! equivalent for the candle-based backends so the same logic isn't pasted a
 //! fifth time (issue #179 explicitly calls out "a sixth copy is a regression").
 //!
-//! Not shared with `llm::vlm_ocr`: that backend lives behind the `liter-llm`
-//! feature, a separate feature domain from `candle-*`, and pulling it in here
-//! (or pulling this in there) would make VLM-only builds depend on candle-ocr
-//! or vice versa. `vlm_ocr::process_image` builds its own (smaller) metadata
-//! inline for that reason. The Markdown parse both use lives in
-//! `extraction::ocr_markdown`, outside either feature domain (#3493).
+//! `llm::vlm_ocr` sits in a separate feature domain (`liter-llm`), so what both
+//! need lives outside either: the page metadata in `crate::ocr_metadata_keys`
+//! and the Markdown parse in `extraction::ocr_markdown` (#3493).
 
 use std::borrow::Cow;
 use std::sync::LazyLock;
@@ -23,13 +20,10 @@ use regex::Regex;
 
 use crate::core::config::OcrConfig;
 use crate::extraction::ocr_markdown::extract_gfm_tables;
-use crate::types::{ExtractedDocument, FormatMetadata, Formula, Metadata, OcrMetadata, ProcessingWarning};
-
-// Taken from the ungated `crate::ocr_metadata_keys` rather than `crate::ocr`, which is
-// gated on `feature = "ocr"` / `"ocr-wasm"` — neither of which any `candle-*` backend
-// feature implies, so candle-only builds (e.g. `candle-trocr` alone) cannot see it. ~keep
-use crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY as PROCESSED_HEIGHT_KEY;
-use crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY as PROCESSED_WIDTH_KEY;
+use crate::ocr_language::Script;
+use crate::ocr_metadata_keys::ocr_page_metadata;
+use crate::text::language_codes::to_iso639_3;
+use crate::types::{ExtractedDocument, Formula, ProcessingWarning};
 
 /// Default OCR language when none is configured, matching
 /// `crate::core::config::ocr::DEFAULT_OCR_LANGUAGE`. Not reused directly for the
@@ -139,7 +133,7 @@ pub(crate) fn build_ocr_document(
     let table_count = ocr_internal_document
         .as_ref()
         .map_or(tables.len(), |document| document.tables.len());
-    let metadata = build_metadata(image_bytes, table_count as u32);
+    let metadata = ocr_page_metadata(image_bytes, table_count as u32);
 
     let mut processing_warnings = Vec::new();
     if let Some(warning) = auto_rotate_unsupported_warning(config, backend_name) {
@@ -155,7 +149,7 @@ pub(crate) fn build_ocr_document(
         mime_type,
         metadata,
         tables: tables.into_iter().map(std::sync::Arc::new).collect(),
-        detected_languages: Some(effective_languages(config)),
+        detected_languages: Some(to_iso639_3(&effective_languages(config))),
         processing_warnings,
         ocr_internal_document,
         ..Default::default()
@@ -192,39 +186,6 @@ fn auto_rotate_unsupported_warning(config: &OcrConfig, backend_name: &'static st
     ))
 }
 
-/// Build OCR metadata: `FormatMetadata::Ocr` with the table count, `ocr_used`,
-/// and processed image dimensions (best-effort; a decode failure just omits
-/// the dimensions rather than failing the whole OCR call, since dimensions
-/// are diagnostic, not load-bearing).
-fn build_metadata(image_bytes: &[u8], table_count: u32) -> Metadata {
-    let mut metadata = Metadata {
-        format: Some(FormatMetadata::Ocr(OcrMetadata {
-            table_count,
-            ..Default::default()
-        })),
-        ocr_used: true,
-        ..Default::default()
-    };
-
-    if let Some((width, height)) = probe_image_dimensions(image_bytes) {
-        metadata
-            .additional
-            .insert(Cow::Borrowed(PROCESSED_WIDTH_KEY), serde_json::json!(width));
-        metadata
-            .additional
-            .insert(Cow::Borrowed(PROCESSED_HEIGHT_KEY), serde_json::json!(height));
-    }
-
-    metadata
-}
-
-/// Read image dimensions from the header without decoding pixel data.
-fn probe_image_dimensions(image_bytes: &[u8]) -> Option<(u32, u32)> {
-    crate::extraction::image_decode::probe_standard_image_with_default_security_limits(image_bytes)
-        .ok()
-        .map(|(width, height, _)| (width, height))
-}
-
 /// Minimum number of disallowed-script letters a line must contain before rule (a) in
 /// [`filter_implausible_lines`] considers dropping it (GH#1676).
 const IMPLAUSIBLE_SCRIPT_MIN_LETTERS: usize = 3;
@@ -237,24 +198,6 @@ const IMPLAUSIBLE_SCRIPT_MIN_FRACTION: f64 = 0.5;
 /// alphabetic word present, before rule (b) in [`filter_implausible_lines`] drops it on a
 /// plain-text OCR task (GH#1676).
 const LATEX_LINE_MIN_COMMANDS: usize = 2;
-
-/// A writing system a classified letter can belong to, for the script-plausibility check
-/// in [`filter_implausible_lines`] (GH#1676). Deliberately coarse-grained (code-point
-/// ranges, not a full script database) — enough to catch a CJK/Cyrillic/etc. run in an
-/// English-only document without pulling in a new crate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Script {
-    Latin,
-    Cyrillic,
-    Greek,
-    Arabic,
-    Hebrew,
-    Devanagari,
-    Thai,
-    Han,
-    Kana,
-    Hangul,
-}
 
 /// Classify an already-known-alphabetic character into a [`Script`] by code-point range.
 ///
@@ -277,30 +220,16 @@ fn classify_char(ch: char) -> Option<Script> {
     }
 }
 
-/// Map a configured OCR language code (ISO 639-1, ISO 639-3, or a Tesseract code) to the
-/// script(s) it is written in, for the script-plausibility allowlist in
-/// [`filter_implausible_lines`] (GH#1676).
+/// The script(s) a configured OCR language is written in, for the script-plausibility allowlist
+/// in [`filter_implausible_lines`] (GH#1676).
 ///
-/// Returns `None` for a code this table does not recognize, which the caller treats as
-/// "cannot judge script plausibility for this language list" and disables rule (a)
+/// Returns `None` for a language whose scripts the table does not state, which the caller treats
+/// as "cannot judge script plausibility for this language list" and disables rule (a)
 /// entirely, rather than risk false positives against a language it cannot map.
 fn script_for_language(lang: &str) -> Option<&'static [Script]> {
-    match lang.trim().to_ascii_lowercase().as_str() {
-        "en" | "eng" | "de" | "deu" | "ger" | "fr" | "fra" | "fre" | "es" | "spa" | "it" | "ita" | "pt" | "por"
-        | "nl" | "nld" | "dut" | "pl" | "pol" | "sv" | "swe" | "tr" | "tur" | "vi" | "vie" | "id" | "ind" => {
-            Some(&[Script::Latin])
-        }
-        "ru" | "rus" | "uk" | "ukr" | "bg" | "bul" | "sr" | "srp" => Some(&[Script::Cyrillic]),
-        "el" | "ell" | "gre" => Some(&[Script::Greek]),
-        "ar" | "ara" | "fa" | "fas" | "per" | "ur" | "urd" => Some(&[Script::Arabic]),
-        "he" | "heb" | "yi" | "yid" => Some(&[Script::Hebrew]),
-        "hi" | "hin" | "mr" | "mar" | "ne" | "nep" => Some(&[Script::Devanagari]),
-        "th" | "tha" => Some(&[Script::Thai]),
-        "zh" | "zho" | "chi" | "chi_sim" | "chi_tra" => Some(&[Script::Han]),
-        "ja" | "jpn" => Some(&[Script::Han, Script::Kana]),
-        "ko" | "kor" => Some(&[Script::Hangul, Script::Han]),
-        _ => None,
-    }
+    crate::ocr_language::lookup(lang)
+        .map(|language| language.scripts)
+        .filter(|scripts| !scripts.is_empty())
 }
 
 /// Build the script allowlist for [`filter_implausible_lines`] from the configured OCR
@@ -308,7 +237,7 @@ fn script_for_language(lang: &str) -> Option<&'static [Script]> {
 /// rule (a) entirely rather than risk false positives against a language it cannot map).
 ///
 /// This deliberately reads [`effective_languages`] (the same resolution `detected_languages`
-/// already uses in [`build_ocr_document`]) rather than `config.tesseract_config.language`:
+/// already uses in [`build_ocr_document`]) rather than `config.tesseract_config`:
 /// none of the four candle backends consult `tesseract_config` for anything (it is a
 /// Tesseract-only field), so the language list that actually reached the model is the one
 /// `effective_languages` reports. Latin is always allowed regardless of the configured
@@ -463,6 +392,23 @@ pub(crate) fn filter_implausible_lines(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY as PROCESSED_HEIGHT_KEY;
+    use crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY as PROCESSED_WIDTH_KEY;
+    use crate::types::FormatMetadata;
+
+    #[test]
+    fn should_judge_scripts_from_every_spelling_of_a_language() {
+        for (language, scripts) in [
+            ("Russian", Some(&[Script::Cyrillic][..])),
+            ("zh", Some(&[Script::Han][..])),
+            ("per", Some(&[Script::Arabic][..])),
+            ("cat", None),
+            ("latin", None),
+            ("xx-unrecognized", None),
+        ] {
+            assert_eq!(script_for_language(language), scripts, "{language}");
+        }
+    }
 
     #[test]
     fn should_extract_no_tables_from_plain_text() {
@@ -575,6 +521,29 @@ mod tests {
             "auto_rotate defaults to false; no warning should be emitted, got: {:?}",
             doc.processing_warnings
         );
+    }
+
+    #[test]
+    fn should_report_detected_languages_as_iso_639_3() {
+        let config = OcrConfig {
+            language: vec!["en".to_string()],
+            ..Default::default()
+        };
+
+        let doc = build_ocr_document(
+            "text".to_string(),
+            Vec::new(),
+            &[],
+            &config,
+            OcrDocumentContext {
+                mime_type: Cow::Borrowed("text/plain"),
+                backend_name: "candle-trocr",
+                plain_text_task: true,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(doc.detected_languages, Some(vec!["eng".to_string()]));
     }
 
     /// #861: none of the four candle OCR backends (TrOCR, PaddleOCR-VL,

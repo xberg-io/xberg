@@ -101,14 +101,6 @@ impl Plugin for KmzExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts the main KML document from KMZ archives"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -124,10 +116,15 @@ impl InternalDocumentExtractor for KmzExtractor {
         let (member, kml) = read_main_kml(content, &limits)?;
         let mut doc = XmlExtractor::new().extract_sync(&kml, KML_MIME_TYPE, config)?;
         doc.mime_type = mime_type.to_string();
-        doc.metadata
-            .additional
-            .insert(Cow::Borrowed("kmz_main_document"), serde_json::Value::String(member));
+        doc.metadata.additional.insert(
+            Cow::Borrowed(crate::types::metadata_keys::KMZ_MAIN_DOCUMENT),
+            serde_json::Value::String(member),
+        );
         Ok(doc)
+    }
+
+    fn is_cpu_bound(&self) -> bool {
+        true
     }
 
     fn supported_mime_types(&self) -> &[&str] {

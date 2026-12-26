@@ -45,7 +45,7 @@ fn config(server: &MockServer) -> ExtractionConfig {
 
 fn response(content: Value) -> Value {
     json!({"id":"synthetic", "object":"chat.completion", "created":0, "model":"gpt-4o-mini",
-        "choices":[{"index":0, "message":{"role":"assistant","content":content}, "finish_reason":"length"}],
+        "choices":[{"index":0, "message":{"role":"assistant","content":content}, "finish_reason":"stop"}],
         "usage":{"prompt_tokens":21,"completion_tokens":8,"total_tokens":29}})
 }
 
@@ -106,7 +106,7 @@ fn assert_usage_fields(usage: &xberg::LlmUsage, has_choices: bool, has_tokens: b
     assert_eq!(usage.input_tokens, has_tokens.then_some(21));
     assert_eq!(usage.output_tokens, has_tokens.then_some(8));
     assert_eq!(usage.total_tokens, has_tokens.then_some(29));
-    assert_eq!(usage.finish_reason.as_deref(), has_choices.then_some("length"));
+    assert_eq!(usage.finish_reason.as_deref(), has_choices.then_some("stop"));
 }
 
 fn assert_safe_error_chain(error: &xberg::XbergError, server: &MockServer) {
@@ -150,6 +150,20 @@ async fn truncated_json_retains_exact_attempt_usage() {
 #[tokio::test]
 async fn invalid_json_token_retains_exact_attempt_usage() {
     assert_malformed_output(format!("! {RESPONSE_SECRET}")).await;
+}
+
+#[tokio::test]
+async fn valid_json_cut_off_at_the_token_limit_fails_and_retains_attempt_usage() {
+    let server = MockServer::start().await;
+    let mut body = response(json!("{\"total\":42.5}"));
+    body["choices"][0]["finish_reason"] = json!("length");
+    mount(&server, body).await;
+    let output = run(&server, &config(&server)).await;
+    assert_failed(&output, &server, "cut off at the token limit");
+    let usage = output.results[0].llm_usage.as_ref().expect("attempt usage survives");
+    assert_eq!(usage.len(), 1);
+    assert_eq!(usage[0].finish_reason.as_deref(), Some("length"));
+    assert_eq!(usage[0].total_tokens, Some(29));
 }
 
 async fn assert_absent_output(body: Value, has_choices: bool) {

@@ -190,6 +190,37 @@ pub fn register_builtin() -> crate::Result<()> {
     register_all(&entries)
 }
 
+/// Register into `registry` the built-ins the pipeline loads into the default set: the entries of
+/// [`register_builtin`], quality processing and keyword extraction.
+#[allow(unused_variables, reason = "every registration below is #[cfg]-gated")]
+pub(crate) fn register_built_ins_into(
+    registry: &mut crate::plugins::registry::PostProcessorRegistry,
+) -> crate::Result<()> {
+    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
+    registry.register_if_absent(std::sync::Arc::new(crate::keywords::KeywordExtractor))?;
+    #[cfg(feature = "quality")]
+    registry.register_if_absent(std::sync::Arc::new(crate::text::QualityProcessor))?;
+    #[cfg(feature = "classification")]
+    {
+        registry.register_if_absent(std::sync::Arc::new(classification::PageClassificationProcessor))?;
+        registry.register_if_absent(std::sync::Arc::new(chunk_classification::ChunkClassificationProcessor))?;
+        registry.register_if_absent(std::sync::Arc::new(image_classification::ImageClassificationProcessor))?;
+    }
+    #[cfg(feature = "summarization")]
+    registry.register_if_absent(std::sync::Arc::new(summarization::SummarizationProcessor))?;
+    #[cfg(feature = "translation")]
+    registry.register_if_absent(std::sync::Arc::new(translation::TranslationProcessor))?;
+    #[cfg(feature = "captioning")]
+    registry.register_if_absent(std::sync::Arc::new(captioning::CaptioningProcessor))?;
+    #[cfg(feature = "qr-codes")]
+    registry.register_if_absent(std::sync::Arc::new(qr::QrCodeProcessor))?;
+    #[cfg(feature = "ner")]
+    registry.register_if_absent(std::sync::Arc::new(ner::NerProcessor))?;
+    #[cfg(feature = "redaction")]
+    registry.register_builtin_redaction()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::register_all;

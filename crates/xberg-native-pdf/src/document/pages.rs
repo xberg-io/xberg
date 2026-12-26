@@ -91,7 +91,7 @@ impl PdfDocument {
     fn count_visible_pages(&self) -> Result<usize> {
         let primary: Result<usize> = match self.get_page_count_standard() {
             Ok(count) if let Some(pages) = self.page_count_disagreeing_with(count) => {
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     "Page tree /Count {} disagrees with the pages the tree holds; counted {} pages", count, pages
                 );
                 Ok(pages)
@@ -111,11 +111,11 @@ impl PdfDocument {
                 trace_recoverable_pdf_error("count_pages_from_tree", &e);
                 match self.get_page_count_by_scanning() {
                     Ok(count) => {
-                        tracing::warn!(target: LOG_TARGET, "Page count from scanning: {}", count);
+                        crate::diagnostics::diag_warn!(target: LOG_TARGET, "Page count from scanning: {}", count);
                         Ok(count)
                     }
                     Err(scan_err) => {
-                        tracing::error!(target: LOG_TARGET,
+                        crate::diagnostics::diag_error!(target: LOG_TARGET,
                             operation = "count_pages",
                             primary_error_code = e.telemetry_code(),
                             primary_error_offset = ?e.telemetry_offset(),
@@ -157,7 +157,7 @@ impl PdfDocument {
                 n += 1;
             }
             if n > 0 {
-                tracing::warn!(target: LOG_TARGET, "Page /Count was 0; enumerated {} pages via get_page", n);
+                crate::diagnostics::diag_warn!(target: LOG_TARGET, "Page /Count was 0; enumerated {} pages via get_page", n);
                 return Ok(n);
             }
         }
@@ -346,7 +346,7 @@ impl PdfDocument {
                 if matches!(*pages_obj, crate::object::Object::Null) && self.is_encrypted() {
                     return Err(Error::EncryptedPdf);
                 }
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     "Page tree root is {} (expected Dictionary), treating as 0 pages",
                     pages_obj.type_name()
                 );
@@ -363,7 +363,7 @@ impl PdfDocument {
         // Validate /Count against PDF spec limits (Annex C.2: max 8,388,607 indirect objects) ~keep
         const MAX_PAGES: i64 = 8_388_607;
         if !(0..=MAX_PAGES).contains(&count) {
-            tracing::warn!(target: LOG_TARGET,
+            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                 "/Count value {} is unreasonable (max {}), falling back to tree scan",
                 count,
                 MAX_PAGES
@@ -373,7 +373,7 @@ impl PdfDocument {
 
         let max_objects = self.xref.len();
         if (count as usize) > max_objects {
-            tracing::warn!(target: LOG_TARGET,
+            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                 "/Count {} exceeds total objects {}, falling back to tree scan",
                 count,
                 max_objects
@@ -469,7 +469,7 @@ impl PdfDocument {
         visited: &mut HashSet<ObjectRef>,
     ) -> Result<usize> {
         if depth >= MAX_PAGE_TREE_DEPTH {
-            tracing::warn!(target: LOG_TARGET,
+            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                 object_id = node_ref.id,
                 max_depth = MAX_PAGE_TREE_DEPTH,
                 "page tree depth limit exceeded while counting pages"
@@ -483,7 +483,7 @@ impl PdfDocument {
         let node = match self.load_object(node_ref) {
             Ok(n) => n,
             Err(error) => {
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     object_id = node_ref.id,
                     generation = node_ref.generation,
                     error_code = error.telemetry_code(),
@@ -497,7 +497,7 @@ impl PdfDocument {
         let node_dict = match node.as_dict() {
             Some(d) => d,
             None => {
-                tracing::warn!(target: LOG_TARGET, "Page tree node {} is not a dictionary", node_ref);
+                crate::diagnostics::diag_warn!(target: LOG_TARGET, "Page tree node {} is not a dictionary", node_ref);
                 return Ok(0);
             }
         };
@@ -510,7 +510,7 @@ impl PdfDocument {
                 let kids = match self.unwalked_page_kids(node_dict, visited) {
                     Some(k) => k,
                     None => {
-                        tracing::warn!(target: LOG_TARGET, "Pages node {} missing /Kids array", node_ref);
+                        crate::diagnostics::diag_warn!(target: LOG_TARGET, "Pages node {} missing /Kids array", node_ref);
                         return Ok(0);
                     }
                 };
@@ -521,7 +521,7 @@ impl PdfDocument {
                         match self.count_pages_recursive(kid_ref, depth + 1, visited) {
                             Ok(page_count) => count += page_count,
                             Err(Error::CircularReference(obj_ref)) => {
-                                tracing::warn!(target: LOG_TARGET, "Circular reference in page tree at object {}, skipping", obj_ref);
+                                crate::diagnostics::diag_warn!(target: LOG_TARGET, "Circular reference in page tree at object {}, skipping", obj_ref);
                                 continue;
                             }
                             // GH#1755: RecursionLimitExceeded used to get its own arm here,
@@ -529,7 +529,7 @@ impl PdfDocument {
                             // already reports "recursion_limit_exceeded" through the
                             // general arm below, so the split was dead. ~keep
                             Err(error) => {
-                                tracing::warn!(target: LOG_TARGET,
+                                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                                     error_code = error.telemetry_code(),
                                     error_offset = ?error.telemetry_offset(),
                                     "error counting pages in branch; skipping"
@@ -542,7 +542,7 @@ impl PdfDocument {
                 Ok(count)
             }
             _ => {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "traverse_page_tree",
                     error_code = "unknown_node_type",
@@ -778,7 +778,7 @@ impl PdfDocument {
         depth: u32,
     ) -> Result<()> {
         if depth >= MAX_PAGE_TREE_DEPTH {
-            tracing::warn!(target: LOG_TARGET,
+            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                 object_id = node_ref.id,
                 max_depth = MAX_PAGE_TREE_DEPTH,
                 "page tree depth limit exceeded while collecting pages"
@@ -855,7 +855,7 @@ impl PdfDocument {
                         if let Some(kid_ref) = kid.as_reference()
                             && let Err(error) = self.collect_all_pages(kid_ref, inherited, walk, depth + 1)
                         {
-                            tracing::warn!(target: LOG_TARGET,
+                            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                                 error_code = error.telemetry_code(),
                                 error_offset = ?error.telemetry_offset(),
                                 "error collecting page from tree; skipping branch"
@@ -1435,7 +1435,7 @@ impl PdfDocument {
             return reports.insert(report);
         }
         if reports.insert(PAGE_TREE_REPORTS_SUPPRESSED.to_string()) {
-            tracing::warn!(target: LOG_TARGET,
+            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                 cap = PAGE_TREE_REPORT_CAP,
                 "further page-tree warnings for this document are suppressed"
             );
@@ -1445,7 +1445,7 @@ impl PdfDocument {
 
     fn warn_page_tree_once(&self, message: String) {
         if self.first_page_tree_report(message.clone()) {
-            tracing::warn!(target: LOG_TARGET, "{message}");
+            crate::diagnostics::diag_warn!(target: LOG_TARGET, "{message}");
         }
     }
 
@@ -1530,7 +1530,7 @@ impl PdfDocument {
     ) -> Result<Option<Object>> {
         if depth >= MAX_PAGE_TREE_DEPTH {
             if self.first_page_tree_report(format!("depth limit {}", node_ref.id)) {
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     object_id = node_ref.id,
                     max_depth = MAX_PAGE_TREE_DEPTH,
                     "page tree depth limit exceeded while resolving a page"
@@ -1660,7 +1660,7 @@ impl PdfDocument {
                                 error.telemetry_code(),
                                 error.telemetry_offset()
                             )) {
-                                tracing::warn!(target: LOG_TARGET,
+                                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                                     error_code = error.telemetry_code(),
                                     error_offset = ?error.telemetry_offset(),
                                     "error walking to page in tree; skipping branch"
@@ -1753,7 +1753,7 @@ impl PdfDocument {
     ) -> Result<Option<ObjectRef>> {
         if depth >= MAX_PAGE_TREE_DEPTH {
             if self.first_page_tree_report(format!("depth limit {}", node_ref.id)) {
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     object_id = node_ref.id,
                     max_depth = MAX_PAGE_TREE_DEPTH,
                     "page tree depth limit exceeded while resolving a page reference"

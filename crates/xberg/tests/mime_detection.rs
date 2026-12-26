@@ -448,13 +448,13 @@ async fn test_pandoc_formats_mime_detection() {
 #[tokio::test]
 async fn test_pandoc_mime_validation() {
     let pandoc_mimes = vec![
-        "text/x-rst",
+        "text/prs.fallenstein.rst",
         "application/x-latex",
         "application/rtf",
         "application/vnd.oasis.opendocument.text",
         "application/epub+zip",
-        "text/x-org",
-        "application/x-typst",
+        "text/org",
+        "text/vnd.typst",
         "text/x-commonmark",
     ];
 

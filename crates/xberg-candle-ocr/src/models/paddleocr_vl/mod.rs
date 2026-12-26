@@ -5,9 +5,9 @@
 //!
 //! Adapted from aha's PaddleOCR-VL 1.5 vendored implementation.
 
-pub mod config;
-pub mod engine;
-pub mod model;
-pub mod processor;
+mod config;
+mod engine;
+mod model;
+mod processor;
 
 pub use engine::{PaddleOcrVlEngine, PaddleOcrVlTask};

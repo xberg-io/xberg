@@ -25,6 +25,10 @@ inputs:
     description: "ORT linking strategy: 'system' (dynamic link, default) or 'bundled' (static link via ort-bundled cargo feature)"
     required: false
     default: system
+  use-cache:
+    description: Restore and save the dependency caches. Release publication turns this off.
+    required: false
+    default: "true"
 runs:
   using: composite
   steps:
@@ -43,6 +47,7 @@ runs:
 
     - name: Cache ONNX Runtime
       id: cache-onnx
+      if: inputs.use-cache == 'true'
       uses: actions/cache@v6
       with:
         path: |

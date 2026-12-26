@@ -1,4 +1,5 @@
 use crate::core::config::OcrConfig;
+use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;
 use std::sync::{Arc, Mutex};
@@ -67,6 +68,7 @@ impl OcrBackend for Observer {
         let result = self.backend.process_image_owned(bytes, config).await;
         self.records.lock().unwrap().push(serde_json::json!({
             "input_sha256":input_sha,"input_bytes":input_len,"config":config,
+            "source_dpi":crate::extraction::image::explicit_source_dpi_from_ocr_config(config),
             "runtime_max_content_size":config.security_limits.as_ref().map(|limits| limits.max_content_size),
             "actual_text":result.as_ref().ok().map(|document| &document.content),
             "error":result.as_ref().err().map(ToString::to_string)
@@ -75,22 +77,23 @@ impl OcrBackend for Observer {
     }
 }
 
-pub(super) fn install() -> Records {
-    crate::plugins::ensure_ocr_backends_initialized();
-    let backend = crate::plugins::registry::get_ocr_backend_registry()
+pub(super) fn install() -> (Arc<PluginSet>, Records) {
+    let plugins = PluginSet::cached_for_test();
+    let backend = plugins
+        .ocr()
         .read()
         .get("tesseract")
         .expect("real compiled-in Tesseract, not a mock");
     assert!(matches!(backend.backend_type(), OcrBackendType::Tesseract));
     assert_eq!(backend.version(), "5.5.5");
-    crate::plugins::unregister_ocr_backend("tesseract").unwrap();
     let records = Arc::new(Mutex::new(Vec::new()));
-    crate::plugins::register_ocr_backend(Arc::new(Observer {
-        backend,
-        records: records.clone(),
-    }))
-    .unwrap();
-    records
+    plugins
+        .replace_ocr_backend(Arc::new(Observer {
+            backend,
+            records: records.clone(),
+        }))
+        .expect("the observer replaces Tesseract");
+    (Arc::new(plugins), records)
 }
 
 pub(super) fn assert_policy(records: &Records, cap: usize, directory: &std::path::Path) {
@@ -110,18 +113,13 @@ pub(super) fn assert_policy(records: &Records, cap: usize, directory: &std::path
         assert_eq!(config["tessdata_path"], serde_json::json!(directory));
         assert_eq!(call["runtime_max_content_size"], cap);
         assert_eq!(config["backend_options"]["use_cache"], false);
-        assert!(config["backend_options"]["source_dpi"].as_f64().unwrap() > 0.0);
-        let preprocessing = &config["tesseract_config"]["preprocessing"];
+        assert!(call["source_dpi"].as_f64().unwrap() > 0.0);
+        assert_eq!(config["auto_rotate"], serde_json::Value::Null);
+        let preprocessing = &config["preprocessing"];
         assert_eq!(preprocessing["target_dpi"], 300);
         assert_eq!(preprocessing["binarization_method"], "none");
         assert_eq!(preprocessing["contrast_enhance"], true);
-        for field in [
-            "auto_rotate",
-            "deskew",
-            "denoise",
-            "invert_colors",
-            "normalize_shaded_rows",
-        ] {
+        for field in ["deskew", "denoise", "invert_colors", "normalize_shaded_rows"] {
             assert_eq!(preprocessing[field], false);
         }
     }

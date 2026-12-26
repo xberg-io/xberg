@@ -11,6 +11,8 @@ on:
       - "tools/**"
       - "docs-site/**"
       - "scripts/**"
+      - "docker/**"
+      - ".dockerignore"
       - "*.toml"
       - "*.yaml"
       - "*.yml"
@@ -40,7 +42,8 @@ on:
 
 concurrency:
   group: ci-lint-${{ github.ref }}
-  cancel-in-progress: true
+  # A push never cancels a running one; only a manual dispatch does. ~keep
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
@@ -81,10 +84,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: true
-      - name: Install Python and uv
+      - name: Install Python, uv and Ruby
         uses: xberg-io/actions/setup-mise@v1
         with:
-          install-args: python uv
+          install-args: python uv ruby
       - name: Resolve the mise Python version
         id: mise-python
         shell: bash

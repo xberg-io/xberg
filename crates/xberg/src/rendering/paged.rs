@@ -13,6 +13,40 @@ impl PageSegments {
     pub(crate) fn is_empty(&self) -> bool {
         self.ranges.is_empty()
     }
+
+    /// One byte range for each page, in text order, the last one reaching the end of the text.
+    /// The note definitions after the body return to earlier pages and stay in the last range.
+    /// `None` when the pages are otherwise out of order.
+    #[cfg(feature = "chunking")]
+    pub(crate) fn page_boundaries(&self, content_len: usize) -> Option<Vec<crate::types::PageBoundary>> {
+        let mut runs: Vec<(usize, usize, u32)> = self
+            .ranges
+            .iter()
+            .flat_map(|(&page, ranges)| ranges.iter().map(move |&(start, end)| (start, end, page)))
+            .collect();
+        runs.sort_unstable();
+        let mut boundaries: Vec<crate::types::PageBoundary> = Vec::new();
+        let mut in_definitions = false;
+        for (byte_start, byte_end, page_number) in runs {
+            match boundaries.last_mut() {
+                Some(last) if last.page_number == page_number && !in_definitions => last.byte_end = byte_end,
+                Some(last) if page_number <= last.page_number => {
+                    if !boundaries.iter().any(|boundary| boundary.page_number == page_number) {
+                        return None;
+                    }
+                    in_definitions = true;
+                }
+                _ if in_definitions => return None,
+                _ => boundaries.push(crate::types::PageBoundary {
+                    page_number,
+                    byte_start,
+                    byte_end,
+                }),
+            }
+        }
+        boundaries.last_mut()?.byte_end = content_len;
+        Some(boundaries)
+    }
 }
 
 /// The markers that bracket a rendered run inserted into a comrak output.
@@ -153,4 +187,47 @@ pub(crate) fn page_content(content: &str, segments: &PageSegments, page: u32) ->
     out.push_str(trimmed);
     out.push('\n');
     Some(out)
+}
+
+#[cfg(all(test, feature = "chunking"))]
+mod tests {
+    use super::*;
+
+    fn boundaries(ranges: &[(u32, &[(usize, usize)])]) -> Option<Vec<(u32, usize, usize)>> {
+        let segments = PageSegments {
+            ranges: ranges.iter().map(|&(page, ranges)| (page, ranges.to_vec())).collect(),
+        };
+        let boundaries = segments.page_boundaries(100)?;
+        Some(
+            boundaries
+                .iter()
+                .map(|b| (b.page_number, b.byte_start, b.byte_end))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn definitions_after_the_body_stay_in_the_last_page() {
+        assert_eq!(
+            boundaries(&[(1, &[(0, 10), (30, 40)]), (2, &[(10, 30), (40, 50)])]),
+            Some(vec![(1, 0, 10), (2, 10, 100)])
+        );
+    }
+
+    #[test]
+    fn adjacent_runs_of_a_page_are_one_range() {
+        assert_eq!(
+            boundaries(&[(1, &[(0, 10), (10, 20)]), (2, &[(20, 30)])]),
+            Some(vec![(1, 0, 20), (2, 20, 100)])
+        );
+    }
+
+    #[test]
+    fn pages_out_of_order_have_no_boundaries() {
+        assert_eq!(boundaries(&[(1, &[(10, 20)]), (2, &[(0, 10)])]), None);
+        assert_eq!(
+            boundaries(&[(1, &[(0, 10), (20, 30)]), (2, &[(10, 20)]), (3, &[(30, 40)])]),
+            None
+        );
+    }
 }

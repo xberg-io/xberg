@@ -4,7 +4,7 @@
 //! error handling, and cleanup with real file extraction.
 
 mod helpers;
-use helpers::extract_uri_document_blocking;
+use helpers::{extract_bytes_document_blocking, extract_uri_document_blocking};
 
 use async_trait::async_trait;
 use serial_test::serial;
@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use xberg::core::config::ExtractionConfig;
 use xberg::core::pipeline::clear_processor_cache;
 use xberg::plugins::registry::get_post_processor_registry;
-use xberg::plugins::{Plugin, PostProcessor, ProcessingStage};
+use xberg::plugins::{FailurePolicy, Plugin, PostProcessor, ProcessingStage};
 use xberg::types::ExtractedDocument;
 use xberg::{Result, XbergError};
 
@@ -157,6 +157,10 @@ impl Plugin for FailingProcessor {
 
 #[async_trait]
 impl PostProcessor for FailingProcessor {
+    fn failure_policy(&self) -> FailurePolicy {
+        FailurePolicy::Fatal
+    }
+
     async fn process(&self, _result: &mut ExtractedDocument, _config: &ExtractionConfig) -> Result<()> {
         Err(XbergError::Plugin {
             message: "Processor intentionally failed".to_string(),
@@ -463,10 +467,9 @@ fn test_postprocessor_error_handling() {
     let config = ExtractionConfig::default();
     let result = extract_uri_document_blocking(test_file, None, &config);
 
-    // NOTE: Plugin errors now bubble up and fail the extraction (design change)
     assert!(
         result.is_err(),
-        "Extraction should fail when postprocessor returns Plugin error"
+        "Extraction should fail when a fatal postprocessor returns an error"
     );
 
     match result {
@@ -597,4 +600,113 @@ fn test_postprocessor_preserves_mime_type() {
         let mut reg = registry.write();
         reg.shutdown_all().expect("Operation failed");
     }
+}
+
+struct DefaultPolicyProcessor;
+
+impl Plugin for DefaultPolicyProcessor {
+    fn name(&self) -> &str {
+        "x"
+    }
+
+    fn version(&self) -> String {
+        "1.0.0".to_string()
+    }
+
+    fn initialize(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn shutdown(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl PostProcessor for DefaultPolicyProcessor {
+    async fn process(&self, _result: &mut ExtractedDocument, _config: &ExtractionConfig) -> Result<()> {
+        Err(XbergError::Plugin {
+            message: "boom".to_string(),
+            plugin_name: "x".to_string(),
+        })
+    }
+
+    fn processing_stage(&self) -> ProcessingStage {
+        ProcessingStage::Early
+    }
+}
+
+struct FatalPolicyProcessor;
+
+impl Plugin for FatalPolicyProcessor {
+    fn name(&self) -> &str {
+        "fatal-policy"
+    }
+
+    fn version(&self) -> String {
+        "1.0.0".to_string()
+    }
+
+    fn initialize(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn shutdown(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl PostProcessor for FatalPolicyProcessor {
+    async fn process(&self, _result: &mut ExtractedDocument, _config: &ExtractionConfig) -> Result<()> {
+        Err(XbergError::Other("boom".to_string()))
+    }
+
+    fn processing_stage(&self) -> ProcessingStage {
+        ProcessingStage::Early
+    }
+
+    fn failure_policy(&self) -> FailurePolicy {
+        FailurePolicy::Fatal
+    }
+}
+
+fn extract_with_processor(processor: Arc<dyn PostProcessor>) -> Result<ExtractedDocument> {
+    clear_processor_registry_and_cache();
+    let registry = get_post_processor_registry();
+    registry.write().register(processor).expect("Operation failed");
+
+    let config = ExtractionConfig {
+        use_cache: false,
+        ..Default::default()
+    };
+    let result = extract_bytes_document_blocking(b"some text", "text/plain", &config);
+
+    registry.write().shutdown_all().expect("Operation failed");
+    result
+}
+
+#[serial]
+#[test]
+fn test_default_failure_policy_turns_a_plugin_error_into_a_warning() {
+    let document = extract_with_processor(Arc::new(DefaultPolicyProcessor)).expect("a warning, not a failure");
+
+    let messages: Vec<&str> = document
+        .processing_warnings
+        .iter()
+        .filter(|warning| warning.source == "x")
+        .map(|warning| &*warning.message)
+        .collect();
+    assert_eq!(messages, ["Plugin error in 'x': boom"]);
+}
+
+#[serial]
+#[test]
+fn test_fatal_failure_policy_fails_the_extraction_with_the_processor_error() {
+    let error = extract_with_processor(Arc::new(FatalPolicyProcessor)).expect_err("a fatal processor must abort");
+
+    assert!(
+        matches!(&error, XbergError::Other(message) if message == "boom"),
+        "{error:?}"
+    );
 }

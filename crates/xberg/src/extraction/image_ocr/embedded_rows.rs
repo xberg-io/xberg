@@ -67,7 +67,7 @@ fn owns_stock_table_lines(document: &ExtractedDocument) -> bool {
     let Some((header, body)) = table.cells.split_first() else {
         return false;
     };
-    if !document.processing_warnings.is_empty()
+    if !crate::ocr_metadata_keys::is_clean_read(&document.processing_warnings)
         || document.content.len() > MAX_PLAIN_TEXT_BYTES
         || document.content.split_whitespace().count() > MAX_PLAIN_WORDS
         || table.cells.len() > MAX_PLAIN_WORDS
@@ -131,7 +131,7 @@ fn matches_stock_table_line(text: &str, cells: &[String], header: bool) -> bool 
 }
 
 pub(super) fn assemble(document: &ExtractedDocument) -> Option<String> {
-    if !document.processing_warnings.is_empty() {
+    if !crate::ocr_metadata_keys::is_clean_read(&document.processing_warnings) {
         return None;
     }
     if let [table] = document.tables.as_slice()
@@ -147,7 +147,7 @@ pub(super) fn assemble(document: &ExtractedDocument) -> Option<String> {
 }
 
 fn assemble_words(document: &ExtractedDocument, max_words: usize) -> Option<String> {
-    if !document.processing_warnings.is_empty() {
+    if !crate::ocr_metadata_keys::is_clean_read(&document.processing_warnings) {
         return None;
     }
     let words = document
@@ -373,6 +373,31 @@ mod tests {
             assemble_words(ledger()).as_deref(),
             Some("Item Count Budget Change\nSnow ... 12 300 (4)\nField ... 12 300 (4)\nWater ... 12 300 (4)")
         );
+    }
+
+    #[test]
+    fn only_a_failed_orientation_check_leaves_a_read_fit_for_row_assembly() {
+        let mut words = ledger();
+        words.sort_by_key(|word| Word::from_element(word).unwrap().left);
+        let content = words
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let warned = |message: &'static str| ExtractedDocument {
+            content: content.clone(),
+            ocr_elements: Some(words.clone()),
+            processing_warnings: vec![crate::types::ProcessingWarning {
+                source: "tesseract".into(),
+                message: message.into(),
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            assemble(&warned(crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_WARNING)).as_deref(),
+            Some("Item Count Budget Change\nSnow ... 12 300 (4)\nField ... 12 300 (4)\nWater ... 12 300 (4)")
+        );
+        assert_eq!(assemble(&warned("2 words were dropped")), None);
     }
 
     #[test]

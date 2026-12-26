@@ -1,7 +1,7 @@
 use crate::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
 use crate::extractors::security::SecurityLimits;
 use crate::ocr::preprocessing::geometry_evidence::WordInventory;
-use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+use crate::ocr_receipt::OcrReadReceipt;
 use crate::types::document_structure::ContentLayer;
 use crate::types::formats::OcrTableBoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, RelationshipTarget};
@@ -16,6 +16,8 @@ pub(super) struct CaptionRewrite {
     cells: Vec<Vec<String>>,
     bounds: BoundingBox,
     frame: (u32, u32),
+    /// The MediaBox corner of the bound page, which `bounds` includes.
+    page_origin: (f64, f64),
 }
 
 pub(super) fn eligible(config: &ExtractionConfig) -> bool {
@@ -23,16 +25,18 @@ pub(super) fn eligible(config: &ExtractionConfig) -> bool {
     if config.layout.is_some() {
         return false;
     }
-    !config.use_cache
-        && config.output_format == OutputFormat::Plain
+    // The rewrite turns a detected grid into prose and moves no word in or out. It is verified
+    // for Plain output only, where the rendered bytes stay the same; in a structured format it
+    // would replace a table block, which is not verified. ~keep
+    config.output_format == OutputFormat::Plain
         && config.redaction.is_none()
         && !crate::image::dpi::images_block_is_set(config.images.as_ref())
         && config.ocr.as_ref().is_some_and(|ocr| {
             ocr.tesseract_config.is_none()
+                && ocr.preprocessing.is_none()
                 && ocr.element_config.is_none()
                 && !ocr.numeric_repair
-                && ocr.auto_rotate != Some(true)
-                && ocr.effective_tesseract_language() == ["eng"]
+                && ocr.tesseract_languages() == ["eng"]
         })
 }
 
@@ -59,10 +63,8 @@ pub(super) fn capture(
     {
         return None;
     }
-    let metadata = &result.metadata.additional;
-    if metadata.get("psm")?.as_str()? != "11"
-        || metadata.get(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)?.as_u64()? != u64::from(frame.0)
-        || metadata.get(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)?.as_u64()? != u64::from(frame.1)
+    if crate::ocr_receipt::psm_text(&result.metadata)? != "11"
+        || OcrReadReceipt::from_metadata(&result.metadata).processed_size != Some(frame)
     {
         return None;
     }
@@ -96,6 +98,7 @@ pub(super) fn capture(
                 cells: table.cells.clone(),
                 bounds: *bounds,
                 frame,
+                page_origin: (0.0, 0.0),
             },
             proof.paint,
         )
@@ -181,6 +184,10 @@ impl CaptionRewrite {
             page_box,
         );
         self.bounds = geometry.bounding_box?;
+        self.page_origin = (
+            f64::from(page_box.llx.min(page_box.urx)),
+            f64::from(page_box.lly.min(page_box.ury)),
+        );
         Some(self)
     }
 
@@ -257,6 +264,14 @@ impl CaptionRewrite {
         let node = &mut document.elements[owner];
         node.kind = ElementKind::Paragraph;
         node.text = plain;
+        // A table's box is in user space; a text box of an OCR read starts at the MediaBox corner. ~keep
+        let (x, y) = self.page_origin;
+        node.bbox = Some(BoundingBox {
+            x0: self.bounds.x0 - x,
+            y0: self.bounds.y0 - y,
+            x1: self.bounds.x1 - x,
+            y1: self.bounds.y1 - y,
+        });
         for element in &mut document.elements {
             if let ElementKind::Table { table_index } = &mut element.kind
                 && *table_index as usize > index
@@ -271,7 +286,21 @@ impl CaptionRewrite {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
     use crate::types::internal::InternalElement;
+
+    #[test]
+    fn caching_does_not_change_whether_a_caption_can_be_rewritten() {
+        for use_cache in [false, true] {
+            let config = ExtractionConfig {
+                use_cache,
+                output_format: OutputFormat::Plain,
+                ocr: Some(OcrConfig::default()),
+                ..Default::default()
+            };
+            assert!(eligible(&config), "use_cache={use_cache}");
+        }
+    }
 
     fn document() -> (InternalDocument, CaptionRewrite, String) {
         let cells = vec![
@@ -290,6 +319,7 @@ mod tests {
                 y1: 20.0,
             },
             frame: (100, 100),
+            page_origin: (0.0, 0.0),
         };
         let mut document = InternalDocument::new("pdf");
         let table_index = document.push_table(Table {
@@ -315,6 +345,22 @@ mod tests {
     }
 
     #[test]
+    fn a_rotation_request_keeps_the_caption_rewrite() {
+        for auto_rotate in [None, Some(false), Some(true)] {
+            let config = ExtractionConfig {
+                use_cache: false,
+                output_format: OutputFormat::Plain,
+                ocr: Some(OcrConfig {
+                    auto_rotate,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            assert!(eligible(&config), "{auto_rotate:?}");
+        }
+    }
+
+    #[test]
     fn replaces_caption_in_place_and_keeps_a_distinct_numeric_table_and_plain_bytes() {
         let (mut doc, proof, mut page) = document();
         let initial = crate::rendering::render_plain(&doc);
@@ -326,6 +372,36 @@ mod tests {
         assert_eq!(serde_json::to_value(&doc.tables[0]).unwrap(), invoice);
         assert!(matches!(doc.elements[0].kind, ElementKind::Paragraph));
         assert!(matches!(doc.elements[1].kind, ElementKind::Table { table_index: 0 }));
+    }
+
+    #[test]
+    fn the_rewritten_paragraph_box_starts_at_the_media_box_corner() {
+        for lly in [0.0_f32, 100.0] {
+            let (mut doc, proof, mut page) = document();
+            let proof = proof
+                .bind_page(
+                    (100, 100),
+                    PageBoxPt {
+                        llx: 0.0,
+                        lly,
+                        urx: 100.0,
+                        ury: lly + 100.0,
+                    },
+                )
+                .expect("the raster of the read");
+            doc.tables[0].bounding_box = Some(proof.bounds);
+            doc.elements[0].bbox = Some(proof.bounds);
+
+            assert!(proof.apply(&mut doc, &mut page, 9).is_some());
+
+            let paragraph = BoundingBox {
+                x0: 5.0,
+                y0: 80.0,
+                x1: 50.0,
+                y1: 90.0,
+            };
+            assert_eq!(doc.elements[0].bbox, Some(paragraph), "lly {lly}");
+        }
     }
 
     fn captured_result() -> (ExtractedDocument, WordInventory, (u32, u32)) {

@@ -37,14 +37,14 @@ fn attach_page_handoff(document: &mut InternalDocument, reads: &[String]) -> Str
                 image_preprocessing: None,
                 hierarchy: None,
                 is_blank: Some(false),
-                layout_regions: None,
+                layout_regions: Vec::new(),
                 speaker_notes: None,
                 section_name: None,
                 sheet_name: None,
                 ocr_confidence: None,
                 native_content: None,
                 geometry: None,
-                viewports: None,
+                viewports: Vec::new(),
             })
             .collect(),
     );

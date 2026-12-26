@@ -63,22 +63,4 @@ impl DeepseekOCRProcessor {
     pub fn image_token_id(&self) -> u32 {
         self.image_token_id
     }
-
-    /// Get the model version.
-    #[must_use]
-    pub fn version(&self) -> usize {
-        self.version
-    }
-
-    /// Get the computation device.
-    #[must_use]
-    pub fn device(&self) -> &Device {
-        &self.device
-    }
-
-    /// Get the data type for tensors.
-    #[must_use]
-    pub fn dtype(&self) -> DType {
-        self.dtype
-    }
 }

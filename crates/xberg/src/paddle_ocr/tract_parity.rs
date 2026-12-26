@@ -40,7 +40,6 @@
 //!   prescribes — and end-to-end results as word multisets rather than ordered lines, because a
 //!   one-pixel box shift can reorder line grouping without changing a recognized character.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use xberg_paddle_ocr::angle_net::AngleNet;
@@ -49,7 +48,7 @@ use xberg_paddle_ocr::crnn_net::CrnnNet;
 use xberg_paddle_ocr::db_net::DbNet;
 use xberg_paddle_ocr::ocr_utils::OcrUtils;
 use xberg_paddle_ocr::scale_param::ScaleParam;
-use xberg_paddle_ocr::{Angle, InferenceBackend, PaddleOcrEngine, TextBox};
+use xberg_paddle_ocr::{Angle, DetectOptions, InferenceBackend, OcrResult, PaddleOcrEngine, TextBox};
 
 use crate::inference::tract_backend::{PARITY_REPO, parity_required, resolve_model};
 use crate::paddle_ocr::model_manager::HF_REPO_REVISION;
@@ -116,7 +115,7 @@ const PARITY_PAGES: &[ParityPage] = &[SPARSE_PAGE, DENSE_PAGE];
 /// Long-side target handed to [`ScaleParam::get_scale_param`] for the detector-level tests.
 const DETECTION_TARGET_SIDE: u32 = 640;
 /// Long-side limit for the end-to-end engine tests, and the white margin
-/// `PaddleOcrEngine::detect` adds on every side before scaling to it.
+/// `PaddleOcrEngine::detect_detailed` adds on every side before scaling to it.
 const E2E_MAX_SIDE_LEN: u32 = 640;
 const E2E_PADDING: u32 = 10;
 
@@ -132,8 +131,8 @@ const RECOGNITION_BATCH_SIZE: u32 = 1;
 /// Both are single-precision reductions over an entire network; ORT and tract fuse and order
 /// those reductions differently, so the last few mantissa bits are not expected to agree. The
 /// bound is far tighter than any decision boundary either score feeds (the classifier threshold
-/// is 0.9, the recognizer's angle-rollback threshold is a configurable ~0.6), so a divergence
-/// large enough to change behavior cannot hide under it.
+/// is 0.9, the default `drop_score` is 0.5), so a divergence large enough to change behavior
+/// cannot hide under it.
 const CONFIDENCE_TOLERANCE: f32 = 1e-3;
 
 /// Minimum intersection-over-union required between an ORT box and its tract counterpart.
@@ -189,12 +188,14 @@ fn parity_model(suffix: &str) -> Option<PathBuf> {
         return Some(pinned);
     }
     if parity_required() {
-        let downloaded = crate::model_download::hf_download_revision(PARITY_REPO, suffix, HF_REPO_REVISION)
-            .unwrap_or_else(|error| {
-                panic!(
-                    "XBERG_REQUIRE_TRACT_PARITY is set but downloading {suffix} at {HF_REPO_REVISION} failed: {error}"
-                )
-            });
+        let downloaded =
+            crate::model_download::hf_resolve_file(PARITY_REPO, suffix, Some(HF_REPO_REVISION), None, None)
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "XBERG_REQUIRE_TRACT_PARITY is set but downloading {suffix} at {HF_REPO_REVISION} failed: \
+                         {error}"
+                    )
+                });
         return Some(downloaded);
     }
     let resolved = resolve_model(PARITY_REPO, suffix);
@@ -344,12 +345,11 @@ fn should_decode_identical_text_on_both_engines_for_every_generation() {
             let ort = load_recognizer(InferenceBackend::Ort, &recognition, &dictionary);
             let tract = load_recognizer(InferenceBackend::Tract, &recognition, &dictionary);
 
-            let empty = HashMap::new();
             let ort_lines = ort
-                .get_text_lines(&crops, &empty, 0.0, RECOGNITION_BATCH_SIZE)
+                .get_text_lines(&crops, RECOGNITION_BATCH_SIZE)
                 .expect("ORT recognition must run");
             let tract_lines = tract
-                .get_text_lines(&crops, &empty, 0.0, RECOGNITION_BATCH_SIZE)
+                .get_text_lines(&crops, RECOGNITION_BATCH_SIZE)
                 .expect("tract recognition must run");
 
             let differing = ort_lines
@@ -604,19 +604,19 @@ fn compare_end_to_end_over(pages: &[ParityPage]) {
                     .unwrap_or_else(|error| panic!("{scope}: {backend:?} engine init: {error}"));
                 engine
             };
-            let run = |engine: &PaddleOcrEngine, backend: InferenceBackend| {
+            let run = |engine: &PaddleOcrEngine, backend: InferenceBackend| -> OcrResult {
+                let mut options = DetectOptions::new(
+                    E2E_PADDING,
+                    E2E_MAX_SIDE_LEN,
+                    BOX_SCORE_THRESHOLD,
+                    BOX_THRESHOLD,
+                    UN_CLIP_RATIO,
+                );
+                options.do_angle = true;
                 engine
-                    .detect(
-                        &page,
-                        E2E_PADDING,
-                        E2E_MAX_SIDE_LEN,
-                        BOX_SCORE_THRESHOLD,
-                        BOX_THRESHOLD,
-                        UN_CLIP_RATIO,
-                        true,
-                        false,
-                    )
+                    .detect_detailed(&page, &options, &|| false)
                     .unwrap_or_else(|error| panic!("{scope}: {backend:?} end-to-end detect: {error}"))
+                    .into()
             };
 
             let ort_result = run(&build(InferenceBackend::Ort), InferenceBackend::Ort);

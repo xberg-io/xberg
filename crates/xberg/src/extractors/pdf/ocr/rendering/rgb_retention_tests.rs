@@ -16,7 +16,8 @@ fn selected_page_retains_only_the_rgb_pixels_consumed_by_ocr() {
     .unwrap();
     let limits = crate::extractors::security::SecurityLimits::default();
     let rotations = crate::pdf::render::get_page_rotations(&document, 1);
-    let (rendered, _) = crate::pdf::render::render_pdf_ocr_page_with_dpi(&document, 0, None, &limits).unwrap();
+    let (rendered, _) =
+        crate::pdf::render::render_pdf_ocr_page_with_dpi(&document, 0, None, &limits, &mut Vec::new()).unwrap();
     let (png, width, height) = crate::pdf::render::normalize_rendered_page_for_ocr_with_security_limits(
         rendered.data,
         rendered.width,
@@ -28,7 +29,8 @@ fn selected_page_retains_only_the_rgb_pixels_consumed_by_ocr() {
     let original = crate::extraction::image_decode::decode_standard_image_with_security_limits(&png, &limits).unwrap();
     assert!(original.to_rgba8().pixels().all(|pixel| pixel[3] == 255));
     let expected_rgb = original.to_rgb8();
-    let ((index, retained), _) = render_one_selected_page(&document, rotations[0], 0, &limits, None, None).unwrap();
+    let ((index, retained), _) =
+        render_one_selected_page(&document, rotations[0], 0, &limits, None, None, &mut Vec::new()).unwrap();
     assert_eq!(index, 0);
     assert_eq!((retained.width(), retained.height()), (width, height));
     assert_eq!(retained.to_rgb8(), expected_rgb);
@@ -123,7 +125,8 @@ fn full_route_page_is_an_unencoded_raster_equal_to_the_png_route_page() {
     assert!(!raster.is_encoded(), "rendering a page must not PNG-encode it");
     assert_eq!((raster.width(), raster.height()), (width, height));
 
-    let (rendered, _) = crate::pdf::render::render_pdf_ocr_page_with_dpi(&document, 0, None, &limits).unwrap();
+    let (rendered, _) =
+        crate::pdf::render::render_pdf_ocr_page_with_dpi(&document, 0, None, &limits, &mut Vec::new()).unwrap();
     let (png, w, h) = crate::pdf::render::normalize_rendered_page_for_ocr_with_security_limits(
         rendered.data,
         rendered.width,

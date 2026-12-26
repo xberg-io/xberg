@@ -38,24 +38,43 @@
     "c/contract/config_quality_enabled.md",
     "c/contract/config_security_limits.md",
     "c/contract/config_tree_sitter.md",
+    "c/contract/embed_multi_vector.md",
+    "c/contract/embed_texts.md",
     "c/contract/metadata_access.md",
     "c/contract/ocr_basic_config.md",
     "c/contract/output_format_bytes_markdown.md",
     "c/contract/output_format_markdown.md",
+    "c/contract/rerank.md",
     "c/contract/table_access.md",
+    "c/error/error_captioning_max_images_zero.md",
     "c/error/error_empty_bytes.md",
     "c/error/error_empty_mime.md",
+    "c/error/error_encrypted_office.md",
     "c/error/error_extract_input_conflicting_ocr.md",
     "c/error/error_invalid_mime_format.md",
+    "c/error/error_page_classification_max_pages_zero.md",
+    "c/error/error_translation_max_segment_chars_zero.md",
+    "c/error/error_unknown_output_format.md",
     "c/error/error_unsupported_mime.md",
     "c/extract/extract_bytes_input.md",
     "c/extract/extract_bytes_input_empty_mime.md",
     "c/extract/extract_bytes_input_invalid_mime.md",
     "c/format_specific/format_docx_equations.md",
     "c/format_specific/format_docx_standalone.md",
+    "c/format_specific/format_fods.md",
+    "c/format_specific/format_fodt.md",
     "c/format_specific/format_hwpx_standalone.md",
+    "c/format_specific/format_ics.md",
+    "c/format_specific/format_mhtml.md",
+    "c/format_specific/format_odg.md",
+    "c/format_specific/format_ott.md",
     "c/format_specific/format_pdf_text.md",
     "c/format_specific/format_pptx.md",
+    "c/format_specific/format_srt.md",
+    "c/format_specific/format_tar_bz2.md",
+    "c/format_specific/format_tar_xz.md",
+    "c/format_specific/format_tar_zst.md",
+    "c/format_specific/format_vcf.md",
     "c/format_specific/format_xlsx.md",
     "c/language-detection/language_detection_config.md",
     "c/language-detection/language_detection_multilingual.md",
@@ -68,6 +87,7 @@
     "c/pdf/pdf_page_count_password.md",
     "c/pdf/pdf_page_count_valid.md",
     "c/pdf/pdf_page_count_wrong_password.md",
+    "c/plugin_api/clear_engine_caches.md",
     "c/plugin_api/clear_reranker_backends.md",
     "c/plugin_api/embedding_backends_clear.md",
     "c/plugin_api/embedding_backends_list.md",
@@ -143,24 +163,43 @@
     "csharp/contract/config_quality_enabled.md",
     "csharp/contract/config_security_limits.md",
     "csharp/contract/config_tree_sitter.md",
+    "csharp/contract/embed_multi_vector.md",
+    "csharp/contract/embed_texts.md",
     "csharp/contract/metadata_access.md",
     "csharp/contract/ocr_basic_config.md",
     "csharp/contract/output_format_bytes_markdown.md",
     "csharp/contract/output_format_markdown.md",
+    "csharp/contract/rerank.md",
     "csharp/contract/table_access.md",
+    "csharp/error/error_captioning_max_images_zero.md",
     "csharp/error/error_empty_bytes.md",
     "csharp/error/error_empty_mime.md",
+    "csharp/error/error_encrypted_office.md",
     "csharp/error/error_extract_input_conflicting_ocr.md",
     "csharp/error/error_invalid_mime_format.md",
+    "csharp/error/error_page_classification_max_pages_zero.md",
+    "csharp/error/error_translation_max_segment_chars_zero.md",
+    "csharp/error/error_unknown_output_format.md",
     "csharp/error/error_unsupported_mime.md",
     "csharp/extract/extract_bytes_input.md",
     "csharp/extract/extract_bytes_input_empty_mime.md",
     "csharp/extract/extract_bytes_input_invalid_mime.md",
     "csharp/format_specific/format_docx_equations.md",
     "csharp/format_specific/format_docx_standalone.md",
+    "csharp/format_specific/format_fods.md",
+    "csharp/format_specific/format_fodt.md",
     "csharp/format_specific/format_hwpx_standalone.md",
+    "csharp/format_specific/format_ics.md",
+    "csharp/format_specific/format_mhtml.md",
+    "csharp/format_specific/format_odg.md",
+    "csharp/format_specific/format_ott.md",
     "csharp/format_specific/format_pdf_text.md",
     "csharp/format_specific/format_pptx.md",
+    "csharp/format_specific/format_srt.md",
+    "csharp/format_specific/format_tar_bz2.md",
+    "csharp/format_specific/format_tar_xz.md",
+    "csharp/format_specific/format_tar_zst.md",
+    "csharp/format_specific/format_vcf.md",
     "csharp/format_specific/format_xlsx.md",
     "csharp/language-detection/language_detection_config.md",
     "csharp/language-detection/language_detection_multilingual.md",
@@ -173,6 +212,7 @@
     "csharp/pdf/pdf_page_count_password.md",
     "csharp/pdf/pdf_page_count_valid.md",
     "csharp/pdf/pdf_page_count_wrong_password.md",
+    "csharp/plugin_api/clear_engine_caches.md",
     "csharp/plugin_api/clear_reranker_backends.md",
     "csharp/plugin_api/embedding_backends_clear.md",
     "csharp/plugin_api/embedding_backends_list.md",
@@ -248,24 +288,41 @@
     "dart/contract/config_quality_enabled.md",
     "dart/contract/config_security_limits.md",
     "dart/contract/config_tree_sitter.md",
+    "dart/contract/embed_texts.md",
     "dart/contract/metadata_access.md",
     "dart/contract/ocr_basic_config.md",
     "dart/contract/output_format_bytes_markdown.md",
     "dart/contract/output_format_markdown.md",
     "dart/contract/table_access.md",
+    "dart/error/error_captioning_max_images_zero.md",
     "dart/error/error_empty_bytes.md",
     "dart/error/error_empty_mime.md",
+    "dart/error/error_encrypted_office.md",
     "dart/error/error_extract_input_conflicting_ocr.md",
     "dart/error/error_invalid_mime_format.md",
+    "dart/error/error_page_classification_max_pages_zero.md",
+    "dart/error/error_translation_max_segment_chars_zero.md",
+    "dart/error/error_unknown_output_format.md",
     "dart/error/error_unsupported_mime.md",
     "dart/extract/extract_bytes_input.md",
     "dart/extract/extract_bytes_input_empty_mime.md",
     "dart/extract/extract_bytes_input_invalid_mime.md",
     "dart/format_specific/format_docx_equations.md",
     "dart/format_specific/format_docx_standalone.md",
+    "dart/format_specific/format_fods.md",
+    "dart/format_specific/format_fodt.md",
     "dart/format_specific/format_hwpx_standalone.md",
+    "dart/format_specific/format_ics.md",
+    "dart/format_specific/format_mhtml.md",
+    "dart/format_specific/format_odg.md",
+    "dart/format_specific/format_ott.md",
     "dart/format_specific/format_pdf_text.md",
     "dart/format_specific/format_pptx.md",
+    "dart/format_specific/format_srt.md",
+    "dart/format_specific/format_tar_bz2.md",
+    "dart/format_specific/format_tar_xz.md",
+    "dart/format_specific/format_tar_zst.md",
+    "dart/format_specific/format_vcf.md",
     "dart/format_specific/format_xlsx.md",
     "dart/language-detection/language_detection_config.md",
     "dart/language-detection/language_detection_multilingual.md",
@@ -278,6 +335,7 @@
     "dart/pdf/pdf_page_count_password.md",
     "dart/pdf/pdf_page_count_valid.md",
     "dart/pdf/pdf_page_count_wrong_password.md",
+    "dart/plugin_api/clear_engine_caches.md",
     "dart/plugin_api/clear_reranker_backends.md",
     "dart/plugin_api/embedding_backends_clear.md",
     "dart/plugin_api/embedding_backends_list.md",
@@ -353,24 +411,43 @@
     "elixir/contract/config_quality_enabled.md",
     "elixir/contract/config_security_limits.md",
     "elixir/contract/config_tree_sitter.md",
+    "elixir/contract/embed_multi_vector.md",
+    "elixir/contract/embed_texts.md",
     "elixir/contract/metadata_access.md",
     "elixir/contract/ocr_basic_config.md",
     "elixir/contract/output_format_bytes_markdown.md",
     "elixir/contract/output_format_markdown.md",
+    "elixir/contract/rerank.md",
     "elixir/contract/table_access.md",
+    "elixir/error/error_captioning_max_images_zero.md",
     "elixir/error/error_empty_bytes.md",
     "elixir/error/error_empty_mime.md",
+    "elixir/error/error_encrypted_office.md",
     "elixir/error/error_extract_input_conflicting_ocr.md",
     "elixir/error/error_invalid_mime_format.md",
+    "elixir/error/error_page_classification_max_pages_zero.md",
+    "elixir/error/error_translation_max_segment_chars_zero.md",
+    "elixir/error/error_unknown_output_format.md",
     "elixir/error/error_unsupported_mime.md",
     "elixir/extract/extract_bytes_input.md",
     "elixir/extract/extract_bytes_input_empty_mime.md",
     "elixir/extract/extract_bytes_input_invalid_mime.md",
     "elixir/format_specific/format_docx_equations.md",
     "elixir/format_specific/format_docx_standalone.md",
+    "elixir/format_specific/format_fods.md",
+    "elixir/format_specific/format_fodt.md",
     "elixir/format_specific/format_hwpx_standalone.md",
+    "elixir/format_specific/format_ics.md",
+    "elixir/format_specific/format_mhtml.md",
+    "elixir/format_specific/format_odg.md",
+    "elixir/format_specific/format_ott.md",
     "elixir/format_specific/format_pdf_text.md",
     "elixir/format_specific/format_pptx.md",
+    "elixir/format_specific/format_srt.md",
+    "elixir/format_specific/format_tar_bz2.md",
+    "elixir/format_specific/format_tar_xz.md",
+    "elixir/format_specific/format_tar_zst.md",
+    "elixir/format_specific/format_vcf.md",
     "elixir/format_specific/format_xlsx.md",
     "elixir/language-detection/language_detection_config.md",
     "elixir/language-detection/language_detection_multilingual.md",
@@ -383,6 +460,7 @@
     "elixir/pdf/pdf_page_count_password.md",
     "elixir/pdf/pdf_page_count_valid.md",
     "elixir/pdf/pdf_page_count_wrong_password.md",
+    "elixir/plugin_api/clear_engine_caches.md",
     "elixir/plugin_api/clear_reranker_backends.md",
     "elixir/plugin_api/embedding_backends_clear.md",
     "elixir/plugin_api/embedding_backends_list.md",
@@ -458,24 +536,43 @@
     "go/contract/config_quality_enabled.md",
     "go/contract/config_security_limits.md",
     "go/contract/config_tree_sitter.md",
+    "go/contract/embed_multi_vector.md",
+    "go/contract/embed_texts.md",
     "go/contract/metadata_access.md",
     "go/contract/ocr_basic_config.md",
     "go/contract/output_format_bytes_markdown.md",
     "go/contract/output_format_markdown.md",
+    "go/contract/rerank.md",
     "go/contract/table_access.md",
+    "go/error/error_captioning_max_images_zero.md",
     "go/error/error_empty_bytes.md",
     "go/error/error_empty_mime.md",
+    "go/error/error_encrypted_office.md",
     "go/error/error_extract_input_conflicting_ocr.md",
     "go/error/error_invalid_mime_format.md",
+    "go/error/error_page_classification_max_pages_zero.md",
+    "go/error/error_translation_max_segment_chars_zero.md",
+    "go/error/error_unknown_output_format.md",
     "go/error/error_unsupported_mime.md",
     "go/extract/extract_bytes_input.md",
     "go/extract/extract_bytes_input_empty_mime.md",
     "go/extract/extract_bytes_input_invalid_mime.md",
     "go/format_specific/format_docx_equations.md",
     "go/format_specific/format_docx_standalone.md",
+    "go/format_specific/format_fods.md",
+    "go/format_specific/format_fodt.md",
     "go/format_specific/format_hwpx_standalone.md",
+    "go/format_specific/format_ics.md",
+    "go/format_specific/format_mhtml.md",
+    "go/format_specific/format_odg.md",
+    "go/format_specific/format_ott.md",
     "go/format_specific/format_pdf_text.md",
     "go/format_specific/format_pptx.md",
+    "go/format_specific/format_srt.md",
+    "go/format_specific/format_tar_bz2.md",
+    "go/format_specific/format_tar_xz.md",
+    "go/format_specific/format_tar_zst.md",
+    "go/format_specific/format_vcf.md",
     "go/format_specific/format_xlsx.md",
     "go/language-detection/language_detection_config.md",
     "go/language-detection/language_detection_multilingual.md",
@@ -488,6 +585,7 @@
     "go/pdf/pdf_page_count_password.md",
     "go/pdf/pdf_page_count_valid.md",
     "go/pdf/pdf_page_count_wrong_password.md",
+    "go/plugin_api/clear_engine_caches.md",
     "go/plugin_api/clear_reranker_backends.md",
     "go/plugin_api/embedding_backends_clear.md",
     "go/plugin_api/embedding_backends_list.md",
@@ -563,24 +661,43 @@
     "java/contract/config_quality_enabled.md",
     "java/contract/config_security_limits.md",
     "java/contract/config_tree_sitter.md",
+    "java/contract/embed_multi_vector.md",
+    "java/contract/embed_texts.md",
     "java/contract/metadata_access.md",
     "java/contract/ocr_basic_config.md",
     "java/contract/output_format_bytes_markdown.md",
     "java/contract/output_format_markdown.md",
+    "java/contract/rerank.md",
     "java/contract/table_access.md",
+    "java/error/error_captioning_max_images_zero.md",
     "java/error/error_empty_bytes.md",
     "java/error/error_empty_mime.md",
+    "java/error/error_encrypted_office.md",
     "java/error/error_extract_input_conflicting_ocr.md",
     "java/error/error_invalid_mime_format.md",
+    "java/error/error_page_classification_max_pages_zero.md",
+    "java/error/error_translation_max_segment_chars_zero.md",
+    "java/error/error_unknown_output_format.md",
     "java/error/error_unsupported_mime.md",
     "java/extract/extract_bytes_input.md",
     "java/extract/extract_bytes_input_empty_mime.md",
     "java/extract/extract_bytes_input_invalid_mime.md",
     "java/format_specific/format_docx_equations.md",
     "java/format_specific/format_docx_standalone.md",
+    "java/format_specific/format_fods.md",
+    "java/format_specific/format_fodt.md",
     "java/format_specific/format_hwpx_standalone.md",
+    "java/format_specific/format_ics.md",
+    "java/format_specific/format_mhtml.md",
+    "java/format_specific/format_odg.md",
+    "java/format_specific/format_ott.md",
     "java/format_specific/format_pdf_text.md",
     "java/format_specific/format_pptx.md",
+    "java/format_specific/format_srt.md",
+    "java/format_specific/format_tar_bz2.md",
+    "java/format_specific/format_tar_xz.md",
+    "java/format_specific/format_tar_zst.md",
+    "java/format_specific/format_vcf.md",
     "java/format_specific/format_xlsx.md",
     "java/language-detection/language_detection_config.md",
     "java/language-detection/language_detection_multilingual.md",
@@ -593,6 +710,7 @@
     "java/pdf/pdf_page_count_password.md",
     "java/pdf/pdf_page_count_valid.md",
     "java/pdf/pdf_page_count_wrong_password.md",
+    "java/plugin_api/clear_engine_caches.md",
     "java/plugin_api/clear_reranker_backends.md",
     "java/plugin_api/embedding_backends_clear.md",
     "java/plugin_api/embedding_backends_list.md",
@@ -668,24 +786,41 @@
     "kotlin-android/contract/config_quality_enabled.md",
     "kotlin-android/contract/config_security_limits.md",
     "kotlin-android/contract/config_tree_sitter.md",
+    "kotlin-android/contract/embed_texts.md",
     "kotlin-android/contract/metadata_access.md",
     "kotlin-android/contract/ocr_basic_config.md",
     "kotlin-android/contract/output_format_bytes_markdown.md",
     "kotlin-android/contract/output_format_markdown.md",
     "kotlin-android/contract/table_access.md",
+    "kotlin-android/error/error_captioning_max_images_zero.md",
     "kotlin-android/error/error_empty_bytes.md",
     "kotlin-android/error/error_empty_mime.md",
+    "kotlin-android/error/error_encrypted_office.md",
     "kotlin-android/error/error_extract_input_conflicting_ocr.md",
     "kotlin-android/error/error_invalid_mime_format.md",
+    "kotlin-android/error/error_page_classification_max_pages_zero.md",
+    "kotlin-android/error/error_translation_max_segment_chars_zero.md",
+    "kotlin-android/error/error_unknown_output_format.md",
     "kotlin-android/error/error_unsupported_mime.md",
     "kotlin-android/extract/extract_bytes_input.md",
     "kotlin-android/extract/extract_bytes_input_empty_mime.md",
     "kotlin-android/extract/extract_bytes_input_invalid_mime.md",
     "kotlin-android/format_specific/format_docx_equations.md",
     "kotlin-android/format_specific/format_docx_standalone.md",
+    "kotlin-android/format_specific/format_fods.md",
+    "kotlin-android/format_specific/format_fodt.md",
     "kotlin-android/format_specific/format_hwpx_standalone.md",
+    "kotlin-android/format_specific/format_ics.md",
+    "kotlin-android/format_specific/format_mhtml.md",
+    "kotlin-android/format_specific/format_odg.md",
+    "kotlin-android/format_specific/format_ott.md",
     "kotlin-android/format_specific/format_pdf_text.md",
     "kotlin-android/format_specific/format_pptx.md",
+    "kotlin-android/format_specific/format_srt.md",
+    "kotlin-android/format_specific/format_tar_bz2.md",
+    "kotlin-android/format_specific/format_tar_xz.md",
+    "kotlin-android/format_specific/format_tar_zst.md",
+    "kotlin-android/format_specific/format_vcf.md",
     "kotlin-android/format_specific/format_xlsx.md",
     "kotlin-android/language-detection/language_detection_config.md",
     "kotlin-android/language-detection/language_detection_multilingual.md",
@@ -698,6 +833,7 @@
     "kotlin-android/pdf/pdf_page_count_password.md",
     "kotlin-android/pdf/pdf_page_count_valid.md",
     "kotlin-android/pdf/pdf_page_count_wrong_password.md",
+    "kotlin-android/plugin_api/clear_engine_caches.md",
     "kotlin-android/plugin_api/clear_reranker_backends.md",
     "kotlin-android/plugin_api/embedding_backends_clear.md",
     "kotlin-android/plugin_api/embedding_backends_list.md",
@@ -773,24 +909,43 @@
     "php/contract/config_quality_enabled.md",
     "php/contract/config_security_limits.md",
     "php/contract/config_tree_sitter.md",
+    "php/contract/embed_multi_vector.md",
+    "php/contract/embed_texts.md",
     "php/contract/metadata_access.md",
     "php/contract/ocr_basic_config.md",
     "php/contract/output_format_bytes_markdown.md",
     "php/contract/output_format_markdown.md",
+    "php/contract/rerank.md",
     "php/contract/table_access.md",
+    "php/error/error_captioning_max_images_zero.md",
     "php/error/error_empty_bytes.md",
     "php/error/error_empty_mime.md",
+    "php/error/error_encrypted_office.md",
     "php/error/error_extract_input_conflicting_ocr.md",
     "php/error/error_invalid_mime_format.md",
+    "php/error/error_page_classification_max_pages_zero.md",
+    "php/error/error_translation_max_segment_chars_zero.md",
+    "php/error/error_unknown_output_format.md",
     "php/error/error_unsupported_mime.md",
     "php/extract/extract_bytes_input.md",
     "php/extract/extract_bytes_input_empty_mime.md",
     "php/extract/extract_bytes_input_invalid_mime.md",
     "php/format_specific/format_docx_equations.md",
     "php/format_specific/format_docx_standalone.md",
+    "php/format_specific/format_fods.md",
+    "php/format_specific/format_fodt.md",
     "php/format_specific/format_hwpx_standalone.md",
+    "php/format_specific/format_ics.md",
+    "php/format_specific/format_mhtml.md",
+    "php/format_specific/format_odg.md",
+    "php/format_specific/format_ott.md",
     "php/format_specific/format_pdf_text.md",
     "php/format_specific/format_pptx.md",
+    "php/format_specific/format_srt.md",
+    "php/format_specific/format_tar_bz2.md",
+    "php/format_specific/format_tar_xz.md",
+    "php/format_specific/format_tar_zst.md",
+    "php/format_specific/format_vcf.md",
     "php/format_specific/format_xlsx.md",
     "php/language-detection/language_detection_config.md",
     "php/language-detection/language_detection_multilingual.md",
@@ -803,6 +958,7 @@
     "php/pdf/pdf_page_count_password.md",
     "php/pdf/pdf_page_count_valid.md",
     "php/pdf/pdf_page_count_wrong_password.md",
+    "php/plugin_api/clear_engine_caches.md",
     "php/plugin_api/clear_reranker_backends.md",
     "php/plugin_api/embedding_backends_clear.md",
     "php/plugin_api/embedding_backends_list.md",
@@ -878,24 +1034,43 @@
     "python/contract/config_quality_enabled.md",
     "python/contract/config_security_limits.md",
     "python/contract/config_tree_sitter.md",
+    "python/contract/embed_multi_vector.md",
+    "python/contract/embed_texts.md",
     "python/contract/metadata_access.md",
     "python/contract/ocr_basic_config.md",
     "python/contract/output_format_bytes_markdown.md",
     "python/contract/output_format_markdown.md",
+    "python/contract/rerank.md",
     "python/contract/table_access.md",
+    "python/error/error_captioning_max_images_zero.md",
     "python/error/error_empty_bytes.md",
     "python/error/error_empty_mime.md",
+    "python/error/error_encrypted_office.md",
     "python/error/error_extract_input_conflicting_ocr.md",
     "python/error/error_invalid_mime_format.md",
+    "python/error/error_page_classification_max_pages_zero.md",
+    "python/error/error_translation_max_segment_chars_zero.md",
+    "python/error/error_unknown_output_format.md",
     "python/error/error_unsupported_mime.md",
     "python/extract/extract_bytes_input.md",
     "python/extract/extract_bytes_input_empty_mime.md",
     "python/extract/extract_bytes_input_invalid_mime.md",
     "python/format_specific/format_docx_equations.md",
     "python/format_specific/format_docx_standalone.md",
+    "python/format_specific/format_fods.md",
+    "python/format_specific/format_fodt.md",
     "python/format_specific/format_hwpx_standalone.md",
+    "python/format_specific/format_ics.md",
+    "python/format_specific/format_mhtml.md",
+    "python/format_specific/format_odg.md",
+    "python/format_specific/format_ott.md",
     "python/format_specific/format_pdf_text.md",
     "python/format_specific/format_pptx.md",
+    "python/format_specific/format_srt.md",
+    "python/format_specific/format_tar_bz2.md",
+    "python/format_specific/format_tar_xz.md",
+    "python/format_specific/format_tar_zst.md",
+    "python/format_specific/format_vcf.md",
     "python/format_specific/format_xlsx.md",
     "python/language-detection/language_detection_config.md",
     "python/language-detection/language_detection_multilingual.md",
@@ -908,6 +1083,7 @@
     "python/pdf/pdf_page_count_password.md",
     "python/pdf/pdf_page_count_valid.md",
     "python/pdf/pdf_page_count_wrong_password.md",
+    "python/plugin_api/clear_engine_caches.md",
     "python/plugin_api/clear_reranker_backends.md",
     "python/plugin_api/embedding_backends_clear.md",
     "python/plugin_api/embedding_backends_list.md",
@@ -983,24 +1159,43 @@
     "ruby/contract/config_quality_enabled.md",
     "ruby/contract/config_security_limits.md",
     "ruby/contract/config_tree_sitter.md",
+    "ruby/contract/embed_multi_vector.md",
+    "ruby/contract/embed_texts.md",
     "ruby/contract/metadata_access.md",
     "ruby/contract/ocr_basic_config.md",
     "ruby/contract/output_format_bytes_markdown.md",
     "ruby/contract/output_format_markdown.md",
+    "ruby/contract/rerank.md",
     "ruby/contract/table_access.md",
+    "ruby/error/error_captioning_max_images_zero.md",
     "ruby/error/error_empty_bytes.md",
     "ruby/error/error_empty_mime.md",
+    "ruby/error/error_encrypted_office.md",
     "ruby/error/error_extract_input_conflicting_ocr.md",
     "ruby/error/error_invalid_mime_format.md",
+    "ruby/error/error_page_classification_max_pages_zero.md",
+    "ruby/error/error_translation_max_segment_chars_zero.md",
+    "ruby/error/error_unknown_output_format.md",
     "ruby/error/error_unsupported_mime.md",
     "ruby/extract/extract_bytes_input.md",
     "ruby/extract/extract_bytes_input_empty_mime.md",
     "ruby/extract/extract_bytes_input_invalid_mime.md",
     "ruby/format_specific/format_docx_equations.md",
     "ruby/format_specific/format_docx_standalone.md",
+    "ruby/format_specific/format_fods.md",
+    "ruby/format_specific/format_fodt.md",
     "ruby/format_specific/format_hwpx_standalone.md",
+    "ruby/format_specific/format_ics.md",
+    "ruby/format_specific/format_mhtml.md",
+    "ruby/format_specific/format_odg.md",
+    "ruby/format_specific/format_ott.md",
     "ruby/format_specific/format_pdf_text.md",
     "ruby/format_specific/format_pptx.md",
+    "ruby/format_specific/format_srt.md",
+    "ruby/format_specific/format_tar_bz2.md",
+    "ruby/format_specific/format_tar_xz.md",
+    "ruby/format_specific/format_tar_zst.md",
+    "ruby/format_specific/format_vcf.md",
     "ruby/format_specific/format_xlsx.md",
     "ruby/language-detection/language_detection_config.md",
     "ruby/language-detection/language_detection_multilingual.md",
@@ -1013,6 +1208,7 @@
     "ruby/pdf/pdf_page_count_password.md",
     "ruby/pdf/pdf_page_count_valid.md",
     "ruby/pdf/pdf_page_count_wrong_password.md",
+    "ruby/plugin_api/clear_engine_caches.md",
     "ruby/plugin_api/clear_reranker_backends.md",
     "ruby/plugin_api/embedding_backends_clear.md",
     "ruby/plugin_api/embedding_backends_list.md",
@@ -1088,24 +1284,43 @@
     "rust/contract/config_quality_enabled.md",
     "rust/contract/config_security_limits.md",
     "rust/contract/config_tree_sitter.md",
+    "rust/contract/embed_multi_vector.md",
+    "rust/contract/embed_texts.md",
     "rust/contract/metadata_access.md",
     "rust/contract/ocr_basic_config.md",
     "rust/contract/output_format_bytes_markdown.md",
     "rust/contract/output_format_markdown.md",
+    "rust/contract/rerank.md",
     "rust/contract/table_access.md",
+    "rust/error/error_captioning_max_images_zero.md",
     "rust/error/error_empty_bytes.md",
     "rust/error/error_empty_mime.md",
+    "rust/error/error_encrypted_office.md",
     "rust/error/error_extract_input_conflicting_ocr.md",
     "rust/error/error_invalid_mime_format.md",
+    "rust/error/error_page_classification_max_pages_zero.md",
+    "rust/error/error_translation_max_segment_chars_zero.md",
+    "rust/error/error_unknown_output_format.md",
     "rust/error/error_unsupported_mime.md",
     "rust/extract/extract_bytes_input.md",
     "rust/extract/extract_bytes_input_empty_mime.md",
     "rust/extract/extract_bytes_input_invalid_mime.md",
     "rust/format_specific/format_docx_equations.md",
     "rust/format_specific/format_docx_standalone.md",
+    "rust/format_specific/format_fods.md",
+    "rust/format_specific/format_fodt.md",
     "rust/format_specific/format_hwpx_standalone.md",
+    "rust/format_specific/format_ics.md",
+    "rust/format_specific/format_mhtml.md",
+    "rust/format_specific/format_odg.md",
+    "rust/format_specific/format_ott.md",
     "rust/format_specific/format_pdf_text.md",
     "rust/format_specific/format_pptx.md",
+    "rust/format_specific/format_srt.md",
+    "rust/format_specific/format_tar_bz2.md",
+    "rust/format_specific/format_tar_xz.md",
+    "rust/format_specific/format_tar_zst.md",
+    "rust/format_specific/format_vcf.md",
     "rust/format_specific/format_xlsx.md",
     "rust/language-detection/language_detection_config.md",
     "rust/language-detection/language_detection_multilingual.md",
@@ -1118,6 +1333,7 @@
     "rust/pdf/pdf_page_count_password.md",
     "rust/pdf/pdf_page_count_valid.md",
     "rust/pdf/pdf_page_count_wrong_password.md",
+    "rust/plugin_api/clear_engine_caches.md",
     "rust/plugin_api/clear_reranker_backends.md",
     "rust/plugin_api/embedding_backends_clear.md",
     "rust/plugin_api/embedding_backends_list.md",
@@ -1205,24 +1421,41 @@
     "swift/contract/config_quality_enabled.md",
     "swift/contract/config_security_limits.md",
     "swift/contract/config_tree_sitter.md",
+    "swift/contract/embed_texts.md",
     "swift/contract/metadata_access.md",
     "swift/contract/ocr_basic_config.md",
     "swift/contract/output_format_bytes_markdown.md",
     "swift/contract/output_format_markdown.md",
     "swift/contract/table_access.md",
+    "swift/error/error_captioning_max_images_zero.md",
     "swift/error/error_empty_bytes.md",
     "swift/error/error_empty_mime.md",
+    "swift/error/error_encrypted_office.md",
     "swift/error/error_extract_input_conflicting_ocr.md",
     "swift/error/error_invalid_mime_format.md",
+    "swift/error/error_page_classification_max_pages_zero.md",
+    "swift/error/error_translation_max_segment_chars_zero.md",
+    "swift/error/error_unknown_output_format.md",
     "swift/error/error_unsupported_mime.md",
     "swift/extract/extract_bytes_input.md",
     "swift/extract/extract_bytes_input_empty_mime.md",
     "swift/extract/extract_bytes_input_invalid_mime.md",
     "swift/format_specific/format_docx_equations.md",
     "swift/format_specific/format_docx_standalone.md",
+    "swift/format_specific/format_fods.md",
+    "swift/format_specific/format_fodt.md",
     "swift/format_specific/format_hwpx_standalone.md",
+    "swift/format_specific/format_ics.md",
+    "swift/format_specific/format_mhtml.md",
+    "swift/format_specific/format_odg.md",
+    "swift/format_specific/format_ott.md",
     "swift/format_specific/format_pdf_text.md",
     "swift/format_specific/format_pptx.md",
+    "swift/format_specific/format_srt.md",
+    "swift/format_specific/format_tar_bz2.md",
+    "swift/format_specific/format_tar_xz.md",
+    "swift/format_specific/format_tar_zst.md",
+    "swift/format_specific/format_vcf.md",
     "swift/format_specific/format_xlsx.md",
     "swift/language-detection/language_detection_config.md",
     "swift/language-detection/language_detection_multilingual.md",
@@ -1235,6 +1468,7 @@
     "swift/pdf/pdf_page_count_password.md",
     "swift/pdf/pdf_page_count_valid.md",
     "swift/pdf/pdf_page_count_wrong_password.md",
+    "swift/plugin_api/clear_engine_caches.md",
     "swift/plugin_api/clear_reranker_backends.md",
     "swift/plugin_api/embedding_backends_clear.md",
     "swift/plugin_api/embedding_backends_list.md",
@@ -1310,24 +1544,43 @@
     "typescript/contract/config_quality_enabled.md",
     "typescript/contract/config_security_limits.md",
     "typescript/contract/config_tree_sitter.md",
+    "typescript/contract/embed_multi_vector.md",
+    "typescript/contract/embed_texts.md",
     "typescript/contract/metadata_access.md",
     "typescript/contract/ocr_basic_config.md",
     "typescript/contract/output_format_bytes_markdown.md",
     "typescript/contract/output_format_markdown.md",
+    "typescript/contract/rerank.md",
     "typescript/contract/table_access.md",
+    "typescript/error/error_captioning_max_images_zero.md",
     "typescript/error/error_empty_bytes.md",
     "typescript/error/error_empty_mime.md",
+    "typescript/error/error_encrypted_office.md",
     "typescript/error/error_extract_input_conflicting_ocr.md",
     "typescript/error/error_invalid_mime_format.md",
+    "typescript/error/error_page_classification_max_pages_zero.md",
+    "typescript/error/error_translation_max_segment_chars_zero.md",
+    "typescript/error/error_unknown_output_format.md",
     "typescript/error/error_unsupported_mime.md",
     "typescript/extract/extract_bytes_input.md",
     "typescript/extract/extract_bytes_input_empty_mime.md",
     "typescript/extract/extract_bytes_input_invalid_mime.md",
     "typescript/format_specific/format_docx_equations.md",
     "typescript/format_specific/format_docx_standalone.md",
+    "typescript/format_specific/format_fods.md",
+    "typescript/format_specific/format_fodt.md",
     "typescript/format_specific/format_hwpx_standalone.md",
+    "typescript/format_specific/format_ics.md",
+    "typescript/format_specific/format_mhtml.md",
+    "typescript/format_specific/format_odg.md",
+    "typescript/format_specific/format_ott.md",
     "typescript/format_specific/format_pdf_text.md",
     "typescript/format_specific/format_pptx.md",
+    "typescript/format_specific/format_srt.md",
+    "typescript/format_specific/format_tar_bz2.md",
+    "typescript/format_specific/format_tar_xz.md",
+    "typescript/format_specific/format_tar_zst.md",
+    "typescript/format_specific/format_vcf.md",
     "typescript/format_specific/format_xlsx.md",
     "typescript/language-detection/language_detection_config.md",
     "typescript/language-detection/language_detection_multilingual.md",
@@ -1340,6 +1593,7 @@
     "typescript/pdf/pdf_page_count_password.md",
     "typescript/pdf/pdf_page_count_valid.md",
     "typescript/pdf/pdf_page_count_wrong_password.md",
+    "typescript/plugin_api/clear_engine_caches.md",
     "typescript/plugin_api/clear_reranker_backends.md",
     "typescript/plugin_api/embedding_backends_clear.md",
     "typescript/plugin_api/embedding_backends_list.md",
@@ -1412,24 +1666,41 @@
     "wasm/contract/config_quality_enabled.md",
     "wasm/contract/config_security_limits.md",
     "wasm/contract/config_tree_sitter.md",
+    "wasm/contract/embed_texts.md",
     "wasm/contract/metadata_access.md",
     "wasm/contract/ocr_basic_config.md",
     "wasm/contract/output_format_bytes_markdown.md",
     "wasm/contract/output_format_markdown.md",
     "wasm/contract/table_access.md",
+    "wasm/error/error_captioning_max_images_zero.md",
     "wasm/error/error_empty_bytes.md",
     "wasm/error/error_empty_mime.md",
+    "wasm/error/error_encrypted_office.md",
     "wasm/error/error_extract_input_conflicting_ocr.md",
     "wasm/error/error_invalid_mime_format.md",
+    "wasm/error/error_page_classification_max_pages_zero.md",
+    "wasm/error/error_translation_max_segment_chars_zero.md",
+    "wasm/error/error_unknown_output_format.md",
     "wasm/error/error_unsupported_mime.md",
     "wasm/extract/extract_bytes_input.md",
     "wasm/extract/extract_bytes_input_empty_mime.md",
     "wasm/extract/extract_bytes_input_invalid_mime.md",
     "wasm/format_specific/format_docx_equations.md",
     "wasm/format_specific/format_docx_standalone.md",
+    "wasm/format_specific/format_fods.md",
+    "wasm/format_specific/format_fodt.md",
     "wasm/format_specific/format_hwpx_standalone.md",
+    "wasm/format_specific/format_ics.md",
+    "wasm/format_specific/format_mhtml.md",
+    "wasm/format_specific/format_odg.md",
+    "wasm/format_specific/format_ott.md",
     "wasm/format_specific/format_pdf_text.md",
     "wasm/format_specific/format_pptx.md",
+    "wasm/format_specific/format_srt.md",
+    "wasm/format_specific/format_tar_bz2.md",
+    "wasm/format_specific/format_tar_xz.md",
+    "wasm/format_specific/format_tar_zst.md",
+    "wasm/format_specific/format_vcf.md",
     "wasm/format_specific/format_xlsx.md",
     "wasm/language-detection/language_detection_config.md",
     "wasm/language-detection/language_detection_multilingual.md",
@@ -1442,6 +1713,7 @@
     "wasm/pdf/pdf_page_count_password.md",
     "wasm/pdf/pdf_page_count_valid.md",
     "wasm/pdf/pdf_page_count_wrong_password.md",
+    "wasm/plugin_api/clear_engine_caches.md",
     "wasm/plugin_api/clear_reranker_backends.md",
     "wasm/plugin_api/embedding_backends_clear.md",
     "wasm/plugin_api/embedding_backends_list.md",
@@ -1517,24 +1789,43 @@
     "zig/contract/config_quality_enabled.md",
     "zig/contract/config_security_limits.md",
     "zig/contract/config_tree_sitter.md",
+    "zig/contract/embed_multi_vector.md",
+    "zig/contract/embed_texts.md",
     "zig/contract/metadata_access.md",
     "zig/contract/ocr_basic_config.md",
     "zig/contract/output_format_bytes_markdown.md",
     "zig/contract/output_format_markdown.md",
+    "zig/contract/rerank.md",
     "zig/contract/table_access.md",
+    "zig/error/error_captioning_max_images_zero.md",
     "zig/error/error_empty_bytes.md",
     "zig/error/error_empty_mime.md",
+    "zig/error/error_encrypted_office.md",
     "zig/error/error_extract_input_conflicting_ocr.md",
     "zig/error/error_invalid_mime_format.md",
+    "zig/error/error_page_classification_max_pages_zero.md",
+    "zig/error/error_translation_max_segment_chars_zero.md",
+    "zig/error/error_unknown_output_format.md",
     "zig/error/error_unsupported_mime.md",
     "zig/extract/extract_bytes_input.md",
     "zig/extract/extract_bytes_input_empty_mime.md",
     "zig/extract/extract_bytes_input_invalid_mime.md",
     "zig/format_specific/format_docx_equations.md",
     "zig/format_specific/format_docx_standalone.md",
+    "zig/format_specific/format_fods.md",
+    "zig/format_specific/format_fodt.md",
     "zig/format_specific/format_hwpx_standalone.md",
+    "zig/format_specific/format_ics.md",
+    "zig/format_specific/format_mhtml.md",
+    "zig/format_specific/format_odg.md",
+    "zig/format_specific/format_ott.md",
     "zig/format_specific/format_pdf_text.md",
     "zig/format_specific/format_pptx.md",
+    "zig/format_specific/format_srt.md",
+    "zig/format_specific/format_tar_bz2.md",
+    "zig/format_specific/format_tar_xz.md",
+    "zig/format_specific/format_tar_zst.md",
+    "zig/format_specific/format_vcf.md",
     "zig/format_specific/format_xlsx.md",
     "zig/language-detection/language_detection_config.md",
     "zig/language-detection/language_detection_multilingual.md",
@@ -1547,6 +1838,7 @@
     "zig/pdf/pdf_page_count_password.md",
     "zig/pdf/pdf_page_count_valid.md",
     "zig/pdf/pdf_page_count_wrong_password.md",
+    "zig/plugin_api/clear_engine_caches.md",
     "zig/plugin_api/clear_reranker_backends.md",
     "zig/plugin_api/embedding_backends_clear.md",
     "zig/plugin_api/embedding_backends_list.md",
@@ -2033,6 +2325,30 @@
     },
     {
       "key": {
+        "fixture_id": "embed_multi_vector",
+        "language": "c"
+      },
+      "path": "c/contract/embed_multi_vector.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "embed_texts",
+        "language": "c"
+      },
+      "path": "c/contract/embed_texts.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "metadata_access",
         "language": "c"
       },
@@ -2081,6 +2397,18 @@
     },
     {
       "key": {
+        "fixture_id": "rerank",
+        "language": "c"
+      },
+      "path": "c/contract/rerank.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "table_access",
         "language": "c"
       },
@@ -2090,6 +2418,18 @@
       "session": "c",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "error_captioning_max_images_zero",
+        "language": "c"
+      },
+      "path": "c/error/error_captioning_max_images_zero.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -2117,6 +2457,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_encrypted_office",
+        "language": "c"
+      },
+      "path": "c/error/error_encrypted_office.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_extract_input_conflicting_ocr",
         "language": "c"
       },
@@ -2133,6 +2485,42 @@
         "language": "c"
       },
       "path": "c/error/error_invalid_mime_format.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_page_classification_max_pages_zero",
+        "language": "c"
+      },
+      "path": "c/error/error_page_classification_max_pages_zero.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_translation_max_segment_chars_zero",
+        "language": "c"
+      },
+      "path": "c/error/error_translation_max_segment_chars_zero.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_unknown_output_format",
+        "language": "c"
+      },
+      "path": "c/error/error_unknown_output_format.md",
       "language": "c",
       "target": "c",
       "session": "c",
@@ -2213,6 +2601,30 @@
     },
     {
       "key": {
+        "fixture_id": "format_fods",
+        "language": "c"
+      },
+      "path": "c/format_specific/format_fods.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_fodt",
+        "language": "c"
+      },
+      "path": "c/format_specific/format_fodt.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_hwpx_standalone",
         "language": "c"
       },
@@ -2222,6 +2634,54 @@
       "session": "c",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ics",
+        "language": "c"
+      },
+      "path": "c/format_specific/format_ics.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mhtml",
+        "language": "c"
+      },
+      "path": "c/format_specific/format_mhtml.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_odg",
+        "language": "c"
+      },
+      "path": "c/format_specific/format_odg.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ott",
+        "language": "c"
+      },
+      "path": "c/format_specific/format_ott.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -2246,6 +2706,66 @@
       "session": "c",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_srt",
+        "language": "c"
+      },
+      "path": "c/format_specific/format_srt.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_bz2",
+        "language": "c"
+      },
+      "path": "c/format_specific/format_tar_bz2.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_xz",
+        "language": "c"
+      },
+      "path": "c/format_specific/format_tar_xz.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_zst",
+        "language": "c"
+      },
+      "path": "c/format_specific/format_tar_zst.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vcf",
+        "language": "c"
+      },
+      "path": "c/format_specific/format_vcf.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -2385,6 +2905,18 @@
         "language": "c"
       },
       "path": "c/pdf/pdf_page_count_wrong_password.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "clear_engine_caches",
+        "language": "c"
+      },
+      "path": "c/plugin_api/clear_engine_caches.md",
       "language": "c",
       "target": "c",
       "session": "c",
@@ -3293,6 +3825,30 @@
     },
     {
       "key": {
+        "fixture_id": "embed_multi_vector",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/embed_multi_vector.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "embed_texts",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/embed_texts.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "metadata_access",
         "language": "csharp"
       },
@@ -3341,6 +3897,18 @@
     },
     {
       "key": {
+        "fixture_id": "rerank",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/rerank.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "table_access",
         "language": "csharp"
       },
@@ -3350,6 +3918,18 @@
       "session": "csharp",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "error_captioning_max_images_zero",
+        "language": "csharp"
+      },
+      "path": "csharp/error/error_captioning_max_images_zero.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -3377,6 +3957,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_encrypted_office",
+        "language": "csharp"
+      },
+      "path": "csharp/error/error_encrypted_office.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_extract_input_conflicting_ocr",
         "language": "csharp"
       },
@@ -3393,6 +3985,42 @@
         "language": "csharp"
       },
       "path": "csharp/error/error_invalid_mime_format.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_page_classification_max_pages_zero",
+        "language": "csharp"
+      },
+      "path": "csharp/error/error_page_classification_max_pages_zero.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_translation_max_segment_chars_zero",
+        "language": "csharp"
+      },
+      "path": "csharp/error/error_translation_max_segment_chars_zero.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_unknown_output_format",
+        "language": "csharp"
+      },
+      "path": "csharp/error/error_unknown_output_format.md",
       "language": "csharp",
       "target": "csharp",
       "session": "csharp",
@@ -3473,6 +4101,30 @@
     },
     {
       "key": {
+        "fixture_id": "format_fods",
+        "language": "csharp"
+      },
+      "path": "csharp/format_specific/format_fods.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_fodt",
+        "language": "csharp"
+      },
+      "path": "csharp/format_specific/format_fodt.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_hwpx_standalone",
         "language": "csharp"
       },
@@ -3482,6 +4134,54 @@
       "session": "csharp",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ics",
+        "language": "csharp"
+      },
+      "path": "csharp/format_specific/format_ics.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mhtml",
+        "language": "csharp"
+      },
+      "path": "csharp/format_specific/format_mhtml.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_odg",
+        "language": "csharp"
+      },
+      "path": "csharp/format_specific/format_odg.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ott",
+        "language": "csharp"
+      },
+      "path": "csharp/format_specific/format_ott.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -3506,6 +4206,66 @@
       "session": "csharp",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_srt",
+        "language": "csharp"
+      },
+      "path": "csharp/format_specific/format_srt.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_bz2",
+        "language": "csharp"
+      },
+      "path": "csharp/format_specific/format_tar_bz2.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_xz",
+        "language": "csharp"
+      },
+      "path": "csharp/format_specific/format_tar_xz.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_zst",
+        "language": "csharp"
+      },
+      "path": "csharp/format_specific/format_tar_zst.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vcf",
+        "language": "csharp"
+      },
+      "path": "csharp/format_specific/format_vcf.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -3645,6 +4405,18 @@
         "language": "csharp"
       },
       "path": "csharp/pdf/pdf_page_count_wrong_password.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "clear_engine_caches",
+        "language": "csharp"
+      },
+      "path": "csharp/plugin_api/clear_engine_caches.md",
       "language": "csharp",
       "target": "csharp",
       "session": "csharp",
@@ -4553,6 +5325,18 @@
     },
     {
       "key": {
+        "fixture_id": "embed_texts",
+        "language": "dart"
+      },
+      "path": "dart/contract/embed_texts.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "metadata_access",
         "language": "dart"
       },
@@ -4613,6 +5397,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_captioning_max_images_zero",
+        "language": "dart"
+      },
+      "path": "dart/error/error_captioning_max_images_zero.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_empty_bytes",
         "language": "dart"
       },
@@ -4637,6 +5433,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_encrypted_office",
+        "language": "dart"
+      },
+      "path": "dart/error/error_encrypted_office.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_extract_input_conflicting_ocr",
         "language": "dart"
       },
@@ -4653,6 +5461,42 @@
         "language": "dart"
       },
       "path": "dart/error/error_invalid_mime_format.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_page_classification_max_pages_zero",
+        "language": "dart"
+      },
+      "path": "dart/error/error_page_classification_max_pages_zero.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_translation_max_segment_chars_zero",
+        "language": "dart"
+      },
+      "path": "dart/error/error_translation_max_segment_chars_zero.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_unknown_output_format",
+        "language": "dart"
+      },
+      "path": "dart/error/error_unknown_output_format.md",
       "language": "dart",
       "target": "dart",
       "session": "dart",
@@ -4733,6 +5577,30 @@
     },
     {
       "key": {
+        "fixture_id": "format_fods",
+        "language": "dart"
+      },
+      "path": "dart/format_specific/format_fods.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_fodt",
+        "language": "dart"
+      },
+      "path": "dart/format_specific/format_fodt.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_hwpx_standalone",
         "language": "dart"
       },
@@ -4742,6 +5610,54 @@
       "session": "dart",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ics",
+        "language": "dart"
+      },
+      "path": "dart/format_specific/format_ics.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mhtml",
+        "language": "dart"
+      },
+      "path": "dart/format_specific/format_mhtml.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_odg",
+        "language": "dart"
+      },
+      "path": "dart/format_specific/format_odg.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ott",
+        "language": "dart"
+      },
+      "path": "dart/format_specific/format_ott.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -4766,6 +5682,66 @@
       "session": "dart",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_srt",
+        "language": "dart"
+      },
+      "path": "dart/format_specific/format_srt.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_bz2",
+        "language": "dart"
+      },
+      "path": "dart/format_specific/format_tar_bz2.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_xz",
+        "language": "dart"
+      },
+      "path": "dart/format_specific/format_tar_xz.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_zst",
+        "language": "dart"
+      },
+      "path": "dart/format_specific/format_tar_zst.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vcf",
+        "language": "dart"
+      },
+      "path": "dart/format_specific/format_vcf.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -4905,6 +5881,18 @@
         "language": "dart"
       },
       "path": "dart/pdf/pdf_page_count_wrong_password.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "clear_engine_caches",
+        "language": "dart"
+      },
+      "path": "dart/plugin_api/clear_engine_caches.md",
       "language": "dart",
       "target": "dart",
       "session": "dart",
@@ -5813,6 +6801,30 @@
     },
     {
       "key": {
+        "fixture_id": "embed_multi_vector",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/embed_multi_vector.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "embed_texts",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/embed_texts.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "metadata_access",
         "language": "elixir"
       },
@@ -5861,6 +6873,18 @@
     },
     {
       "key": {
+        "fixture_id": "rerank",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/rerank.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "table_access",
         "language": "elixir"
       },
@@ -5870,6 +6894,18 @@
       "session": "elixir",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "error_captioning_max_images_zero",
+        "language": "elixir"
+      },
+      "path": "elixir/error/error_captioning_max_images_zero.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -5897,6 +6933,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_encrypted_office",
+        "language": "elixir"
+      },
+      "path": "elixir/error/error_encrypted_office.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_extract_input_conflicting_ocr",
         "language": "elixir"
       },
@@ -5913,6 +6961,42 @@
         "language": "elixir"
       },
       "path": "elixir/error/error_invalid_mime_format.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_page_classification_max_pages_zero",
+        "language": "elixir"
+      },
+      "path": "elixir/error/error_page_classification_max_pages_zero.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_translation_max_segment_chars_zero",
+        "language": "elixir"
+      },
+      "path": "elixir/error/error_translation_max_segment_chars_zero.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_unknown_output_format",
+        "language": "elixir"
+      },
+      "path": "elixir/error/error_unknown_output_format.md",
       "language": "elixir",
       "target": "elixir",
       "session": "elixir",
@@ -5993,6 +7077,30 @@
     },
     {
       "key": {
+        "fixture_id": "format_fods",
+        "language": "elixir"
+      },
+      "path": "elixir/format_specific/format_fods.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_fodt",
+        "language": "elixir"
+      },
+      "path": "elixir/format_specific/format_fodt.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_hwpx_standalone",
         "language": "elixir"
       },
@@ -6002,6 +7110,54 @@
       "session": "elixir",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ics",
+        "language": "elixir"
+      },
+      "path": "elixir/format_specific/format_ics.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mhtml",
+        "language": "elixir"
+      },
+      "path": "elixir/format_specific/format_mhtml.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_odg",
+        "language": "elixir"
+      },
+      "path": "elixir/format_specific/format_odg.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ott",
+        "language": "elixir"
+      },
+      "path": "elixir/format_specific/format_ott.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -6026,6 +7182,66 @@
       "session": "elixir",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_srt",
+        "language": "elixir"
+      },
+      "path": "elixir/format_specific/format_srt.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_bz2",
+        "language": "elixir"
+      },
+      "path": "elixir/format_specific/format_tar_bz2.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_xz",
+        "language": "elixir"
+      },
+      "path": "elixir/format_specific/format_tar_xz.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_zst",
+        "language": "elixir"
+      },
+      "path": "elixir/format_specific/format_tar_zst.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vcf",
+        "language": "elixir"
+      },
+      "path": "elixir/format_specific/format_vcf.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -6165,6 +7381,18 @@
         "language": "elixir"
       },
       "path": "elixir/pdf/pdf_page_count_wrong_password.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "clear_engine_caches",
+        "language": "elixir"
+      },
+      "path": "elixir/plugin_api/clear_engine_caches.md",
       "language": "elixir",
       "target": "elixir",
       "session": "elixir",
@@ -7073,6 +8301,30 @@
     },
     {
       "key": {
+        "fixture_id": "embed_multi_vector",
+        "language": "go"
+      },
+      "path": "go/contract/embed_multi_vector.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "embed_texts",
+        "language": "go"
+      },
+      "path": "go/contract/embed_texts.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "metadata_access",
         "language": "go"
       },
@@ -7121,6 +8373,18 @@
     },
     {
       "key": {
+        "fixture_id": "rerank",
+        "language": "go"
+      },
+      "path": "go/contract/rerank.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "table_access",
         "language": "go"
       },
@@ -7130,6 +8394,18 @@
       "session": "go",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "error_captioning_max_images_zero",
+        "language": "go"
+      },
+      "path": "go/error/error_captioning_max_images_zero.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -7157,6 +8433,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_encrypted_office",
+        "language": "go"
+      },
+      "path": "go/error/error_encrypted_office.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_extract_input_conflicting_ocr",
         "language": "go"
       },
@@ -7173,6 +8461,42 @@
         "language": "go"
       },
       "path": "go/error/error_invalid_mime_format.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_page_classification_max_pages_zero",
+        "language": "go"
+      },
+      "path": "go/error/error_page_classification_max_pages_zero.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_translation_max_segment_chars_zero",
+        "language": "go"
+      },
+      "path": "go/error/error_translation_max_segment_chars_zero.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_unknown_output_format",
+        "language": "go"
+      },
+      "path": "go/error/error_unknown_output_format.md",
       "language": "go",
       "target": "go",
       "session": "go",
@@ -7253,6 +8577,30 @@
     },
     {
       "key": {
+        "fixture_id": "format_fods",
+        "language": "go"
+      },
+      "path": "go/format_specific/format_fods.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_fodt",
+        "language": "go"
+      },
+      "path": "go/format_specific/format_fodt.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_hwpx_standalone",
         "language": "go"
       },
@@ -7262,6 +8610,54 @@
       "session": "go",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ics",
+        "language": "go"
+      },
+      "path": "go/format_specific/format_ics.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mhtml",
+        "language": "go"
+      },
+      "path": "go/format_specific/format_mhtml.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_odg",
+        "language": "go"
+      },
+      "path": "go/format_specific/format_odg.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ott",
+        "language": "go"
+      },
+      "path": "go/format_specific/format_ott.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -7286,6 +8682,66 @@
       "session": "go",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_srt",
+        "language": "go"
+      },
+      "path": "go/format_specific/format_srt.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_bz2",
+        "language": "go"
+      },
+      "path": "go/format_specific/format_tar_bz2.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_xz",
+        "language": "go"
+      },
+      "path": "go/format_specific/format_tar_xz.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_zst",
+        "language": "go"
+      },
+      "path": "go/format_specific/format_tar_zst.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vcf",
+        "language": "go"
+      },
+      "path": "go/format_specific/format_vcf.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -7425,6 +8881,18 @@
         "language": "go"
       },
       "path": "go/pdf/pdf_page_count_wrong_password.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "clear_engine_caches",
+        "language": "go"
+      },
+      "path": "go/plugin_api/clear_engine_caches.md",
       "language": "go",
       "target": "go",
       "session": "go",
@@ -8333,6 +9801,30 @@
     },
     {
       "key": {
+        "fixture_id": "embed_multi_vector",
+        "language": "java"
+      },
+      "path": "java/contract/embed_multi_vector.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "embed_texts",
+        "language": "java"
+      },
+      "path": "java/contract/embed_texts.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "metadata_access",
         "language": "java"
       },
@@ -8381,6 +9873,18 @@
     },
     {
       "key": {
+        "fixture_id": "rerank",
+        "language": "java"
+      },
+      "path": "java/contract/rerank.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "table_access",
         "language": "java"
       },
@@ -8390,6 +9894,18 @@
       "session": "java",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "error_captioning_max_images_zero",
+        "language": "java"
+      },
+      "path": "java/error/error_captioning_max_images_zero.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -8417,6 +9933,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_encrypted_office",
+        "language": "java"
+      },
+      "path": "java/error/error_encrypted_office.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_extract_input_conflicting_ocr",
         "language": "java"
       },
@@ -8433,6 +9961,42 @@
         "language": "java"
       },
       "path": "java/error/error_invalid_mime_format.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_page_classification_max_pages_zero",
+        "language": "java"
+      },
+      "path": "java/error/error_page_classification_max_pages_zero.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_translation_max_segment_chars_zero",
+        "language": "java"
+      },
+      "path": "java/error/error_translation_max_segment_chars_zero.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_unknown_output_format",
+        "language": "java"
+      },
+      "path": "java/error/error_unknown_output_format.md",
       "language": "java",
       "target": "java",
       "session": "java",
@@ -8513,6 +10077,30 @@
     },
     {
       "key": {
+        "fixture_id": "format_fods",
+        "language": "java"
+      },
+      "path": "java/format_specific/format_fods.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_fodt",
+        "language": "java"
+      },
+      "path": "java/format_specific/format_fodt.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_hwpx_standalone",
         "language": "java"
       },
@@ -8522,6 +10110,54 @@
       "session": "java",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ics",
+        "language": "java"
+      },
+      "path": "java/format_specific/format_ics.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mhtml",
+        "language": "java"
+      },
+      "path": "java/format_specific/format_mhtml.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_odg",
+        "language": "java"
+      },
+      "path": "java/format_specific/format_odg.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ott",
+        "language": "java"
+      },
+      "path": "java/format_specific/format_ott.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -8546,6 +10182,66 @@
       "session": "java",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_srt",
+        "language": "java"
+      },
+      "path": "java/format_specific/format_srt.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_bz2",
+        "language": "java"
+      },
+      "path": "java/format_specific/format_tar_bz2.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_xz",
+        "language": "java"
+      },
+      "path": "java/format_specific/format_tar_xz.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_zst",
+        "language": "java"
+      },
+      "path": "java/format_specific/format_tar_zst.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vcf",
+        "language": "java"
+      },
+      "path": "java/format_specific/format_vcf.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -8685,6 +10381,18 @@
         "language": "java"
       },
       "path": "java/pdf/pdf_page_count_wrong_password.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "clear_engine_caches",
+        "language": "java"
+      },
+      "path": "java/plugin_api/clear_engine_caches.md",
       "language": "java",
       "target": "java",
       "session": "java",
@@ -9593,6 +11301,18 @@
     },
     {
       "key": {
+        "fixture_id": "embed_texts",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/contract/embed_texts.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "metadata_access",
         "language": "kotlin_android"
       },
@@ -9653,6 +11373,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_captioning_max_images_zero",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/error/error_captioning_max_images_zero.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_empty_bytes",
         "language": "kotlin_android"
       },
@@ -9677,6 +11409,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_encrypted_office",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/error/error_encrypted_office.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_extract_input_conflicting_ocr",
         "language": "kotlin_android"
       },
@@ -9693,6 +11437,42 @@
         "language": "kotlin_android"
       },
       "path": "kotlin-android/error/error_invalid_mime_format.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_page_classification_max_pages_zero",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/error/error_page_classification_max_pages_zero.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_translation_max_segment_chars_zero",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/error/error_translation_max_segment_chars_zero.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_unknown_output_format",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/error/error_unknown_output_format.md",
       "language": "kotlin",
       "target": "kotlin_android",
       "session": "kotlin_android",
@@ -9773,6 +11553,30 @@
     },
     {
       "key": {
+        "fixture_id": "format_fods",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/format_specific/format_fods.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_fodt",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/format_specific/format_fodt.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_hwpx_standalone",
         "language": "kotlin_android"
       },
@@ -9782,6 +11586,54 @@
       "session": "kotlin_android",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ics",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/format_specific/format_ics.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mhtml",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/format_specific/format_mhtml.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_odg",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/format_specific/format_odg.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ott",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/format_specific/format_ott.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -9806,6 +11658,66 @@
       "session": "kotlin_android",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_srt",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/format_specific/format_srt.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_bz2",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/format_specific/format_tar_bz2.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_xz",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/format_specific/format_tar_xz.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_zst",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/format_specific/format_tar_zst.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vcf",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/format_specific/format_vcf.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -9945,6 +11857,18 @@
         "language": "kotlin_android"
       },
       "path": "kotlin-android/pdf/pdf_page_count_wrong_password.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "clear_engine_caches",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/plugin_api/clear_engine_caches.md",
       "language": "kotlin",
       "target": "kotlin_android",
       "session": "kotlin_android",
@@ -10853,6 +12777,30 @@
     },
     {
       "key": {
+        "fixture_id": "embed_multi_vector",
+        "language": "php"
+      },
+      "path": "php/contract/embed_multi_vector.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "embed_texts",
+        "language": "php"
+      },
+      "path": "php/contract/embed_texts.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "metadata_access",
         "language": "php"
       },
@@ -10901,6 +12849,18 @@
     },
     {
       "key": {
+        "fixture_id": "rerank",
+        "language": "php"
+      },
+      "path": "php/contract/rerank.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "table_access",
         "language": "php"
       },
@@ -10910,6 +12870,18 @@
       "session": "php",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "error_captioning_max_images_zero",
+        "language": "php"
+      },
+      "path": "php/error/error_captioning_max_images_zero.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -10937,6 +12909,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_encrypted_office",
+        "language": "php"
+      },
+      "path": "php/error/error_encrypted_office.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_extract_input_conflicting_ocr",
         "language": "php"
       },
@@ -10953,6 +12937,42 @@
         "language": "php"
       },
       "path": "php/error/error_invalid_mime_format.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_page_classification_max_pages_zero",
+        "language": "php"
+      },
+      "path": "php/error/error_page_classification_max_pages_zero.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_translation_max_segment_chars_zero",
+        "language": "php"
+      },
+      "path": "php/error/error_translation_max_segment_chars_zero.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_unknown_output_format",
+        "language": "php"
+      },
+      "path": "php/error/error_unknown_output_format.md",
       "language": "php",
       "target": "php",
       "session": "php",
@@ -11033,6 +13053,30 @@
     },
     {
       "key": {
+        "fixture_id": "format_fods",
+        "language": "php"
+      },
+      "path": "php/format_specific/format_fods.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_fodt",
+        "language": "php"
+      },
+      "path": "php/format_specific/format_fodt.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_hwpx_standalone",
         "language": "php"
       },
@@ -11042,6 +13086,54 @@
       "session": "php",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ics",
+        "language": "php"
+      },
+      "path": "php/format_specific/format_ics.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mhtml",
+        "language": "php"
+      },
+      "path": "php/format_specific/format_mhtml.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_odg",
+        "language": "php"
+      },
+      "path": "php/format_specific/format_odg.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ott",
+        "language": "php"
+      },
+      "path": "php/format_specific/format_ott.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -11066,6 +13158,66 @@
       "session": "php",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_srt",
+        "language": "php"
+      },
+      "path": "php/format_specific/format_srt.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_bz2",
+        "language": "php"
+      },
+      "path": "php/format_specific/format_tar_bz2.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_xz",
+        "language": "php"
+      },
+      "path": "php/format_specific/format_tar_xz.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_zst",
+        "language": "php"
+      },
+      "path": "php/format_specific/format_tar_zst.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vcf",
+        "language": "php"
+      },
+      "path": "php/format_specific/format_vcf.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -11205,6 +13357,18 @@
         "language": "php"
       },
       "path": "php/pdf/pdf_page_count_wrong_password.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "clear_engine_caches",
+        "language": "php"
+      },
+      "path": "php/plugin_api/clear_engine_caches.md",
       "language": "php",
       "target": "php",
       "session": "php",
@@ -12113,6 +14277,30 @@
     },
     {
       "key": {
+        "fixture_id": "embed_multi_vector",
+        "language": "python"
+      },
+      "path": "python/contract/embed_multi_vector.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "embed_texts",
+        "language": "python"
+      },
+      "path": "python/contract/embed_texts.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "metadata_access",
         "language": "python"
       },
@@ -12161,6 +14349,18 @@
     },
     {
       "key": {
+        "fixture_id": "rerank",
+        "language": "python"
+      },
+      "path": "python/contract/rerank.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "table_access",
         "language": "python"
       },
@@ -12170,6 +14370,18 @@
       "session": "python",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "error_captioning_max_images_zero",
+        "language": "python"
+      },
+      "path": "python/error/error_captioning_max_images_zero.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -12197,6 +14409,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_encrypted_office",
+        "language": "python"
+      },
+      "path": "python/error/error_encrypted_office.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_extract_input_conflicting_ocr",
         "language": "python"
       },
@@ -12213,6 +14437,42 @@
         "language": "python"
       },
       "path": "python/error/error_invalid_mime_format.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_page_classification_max_pages_zero",
+        "language": "python"
+      },
+      "path": "python/error/error_page_classification_max_pages_zero.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_translation_max_segment_chars_zero",
+        "language": "python"
+      },
+      "path": "python/error/error_translation_max_segment_chars_zero.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_unknown_output_format",
+        "language": "python"
+      },
+      "path": "python/error/error_unknown_output_format.md",
       "language": "python",
       "target": "python",
       "session": "python",
@@ -12293,6 +14553,30 @@
     },
     {
       "key": {
+        "fixture_id": "format_fods",
+        "language": "python"
+      },
+      "path": "python/format_specific/format_fods.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_fodt",
+        "language": "python"
+      },
+      "path": "python/format_specific/format_fodt.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_hwpx_standalone",
         "language": "python"
       },
@@ -12302,6 +14586,54 @@
       "session": "python",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ics",
+        "language": "python"
+      },
+      "path": "python/format_specific/format_ics.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mhtml",
+        "language": "python"
+      },
+      "path": "python/format_specific/format_mhtml.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_odg",
+        "language": "python"
+      },
+      "path": "python/format_specific/format_odg.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ott",
+        "language": "python"
+      },
+      "path": "python/format_specific/format_ott.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -12326,6 +14658,66 @@
       "session": "python",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_srt",
+        "language": "python"
+      },
+      "path": "python/format_specific/format_srt.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_bz2",
+        "language": "python"
+      },
+      "path": "python/format_specific/format_tar_bz2.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_xz",
+        "language": "python"
+      },
+      "path": "python/format_specific/format_tar_xz.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_zst",
+        "language": "python"
+      },
+      "path": "python/format_specific/format_tar_zst.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vcf",
+        "language": "python"
+      },
+      "path": "python/format_specific/format_vcf.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -12465,6 +14857,18 @@
         "language": "python"
       },
       "path": "python/pdf/pdf_page_count_wrong_password.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "clear_engine_caches",
+        "language": "python"
+      },
+      "path": "python/plugin_api/clear_engine_caches.md",
       "language": "python",
       "target": "python",
       "session": "python",
@@ -13373,6 +15777,30 @@
     },
     {
       "key": {
+        "fixture_id": "embed_multi_vector",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/embed_multi_vector.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "embed_texts",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/embed_texts.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "metadata_access",
         "language": "ruby"
       },
@@ -13421,6 +15849,18 @@
     },
     {
       "key": {
+        "fixture_id": "rerank",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/rerank.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "table_access",
         "language": "ruby"
       },
@@ -13430,6 +15870,18 @@
       "session": "ruby",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "error_captioning_max_images_zero",
+        "language": "ruby"
+      },
+      "path": "ruby/error/error_captioning_max_images_zero.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -13457,6 +15909,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_encrypted_office",
+        "language": "ruby"
+      },
+      "path": "ruby/error/error_encrypted_office.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_extract_input_conflicting_ocr",
         "language": "ruby"
       },
@@ -13473,6 +15937,42 @@
         "language": "ruby"
       },
       "path": "ruby/error/error_invalid_mime_format.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_page_classification_max_pages_zero",
+        "language": "ruby"
+      },
+      "path": "ruby/error/error_page_classification_max_pages_zero.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_translation_max_segment_chars_zero",
+        "language": "ruby"
+      },
+      "path": "ruby/error/error_translation_max_segment_chars_zero.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_unknown_output_format",
+        "language": "ruby"
+      },
+      "path": "ruby/error/error_unknown_output_format.md",
       "language": "ruby",
       "target": "ruby",
       "session": "ruby",
@@ -13553,6 +16053,30 @@
     },
     {
       "key": {
+        "fixture_id": "format_fods",
+        "language": "ruby"
+      },
+      "path": "ruby/format_specific/format_fods.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_fodt",
+        "language": "ruby"
+      },
+      "path": "ruby/format_specific/format_fodt.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_hwpx_standalone",
         "language": "ruby"
       },
@@ -13562,6 +16086,54 @@
       "session": "ruby",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ics",
+        "language": "ruby"
+      },
+      "path": "ruby/format_specific/format_ics.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mhtml",
+        "language": "ruby"
+      },
+      "path": "ruby/format_specific/format_mhtml.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_odg",
+        "language": "ruby"
+      },
+      "path": "ruby/format_specific/format_odg.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ott",
+        "language": "ruby"
+      },
+      "path": "ruby/format_specific/format_ott.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -13586,6 +16158,66 @@
       "session": "ruby",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_srt",
+        "language": "ruby"
+      },
+      "path": "ruby/format_specific/format_srt.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_bz2",
+        "language": "ruby"
+      },
+      "path": "ruby/format_specific/format_tar_bz2.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_xz",
+        "language": "ruby"
+      },
+      "path": "ruby/format_specific/format_tar_xz.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_zst",
+        "language": "ruby"
+      },
+      "path": "ruby/format_specific/format_tar_zst.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vcf",
+        "language": "ruby"
+      },
+      "path": "ruby/format_specific/format_vcf.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -13725,6 +16357,18 @@
         "language": "ruby"
       },
       "path": "ruby/pdf/pdf_page_count_wrong_password.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "clear_engine_caches",
+        "language": "ruby"
+      },
+      "path": "ruby/plugin_api/clear_engine_caches.md",
       "language": "ruby",
       "target": "ruby",
       "session": "ruby",
@@ -14744,6 +17388,34 @@
     },
     {
       "key": {
+        "fixture_id": "embed_multi_vector",
+        "language": "rust"
+      },
+      "path": "rust/contract/embed_multi_vector.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "embed_texts",
+        "language": "rust"
+      },
+      "path": "rust/contract/embed_texts.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "metadata_access",
         "language": "rust"
       },
@@ -14804,6 +17476,20 @@
     },
     {
       "key": {
+        "fixture_id": "rerank",
+        "language": "rust"
+      },
+      "path": "rust/contract/rerank.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "table_access",
         "language": "rust"
       },
@@ -14816,6 +17502,21 @@
         "crate:tokio"
       ],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "error_captioning_max_images_zero",
+        "language": "rust"
+      },
+      "path": "rust/error/error_captioning_max_images_zero.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -14849,6 +17550,21 @@
     },
     {
       "key": {
+        "fixture_id": "error_encrypted_office",
+        "language": "rust"
+      },
+      "path": "rust/error/error_encrypted_office.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_extract_input_conflicting_ocr",
         "language": "rust"
       },
@@ -14868,6 +17584,51 @@
         "language": "rust"
       },
       "path": "rust/error/error_invalid_mime_format.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_page_classification_max_pages_zero",
+        "language": "rust"
+      },
+      "path": "rust/error/error_page_classification_max_pages_zero.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_translation_max_segment_chars_zero",
+        "language": "rust"
+      },
+      "path": "rust/error/error_translation_max_segment_chars_zero.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_unknown_output_format",
+        "language": "rust"
+      },
+      "path": "rust/error/error_unknown_output_format.md",
       "language": "rust",
       "target": "rust",
       "session": "rust",
@@ -14969,6 +17730,36 @@
     },
     {
       "key": {
+        "fixture_id": "format_fods",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_fods.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_fodt",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_fodt.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_hwpx_standalone",
         "language": "rust"
       },
@@ -14981,6 +17772,66 @@
         "crate:tokio"
       ],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ics",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_ics.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mhtml",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_mhtml.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_odg",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_odg.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ott",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_ott.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -15011,6 +17862,81 @@
         "crate:tokio"
       ],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_srt",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_srt.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_bz2",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_tar_bz2.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_xz",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_tar_xz.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_zst",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_tar_zst.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vcf",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_vcf.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -15174,6 +18100,18 @@
         "language": "rust"
       },
       "path": "rust/pdf/pdf_page_count_wrong_password.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "clear_engine_caches",
+        "language": "rust"
+      },
+      "path": "rust/plugin_api/clear_engine_caches.md",
       "language": "rust",
       "target": "rust",
       "session": "rust",
@@ -16277,6 +19215,18 @@
     },
     {
       "key": {
+        "fixture_id": "embed_texts",
+        "language": "swift"
+      },
+      "path": "swift/contract/embed_texts.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "metadata_access",
         "language": "swift"
       },
@@ -16337,6 +19287,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_captioning_max_images_zero",
+        "language": "swift"
+      },
+      "path": "swift/error/error_captioning_max_images_zero.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_empty_bytes",
         "language": "swift"
       },
@@ -16361,6 +19323,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_encrypted_office",
+        "language": "swift"
+      },
+      "path": "swift/error/error_encrypted_office.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_extract_input_conflicting_ocr",
         "language": "swift"
       },
@@ -16377,6 +19351,42 @@
         "language": "swift"
       },
       "path": "swift/error/error_invalid_mime_format.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_page_classification_max_pages_zero",
+        "language": "swift"
+      },
+      "path": "swift/error/error_page_classification_max_pages_zero.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_translation_max_segment_chars_zero",
+        "language": "swift"
+      },
+      "path": "swift/error/error_translation_max_segment_chars_zero.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_unknown_output_format",
+        "language": "swift"
+      },
+      "path": "swift/error/error_unknown_output_format.md",
       "language": "swift",
       "target": "swift",
       "session": "swift",
@@ -16457,6 +19467,30 @@
     },
     {
       "key": {
+        "fixture_id": "format_fods",
+        "language": "swift"
+      },
+      "path": "swift/format_specific/format_fods.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_fodt",
+        "language": "swift"
+      },
+      "path": "swift/format_specific/format_fodt.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_hwpx_standalone",
         "language": "swift"
       },
@@ -16466,6 +19500,54 @@
       "session": "swift",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ics",
+        "language": "swift"
+      },
+      "path": "swift/format_specific/format_ics.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mhtml",
+        "language": "swift"
+      },
+      "path": "swift/format_specific/format_mhtml.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_odg",
+        "language": "swift"
+      },
+      "path": "swift/format_specific/format_odg.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ott",
+        "language": "swift"
+      },
+      "path": "swift/format_specific/format_ott.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -16490,6 +19572,66 @@
       "session": "swift",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_srt",
+        "language": "swift"
+      },
+      "path": "swift/format_specific/format_srt.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_bz2",
+        "language": "swift"
+      },
+      "path": "swift/format_specific/format_tar_bz2.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_xz",
+        "language": "swift"
+      },
+      "path": "swift/format_specific/format_tar_xz.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_zst",
+        "language": "swift"
+      },
+      "path": "swift/format_specific/format_tar_zst.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vcf",
+        "language": "swift"
+      },
+      "path": "swift/format_specific/format_vcf.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -16629,6 +19771,18 @@
         "language": "swift"
       },
       "path": "swift/pdf/pdf_page_count_wrong_password.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "clear_engine_caches",
+        "language": "swift"
+      },
+      "path": "swift/plugin_api/clear_engine_caches.md",
       "language": "swift",
       "target": "swift",
       "session": "swift",
@@ -17537,6 +20691,30 @@
     },
     {
       "key": {
+        "fixture_id": "embed_multi_vector",
+        "language": "node"
+      },
+      "path": "typescript/contract/embed_multi_vector.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "embed_texts",
+        "language": "node"
+      },
+      "path": "typescript/contract/embed_texts.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "metadata_access",
         "language": "node"
       },
@@ -17585,6 +20763,18 @@
     },
     {
       "key": {
+        "fixture_id": "rerank",
+        "language": "node"
+      },
+      "path": "typescript/contract/rerank.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "table_access",
         "language": "node"
       },
@@ -17594,6 +20784,18 @@
       "session": "node",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "error_captioning_max_images_zero",
+        "language": "node"
+      },
+      "path": "typescript/error/error_captioning_max_images_zero.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -17621,6 +20823,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_encrypted_office",
+        "language": "node"
+      },
+      "path": "typescript/error/error_encrypted_office.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_extract_input_conflicting_ocr",
         "language": "node"
       },
@@ -17637,6 +20851,42 @@
         "language": "node"
       },
       "path": "typescript/error/error_invalid_mime_format.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_page_classification_max_pages_zero",
+        "language": "node"
+      },
+      "path": "typescript/error/error_page_classification_max_pages_zero.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_translation_max_segment_chars_zero",
+        "language": "node"
+      },
+      "path": "typescript/error/error_translation_max_segment_chars_zero.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_unknown_output_format",
+        "language": "node"
+      },
+      "path": "typescript/error/error_unknown_output_format.md",
       "language": "typescript",
       "target": "node",
       "session": "node",
@@ -17717,6 +20967,30 @@
     },
     {
       "key": {
+        "fixture_id": "format_fods",
+        "language": "node"
+      },
+      "path": "typescript/format_specific/format_fods.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_fodt",
+        "language": "node"
+      },
+      "path": "typescript/format_specific/format_fodt.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_hwpx_standalone",
         "language": "node"
       },
@@ -17726,6 +21000,54 @@
       "session": "node",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ics",
+        "language": "node"
+      },
+      "path": "typescript/format_specific/format_ics.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mhtml",
+        "language": "node"
+      },
+      "path": "typescript/format_specific/format_mhtml.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_odg",
+        "language": "node"
+      },
+      "path": "typescript/format_specific/format_odg.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ott",
+        "language": "node"
+      },
+      "path": "typescript/format_specific/format_ott.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -17750,6 +21072,66 @@
       "session": "node",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_srt",
+        "language": "node"
+      },
+      "path": "typescript/format_specific/format_srt.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_bz2",
+        "language": "node"
+      },
+      "path": "typescript/format_specific/format_tar_bz2.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_xz",
+        "language": "node"
+      },
+      "path": "typescript/format_specific/format_tar_xz.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_zst",
+        "language": "node"
+      },
+      "path": "typescript/format_specific/format_tar_zst.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vcf",
+        "language": "node"
+      },
+      "path": "typescript/format_specific/format_vcf.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -17889,6 +21271,18 @@
         "language": "node"
       },
       "path": "typescript/pdf/pdf_page_count_wrong_password.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "clear_engine_caches",
+        "language": "node"
+      },
+      "path": "typescript/plugin_api/clear_engine_caches.md",
       "language": "typescript",
       "target": "node",
       "session": "node",
@@ -18761,6 +22155,18 @@
     },
     {
       "key": {
+        "fixture_id": "embed_texts",
+        "language": "wasm"
+      },
+      "path": "wasm/contract/embed_texts.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "metadata_access",
         "language": "wasm"
       },
@@ -18821,6 +22227,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_captioning_max_images_zero",
+        "language": "wasm"
+      },
+      "path": "wasm/error/error_captioning_max_images_zero.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_empty_bytes",
         "language": "wasm"
       },
@@ -18845,6 +22263,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_encrypted_office",
+        "language": "wasm"
+      },
+      "path": "wasm/error/error_encrypted_office.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_extract_input_conflicting_ocr",
         "language": "wasm"
       },
@@ -18861,6 +22291,42 @@
         "language": "wasm"
       },
       "path": "wasm/error/error_invalid_mime_format.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_page_classification_max_pages_zero",
+        "language": "wasm"
+      },
+      "path": "wasm/error/error_page_classification_max_pages_zero.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_translation_max_segment_chars_zero",
+        "language": "wasm"
+      },
+      "path": "wasm/error/error_translation_max_segment_chars_zero.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_unknown_output_format",
+        "language": "wasm"
+      },
+      "path": "wasm/error/error_unknown_output_format.md",
       "language": "typescript",
       "target": "wasm",
       "session": "wasm",
@@ -18941,6 +22407,30 @@
     },
     {
       "key": {
+        "fixture_id": "format_fods",
+        "language": "wasm"
+      },
+      "path": "wasm/format_specific/format_fods.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_fodt",
+        "language": "wasm"
+      },
+      "path": "wasm/format_specific/format_fodt.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_hwpx_standalone",
         "language": "wasm"
       },
@@ -18950,6 +22440,54 @@
       "session": "wasm",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ics",
+        "language": "wasm"
+      },
+      "path": "wasm/format_specific/format_ics.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mhtml",
+        "language": "wasm"
+      },
+      "path": "wasm/format_specific/format_mhtml.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_odg",
+        "language": "wasm"
+      },
+      "path": "wasm/format_specific/format_odg.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ott",
+        "language": "wasm"
+      },
+      "path": "wasm/format_specific/format_ott.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -18974,6 +22512,66 @@
       "session": "wasm",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_srt",
+        "language": "wasm"
+      },
+      "path": "wasm/format_specific/format_srt.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_bz2",
+        "language": "wasm"
+      },
+      "path": "wasm/format_specific/format_tar_bz2.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_xz",
+        "language": "wasm"
+      },
+      "path": "wasm/format_specific/format_tar_xz.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_zst",
+        "language": "wasm"
+      },
+      "path": "wasm/format_specific/format_tar_zst.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vcf",
+        "language": "wasm"
+      },
+      "path": "wasm/format_specific/format_vcf.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -19113,6 +22711,18 @@
         "language": "wasm"
       },
       "path": "wasm/pdf/pdf_page_count_wrong_password.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "clear_engine_caches",
+        "language": "wasm"
+      },
+      "path": "wasm/plugin_api/clear_engine_caches.md",
       "language": "typescript",
       "target": "wasm",
       "session": "wasm",
@@ -20021,6 +23631,30 @@
     },
     {
       "key": {
+        "fixture_id": "embed_multi_vector",
+        "language": "zig"
+      },
+      "path": "zig/contract/embed_multi_vector.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "embed_texts",
+        "language": "zig"
+      },
+      "path": "zig/contract/embed_texts.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "metadata_access",
         "language": "zig"
       },
@@ -20069,6 +23703,18 @@
     },
     {
       "key": {
+        "fixture_id": "rerank",
+        "language": "zig"
+      },
+      "path": "zig/contract/rerank.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "table_access",
         "language": "zig"
       },
@@ -20078,6 +23724,18 @@
       "session": "zig",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "error_captioning_max_images_zero",
+        "language": "zig"
+      },
+      "path": "zig/error/error_captioning_max_images_zero.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -20105,6 +23763,18 @@
     },
     {
       "key": {
+        "fixture_id": "error_encrypted_office",
+        "language": "zig"
+      },
+      "path": "zig/error/error_encrypted_office.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_extract_input_conflicting_ocr",
         "language": "zig"
       },
@@ -20121,6 +23791,42 @@
         "language": "zig"
       },
       "path": "zig/error/error_invalid_mime_format.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_page_classification_max_pages_zero",
+        "language": "zig"
+      },
+      "path": "zig/error/error_page_classification_max_pages_zero.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_translation_max_segment_chars_zero",
+        "language": "zig"
+      },
+      "path": "zig/error/error_translation_max_segment_chars_zero.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "error_unknown_output_format",
+        "language": "zig"
+      },
+      "path": "zig/error/error_unknown_output_format.md",
       "language": "zig",
       "target": "zig",
       "session": "zig",
@@ -20201,6 +23907,30 @@
     },
     {
       "key": {
+        "fixture_id": "format_fods",
+        "language": "zig"
+      },
+      "path": "zig/format_specific/format_fods.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_fodt",
+        "language": "zig"
+      },
+      "path": "zig/format_specific/format_fodt.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_hwpx_standalone",
         "language": "zig"
       },
@@ -20210,6 +23940,54 @@
       "session": "zig",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ics",
+        "language": "zig"
+      },
+      "path": "zig/format_specific/format_ics.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mhtml",
+        "language": "zig"
+      },
+      "path": "zig/format_specific/format_mhtml.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_odg",
+        "language": "zig"
+      },
+      "path": "zig/format_specific/format_odg.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ott",
+        "language": "zig"
+      },
+      "path": "zig/format_specific/format_ott.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -20234,6 +24012,66 @@
       "session": "zig",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_srt",
+        "language": "zig"
+      },
+      "path": "zig/format_specific/format_srt.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_bz2",
+        "language": "zig"
+      },
+      "path": "zig/format_specific/format_tar_bz2.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_xz",
+        "language": "zig"
+      },
+      "path": "zig/format_specific/format_tar_xz.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_tar_zst",
+        "language": "zig"
+      },
+      "path": "zig/format_specific/format_tar_zst.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vcf",
+        "language": "zig"
+      },
+      "path": "zig/format_specific/format_vcf.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -20373,6 +24211,18 @@
         "language": "zig"
       },
       "path": "zig/pdf/pdf_page_count_wrong_password.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "clear_engine_caches",
+        "language": "zig"
+      },
+      "path": "zig/plugin_api/clear_engine_caches.md",
       "language": "zig",
       "target": "zig",
       "session": "zig",
@@ -21486,6 +25336,66 @@
       "language": "zig"
     },
     {
+      "fixture_id": "clear_engine_caches",
+      "language": "c"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "go"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "java"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "node"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "php"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "python"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "zig"
+    },
+    {
       "fixture_id": "clear_reranker_backends",
       "language": "c"
     },
@@ -22386,6 +26296,114 @@
       "language": "zig"
     },
     {
+      "fixture_id": "embed_multi_vector",
+      "language": "c"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "go"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "java"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "node"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "php"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "python"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "c"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "go"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "java"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "node"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "php"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "python"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "zig"
+    },
+    {
       "fixture_id": "embedding_backends_clear",
       "language": "c"
     },
@@ -22506,6 +26524,66 @@
       "language": "zig"
     },
     {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "c"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "go"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "java"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "node"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "php"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "python"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "zig"
+    },
+    {
       "fixture_id": "error_empty_bytes",
       "language": "c"
     },
@@ -22626,6 +26704,66 @@
       "language": "zig"
     },
     {
+      "fixture_id": "error_encrypted_office",
+      "language": "c"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "go"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "java"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "node"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "php"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "python"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "zig"
+    },
+    {
       "fixture_id": "error_extract_input_conflicting_ocr",
       "language": "c"
     },
@@ -22743,6 +26881,186 @@
     },
     {
       "fixture_id": "error_invalid_mime_format",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "c"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "go"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "java"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "node"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "php"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "python"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "c"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "go"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "java"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "node"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "php"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "python"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "c"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "go"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "java"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "node"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "php"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "python"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
       "language": "zig"
     },
     {
@@ -23706,6 +28024,126 @@
       "language": "zig"
     },
     {
+      "fixture_id": "format_fods",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "zig"
+    },
+    {
       "fixture_id": "format_hwpx_standalone",
       "language": "c"
     },
@@ -23763,6 +28201,246 @@
     },
     {
       "fixture_id": "format_hwpx_standalone",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_ott",
       "language": "zig"
     },
     {
@@ -23883,6 +28561,306 @@
     },
     {
       "fixture_id": "format_pptx",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_vcf",
       "language": "zig"
     },
     {
@@ -25831,6 +30809,54 @@
     },
     {
       "fixture_id": "renderers_list",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "c"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "go"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "java"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "node"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "php"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "python"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "rerank",
       "language": "zig"
     },
     {
@@ -27824,6 +32850,66 @@
       "language": "zig"
     },
     {
+      "fixture_id": "clear_engine_caches",
+      "language": "c"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "go"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "java"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "node"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "php"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "python"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "clear_engine_caches",
+      "language": "zig"
+    },
+    {
       "fixture_id": "clear_reranker_backends",
       "language": "c"
     },
@@ -28724,6 +33810,110 @@
       "language": "zig"
     },
     {
+      "fixture_id": "embed_multi_vector",
+      "language": "c"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "go"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "java"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "node"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "php"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "python"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "embed_multi_vector",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "c"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "go"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "java"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "node"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "php"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "python"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "embed_texts",
+      "language": "zig"
+    },
+    {
       "fixture_id": "embedding_backends_clear",
       "language": "c"
     },
@@ -28844,6 +34034,66 @@
       "language": "zig"
     },
     {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "c"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "go"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "java"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "node"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "php"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "python"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "error_captioning_max_images_zero",
+      "language": "zig"
+    },
+    {
       "fixture_id": "error_empty_bytes",
       "language": "c"
     },
@@ -28964,6 +34214,66 @@
       "language": "zig"
     },
     {
+      "fixture_id": "error_encrypted_office",
+      "language": "c"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "go"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "java"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "node"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "php"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "python"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "error_encrypted_office",
+      "language": "zig"
+    },
+    {
       "fixture_id": "error_extract_input_conflicting_ocr",
       "language": "c"
     },
@@ -29081,6 +34391,186 @@
     },
     {
       "fixture_id": "error_invalid_mime_format",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "c"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "go"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "java"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "node"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "php"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "python"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "error_page_classification_max_pages_zero",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "c"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "go"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "java"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "node"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "php"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "python"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "error_translation_max_segment_chars_zero",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "c"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "go"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "java"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "node"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "php"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "python"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "error_unknown_output_format",
       "language": "zig"
     },
     {
@@ -30044,6 +35534,126 @@
       "language": "zig"
     },
     {
+      "fixture_id": "format_fods",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_fods",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_fodt",
+      "language": "zig"
+    },
+    {
       "fixture_id": "format_hwpx_standalone",
       "language": "c"
     },
@@ -30101,6 +35711,246 @@
     },
     {
       "fixture_id": "format_hwpx_standalone",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_ics",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_mhtml",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_odg",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_ott",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_ott",
       "language": "zig"
     },
     {
@@ -30221,6 +36071,306 @@
     },
     {
       "fixture_id": "format_pptx",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_srt",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_tar_bz2",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_tar_xz",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_tar_zst",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_vcf",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_vcf",
       "language": "zig"
     },
     {
@@ -32172,6 +38322,50 @@
       "language": "zig"
     },
     {
+      "fixture_id": "rerank",
+      "language": "c"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "go"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "java"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "node"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "php"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "python"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "rerank",
+      "language": "zig"
+    },
+    {
       "fixture_id": "smoke_docx_basic",
       "language": "c"
     },
@@ -33513,5 +39707,22 @@
     }
   ],
   "missing": [],
-  "documented_exceptions": []
+  "documented_exceptions": [
+    {
+      "key": {
+        "fixture_id": "embed_multi_vector",
+        "language": "wasm"
+      },
+      "reason": "The WASM binding leaves out this function: its target is built without the feature",
+      "reference": "docs-site/src/content/docs/features.mdx"
+    },
+    {
+      "key": {
+        "fixture_id": "rerank",
+        "language": "wasm"
+      },
+      "reason": "The WASM binding leaves out this function: its target is built without the feature",
+      "reference": "docs-site/src/content/docs/features.mdx"
+    }
+  ]
 }

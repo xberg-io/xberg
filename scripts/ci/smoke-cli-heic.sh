@@ -76,7 +76,7 @@ run_xberg() {
   local target="$2"
   env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH -u LD_LIBRARY_PATH \
     XBERG_CACHE_DIR="$workdir/$label-cache" \
-    "$xberg" extract "$target" --ocr false --format json
+    "$xberg" extract "$target" --no-ocr --format json
 }
 
 for name in synthetic.heic synthetic.avif; do

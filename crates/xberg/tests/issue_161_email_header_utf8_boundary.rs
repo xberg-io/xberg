@@ -54,7 +54,7 @@ Body with an invalid byte: ",
 
     assert_eq!(
         result.metadata.created_at.as_deref(),
-        Some("Mon, 1 Jan 2024 12:00:00 +0000"),
+        Some("2024-01-01T12:00:00+00:00"),
         "Date header must survive a non-UTF-8 body byte"
     );
 

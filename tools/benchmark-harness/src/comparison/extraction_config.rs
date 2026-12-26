@@ -210,7 +210,6 @@ fn build_tesseract_extraction_config(psm: i32) -> xberg::ExtractionConfig {
             backend: "tesseract".to_string(),
             language: vec!["eng".to_string()],
             tesseract_config: Some(xberg::TesseractConfig {
-                language: vec!["eng".to_string()],
                 psm: Some(psm),
                 ..Default::default()
             }),
@@ -222,30 +221,6 @@ fn build_tesseract_extraction_config(psm: i32) -> xberg::ExtractionConfig {
 
 fn disable_timed_extraction_caches(config: &mut xberg::ExtractionConfig) {
     config.use_cache = false;
-
-    // Only flip `use_cache` on a `tesseract_config` that already exists — an explicit PSM preset
-    // (`build_tesseract_extraction_config`). Never materialize one: see
-    // `finalize_timed_ocr_result_cache`. ~keep
-    flip_existing_tesseract_result_caches(config);
-}
-
-fn flip_existing_tesseract_result_caches(config: &mut xberg::ExtractionConfig) {
-    let Some(ocr) = config.ocr.as_mut() else {
-        return;
-    };
-    if let Some(pipeline) = ocr.pipeline.as_mut() {
-        for stage in &mut pipeline.stages {
-            if stage.backend == "tesseract"
-                && let Some(tesseract_config) = stage.tesseract_config.as_mut()
-            {
-                tesseract_config.use_cache = false;
-            }
-        }
-    } else if ocr.backend == "tesseract"
-        && let Some(tesseract_config) = ocr.tesseract_config.as_mut()
-    {
-        tesseract_config.use_cache = false;
-    }
 }
 
 /// Materializes xberg's own OCR fallback default (`OcrConfig::default()`, backend `"tesseract"`)
@@ -261,14 +236,12 @@ pub(super) fn materialize_implicit_ocr_config(config: &mut xberg::ExtractionConf
 /// Finishes disabling the timed OCR result cache once the fixture's language (if any) has been
 /// applied via `apply_fixture_ocr_language`.
 ///
-/// Sets the request-level `use_cache = false` and flips `use_cache` on a `tesseract_config` that
-/// already exists (an explicit PSM preset) without touching its `psm`. It never materializes a
-/// `tesseract_config` or `backend_options`: in xberg their mere presence switches off
-/// default-route OCR stages, while the request-level flag already disables the OCR result cache
-/// for the whole request, implicit auto-PSM Tesseract included. ~keep
+/// Sets only the request-level `use_cache = false`. It never materializes a `tesseract_config`
+/// or `backend_options`: in xberg their mere presence switches off default-route OCR stages,
+/// while the request-level flag already disables the OCR result cache for the whole request,
+/// implicit auto-PSM Tesseract included. ~keep
 pub(super) fn finalize_timed_ocr_result_cache(config: &mut xberg::ExtractionConfig) {
     config.use_cache = false;
-    flip_existing_tesseract_result_caches(config);
 }
 
 /// Build the base config shared by every pipeline before its own overrides are applied.
@@ -585,18 +558,9 @@ pub(super) fn apply_fixture_ocr_language(config: &mut xberg::ExtractionConfig, d
                 // `OcrConfig.language`) must also be refreshed to the fixture's language, not
                 // just the parent's — otherwise a stage that already pins its own language (e.g.
                 // `Some(["eng"])`) stays stale at real extraction time (xberg prefers a present
-                // stage override over the parent), AND `finalize_timed_ocr_result_cache` would
-                // compute PSM from that stale language instead of the fixture's real one. ~keep
+                // stage override over the parent). ~keep
                 stage.language = Some(languages.clone());
-                if let Some(tesseract) = stage.tesseract_config.as_mut() {
-                    tesseract.language = languages.clone();
-                }
             }
-        } else if ocr.backend == "tesseract"
-            && let Some(tesseract) = ocr.tesseract_config.as_mut()
-        {
-            // An explicit preset's nested config must read the fixture language too. ~keep
-            tesseract.language = languages;
         }
     }
 }

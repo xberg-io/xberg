@@ -63,6 +63,24 @@ Set `preserve_markup = true` to translate `formatted_content` (Markdown / HTML) 
 </TabItem>
 </Tabs>
 
+## Long Documents
+
+Text longer than `max_segment_chars` characters (default 16000) is split at paragraph, line or word
+boundaries and translated piece by piece, one LLM call per piece. Lower it for models with a small
+output limit. `0` is rejected.
+
+```toml title="xberg.toml"
+[translation]
+target_lang = "de"
+max_segment_chars = 8000
+
+[translation.llm]
+model = "openai/gpt-4o-mini"
+```
+
+An answer that the provider cuts off at the token limit is an error. When a call fails, the document
+keeps its untranslated text, and `llm_usage` still records the calls already made.
+
 ## Language Codes
 
 `target_lang` is a BCP-47 tag. Common values:

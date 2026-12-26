@@ -10,7 +10,7 @@ use parking_lot::Mutex;
 use serde_json::value::RawValue;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use crate::api::types::{JobState, JobStatus};
+use crate::api::types::{ErrorCode, ErrorResponse, JobState, JobStatus};
 use crate::cancellation::CancellationToken;
 
 /// Time-to-live for completed/failed/cancelled jobs (5 minutes).
@@ -38,10 +38,10 @@ struct ActiveJob {
     token: CancellationToken,
 }
 
-/// A job's status as `GET /jobs/{id}` reports it, with a completed job's result held as
+/// A job's status as `GET /v2/jobs/{id}` reports it, with a completed job's result held as
 /// serialised JSON so a poll clones a pointer instead of a value tree.
 ///
-/// Dereferences to the [`JobStatus`] without its `result`; use [`JobSnapshot::result_json`].
+/// Dereferences to the [`JobStatus`] without its `result`, which [`JobSnapshot::to_json`] includes.
 #[derive(Debug, Clone)]
 pub struct JobSnapshot {
     status: JobStatus,
@@ -54,6 +54,7 @@ impl JobSnapshot {
     }
 
     /// The completed job's extraction result as a JSON document.
+    #[cfg(any(feature = "api-compat", test))]
     pub fn result_json(&self) -> Option<&str> {
         self.result.as_deref().map(RawValue::get)
     }
@@ -63,7 +64,7 @@ impl JobSnapshot {
         u32::try_from(bytes).unwrap_or(u32::MAX).max(MIN_ENTRY_WEIGHT)
     }
 
-    /// Serialise the status as `GET /jobs/{id}` returns it: the [`JobStatus`] wire shape with
+    /// Serialise the status as `GET /v2/jobs/{id}` returns it: the [`JobStatus`] wire shape with
     /// the stored result spliced in verbatim.
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
         #[derive(serde::Serialize)]
@@ -76,6 +77,8 @@ impl JobSnapshot {
             result: Option<&'a RawValue>,
             #[serde(skip_serializing_if = "Option::is_none")]
             error: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            error_code: Option<ErrorCode>,
         }
         serde_json::to_string(&Wire {
             job_id: &self.status.job_id,
@@ -84,6 +87,7 @@ impl JobSnapshot {
             updated_at: &self.status.updated_at,
             result: self.result.as_deref(),
             error: self.status.error.as_deref(),
+            error_code: self.status.error_code,
         })
     }
 }
@@ -272,6 +276,7 @@ impl JobStore {
             updated_at: timestamp,
             result: None,
             error: None,
+            error_code: None,
         };
         let job = ActiveJob {
             status: status.clone(),
@@ -326,24 +331,32 @@ impl JobStore {
             }
             Ok(raw) => self.fail(
                 job_id,
-                format!(
-                    "result of {} bytes exceeds the {} byte retention limit",
-                    raw.get().len(),
-                    self.max_result_bytes
+                job_error(
+                    ErrorCode::Other,
+                    format!(
+                        "result of {} bytes exceeds the {} byte retention limit",
+                        raw.get().len(),
+                        self.max_result_bytes
+                    ),
                 ),
                 timestamp,
             ),
-            Err(e) => self.fail(job_id, format!("failed to serialize result: {e}"), timestamp),
+            Err(e) => self.fail(
+                job_id,
+                job_error(ErrorCode::Serialization, format!("failed to serialize result: {e}")),
+                timestamp,
+            ),
         }
     }
 
-    /// Mark a pending or running job as `Failed` and store the error message.
+    /// Mark a pending or running job as `Failed` and store the error's code and message.
     ///
     /// A no-op for a job that already finished, like [`JobStore::complete`].
-    pub fn fail(&self, job_id: &str, error: String, timestamp: String) {
+    pub fn fail(&self, job_id: &str, error: ErrorResponse, timestamp: String) {
         self.finish(job_id, |status| {
             status.state = JobState::Failed;
-            status.error = Some(error);
+            status.error = Some(error.message);
+            status.error_code = Some(error.code);
             status.updated_at = timestamp;
             None
         });
@@ -359,6 +372,8 @@ impl JobStore {
         self.finish_with(job_id, true, |status| {
             status.state = JobState::Failed;
             status.error = Some(error);
+            // A task ends without a result when it panics, which a synchronous request reports so.
+            status.error_code = Some(ErrorCode::InternalPanic);
             status.updated_at = timestamp;
             None
         });
@@ -421,6 +436,15 @@ pub enum CancelOutcome {
     Conflict(JobStatus),
     /// No job exists with this ID (unknown or expired).
     NotFound,
+}
+
+/// The error of a failed job.
+pub(crate) fn job_error(code: ErrorCode, message: String) -> ErrorResponse {
+    ErrorResponse {
+        code,
+        message,
+        request_id: None,
+    }
 }
 
 /// Generate a new unique job ID (UUID v4).
@@ -578,12 +602,15 @@ mod tests {
             .expect("slot available");
         store.fail(
             "job-5",
-            "OCR unavailable".to_string(),
+            job_error(ErrorCode::Ocr, "OCR unavailable".to_string()),
             "2026-05-01T12:00:03Z".to_string(),
         );
         let status = store.get("job-5").unwrap();
         assert_eq!(status.state, JobState::Failed);
         assert_eq!(status.error.as_deref(), Some("OCR unavailable"));
+        assert_eq!(status.error_code, Some(ErrorCode::Ocr));
+        let wire: serde_json::Value = serde_json::from_str(&status.to_json().unwrap()).unwrap();
+        assert_eq!(wire["error_code"], "ocr");
     }
 
     #[test]
@@ -640,7 +667,11 @@ mod tests {
     fn test_cancel_failed_job_is_conflict() {
         let store = JobStore::new();
         let job_id = store.create_job().expect("slot available");
-        store.fail(&job_id, "boom".to_string(), "2026-05-01T12:00:01Z".to_string());
+        store.fail(
+            &job_id,
+            job_error(ErrorCode::Ocr, "boom".to_string()),
+            "2026-05-01T12:00:01Z".to_string(),
+        );
 
         match store.cancel(&job_id, "2026-05-01T12:00:02Z".to_string()) {
             CancelOutcome::Conflict(status) => assert_eq!(status.state, JobState::Failed),
@@ -702,6 +733,7 @@ mod tests {
         let status = store.get(&job_id).unwrap();
         assert_eq!(status.state, JobState::Failed);
         assert_eq!(status.error.as_deref(), Some("task ended"));
+        assert_eq!(status.error_code, Some(ErrorCode::InternalPanic));
         assert_eq!(store.active_count(), 0);
     }
 
@@ -767,7 +799,11 @@ mod tests {
         let job_id = store.create_job().expect("slot available");
         store.cancel(&job_id, "2026-05-01T12:00:01Z".to_string());
 
-        store.fail(&job_id, "late error".to_string(), "2026-05-01T12:00:02Z".to_string());
+        store.fail(
+            &job_id,
+            job_error(ErrorCode::Ocr, "late error".to_string()),
+            "2026-05-01T12:00:02Z".to_string(),
+        );
 
         let status = store.get(&job_id).unwrap();
         assert_eq!(
@@ -855,7 +891,11 @@ mod tests {
         let job_id = store.create_job().expect("slot available");
         store.complete(&job_id, serde_json::json!({}), "2026-05-01T12:00:01Z".to_string());
 
-        store.fail(&job_id, "late error".to_string(), "2026-05-01T12:00:02Z".to_string());
+        store.fail(
+            &job_id,
+            job_error(ErrorCode::Ocr, "late error".to_string()),
+            "2026-05-01T12:00:02Z".to_string(),
+        );
         store.set_running(&job_id, "2026-05-01T12:00:03Z".to_string());
 
         let status = store.get(&job_id).unwrap();

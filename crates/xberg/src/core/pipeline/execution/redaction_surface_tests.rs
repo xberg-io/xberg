@@ -2,11 +2,11 @@ use super::*;
 use crate::core::config::OutputFormat;
 use crate::core::config::redaction::{RedactionConfig, RedactionTerm};
 use crate::extraction::derive::surfaces::DerivedResult;
-use crate::plugins::{Plugin, PostProcessor};
+use crate::plugins::{FailurePolicy, Plugin, PostProcessor};
 use crate::types::builder::superscript;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use async_trait::async_trait;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Mutex, RecursiveRwLock as RwLock};
 
 #[derive(Clone, Copy)]
 enum Action {
@@ -76,6 +76,12 @@ impl PostProcessor for Probe {
     }
     fn priority(&self) -> i32 {
         self.priority
+    }
+    fn failure_policy(&self) -> FailurePolicy {
+        match self.action {
+            Action::Fatal => FailurePolicy::Fatal,
+            _ => FailurePolicy::Warn,
+        }
     }
     fn should_process(&self, _result: &ExtractedDocument, _config: &ExtractionConfig) -> bool {
         self.enabled
@@ -149,7 +155,7 @@ async fn foreign_same_name_replacement_does_not_inherit_builtin_dispatch() {
     let log = Arc::new(Mutex::new(Vec::new()));
     registry
         .write()
-        .register(probe("redaction", builtin.priority(), true, Action::Foreign, &log))
+        .replace(probe("redaction", builtin.priority(), true, Action::Foreign, &log))
         .unwrap();
     assert!(registry.read().builtin_redaction().is_none());
     assert!(
@@ -330,7 +336,7 @@ async fn explicit_builtin_registration_replaces_foreign_and_binds_actual_handle(
     let log = Arc::new(Mutex::new(Vec::new()));
     registry
         .write()
-        .register(probe("redaction", 50, true, Action::Foreign, &log))
+        .replace(probe("redaction", 50, true, Action::Foreign, &log))
         .unwrap();
     assert!(registry.read().builtin_redaction().is_none());
     registry.write().register_redaction_processor().unwrap();
@@ -403,4 +409,31 @@ async fn content_edit_after_formatted_edit_clears_the_kept_literal_before_redact
     let output = super::super::apply_output_format(document, format);
     assert_eq!(output.metadata.output_format.as_deref(), Some("plain"));
     assert_eq!(output.content, "updated [REDACTED]");
+}
+
+#[tokio::test]
+async fn element_output_is_built_from_the_redacted_result() {
+    let mut builder = InternalDocumentBuilder::new("test");
+    builder.push_paragraph("Body text.", vec![], None, None);
+    let header = builder.push_paragraph("secret header", vec![], None, None);
+    builder.set_layer(header, crate::types::document_structure::ContentLayer::Header);
+    let state = Arc::new(crate::core::pipeline::initialization::ProcessorRegistryState::new_isolated());
+    state
+        .register(Arc::new(
+            crate::plugins::processor::builtin::redaction::RedactionProcessor,
+        ))
+        .unwrap();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        result_format: crate::types::ResultFormat::ElementBased,
+        ..config()
+    };
+
+    let result = crate::core::pipeline::run_pipeline_with_isolated_registry(builder.build(), &config, state)
+        .await
+        .unwrap();
+
+    assert!(result.elements.as_ref().is_some_and(|elements| !elements.is_empty()));
+    let serialized = serde_json::to_string(&result).unwrap();
+    assert!(!serialized.contains("secret"), "{serialized}");
 }

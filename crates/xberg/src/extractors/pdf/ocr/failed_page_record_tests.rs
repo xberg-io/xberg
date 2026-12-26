@@ -279,6 +279,7 @@ fn two_stage_config(
         backend: backend.to_string(),
         priority,
         language: None,
+        preprocessing: None,
         tesseract_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
@@ -310,8 +311,9 @@ async fn run_two_stage_pipeline(
 ) -> OcrRunResult<Option<crate::types::internal::InternalDocument>> {
     let (first_name, second_name) = (first.name, second.name);
     let (config, pipeline) = two_stage_config(first_name, second_name, pipeline_min_quality);
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(first)).unwrap();
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(second)).unwrap();
+    let plugins =
+        crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(first), std::sync::Arc::new(second)]);
+    let config = config.with_plugin_set(plugins);
     let pdf = build_minimal_two_page_pdf_with_sizes((612.0, 792.0), (504.0, 504.0));
 
     let result = run_ocr_pipeline(
@@ -326,8 +328,6 @@ async fn run_two_stage_pipeline(
     )
     .await;
 
-    crate::plugins::unregister_ocr_backend(first_name).unwrap();
-    crate::plugins::unregister_ocr_backend(second_name).unwrap();
     result.map(|output| output.3)
 }
 
@@ -336,7 +336,6 @@ const READABLE_PAGE_TEXT: &str = "Successful OCR text with enough readable words
 /// The first stage fails on page 2 and reads little on page 1. The second stage reads page 1
 /// and returns page 2 blank, and its result is the one returned.
 #[tokio::test]
-#[serial_test::serial]
 async fn an_outscored_stage_keeps_its_failed_page() {
     let document = run_two_stage_pipeline(
         PageShapeBackend {
@@ -364,7 +363,6 @@ async fn an_outscored_stage_keeps_its_failed_page() {
 /// The first stage fails on both pages. The second stage is accepted: it reads page 1 and
 /// returns page 2 blank.
 #[tokio::test]
-#[serial_test::serial]
 async fn an_accepted_stage_keeps_only_the_failure_of_the_page_it_left_blank() {
     let document = run_two_stage_pipeline(
         PageShapeBackend {
@@ -398,7 +396,6 @@ async fn an_accepted_stage_keeps_only_the_failure_of_the_page_it_left_blank() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_pipeline_whose_stages_all_fail_carries_every_page_record() {
     use std::error::Error as _;
 
@@ -448,18 +445,16 @@ async fn a_pipeline_whose_stages_all_fail_carries_every_page_record() {
 /// runs at the same time and asks for a built-in backend cannot get one of these. ~keep
 #[cfg(paddle_ocr)]
 #[tokio::test]
-#[serial_test::serial]
 async fn a_failed_page_by_page_pipeline_run_carries_every_page_record() {
     let (first_name, second_name) = ("page-by-page-first-stage", "page-by-page-second-stage");
     let (config, _) = two_stage_config(first_name, second_name, 0.0);
-    for name in [first_name, second_name] {
-        crate::plugins::register_ocr_backend(std::sync::Arc::new(PageShapeBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([first_name, second_name].map(|name| {
+        std::sync::Arc::new(PageShapeBackend {
             name,
             square_page: None,
             other_page: None,
-        }))
-        .unwrap();
-    }
+        }) as std::sync::Arc<dyn crate::plugins::OcrBackend>
+    }));
 
     let pdf = build_minimal_two_page_pdf_with_sizes((612.0, 792.0), (504.0, 504.0));
     let result = Box::pin(super::pipeline::extract_full_document_ocr_pipeline_per_page(
@@ -467,7 +462,8 @@ async fn a_failed_page_by_page_pipeline_run_carries_every_page_record() {
         &ExtractionConfig {
             ocr_mode: crate::OcrMode::Force,
             ..config
-        },
+        }
+        .with_plugin_set(plugins.clone()),
         None,
         None,
         #[cfg(feature = "layout-detection")]
@@ -475,8 +471,6 @@ async fn a_failed_page_by_page_pipeline_run_carries_every_page_record() {
     ))
     .await;
 
-    crate::plugins::unregister_ocr_backend(first_name).unwrap();
-    crate::plugins::unregister_ocr_backend(second_name).unwrap();
     let failed_run = result.expect_err("every stage failed on every page");
 
     let mut pages: Vec<u32> = failed_run.page_failures.iter().map(|failure| failure.page).collect();

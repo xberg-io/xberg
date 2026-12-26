@@ -11,7 +11,6 @@ import { Content as Snip_java_advanced_embedding_with_chunking } from "../../../
 import { Content as Snip_csharp_advanced_embedding_with_chunking } from "../../../snippets/csharp/advanced/embedding_with_chunking.md";
 import { Content as Snip_ruby_advanced_embedding_with_chunking } from "../../../snippets/ruby/advanced/embedding_with_chunking.md";
 import { Content as Snip_rust_utils_standalone_embed } from "../../../snippets/rust/utils/standalone_embed.md";
-import { Content as Snip_csharp_utils_standalone_embed } from "../../../snippets/csharp/utils/standalone_embed.md";
 import { Content as Snip_python_utils_vector_database_integration } from "../../../snippets/python/utils/vector_database_integration.md";
 import { Content as Snip_typescript_utils_vector_database_integration } from "../../../snippets/typescript/utils/vector_database_integration.md";
 import { Content as Snip_rust_advanced_vector_database_integration } from "../../../snippets/rust/advanced/vector_database_integration.md";
@@ -46,11 +45,25 @@ Plug a caller-managed embedder (e.g. `llama-cpp-python`, `sentence-transformers`
 
 1. Register the backend once at startup via `xberg::plugins::register_embedding_backend(Arc::new(MyEmbedder))`. The backend implements `EmbeddingBackend` (a `Plugin`-inheriting async trait with `dimensions()` and `embed(texts) -> Vec<Vec<f32>>`).
 2. Reference it by name in `EmbeddingConfig`: `{ "model": { "type": "plugin", "name": "my-embedder" } }`.
-3. Optional: set `EmbeddingConfig.max_embed_duration_secs` (default 60) to bound the wait on a hung backend; `None` disables the timeout.
+3. Optional: set `EmbeddingConfig.embed_timeout_secs` (default 60) to raise or lower the [time limit](#time-limits) on a slow or hung backend; `0` disables it.
 
 Rust extraction configuration and `XBERG_EMBEDDING_PLUGIN_NAME` accept the Plugin variant once a backend is registered.
 
 **Fork-safety**: Python callers running under `multiprocessing`, `gunicorn`'s prefork worker, or Celery prefork must re-register the backend in each child process — native-backed embedders (including `llama-cpp-python`) aren't fork-safe. Use `os.register_at_fork(after_in_child=reregister_fn)` to automate the re-registration.
+
+## Shorter Vectors
+
+`EmbeddingConfig.dimensions` shortens every vector to that many values. A local, static or plugin model's vector is cut to its first `dimensions` values; a hosted model is also asked for this size. With `normalize` on, the shortened vector is normalized again. Zero, or more than the model returns, is an error. Only a model trained for truncation (Matryoshka) keeps its retrieval quality at a shorter size.
+
+This is not the `dimensions` of the `custom` model type, which states the size the model itself returns.
+
+## Time Limits
+
+`EmbeddingConfig.embed_timeout_secs` limits one embed call for every model type: preset, custom, hosted and plugin. The same field on `SparseEmbeddingConfig` and `LateInteractionConfig`, and `RerankerConfig.rerank_timeout_secs`, do the same for their calls. The default is 60 seconds, and an expired limit returns a `Timeout` error.
+
+The clock starts once a local model is loaded, so its download and load are not counted. An async call that queues behind a first call still loading its model does spend its limit on that wait. During extraction the limit applies to each batch of chunks, not to the whole document.
+
+Raise the limit, or set it to `0` to disable it, before a large standalone call: many or long texts on a CPU can take longer than 60 seconds. It is not enforced on wasm32.
 
 ## Configuration
 
@@ -96,20 +109,19 @@ Rust extraction configuration and `XBERG_EMBEDDING_PLUGIN_NAME` accept the Plugi
 
 Call `embed_texts` (or `embed_texts_async`) to embed a list of strings directly with an `EmbeddingConfig`, bypassing extraction and chunking. Each input string maps to one output vector.
 
-This entry point is Rust-only. The language bindings expose no standalone "embed arbitrary text" call — in Python, TypeScript, Go, Java, C#, and Ruby, embeddings are produced during extraction and attached per chunk via `ExtractionConfig.chunking.embedding` (see [Configuration](#configuration) above).
+The third argument, `EmbedRole`, says what the texts are: `Query`, `Document` or `Raw`. A preset with a query or document prefix, such as `multilingual` or `arctic-embed-m-v2.0`, prepends it for that role; `Raw` embeds the text exactly as given. Extraction embeds chunks as `Document`.
 
-<Tabs syncKey="lang">
-<TabItem label="Rust">
+The Rust functions and the language bindings take the same arguments: the texts, an `EmbeddingConfig` and the role. Each binding spells the names in its own convention, for example `embed_texts` in Python, `embedTexts` in TypeScript and `EmbedTexts` in Go. The call is present only in a build that includes an embedding engine.
 
 <Snip_rust_utils_standalone_embed />
 
-</TabItem>
-<TabItem label="C#">
+### Multi-Vector Embeddings
 
-<Snip_csharp_utils_standalone_embed />
+`embed_multi_vector` (async: `embed_multi_vector_async`) takes the texts, a `LateInteractionConfig` and the role, and returns one `MultiVectorEmbedding` per text. Its `data` holds `num_tokens` rows of `dim` values each, to be scored against another with MaxSim.
 
-</TabItem>
-</Tabs>
+### Reranking
+
+`rerank` (async: `rerank_async`) takes a query, the documents and a `RerankerConfig`, and returns the documents from most to least relevant. Each result carries the document's `index` in the input, its `score` and its text.
 
 ## Vector Database Integration
 

@@ -1,6 +1,7 @@
 //! Metadata extraction from RTF documents.
 
 use crate::extractors::rtf::encoding::parse_rtf_control_word;
+use crate::types::metadata_keys;
 use ahash::AHashMap;
 use serde_json::Value;
 use std::borrow::Cow;
@@ -34,8 +35,13 @@ pub(crate) fn parse_rtf_datetime(segment: &str) -> Option<String> {
     }
 
     let year = year?;
-    let month = month.unwrap_or(1).max(1) as u32;
-    let day = day.unwrap_or(1).max(1) as u32;
+    // A block without a month or a day states no date; inventing January 1st would.
+    let Some(month) = month else {
+        return Some(format!("{year:04}"));
+    };
+    let Some(day) = day else {
+        return Some(format!("{year:04}-{month:02}"));
+    };
     let hour = hour.unwrap_or(0).max(0) as u32;
     let minute = minute.unwrap_or(0).max(0) as u32;
 
@@ -125,59 +131,71 @@ fn apply_info_segment(metadata: &mut AHashMap<Cow<'static, str>, Value>, segment
     match keyword.as_str() {
         "author" if !trimmed.is_empty() => {
             let author = trimmed.to_string();
-            metadata.insert(Cow::Borrowed("created_by"), Value::String(author.clone()));
-            metadata.insert(Cow::Borrowed("authors"), Value::Array(vec![Value::String(author)]));
+            metadata.insert(Cow::Borrowed(metadata_keys::CREATED_BY), Value::String(author.clone()));
+            metadata.insert(
+                Cow::Borrowed(metadata_keys::AUTHORS),
+                Value::Array(vec![Value::String(author)]),
+            );
         }
         "operator" if !trimmed.is_empty() => {
-            metadata.insert(Cow::Borrowed("modified_by"), Value::String(trimmed.to_string()));
+            metadata.insert(
+                Cow::Borrowed(metadata_keys::MODIFIED_BY),
+                Value::String(trimmed.to_string()),
+            );
         }
         "title" if !trimmed.is_empty() => {
-            metadata.insert(Cow::Borrowed("title"), Value::String(trimmed.to_string()));
+            metadata.insert(Cow::Borrowed(metadata_keys::TITLE), Value::String(trimmed.to_string()));
         }
         "subject" if !trimmed.is_empty() => {
-            metadata.insert(Cow::Borrowed("subject"), Value::String(trimmed.to_string()));
+            metadata.insert(
+                Cow::Borrowed(metadata_keys::SUBJECT),
+                Value::String(trimmed.to_string()),
+            );
         }
         "generator" if !trimmed.is_empty() => {
-            metadata.insert(Cow::Borrowed("generator"), Value::String(trimmed.to_string()));
+            metadata.insert(
+                Cow::Borrowed(metadata_keys::GENERATOR),
+                Value::String(trimmed.to_string()),
+            );
         }
         "creatim" => {
             if let Some(dt) = parse_rtf_datetime(trimmed) {
-                metadata.insert(Cow::Borrowed("created_at"), Value::String(dt));
+                metadata.insert(Cow::Borrowed(metadata_keys::CREATED_AT), Value::String(dt));
             }
         }
         "revtim" => {
             if let Some(dt) = parse_rtf_datetime(trimmed) {
-                metadata.insert(Cow::Borrowed("modified_at"), Value::String(dt));
+                metadata.insert(Cow::Borrowed(metadata_keys::MODIFIED_AT), Value::String(dt));
             }
         }
         "version" => {
             if let Some(val) = numeric.or_else(|| trimmed.parse::<i32>().ok()) {
-                metadata.insert(Cow::Borrowed("revision"), Value::String(val.to_string()));
+                metadata.insert(Cow::Borrowed(metadata_keys::REVISION), Value::String(val.to_string()));
             }
         }
         "nofpages" => {
             if let Some(val) = numeric.or_else(|| trimmed.parse::<i32>().ok()) {
-                metadata.insert(Cow::Borrowed("page_count"), Value::Number(val.into()));
+                metadata.insert(Cow::Borrowed(metadata_keys::PAGE_COUNT), Value::Number(val.into()));
             }
         }
         "nofwords" => {
             if let Some(val) = numeric.or_else(|| trimmed.parse::<i32>().ok()) {
-                metadata.insert(Cow::Borrowed("word_count"), Value::Number(val.into()));
+                metadata.insert(Cow::Borrowed(metadata_keys::WORD_COUNT), Value::Number(val.into()));
             }
         }
         "nofchars" => {
             if let Some(val) = numeric.or_else(|| trimmed.parse::<i32>().ok()) {
-                metadata.insert(Cow::Borrowed("character_count"), Value::Number(val.into()));
+                metadata.insert(Cow::Borrowed(metadata_keys::CHARACTER_COUNT), Value::Number(val.into()));
             }
         }
         "lines" => {
             if let Some(val) = numeric.or_else(|| trimmed.parse::<i32>().ok()) {
-                metadata.insert(Cow::Borrowed("line_count"), Value::Number(val.into()));
+                metadata.insert(Cow::Borrowed(metadata_keys::LINE_COUNT), Value::Number(val.into()));
             }
         }
         "paragraphs" => {
             if let Some(val) = numeric.or_else(|| trimmed.parse::<i32>().ok()) {
-                metadata.insert(Cow::Borrowed("paragraph_count"), Value::Number(val.into()));
+                metadata.insert(Cow::Borrowed(metadata_keys::PARAGRAPH_COUNT), Value::Number(val.into()));
             }
         }
         _ => {}
@@ -194,22 +212,22 @@ fn apply_text_derived_metadata(metadata: &mut AHashMap<Cow<'static, str>, Value>
 
     let word_count = cleaned_text.split_whitespace().count() as i64;
     metadata
-        .entry(Cow::Borrowed("word_count"))
+        .entry(Cow::Borrowed(metadata_keys::WORD_COUNT))
         .or_insert(Value::Number(word_count.into()));
 
     let character_count = cleaned_text.chars().count() as i64;
     metadata
-        .entry(Cow::Borrowed("character_count"))
+        .entry(Cow::Borrowed(metadata_keys::CHARACTER_COUNT))
         .or_insert(Value::Number(character_count.into()));
 
     let line_count = cleaned_text.lines().count() as i64;
     metadata
-        .entry(Cow::Borrowed("line_count"))
+        .entry(Cow::Borrowed(metadata_keys::LINE_COUNT))
         .or_insert(Value::Number(line_count.into()));
 
     let paragraph_count = cleaned_text.split("\n\n").filter(|p| !p.trim().is_empty()).count() as i64;
     metadata
-        .entry(Cow::Borrowed("paragraph_count"))
+        .entry(Cow::Borrowed(metadata_keys::PARAGRAPH_COUNT))
         .or_insert(Value::Number(paragraph_count.into()));
 }
 

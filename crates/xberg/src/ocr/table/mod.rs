@@ -20,6 +20,35 @@ pub(crate) use grid_shape::has_table_grid;
 pub(crate) use shading_marks::shading_mark_keep_mask;
 pub(crate) use tsv_parser::{TableWords, extract_table_words_from_tsv, extract_words_from_tsv};
 
+/// What the acceptance rules decided about one word region's reconstructed cells.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RegionCells {
+    /// The cells form a table.
+    Table(Vec<Vec<String>>),
+    /// The words were reconstructed into no cell at all.
+    Empty,
+    /// The backend's proof refused the cells.
+    Unproven,
+    /// No row or column of the proven cells relates two of them.
+    NoGrid,
+}
+
+/// The acceptance chain from a word region's reconstructed cells to a table, shared by every OCR
+/// backend that builds tables from words. `prove` is the backend's own filter over the cells.
+pub(crate) fn accept_region_cells(
+    cells: Vec<Vec<String>>,
+    prove: impl FnOnce(Vec<Vec<String>>) -> Option<Vec<Vec<String>>>,
+) -> RegionCells {
+    if cells.first().is_none_or(Vec::is_empty) {
+        return RegionCells::Empty;
+    }
+    match prove(cells) {
+        None => RegionCells::Unproven,
+        Some(cells) if has_table_grid(&cells) => RegionCells::Table(cells),
+        Some(_) => RegionCells::NoGrid,
+    }
+}
+
 /// Whether a Tesseract model list lays its text out in vertical columns.
 ///
 /// Table reconstruction groups words by pixel column and row, which only describes a horizontal
@@ -34,7 +63,29 @@ pub(crate) fn reads_vertical_script(language: &str) -> bool {
 
 #[cfg(all(test, feature = "ocr"))]
 mod tests {
-    use super::reads_vertical_script;
+    use super::{RegionCells, accept_region_cells, reads_vertical_script};
+
+    fn cells(rows: &[&[&str]]) -> Vec<Vec<String>> {
+        rows.iter()
+            .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn a_region_becomes_a_table_only_when_its_proven_cells_form_a_grid() {
+        let grid = cells(&[&["Item", "Qty"], &["Bolt", "4"], &["Nut", "7"]]);
+        let column = cells(&[&["Item"], &["Bolt"]]);
+
+        assert_eq!(
+            accept_region_cells(grid.clone(), Some),
+            RegionCells::Table(grid.clone())
+        );
+        assert_eq!(accept_region_cells(grid, |_| None), RegionCells::Unproven);
+        assert_eq!(accept_region_cells(column, Some), RegionCells::NoGrid);
+        for empty in [cells(&[]), cells(&[&[]])] {
+            assert_eq!(accept_region_cells(empty, Some), RegionCells::Empty);
+        }
+    }
 
     #[test]
     fn vertical_models_are_recognized_in_a_joined_list() {

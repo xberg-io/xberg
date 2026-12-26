@@ -306,7 +306,7 @@ async fn should_ocr_doc_pictures_through_public_pipeline_and_respect_flags() {
             "ocr_embedded_images": embedded,
             "images": {"extract_images": extract_images},
             "ocr": {"backend": "tesseract", "language": "eng", "tesseract_config": {
-                "language": "eng", "use_cache": false, "output_format": "text"
+                "output_format": "text"
             }}
         }))
         .expect("OCR configuration");
@@ -363,7 +363,7 @@ async fn should_ocr_image_only_doc_without_placeholders_or_retained_bytes() {
             "use_cache": false,
             "images": {"extract_images": extract_images, "inject_placeholders": false},
             "ocr": {"backend": "tesseract", "language": "eng", "tesseract_config": {
-                "language": "eng", "use_cache": false, "output_format": "text"
+                "output_format": "text"
             }}
         }))
         .expect("image-only OCR config");

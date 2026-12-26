@@ -35,16 +35,14 @@ pub enum PdfBackend {
 }
 
 impl std::str::FromStr for PdfBackend {
-    type Err = String;
+    type Err = crate::XbergError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_ascii_lowercase().replace('-', "_").as_str() {
-            // No alias for the pre-1.1.0 spelling: the rename is deliberate and a silently
-            // accepted old name would keep it alive in configs indefinitely. ~keep
-            "native" => Ok(Self::Native),
-            "pdfium" => Ok(Self::Pdfium),
-            other => Err(format!("unknown PDF backend '{other}'; expected: native, pdfium")),
-        }
+        // No alias for the pre-1.1.0 spelling: the rename is deliberate and a silently
+        // accepted old name would keep it alive in configs indefinitely. ~keep
+        crate::core::config::formats::parse_serde_name(s, || {
+            format!("unknown PDF backend '{s}'; expected: native, pdfium")
+        })
     }
 }
 
@@ -58,8 +56,9 @@ impl fmt::Display for PdfBackend {
 }
 
 /// PDF-specific configuration.
-#[cfg(feature = "pdf")]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// `Debug` prints the number of `passwords`, never the passwords themselves.
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PdfConfig {
     /// Extract images from PDF
@@ -227,8 +226,55 @@ pub struct PdfConfig {
     pub annotations_in_content: bool,
 }
 
+impl fmt::Debug for PdfConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Exhaustive, so that a new field does not compile until it is listed here.
+        let Self {
+            extract_images,
+            extract_tables,
+            passwords,
+            extract_metadata,
+            hierarchy,
+            extract_annotations,
+            top_margin_fraction,
+            bottom_margin_fraction,
+            allow_single_column_tables,
+            ocr_inline_images,
+            extract_form_fields,
+            reading_order,
+            backend,
+            extract_vector_geometry,
+            plan_regions,
+            keep_white_text,
+            annotations_in_content,
+        } = self;
+        let passwords = fmt::from_fn(|f| match passwords {
+            Some(passwords) => write!(f, "Some(<{} redacted>)", passwords.len()),
+            None => f.write_str("None"),
+        });
+        f.debug_struct("PdfConfig")
+            .field("extract_images", extract_images)
+            .field("extract_tables", extract_tables)
+            .field("passwords", &passwords)
+            .field("extract_metadata", extract_metadata)
+            .field("hierarchy", hierarchy)
+            .field("extract_annotations", extract_annotations)
+            .field("top_margin_fraction", top_margin_fraction)
+            .field("bottom_margin_fraction", bottom_margin_fraction)
+            .field("allow_single_column_tables", allow_single_column_tables)
+            .field("ocr_inline_images", ocr_inline_images)
+            .field("extract_form_fields", extract_form_fields)
+            .field("reading_order", reading_order)
+            .field("backend", backend)
+            .field("extract_vector_geometry", extract_vector_geometry)
+            .field("plan_regions", plan_regions)
+            .field("keep_white_text", keep_white_text)
+            .field("annotations_in_content", annotations_in_content)
+            .finish()
+    }
+}
+
 /// Settings for closed-region recovery on a PDF page's vector paths.
-#[cfg(feature = "pdf")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlanRegionConfig {
@@ -253,7 +299,6 @@ pub struct PlanRegionConfig {
     pub max_segments: usize,
 }
 
-#[cfg(feature = "pdf")]
 impl Default for PlanRegionConfig {
     fn default() -> Self {
         Self {
@@ -265,17 +310,14 @@ impl Default for PlanRegionConfig {
     }
 }
 
-#[cfg(feature = "pdf")]
 fn default_snap_tolerance() -> f32 {
     0.5
 }
 
-#[cfg(feature = "pdf")]
 fn default_gap_tolerance() -> f32 {
     24.0
 }
 
-#[cfg(feature = "pdf")]
 fn default_max_segments() -> usize {
     20_000
 }
@@ -304,7 +346,6 @@ pub struct HierarchyConfig {
     pub include_bbox: bool,
 }
 
-#[cfg(feature = "pdf")]
 impl Default for PdfConfig {
     fn default() -> Self {
         Self {
@@ -329,9 +370,8 @@ impl Default for PdfConfig {
     }
 }
 
-#[cfg(feature = "pdf")]
 impl PdfConfig {
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
     pub(crate) fn has_nonzero_raw_margins(&self) -> bool {
         self.top_margin_fraction.unwrap_or_default() != 0.0 || self.bottom_margin_fraction.unwrap_or_default() != 0.0
     }
@@ -391,7 +431,6 @@ impl PdfConfig {
     }
 }
 
-#[cfg(feature = "pdf")]
 fn validate_margin_fraction(field: &str, value: Option<f32>) -> crate::Result<()> {
     if let Some(value) = value
         && (!value.is_finite() || !(0.0..=1.0).contains(&value))
@@ -404,7 +443,6 @@ fn validate_margin_fraction(field: &str, value: Option<f32>) -> crate::Result<()
     Ok(())
 }
 
-#[cfg(feature = "pdf")]
 fn validate_tolerance(field: &str, value: f32) -> crate::Result<()> {
     if !value.is_finite() || value < 0.0 {
         return Err(crate::XbergError::validation(format!(
@@ -781,11 +819,13 @@ mod tests {
     }
 
     #[test]
-    fn pdf_backend_from_str_is_case_insensitive() {
+    fn pdf_backend_from_str_matches_serde_exactly() {
         assert_eq!("native".parse::<PdfBackend>().unwrap(), PdfBackend::Native);
-        assert_eq!("NATIVE".parse::<PdfBackend>().unwrap(), PdfBackend::Native);
         assert_eq!("pdfium".parse::<PdfBackend>().unwrap(), PdfBackend::Pdfium);
-        assert_eq!("PDFium".parse::<PdfBackend>().unwrap(), PdfBackend::Pdfium);
+        crate::core::config::formats::assert_parse_matches_serde::<PdfBackend>(
+            &["native", "pdfium"],
+            &["NATIVE", "PDFium", "pdf_oxide", "pdf-oxide"],
+        );
     }
 
     /// The pre-1.1.0 spelling must be REJECTED, not silently accepted.
@@ -797,7 +837,7 @@ mod tests {
     #[test]
     fn pdf_backend_from_str_rejects_the_pre_rename_spelling() {
         for old in ["pdf_oxide", "pdf-oxide", "PDF-OXIDE"] {
-            let error = old.parse::<PdfBackend>().unwrap_err();
+            let error = old.parse::<PdfBackend>().unwrap_err().to_string();
             assert!(
                 error.contains("native"),
                 "rejecting {old} must point at the new name, got: {error}"
@@ -807,7 +847,7 @@ mod tests {
 
     #[test]
     fn pdf_backend_from_str_rejects_unknown_value_and_lists_valid_ones() {
-        let error = "xyz".parse::<PdfBackend>().unwrap_err();
+        let error = "xyz".parse::<PdfBackend>().unwrap_err().to_string();
         assert!(error.contains("native"), "error must list native, got: {error}");
         assert!(error.contains("pdfium"), "error must list pdfium, got: {error}");
     }
@@ -821,5 +861,29 @@ mod tests {
             error.to_string().contains("pdf_backend"),
             "the error must name the unknown field: {error}"
         );
+    }
+
+    #[test]
+    fn should_print_the_password_count_in_place_of_the_passwords() {
+        let config = PdfConfig {
+            passwords: Some(vec!["hunter2-test".into(), "second-test".into()]),
+            ..Default::default()
+        };
+        let extraction = crate::ExtractionConfig {
+            pdf_options: Some(config.clone()),
+            ..Default::default()
+        };
+
+        for text in [
+            format!("{config:?}"),
+            format!("{config:#?}"),
+            format!("{extraction:?}"),
+            format!("{extraction:#?}"),
+        ] {
+            assert!(!text.contains("hunter2-test"), "{text}");
+            assert!(!text.contains("second-test"), "{text}");
+            assert!(text.contains("passwords: Some(<2 redacted>)"), "{text}");
+        }
+        assert!(format!("{:?}", PdfConfig::default()).contains("passwords: None"));
     }
 }

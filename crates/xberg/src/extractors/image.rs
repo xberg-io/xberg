@@ -246,13 +246,19 @@ fn image_ocr_quality_score(text: &str) -> f64 {
 
 #[cfg(any(test, all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm"))))]
 fn select_image_ocr_result(
-    layout_doc: InternalDocument,
+    mut layout_doc: InternalDocument,
     whole_image_result: Result<InternalDocument>,
 ) -> InternalDocument {
     let whole_image_doc = match whole_image_result {
         Ok(doc) => doc,
+        Err(crate::XbergError::Cancelled) => {
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            crate::core::extractor::cacheability::invalidate_current();
+            return layout_doc;
+        }
         Err(error) => {
             tracing::warn!(%error, "Whole-image OCR quality comparison failed; retaining layout-region OCR");
+            optional_read_failed(&mut layout_doc.processing_warnings, "whole image", &error);
             return layout_doc;
         }
     };
@@ -377,12 +383,9 @@ fn whole_image_ocr_coordinate_transform(
     #[cfg(feature = "ocr")]
     {
         let additional = &doc.metadata.additional;
-        let processed_width = additional
-            .get(crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)
-            .and_then(serde_json::Value::as_u64);
-        let processed_height = additional
-            .get(crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)
-            .and_then(serde_json::Value::as_u64);
+        let (processed_width, processed_height) = crate::ocr_receipt::processed_size_values(&doc.metadata);
+        let processed_width = processed_width.and_then(serde_json::Value::as_u64);
+        let processed_height = processed_height.and_then(serde_json::Value::as_u64);
         let auto_rotated = additional
             .get(crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY)
             .and_then(serde_json::Value::as_bool)
@@ -547,18 +550,14 @@ fn source_image_is_proven_single_frame(content: &[u8], mime_type: &str) -> bool 
         "image/png" | "image/webp" => {
             crate::extraction::image_decode::standard_image_is_single_frame(content, mime_type)
         }
-        "image/jpeg" | "image/jpg" | "image/pjpeg" => !content.windows(4).any(|window| window == b"MPF\0"),
+        "image/jpeg" => !content.windows(4).any(|window| window == b"MPF\0"),
         "image/bmp"
-        | "image/x-bmp"
-        | "image/x-ms-bmp"
         | "image/x-portable-anymap"
         | "image/x-portable-bitmap"
         | "image/x-portable-graymap"
         | "image/x-portable-pixmap" => true,
         #[cfg(feature = "ocr")]
-        "image/tiff" | "image/x-tiff" => {
-            crate::extraction::image_decode::standard_image_is_single_frame(content, mime_type)
-        }
+        "image/tiff" => crate::extraction::image_decode::standard_image_is_single_frame(content, mime_type),
         _ => false,
     }
 }
@@ -811,6 +810,7 @@ fn finish_cached_layout_document(
         }
     }
     assembled.metadata = whole_image_doc.metadata.clone();
+    assembled.adopted_ocr_document = whole_image_doc.adopted_ocr_document;
     assembled.processing_warnings = whole_image_doc.processing_warnings.clone();
     let excluded = detections
         .iter()
@@ -841,14 +841,14 @@ fn finish_cached_layout_document(
         image_indices: vec![],
         hierarchy: None,
         is_blank: None,
-        layout_regions: Some(layout_regions_from_detections(detections, image_width, image_height)),
+        layout_regions: layout_regions_from_detections(detections, image_width, image_height),
         speaker_notes: None,
         section_name: None,
         sheet_name: None,
         ocr_confidence: None,
         native_content: None,
         geometry: None,
-        viewports: None,
+        viewports: Vec::new(),
         image_preprocessing: whole_image_doc.metadata.image_preprocessing.clone(),
     }]);
     ImageExtractor::mark_ocr_extraction(&mut assembled);
@@ -1334,7 +1334,7 @@ fn try_retain_canonical_whole_image_ocr(
 
     // A successful single-frame whole-image OCR is the lossless terminal fallback;
     // repeating OCR per region is expensive and can discard canonical tokens. ~keep
-    pages[0].layout_regions = Some(layout_regions_from_detections(detections, image_width, image_height));
+    pages[0].layout_regions = layout_regions_from_detections(detections, image_width, image_height);
     tracing::debug!(
         ?coverage,
         "Retained canonical whole-image OCR after cached layout assembly was unavailable"
@@ -1708,7 +1708,7 @@ async fn prepare_layout_ocr(
     let content = shared.as_slice();
     let whole_image_config = layout_route_whole_image_config(config);
     let whole_image_result = extractor.extract_with_ocr(shared, mime_type, &whole_image_config).await;
-    let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
+    let thread_budget = config.thread_budget();
     let security_limits = config.security_limits.clone().unwrap_or_default();
     let (rgb, detection) = match detect_image_layout(content, layout_config, thread_budget, security_limits).await {
         Ok(result) => result,
@@ -1752,17 +1752,17 @@ fn configured_region_ocr(
     std::sync::Arc<dyn crate::plugins::OcrBackend>,
     crate::core::config::OcrConfig,
 )> {
-    crate::plugins::ensure_ocr_backends_initialized();
-    let registry = crate::plugins::registry::get_ocr_backend_registry();
+    crate::plugins::ensure_ocr_backends_initialized(config.plugins());
+    let registry = config.plugins().ocr();
     let backend = registry.read().get(&ocr_config.backend)?;
     let mut region_config = ocr_config.clone();
     region_config.output_format = Some(crate::core::config::OutputFormat::Plain);
-    if region_config.backend == "tesseract" {
-        apply_default_tesseract_psm(&mut region_config, LAYOUT_REGION_TESSERACT_PSM);
+    if crate::plugins::registry::uses_stock_tesseract_profile(config.plugins(), &region_config.backend) {
+        apply_default_tesseract_psm(config.plugins(), &mut region_config, LAYOUT_REGION_TESSERACT_PSM);
         // Layout assembly consumes region text only; skip redundant Tesseract hOCR and
         // document-level table reconstruction when region OCR is unavoidable. ~keep
         let tesseract_config = region_config.tesseract_config.get_or_insert_default();
-        tesseract_config.output_format = "text".to_string();
+        tesseract_config.output_format = crate::types::TesseractOutputFormat::Text;
         tesseract_config.enable_table_detection = false;
     }
     if region_config.acceleration.is_none() {
@@ -1777,17 +1777,16 @@ fn configured_region_ocr(
 /// unset still gets the automatic default, and any other field the caller did set is
 /// preserved rather than overwritten.
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
-fn apply_default_tesseract_psm(config: &mut crate::core::config::OcrConfig, psm: i32) {
-    if config.backend != "tesseract" {
+fn apply_default_tesseract_psm(
+    plugins: &crate::plugins::set::PluginSet,
+    config: &mut crate::core::config::OcrConfig,
+    psm: i32,
+) {
+    if !crate::plugins::registry::uses_stock_tesseract_profile(plugins, &config.backend) {
         return;
     }
 
-    let tesseract_config = config
-        .tesseract_config
-        .get_or_insert_with(|| crate::types::TesseractConfig {
-            language: config.language.clone(),
-            ..Default::default()
-        });
+    let tesseract_config = config.tesseract_config.get_or_insert_default();
     if tesseract_config.psm.is_none() {
         tesseract_config.psm = Some(psm);
     }
@@ -1796,21 +1795,23 @@ fn apply_default_tesseract_psm(config: &mut crate::core::config::OcrConfig, psm:
 /// Also applied by the PDF OCR routes to a page that is one full-page raster, so a scanned
 /// page and the same page OCR'd as an image use the same segmentation mode (#1786).
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
-pub(crate) fn apply_default_whole_image_tesseract_psm(config: &mut crate::core::config::OcrConfig) {
+pub(crate) fn apply_default_whole_image_tesseract_psm(
+    plugins: &crate::plugins::set::PluginSet,
+    config: &mut crate::core::config::OcrConfig,
+) {
     let psm = if has_vertical_tesseract_language(config) {
         VERTICAL_BLOCK_TESSERACT_PSM
     } else {
         WHOLE_IMAGE_TESSERACT_PSM
     };
-    apply_default_tesseract_psm(config, psm);
+    apply_default_tesseract_psm(plugins, config, psm);
 }
 
-/// Checks the same reconciled language `config_to_tesseract` resolves (#1572), so a
-/// `jpn_vert` set only on `tesseract_config.language` still selects the vertical PSM.
+/// Checks the same language list `config_to_tesseract` resolves (#1572).
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 fn has_vertical_tesseract_language(config: &crate::core::config::OcrConfig) -> bool {
     config
-        .effective_tesseract_language()
+        .tesseract_languages()
         .iter()
         .flat_map(|language| language.split('+'))
         .any(|language| language.trim().to_ascii_lowercase().ends_with("_vert"))
@@ -1839,11 +1840,12 @@ fn usable_word_confidences(result: &crate::types::ExtractedDocument) -> Vec<f64>
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
 fn should_retry_sparse_image_ocr(
+    plugins: &crate::plugins::set::PluginSet,
     config: &crate::core::config::OcrConfig,
     result: &crate::types::ExtractedDocument,
 ) -> bool {
     let word_count = usable_word_confidences(result).len();
-    is_implicit_horizontal_tesseract(config)
+    is_implicit_horizontal_tesseract(plugins, config)
         && word_count <= SPARSE_IMAGE_OCR_WORD_LIMIT
         && (word_count < SPARSE_IMAGE_OCR_MIN_JUDGEABLE_WORDS || !has_robust_word_confidence_distribution(result))
 }
@@ -1870,8 +1872,11 @@ fn should_select_sparse_fallback(
     ),
     all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf")
 ))]
-pub(crate) fn is_implicit_horizontal_tesseract(config: &crate::core::config::OcrConfig) -> bool {
-    config.backend == "tesseract"
+pub(crate) fn is_implicit_horizontal_tesseract(
+    plugins: &crate::plugins::set::PluginSet,
+    config: &crate::core::config::OcrConfig,
+) -> bool {
+    crate::plugins::registry::uses_stock_tesseract_profile(plugins, &config.backend)
         && config.tesseract_config.as_ref().and_then(|c| c.psm).is_none()
         && !has_vertical_tesseract_language(config)
 }
@@ -1883,11 +1888,44 @@ pub(crate) fn is_implicit_horizontal_tesseract(config: &crate::core::config::Ocr
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
 fn is_implicit_whole_image_psm(
+    plugins: &crate::plugins::set::PluginSet,
     original: &crate::core::config::OcrConfig,
     effective: &crate::core::config::OcrConfig,
 ) -> bool {
-    is_implicit_horizontal_tesseract(original)
+    is_implicit_horizontal_tesseract(plugins, original)
         && effective.tesseract_config.as_ref().and_then(|c| c.psm) == Some(WHOLE_IMAGE_TESSERACT_PSM)
+}
+
+/// Record that a read the extraction can do without failed, and keep the result out of the cache
+/// unless a security limit refused the read.
+/// Only the kind of the error is published: backend messages can quote paths and document text.
+#[cfg(any(
+    not(target_arch = "wasm32"),
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm"))
+))]
+pub(crate) fn optional_read_failed(
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
+    what: &'static str,
+    error: &crate::XbergError,
+) {
+    let category = error.kind().error_type();
+    crate::core::diagnostics::push_warning(
+        warnings,
+        "ocr",
+        format!("Optional OCR retry ({what}) failed ({category}); kept the first read."),
+    );
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    if !refused_by_security_limit(error) {
+        crate::core::extractor::cacheability::invalidate_current();
+    }
+}
+
+/// Whether a read ended because the picture does not fit a security limit. The same request ends the
+/// same way every time, so the result it left can be cached. ~keep
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn refused_by_security_limit(error: &crate::XbergError) -> bool {
+    error.to_string().contains("exceeds security_limits.")
 }
 
 /// Re-read `primary`, a read of `image_bytes` with `effective`, as a single column when it is an
@@ -1897,13 +1935,14 @@ fn is_implicit_whole_image_psm(
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
 pub(crate) async fn retry_split_sparse_lines(
+    plugins: &crate::plugins::set::PluginSet,
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
     image_bytes: impl Into<ocr_page::OcrPage>,
     (original, effective): (&crate::core::config::OcrConfig, &crate::core::config::OcrConfig),
     cancel_token: Option<&crate::cancellation::CancellationToken>,
     primary: crate::types::ExtractedDocument,
 ) -> crate::Result<crate::types::ExtractedDocument> {
-    if !is_implicit_whole_image_psm(original, effective) {
+    if !is_implicit_whole_image_psm(plugins, original, effective) {
         return Ok(primary);
     }
     image_split_line_retry::retry(backend, image_bytes, effective, cancel_token, primary).await
@@ -1945,13 +1984,7 @@ fn tesseract_table_page_text(
         // Markdown is absent on purpose: its page text is the pipe table itself (when should_adopt_table_rebuild accepts the rebuild), so there is no row transcript to keep. ~keep
         || !matches!(output_format, OutputFormat::Plain | OutputFormat::Djot | OutputFormat::Html)
         || mime_type.to_lowercase().contains("tiff")
-        || doc
-            .metadata
-            .additional
-            .get("psm")
-            .and_then(serde_json::Value::as_str)
-            .and_then(|psm| psm.parse().ok())
-            != Some(psm)
+        || crate::ocr_receipt::OcrReadReceipt::from_metadata(&doc.metadata).psm != Some(psm)
     {
         return None;
     }
@@ -2079,13 +2112,18 @@ fn sparse_image_ocr_fallback_config(
     let mut fallback_config = whole_image_config.clone();
     let tesseract_config = fallback_config.tesseract_config.get_or_insert_default();
     tesseract_config.psm = Some(SPARSE_IMAGE_OCR_FALLBACK_PSM);
-    let preprocessing = crate::types::ImagePreprocessingConfig {
+    let requested = fallback_config.preprocessing.take().unwrap_or_default();
+    fallback_config.preprocessing = Some(crate::types::ImagePreprocessingConfig {
+        // The first read found next to nothing at the requested resolution. One above the default
+        // can be the cause, so this read does not go there again. ~keep
+        target_dpi: requested
+            .target_dpi
+            .min(crate::types::ImagePreprocessingConfig::default().target_dpi),
         deskew: false,
         contrast_enhance: true,
         binarization_method: "none".to_string(),
-        ..Default::default()
-    };
-    tesseract_config.preprocessing = Some(preprocessing);
+        ..requested
+    });
     fallback_config
 }
 
@@ -2093,10 +2131,13 @@ fn sparse_image_ocr_fallback_config(
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
-fn is_implicit_strong_rtl_tesseract(config: &crate::core::config::OcrConfig) -> bool {
-    is_implicit_horizontal_tesseract(config)
+fn is_implicit_strong_rtl_tesseract(
+    plugins: &crate::plugins::set::PluginSet,
+    config: &crate::core::config::OcrConfig,
+) -> bool {
+    is_implicit_horizontal_tesseract(plugins, config)
         && config
-            .effective_tesseract_language()
+            .tesseract_languages()
             .iter()
             .any(|language| crate::core::config::ocr::is_strong_rtl_tesseract_language(language))
 }
@@ -2373,9 +2414,12 @@ fn identifier_slots_are_preserved_after_recovery(
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
-pub(crate) fn is_mixed_ltr_recovery_eligible_config(config: &crate::core::config::OcrConfig) -> bool {
+pub(crate) fn is_mixed_ltr_recovery_eligible_config(
+    plugins: &crate::plugins::set::PluginSet,
+    config: &crate::core::config::OcrConfig,
+) -> bool {
     let languages = config
-        .effective_tesseract_language()
+        .tesseract_languages()
         .into_iter()
         .flat_map(|language| {
             language
@@ -2384,7 +2428,7 @@ pub(crate) fn is_mixed_ltr_recovery_eligible_config(config: &crate::core::config
                 .collect::<Vec<_>>()
         })
         .collect::<std::collections::HashSet<_>>();
-    is_implicit_strong_rtl_tesseract(config)
+    is_implicit_strong_rtl_tesseract(plugins, config)
         && languages.contains("eng")
         && languages
             .iter()
@@ -2407,10 +2451,11 @@ fn internal_rtl_recovery_config(config: &crate::core::config::OcrConfig) -> crat
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
 fn apply_rtl_capture_public_policy(
+    plugins: &crate::plugins::set::PluginSet,
     config: &crate::core::config::OcrConfig,
     mut document: crate::types::ExtractedDocument,
 ) -> crate::types::ExtractedDocument {
-    if is_mixed_ltr_recovery_eligible_config(config) {
+    if is_mixed_ltr_recovery_eligible_config(plugins, config) {
         document.ocr_elements = config.select_public_elements(document.ocr_elements.take());
     }
     document
@@ -2807,7 +2852,6 @@ fn rtl_identifier_recovery_config(fallback_config: &crate::core::config::OcrConf
     let mut config = fallback_config.clone();
     config.language = vec!["eng".to_string()];
     let tesseract = config.tesseract_config.get_or_insert_default();
-    tesseract.language = vec!["eng".to_string()];
     tesseract.psm = Some(7);
     enable_image_ocr_elements(&mut config, true);
     config.element_config.get_or_insert_default().min_confidence = 0.0;
@@ -2832,17 +2876,9 @@ async fn recover_selected_rtl_identifiers(
     if suspects.is_empty() {
         return Ok(());
     }
-    let processed_dimension = |key: &str| {
-        selected
-            .metadata
-            .additional
-            .get(key)
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|value| u32::try_from(value).ok())
-            .filter(|value| *value > 0)
-    };
-    let processed_width = processed_dimension("ocr_processed_image_width");
-    let processed_height = processed_dimension("ocr_processed_image_height");
+    let (processed_width, processed_height) = crate::ocr_receipt::processed_sides(&selected.metadata);
+    let processed_width = processed_width.filter(|value| *value > 0);
+    let processed_height = processed_height.filter(|value| *value > 0);
     let config = rtl_identifier_recovery_config(fallback_config);
     let security_limits = fallback_config.security_limits.clone().unwrap_or_default();
     let crops = build_rtl_recovery_crops(
@@ -2858,6 +2894,9 @@ async fn recover_selected_rtl_identifiers(
     }
     let mut recoveries = Vec::with_capacity(crops.len());
     for (index, source, encoded) in crops {
+        if !config.admit_optional_read() {
+            break;
+        }
         recoveries.push((index, source, backend.process_image(&encoded, &config).await?));
         if cancel_token.is_some_and(crate::cancellation::CancellationToken::is_cancelled) {
             return Err(crate::XbergError::Cancelled);
@@ -2897,6 +2936,7 @@ async fn recover_selected_rtl_identifiers_fail_open(
                 %error,
                 "optional RTL identifier OCR recovery failed"
             );
+            optional_read_failed(&mut selected.processing_warnings, "right-to-left identifiers", &error);
             Ok(())
         }
     }
@@ -3051,6 +3091,7 @@ fn merge_primary_warnings_into_selected(
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
 fn should_retry_sparse_rtl_ocr(
+    plugins: &crate::plugins::set::PluginSet,
     original_config: &crate::core::config::OcrConfig,
     effective_config: &crate::core::config::OcrConfig,
     primary: &crate::types::ExtractedDocument,
@@ -3067,7 +3108,7 @@ fn should_retry_sparse_rtl_ocr(
                 .count()
                 >= 2
     });
-    is_implicit_strong_rtl_tesseract(original_config)
+    is_implicit_strong_rtl_tesseract(plugins, original_config)
         && effective_config.tesseract_config.as_ref().and_then(|config| config.psm) == Some(WHOLE_IMAGE_TESSERACT_PSM)
         && (suspect_identifier
             || (unique_tokens <= RTL_SPARSE_IMAGE_OCR_UNIQUE_TOKEN_LIMIT
@@ -3079,6 +3120,7 @@ fn should_retry_sparse_rtl_ocr(
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
 async fn select_rtl_retry_result(
+    plugins: &crate::plugins::set::PluginSet,
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
     image_bytes: bytes::Bytes,
     configs: (&crate::core::config::OcrConfig, &crate::core::config::OcrConfig),
@@ -3088,9 +3130,9 @@ async fn select_rtl_retry_result(
 ) -> crate::Result<crate::types::ExtractedDocument> {
     let (original_config, fallback_config) = configs;
     let select_fallback = rtl_retry_candidate_improves(&primary, &fallback);
-    let recover_identifiers = is_mixed_ltr_recovery_eligible_config(original_config);
+    let recover_identifiers = is_mixed_ltr_recovery_eligible_config(plugins, original_config);
     if !select_fallback && !recover_identifiers {
-        return Ok(apply_rtl_capture_public_policy(original_config, primary));
+        return Ok(apply_rtl_capture_public_policy(plugins, original_config, primary));
     }
     let mut selected = if select_fallback { fallback } else { primary.clone() };
     if select_fallback {
@@ -3101,9 +3143,9 @@ async fn select_rtl_retry_result(
             .await?;
     }
     if select_fallback && !identifier_slots_are_preserved_after_recovery(&primary, &selected) {
-        return Ok(apply_rtl_capture_public_policy(original_config, primary));
+        return Ok(apply_rtl_capture_public_policy(plugins, original_config, primary));
     }
-    Ok(apply_rtl_capture_public_policy(original_config, selected))
+    Ok(apply_rtl_capture_public_policy(plugins, original_config, selected))
 }
 
 #[cfg(all(
@@ -3132,10 +3174,6 @@ mod image_split_line_retry;
 ))]
 #[path = "image_unbinarized_retry.rs"]
 mod image_unbinarized_retry;
-#[cfg(all(auto_rotate, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-pub(crate) use image_unbinarized_retry::keeping_first_read;
-#[cfg(all(test, auto_rotate, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-pub(crate) use image_unbinarized_retry::keeps_first_read;
 #[cfg(all(
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
@@ -3240,6 +3278,7 @@ fn allows_standalone_sparse_rows(
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
 pub(crate) async fn process_whole_image_ocr_with_sparse_retry(
+    plugins: &crate::plugins::set::PluginSet,
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
     image_bytes: std::sync::Arc<Vec<u8>>,
     original_config: &crate::core::config::OcrConfig,
@@ -3248,6 +3287,7 @@ pub(crate) async fn process_whole_image_ocr_with_sparse_retry(
     cancel_token: Option<&crate::cancellation::CancellationToken>,
 ) -> crate::Result<crate::types::ExtractedDocument> {
     process_whole_page_ocr_with_sparse_retry(
+        plugins,
         backend,
         image_bytes,
         original_config,
@@ -3267,6 +3307,7 @@ pub(crate) async fn process_whole_image_ocr_with_sparse_retry(
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
 pub(crate) async fn process_whole_page_ocr_with_sparse_retry(
+    plugins: &crate::plugins::set::PluginSet,
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
     page: impl Into<ocr_page::OcrPage>,
     original_config: &crate::core::config::OcrConfig,
@@ -3275,6 +3316,7 @@ pub(crate) async fn process_whole_page_ocr_with_sparse_retry(
     cancel_token: Option<&crate::cancellation::CancellationToken>,
 ) -> crate::Result<crate::types::ExtractedDocument> {
     process_whole_image_ocr(
+        plugins,
         backend,
         page.into(),
         (original_config, effective_config),
@@ -3291,6 +3333,7 @@ pub(crate) async fn process_whole_page_ocr_with_sparse_retry(
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[cfg_attr(not(feature = "pdf"), allow(unused_variables))]
 async fn read_primary_page(
+    plugins: &crate::plugins::set::PluginSet,
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
     page: &ocr_page::OcrPage,
     standalone: &StandaloneTesseract<'_>,
@@ -3326,7 +3369,7 @@ async fn read_primary_page(
                 Box::pin(tesseract.process_standalone_sparse_image(
                     encoded,
                     effective_config,
-                    is_implicit_horizontal_tesseract(original_config),
+                    is_implicit_horizontal_tesseract(plugins, original_config),
                 ))
                 .await?
             }
@@ -3340,6 +3383,7 @@ async fn read_primary_page(
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
 async fn process_whole_image_ocr(
+    plugins: &crate::plugins::set::PluginSet,
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
     page: ocr_page::OcrPage,
     configs: (&crate::core::config::OcrConfig, &crate::core::config::OcrConfig),
@@ -3355,7 +3399,7 @@ async fn process_whole_image_ocr(
     if cancel_token.is_some_and(crate::cancellation::CancellationToken::is_cancelled) {
         return Err(crate::XbergError::Cancelled);
     }
-    let effective_config = if is_mixed_ltr_recovery_eligible_config(original_config) {
+    let effective_config = if is_mixed_ltr_recovery_eligible_config(plugins, original_config) {
         std::borrow::Cow::Owned(internal_rtl_recovery_config(effective_config))
     } else {
         std::borrow::Cow::Borrowed(effective_config)
@@ -3363,6 +3407,7 @@ async fn process_whole_image_ocr(
     // The standalone policies read a Tesseract-specific encoded image; every other read takes the page as it is.
     #[cfg(feature = "ocr")]
     let primary = Box::pin(read_primary_page(
+        plugins,
         backend,
         &page,
         &standalone,
@@ -3371,7 +3416,7 @@ async fn process_whole_image_ocr(
     .await?;
     #[cfg(not(feature = "ocr"))]
     let primary = page.read(backend.as_ref(), effective_config.as_ref()).await?;
-    let rtl_retry = should_retry_sparse_rtl_ocr(original_config, effective_config.as_ref(), &primary);
+    let rtl_retry = should_retry_sparse_rtl_ocr(plugins, original_config, effective_config.as_ref(), &primary);
     // The right-to-left comparison reads the encoded page; one that cannot be encoded keeps the primary read. ~keep
     let rtl_encoded = if rtl_retry {
         Box::pin(page.encoded_async())
@@ -3384,13 +3429,14 @@ async fn process_whole_image_ocr(
     let rtl_retry = rtl_encoded.is_some();
     if !whole_page_raster && !rtl_retry {
         // No `psm` on a page that is not a scan means the engine read it with automatic layout. ~keep
-        let primary = if is_implicit_horizontal_tesseract(effective_config.as_ref()) {
+        let primary = if is_implicit_horizontal_tesseract(plugins, effective_config.as_ref()) {
             image_value_column_retry::retry(backend, page.clone(), effective_config.as_ref(), cancel_token, primary)
                 .await?
         } else {
             primary
         };
         let primary = Box::pin(image_unbinarized_retry::retry(
+            plugins,
             backend,
             page.clone(),
             effective_config.as_ref(),
@@ -3398,12 +3444,14 @@ async fn process_whole_image_ocr(
             primary,
         ))
         .await?;
-        return Ok(apply_rtl_capture_public_policy(original_config, primary));
+        return Ok(apply_rtl_capture_public_policy(plugins, original_config, primary));
     }
 
-    let standard_retry = allow_standard_retry && !rtl_retry && should_retry_sparse_image_ocr(original_config, &primary);
+    let standard_retry =
+        allow_standard_retry && !rtl_retry && should_retry_sparse_image_ocr(plugins, original_config, &primary);
     if !rtl_retry && !standard_retry {
         let primary = Box::pin(retry_split_sparse_lines(
+            plugins,
             backend,
             page.clone(),
             (original_config, effective_config.as_ref()),
@@ -3412,6 +3460,7 @@ async fn process_whole_image_ocr(
         ))
         .await?;
         let primary = Box::pin(image_unbinarized_retry::retry(
+            plugins,
             backend,
             page.clone(),
             effective_config.as_ref(),
@@ -3419,10 +3468,13 @@ async fn process_whole_image_ocr(
             primary,
         ))
         .await?;
-        return Ok(apply_rtl_capture_public_policy(original_config, primary));
+        return Ok(apply_rtl_capture_public_policy(plugins, original_config, primary));
     }
     if cancel_token.is_some_and(crate::cancellation::CancellationToken::is_cancelled) {
         return Err(crate::XbergError::Cancelled);
+    }
+    if !effective_config.admit_optional_read() {
+        return Ok(apply_rtl_capture_public_policy(plugins, original_config, primary));
     }
 
     let fallback_config = if rtl_retry {
@@ -3441,6 +3493,7 @@ async fn process_whole_image_ocr(
             }
             tracing::debug!("sparse whole-image OCR fallback skipped: its JPEG cannot be prepared within the limits");
             let primary = Box::pin(image_unbinarized_retry::retry(
+                plugins,
                 backend,
                 page.clone(),
                 effective_config.as_ref(),
@@ -3448,7 +3501,7 @@ async fn process_whole_image_ocr(
                 primary,
             ))
             .await?;
-            return Ok(apply_rtl_capture_public_policy(original_config, primary));
+            return Ok(apply_rtl_capture_public_policy(plugins, original_config, primary));
         }
         Some(tesseract) => match &page {
             ocr_page::OcrPage::Encoded(bytes) => {
@@ -3475,7 +3528,10 @@ async fn process_whole_image_ocr(
         Err(error @ crate::XbergError::Cancelled) => return Err(error),
         Err(error) => {
             tracing::warn!(%error, "sparse whole-image OCR fallback failed");
+            let mut primary = primary;
+            optional_read_failed(&mut primary.processing_warnings, "sparse page", &error);
             let primary = Box::pin(image_unbinarized_retry::retry(
+                plugins,
                 backend,
                 page.clone(),
                 effective_config.as_ref(),
@@ -3483,11 +3539,12 @@ async fn process_whole_image_ocr(
                 primary,
             ))
             .await?;
-            return Ok(apply_rtl_capture_public_policy(original_config, primary));
+            return Ok(apply_rtl_capture_public_policy(plugins, original_config, primary));
         }
     };
     if let Some(rtl_encoded) = rtl_encoded {
         let selected = Box::pin(select_rtl_retry_result(
+            plugins,
             backend,
             rtl_encoded,
             (original_config, &fallback_config),
@@ -3497,6 +3554,7 @@ async fn process_whole_image_ocr(
         ))
         .await?;
         let selected = Box::pin(image_unbinarized_retry::retry(
+            plugins,
             backend,
             page.clone(),
             effective_config.as_ref(),
@@ -3504,10 +3562,11 @@ async fn process_whole_image_ocr(
             selected,
         ))
         .await?;
-        return Ok(apply_rtl_capture_public_policy(original_config, selected));
+        return Ok(apply_rtl_capture_public_policy(plugins, original_config, selected));
     }
     if !should_select_sparse_fallback(&primary, &fallback) {
         let primary = Box::pin(image_unbinarized_retry::retry(
+            plugins,
             backend,
             page.clone(),
             effective_config.as_ref(),
@@ -3515,11 +3574,12 @@ async fn process_whole_image_ocr(
             primary,
         ))
         .await?;
-        return Ok(apply_rtl_capture_public_policy(original_config, primary));
+        return Ok(apply_rtl_capture_public_policy(plugins, original_config, primary));
     }
     let mut selected = fallback;
     merge_primary_warnings_into_selected(&primary, &mut selected);
     let selected = Box::pin(image_unbinarized_retry::retry(
+        plugins,
         backend,
         page.clone(),
         effective_config.as_ref(),
@@ -3527,7 +3587,7 @@ async fn process_whole_image_ocr(
         selected,
     ))
     .await?;
-    Ok(apply_rtl_capture_public_policy(original_config, selected))
+    Ok(apply_rtl_capture_public_policy(plugins, original_config, selected))
 }
 
 /// Resize/re-DPI raw image bytes for OCR using `ExtractionConfig::images`
@@ -3601,9 +3661,8 @@ fn normalize_image_bytes_for_ocr(
     let (width, height) = rgb.dimensions();
     let mut dpi_config = crate::types::ImageDpiConfig::from(images_config);
     dpi_config.skip_upscale = ocr_config
-        .tesseract_config
+        .preprocessing
         .as_ref()
-        .and_then(|config| config.preprocessing.as_ref())
         .is_some_and(|preprocessing| preprocessing.skip_upscale);
     // GH#1630: an explicit `OcrConfig.backend_options["source_dpi"]` hint wins, then embedded
     // PNG `pHYs` density, then `None` (a resolution guessed from the text size). Shared with
@@ -3751,7 +3810,7 @@ async fn recognize_cached_image_tables(
         deformation: None,
     };
     let acceleration = config.resolved_layout_acceleration().cloned();
-    let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
+    let thread_budget = config.thread_budget();
     let has_table_region = detections
         .iter()
         .any(|detection| detection.class_name == crate::layout::LayoutClass::Table);
@@ -3776,7 +3835,13 @@ async fn recognize_cached_image_tables(
         Ok(Some(tables)) => (tables, None),
         Ok(None) => (
             crate::ocr::layout_assembly::RecognizedTablesOutcome::default(),
-            has_table_region.then(|| crate::layout::table_model_unavailable_warning("image_tables", "TATR")),
+            has_table_region.then(|| {
+                crate::layout::table_model_unavailable_warning(
+                    "image_tables",
+                    "TATR",
+                    config.resolved_layout_acceleration(),
+                )
+            }),
         ),
         Err(error) => {
             crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
@@ -3798,8 +3863,8 @@ fn ocr_backend_emits_structured_markdown(config: &ExtractionConfig) -> bool {
     let Some(ocr) = config.ocr.as_ref() else {
         return false;
     };
-    crate::plugins::ensure_ocr_backends_initialized();
-    let registry = crate::plugins::registry::get_ocr_backend_registry();
+    crate::plugins::ensure_ocr_backends_initialized(config.plugins());
+    let registry = config.plugins().ocr();
     let registry = registry.read();
     registry
         .get(&ocr.backend)
@@ -3982,7 +4047,7 @@ fn single_block_table_config(
         return None;
     }
     let mut ocr = config.ocr_or_default().into_owned();
-    if !is_implicit_horizontal_tesseract(&ocr)
+    if !is_implicit_horizontal_tesseract(config.plugins(), &ocr)
         || ocr.vlm_fallback != crate::core::config::VlmFallbackPolicy::Disabled
         || ocr.pipeline.is_some()
     {
@@ -4003,7 +4068,11 @@ fn single_block_table_config(
     }
     enable_image_ocr_elements(&mut ocr, true);
     let mut second = config.clone();
-    apply_default_tesseract_psm(&mut ocr, crate::ocr::types::PSMMode::SingleBlock as i32);
+    apply_default_tesseract_psm(
+        config.plugins(),
+        &mut ocr,
+        crate::ocr::types::PSMMode::SingleBlock as i32,
+    );
     second.ocr = Some(ocr);
     Some(second)
 }
@@ -4093,7 +4162,7 @@ impl ImageExtractor {
     fn mark_ocr_extraction(doc: &mut InternalDocument) {
         doc.metadata.ocr_used = true;
         doc.metadata.additional.insert(
-            std::borrow::Cow::Borrowed("extraction_method"),
+            std::borrow::Cow::Borrowed(crate::types::metadata_keys::EXTRACTION_METHOD),
             serde_json::Value::String(crate::types::ExtractionMethod::Ocr.as_str().to_string()),
         );
     }
@@ -4112,16 +4181,34 @@ impl ImageExtractor {
         let scoped_vlm_config = crate::extractors::pdf::ocr::with_document_vlm_escalation_budget(config);
         #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
         let config = scoped_vlm_config.as_ref();
+        let mut budgeted = config.clone();
+        budgeted.install_ocr_call_budget();
+        let config = &budgeted;
         #[cfg(feature = "ocr")]
-        if let Some(walk) = walk.filter(|walk| image_tiff_frames::reads_by_frame(walk)) {
-            return self.ocr_tiff_frames(content, mime_type, config, walk, images).await;
-        }
-        #[cfg(feature = "ocr")]
-        let _ = images;
+        let by_frame = walk.filter(|walk| image_tiff_frames::reads_by_frame(walk));
         #[cfg(not(feature = "ocr"))]
         let _ = (walk, images);
-        let shared = std::sync::Arc::new(content.to_vec());
-        Box::pin(self.ocr_one_image(&shared, mime_type, config)).await
+        #[cfg(feature = "ocr")]
+        let mut document = match by_frame {
+            Some(walk) => self.ocr_tiff_frames(content, mime_type, config, walk, images).await?,
+            None => {
+                let shared = std::sync::Arc::new(content.to_vec());
+                Box::pin(self.ocr_one_image(&shared, mime_type, config)).await?
+            }
+        };
+        #[cfg(not(feature = "ocr"))]
+        let mut document = {
+            let shared = std::sync::Arc::new(content.to_vec());
+            Box::pin(self.ocr_one_image(&shared, mime_type, config)).await?
+        };
+        document.processing_warnings.extend(
+            config
+                .runtime
+                .ocr_call_budget
+                .as_ref()
+                .and_then(|budget| budget.warning()),
+        );
+        Ok(document)
     }
 
     #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
@@ -4197,7 +4284,9 @@ impl ImageExtractor {
         config: &ExtractionConfig,
         first: InternalDocument,
     ) -> Result<InternalDocument> {
-        let Some(single_block) = single_block_table_config(config, mime_type, &first) else {
+        let Some(single_block) =
+            single_block_table_config(config, mime_type, &first).filter(|_| config.admit_optional_ocr_read(0))
+        else {
             return Ok(first);
         };
         tracing::debug!("standalone table re-read: reading the picture again as one block");
@@ -4208,6 +4297,9 @@ impl ImageExtractor {
             Ok(mut second) => match image_table_reread::second_read_is_usable(&first, &second) {
                 Ok(()) => {
                     tracing::debug!("standalone table re-read adopted");
+                    for warning in first.processing_warnings {
+                        crate::core::diagnostics::push_warning_deduped(&mut second.processing_warnings, warning);
+                    }
                     if second.tables.is_empty() {
                         mark_leader_rows(&mut second);
                     }
@@ -4221,6 +4313,8 @@ impl ImageExtractor {
             Err(error @ crate::XbergError::Cancelled) => Err(error),
             Err(error) => {
                 tracing::warn!(%error, "standalone table re-read failed; keeping the first read");
+                let mut first = first;
+                optional_read_failed(&mut first.processing_warnings, "single block table", &error);
                 Ok(first)
             }
         }
@@ -4234,13 +4328,13 @@ impl ImageExtractor {
         config: &ExtractionConfig,
         recover_tall: bool,
     ) -> Result<InternalDocument> {
-        use crate::plugins::registry::get_ocr_backend_registry;
         #[cfg(not(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32"))))]
         let _ = recover_tall;
         #[allow(unused_variables)]
         let content: &[u8] = shared_content.as_slice();
 
-        let default_ocr_config = config.ocr_or_default();
+        let mut default_ocr_config = config.ocr_or_default();
+        config.stamp_ocr_call_allowance(default_ocr_config.to_mut(), 0);
         let ocr_config: &crate::core::config::OcrConfig = &default_ocr_config;
 
         // `vlm_fallback` and explicit multi-stage pipelines were only honoured by the
@@ -4260,20 +4354,21 @@ impl ImageExtractor {
         #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
         let (builtin_paddle, fallback_paddle);
         let backend = {
-            crate::plugins::ensure_ocr_backends_initialized();
-            let registry = get_ocr_backend_registry();
+            crate::plugins::ensure_ocr_backends_initialized(config.plugins());
+            let registry = config.plugins().ocr();
             let registry = registry.read();
             let backend = registry.get(&ocr_config.backend)?;
             #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
             {
-                builtin_paddle = backend.name() == "paddle-ocr" && registry.has_builtin_paddle();
+                builtin_paddle =
+                    backend.name() == crate::plugins::registry::PADDLE_OCR && registry.has_builtin_paddle();
                 fallback_paddle =
                     image_paddle_fallback::backend(&registry, &backend, (config, ocr_config), content, mime_type);
             }
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             {
                 let table_mode = standalone_table_psm(ocr_config, &config.output_format);
-                let sparse_retry = is_implicit_horizontal_tesseract(ocr_config);
+                let sparse_retry = is_implicit_horizontal_tesseract(config.plugins(), ocr_config);
                 let explicit_sparse_rows = !has_vertical_tesseract_language(ocr_config)
                     && ocr_config.tesseract_config.as_ref().and_then(|ocr| ocr.psm) == Some(WHOLE_IMAGE_TESSERACT_PSM)
                     && matches!(config.output_format, crate::core::config::OutputFormat::Plain);
@@ -4294,7 +4389,7 @@ impl ImageExtractor {
         };
 
         let mut ocr_config_with_format = ocr_config.clone();
-        apply_default_whole_image_tesseract_psm(&mut ocr_config_with_format);
+        apply_default_whole_image_tesseract_psm(config.plugins(), &mut ocr_config_with_format);
         ocr_config_with_format.inherit_output_format(&config.output_format);
         ocr_config_with_format.acceleration = config.acceleration.clone();
         // GH#1651: the sibling injection the embedded-image route already does
@@ -4305,14 +4400,12 @@ impl ImageExtractor {
         if let Some(security_limits) = config.security_limits.clone() {
             ocr_config_with_format.security_limits = Some(security_limits);
         }
-        // #1787: the top-level `ExtractionConfig.use_cache = false` only ever bypassed the
-        // whole-extraction cache (`extract_file_with_extractor`); the OCR backend's own result
-        // cache is governed independently by `TesseractConfig.use_cache` (default `true`), which
-        // `OcrBackend::process_image` never sees `ExtractionConfig` to read. Propagate through
+        // #1787: the OCR backend has its own result cache, set by the `use_cache` backend option
+        // (default `true`), and `OcrBackend::process_image` never sees `ExtractionConfig`. So a
+        // top-level `use_cache = false`, which is the default, is forwarded through
         // `backend_options["use_cache"]`, the channel `TesseractBackend::config_to_tesseract`
-        // already reads for exactly this purpose. Only the "off" direction is forwarded: a
-        // caller who leaves the top-level flag at its default keeps whatever OCR-specific cache
-        // setting they configured directly, unmodified. ~keep
+        // reads. Only "off" is forwarded: with the top-level flag on, the backend options stay
+        // as the caller configured them. ~keep
         if !config.use_cache {
             let mut options = ocr_config_with_format
                 .backend_options
@@ -4331,7 +4424,7 @@ impl ImageExtractor {
         let include_words = false;
         enable_image_ocr_elements(&mut ocr_config_with_format, include_words);
         #[cfg(not(target_arch = "wasm32"))]
-        let include_tesseract_elements = is_implicit_horizontal_tesseract(ocr_config);
+        let include_tesseract_elements = is_implicit_horizontal_tesseract(config.plugins(), ocr_config);
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         let include_tesseract_elements = include_tesseract_elements
             || (config.output_format == crate::core::config::OutputFormat::Markdown && psm6_tesseract);
@@ -4398,6 +4491,7 @@ impl ImageExtractor {
         };
         #[cfg(not(target_arch = "wasm32"))]
         let ocr_result = process_whole_image_ocr(
+            config.plugins(),
             &backend,
             ocr_page.clone(),
             (ocr_config, &ocr_config_with_format),
@@ -4405,15 +4499,12 @@ impl ImageExtractor {
                 whole_page_raster: true,
                 allow_standard_retry: true,
             },
-            config.cancel_token.as_ref(),
+            config.runtime.cancel_token.as_ref(),
             #[cfg(feature = "ocr")]
             StandaloneTesseract {
-                sparse_retry: standalone_tesseract.as_deref().filter(|_| {
-                    ocr_config
-                        .tesseract_config
-                        .as_ref()
-                        .is_none_or(|config| config.preprocessing.is_none())
-                }),
+                sparse_retry: standalone_tesseract
+                    .as_deref()
+                    .filter(|_| ocr_config.preprocessing.is_none()),
                 table_rows: table_tesseract.as_deref(),
                 #[cfg(feature = "pdf")]
                 sparse_rows: allows_standalone_sparse_rows(config, ocr_config, mime_type),
@@ -4429,16 +4520,17 @@ impl ImageExtractor {
             ocr_page,
             mime_type,
             (ocr_config, &ocr_config_with_format),
-            config.cancel_token.as_ref(),
+            config.runtime.cancel_token.as_ref(),
             ocr_result,
         )
         .await?;
         #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
         let (ocr_result, paddle_read) = image_paddle_fallback::retry(
+            config.plugins(),
             fallback_paddle,
             ocr_page,
             (ocr_config, &ocr_config_with_format),
-            config.cancel_token.as_ref(),
+            config.runtime.cancel_token.as_ref(),
             ocr_result,
         )
         .await?;
@@ -4468,11 +4560,13 @@ impl ImageExtractor {
         let ocr_result = recover_tall_strips(ocr_result, content, &backend, config, ocr_config, recover_tall).await?;
 
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        let mut ocr_result = ocr_result;
+        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         let photo_title = Box::pin(image_photo_title::recover_if_eligible(
             title_source,
             &ocr_config_with_format,
-            &ocr_result,
-            config.cancel_token.as_ref(),
+            &mut ocr_result,
+            config.runtime.cancel_token.as_ref(),
         ))
         .await?;
         #[cfg(feature = "ocr")]
@@ -4714,14 +4808,14 @@ impl ImageExtractor {
                         image_preprocessing: None,
                         hierarchy: None,
                         is_blank: None,
-                        layout_regions: None,
+                        layout_regions: Vec::new(),
                         speaker_notes: None,
                         section_name: None,
                         sheet_name: None,
                         ocr_confidence: whole_image_ocr_confidence,
                         native_content: None,
                         geometry: None,
-                        viewports: None,
+                        viewports: Vec::new(),
                     }]);
                 }
             }
@@ -4758,14 +4852,14 @@ impl ImageExtractor {
                     image_preprocessing: None,
                     hierarchy: None,
                     is_blank: None,
-                    layout_regions: None,
+                    layout_regions: Vec::new(),
                     speaker_notes: None,
                     section_name: None,
                     sheet_name: None,
                     ocr_confidence: None,
                     native_content: None,
                     geometry: None,
-                    viewports: None,
+                    viewports: Vec::new(),
                 }]);
             }
             Ok(doc)
@@ -4893,7 +4987,7 @@ impl ImageExtractor {
                 image_preprocessing: None,
                 hierarchy: None,
                 is_blank: None,
-                layout_regions: None,
+                layout_regions: Vec::new(),
                 speaker_notes: None,
                 section_name: None,
                 sheet_name: None,
@@ -4902,7 +4996,7 @@ impl ImageExtractor {
                 ocr_confidence: pipeline_ocr_confidence.remove(&1),
                 native_content: None,
                 geometry: None,
-                viewports: None,
+                viewports: Vec::new(),
             }]);
         }
 
@@ -5048,8 +5142,14 @@ async fn finish_cached_layout_ocr(
     let mut structured = structured;
     #[cfg(feature = "formula-recognition")]
     if let Some(layout) = config.resolved_layout_config() {
-        recognize_assembled_formula_regions(&mut structured, rgb, detections, &layout, config.cancel_token.as_ref())
-            .await;
+        recognize_assembled_formula_regions(
+            &mut structured,
+            rgb,
+            detections,
+            &layout,
+            config.runtime.cancel_token.as_ref(),
+        )
+        .await;
     }
     #[cfg(not(feature = "formula-recognition"))]
     let _ = config;
@@ -5120,7 +5220,7 @@ async fn complete_region_layout_ocr(
         detections,
         &region_ocr_config,
         layout_context,
-        config.cancel_token.as_ref(),
+        config.runtime.cancel_token.as_ref(),
     )
     .await
     {
@@ -5138,7 +5238,7 @@ async fn complete_region_layout_ocr(
 /// heuristic locally: it has no document-global structure pipeline behind it
 /// (unlike the PDF mixed route, which classifies headings itself from the
 /// same `x_fsize` attribute across the whole document). See
-/// `ocr::processor::execution::flatten_hocr_elements_to_text` for why that
+/// `ocr::processor::execution::hocr_receipt::flatten_hocr_elements_to_text` for why that
 /// function no longer bakes headings into its output string.
 #[cfg(feature = "ocr")]
 const STANDALONE_IMAGE_HEADING_FONT_SIZE_RATIO: f64 = 1.3;
@@ -5310,6 +5410,7 @@ fn push_image_placeholder(builder: &mut InternalDocumentBuilder) {
         anchor: None,
         ocr_geometry: None,
         ocr_source_spans: Vec::new(),
+        source: None,
         ocr_confidence: None,
         ocr_rotation: None,
     });
@@ -5317,40 +5418,112 @@ fn push_image_placeholder(builder: &mut InternalDocumentBuilder) {
 
 /// Dimensions and format of the first readable frame of a multi-frame TIFF whose first frame
 /// cannot be decoded, so the frames after it are still read instead of the whole file failing.
+/// Each frame tried is decoded in full, so large inputs run on the blocking pool.
 #[cfg(feature = "ocr")]
-fn metadata_from_a_later_tiff_frame(
+async fn metadata_from_a_later_tiff_frame(
     content: &[u8],
     walk: Option<&FrameWalk>,
     limits: &crate::extractors::security::SecurityLimits,
-    config: &ExtractionConfig,
+) -> Result<Option<crate::extraction::image::ExtractedImageMetadata>> {
+    let Some(walk) = walk.filter(|walk| image_tiff_frames::reads_by_frame(walk)) else {
+        return Ok(None);
+    };
+    crate::core::runtime::offload_cpu(
+        content.len(),
+        || {
+            let content = content.to_vec();
+            let offsets = walk.offsets.clone();
+            let limits = limits.clone();
+            move || {
+                #[cfg(test)]
+                offload_probe::record(content.len());
+                Ok(first_readable_later_frame(&content, &offsets, &limits))
+            }
+        },
+        || Ok(first_readable_later_frame(content, &walk.offsets, limits)),
+    )
+    .await
+}
+
+#[cfg(feature = "ocr")]
+fn first_readable_later_frame(
+    content: &[u8],
+    offsets: &[u64],
+    limits: &crate::extractors::security::SecurityLimits,
 ) -> Option<crate::extraction::image::ExtractedImageMetadata> {
-    let walk = walk.filter(|walk| image_tiff_frames::reads_by_frame(walk))?;
     let mut scratch = crate::extraction::image_tiff::SingleFrameScratch::new(content)?;
-    walk.offsets.iter().skip(1).find_map(|offset| {
+    offsets.iter().skip(1).find_map(|offset| {
         let frame = scratch.select(*offset)?;
-        metadata_for_ocr_route(frame, limits, config).ok()
+        extract_image_metadata_with_security_limits(frame, limits).ok()
     })
 }
 
+/// Metadata read from the header, for a route on which OCR decodes the pixels afterwards.
 fn metadata_for_ocr_route(
     content: &[u8],
     limits: &crate::extractors::security::SecurityLimits,
     config: &ExtractionConfig,
 ) -> Result<crate::extraction::image::ExtractedImageMetadata> {
     #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
-    if !config.ocr_mode.is_disabled()
-        && config.ocr.as_ref().is_some_and(|ocr| {
-            (ocr.vlm_fallback != crate::core::config::VlmFallbackPolicy::Disabled || ocr.pipeline.is_some())
-                && ocr.effective_pipeline().is_some()
-        })
-    {
+    if config.ocr.as_ref().is_some_and(|ocr| {
+        (ocr.vlm_fallback != crate::core::config::VlmFallbackPolicy::Disabled || ocr.pipeline.is_some())
+            && ocr.effective_pipeline().is_some()
+    }) {
         return crate::extraction::image::extract_image_metadata_for_processing(content, limits, |width, height| {
             pipeline_encode_fits(width, height, limits)
         });
     }
     #[cfg(not(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))))]
     let _ = config;
-    extract_image_metadata_with_security_limits(content, limits)
+    crate::extraction::image::extract_image_metadata_for_processing(content, limits, |_, _| true)
+}
+
+/// Metadata read with a validating pixel decode, on the blocking pool when the input is large.
+async fn validated_image_metadata_offloaded(
+    content: &[u8],
+    limits: &crate::extractors::security::SecurityLimits,
+) -> Result<crate::extraction::image::ExtractedImageMetadata> {
+    crate::core::runtime::offload_cpu(
+        content.len(),
+        || {
+            let content = content.to_vec();
+            let limits = limits.clone();
+            move || extract_image_metadata_with_security_limits(&content, &limits)
+        },
+        || extract_image_metadata_with_security_limits(content, limits),
+    )
+    .await
+}
+
+/// Classify the image, which may decode it, on the blocking pool when the input is large.
+async fn classify_image_offloaded(
+    content: &[u8],
+    format: &str,
+    width: u32,
+    height: u32,
+    limits: &crate::extractors::security::SecurityLimits,
+) -> Result<(crate::types::ImageKind, f32)> {
+    use crate::extraction::image_kind::classify_extracted;
+
+    crate::core::runtime::offload_cpu(
+        content.len(),
+        || {
+            let content = content.to_vec();
+            let format = format.to_string();
+            let limits = limits.clone();
+            move || {
+                Ok(classify_extracted(
+                    &content,
+                    &format,
+                    Some(width),
+                    Some(height),
+                    &limits,
+                ))
+            }
+        },
+        || Ok(classify_extracted(content, format, Some(width), Some(height), limits)),
+    )
+    .await
 }
 
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
@@ -5498,14 +5671,6 @@ impl Plugin for ImageExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts dimensions, format, and EXIF data from images (PNG, JPEG, WebP, BMP, TIFF, GIF)"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 /// The frame directories of a TIFF, walked once per extraction.
@@ -5612,15 +5777,6 @@ fn enforce_image_page_limit_stub_with_guard(
     Ok(())
 }
 
-/// Record a TIFF's GeoTIFF georeferencing as `metadata.additional.geotiff_summary`.
-fn attach_geotiff(metadata: &mut Metadata, geotiff: Option<serde_json::Value>) {
-    if let Some(summary) = geotiff {
-        metadata
-            .additional
-            .insert(std::borrow::Cow::Borrowed("geotiff_summary"), summary);
-    }
-}
-
 /// Decode a HEIF container to PNG, on the blocking pool when the input is large.
 #[cfg(feature = "heic")]
 async fn decode_heic_to_png_offloaded(
@@ -5688,12 +5844,23 @@ impl InternalDocumentExtractor for ImageExtractor {
         };
         let default_security_limits = crate::extractors::security::SecurityLimits::default();
         let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
-        let extraction_metadata = match metadata_for_ocr_route(content, security_limits, config) {
+        // A later OCR decode validates the pixels. Without OCR nothing else does, and a
+        // multi-frame TIFF needs to know here whether its first frame decodes. ~keep
+        #[cfg(feature = "ocr")]
+        let reads_by_frame = tiff_walk.as_ref().is_some_and(image_tiff_frames::reads_by_frame);
+        #[cfg(not(feature = "ocr"))]
+        let reads_by_frame = false;
+        let read_metadata = if config.effective_disable_ocr() || reads_by_frame {
+            validated_image_metadata_offloaded(content, security_limits).await
+        } else {
+            metadata_for_ocr_route(content, security_limits, config)
+        };
+        let extraction_metadata = match read_metadata {
             Ok(metadata) => metadata,
             #[cfg(feature = "ocr")]
-            Err(error) => {
-                metadata_from_a_later_tiff_frame(content, tiff_walk.as_ref(), security_limits, config).ok_or(error)?
-            }
+            Err(error) => metadata_from_a_later_tiff_frame(content, tiff_walk.as_ref(), security_limits)
+                .await?
+                .ok_or(error)?,
             #[cfg(not(feature = "ocr"))]
             Err(error) => return Err(error),
         };
@@ -5720,18 +5887,17 @@ impl InternalDocumentExtractor for ImageExtractor {
             height: extraction_metadata.height,
             format: format_str.clone(),
             exif: extraction_metadata.exif_data,
+            georeferencing: geotiff,
         };
 
-        let (image_kind, kind_confidence) =
-            crate::extraction::image_kind::classify(crate::extraction::image_kind::ImageClassifyInput {
-                bytes: content,
-                format: &format_str,
-                width: Some(extraction_metadata.width),
-                height: Some(extraction_metadata.height),
-                colorspace: None,
-                bits_per_component: None,
-                is_mask: false,
-            });
+        let (image_kind, kind_confidence) = classify_image_offloaded(
+            content,
+            &format_str,
+            extraction_metadata.width,
+            extraction_metadata.height,
+            security_limits,
+        )
+        .await?;
 
         let extracted_image = crate::types::ExtractedImage {
             data: bytes::Bytes::copy_from_slice(content),
@@ -5751,7 +5917,7 @@ impl InternalDocumentExtractor for ImageExtractor {
             kind_confidence: Some(kind_confidence),
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         };
 
         #[cfg(feature = "ocr")]
@@ -5793,7 +5959,6 @@ impl InternalDocumentExtractor for ImageExtractor {
                 ..Default::default()
             };
             doc.mime_type = mime_type.to_string();
-            attach_geotiff(&mut doc.metadata, geotiff);
             #[cfg(feature = "ocr")]
             if let Some(walk) = tiff_walk
                 .as_ref()
@@ -5823,7 +5988,6 @@ impl InternalDocumentExtractor for ImageExtractor {
                 Self::mark_ocr_extraction(&mut doc);
                 doc.metadata.format = Some(crate::types::FormatMetadata::Image(image_metadata));
                 doc.mime_type = mime_type.to_string();
-                attach_geotiff(&mut doc.metadata, geotiff);
                 if config.wants_own_bytes_in_result() && !read_by_frame {
                     doc.images.push(extracted_image);
                 }
@@ -5846,7 +6010,6 @@ impl InternalDocumentExtractor for ImageExtractor {
                 Self::mark_ocr_extraction(&mut doc);
                 doc.metadata.format = Some(crate::types::FormatMetadata::Image(image_metadata));
                 doc.mime_type = mime_type.to_string();
-                attach_geotiff(&mut doc.metadata, geotiff);
                 if config.wants_own_bytes_in_result() && !read_by_frame {
                     doc.images.push(extracted_image);
                 }
@@ -5865,7 +6028,6 @@ impl InternalDocumentExtractor for ImageExtractor {
                 ..Default::default()
             };
             doc.mime_type = mime_type.to_string();
-            attach_geotiff(&mut doc.metadata, geotiff);
             if let Some(warning) = exif_warning.clone() {
                 doc.processing_warnings.push(warning);
             }
@@ -5879,18 +6041,18 @@ impl InternalDocumentExtractor for ImageExtractor {
         }
     }
 
+    // Tables recognised in images are not bounded by `max_table_cells`.
+    fn enforces_table_cell_limit(&self) -> bool {
+        false
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
         &[
             "image/png",
             "image/jpeg",
-            "image/jpg",
-            "image/pjpeg",
             "image/webp",
             "image/bmp",
-            "image/x-bmp",
-            "image/x-ms-bmp",
             "image/tiff",
-            "image/x-tiff",
             "image/gif",
             "image/jp2",
             "image/j2c",
@@ -6041,6 +6203,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_the_route_without_ocr_decodes_pixels_to_read_metadata() {
+        // The header declares 10x10 pixels, but the data holds one. ~keep
+        let content = crate::extraction::image_decode::bmp_with_declared_dimensions(10, 10);
+        let limits = crate::extractors::security::SecurityLimits::default();
+
+        let header = metadata_for_ocr_route(&content, &limits, &ExtractionConfig::default())
+            .expect("the OCR route reads the header only");
+        assert_eq!((header.width, header.height, header.format.as_str()), (10, 10, "BMP"));
+
+        let config = ExtractionConfig {
+            ocr_mode: crate::OcrMode::Disabled,
+            ..Default::default()
+        };
+        let error = ImageExtractor::new()
+            .extract_content(&content, "image/bmp", &config)
+            .await
+            .expect_err("without OCR the metadata read validates the pixels");
+        assert!(matches!(error, crate::XbergError::Parsing { .. }));
+    }
+
+    #[tokio::test]
     async fn rejects_declared_image_dimensions_over_configured_security_budget() {
         let content = crate::extraction::image_decode::bmp_with_declared_dimensions(100, 100);
         let config = ExtractionConfig {
@@ -6109,14 +6292,11 @@ mod tests {
         let ocr_config = crate::core::config::OcrConfig::default();
 
         let expected = normalize_image_bytes_for_ocr(&png, &images_config, &limits, &ocr_config).expect("inline");
-        let (caller, offloaded) = crate::core::runtime::block_on_shared_runtime(
-            async {
-                let caller = std::thread::current().id();
-                let result = normalize_image_bytes_for_ocr_offloaded(&png, &images_config, &limits, &ocr_config).await;
-                (caller, result)
-            },
-            None,
-        )
+        let (caller, offloaded) = crate::core::runtime::block_on_shared_runtime(async {
+            let caller = std::thread::current().id();
+            let result = normalize_image_bytes_for_ocr_offloaded(&png, &images_config, &limits, &ocr_config).await;
+            (caller, result)
+        })
         .expect("shared runtime");
         let offloaded = offloaded.expect("offloaded");
 
@@ -6143,13 +6323,10 @@ mod tests {
         let limits = crate::extractors::security::SecurityLimits::default();
         let expected = crate::extraction::heif::decode_heic_to_png(&heic, &limits).expect("inline decode");
 
-        let (caller, offloaded) = crate::core::runtime::block_on_shared_runtime(
-            async {
-                let caller = std::thread::current().id();
-                (caller, decode_heic_to_png_offloaded(&heic, &limits).await)
-            },
-            None,
-        )
+        let (caller, offloaded) = crate::core::runtime::block_on_shared_runtime(async {
+            let caller = std::thread::current().id();
+            (caller, decode_heic_to_png_offloaded(&heic, &limits).await)
+        })
         .expect("shared runtime");
 
         let ran_on = offload_probe::thread_for(heic.len()).expect("the large HEIC was offloaded");
@@ -6286,11 +6463,9 @@ mod tests {
             let images_config = images_config_targeting(300);
             let limits = crate::extractors::security::SecurityLimits::default();
             let skip = crate::core::config::OcrConfig {
-                tesseract_config: Some(crate::types::TesseractConfig {
-                    preprocessing: Some(crate::types::ImagePreprocessingConfig {
-                        skip_upscale: true,
-                        ..Default::default()
-                    }),
+                tesseract_config: Some(crate::types::TesseractConfig::default()),
+                preprocessing: Some(crate::types::ImagePreprocessingConfig {
+                    skip_upscale: true,
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -6364,6 +6539,7 @@ mod tests {
                     backend: "tesseract".to_string(),
                     priority: 100,
                     language: None,
+                    preprocessing: None,
                     tesseract_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
@@ -6381,33 +6557,21 @@ mod tests {
                 }),
                 ..Default::default()
             };
+            let config = config.with_plugin_set(crate::plugins::set::PluginSet::with_only_ocr_backend(backend.clone()));
             let png = png_with_phys_density(16, 16, REPORTER_FIXTURE_PPU);
 
-            crate::plugins::registry::with_test_ocr_backend(
-                backend.clone(),
-                ImageExtractor::new().extract_with_ocr_pipeline(&png, &config, &pipeline),
-            )
-            .await
-            .expect("standalone image pipeline succeeds");
+            ImageExtractor::new()
+                .extract_with_ocr_pipeline(&png, &config, &pipeline)
+                .await
+                .expect("standalone image pipeline succeeds");
 
             let captured = backend.config.lock().unwrap().clone().expect("backend was called");
-            let source_dpi = captured
-                .backend_options
-                .as_ref()
-                .and_then(|options| options.get("source_dpi"))
-                .and_then(serde_json::Value::as_f64);
+            let source_dpi = captured.call_context.source_dpi;
             assert!(
                 source_dpi.is_some_and(|dpi| (dpi - EXPECTED_DPI_FROM_REPORTER_FIXTURE).abs() < DPI_TOLERANCE),
                 "pipeline must preserve the standalone image's embedded source DPI; got {source_dpi:?}"
             );
-            assert_eq!(
-                captured
-                    .backend_options
-                    .as_ref()
-                    .and_then(|options| options.get("known_full_page_scan"))
-                    .and_then(serde_json::Value::as_bool),
-                Some(true)
-            );
+            assert!(captured.call_context.known_full_page_scan);
             assert!(
                 captured
                     .tesseract_config
@@ -6522,7 +6686,7 @@ mod tests {
 
     /// #1787 part 1: the top-level `ExtractionConfig.use_cache = false` only bypassed the
     /// whole-extraction cache (`extract_file_with_extractor`); the OCR backend's own result
-    /// cache is governed independently by `TesseractConfig.use_cache`, which defaults to
+    /// cache is governed independently by the `use_cache` backend option, which defaults to
     /// `true`, so a caller asking for a fresh measurement through the top-level flag still got
     /// a cached OCR result. `extract_with_ocr` must propagate `use_cache: false` into
     /// `OcrConfig.backend_options["use_cache"]`, the channel `TesseractBackend::config_to_tesseract`
@@ -6535,13 +6699,10 @@ mod tests {
     mod use_cache_propagation {
         use super::*;
         use crate::core::config::OcrConfig;
-        use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+        use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
         use crate::types::ExtractedDocument;
         use std::sync::Mutex;
 
-        // Each test registers under its own name: `register_ocr_backend`/`unregister_ocr_backend`
-        // act on the process-wide registry, and `#[tokio::test]`s in this binary run
-        // concurrently, so a shared name would let one test's unregister race another's lookup.
         struct CapturingBackend {
             name: &'static str,
             seen: Mutex<Option<OcrConfig>>,
@@ -6607,7 +6768,7 @@ mod tests {
         async fn top_level_use_cache_false_disables_the_ocr_backend_cache() {
             const NAME: &str = "capturing-1787a-disables-cache-test";
             let backend = std::sync::Arc::new(CapturingBackend::new(NAME));
-            register_ocr_backend(backend.clone()).unwrap();
+            let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend.clone()]);
 
             let config = ExtractionConfig {
                 ocr: Some(OcrConfig {
@@ -6616,7 +6777,8 @@ mod tests {
                 }),
                 use_cache: false,
                 ..Default::default()
-            };
+            }
+            .with_plugin_set(plugins.clone());
 
             let extractor = ImageExtractor::new();
             extractor
@@ -6636,28 +6798,27 @@ mod tests {
                 "top-level use_cache=false must turn off the OCR backend's own result cache, \
                  not just the whole-extraction cache (#1787)"
             );
-
-            unregister_ocr_backend(NAME).unwrap();
         }
 
-        /// Negative control: a caller who leaves the top-level `use_cache` at its default
+        /// Negative control: a caller who turns the top-level `use_cache` on
         /// (`true`) must not have anything injected into `backend_options` — the OCR-specific
-        /// cache setting they may have configured on `tesseract_config.use_cache` directly must
+        /// cache setting they may have configured on `backend_options.use_cache` directly must
         /// keep governing, unmodified by this propagation.
         #[tokio::test]
-        async fn default_top_level_use_cache_leaves_backend_options_untouched() {
+        async fn enabled_top_level_use_cache_leaves_backend_options_untouched() {
             const NAME: &str = "capturing-1787a-default-cache-test";
             let backend = std::sync::Arc::new(CapturingBackend::new(NAME));
-            register_ocr_backend(backend.clone()).unwrap();
+            let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend.clone()]);
 
             let config = ExtractionConfig {
+                use_cache: true,
                 ocr: Some(OcrConfig {
                     backend: NAME.to_string(),
                     ..Default::default()
                 }),
                 ..Default::default()
-            };
-            assert!(config.use_cache, "test assumes the default is true");
+            }
+            .with_plugin_set(plugins.clone());
 
             let extractor = ImageExtractor::new();
             extractor
@@ -6673,11 +6834,9 @@ mod tests {
                 .expect("backend must have been called");
             assert!(
                 use_cache_option_seen(&seen).is_none(),
-                "a default (non-disabling) top-level use_cache must not inject a backend_options \
+                "an enabled top-level use_cache must not inject a backend_options \
                  override, so the OCR cache still works as configured (negative control for #1787)"
             );
-
-            unregister_ocr_backend(NAME).unwrap();
         }
     }
 
@@ -6749,14 +6908,14 @@ mod tests {
             ..Default::default()
         };
 
-        apply_default_whole_image_tesseract_psm(&mut ocr_config);
+        apply_default_whole_image_tesseract_psm(crate::plugins::set::default_plugin_set(), &mut ocr_config);
 
         let tesseract_config = ocr_config
             .tesseract_config
             .as_ref()
             .expect("whole-image OCR must materialize Tesseract configuration");
         assert_eq!(tesseract_config.psm, Some(VERTICAL_BLOCK_TESSERACT_PSM));
-        assert_eq!(tesseract_config.language, vec!["jpn_vert"]);
+        assert_eq!(ocr_config.language, vec!["jpn_vert"]);
     }
 
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -6882,7 +7041,7 @@ mod tests {
         let token = crate::cancellation::CancellationToken::new();
         token.cancel();
         let cancelled_config = ExtractionConfig {
-            cancel_token: Some(token),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token),
             ..Default::default()
         };
         let cancelled = ImageExtractor::new()
@@ -6899,6 +7058,90 @@ mod tests {
         );
     }
 
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn the_table_reread_is_charged_to_the_optional_read_limit() {
+        use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+
+        struct FailingTableBackend(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+        impl Plugin for FailingTableBackend {
+            fn name(&self) -> &str {
+                "tesseract"
+            }
+            fn version(&self) -> String {
+                "1.0.0".to_string()
+            }
+            fn initialize(&self) -> crate::Result<()> {
+                Ok(())
+            }
+            fn shutdown(&self) -> crate::Result<()> {
+                Ok(())
+            }
+        }
+
+        #[async_trait::async_trait]
+        impl OcrBackend for FailingTableBackend {
+            fn backend_type(&self) -> OcrBackendType {
+                OcrBackendType::Custom
+            }
+            fn supports_language(&self, _: &str) -> bool {
+                true
+            }
+            async fn process_image(
+                &self,
+                _: &[u8],
+                _: &crate::core::config::OcrConfig,
+            ) -> crate::Result<crate::types::ExtractedDocument> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Err(crate::XbergError::Other("re-read failed".to_string()))
+            }
+        }
+
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(16, 16)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("test image must encode");
+        let content = std::sync::Arc::new(png.into_inner());
+        let failure = "Optional OCR retry (single block table) failed (other); kept the first read.";
+
+        for (limit, expected_calls, expected_warnings) in [(0, 0, vec![]), (1, 1, vec![failure])] {
+            let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            // The name is the built-in's, so the set must hold no other backend. ~keep
+            let plugins = crate::plugins::set::PluginSet::with_only_ocr_backend(std::sync::Arc::new(
+                FailingTableBackend(std::sync::Arc::clone(&calls)),
+            ));
+            let mut config = ExtractionConfig {
+                use_cache: false,
+                ..Default::default()
+            }
+            .with_plugin_set(plugins);
+            config.runtime.ocr_call_budget = Some(crate::extractors::security::OcrCallBudget::new(limit));
+
+            let document = ImageExtractor::new()
+                .reread_standalone_table(
+                    &content,
+                    "image/png",
+                    &config,
+                    image_table_reread::sample_table_document(),
+                )
+                .await
+                .expect("the re-read is optional");
+
+            assert_eq!(
+                calls.load(std::sync::atomic::Ordering::SeqCst),
+                expected_calls,
+                "limit {limit}"
+            );
+            let warnings: Vec<&str> = document
+                .processing_warnings
+                .iter()
+                .map(|warning| warning.message.as_ref())
+                .collect();
+            assert_eq!(warnings, expected_warnings, "limit {limit}");
+        }
+    }
+
     #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
     #[test]
     fn should_apply_default_whole_image_psm_to_horizontal_tesseract_config() {
@@ -6907,14 +7150,13 @@ mod tests {
             ..Default::default()
         };
 
-        apply_default_whole_image_tesseract_psm(&mut ocr_config);
+        apply_default_whole_image_tesseract_psm(crate::plugins::set::default_plugin_set(), &mut ocr_config);
 
         let tesseract_config = ocr_config
             .tesseract_config
             .as_ref()
             .expect("whole-image OCR must materialize Tesseract configuration");
         assert_eq!(tesseract_config.psm, Some(WHOLE_IMAGE_TESSERACT_PSM));
-        assert_eq!(tesseract_config.language, vec!["eng"]);
     }
 
     #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
@@ -6923,21 +7165,20 @@ mod tests {
         let mut ocr_config = crate::core::config::OcrConfig {
             language: vec!["jpn_vert".to_string()],
             tesseract_config: Some(crate::types::TesseractConfig {
-                language: vec!["jpn_vert".to_string()],
                 psm: Some(4),
                 ..Default::default()
             }),
             ..Default::default()
         };
 
-        apply_default_whole_image_tesseract_psm(&mut ocr_config);
+        apply_default_whole_image_tesseract_psm(crate::plugins::set::default_plugin_set(), &mut ocr_config);
 
         let tesseract_config = ocr_config
             .tesseract_config
             .as_ref()
             .expect("explicit config must remain");
         assert_eq!(tesseract_config.psm, Some(4));
-        assert_eq!(tesseract_config.language, vec!["jpn_vert"]);
+        assert_eq!(ocr_config.language, vec!["jpn_vert"]);
     }
 
     // Regression test for #1573: `TesseractConfig()` with every field left at its
@@ -6959,8 +7200,8 @@ mod tests {
             ..Default::default()
         };
 
-        apply_default_whole_image_tesseract_psm(&mut without_struct);
-        apply_default_whole_image_tesseract_psm(&mut with_default_struct);
+        apply_default_whole_image_tesseract_psm(crate::plugins::set::default_plugin_set(), &mut without_struct);
+        apply_default_whole_image_tesseract_psm(crate::plugins::set::default_plugin_set(), &mut with_default_struct);
 
         let psm_without_struct = without_struct
             .tesseract_config
@@ -6993,7 +7234,7 @@ mod tests {
             ..Default::default()
         };
 
-        apply_default_whole_image_tesseract_psm(&mut ocr_config);
+        apply_default_whole_image_tesseract_psm(crate::plugins::set::default_plugin_set(), &mut ocr_config);
 
         let tesseract_config = ocr_config.tesseract_config.expect("explicit config must remain");
         assert_eq!(tesseract_config.psm, Some(7));
@@ -7332,7 +7573,11 @@ mod tests {
             let confidences = vec![0.10; SPARSE_IMAGE_OCR_WORD_LIMIT];
             let result = result_with_word_confidences(&confidences);
 
-            assert!(should_retry_sparse_image_ocr(&config, &result));
+            assert!(should_retry_sparse_image_ocr(
+                crate::plugins::set::default_plugin_set(),
+                &config,
+                &result
+            ));
         }
 
         #[test]
@@ -7341,7 +7586,11 @@ mod tests {
             let confidences = vec![0.10; SPARSE_IMAGE_OCR_WORD_LIMIT + 1];
             let result = result_with_word_confidences(&confidences);
 
-            assert!(!should_retry_sparse_image_ocr(&config, &result));
+            assert!(!should_retry_sparse_image_ocr(
+                crate::plugins::set::default_plugin_set(),
+                &config,
+                &result
+            ));
         }
 
         #[test]
@@ -7349,7 +7598,11 @@ mod tests {
             let config = crate::core::config::OcrConfig::default();
             let result = result_with_word_confidences(&[0.90, 0.95, 0.90, 0.95, 0.90]);
 
-            assert!(!should_retry_sparse_image_ocr(&config, &result));
+            assert!(!should_retry_sparse_image_ocr(
+                crate::plugins::set::default_plugin_set(),
+                &config,
+                &result
+            ));
         }
 
         /// ocr_test_rotated_90.png with tessdata_best: psm 11 read only `NZ` at 0.66, which passed the
@@ -7377,7 +7630,11 @@ mod tests {
             ];
             for (name, confidences, expected) in cases {
                 assert_eq!(
-                    should_retry_sparse_image_ocr(&config, &result_with_word_confidences(&confidences)),
+                    should_retry_sparse_image_ocr(
+                        crate::plugins::set::default_plugin_set(),
+                        &config,
+                        &result_with_word_confidences(&confidences)
+                    ),
                     expected,
                     "{name}"
                 );
@@ -7435,9 +7692,21 @@ mod tests {
                 ..Default::default()
             };
 
-            assert!(!should_retry_sparse_image_ocr(&explicit_psm_config, &result));
-            assert!(!should_retry_sparse_image_ocr(&vertical_config, &result));
-            assert!(!should_retry_sparse_image_ocr(&other_backend_config, &result));
+            assert!(!should_retry_sparse_image_ocr(
+                crate::plugins::set::default_plugin_set(),
+                &explicit_psm_config,
+                &result
+            ));
+            assert!(!should_retry_sparse_image_ocr(
+                crate::plugins::set::default_plugin_set(),
+                &vertical_config,
+                &result
+            ));
+            assert!(!should_retry_sparse_image_ocr(
+                crate::plugins::set::default_plugin_set(),
+                &other_backend_config,
+                &result
+            ));
         }
 
         // Regression test for #1573: a `TesseractConfig` may be present for a reason
@@ -7457,7 +7726,11 @@ mod tests {
             let confidences = vec![0.10; SPARSE_IMAGE_OCR_WORD_LIMIT];
             let result = result_with_word_confidences(&confidences);
 
-            assert!(should_retry_sparse_image_ocr(&config, &result));
+            assert!(should_retry_sparse_image_ocr(
+                crate::plugins::set::default_plugin_set(),
+                &config,
+                &result
+            ));
         }
 
         #[test]
@@ -7539,25 +7812,49 @@ mod tests {
         #[test]
         fn should_build_psm3_fallback_with_explicit_grayscale_enhancement() {
             let mut whole_image_config = crate::core::config::OcrConfig::default();
-            apply_default_whole_image_tesseract_psm(&mut whole_image_config);
+            apply_default_whole_image_tesseract_psm(crate::plugins::set::default_plugin_set(), &mut whole_image_config);
 
             let fallback_config = sparse_image_ocr_fallback_config(&whole_image_config);
             let tesseract_config = fallback_config
                 .tesseract_config
+                .as_ref()
                 .expect("fallback must materialize Tesseract configuration");
 
             assert_eq!(tesseract_config.psm, Some(SPARSE_IMAGE_OCR_FALLBACK_PSM));
             assert_eq!(
-                tesseract_config
+                fallback_config
                     .preprocessing
                     .as_ref()
                     .expect("fallback must materialize preprocessing")
                     .binarization_method,
                 "none"
             );
-            let preprocessing = tesseract_config.preprocessing.unwrap();
+            let preprocessing = fallback_config.preprocessing.unwrap();
             assert!(!preprocessing.deskew);
             assert!(preprocessing.contrast_enhance);
+        }
+
+        #[test]
+        fn should_keep_the_callers_image_settings_in_the_psm3_fallback_up_to_the_default_dpi() {
+            for (requested, used) in [(150, 150), (10_000, 300)] {
+                let whole_image_config = crate::core::config::OcrConfig {
+                    preprocessing: Some(crate::types::ImagePreprocessingConfig {
+                        target_dpi: requested,
+                        skip_upscale: true,
+                        invert_colors: true,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+
+                let preprocessing = sparse_image_ocr_fallback_config(&whole_image_config)
+                    .preprocessing
+                    .expect("fallback must materialize preprocessing");
+
+                assert_eq!(preprocessing.target_dpi, used);
+                assert!(preprocessing.skip_upscale && preprocessing.invert_colors);
+                assert_eq!(preprocessing.binarization_method, "none");
+            }
         }
 
         #[test]
@@ -7620,8 +7917,12 @@ mod tests {
                 language: vec!["ara".to_string(), "eng".to_string()],
                 ..Default::default()
             };
-            assert!(is_mixed_ltr_recovery_eligible_config(&mixed));
+            assert!(is_mixed_ltr_recovery_eligible_config(
+                crate::plugins::set::default_plugin_set(),
+                &mixed
+            ));
             assert!(!is_mixed_ltr_recovery_eligible_config(
+                crate::plugins::set::default_plugin_set(),
                 &crate::core::config::OcrConfig::default()
             ));
 
@@ -7808,10 +8109,11 @@ mod tests {
                 ..Default::default()
             };
             let mut effective = original.clone();
-            apply_default_whole_image_tesseract_psm(&mut effective);
+            apply_default_whole_image_tesseract_psm(crate::plugins::set::default_plugin_set(), &mut effective);
             let backend = std::sync::Arc::new(CapturingBackend(std::sync::Mutex::new(None)));
             let erased: std::sync::Arc<dyn OcrBackend> = backend.clone();
             let result = process_whole_image_ocr_with_sparse_retry(
+                crate::plugins::set::default_plugin_set(),
                 &erased,
                 std::sync::Arc::new(vec![1]),
                 &original,
@@ -7918,9 +8220,10 @@ mod tests {
                 ..Default::default()
             };
             let mut effective = original.clone();
-            apply_default_whole_image_tesseract_psm(&mut effective);
+            apply_default_whole_image_tesseract_psm(crate::plugins::set::default_plugin_set(), &mut effective);
 
             let selected = process_whole_image_ocr_with_sparse_retry(
+                crate::plugins::set::default_plugin_set(),
                 &backend,
                 std::sync::Arc::new(vec![1]),
                 &original,
@@ -8020,13 +8323,14 @@ mod tests {
                 ..Default::default()
             };
             let mut effective = original.clone();
-            apply_default_whole_image_tesseract_psm(&mut effective);
+            apply_default_whole_image_tesseract_psm(crate::plugins::set::default_plugin_set(), &mut effective);
             let mut encoded = std::io::Cursor::new(Vec::new());
             image::DynamicImage::new_rgb8(100, 50)
                 .write_to(&mut encoded, image::ImageFormat::Png)
                 .expect("test image must encode");
 
             let selected = process_whole_image_ocr_with_sparse_retry(
+                crate::plugins::set::default_plugin_set(),
                 &backend,
                 std::sync::Arc::new(encoded.into_inner()),
                 &original,
@@ -8117,6 +8421,11 @@ mod tests {
             .expect("optional recovery failure must remain non-fatal");
 
             assert_eq!(selected.content, "880-2026-104");
+            assert_eq!(selected.processing_warnings.len(), 1);
+            assert_eq!(
+                selected.processing_warnings[0].message,
+                "Optional OCR retry (right-to-left identifiers) failed (other); kept the first read."
+            );
 
             let cancelled = crate::cancellation::CancellationToken::new();
             cancelled.cancel();
@@ -8297,7 +8606,7 @@ mod tests {
                 ..Default::default()
             };
             let mut effective = original.clone();
-            apply_default_whole_image_tesseract_psm(&mut effective);
+            apply_default_whole_image_tesseract_psm(crate::plugins::set::default_plugin_set(), &mut effective);
             for (unique, total, expected) in [(32, 48, true), (33, 33, false), (32, 49, false)] {
                 let tokens = (0..total)
                     .map(|index| format!("كلمة{}", index % unique))
@@ -8306,7 +8615,15 @@ mod tests {
                     content: tokens.join(" "),
                     ..Default::default()
                 };
-                assert_eq!(should_retry_sparse_rtl_ocr(&original, &effective, &primary), expected);
+                assert_eq!(
+                    should_retry_sparse_rtl_ocr(
+                        crate::plugins::set::default_plugin_set(),
+                        &original,
+                        &effective,
+                        &primary
+                    ),
+                    expected
+                );
             }
         }
 
@@ -8320,16 +8637,24 @@ mod tests {
                 language: vec!["ara".to_string()],
                 tesseract_config: Some(crate::types::TesseractConfig {
                     psm: Some(11),
-                    language: vec!["ara".to_string()],
                     ..Default::default()
                 }),
                 ..Default::default()
             };
             let implicit_english = crate::core::config::OcrConfig::default();
 
-            assert!(is_implicit_strong_rtl_tesseract(&implicit_arabic));
-            assert!(!is_implicit_strong_rtl_tesseract(&explicit_arabic));
-            assert!(!is_implicit_strong_rtl_tesseract(&implicit_english));
+            assert!(is_implicit_strong_rtl_tesseract(
+                crate::plugins::set::default_plugin_set(),
+                &implicit_arabic
+            ));
+            assert!(!is_implicit_strong_rtl_tesseract(
+                crate::plugins::set::default_plugin_set(),
+                &explicit_arabic
+            ));
+            assert!(!is_implicit_strong_rtl_tesseract(
+                crate::plugins::set::default_plugin_set(),
+                &implicit_english
+            ));
         }
 
         #[cfg(feature = "ocr")]
@@ -8372,15 +8697,12 @@ mod tests {
                 let ground_truth = String::from_utf8(ground_truth).expect("ground truth must be UTF-8");
                 let original = crate::core::config::OcrConfig {
                     language: languages.clone(),
-                    tesseract_config: Some(crate::types::TesseractConfig {
-                        language: languages,
-                        use_cache: false,
-                        ..Default::default()
-                    }),
+                    tesseract_config: Some(crate::types::TesseractConfig::default()),
+                    backend_options: Some(serde_json::json!({ "use_cache": false })),
                     ..Default::default()
                 };
                 let mut effective = original.clone();
-                apply_default_whole_image_tesseract_psm(&mut effective);
+                apply_default_whole_image_tesseract_psm(crate::plugins::set::default_plugin_set(), &mut effective);
                 enable_image_ocr_elements(&mut effective, true);
                 let image = std::sync::Arc::new(image);
                 let baseline = backend
@@ -8388,6 +8710,7 @@ mod tests {
                     .await
                     .expect("PSM 11 baseline must complete");
                 let selected = process_whole_image_ocr_with_sparse_retry(
+                    crate::plugins::set::default_plugin_set(),
                     &backend,
                     image,
                     &original,
@@ -8458,11 +8781,8 @@ mod tests {
                 use_cache: false,
                 ocr: Some(crate::core::config::OcrConfig {
                     language: languages.clone(),
-                    tesseract_config: Some(crate::types::TesseractConfig {
-                        language: languages,
-                        use_cache: false,
-                        ..Default::default()
-                    }),
+                    tesseract_config: Some(crate::types::TesseractConfig::default()),
+                    backend_options: Some(serde_json::json!({ "use_cache": false })),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -8538,7 +8858,7 @@ mod tests {
         #[test]
         fn should_apply_public_ngram_default_to_whole_image_tesseract_config() {
             let mut whole_image_config = crate::core::config::OcrConfig::default();
-            apply_default_whole_image_tesseract_psm(&mut whole_image_config);
+            apply_default_whole_image_tesseract_psm(crate::plugins::set::default_plugin_set(), &mut whole_image_config);
 
             let tesseract_config = whole_image_config
                 .tesseract_config
@@ -8669,14 +8989,14 @@ mod tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }]);
         doc.metadata.additional.insert(
             std::borrow::Cow::Borrowed(crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY),
@@ -8865,13 +9185,7 @@ mod tests {
             serde_json::to_value(&original.prebuilt_ocr_elements).unwrap()
         );
         assert_eq!(retained.prebuilt_pages.as_ref().unwrap()[0].content, "Inside, outside!");
-        assert_eq!(
-            retained.prebuilt_pages.as_ref().unwrap()[0]
-                .layout_regions
-                .as_ref()
-                .map(Vec::len),
-            Some(1)
-        );
+        assert_eq!(retained.prebuilt_pages.as_ref().unwrap()[0].layout_regions.len(), 1);
     }
 
     #[cfg(all(feature = "layout-detection", feature = "ocr"))]
@@ -8897,13 +9211,7 @@ mod tests {
 
         assert_eq!(retained.elements, whole.elements);
         assert_eq!(retained.prebuilt_pages.as_ref().unwrap()[0].content, "inside");
-        assert_eq!(
-            retained.prebuilt_pages.as_ref().unwrap()[0]
-                .layout_regions
-                .as_ref()
-                .map(Vec::len),
-            Some(1)
-        );
+        assert_eq!(retained.prebuilt_pages.as_ref().unwrap()[0].layout_regions.len(), 1);
     }
 
     #[cfg(all(feature = "layout-detection", feature = "ocr"))]
@@ -8921,7 +9229,10 @@ mod tests {
             region_config.output_format,
             Some(crate::core::config::OutputFormat::Plain)
         );
-        assert_eq!(tesseract_config.output_format, "text");
+        assert_eq!(
+            tesseract_config.output_format,
+            crate::types::TesseractOutputFormat::Text
+        );
         assert_eq!(tesseract_config.psm, Some(6));
         assert!(!tesseract_config.enable_table_detection);
         assert!(ocr_config.tesseract_config.is_none());
@@ -8989,13 +9300,7 @@ mod tests {
         );
         assert!(markdown.contains("# Annual Report"));
         assert!(markdown.contains("## Summary"));
-        assert_eq!(
-            assembled.prebuilt_pages.as_ref().unwrap()[0]
-                .layout_regions
-                .as_ref()
-                .map(Vec::len),
-            Some(2)
-        );
+        assert_eq!(assembled.prebuilt_pages.as_ref().unwrap()[0].layout_regions.len(), 2);
         assert_eq!(alphanumeric_token_retention(&markdown, "Annual Report Summary"), 1.0);
     }
 
@@ -9056,6 +9361,33 @@ mod tests {
                 LayoutFurnitureRetention::default(),
             ));
             assert!(excluded_builder.build().elements.is_empty());
+        }
+    }
+
+    #[cfg(all(feature = "layout-detection", feature = "ocr"))]
+    #[test]
+    fn cached_layout_assembly_keeps_the_adopted_ocr_mark() {
+        let detections = vec![crate::layout::LayoutDetection::new(
+            crate::layout::LayoutClass::Title,
+            0.98,
+            crate::layout::BBox::new(0.0, 0.0, 200.0, 30.0),
+        )];
+        for adopted in [true, false] {
+            let elements = vec![positioned_word("Annual Report", 10, 5)];
+            let mut whole = whole_image_doc_with_elements("Annual Report", elements, 200, 100);
+            whole.adopted_ocr_document = adopted;
+
+            let assembled = try_assemble_cached_layout_document(
+                &whole,
+                &detections,
+                &[],
+                200,
+                100,
+                LayoutFurnitureRetention::default(),
+            )
+            .expect("a title detection structures the cached OCR");
+
+            assert_eq!(assembled.adopted_ocr_document, adopted);
         }
     }
 
@@ -9325,13 +9657,7 @@ mod tests {
         assert!(markdown.contains("John Doe"));
         assert!(markdown.contains("Invoice 123"));
         assert!(markdown.contains("Date 2025"));
-        assert_eq!(
-            assembled.prebuilt_pages.as_ref().unwrap()[0]
-                .layout_regions
-                .as_ref()
-                .map(Vec::len),
-            Some(2)
-        );
+        assert_eq!(assembled.prebuilt_pages.as_ref().unwrap()[0].layout_regions.len(), 2);
         assert_eq!(alphanumeric_token_retention(&markdown, canonical), 1.0);
     }
 
@@ -9804,6 +10130,52 @@ mod tests {
         cursor.into_inner()
     }
 
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[test]
+    fn later_tiff_frame_fallback_of_a_large_input_runs_off_the_async_worker() {
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut encoder = tiff::encoder::TiffEncoder::new(&mut cursor).unwrap();
+            for (width, height) in [(307_u32, 311_u32), (313, 293)] {
+                let pixels = vec![0_u8; (width * height) as usize];
+                encoder
+                    .write_image::<tiff::encoder::colortype::Gray8>(width, height, &pixels)
+                    .unwrap();
+            }
+        }
+        let mut tiff = cursor.into_inner();
+        assert!(tiff.len() >= crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES);
+        let walk = tiff_frame_walk(&tiff, "image/tiff", &ExtractionConfig::default())
+            .expect("walk")
+            .expect("a TIFF");
+        let first = usize::try_from(walk.offsets[0]).unwrap();
+        let entries = usize::from(u16::from_le_bytes([tiff[first], tiff[first + 1]]));
+        let compression = (0..entries)
+            .map(|entry| first + 2 + entry * 12)
+            .find(|at| u16::from_le_bytes([tiff[*at], tiff[*at + 1]]) == 259)
+            .expect("compression tag");
+        tiff[compression + 8..compression + 10].copy_from_slice(&9999_u16.to_le_bytes());
+        let limits = crate::extractors::security::SecurityLimits::default();
+        assert!(extract_image_metadata_with_security_limits(&tiff, &limits).is_err());
+
+        let (caller, found) = crate::core::runtime::block_on_shared_runtime(async {
+            let caller = std::thread::current().id();
+            (
+                caller,
+                metadata_from_a_later_tiff_frame(&tiff, Some(&walk), &limits).await,
+            )
+        })
+        .expect("shared runtime");
+
+        let metadata = found.expect("offloaded").expect("the second frame is readable");
+        assert_eq!(
+            (metadata.width, metadata.height, metadata.format.as_str()),
+            (313, 293, "TIFF")
+        );
+        let ran_on = offload_probe::thread_for(tiff.len()).expect("the large TIFF was offloaded");
+        assert_ne!(ran_on, caller);
+    }
+
     #[cfg(feature = "ocr")]
     fn tiff_image_extraction_config() -> ExtractionConfig {
         ExtractionConfig {
@@ -9906,10 +10278,9 @@ mod tests {
 
     #[cfg(feature = "ocr")]
     #[tokio::test]
-    #[serial_test::serial]
     async fn multiframe_tiff_with_ocr_extracts_one_image_per_frame() {
         use crate::core::config::OcrConfig;
-        use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+        use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
         use crate::types::ExtractedDocument;
 
         struct EmptyOcrBackend3669 {
@@ -9951,20 +10322,12 @@ mod tests {
         }
 
         let captured_pages = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        register_ocr_backend(std::sync::Arc::new(EmptyOcrBackend3669 {
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(EmptyOcrBackend3669 {
             pages: std::sync::Arc::clone(&captured_pages),
-        }))
-        .unwrap();
-        struct BackendGuard(&'static str);
-        impl Drop for BackendGuard {
-            fn drop(&mut self) {
-                let _ = unregister_ocr_backend(self.0);
-            }
-        }
-        let _guard = BackendGuard("empty-ocr-3669");
+        })]);
 
         let tiff = build_multiframe_tiff(3);
-        let mut config = tiff_image_extraction_config();
+        let mut config = tiff_image_extraction_config().with_plugin_set(plugins);
         config.ocr_mode = crate::OcrMode::Auto;
         config.ocr = Some(OcrConfig {
             backend: "empty-ocr-3669".to_string(),
@@ -10123,6 +10486,29 @@ mod tests {
         );
     }
 
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn an_optional_read_that_a_security_limit_refuses_keeps_the_result_cacheable() {
+        use crate::core::extractor::cacheability;
+
+        for (message, cacheable) in [
+            (
+                "The image exceeds security_limits.max_content_size (10 bytes) at its source resolution",
+                true,
+            ),
+            ("the engine stopped", false),
+        ] {
+            let kept = cacheability::scope(async {
+                let mut warnings = Vec::new();
+                super::optional_read_failed(&mut warnings, "unbinarized", &crate::XbergError::ocr(message));
+                assert_eq!(warnings.len(), 1, "a refused read is still reported");
+                cacheability::is_cacheable()
+            })
+            .await;
+            assert_eq!(kept, cacheable, "{message}");
+        }
+    }
+
     #[cfg(all(feature = "layout-detection", feature = "ocr"))]
     #[tokio::test]
     async fn should_not_cache_the_whole_image_read_after_a_layout_failure() {
@@ -10228,6 +10614,46 @@ mod tests {
         assert_eq!(internal_document_text(&result), "default whole-image OCR");
         assert_eq!(layout_calls.get(), 0);
         assert_eq!(whole_calls.get(), 1);
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn optional_retry_failure_of_the_whole_image_read_is_reported() {
+        use crate::core::extractor::cacheability;
+
+        cacheability::scope(async {
+            let selected = select_image_ocr_result(
+                image_ocr_document("layout-region text"),
+                Err(crate::XbergError::ocr("engine stopped at /private/model")),
+            );
+
+            assert_eq!(internal_document_text(&selected), "layout-region text");
+            assert_eq!(selected.processing_warnings.len(), 1);
+            assert_eq!(selected.processing_warnings[0].source, "ocr");
+            assert_eq!(
+                selected.processing_warnings[0].message,
+                "Optional OCR retry (whole image) failed (ocr); kept the first read."
+            );
+            assert!(!cacheability::can_publish_outer_result());
+        })
+        .await;
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn a_cancelled_whole_image_read_is_not_cached_and_not_warned_about() {
+        use crate::core::extractor::cacheability;
+
+        cacheability::scope(async {
+            let selected = select_image_ocr_result(
+                image_ocr_document("layout-region text"),
+                Err(crate::XbergError::Cancelled),
+            );
+
+            assert!(selected.processing_warnings.is_empty());
+            assert!(!cacheability::can_publish_outer_result());
+        })
+        .await;
     }
 
     #[test]
@@ -10437,8 +10863,21 @@ mod tests {
             selected.metadata.additional.get("ocr_candidate"),
             Some(&serde_json::Value::String("layout".to_string()))
         );
-        assert_eq!(selected.processing_warnings.len(), 1);
-        assert_eq!(selected.processing_warnings[0].message, "layout warning");
+        let warnings: Vec<(&str, &str)> = selected
+            .processing_warnings
+            .iter()
+            .map(|warning| (warning.source.as_ref(), warning.message.as_ref()))
+            .collect();
+        assert_eq!(
+            warnings,
+            [
+                ("layout-ocr", "layout warning"),
+                (
+                    "ocr",
+                    "Optional OCR retry (whole image) failed (other); kept the first read."
+                ),
+            ]
+        );
     }
 
     /// Regression test for #705: a backend that gates ocr_elements on include_elements
@@ -10451,7 +10890,7 @@ mod tests {
     #[tokio::test]
     async fn test_extract_with_ocr_populates_pages_for_elements_gated_backend() {
         use crate::core::config::OcrConfig;
-        use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+        use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
         use crate::types::{
             ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementConfig, OcrElementLevel,
         };
@@ -10524,7 +10963,7 @@ mod tests {
             }
         }
 
-        register_ocr_backend(std::sync::Arc::new(GatedElementsBackend)).unwrap();
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(GatedElementsBackend)]);
 
         let config = ExtractionConfig {
             ocr: Some(OcrConfig {
@@ -10532,7 +10971,8 @@ mod tests {
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
 
         let extractor = ImageExtractor::new();
         let internal_doc = extractor.extract_content(&png_1x1, "image/png", &config).await.unwrap();
@@ -10566,7 +11006,8 @@ mod tests {
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         let disabled_doc = extractor
             .extract_content(&png_1x1, "image/png", &explicitly_disabled)
             .await
@@ -10585,7 +11026,8 @@ mod tests {
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         let filtered_doc = extractor
             .extract_content(&png_1x1, "image/png", &filtered_config)
             .await
@@ -10601,8 +11043,6 @@ mod tests {
         let word = filtered.iter().find(|element| element.text == "hello").unwrap();
         assert!(line.parent_id.is_none());
         assert!(word.parent_id.is_some());
-
-        unregister_ocr_backend("gated-elements-test").unwrap();
     }
 
     /// Regression test for #706: pages[0].content must be the coherent HOCR-rendered
@@ -10611,7 +11051,7 @@ mod tests {
     #[tokio::test]
     async fn test_extract_with_ocr_page_content_matches_top_level_content() {
         use crate::core::config::OcrConfig;
-        use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+        use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
         use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
 
         let mut png_buf = std::io::Cursor::new(Vec::new());
@@ -10681,7 +11121,7 @@ mod tests {
             }
         }
 
-        register_ocr_backend(std::sync::Arc::new(TesseractLikeBackend)).unwrap();
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(TesseractLikeBackend)]);
 
         let config = ExtractionConfig {
             ocr: Some(OcrConfig {
@@ -10689,7 +11129,8 @@ mod tests {
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
 
         let extractor = ImageExtractor::new();
         let internal_doc = extractor.extract_content(&png_1x1, "image/png", &config).await.unwrap();
@@ -10712,8 +11153,6 @@ mod tests {
             COHERENT,
             "pages[0].content is a word-by-word dump instead of coherent text (regression of #706)"
         );
-
-        unregister_ocr_backend("tesseract-like-706").unwrap();
     }
 
     #[tokio::test]
@@ -10744,13 +11183,20 @@ mod tests {
     }
 
     #[test]
-    fn test_image_extractor_supports_alias_mime_types() {
+    fn should_claim_only_canonical_mime_types_that_cover_the_aliases() {
         let extractor = ImageExtractor::new();
         let supported = extractor.supported_mime_types();
-        assert!(supported.contains(&"image/pjpeg"));
-        assert!(supported.contains(&"image/x-bmp"));
-        assert!(supported.contains(&"image/x-ms-bmp"));
-        assert!(supported.contains(&"image/x-tiff"));
+        for alias in [
+            "image/jpg",
+            "image/pjpeg",
+            "image/x-bmp",
+            "image/x-ms-bmp",
+            "image/x-tiff",
+        ] {
+            let canonical = crate::core::mime::canonical_mime_type(alias).unwrap();
+            assert!(supported.contains(&canonical), "{alias}");
+            assert!(!supported.contains(&alias), "{alias}");
+        }
         assert!(supported.contains(&"image/x-portable-anymap"));
     }
 
@@ -10760,7 +11206,7 @@ mod tests {
     #[tokio::test]
     async fn test_extract_with_ocr_populates_images_for_captioning() {
         use crate::core::config::{CaptioningConfig, LlmConfig, OcrConfig};
-        use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+        use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
         use crate::types::ExtractedDocument;
 
         let mut png_buf = std::io::Cursor::new(Vec::new());
@@ -10803,14 +11249,7 @@ mod tests {
             }
         }
 
-        register_ocr_backend(std::sync::Arc::new(EmptyOcrBackend)).unwrap();
-        struct BackendGuard(&'static str);
-        impl Drop for BackendGuard {
-            fn drop(&mut self) {
-                let _ = unregister_ocr_backend(self.0);
-            }
-        }
-        let _guard = BackendGuard("empty-ocr-732");
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(EmptyOcrBackend)]);
 
         let config = ExtractionConfig {
             ocr: Some(OcrConfig {
@@ -10818,6 +11257,7 @@ mod tests {
                 ..Default::default()
             }),
             captioning: Some(CaptioningConfig {
+                max_images: None,
                 llm: LlmConfig {
                     model: "openai/gpt-4o-mini".to_string(),
                     ..Default::default()
@@ -10827,7 +11267,8 @@ mod tests {
                 alt_text: Default::default(),
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
 
         let extractor = ImageExtractor::new();
         let doc = extractor.extract_content(&png_1x1, "image/png", &config).await.unwrap();
@@ -10852,7 +11293,7 @@ mod tests {
     #[tokio::test]
     async fn test_extract_with_ocr_only_does_not_populate_images() {
         use crate::core::config::OcrConfig;
-        use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+        use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
         use crate::types::ExtractedDocument;
 
         let mut png_buf = std::io::Cursor::new(Vec::new());
@@ -10894,14 +11335,7 @@ mod tests {
             }
         }
 
-        register_ocr_backend(std::sync::Arc::new(EmptyOcrBackend1662)).unwrap();
-        struct BackendGuard(&'static str);
-        impl Drop for BackendGuard {
-            fn drop(&mut self) {
-                let _ = unregister_ocr_backend(self.0);
-            }
-        }
-        let _guard = BackendGuard("empty-ocr-1662");
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(EmptyOcrBackend1662)]);
 
         let config = ExtractionConfig {
             ocr: Some(OcrConfig {
@@ -10909,7 +11343,8 @@ mod tests {
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
 
         let extractor = ImageExtractor::new();
         let doc = extractor.extract_content(&png_1x1, "image/png", &config).await.unwrap();
@@ -10928,11 +11363,10 @@ mod tests {
     // mutations are refused while any snapshot lease is live. ~keep
     #[cfg(feature = "ocr")]
     #[tokio::test]
-    #[serial_test::serial]
     async fn test_pipeline_images_some_after_ocr_with_captioning() {
         use crate::core::config::{CaptioningConfig, LlmConfig, OcrConfig};
         use crate::core::pipeline::run_pipeline;
-        use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+        use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
         use crate::types::ExtractedDocument;
 
         let mut png_buf = std::io::Cursor::new(Vec::new());
@@ -10973,14 +11407,7 @@ mod tests {
             }
         }
 
-        register_ocr_backend(std::sync::Arc::new(EmptyOcrBackend732b)).unwrap();
-        struct BackendGuard(&'static str);
-        impl Drop for BackendGuard {
-            fn drop(&mut self) {
-                let _ = unregister_ocr_backend(self.0);
-            }
-        }
-        let _guard = BackendGuard("empty-ocr-732b");
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(EmptyOcrBackend732b)]);
 
         let config = ExtractionConfig {
             ocr: Some(OcrConfig {
@@ -10988,6 +11415,7 @@ mod tests {
                 ..Default::default()
             }),
             captioning: Some(CaptioningConfig {
+                max_images: None,
                 llm: LlmConfig {
                     model: "openai/gpt-4o-mini".to_string(),
                     ..Default::default()
@@ -10997,7 +11425,8 @@ mod tests {
                 alt_text: Default::default(),
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
 
         let extractor = ImageExtractor::new();
         let doc = extractor.extract_content(&png_1x1, "image/png", &config).await.unwrap();
@@ -11380,7 +11809,7 @@ mod tests {
         #[serial_test::serial]
         async fn region_path_uses_the_global_acceleration_when_layout_sets_none() {
             install_stub();
-            crate::plugins::ensure_ocr_backends_initialized();
+            crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
             crate::plugins::registry::get_ocr_backend_registry()
                 .write()
                 .register(Arc::new(NamedOcrText))
@@ -11496,7 +11925,8 @@ mod tests {
 
             async fn region_route(kind: u8, config: &ExtractionConfig) -> InternalDocument {
                 install_stub();
-                let _ = crate::plugins::register_ocr_backend(Arc::new(OcrText));
+                let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(OcrText)]);
+                let config = &config.clone().with_plugin_set(plugins);
                 let whole = Err(crate::XbergError::Other("no whole-image read".to_string()));
                 complete_region_layout_ocr(whole, &page_of(kind), &[region()], None, config)
                     .await
@@ -11615,8 +12045,9 @@ mod tests {
             /// accelerated layout model, so the warning that keeps the whole-image text never names the
             /// provider or says there is no CPU retry, even when the provider is set to an explicit one.
             async fn region_ocr_error_warning(backend: &str, region_class: LayoutClass) -> Vec<String> {
-                let _ = crate::plugins::register_ocr_backend(Arc::new(OcrFails));
-                let mut config = config(Some(ExecutionProviderType::Cuda), ExecutionProviderType::Cuda);
+                let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(OcrFails)]);
+                let config = config(Some(ExecutionProviderType::Cuda), ExecutionProviderType::Cuda);
+                let mut config = config.with_plugin_set(plugins.clone());
                 config.ocr = Some(OcrConfig {
                     backend: backend.to_string(),
                     ..Default::default()
@@ -11665,9 +12096,13 @@ mod tests {
             #[serial_test::serial]
             #[ignore = "loads the layout model from the network; run with --ignored"]
             async fn layout_failure_warning_names_the_global_provider() {
-                let _ = crate::plugins::register_ocr_backend(Arc::new(OcrText));
+                let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(OcrText)]);
                 let doc = ImageExtractor::new()
-                    .extract_with_layout_ocr(&tiny_png(), "image/png", &config(None, ExecutionProviderType::Cuda))
+                    .extract_with_layout_ocr(
+                        &tiny_png(),
+                        "image/png",
+                        &config(None, ExecutionProviderType::Cuda).with_plugin_set(plugins.clone()),
+                    )
                     .await
                     .expect("the whole-image read is retained when the layout stage fails");
 
@@ -11681,12 +12116,17 @@ mod tests {
             #[tokio::test]
             #[serial_test::serial]
             async fn layout_stage_failure_names_the_global_provider_without_a_model() {
-                let _ = crate::plugins::register_ocr_backend(Arc::new(OcrText));
+                let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(OcrText)]);
 
                 let read = |global| {
+                    let plugins = plugins.clone();
                     crate::extractors::image::STUB_LAYOUT_FAILURE.scope("stub layout failure".to_string(), async move {
                         let doc = ImageExtractor::new()
-                            .extract_with_layout_ocr(&tiny_png(), "image/png", &config(None, global))
+                            .extract_with_layout_ocr(
+                                &tiny_png(),
+                                "image/png",
+                                &config(None, global).with_plugin_set(plugins),
+                            )
                             .await
                             .expect("the whole-image read is retained when the layout stage fails");
                         warnings_from(&doc, "layout-ocr")

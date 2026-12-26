@@ -2,11 +2,12 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow};
 use xberg::ExtractionConfig;
 use xberg::core::config::redaction::RedactionConfig;
 
 use super::ExtractionOverrides;
+use crate::exit::{CliError, CliExit};
 
 impl ExtractionOverrides {
     /// Read the findings for `--redaction-findings -` from stdin. Call once,
@@ -17,7 +18,10 @@ impl ExtractionOverrides {
             return Ok(self);
         }
         if document_from_stdin {
-            bail!("--redaction-findings - and --stdin cannot both read from stdin");
+            return Err(CliError::tagged(
+                CliExit::Usage,
+                anyhow!("--redaction-findings - and --stdin cannot both read from stdin"),
+            ));
         }
         let text = std::io::read_to_string(std::io::stdin()).context("Failed to read redaction findings from stdin")?;
         let findings = xberg::text::redaction::parse_external_findings(&text)

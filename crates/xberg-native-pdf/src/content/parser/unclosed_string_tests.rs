@@ -51,7 +51,7 @@ fn array_skip_reads_a_comment_as_white_space() {
 fn bracket_scan_ends_at_a_recovered_string() {
     let data = b"[ (broken ]\n3 4 m\n";
     assert_eq!(
-        skip_bracket_array_scan(data, 0),
+        skip_bracket_array_scan(&mut StringEnds::new(data), 0),
         StringEnd::Recovered(at(data, "3 4 m"))
     );
 }
@@ -62,7 +62,7 @@ fn bracket_scan_reads_a_comment_as_white_space() {
         let data = format!("[ 3 {comment}\n 2 ] 0 d");
         let data = data.as_bytes();
         assert_eq!(
-            skip_bracket_array_scan(data, 0),
+            skip_bracket_array_scan(&mut StringEnds::new(data), 0),
             StringEnd::Closed(at(data, "2 ]") + 3),
             "{comment:?}"
         );

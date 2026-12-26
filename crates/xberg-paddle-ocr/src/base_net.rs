@@ -51,6 +51,7 @@ pub trait BaseNet {
     /// builder (e.g. for GPU execution providers). ONNX Runtime reads the file itself, so the
     /// model is not also held in a buffer while the session is built.
     #[cfg(feature = "ort")]
+    #[doc(hidden)]
     fn init_model_with_ort_builder(
         &mut self,
         path: &str,
@@ -66,6 +67,7 @@ pub trait BaseNet {
     /// Load a model from ONNX bytes onto the `ort` backend with a custom session
     /// builder.
     #[cfg(feature = "ort")]
+    #[doc(hidden)]
     fn init_model_from_memory_with_ort_builder(
         &mut self,
         model_bytes: &[u8],

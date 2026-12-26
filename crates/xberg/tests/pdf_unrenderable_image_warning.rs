@@ -7,16 +7,14 @@
 //! Before this fix that failure only ever reached a `tracing::warn!("Skipping
 //! unrenderable image XObject ...")` call; nothing surfaced it as a `ProcessingWarning`,
 //! so a caller had no way to learn the render was incomplete. This asserts the same
-//! `xberg::pdf::render` capture-and-drain plumbing that already surfaces dropped-glyph
+//! `xberg::pdf::render` session method that reports dropped-glyph
 //! warnings (see `issue_291_dropped_glyph_warning.rs`) also surfaces an unrenderable
 //! image, and — critically — with a message describing an image failure, not a
 //! misleading "glyph ink is missing" label.
 
 #![cfg(feature = "pdf")]
 
-use xberg::pdf::render::{
-    install_pdf_render_diagnostics, render_pdf_page_to_png, take_xberg_native_pdf_render_warnings,
-};
+use xberg::pdf::render::PdfRenderSession;
 
 /// Build a minimal one-page PDF with a single `/XObject /Image` (`/Im1`) whose
 /// `/Filter /FlateDecode` stream is not valid zlib/deflate data. `xberg_native_pdf`'s
@@ -96,24 +94,13 @@ fn build_pdf_with_undecodable_image() -> Vec<u8> {
 /// a dropped glyph.
 #[test]
 fn test_unrenderable_image_xobject_produces_processing_warning() {
-    // Capture is opt-in — see issue_291_dropped_glyph_warning.rs for why this always
-    // wins the dispatcher slot in a plain test binary.
-    assert!(
-        install_pdf_render_diagnostics(),
-        "no other component should own the tracing dispatcher in this test binary"
-    );
-
-    // Drain any residual state from a previous render on this thread so the
-    // assertion below is exact, not "at least".
-    let _ = take_xberg_native_pdf_render_warnings();
-
     let pdf = build_pdf_with_undecodable_image();
 
-    let png = render_pdf_page_to_png(&pdf, 0, Some(150), None)
+    let (png, warnings) = PdfRenderSession::open(&pdf, None)
+        .expect("the fixture opens")
+        .render_page_to_png_with_warnings(0, Some(150))
         .expect("a page with one unrenderable image must still render (blank in that region)");
     assert!(!png.is_empty(), "renderer must still produce page bytes");
-
-    let warnings = take_xberg_native_pdf_render_warnings();
 
     // Exactly one warning must be about the *image*. The fixture's corrupt stream also
     // trips the glyph-drop path, so the total count is not 1 and asserting that it is

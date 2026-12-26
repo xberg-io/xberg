@@ -21,7 +21,6 @@ use super::*;
 /// `Heading`.
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[tokio::test]
-#[serial_test::serial]
 async fn mixed_ocr_single_backend_route_promotes_document_global_headings() {
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -100,7 +99,7 @@ async fn mixed_ocr_single_backend_route_promotes_document_global_headings() {
         }
     }
 
-    crate::plugins::register_ocr_backend(Arc::new(HeadingMockBackend)).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(HeadingMockBackend)]);
 
     let pdf = build_minimal_two_page_pdf(612.0, 792.0);
     let page1_text = "page one native text";
@@ -127,7 +126,8 @@ async fn mixed_ocr_single_backend_route_promotes_document_global_headings() {
         output_format: crate::core::config::OutputFormat::Markdown,
         pdf_options: Some(pdf_config_with_disabled_page_margins()),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = extract_mixed_ocr_native(
         &native_text,
@@ -140,9 +140,7 @@ async fn mixed_ocr_single_backend_route_promotes_document_global_headings() {
     .await
     .expect("extract_mixed_ocr_native must succeed");
 
-    crate::plugins::unregister_ocr_backend("doc-global-heuristic-mixed-mock").unwrap();
-
-    let structured_pages = result.2;
+    let structured_pages = result.structured_pages;
     assert!(
         !structured_pages.is_empty(),
         "expected at least one structured OCR page"
@@ -169,7 +167,6 @@ async fn mixed_ocr_single_backend_route_promotes_document_global_headings() {
 /// rebuilds every page's elements from `ocr_page_paragraphs`.
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[tokio::test]
-#[serial_test::serial]
 async fn should_repair_numeric_tokens_in_structured_ocr_pages_when_numeric_repair_is_enabled() {
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -241,7 +238,7 @@ async fn should_repair_numeric_tokens_in_structured_ocr_pages_when_numeric_repai
         }
     }
 
-    crate::plugins::register_ocr_backend(Arc::new(NumericMockBackend)).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(NumericMockBackend)]);
 
     let pdf = build_minimal_two_page_pdf(612.0, 792.0);
     let page1_text = "page one native text";
@@ -261,6 +258,7 @@ async fn should_repair_numeric_tokens_in_structured_ocr_pages_when_numeric_repai
     ];
 
     async fn structured_text_for(
+        plugins: &Arc<crate::plugins::set::PluginSet>,
         numeric_repair: bool,
         native_text: &str,
         boundaries: &[PageBoundary],
@@ -275,7 +273,8 @@ async fn should_repair_numeric_tokens_in_structured_ocr_pages_when_numeric_repai
             output_format: crate::core::config::OutputFormat::Markdown,
             pdf_options: Some(pdf_config_with_disabled_page_margins()),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         let result = extract_mixed_ocr_native(
             native_text,
             boundaries,
@@ -286,7 +285,7 @@ async fn should_repair_numeric_tokens_in_structured_ocr_pages_when_numeric_repai
         )
         .await
         .expect("extract_mixed_ocr_native must succeed");
-        let structured_pages = result.2;
+        let structured_pages = result.structured_pages;
         assert!(
             !structured_pages.is_empty(),
             "no structured OCR page survived, so the numeric assertions below would be vacuous"
@@ -298,10 +297,8 @@ async fn should_repair_numeric_tokens_in_structured_ocr_pages_when_numeric_repai
             .join("\n")
     }
 
-    let disabled = structured_text_for(false, &native_text, &boundaries, &pdf).await;
-    let enabled = structured_text_for(true, &native_text, &boundaries, &pdf).await;
-
-    crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
+    let disabled = structured_text_for(&plugins, false, &native_text, &boundaries, &pdf).await;
+    let enabled = structured_text_for(&plugins, true, &native_text, &boundaries, &pdf).await;
 
     // The control: with the flag off the bare token must still be there, proving the assertion
     // below is driven by `numeric_repair` and not by the fixture or the heuristic.
@@ -332,7 +329,6 @@ async fn should_repair_numeric_tokens_in_structured_ocr_pages_when_numeric_repai
 /// the single-backend route above.
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[tokio::test]
-#[serial_test::serial]
 async fn mixed_ocr_pipeline_route_promotes_document_global_headings() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -411,7 +407,7 @@ async fn mixed_ocr_pipeline_route_promotes_document_global_headings() {
         }
     }
 
-    crate::plugins::register_ocr_backend(Arc::new(HeadingMockPipelineBackend)).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(HeadingMockPipelineBackend)]);
 
     let pdf = build_minimal_two_page_pdf(612.0, 792.0);
     let page1_text = "page one native text";
@@ -437,6 +433,7 @@ async fn mixed_ocr_pipeline_route_promotes_document_global_headings() {
                     backend: "doc-global-heuristic-pipeline-mock".to_string(),
                     priority: 100,
                     language: None,
+                    preprocessing: None,
                     tesseract_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
@@ -454,7 +451,8 @@ async fn mixed_ocr_pipeline_route_promotes_document_global_headings() {
         output_format: crate::core::config::OutputFormat::Markdown,
         pdf_options: Some(pdf_config_with_disabled_page_margins()),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = extract_mixed_ocr_native(
         &native_text,
@@ -467,9 +465,7 @@ async fn mixed_ocr_pipeline_route_promotes_document_global_headings() {
     .await
     .expect("extract_mixed_ocr_native must succeed");
 
-    crate::plugins::unregister_ocr_backend("doc-global-heuristic-pipeline-mock").unwrap();
-
-    let structured_pages = result.2;
+    let structured_pages = result.structured_pages;
     assert!(
         !structured_pages.is_empty(),
         "expected at least one structured OCR page"
@@ -521,7 +517,7 @@ async fn xobject_recovery_reports_a_page_once_across_its_image_retries() {
             6,
             9,
             &crate::core::config::OcrConfig::default(),
-            XObjectRecoveryContext::with_budget(&mut budget, None),
+            XObjectRecoveryContext::with_budget(crate::plugins::set::default_plugin_set(), &mut budget, None),
         )
         .await
         .expect("both retries must succeed");
@@ -551,7 +547,7 @@ async fn xobject_recovery_preserves_payload_and_renumbers_document_page() {
         6,
         9,
         &crate::core::config::OcrConfig::default(),
-        XObjectRecoveryContext::with_budget(&mut budget, None),
+        XObjectRecoveryContext::with_budget(crate::plugins::set::default_plugin_set(), &mut budget, None),
     )
     .await
     .expect("bounded recovery must succeed");
@@ -591,7 +587,7 @@ async fn xobject_recovery_rejects_nonempty_output_over_content_budget() {
         0,
         1,
         &crate::core::config::OcrConfig::default(),
-        XObjectRecoveryContext::with_budget(&mut budget, None),
+        XObjectRecoveryContext::with_budget(crate::plugins::set::default_plugin_set(), &mut budget, None),
     )
     .await
     .expect_err("nonempty recovery output above max_content_size must fail closed");
@@ -729,7 +725,7 @@ async fn xobject_recovery_rejects_tables_over_cell_budget() {
         0,
         1,
         &crate::core::config::OcrConfig::default(),
-        XObjectRecoveryContext::with_budget(&mut budget, None),
+        XObjectRecoveryContext::with_budget(crate::plugins::set::default_plugin_set(), &mut budget, None),
     )
     .await
     .expect_err("recovery tables above max_table_cells must fail closed");
@@ -760,7 +756,7 @@ async fn xobject_recovery_bounds_backend_attempts_by_iteration_budget() {
         0,
         1,
         &crate::core::config::OcrConfig::default(),
-        XObjectRecoveryContext::with_budget(&mut budget, None),
+        XObjectRecoveryContext::with_budget(crate::plugins::set::default_plugin_set(), &mut budget, None),
     )
     .await
     .expect_err("more XObject attempts than max_iterations must fail closed");
@@ -778,7 +774,6 @@ async fn xobject_recovery_bounds_backend_attempts_by_iteration_budget() {
 /// The page must now degrade into that fallback, and the failure must still be visible.
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[tokio::test]
-#[serial_test::serial]
 async fn should_recover_page_from_image_xobjects_when_the_backend_errors_on_the_page_raster() {
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -833,7 +828,7 @@ async fn should_recover_page_from_image_xobjects_when_the_backend_errors_on_the_
         }
     }
 
-    crate::plugins::register_ocr_backend(Arc::new(FailOnPageRasterBackend)).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(FailOnPageRasterBackend)]);
 
     let pdf_bytes = single_xobject_fixture_bytes();
     let config = ExtractionConfig {
@@ -842,7 +837,8 @@ async fn should_recover_page_from_image_xobjects_when_the_backend_errors_on_the_
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = extract_with_ocr(
         Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
@@ -853,8 +849,6 @@ async fn should_recover_page_from_image_xobjects_when_the_backend_errors_on_the_
         None,
     )
     .await;
-
-    crate::plugins::unregister_ocr_backend(BACKEND_NAME).unwrap();
 
     let (text, _, _, _, doc, _, _, _, _, _, _) =
         result.expect("a per-page backend failure must degrade to the XObject fallback, not abort the document");
@@ -891,7 +885,6 @@ async fn should_recover_page_from_image_xobjects_when_the_backend_errors_on_the_
 /// payload. ~keep
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[tokio::test]
-#[serial_test::serial]
 async fn should_recover_table_only_xobject_when_the_backend_errors_on_the_page_raster() {
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -949,7 +942,7 @@ async fn should_recover_table_only_xobject_when_the_backend_errors_on_the_page_r
         }
     }
 
-    crate::plugins::register_ocr_backend(Arc::new(FailOnPageRasterTableOnlyBackend)).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(FailOnPageRasterTableOnlyBackend)]);
 
     let pdf_bytes = single_xobject_fixture_bytes();
     let config = ExtractionConfig {
@@ -958,7 +951,8 @@ async fn should_recover_table_only_xobject_when_the_backend_errors_on_the_page_r
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = extract_with_ocr(
         Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
@@ -969,8 +963,6 @@ async fn should_recover_table_only_xobject_when_the_backend_errors_on_the_page_r
         None,
     )
     .await;
-
-    crate::plugins::unregister_ocr_backend(BACKEND_NAME).unwrap();
 
     let (text, _, tables, _, document, _, _, _, _, _, _) =
         result.expect("a recovered table must prevent an all-pages-failed error");
@@ -991,7 +983,6 @@ async fn should_recover_table_only_xobject_when_the_backend_errors_on_the_page_r
 /// than just repeating the first (page-raster) failure as though nothing else happened.
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[tokio::test]
-#[serial_test::serial]
 async fn should_report_retry_outcome_when_xobject_retry_runs_but_recovers_nothing() {
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -1045,7 +1036,7 @@ async fn should_report_retry_outcome_when_xobject_retry_runs_but_recovers_nothin
         }
     }
 
-    crate::plugins::register_ocr_backend(Arc::new(FailOnPageRasterThenEmptyBackend)).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(FailOnPageRasterThenEmptyBackend)]);
 
     let pdf_bytes = single_xobject_fixture_bytes();
     let config = ExtractionConfig {
@@ -1054,7 +1045,8 @@ async fn should_report_retry_outcome_when_xobject_retry_runs_but_recovers_nothin
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = extract_with_ocr(
         Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
@@ -1065,8 +1057,6 @@ async fn should_report_retry_outcome_when_xobject_retry_runs_but_recovers_nothin
         None,
     )
     .await;
-
-    crate::plugins::unregister_ocr_backend(BACKEND_NAME).unwrap();
 
     // The document's only page fails and its embedded-image retry also recovers
     // nothing, so this is the wholesale "every page failed" path -- an aggregate error,
@@ -1095,7 +1085,6 @@ async fn should_report_retry_outcome_when_xobject_retry_runs_but_recovers_nothin
 /// "every page failed" defect, because another page produced real text.
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[tokio::test]
-#[serial_test::serial]
 async fn should_report_retry_outcome_on_one_page_without_wholesale_failure_when_another_page_succeeds() {
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -1165,7 +1154,7 @@ async fn should_report_retry_outcome_on_one_page_without_wholesale_failure_when_
         }
     }
 
-    crate::plugins::register_ocr_backend(Arc::new(OneEmptyRetryOneSuccessBackend)).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(OneEmptyRetryOneSuccessBackend)]);
 
     let pdf_bytes = two_page_pdf_one_page_has_embedded_image();
     let config = ExtractionConfig {
@@ -1174,7 +1163,8 @@ async fn should_report_retry_outcome_on_one_page_without_wholesale_failure_when_
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = extract_with_ocr(
         Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
@@ -1185,8 +1175,6 @@ async fn should_report_retry_outcome_on_one_page_without_wholesale_failure_when_
         None,
     )
     .await;
-
-    crate::plugins::unregister_ocr_backend(BACKEND_NAME).unwrap();
 
     let (text, _, _, _, doc, _, _, _, _, _, _) =
         result.expect("page two recovered real text, so the document must NOT be treated as a wholesale OCR failure");
@@ -1227,7 +1215,6 @@ async fn should_report_retry_outcome_on_one_page_without_wholesale_failure_when_
 /// XObject is what actually carries the text.
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[tokio::test]
-#[serial_test::serial]
 async fn should_recover_blank_inked_page_when_backend_describes_blankness_over_prerendered_images() {
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -1281,7 +1268,7 @@ async fn should_recover_blank_inked_page_when_backend_describes_blankness_over_p
         }
     }
 
-    crate::plugins::register_ocr_backend(Arc::new(DescribesBlankPageBackend)).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(DescribesBlankPageBackend)]);
 
     // Stands in for what layout detection hands the OCR loop: an already-rendered page
     // image. All white, i.e. exactly what xberg_native_pdf substitutes for a page whose image
@@ -1294,7 +1281,8 @@ async fn should_recover_blank_inked_page_when_backend_describes_blankness_over_p
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = extract_with_ocr(
         Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
@@ -1305,8 +1293,6 @@ async fn should_recover_blank_inked_page_when_backend_describes_blankness_over_p
         None,
     )
     .await;
-
-    crate::plugins::unregister_ocr_backend(BACKEND_NAME).unwrap();
 
     let (text, _, _, _, _, _, _, _, _, _, _) = result.expect("OCR must succeed");
     assert_eq!(
@@ -1325,7 +1311,6 @@ async fn should_recover_blank_inked_page_when_backend_describes_blankness_over_p
 /// recovery, which must run and must succeed.
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[tokio::test]
-#[serial_test::serial]
 async fn should_recover_from_image_xobjects_when_every_pipeline_stage_fails() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage};
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -1381,7 +1366,9 @@ async fn should_recover_from_image_xobjects_when_every_pipeline_stage_fails() {
     }
 
     let calls = Arc::new(AtomicUsize::new(0));
-    crate::plugins::register_ocr_backend(Arc::new(FailsFirstTwoCallsBackend { calls: calls.clone() })).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(FailsFirstTwoCallsBackend {
+        calls: calls.clone(),
+    })]);
 
     let pdf_bytes = full_page_jpeg_fixture_bytes();
     let pipeline = OcrPipelineConfig {
@@ -1389,6 +1376,7 @@ async fn should_recover_from_image_xobjects_when_every_pipeline_stage_fails() {
             backend: BACKEND_NAME.to_string(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
@@ -1403,7 +1391,8 @@ async fn should_recover_from_image_xobjects_when_every_pipeline_stage_fails() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = run_ocr_pipeline(
         Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
@@ -1416,8 +1405,6 @@ async fn should_recover_from_image_xobjects_when_every_pipeline_stage_fails() {
         None,
     )
     .await;
-
-    crate::plugins::unregister_ocr_backend(BACKEND_NAME).unwrap();
 
     let (text, tables, _, doc, usage, _, _, formulas, preprocessing, _) =
         result.expect("the pipeline must try the pages' embedded images before reporting total failure");
@@ -1452,9 +1439,8 @@ async fn should_recover_from_image_xobjects_when_every_pipeline_stage_fails() {
 /// aggregate failure naming the page count, not as the raw first backend error.
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[tokio::test]
-#[serial_test::serial]
 async fn should_error_when_every_page_fails_and_nothing_can_be_recovered() {
-    use crate::core::config::{ConcurrencyConfig, OcrConfig};
+    use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
     use crate::types::ExtractedDocument;
     use std::error::Error as _;
@@ -1531,10 +1517,10 @@ async fn should_error_when_every_page_fails_and_nothing_can_be_recovered() {
             backend: BACKEND_NAME.to_string(),
             ..Default::default()
         }),
-        concurrency: Some(ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(1),
             ..Default::default()
-        }),
+        },
         ..Default::default()
     };
 
@@ -1544,11 +1530,11 @@ async fn should_error_when_every_page_fails_and_nothing_can_be_recovered() {
         BackendOutcome::CancelSecondPage,
     ] {
         let calls = Arc::new(AtomicUsize::new(0));
-        crate::plugins::register_ocr_backend(Arc::new(AlwaysFailingBackend {
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(AlwaysFailingBackend {
             outcome,
             calls: Arc::clone(&calls),
-        }))
-        .unwrap();
+        })]);
+        let config = config.clone().with_plugin_set(plugins);
 
         let result = extract_with_ocr_with_page_hints(
             Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
@@ -1560,8 +1546,6 @@ async fn should_error_when_every_page_fails_and_nothing_can_be_recovered() {
             None,
         )
         .await;
-
-        crate::plugins::unregister_ocr_backend(BACKEND_NAME).unwrap();
 
         let failed = result.expect_err("ordinary all-page failure and typed cancellation both stop the run");
         let error = failed.error;
@@ -1640,12 +1624,10 @@ async fn embedded_image_recovery_on_page_two_stamps_page_and_forwards_warnings()
             true
         }
         async fn process_image(&self, _: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
-            let page = config
-                .backend_options
-                .as_ref()
-                .and_then(|options| options.get("page_number"))
-                .and_then(serde_json::Value::as_u64);
-            self.pages.lock().unwrap().push(page);
+            self.pages
+                .lock()
+                .unwrap()
+                .push(config.call_context.page_number.map(u64::from));
             Ok(ExtractedDocument {
                 content: "Recovered embedded image text from page two.".to_string(),
                 processing_warnings: vec![ProcessingWarning {
@@ -1715,7 +1697,7 @@ async fn embedded_image_recovery_on_page_two_stamps_page_and_forwards_warnings()
     let pdf = two_page_pdf_with_image_on_second_page();
     let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf).expect("two-page fixture must open");
     let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-    let context = XObjectRecoveryContext::with_budget(&mut budget, None);
+    let context = XObjectRecoveryContext::with_budget(crate::plugins::set::default_plugin_set(), &mut budget, None);
     let outcome = recover_page_text_from_image_xobjects(&backend, &doc, 1, 2, &OcrConfig::default(), context)
         .await
         .expect("page two embedded image recovery")
@@ -1735,4 +1717,261 @@ async fn embedded_image_recovery_on_page_two_stamps_page_and_forwards_warnings()
         "the backend's page-two warning must survive recovery: {:?}",
         outcome.warnings
     );
+}
+
+/// One 144x72 page holding two stored JPEG images side by side.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+fn two_jpeg_page_fixture_bytes() -> Vec<u8> {
+    use lopdf::{Document, Object, Stream, dictionary};
+
+    let mut doc = Document::with_version("1.7");
+    let pages = doc.new_object_id();
+    let mut add_image = |width: u32| {
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+            .encode(
+                &image::RgbImage::new(width, 24),
+                width,
+                24,
+                image::ColorType::Rgb8.into(),
+            )
+            .unwrap();
+        doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image", "Width" => i64::from(width), "Height" => 24,
+                "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8, "Filter" => "DCTDecode",
+            },
+            jpeg,
+        ))
+    };
+    let left = add_image(32);
+    let right = add_image(40);
+    let content = doc.add_object(Stream::new(
+        dictionary! {},
+        b"q 72 0 0 72 0 0 cm /Im0 Do Q q 72 0 0 72 72 0 cm /Im1 Do Q".to_vec(),
+    ));
+    let page = doc.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages,
+        "MediaBox" => vec![Object::Integer(0), Object::Integer(0), Object::Integer(144), Object::Integer(72)],
+        "Contents" => content,
+        "Resources" => dictionary! { "XObject" => dictionary! { "Im0" => left, "Im1" => right } },
+    });
+    doc.objects.insert(
+        pages,
+        Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![Object::Reference(page)], "Count" => 1 }),
+    );
+    let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+    doc.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+/// The warnings about unread embedded images after OCR of the two-image page, when the page raster
+/// reads as empty and the first `failing` image reads fail.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+async fn unread_image_warnings(backend_name: &'static str, failing: usize) -> Vec<String> {
+    use crate::core::config::OcrConfig;
+    use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+    use crate::types::ExtractedDocument;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct FailingImagesBackend {
+        name: &'static str,
+        failing: usize,
+        image_reads: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl OcrBackend for FailingImagesBackend {
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+        async fn process_image(&self, data: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            if !is_embedded_jpeg(data) {
+                return Ok(ExtractedDocument::default());
+            }
+            if self.image_reads.fetch_add(1, Ordering::SeqCst) < self.failing {
+                return Err(crate::XbergError::Ocr {
+                    message: "image read failed".to_string(),
+                    source: None,
+                });
+            }
+            Ok(ExtractedDocument {
+                content: XOBJECT_RECOVERED_TEXT.to_string(),
+                ..Default::default()
+            })
+        }
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
+        }
+    }
+
+    impl Plugin for FailingImagesBackend {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(FailingImagesBackend {
+        name: backend_name,
+        failing,
+        image_reads: AtomicUsize::new(0),
+    })]);
+
+    let config = ExtractionConfig {
+        ocr: Some(OcrConfig {
+            backend: backend_name.to_string(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+    .with_plugin_set(plugins.clone());
+    let result = extract_with_ocr(
+        Some(&bytes::Bytes::from(two_jpeg_page_fixture_bytes())),
+        None,
+        #[cfg(feature = "layout-detection")]
+        None,
+        &config,
+        None,
+    )
+    .await;
+
+    let (_, _, _, _, document, ..) = result.expect("the page raster read succeeds");
+    document
+        .map(|document| document.processing_warnings)
+        .unwrap_or_default()
+        .iter()
+        .filter(|warning| warning.message.contains("left out some images"))
+        .map(|warning| warning.message.to_string())
+        .collect()
+}
+
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[tokio::test]
+async fn should_warn_when_one_embedded_image_fails_and_another_reads() {
+    assert_eq!(
+        unread_image_warnings("one-unread-image-test-backend", 1).await,
+        ["OCR of embedded images on page 1 left out some images (image 0: the OCR backend failed)."]
+    );
+}
+
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[tokio::test]
+async fn should_not_warn_about_left_out_images_when_every_embedded_image_fails() {
+    assert!(
+        unread_image_warnings("all-images-unread-test-backend", usize::MAX)
+            .await
+            .is_empty()
+    );
+}
+
+/// An adopted embedded-image read replaces the render read in the structured document too, not
+/// only in the flat text.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[tokio::test]
+async fn an_adopted_embedded_image_read_replaces_the_structured_render_read() {
+    use crate::core::config::{ExtractionConfig, OcrConfig};
+    use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+    use crate::types::ExtractedDocument;
+    use std::sync::Arc;
+
+    const BACKEND_NAME: &str = "short-structured-render-read-test-backend";
+
+    struct ShortRenderReadBackend;
+
+    #[async_trait::async_trait]
+    impl OcrBackend for ShortRenderReadBackend {
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+        async fn process_image(&self, data: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            if is_embedded_jpeg(data) {
+                return Ok(ExtractedDocument {
+                    content: XOBJECT_RECOVERED_TEXT.to_string(),
+                    ..Default::default()
+                });
+            }
+            Ok(ExtractedDocument {
+                content: "7".to_string(),
+                ocr_internal_document: Some(crate::extractors::pdf::ocr::document::flat_ocr_page_document("7")),
+                metadata: crate::types::Metadata {
+                    additional: ahash::AHashMap::from([("mean_text_conf".into(), serde_json::json!(90))]),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        }
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                confidence_semantics: crate::plugins::ConfidenceSemantics::Legibility { scale_max: 100.0 },
+                ..Default::default()
+            }
+        }
+    }
+
+    impl Plugin for ShortRenderReadBackend {
+        fn name(&self) -> &str {
+            BACKEND_NAME
+        }
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(ShortRenderReadBackend)]);
+    let blank_page = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(200, 260, image::Rgb([255; 3])));
+    let pdf_bytes = single_xobject_fixture_bytes();
+    let config = ExtractionConfig {
+        ocr: Some(OcrConfig {
+            backend: BACKEND_NAME.to_string(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+    .with_plugin_set(plugins);
+
+    let result = extract_with_ocr(
+        Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
+        Some(std::slice::from_ref(&blank_page)),
+        #[cfg(feature = "layout-detection")]
+        None,
+        &config,
+        None,
+    )
+    .await
+    .expect("OCR must succeed");
+
+    assert_eq!(result.0, XOBJECT_RECOVERED_TEXT);
+    // The only confidence reported belongs to the replaced read.
+    assert_eq!(result.1, None);
+    let document = result.4.expect("the page has a structured document");
+    assert!(!document.metadata.additional.contains_key("mean_text_conf"));
+    assert_eq!(crate::rendering::render_plain(&document).trim(), XOBJECT_RECOVERED_TEXT);
 }

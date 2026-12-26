@@ -44,14 +44,13 @@ pub(crate) fn extract_hwp_document(bytes: &[u8], limits: &SecurityLimits) -> Res
     let header = FileHeader::parse(header_data)?;
 
     if header.is_encrypted() {
-        return Err(HwpError::UnsupportedVersion(
-            "Password-encrypted HWP documents are not supported".to_string(),
-        ));
+        return Err(HwpError::Encrypted);
     }
 
     let mut doc = HwpDocument::default();
 
     let mut decompressed_budget = limits.max_archive_size;
+    let mut cell_budget = limits.max_table_cells;
     let mut bin_data_compression = std::collections::HashMap::new();
     if cfb.stream_exists("DocInfo") {
         let doc_info_data = cfb.read_stream("DocInfo")?;
@@ -71,13 +70,12 @@ pub(crate) fn extract_hwp_document(bytes: &[u8], limits: &SecurityLimits) -> Res
                 }
             }
         } else {
-            Some(doc_info_data.clone())
+            Some(doc_info_data)
         };
         if let Some(doc_info) = doc_info {
-            bin_data_compression = parser::parse_bin_data_compression(doc_info);
-        }
-        if let Ok(char_shapes) = parse_doc_info(doc_info_data) {
-            doc.char_shapes = char_shapes;
+            let records = parse_doc_info(doc_info);
+            doc.char_shapes = records.char_shapes;
+            bin_data_compression = records.bin_data_compression;
         }
     }
 
@@ -103,6 +101,7 @@ pub(crate) fn extract_hwp_document(bytes: &[u8], limits: &SecurityLimits) -> Res
                 &mut doc.warnings,
                 limits.max_content_size,
                 &mut decompressed_budget,
+                &mut cell_budget,
             ) {
                 Ok(sections) => doc.sections.extend(sections),
                 Err(e @ HwpError::Security(_)) => return Err(e),
@@ -201,6 +200,7 @@ mod tests {
             .expect("converted_output.hwp has a SummaryInformation stream");
         assert_eq!(summary.title.as_deref(), Some("강사위촉계약서(예시)"));
         assert_eq!(summary.last_author.as_deref(), Some("jinsol"));
+        assert!(!doc.char_shapes.is_empty());
     }
 
     #[test]
@@ -350,11 +350,6 @@ mod tests {
         streams: &[(&str, Vec<u8>)],
         section: &[u8],
     ) -> Vec<u8> {
-        use std::io::Write;
-
-        let mut header = vec![0u8; 256];
-        header[..17].copy_from_slice(b"HWP Document File");
-        header[36..40].copy_from_slice(&u32::from(compressed).to_le_bytes());
         let mut doc_info = Vec::new();
         for &(properties, id) in records {
             let mut data = Vec::new();
@@ -368,10 +363,20 @@ mod tests {
             doc_info.extend_from_slice(&record_header.to_le_bytes());
             doc_info.extend_from_slice(&data);
         }
+        hwp_with_doc_info(compressed, &doc_info, streams, section)
+    }
+
+    /// A document with the given DocInfo records, one section and the given BinData streams.
+    fn hwp_with_doc_info(compressed: bool, doc_info: &[u8], streams: &[(&str, Vec<u8>)], section: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+
+        let mut header = vec![0u8; 256];
+        header[..17].copy_from_slice(b"HWP Document File");
+        header[36..40].copy_from_slice(&u32::from(compressed).to_le_bytes());
         let encode = |data: &[u8]| if compressed { deflate(data) } else { data.to_vec() };
 
         let mut cfb = cfb::CompoundFile::create(std::io::Cursor::new(Vec::new())).expect("create cfb");
-        for (name, data) in [("FileHeader", header), ("DocInfo", encode(&doc_info))] {
+        for (name, data) in [("FileHeader", header), ("DocInfo", encode(doc_info))] {
             cfb.create_stream(name)
                 .expect("stream")
                 .write_all(&data)
@@ -391,6 +396,57 @@ mod tests {
         }
         cfb.flush().expect("flush cfb");
         cfb.into_inner().into_inner()
+    }
+
+    /// Character shapes are read from the inflated DocInfo, one per `HWPTAG_CHAR_SHAPE` record, a short record
+    /// included so that the shapes after it keep their IDs.
+    #[test]
+    fn should_read_char_shapes_from_doc_info() {
+        const HWPTAG_CHAR_SHAPE: u32 = 0x15;
+        let record = |data: &[u8]| {
+            let mut out = (HWPTAG_CHAR_SHAPE | ((data.len() as u32) << 20)).to_le_bytes().to_vec();
+            out.extend_from_slice(data);
+            out
+        };
+        let shape = |attributes: u32| {
+            // The bytes before the attributes are set, so reading them as attributes would show.
+            let mut data = vec![0xFFu8; 72];
+            data[46..50].copy_from_slice(&attributes.to_le_bytes());
+            record(&data)
+        };
+        let doc_info = [
+            shape(0),
+            shape(0b0001),
+            shape(0b0010),
+            shape(0b0100),
+            record(&[0xFF; 46]),
+            shape(0b1100),
+            shape(0b1000),
+        ]
+        .concat();
+
+        for compressed in [true, false] {
+            let bytes = hwp_with_doc_info(compressed, &doc_info, &[], &[]);
+            let doc = extract_hwp_document(&bytes, &SecurityLimits::default()).expect("extract");
+            let shapes: Vec<(bool, bool, bool)> = doc
+                .char_shapes
+                .iter()
+                .map(|s| (s.bold, s.italic, s.underline))
+                .collect();
+            assert_eq!(
+                shapes,
+                [
+                    (false, false, false),
+                    (false, true, false),
+                    (true, false, false),
+                    (false, false, true),
+                    (false, false, false),
+                    (false, false, true),
+                    (false, false, false),
+                ],
+                "compressed: {compressed}"
+            );
+        }
     }
 
     fn images(doc: &HwpDocument) -> Vec<(&str, &[u8])> {
@@ -711,7 +767,7 @@ mod tests {
             record(parser::TAG_BIN_DATA + 1, 0x11, 4), // another record type
         ]
         .concat();
-        let settings = parser::parse_bin_data_compression(doc_info);
+        let settings = parser::parse_doc_info(doc_info).bin_data_compression;
         assert_eq!(settings.get(&1), Some(&true));
         assert_eq!(settings.get(&2), Some(&false));
         assert_eq!(settings.get(&3), None);

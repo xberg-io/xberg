@@ -83,7 +83,7 @@ jobs:
             VERSION="${TAG#v}"
           fi
 
-          DRY_RUN="${{ inputs.dry_run || 'false' }}"
+          DRY_RUN="${{ inputs.dry_run || github.event.client_payload.dry_run || 'false' }}"
 
           {
             echo "tag=${TAG}"
@@ -112,8 +112,11 @@ jobs:
       - name: Install kubeconform
         run: |
           set -euo pipefail
-          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
-            | sudo tar -xz -C /usr/local/bin kubeconform
+          archive="$RUNNER_TEMP/kubeconform-linux-amd64.tar.gz"
+          curl -fsSL -o "$archive" https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
+          printf '%s  %s\n' 95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73 "$archive" \
+            | sha256sum --check
+          sudo tar -xzf "$archive" -C /usr/local/bin kubeconform
 
       # Render to a file and validate the file rather than piping helm into
       # kubeconform: GitHub's default `bash -e {0}` shell has no pipefail, so a
@@ -125,8 +128,8 @@ jobs:
       - name: Lint chart
         run: |
           set -euo pipefail
-          helm lint --strict charts/xberg/
-          helm template charts/xberg/ > /tmp/xberg-chart.yaml
+          helm lint --strict charts/xberg/ --set xberg.apiTokenSecret.name=xberg-api-token
+          helm template charts/xberg/ --set xberg.apiTokenSecret.name=xberg-api-token > /tmp/xberg-chart.yaml
           kubeconform -strict -summary /tmp/xberg-chart.yaml
 
       - name: Publish chart

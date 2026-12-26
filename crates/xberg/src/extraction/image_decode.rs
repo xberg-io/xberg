@@ -99,6 +99,8 @@ struct StandardImageProbe {
     ))]
     color_type: ColorType,
     decoded_bytes: u64,
+    #[cfg(any(test, feature = "image-encode", all(feature = "heuristics", feature = "pdf")))]
+    orientation: image::metadata::Orientation,
 }
 
 fn map_image_decode_error(error: image::ImageError) -> XbergError {
@@ -138,7 +140,11 @@ fn probe_standard_image_with_decoder_budget(
         .format()
         .ok_or_else(|| XbergError::parsing("Could not determine image format".to_string()))?;
     reader.limits(image_decode_limits(decoder_budget));
-    let decoder = reader.into_decoder().map_err(map_image_decode_error)?;
+    #[cfg_attr(
+        not(any(test, feature = "image-encode", all(feature = "heuristics", feature = "pdf"))),
+        allow(unused_mut)
+    )]
+    let mut decoder = reader.into_decoder().map_err(map_image_decode_error)?;
     let (width, height) = decoder.dimensions();
     let decoded_bytes = decoder.total_bytes();
     budget.validate(width, height, decoded_bytes)?;
@@ -159,24 +165,28 @@ fn probe_standard_image_with_decoder_budget(
         ))]
         color_type: decoder.color_type(),
         decoded_bytes,
+        // A tag that cannot be read leaves the pixels as stored. ~keep
+        #[cfg(any(test, feature = "image-encode", all(feature = "heuristics", feature = "pdf")))]
+        orientation: decoder
+            .orientation()
+            .unwrap_or(image::metadata::Orientation::NoTransforms),
     })
 }
 
-#[cfg(any(
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")),
-    all(feature = "liter-llm", not(target_arch = "wasm32")),
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
-    all(
-        not(target_arch = "wasm32"),
-        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
-    )
-))]
 pub(crate) fn probe_standard_image_with_security_limits(
     bytes: &[u8],
     limits: &SecurityLimits,
 ) -> Result<(u32, u32, image::ImageFormat)> {
     let probe = probe_standard_image(bytes, ImageDecodeBudget::from_security_limits(limits), None)?;
+    Ok((probe.width, probe.height, probe.format))
+}
+
+/// The header of an image whose decode [`decode_standard_image_with_security_limits`] would admit.
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
+pub(crate) fn admit_standard_image_decode(bytes: &[u8], limits: &SecurityLimits) -> Result<(u32, u32, ImageFormat)> {
+    let budget = ImageDecodeBudget::from_security_limits(limits);
+    let probe = probe_standard_image(bytes, budget, None)?;
+    validate_standard_decode_peak(u64::try_from(bytes.len()).unwrap_or(u64::MAX), budget, probe)?;
     Ok((probe.width, probe.height, probe.format))
 }
 
@@ -195,28 +205,58 @@ pub(crate) fn probe_standard_image_with_default_security_limits(
     probe_standard_image_with_security_limits(bytes, &SecurityLimits::default())
 }
 
-#[cfg(feature = "image-encode")]
-pub(crate) fn decode_standard_image_with_format_and_security_limits(
-    bytes: &[u8],
-    format: ImageFormat,
-    limits: &SecurityLimits,
-) -> Result<image::DynamicImage> {
-    decode_standard_image(bytes, limits, Some(format))
+/// Whether `bytes` is a TIFF with a second image directory, for builds without the frame reader
+/// of the `ocr` feature.
+#[cfg(any(test, all(feature = "heuristics", feature = "pdf", not(feature = "ocr"))))]
+pub(crate) fn tiff_has_more_frames(bytes: &[u8]) -> bool {
+    let (big_endian, big_tiff) = match bytes.get(..4) {
+        Some(b"II*\0") => (false, false),
+        Some(b"MM\0*") => (true, false),
+        Some(b"II+\0") => (false, true),
+        Some(b"MM\0+") => (true, true),
+        _ => return false,
+    };
+    // Where the first directory link is, then the widths of a link, of an entry count and of an entry.
+    let (header_link, link, count, entry) = if big_tiff { (8, 8, 8, 20) } else { (4, 4, 2, 12) };
+    let read = |at: u64, len: usize| -> Option<u64> {
+        let at = usize::try_from(at).ok()?;
+        let raw = bytes.get(at..at.checked_add(len)?)?;
+        Some(raw.iter().enumerate().fold(0, |value, (index, byte)| {
+            let shift = if big_endian { len - 1 - index } else { index } * 8;
+            value | (u64::from(*byte) << shift)
+        }))
+    };
+    let next = read(header_link, link).and_then(|directory| {
+        let entries = read(directory, count)?;
+        let past_entries = entries.checked_mul(entry)?.checked_add(count as u64)?;
+        read(directory.checked_add(past_entries)?, link)
+    });
+    next.is_some_and(|next| next != 0)
 }
 
-// Callers live behind their own feature gates -- `core::image_encode` (`image-encode`),
-// `extractors::pdf::ocr::rendering` and `engine::structured::rasterize` (`pdf`), and
-// `extraction::image` (`ocr`/`ocr-wasm`/`ocr-pipeline`) -- so an ungated definition is dead code
-// in any combination that selects none of them (e.g. CI's `--no-default-features --features
-// layout-tract`, which denies warnings). `test` keeps `decode_for_encode_under_test` compiling. ~keep
-#[cfg(any(
-    test,
-    feature = "image-encode",
-    feature = "pdf",
-    feature = "ocr",
-    feature = "ocr-wasm",
-    feature = "ocr-pipeline"
-))]
+/// The image turned as its EXIF orientation says, for pixels that are encoded again and so lose
+/// the tag. `format` of `None` is read from the bytes.
+#[cfg(any(test, feature = "image-encode", all(feature = "heuristics", feature = "pdf")))]
+pub(crate) fn decode_upright_image(
+    bytes: &[u8],
+    limits: &SecurityLimits,
+    format: Option<ImageFormat>,
+) -> Result<image::DynamicImage> {
+    let mut image = decode_standard_image(bytes, limits, format)?;
+    let budget = ImageDecodeBudget::from_security_limits(limits);
+    let orientation = probe_standard_image(bytes, budget, format)?.orientation;
+    if orientation != image::metadata::Orientation::NoTransforms {
+        // Turning the image may hold a second copy of its pixels. ~keep
+        validate_dynamic_image_additional_live_bytes(&image, limits, u64::from(image.color().bytes_per_pixel()), 0)?;
+        image.apply_orientation(orientation);
+    }
+    Ok(image)
+}
+
+// Every caller outside tests is OCR code, so the definition is dead code in a build without it
+// (e.g. CI's `--no-default-features --features layout-tract`, which denies warnings). `test`
+// keeps `decode_for_encode_under_test` compiling. ~keep
+#[cfg(any(test, feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(crate) fn decode_standard_image_with_security_limits(
     bytes: &[u8],
     limits: &SecurityLimits,
@@ -251,6 +291,8 @@ pub(crate) fn validate_dynamic_image_additional_live_bytes(
     validate_image_live_bytes(width, height, live_bytes, additional_bytes, limits)
 }
 
+// Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+#[allow(dead_code)]
 pub(crate) fn validate_image_live_bytes(
     width: u32,
     height: u32,
@@ -519,18 +561,6 @@ pub(crate) fn decode_standard_rgb8_with_additional_live_bytes_and_security_limit
     decode_standard_rgb8(bytes, limits, additional_live_bytes)
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
-pub(crate) fn decode_standard_rgb8_with_additional_live_bytes_and_default_security_limits(
-    bytes: &[u8],
-    additional_live_bytes: u64,
-) -> Result<image::RgbImage> {
-    decode_standard_rgb8_with_additional_live_bytes_and_security_limits(
-        bytes,
-        &SecurityLimits::default(),
-        additional_live_bytes,
-    )
-}
-
 #[cfg(any(
     feature = "qr-codes",
     all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")),
@@ -594,9 +624,7 @@ pub(crate) fn standard_image_is_single_frame(bytes: &[u8], mime_type: &str) -> b
             .is_ok_and(|is_animated| !is_animated),
         "image/webp" => image::codecs::webp::WebPDecoder::new(cursor).is_ok_and(|decoder| !decoder.has_animation()),
         #[cfg(feature = "ocr")]
-        "image/tiff" | "image/x-tiff" => {
-            tiff::decoder::Decoder::new(cursor).is_ok_and(|decoder| !decoder.more_images())
-        }
+        "image/tiff" => tiff::decoder::Decoder::new(cursor).is_ok_and(|decoder| !decoder.more_images()),
         _ => false,
     }
 }
@@ -892,6 +920,8 @@ pub(crate) fn picture_for_ocr(data: &bytes::Bytes, limits: &SecurityLimits) -> (
     (first, mixed_ink)
 }
 
+// Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+#[allow(dead_code)]
 #[cfg(test)]
 pub(crate) fn bmp_with_declared_dimensions(width: u32, height: u32) -> Vec<u8> {
     use image::ImageEncoder;

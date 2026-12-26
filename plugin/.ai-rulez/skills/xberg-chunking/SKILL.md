@@ -49,7 +49,7 @@ xberg extract notes.md | xberg chunk --chunk-size 500 --format json
 ```
 
 JSON output carries `chunks` (array of strings), `chunk_count`, the
-resolved `config` (`max_characters`, `overlap`, `chunker_type`), and
+resolved `config` (`max_size`, `overlap`, `chunker_type`), and
 `input_size_bytes`. Use `--format text` for a human-readable dump with
 `--- chunk N ---` separators.
 
@@ -64,11 +64,11 @@ resolved `config` (`max_characters`, `overlap`, `chunker_type`), and
 `--chunker-type` selects the splitting strategy (standalone `chunk`
 command):
 
-| Type       | Behavior                                                            |
-| ---------- | ------------------------------------------------------------------- |
-| `text`     | **Default.** Plain character-window splitting with overlap.         |
-| `markdown` | Markdown-aware — splits on structure (headings, blocks) where possible. |
-| `yaml`     | YAML-aware splitting for structured config/data documents.          |
+| Type       | Behavior                                                                        |
+| ---------- | ------------------------------------------------------------------------------- |
+| `text`     | **Default.** Plain character-window splitting with overlap.                     |
+| `markdown` | Markdown-aware — splits on structure (headings, blocks) where possible.         |
+| `yaml`     | YAML-aware splitting for structured config/data documents.                      |
 | `semantic` | Topic-boundary splitting driven by `--topic-threshold` (0.0–1.0, default 0.75). |
 
 ```bash
@@ -103,7 +103,7 @@ Field names in config files are snake_case under `[chunking]`:
 
 ```toml
 [chunking]
-max_characters = 1000
+max_size = 1000
 overlap = 200
 chunker_type = "markdown"
 ```
@@ -112,7 +112,7 @@ chunker_type = "markdown"
 xberg extract report.pdf --config xberg.toml --format json
 ```
 
-> CLI flags map to config fields as `--chunk-size` → `max_characters` and
+> CLI flags map to config fields as `--chunk-size` → `max_size` and
 > `--chunk-overlap` → `overlap`. In config files use the snake_case names.
 
 ## Programmatic access
@@ -124,21 +124,17 @@ document in the result envelope (`result.results[0].chunks`):
 from xberg import ExtractInput, extract, ExtractionConfig, ChunkingConfig
 
 config = ExtractionConfig(
-    chunking=ChunkingConfig(max_characters=1000, overlap=200),
+    chunking=ChunkingConfig(max_size=1000, overlap=200),
 )
 result = await extract(ExtractInput(uri="report.pdf"), config)
 for chunk in result.results[0].chunks or []:
     print(len(chunk.content))
 ```
 
-> The public Python `ChunkingConfig` (a dataclass) uses constructor kwargs
-> `max_characters` / `overlap`; the Rust core struct fields are also
-> `max_characters` / `overlap`. TOML/JSON config keys are `max_chars` /
-> `max_overlap` (with `max_characters` / `overlap` accepted as serde aliases),
-> and dict-form config passed to `ExtractionConfig` likewise accepts the
-> `max_chars` / `max_overlap` aliases; Node's `ChunkingConfig` interface uses
-> `maxCharacters` / `overlap`. See `../../references/python-api.md` and
-> `../../references/rust-api.md`.
+> Python, Rust and config files name the fields `max_size` / `overlap`; Node's
+> `ChunkingConfig` uses `maxSize` / `overlap`. See
+> `../../references/python-api.md` and `../../references/rust-api.md`.
+> Config files still accept the 1.x keys `max_chars`, `max_characters` and `max_overlap`. <!-- migration -->
 
 ## Picking parameters
 

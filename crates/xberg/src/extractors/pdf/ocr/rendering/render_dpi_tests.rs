@@ -153,7 +153,6 @@ fn render_full_pdf_ocr_batch_honours_configured_target_dpi() {
 
 #[test]
 fn render_full_pdf_ocr_batch_caps_dpi_to_the_png_encode_limit() {
-    let _ = crate::pdf::render::take_xberg_native_pdf_render_warnings();
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
     let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).unwrap();
     let images_config = crate::core::config::ImageExtractionConfig {
@@ -164,18 +163,20 @@ fn render_full_pdf_ocr_batch_caps_dpi_to_the_png_encode_limit() {
         ..Default::default()
     };
 
-    let batch = render_full_pdf_ocr_batch(
+    let mut warnings = Vec::new();
+    let (batch, _) = render_full_pdf_ocr_batch_with_dpi(
         &doc,
         &page_rotations,
         0..1,
         &crate::extractors::security::SecurityLimits::default(),
         Some(&images_config),
+        None,
+        &mut warnings,
     )
     .expect("the configured DPI must be lowered before the render exceeds the PNG encode limit");
 
     let (_, _, width, height) = &batch[0];
     assert_eq!((*width, *height), (2593, 3355), "Letter at the native 305 DPI cap");
-    let warnings = crate::pdf::render::take_xberg_native_pdf_render_warnings();
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].source, "pdf-render");
     assert_eq!(
@@ -263,10 +264,10 @@ fn assert_failed_ocr_render_keeps_only_prior_warning(
         &xberg_native_pdf::PdfDocument,
         &[u32],
         &crate::extractors::security::SecurityLimits,
-    ) -> crate::Result<Vec<EncodedPage>>,
+        &mut Vec<crate::types::ProcessingWarning>,
+    ) -> crate::Result<(Vec<EncodedPage>, PageRasterDpis)>,
 ) {
     use crate::extractors::security::SecurityLimits;
-    use crate::pdf::render::{record_render_warning, take_xberg_native_pdf_render_warnings};
 
     let doc = pdf_with_an_unrenderable_second_page();
     let rotation = crate::pdf::render::get_page_rotations(&doc, 2);
@@ -275,20 +276,19 @@ fn assert_failed_ocr_render_keeps_only_prior_warning(
         max_content_size: 256 * 1024 + 6 * 12,
         ..Default::default()
     };
-    record_render_warning(crate::core::diagnostics::warning(
+    let mut warnings = vec![crate::core::diagnostics::warning(
         "prior-render",
         "earlier page warning",
-    ));
-    let error = render(&doc, &rotation, &strict).expect_err("the second page must exceed the limit");
+    )];
+    let error = render(&doc, &rotation, &strict, &mut warnings).expect_err("the second page must exceed the limit");
     assert!(
         error.to_string().contains("security_limits.max_content_size"),
         "{error}"
     );
-    let next = render(&doc, &rotation, &SecurityLimits::default())
+    let (next, _) = render(&doc, &rotation, &SecurityLimits::default(), &mut warnings)
         .expect("the same pages must render with the default budget");
     assert_eq!(next.len(), 2);
 
-    let warnings = take_xberg_native_pdf_render_warnings();
     assert_eq!(
         warnings.len(),
         1,
@@ -306,20 +306,17 @@ fn failed_ocr_render_does_not_leak_dpi_warning_from_rayon_worker() {
         .build()
         .expect("test pool");
     worker.install(|| {
-        assert_failed_ocr_render_keeps_only_prior_warning(|doc, rotation, limits| {
-            render_full_pdf_ocr_batch(doc, rotation, 0..2, limits, None)
+        assert_failed_ocr_render_keeps_only_prior_warning(|doc, rotation, limits, warnings| {
+            render_full_pdf_ocr_batch_with_dpi(doc, rotation, 0..2, limits, None, None, warnings)
         });
     });
 }
 
+/// The same contract on whichever render path the build compiles, parallel or sequential.
 #[test]
-fn failed_ocr_render_does_not_leak_dpi_warning_from_sequential_render() {
-    assert_failed_ocr_render_keeps_only_prior_warning(|doc, rotation, limits| {
-        crate::pdf::render::discard_new_render_warnings_on_error(|| {
-            (0..2)
-                .map(|page_idx| render_one_full_pdf_ocr_page(doc, rotation, page_idx, limits, None))
-                .collect()
-        })
+fn failed_ocr_render_does_not_leak_dpi_warning_into_the_next_batch() {
+    assert_failed_ocr_render_keeps_only_prior_warning(|doc, rotation, limits, warnings| {
+        render_full_pdf_ocr_batch_with_dpi(doc, rotation, 0..2, limits, None, None, warnings)
     });
 }
 
@@ -351,16 +348,18 @@ fn ocr_render_refuses_native_budget_overrun_at_safeguard_floor() {
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(20000.0, 8.0);
     let (doc, _, rotations) =
         open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).expect("fixture PDF must open");
+    // At the safeguard DPI the planner's 11 bytes a pixel fit this limit and the renderer's 12 do
+    // not; under a smaller limit the planner lowers the DPI and the page renders. ~keep
     let limits = crate::extractors::security::SecurityLimits {
-        max_content_size: 2 << 20,
+        max_content_size: 1_550_000,
         ..Default::default()
     };
     let error = render_full_pdf_ocr_batch(&doc, &rotations, 0..1, &limits, None)
-        .expect_err("the 72 DPI floor must exceed the native limit");
+        .expect_err("the safeguard DPI must exceed the native limit");
     assert!(
         error
             .to_string()
-            .contains("PDF raster 20000x8 exceeds security_limits.max_content_size"),
+            .contains("PDF raster 16112x7 exceeds security_limits.max_content_size"),
         "{error}"
     );
 }

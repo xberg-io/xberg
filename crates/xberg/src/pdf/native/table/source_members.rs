@@ -349,7 +349,14 @@ fn paint_overhang(
     Run::capture(span)
 }
 
+#[cfg(test)]
+thread_local! {
+    static REDISTRIBUTED_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn redistributed_keys(original: &TextSpan, source: &[TextSpan]) -> Option<Vec<SegmentKey>> {
+    #[cfg(test)]
+    REDISTRIBUTED_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
     if let Some(exact) = source.iter().find(|span| {
         span.sequence == original.sequence
             && span.bbox == original.bbox
@@ -421,6 +428,11 @@ pub(super) fn capture_with_redistributed_spans(
     source: &super::scripts::PageSpans,
     recovered: &[Vec<TextSpan>],
 ) -> Option<TableSources> {
+    // The size gates come first: matching a repaired span scans every source span. ~keep
+    let text_bytes = table_text_size(table)?;
+    let identity_work = text_bytes + table.cells.len() + table.cells.iter().map(Vec::len).sum::<usize>();
+    source_size(native)?;
+    let bbox = table_bounds(table.bounding_box)?;
     let mut redistributed: Vec<_> = repaired
         .iter()
         .filter_map(|span| redistributed_keys(span, &source.spans))
@@ -432,10 +444,6 @@ pub(super) fn capture_with_redistributed_spans(
                 .map(|keys| keys.into_iter().flatten().collect())
         }))
         .collect();
-    let text_bytes = table_text_size(table)?;
-    let identity_work = text_bytes + table.cells.len() + table.cells.iter().map(Vec::len).sum::<usize>();
-    source_size(native)?;
-    let bbox = table_bounds(table.bounding_box)?;
     let rows: Vec<Vec<_>> = native.rows.iter().map(|row| row.cells.iter().collect()).collect();
     let mut members = Vec::new();
     let mut decimal_members = Vec::new();

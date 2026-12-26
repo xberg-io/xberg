@@ -3,9 +3,12 @@
 
 use anyhow::{Context, Result};
 use std::path::PathBuf;
-use xberg::{DoctorCheck, DoctorReport, ProbeStatus, doctor};
+use xberg::{DoctorCheck, DoctorReport, ProbeStatus};
 
-use super::config::load_config;
+use super::config::{configure_process_runtime, load_config_with_runtime};
+#[cfg(feature = "api")]
+use super::config::{holds_server_settings, load_server_command_config};
+use crate::exit::CliExit;
 use crate::{WireFormat, style};
 
 /// Experimental local ONNX candidate selection for `xberg doctor`.
@@ -130,12 +133,21 @@ pub fn doctor_command(
     )]
     candidates: &OnnxCandidateOptions,
 ) -> Result<()> {
+    #[cfg(feature = "api")]
+    let (server, server_check) = doctor_server_config(config_path.as_deref(), !no_config_discovery);
     let (config, env_check) = doctor_config(config_path, no_config_discovery)?;
 
     // Clean first so the report reflects the post-clean cache state; the
     // cleanup result is a regular check, keeping one output shape per format.
     let cleaned = clean.then(xberg::doctor::clean_obsolete);
-    let mut report = doctor(&config);
+    #[cfg(feature = "api")]
+    let mut report = {
+        let mut report = xberg::doctor_with_server_config(&config, &server);
+        report.checks.extend(server_check);
+        report
+    };
+    #[cfg(not(feature = "api"))]
+    let mut report = without_server(xberg::doctor(&config));
     report.checks.extend(env_check);
     append_cache_clean_check(&mut report, cleaned);
     #[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
@@ -143,10 +155,39 @@ pub fn doctor_command(
 
     print_report(&report, format)?;
 
-    if !report.is_ok() {
-        std::process::exit(1);
+    if let Some(code) = failure_exit(&report) {
+        std::process::exit(code as i32);
     }
     Ok(())
+}
+
+/// Report `server.auth` as skipped in a build that has no API server to check.
+#[cfg(not(feature = "api"))]
+fn without_server(mut report: DoctorReport) -> DoctorReport {
+    report.checks.push(DoctorCheck::skip(
+        "server.auth",
+        "the API server is not compiled in (enable `api`)",
+    ));
+    report
+}
+
+/// The exit code of a report with a failed check: a failed config or server settings check is an
+/// invalid configuration, anything else a missing dependency or model.
+fn failure_exit(report: &DoctorReport) -> Option<CliExit> {
+    let mut failed = report
+        .checks
+        .iter()
+        .filter(|check| check.status == ProbeStatus::Fail)
+        .peekable();
+    failed.peek()?;
+    let is_config = |name: &str| {
+        name.starts_with("config.") || matches!(name, "server.auth" | "server.config" | "server.environment")
+    };
+    Some(if failed.any(|check| is_config(&check.name)) {
+        CliExit::InvalidConfig
+    } else {
+        CliExit::MissingDependency
+    })
 }
 
 /// The config doctor reports on: the loaded config with the environment overrides `serve` and
@@ -156,12 +197,40 @@ fn doctor_config(
     config_path: Option<PathBuf>,
     no_config_discovery: bool,
 ) -> Result<(xberg::ExtractionConfig, Option<DoctorCheck>)> {
-    let mut config = load_config(config_path, !no_config_discovery)?;
+    let (mut config, runtime) = load_config_with_runtime(config_path, !no_config_discovery)?;
+    configure_process_runtime(&runtime)?;
     let env_check = config
         .apply_env_overrides()
         .err()
         .map(|error| DoctorCheck::fail("config.environment", error.to_string()));
     Ok((config, env_check))
+}
+
+/// The server settings doctor reports on: those `serve` runs with, without its flags. As for
+/// `serve`, only a `--config` file supplies `[server]`, and a discovered file that sets it stops
+/// the server. That refusal, and a file or an override that does not load, is returned as a
+/// failing check.
+#[cfg(feature = "api")]
+fn doctor_server_config(
+    config_path: Option<&std::path::Path>,
+    discover: bool,
+) -> (xberg::ServerConfig, Option<DoctorCheck>) {
+    let discovered_check = (config_path.is_none() && discover)
+        .then(|| load_server_command_config(None, true, "server", holds_server_settings))
+        .and_then(Result::err)
+        .map(|error| DoctorCheck::fail("server.config", format!("{error:#}")));
+    let (mut server, file_check) = match config_path.map(xberg::ServerConfig::from_file).transpose() {
+        Ok(server) => (server.unwrap_or_default(), None),
+        Err(error) => (
+            xberg::ServerConfig::default(),
+            Some(DoctorCheck::fail("server.config", error.to_string())),
+        ),
+    };
+    let env_check = server
+        .apply_env_overrides()
+        .err()
+        .map(|error| DoctorCheck::fail("server.environment", error.to_string()));
+    (server, file_check.or(discovered_check).or(env_check))
 }
 
 /// Append the experimental candidate artifact catalog to the report.
@@ -188,7 +257,7 @@ fn append_candidate_checks(report: &mut DoctorReport, options: &OnnxCandidateOpt
 
     #[cfg(feature = "captioning-onnx")]
     {
-        use xberg::local_captioning::LocalCaptioningModel;
+        use xberg::captioning::local::LocalCaptioningModel;
         onnx_candidates::parse_backend(options.captioning_backend.as_deref(), "captioning")?;
         let precision = onnx_candidates::parse_captioning_precision(options.captioning_precision.as_deref())?;
         match options.captioning_model.as_deref() {
@@ -204,7 +273,7 @@ fn append_candidate_checks(report: &mut DoctorReport, options: &OnnxCandidateOpt
 
     #[cfg(feature = "classification-onnx")]
     {
-        use xberg::local_classification::LocalNliModel;
+        use xberg::classification::local::LocalNliModel;
         onnx_candidates::parse_backend(options.classification_backend.as_deref(), "classification")?;
         let precision = onnx_candidates::parse_classification_precision(options.classification_precision.as_deref())?;
         match options.classification_model.as_deref() {
@@ -230,6 +299,42 @@ mod tests {
     const CHILD: &str = "commands::doctor::tests::doctor_config_applies_env_overrides_child";
 
     #[test]
+    fn should_exit_5_for_a_failed_config_check_and_4_for_any_other_failure() {
+        let code = |names: &[&str]| {
+            let mut report = DoctorReport {
+                checks: names.iter().map(|name| DoctorCheck::fail(*name, "broken")).collect(),
+            };
+            report.checks.push(DoctorCheck::pass("config.ocr", "fine"));
+            failure_exit(&report)
+        };
+
+        assert_eq!(code(&[]), None);
+        assert_eq!(code(&["ocr.tesseract"]), Some(CliExit::MissingDependency));
+        for name in [
+            "config.validation",
+            "server.auth",
+            "server.config",
+            "server.environment",
+        ] {
+            assert_eq!(code(&["ocr.tesseract", name]), Some(CliExit::InvalidConfig), "{name}");
+        }
+    }
+
+    #[cfg(not(feature = "api"))]
+    #[test]
+    fn a_build_without_the_api_server_skips_server_auth_once() {
+        let report = without_server(xberg::doctor(&xberg::ExtractionConfig::default()));
+
+        let server_auth: Vec<ProbeStatus> = report
+            .checks
+            .iter()
+            .filter(|check| check.name == "server.auth")
+            .map(|check| check.status)
+            .collect();
+        assert_eq!(server_auth, [ProbeStatus::Skip]);
+    }
+
+    #[test]
     fn doctor_config_applies_env_overrides() {
         let prefix = tempfile::tempdir().unwrap();
         std::fs::write(prefix.path().join("eng.traineddata"), b"fast").unwrap();
@@ -245,6 +350,41 @@ mod tests {
         env_test::run_child_test(CHILD, env_test::CASE, "invalid", |command| {
             command.env("XBERG_OCR_TESSDATA_MODEL", "medium");
         });
+    }
+
+    #[cfg(feature = "api")]
+    const SERVER_CHILD: &str = "commands::doctor::tests::doctor_server_config_reads_the_named_file_child";
+
+    #[cfg(feature = "api")]
+    #[test]
+    fn doctor_server_config_reads_the_named_file() {
+        env_test::run_child_test(SERVER_CHILD, env_test::CASE, "server", |command| {
+            command.env_remove("XBERG_HOST").env("XBERG_PORT", "9100");
+        });
+    }
+
+    #[cfg(feature = "api")]
+    #[test]
+    #[ignore = "run with an isolated environment by its parent test"]
+    fn doctor_server_config_reads_the_named_file_child() {
+        if env_test::child_test_root(env_test::CASE).is_none() {
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("xberg.toml");
+        std::fs::write(&path, "[server]\nhost = \"0.0.0.0\"\nport = 9000\n").unwrap();
+
+        let (server, check) = doctor_server_config(Some(&path), true);
+        assert!(check.is_none());
+        assert_eq!(server.listen_addr(), "0.0.0.0:9100");
+
+        std::fs::write(&path, "[server]\nprot = 1\n").unwrap();
+        let (_, check) = doctor_server_config(Some(&path), true);
+        let check = check.expect("a bad [server] table is reported");
+        assert_eq!(
+            (check.name.as_str(), check.status),
+            ("server.config", ProbeStatus::Fail)
+        );
     }
 
     #[test]
@@ -270,7 +410,7 @@ mod tests {
         );
         #[cfg(feature = "ocr")]
         {
-            let report = doctor(&config);
+            let report = xberg::doctor(&config);
             let check = report
                 .checks
                 .iter()

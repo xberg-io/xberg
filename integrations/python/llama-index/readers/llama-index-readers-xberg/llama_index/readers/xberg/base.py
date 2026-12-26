@@ -7,15 +7,15 @@ element-aware output for the companion ``XbergNodeParser``.
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Coroutine, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from llama_index.core.readers.base import BasePydanticReader
 from llama_index.core.schema import Document
 from llama_index.readers.xberg._utils import (
-    append_tables,
     build_metadata,
     excluded_keys,
     generate_doc_id,
@@ -36,6 +36,19 @@ logger = logging.getLogger(__name__)
 # Default result format so ``ExtractedDocument.elements`` is populated and the
 # companion XbergNodeParser can split documents element-by-element. ~keep
 _DEFAULT_RESULT_FORMAT = "element_based"
+
+_T = TypeVar("_T")
+
+
+def _run_sync(coroutine: Coroutine[Any, Any, _T]) -> _T:
+    """Run ``coroutine`` to completion, in a worker thread when a loop is already running."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coroutine)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coroutine).result()
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,7 +78,7 @@ _DocSource = tuple[ExtractedDocument, _Source]
 
 
 class XbergReader(BasePydanticReader):
-    """Reader for 116 document formats powered by xberg's Rust extraction engine.
+    """Reader for 134 document formats powered by xberg's Rust extraction engine.
 
     Supports file paths, raw bytes, batch input, per-page splitting, and true
     async via xberg's native async ``extract`` / ``extract_batch`` functions.
@@ -102,7 +115,11 @@ class XbergReader(BasePydanticReader):
         if isinstance(v, dict):
             return dict(v)
         if isinstance(v, ExtractionConfig):
-            return asdict(v)
+            config = asdict(v)
+            # A dataclass always carries the field, so its default value means "unset". ~keep
+            if v.result_format == ExtractionConfig().result_format:
+                del config["result_format"]
+            return config
         msg = f"Expected ExtractionConfig, dict, or None, got {type(v)}"
         raise ValueError(msg)
 
@@ -128,7 +145,8 @@ class XbergReader(BasePydanticReader):
         a single document-wide element stream, so splitting per page would
         replicate every element onto every page. In that case the reader
         defaults to ``unified`` to yield clean per-page Documents. An explicit
-        ``result_format`` always wins.
+        ``result_format`` wins, except that an ``ExtractionConfig`` object left at
+        its ``unified`` default counts as not set; pass a dict to force ``unified``.
         """
         config = dict(self.extraction_config or {})
         if "result_format" not in config:
@@ -203,7 +221,7 @@ class XbergReader(BasePydanticReader):
         mime_type: str | list[str] | None = None,
     ) -> Iterable[Document]:
         # Sync bridge: run the whole (possibly batched) async extraction once. ~keep
-        doc_sources = asyncio.run(
+        doc_sources = _run_sync(
             self._extract(file_path=file_path, data=data, mime_type=mime_type),
         )
         yield from self._results_to_documents(doc_sources, extra_info)
@@ -303,7 +321,6 @@ class XbergReader(BasePydanticReader):
         for document, source in doc_sources:
             if document.pages and document.elements is None and not document.chunks:
                 for page in document.pages:
-                    content = append_tables(page.content, page.tables)
                     meta = build_metadata(
                         document=document,
                         file_path=source.path,
@@ -313,14 +330,13 @@ class XbergReader(BasePydanticReader):
                     )
                     excl = excluded_keys(meta)
                     yield Document(
-                        text=content,
+                        text=page.content,
                         id_=generate_doc_id(file_path=source.path, data=source.data, page_number=page.page_number),
                         metadata=meta,
                         excluded_llm_metadata_keys=excl,
                         excluded_embed_metadata_keys=excl,
                     )
             else:
-                content = append_tables(document.content, document.tables)
                 meta = build_metadata(
                     document=document,
                     file_path=source.path,
@@ -329,7 +345,7 @@ class XbergReader(BasePydanticReader):
                 )
                 excl = excluded_keys(meta)
                 yield Document(
-                    text=content,
+                    text=document.content,
                     id_=generate_doc_id(file_path=source.path, data=source.data),
                     metadata=meta,
                     excluded_llm_metadata_keys=excl,

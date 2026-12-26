@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::metadata::format_json;
 
 const SAMPLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <gml:FeatureCollection xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:app="http://example.com/app" gml:id="fc1">
@@ -66,7 +67,8 @@ async fn feature_types_envelope_and_properties_are_reported() {
     assert_eq!(features[1][5], "lanes=2; surface=asphalt");
     assert_eq!(features[3][..5], ["Bridge", "b1", "", "Old bridge", "Point"]);
 
-    let summary = &doc.metadata.additional["gml_summary"];
+    let summary = &format_json(&doc.metadata);
+    assert_eq!(summary["format_type"], "gml");
     assert_eq!(summary["feature_count"], 3);
     assert_eq!(summary["feature_types"]["Road"], 2);
     assert_eq!(summary["geometry_types"]["Point"], 1);
@@ -82,7 +84,7 @@ async fn gml_2_box_and_wfs_style_root_are_read() {
   <gml:featureMember><topp:city fid="c1"><topp:name>Zurich</topp:name><topp:pop>420000</topp:pop></topp:city></gml:featureMember>
 </wfs:FeatureCollection>"#;
     let doc = extract(gml.as_bytes()).await.unwrap();
-    let summary = &doc.metadata.additional["gml_summary"];
+    let summary = &format_json(&doc.metadata);
     assert_eq!(summary["bounds"], serde_json::json!([1.5, 2.5, 3.5, 4.5]));
     assert_eq!(summary["feature_types"]["city"], 1);
     let features = doc.tables.last().unwrap().cells.as_slice();
@@ -108,10 +110,7 @@ async fn feature_listing_is_capped_but_counted() {
     }
     gml.push_str("</gml:FeatureCollection>");
     let doc = extract(gml.as_bytes()).await.unwrap();
-    assert_eq!(
-        doc.metadata.additional["gml_summary"]["feature_count"],
-        MAX_LISTED_FEATURES + 5
-    );
+    assert_eq!(format_json(&doc.metadata)["feature_count"], MAX_LISTED_FEATURES + 5);
     assert_eq!(doc.tables.last().unwrap().cells.len(), MAX_LISTED_FEATURES + 1);
     assert!(
         warning_messages(&doc)
@@ -136,7 +135,7 @@ async fn a_feature_collection_without_members_reports_zero_features() {
     let doc = extract(br#"<gml:FeatureCollection xmlns:gml="http://www.opengis.net/gml"/>"#)
         .await
         .unwrap();
-    assert_eq!(doc.metadata.additional["gml_summary"]["feature_count"], 0);
+    assert_eq!(format_json(&doc.metadata)["feature_count"], 0);
 }
 
 #[tokio::test]

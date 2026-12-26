@@ -13,6 +13,7 @@
 
 use std::collections::HashSet;
 
+#[cfg(feature = "ner")]
 use xberg::core::config::ner::NerConfig;
 use xberg::core::config::redaction::RedactionConfig;
 use xberg::text::redaction::redact_with_entities;
@@ -23,6 +24,7 @@ use xberg::types::redaction::PiiCategory;
 const TREATMENT: &str = "Quorlixibene";
 const LABEL: &str = "Treatment";
 
+#[cfg(feature = "ner")]
 fn config_with_custom_label(label: &str) -> RedactionConfig {
     RedactionConfig {
         ner: Some(NerConfig {
@@ -44,6 +46,7 @@ fn custom_entity(label: &str, text: &str) -> Entity {
 }
 
 #[test]
+#[cfg(feature = "ner")]
 fn should_redact_a_custom_ner_label_requested_through_ner_config() {
     let mut document = ExtractedDocument::default();
     document.content = format!("Patient received {TREATMENT} twice; {TREATMENT} was effective.");
@@ -91,6 +94,7 @@ fn should_redact_a_custom_label_declared_through_redaction_categories() {
 }
 
 #[test]
+#[cfg(feature = "ner")]
 fn should_ignore_a_custom_label_the_caller_never_asked_for() {
     let original = format!("Trace of {TREATMENT} noted.");
     let mut document = ExtractedDocument::default();

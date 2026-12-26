@@ -4,18 +4,23 @@ use serde::{Deserialize, Serialize};
 
 /// Process-wide ONNX Runtime session options shared by every ORT-backed feature.
 ///
-/// `memory_pattern` and `cpu_arena` apply to sessions xberg builds itself: embeddings,
-/// reranking, sparse embeddings, late-interaction, local classification/captioning and
-/// PaddleOCR. The pure-Rust tract PaddleOCR backend ignores them, and a build with neither
-/// `onnx-runtime` nor `paddle-ocr-ort` exposes these options without having a session to apply
-/// them to.
+/// `memory_pattern` and `cpu_arena` apply to every ONNX Runtime session xberg builds:
+/// embeddings, reranking, sparse embeddings, late-interaction, local classification/captioning,
+/// PaddleOCR, layout detection, table structure, orientation detection (Sceptre's included), Whisper
+/// and GLiNER, but not the Sceptre OCR text models. The pure-Rust tract backends ignore them, and a build with no ONNX Runtime feature exposes these
+/// options without having a session to apply them to.
 ///
-/// `max_threads` sizes the one intra-op thread pool that every ONNX Runtime session in the
-/// process shares, including layout detection, SLANet, TATR, the inference backend, PaddleOCR,
-/// Whisper, GLiNER and local classification/captioning. The pool is created with the first model
-/// load; a later change only logs a warning and does not resize it. Layout, TATR, SLANet and
-/// table-classifier caches drop the per-session thread budget from their keys while the shared
-/// pool is active, so a changed budget reuses the resident session instead of rebuilding it.
+/// In a build without `sceptre-ocr-ort`, `max_threads` sizes the one intra-op thread pool that
+/// every ONNX Runtime session in the process shares, including layout detection, SLANet, TATR, the
+/// inference backend, PaddleOCR, Whisper, GLiNER and local classification/captioning. The pool is
+/// created with the first model load; a later change only logs a warning and does not resize it.
+/// Layout, TATR, SLANet and table-classifier caches drop the per-session thread budget from their
+/// keys while the shared pool is active, so a changed budget reuses the resident session instead
+/// of rebuilding it.
+///
+/// With `sceptre-ocr-ort` (part of `full`) there is no shared pool, and each session has its own
+/// intra-op threads. `max_threads` is then that count for embedding, reranking, sparse-embedding,
+/// late-interaction, Whisper and GLiNER sessions; other sessions take xberg's thread budget.
 ///
 /// The defaults reproduce the historical behaviour: ORT's memory-pattern planner and
 /// CPU arena stay enabled and the intra-op thread count follows the default thread
@@ -23,10 +28,11 @@ use serde::{Deserialize, Serialize};
 /// is what makes resident memory grow with variable-length embedding batches and never
 /// shrink. Turning them off trades some throughput for a bounded footprint.
 ///
-/// Options are read when a session is built. [`set_ort_session_options`] clears the
-/// engine caches when the options change, so resident engines are rebuilt on next use;
-/// a caller still holding an engine keeps its old session until it drops it. PaddleOCR
-/// engines are pooled per option set, so a changed option set builds new engines.
+/// Options are read when a session is built. [`set_ort_session_options`] clears the retrieval,
+/// PaddleOCR, Whisper and GLiNER caches and the Tesseract and PaddleOCR orientation detectors when
+/// the options change, so those engines are rebuilt on next use; a caller still holding an engine
+/// keeps its old session until it drops it. Layout, table, local classification/captioning and
+/// Sceptre orientation models that are already resident keep their sessions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OrtSessionOptions {
@@ -37,11 +43,13 @@ pub struct OrtSessionOptions {
     /// return to the system allocator instead of being retained. Applies to the CPU
     /// execution provider only; CUDA/TensorRT device arenas are unaffected. Default `true`.
     pub cpu_arena: bool,
-    /// Size of the one intra-op thread pool every ONNX Runtime session in the process shares.
+    /// Size of the one intra-op thread pool every ONNX Runtime session in the process shares, or,
+    /// with `sceptre-ocr-ort`, which has no shared pool, the intra-op threads of each session
+    /// named in the type documentation.
     /// `None` (default) uses the standard thread budget (`min(cores, 8)` or the cgroup quota).
-    /// Values below 1, negative ones included, are raised to 1. The pool is created with the
-    /// first model load, so set this before then: a later change does not resize it (a warning
-    /// is logged). Only the ORT intra-op pool is changed; `EMBED_SEMAPHORE` and other
+    /// Values below 1, negative ones included, are raised to 1. The shared pool is created with
+    /// the first model load, so set this before then: a later change does not resize it (a warning
+    /// is logged). Only ORT intra-op threads are changed; `EMBED_SEMAPHORE` and other
     /// `resolve_thread_budget` callers are unaffected. ONNX Runtime builds that use OpenMP
     /// ignore this setting; configure `OMP_NUM_THREADS` for those builds.
     // ~keep Signed rather than `usize`: every language binding hands over a signed integer,
@@ -69,13 +77,105 @@ impl Default for OrtSessionOptions {
     }
 }
 
+/// The intra-op threads `options` asks for: `max_threads` raised to at least 1, else the standard
+/// thread budget. It sizes the shared pool, and each session that owns its threads.
+#[cfg(ort_session_providers)]
+// A build whose environment is Sceptre's and builds none of these sessions has no caller. ~keep
+#[allow(dead_code)]
+pub(crate) fn intra_thread_count(options: &OrtSessionOptions) -> usize {
+    match options.max_threads {
+        Some(n) => usize::try_from(n.max(1)).unwrap_or(1),
+        None => crate::core::config::concurrency::resolve_thread_budget(None),
+    }
+}
+
+/// The execution provider and device a session is built with, as a part of an engine cache key.
+#[cfg(any(onnx_retrieval, feature = "transcription", feature = "ner-onnx"))]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct OnnxAccelerationCacheKey {
+    provider: crate::core::config::acceleration::ExecutionProviderType,
+    device_id: u32,
+}
+
+#[cfg(any(onnx_retrieval, feature = "transcription", feature = "ner-onnx"))]
+impl OnnxAccelerationCacheKey {
+    pub(crate) fn new(acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>) -> Self {
+        let provider = crate::ort_discovery::resolve_execution_provider(acceleration);
+        Self::from_resolved(provider, acceleration.map_or(0, |config| config.device_id))
+    }
+
+    pub(crate) fn from_resolved(
+        provider: crate::core::config::acceleration::ExecutionProviderType,
+        configured_device_id: u32,
+    ) -> Self {
+        let device_id = match provider {
+            crate::core::config::acceleration::ExecutionProviderType::Cuda
+            | crate::core::config::acceleration::ExecutionProviderType::TensorRt => configured_device_id,
+            _ => 0,
+        };
+        Self { provider, device_id }
+    }
+}
+
+/// Apply `memory_pattern` and `cpu_arena` to a session builder. Call it after the execution
+/// providers are registered, so the CPU provider it adds does not take priority over them.
+#[cfg(all(
+    ort_session_providers,
+    any(
+        feature = "onnx-runtime",
+        feature = "layout-detection",
+        all(inference_ort, any(layout_detection, auto_rotate)),
+        feature = "transcription",
+        feature = "ner-onnx"
+    )
+))]
+pub(crate) fn apply_memory_options(
+    mut builder: ort::session::builder::SessionBuilder,
+    options: &OrtSessionOptions,
+) -> ort::Result<ort::session::builder::SessionBuilder> {
+    #[cfg(test)]
+    APPLIED_MEMORY_OPTIONS.with(|applied| applied.borrow_mut().push((options.memory_pattern, options.cpu_arena)));
+    if !options.memory_pattern {
+        builder = builder
+            .with_memory_pattern(false)
+            .map_err(|e| ort::Error::new(e.message()))?;
+    }
+    if !options.cpu_arena {
+        // Only sets the session-wide CPU arena flag; it does not change which
+        // execution providers run the graph.
+        builder = builder
+            .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
+            .map_err(|e| ort::Error::new(e.message()))?;
+    }
+    Ok(builder)
+}
+
+#[cfg(all(
+    test,
+    ort_session_providers,
+    any(
+        feature = "onnx-runtime",
+        feature = "layout-detection",
+        all(inference_ort, any(layout_detection, auto_rotate)),
+        feature = "transcription",
+        feature = "ner-onnx"
+    )
+))]
+thread_local! {
+    /// `(memory_pattern, cpu_arena)` of each [`apply_memory_options`] call on this thread: ONNX Runtime
+    /// does not report the options a session was built with.
+    pub(crate) static APPLIED_MEMORY_OPTIONS: std::cell::RefCell<Vec<(bool, bool)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 static SESSION_OPTIONS: std::sync::RwLock<OrtSessionOptions> = std::sync::RwLock::new(OrtSessionOptions::DEFAULT);
 
 /// Set the [`OrtSessionOptions`] used for ONNX sessions built from now on.
 ///
-/// When the options actually change, the embedding, reranking, sparse-embedding and
-/// late-interaction engine caches and the PaddleOCR engine pools are cleared, so resident
-/// engines are rebuilt with the new options on next use.
+/// When the options actually change, the embedding, reranking, sparse-embedding,
+/// late-interaction, Whisper and GLiNER caches, the Tesseract orientation detectors and the
+/// PaddleOCR engine pools are cleared, so those engines are rebuilt with the new options on next
+/// use. The Sceptre orientation detector keeps its session.
 pub fn set_ort_session_options(options: &OrtSessionOptions) {
     let changed = {
         let mut guard = SESSION_OPTIONS.write().unwrap_or_else(|e| e.into_inner());
@@ -101,6 +201,12 @@ pub fn set_ort_session_options(options: &OrtSessionOptions) {
         crate::clear_onnx_engine_caches();
         #[cfg(feature = "paddle-ocr-ort")]
         crate::paddle_ocr::clear_paddle_engine_caches();
+        #[cfg(feature = "transcription")]
+        crate::extractors::transcription::clear_engine_cache();
+        #[cfg(feature = "ner-onnx")]
+        crate::text::ner::gline::clear_engine_cache();
+        #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
+        crate::doc_orientation::detector::clear_tesseract_detectors();
     }
 }
 
@@ -337,6 +443,39 @@ mod tests {
             warnings, 1,
             "a different max_threads after pool creation must log a warning"
         );
+    }
+
+    #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
+    #[test]
+    #[serial_test::serial]
+    fn changed_options_drop_the_shared_orientation_detector() {
+        use crate::doc_orientation::detector::tesseract_detector;
+        let _restore = RestoreOptions(ort_session_options());
+        let before = tesseract_detector(None);
+
+        set_ort_session_options(&OrtSessionOptions {
+            memory_pattern: !ort_session_options().memory_pattern,
+            ..ort_session_options()
+        });
+
+        assert!(!std::sync::Arc::ptr_eq(&before, &tesseract_detector(None)));
+    }
+
+    #[cfg(feature = "ner-onnx")]
+    #[test]
+    #[serial_test::serial]
+    fn changed_options_clear_the_gliner_cache() {
+        use crate::text::ner::gline::ENGINE_CACHE_CLEARS;
+        use std::sync::atomic::Ordering::SeqCst;
+        let _restore = RestoreOptions(ort_session_options());
+        let before = ENGINE_CACHE_CLEARS.load(SeqCst);
+
+        set_ort_session_options(&OrtSessionOptions {
+            cpu_arena: !ort_session_options().cpu_arena,
+            ..ort_session_options()
+        });
+
+        assert!(ENGINE_CACHE_CLEARS.load(SeqCst) > before);
     }
 
     #[test]

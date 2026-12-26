@@ -133,8 +133,7 @@ fn plain_binarization(options: &ImagePreprocessingConfig) -> bool {
     matches!(
         options.binarization_method.to_ascii_lowercase().as_str(),
         "otsu" | "adaptive"
-    ) && !options.auto_rotate
-        && !options.denoise
+    ) && !options.denoise
         && !options.contrast_enhance
         && !options.normalize_shaded_rows
 }

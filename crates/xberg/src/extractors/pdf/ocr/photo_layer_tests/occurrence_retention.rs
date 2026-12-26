@@ -2,7 +2,6 @@ use super::*;
 
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[tokio::test]
-#[serial_test::serial]
 async fn should_keep_ocr_alternatives_in_the_structured_page_of_a_replaced_page() {
     use super::super::pipeline::extract_mixed_ocr_native;
     use crate::core::config::{ExtractionConfig, OcrConfig};
@@ -10,11 +9,10 @@ async fn should_keep_ocr_alternatives_in_the_structured_page_of_a_replaced_page(
 
     const BACKEND: &str = "layer-test-structured-copies-backend";
     let misread: Vec<String> = HARBOUR_LAYER.iter().map(|line| misread_longest_word(line)).collect();
-    crate::plugins::register_ocr_backend(Arc::new(StructuredBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(StructuredBackend {
         name: BACKEND,
         text: misread.join("\n"),
-    }))
-    .unwrap();
+    })]);
     let single_backend = ExtractionConfig {
         use_cache: false,
         ocr: Some(OcrConfig {
@@ -22,7 +20,8 @@ async fn should_keep_ocr_alternatives_in_the_structured_page_of_a_replaced_page(
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let pipeline = ExtractionConfig {
         use_cache: false,
         ocr: Some(OcrConfig {
@@ -30,7 +29,8 @@ async fn should_keep_ocr_alternatives_in_the_structured_page_of_a_replaced_page(
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let pdf = lines_pdf(&HARBOUR_LAYER);
     let layer = HARBOUR_LAYER.join("\n");
     let boundary = [crate::types::PageBoundary {
@@ -50,9 +50,8 @@ async fn should_keep_ocr_alternatives_in_the_structured_page_of_a_replaced_page(
         )
         .await
         .unwrap();
-        results.push((route, output.1, output.2));
+        results.push((route, output.results_map, output.structured_pages));
     }
-    crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
 
     for (route, replaced, structured) in results {
         assert!(
@@ -87,7 +86,6 @@ async fn should_keep_ocr_alternatives_in_the_structured_page_of_a_replaced_page(
 
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[tokio::test]
-#[serial_test::serial]
 async fn should_keep_ocr_alternatives_in_the_structured_page_of_a_whole_document_run() {
     use super::super::pipeline::{PageOcrHints, extract_with_ocr_with_page_hints};
     use crate::core::config::{ExtractionConfig, OcrConfig};
@@ -95,11 +93,10 @@ async fn should_keep_ocr_alternatives_in_the_structured_page_of_a_whole_document
 
     const BACKEND: &str = "layer-test-structured-copies-whole-document-backend";
     let misread: Vec<String> = HARBOUR_LAYER.iter().map(|line| misread_longest_word(line)).collect();
-    crate::plugins::register_ocr_backend(Arc::new(StructuredBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(StructuredBackend {
         name: BACKEND,
         text: misread.join("\n"),
-    }))
-    .unwrap();
+    })]);
     let config = ExtractionConfig {
         use_cache: false,
         ocr: Some(OcrConfig {
@@ -107,7 +104,8 @@ async fn should_keep_ocr_alternatives_in_the_structured_page_of_a_whole_document
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let pdf = lines_pdf(&HARBOUR_LAYER);
     let hints = PageOcrHints {
         source_dpi: None,
@@ -126,7 +124,6 @@ async fn should_keep_ocr_alternatives_in_the_structured_page_of_a_whole_document
         Some(hints),
     )
     .await;
-    crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
     let output = output.expect("the whole-document run must return a result");
 
     let document = output.4.expect("the whole-document run returns a structured document");
@@ -165,11 +162,10 @@ async fn should_keep_every_ocr_line_of_an_image_run_that_renders_no_pdf() {
 
     const BACKEND: &str = "layer-test-image-run-keeps-ocr-lines-backend";
     let misread: Vec<String> = HARBOUR_LAYER.iter().map(|line| misread_longest_word(line)).collect();
-    crate::plugins::register_ocr_backend(Arc::new(StructuredBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(StructuredBackend {
         name: BACKEND,
         text: misread.join("\n"),
-    }))
-    .unwrap();
+    })]);
     let config = ExtractionConfig {
         use_cache: false,
         ocr: Some(OcrConfig {
@@ -177,7 +173,8 @@ async fn should_keep_every_ocr_line_of_an_image_run_that_renders_no_pdf() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let images = [image::DynamicImage::new_rgb8(16, 16)];
     let hints = PageOcrHints {
         source_dpi: None,
@@ -196,7 +193,6 @@ async fn should_keep_every_ocr_line_of_an_image_run_that_renders_no_pdf() {
         Some(hints),
     )
     .await;
-    crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
     let output = output.expect("the image run must return a result");
 
     let document = output.4.expect("the image run returns a structured document");

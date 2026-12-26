@@ -1,6 +1,7 @@
 use super::pipeline::run_ocr_pipeline;
 use crate::core::config::{ExtractionConfig, OcrConfig, OcrPipelineConfig, OutputFormat};
-use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use crate::plugins::set::PluginSet;
+use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::{ExtractedDocument, Table};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -63,24 +64,6 @@ impl OcrBackend for LegacyBackend {
     }
 }
 
-struct BackendGuard(Option<&'static str>);
-
-impl BackendGuard {
-    fn unregister(mut self) {
-        unregister_ocr_backend(self.0.take().expect("owned backend remains registered")).expect("remove owned backend");
-    }
-}
-
-impl Drop for BackendGuard {
-    fn drop(&mut self) {
-        if let Some(name) = self.0.take()
-            && let Err(error) = unregister_ocr_backend(name)
-        {
-            tracing::error!(backend = name, %error, "Test backend cleanup failed while unwinding");
-        }
-    }
-}
-
 fn pipeline_config() -> (ExtractionConfig, OcrPipelineConfig) {
     let pipeline: OcrPipelineConfig = serde_json::from_value(serde_json::json!({
         "stages": [{"backend": BACKEND, "priority": 100}],
@@ -103,9 +86,9 @@ fn pipeline_config() -> (ExtractionConfig, OcrPipelineConfig) {
 #[tokio::test]
 async fn should_preserve_raw_markdown_transcripts_while_rendering_the_legacy_table_once() {
     let calls = Arc::new(AtomicUsize::new(0));
-    register_ocr_backend(Arc::new(LegacyBackend(Arc::clone(&calls)))).expect("register unique backend");
-    let guard = BackendGuard(Some(BACKEND));
+    let plugins = PluginSet::with_ocr_backends([Arc::new(LegacyBackend(Arc::clone(&calls)))]);
     let (config, pipeline) = pipeline_config();
+    let config = config.with_plugin_set(plugins);
     let images = [image::DynamicImage::new_rgb8(300, 120)];
     let output = run_ocr_pipeline(
         None,
@@ -118,7 +101,6 @@ async fn should_preserve_raw_markdown_transcripts_while_rendering_the_legacy_tab
         None,
     )
     .await;
-    guard.unregister();
     let (text, tables, _, document, _, page_texts, _, _, _, _) = output.expect("legacy stage accepted");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(text, format!("{PROSE}\n\n{GFM}"));

@@ -63,6 +63,9 @@ exceptions = [
   { allow = ["MPL-2.0"], crate = "symphonia-format-riff" },
   { allow = ["MPL-2.0"], crate = "symphonia-codec-adpcm" },
   { allow = ["MPL-2.0"], crate = "symphonia-codec-pcm" },
+  { allow = ["MPL-2.0"], crate = "symphonia-codec-vorbis" },
+  { allow = ["MPL-2.0"], crate = "symphonia-format-ogg" },
+  { allow = ["MPL-2.0"], crate = "symphonia-opus" },
 ]
 
 #[[licenses.clarify]]

@@ -56,14 +56,15 @@ pub struct CcittDecoded {
 /// Returns `Err` only when zero usable rows could be produced (genuinely
 /// undecodable) — the caller may then fall back.
 /// `BlackIs1` is NOT applied here; the caller owns that inversion.
-pub fn decode(data: &[u8], params: &CcittParams) -> Result<CcittDecoded> {
+#[cfg(test)]
+fn decode(data: &[u8], params: &CcittParams) -> Result<CcittDecoded> {
     decode_with_cap(data, params, default_output_cap())
 }
 
 /// [`decode`] with an explicit output cap, enforced both on the declared `/Rows`
 /// reservation and on the bytes accumulated as rows are appended, so a stream with
 /// no `/Rows` cannot grow past it either.
-fn decode_with_cap(data: &[u8], params: &CcittParams, max_output_bytes: usize) -> Result<CcittDecoded> {
+pub(crate) fn decode_with_cap(data: &[u8], params: &CcittParams, max_output_bytes: usize) -> Result<CcittDecoded> {
     let width = column_width(params)?;
     if width == 0 {
         return Err(Error::Decode("CCITT decode requires /Columns".to_string()));
@@ -234,7 +235,7 @@ fn column_width(params: &CcittParams) -> Result<u16> {
 }
 
 fn default_output_cap() -> usize {
-    usize::try_from(super::flate::DEFAULT_MAX_DECOMPRESSED_BYTES).unwrap_or(usize::MAX)
+    super::default_max_decompressed_size()
 }
 
 fn packed_output_buffer(bytes_per_row: usize, rows: Option<u32>) -> Result<Vec<u8>> {
@@ -308,6 +309,7 @@ fn decode_row_g3_1d(reader: &mut BitReader, width: u16, current: &mut Vec<u16>) 
     let mut a0: u16 = 0;
     let mut white = true;
     let mut any = false;
+    let mut stalls = 0u8;
     while a0 < width {
         let run = match read_run(reader, white) {
             Some(v) => v,
@@ -325,6 +327,9 @@ fn decode_row_g3_1d(reader: &mut BitReader, width: u16, current: &mut Vec<u16>) 
         }
         if !try_push_transition(current, a1) {
             return RowStatus::AllocationFailed;
+        }
+        if stalled_too_often(a0, a1, &mut stalls) {
+            break;
         }
         a0 = a1;
         white = !white;
@@ -568,8 +573,10 @@ fn decode_row_g4<const STRICT: bool>(
     let mut a0: u16 = 0;
     let mut black = false;
     let mut start_of_row = true;
+    let mut stalls = 0u8;
 
     loop {
+        let previous = a0;
         let mode = match read_mode(reader) {
             Some(m) => m,
             None => return RowStatus::Error,
@@ -618,11 +625,24 @@ fn decode_row_g4<const STRICT: bool>(
             Mode::Eof => return RowStatus::EndOfBlock,
         }
         start_of_row = false;
+        if stalled_too_often(previous, a0, &mut stalls) {
+            break;
+        }
         if a0 >= width {
             break;
         }
     }
     RowStatus::Ok
+}
+
+/// A well-formed row leaves the coding position in place at most once, for an empty first run.
+/// A second time ends the row, so damaged data cannot add transitions without end. A strict decode
+/// has already refused such a row.
+fn stalled_too_often(previous: u16, next: u16, stalls: &mut u8) -> bool {
+    if next <= previous {
+        *stalls += 1;
+    }
+    *stalls >= 2
 }
 
 fn advances_at_row_edge(previous: u16, next: u16, start_of_row: bool) -> bool {
@@ -994,6 +1014,25 @@ mod tests {
     }
 
     #[test]
+    fn a_lenient_row_ends_at_the_second_step_that_does_not_advance() {
+        // Horizontal mode with an empty white run and an empty black run: 3 + 8 + 10 bits.
+        let group4 = pack_bits(&"001 00110101 0000110111".repeat(100));
+        let mut reader = BitReader::new(&group4);
+        let mut current = Vec::new();
+        assert!(matches!(
+            decode_row_g4::<false>(&mut reader, &[], 64, &mut current),
+            RowStatus::Ok
+        ));
+        assert_eq!((reader.bit, current), (42, vec![0, 0, 0, 0]));
+
+        let group3 = pack_bits(&"00110101 0000110111".repeat(100));
+        let mut reader = BitReader::new(&group3);
+        let mut current = Vec::new();
+        assert!(matches!(decode_row_g3_1d(&mut reader, 64, &mut current), RowStatus::Ok));
+        assert_eq!((reader.bit, current), (18, vec![0, 0]));
+    }
+
+    #[test]
     fn packed_output_buffer_rejects_size_overflow() {
         let result = packed_output_buffer(usize::MAX, Some(2));
         assert!(matches!(result, Err(Error::Decode(message)) if message.contains("size overflow")));
@@ -1008,7 +1047,7 @@ mod tests {
             ..Default::default()
         };
         let result = p(params, "1");
-        assert!(matches!(result, Err(Error::Decode(message)) if message.contains("safety limit")));
+        assert!(matches!(result, Err(Error::LimitExceeded { .. })));
     }
 
     #[test]
@@ -1020,7 +1059,7 @@ mod tests {
             ..Default::default()
         };
         let result = p(params, "1");
-        assert!(matches!(result, Err(Error::Decode(message)) if message.contains("safety limit")));
+        assert!(matches!(result, Err(Error::LimitExceeded { .. })));
     }
 
     #[test]
@@ -1036,7 +1075,7 @@ mod tests {
             let stream = pack_bits(bits);
             let err = decode_with_cap(&stream, &params, 3).err();
             assert!(
-                matches!(&err, Some(Error::Decode(m)) if m.contains("safety limit")),
+                matches!(&err, Some(Error::LimitExceeded { max: 3, .. })),
                 "k={k}: {err:?}"
             );
             let ok = decode_with_cap(&stream, &params, 4).unwrap();

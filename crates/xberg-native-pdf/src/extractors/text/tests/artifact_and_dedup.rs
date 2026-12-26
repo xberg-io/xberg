@@ -148,7 +148,8 @@ fn test_placed_pdf_kept_when_it_is_the_whole_page_body() {
     let body = "(This is the full article body typeset inside a placed PDF region) Tj\n".repeat(20);
     let stream = format!("/PlacedPDF BMC\nBT\n{body}ET\nEMC\nBT (Journal vol 1) Tj ET\n");
     assert!(
-        TextExtractor::placed_pdf_text_dominates(stream.as_bytes()) == Some(true),
+        TextExtractor::placed_pdf_text_dominates(stream.as_bytes(), crate::limits::DEFAULT_MAX_OPERATORS, None)
+            == Some(true),
         "whole-body /PlacedPDF must be KEPT (not suppressed)"
     );
 }
@@ -161,7 +162,8 @@ fn test_placed_pdf_suppressed_when_minority_overlay() {
     let outside = "(Real published paragraph of the article that lives outside the placed region) Tj\n".repeat(20);
     let stream = format!("BT\n{outside}ET\n/PlacedPDF BMC\nBT (draft galley) Tj ET\nEMC\n");
     assert!(
-        TextExtractor::placed_pdf_text_dominates(stream.as_bytes()) == Some(false),
+        TextExtractor::placed_pdf_text_dominates(stream.as_bytes(), crate::limits::DEFAULT_MAX_OPERATORS, None)
+            == Some(false),
         "minority-overlay /PlacedPDF must stay suppressed"
     );
 }
@@ -171,7 +173,10 @@ fn test_placed_pdf_coverage_noop_without_tag() {
     // No /PlacedPDF tag anywhere: the pre-scan must short-circuit to false
     // (keep the default suppression state; pay nothing for ordinary pages). ~keep
     let stream = b"BT (ordinary single column page of text) Tj ET\n";
-    assert_eq!(TextExtractor::placed_pdf_text_dominates(stream), Some(false));
+    assert_eq!(
+        TextExtractor::placed_pdf_text_dominates(stream, crate::limits::DEFAULT_MAX_OPERATORS, None),
+        Some(false)
+    );
 }
 
 #[test]
@@ -186,7 +191,8 @@ fn test_placed_pdf_kept_when_unique_body_amid_comparable_outside() {
     let outside = "(square footage residence penthouse skyline waterfront) Tj\n".repeat(35);
     let stream = format!("BT\n{outside}ET\n/PlacedPDF /MC0 BDC\nBT\n{placed}ET\nEMC\n");
     assert!(
-        TextExtractor::placed_pdf_text_dominates(stream.as_bytes()) == Some(true),
+        TextExtractor::placed_pdf_text_dominates(stream.as_bytes(), crate::limits::DEFAULT_MAX_OPERATORS, None)
+            == Some(true),
         "unique placed body amid comparable outside text must be KEPT"
     );
 }
@@ -200,7 +206,8 @@ fn test_placed_pdf_suppressed_when_large_duplicate_overlay() {
     let body = "(the published paragraph of the real article body content) Tj\n".repeat(30);
     let stream = format!("BT\n{body}ET\n/PlacedPDF /MC0 BDC\nBT\n{body}ET\nEMC\n");
     assert!(
-        TextExtractor::placed_pdf_text_dominates(stream.as_bytes()) == Some(false),
+        TextExtractor::placed_pdf_text_dominates(stream.as_bytes(), crate::limits::DEFAULT_MAX_OPERATORS, None)
+            == Some(false),
         "a full-size placed DUPLICATE of the outside text must stay suppressed"
     );
 }
@@ -212,7 +219,10 @@ fn test_placed_pdf_encoded_operands_leave_the_verdict_to_decoded_text() {
     let placed = "<0110011101200112011301140120> Tj\n".repeat(60);
     let outside = "(square footage residence penthouse skyline waterfront) Tj\n".repeat(35);
     let stream = format!("BT\n{outside}ET\n/PlacedPDF BMC\nBT\n{placed}ET\nEMC\n");
-    assert_eq!(TextExtractor::placed_pdf_text_dominates(stream.as_bytes()), None);
+    assert_eq!(
+        TextExtractor::placed_pdf_text_dominates(stream.as_bytes(), crate::limits::DEFAULT_MAX_OPERATORS, None),
+        None
+    );
 }
 
 #[test]
@@ -1079,4 +1089,16 @@ fn test_deduplicate_geometric_check_keeps_a_repeat_of_an_earlier_span_after_anot
     extractor.deduplicate_overlapping_spans();
     let texts: Vec<&str> = extractor.spans.iter().map(|span| span.text.as_str()).collect();
     assert_eq!(texts, ["l", "m", "l"], "only the last kept span's text counts");
+}
+
+#[test]
+fn an_interrupted_placed_tag_scan_reports_the_stream_as_tagged() {
+    // The `#` sends the stream to the scanner although it holds no `/PlacedPDF` tag. ~keep
+    let stream = format!("/a#62 BMC BT {}ET EMC", "0 Tc ".repeat(5000));
+    let cap = crate::limits::DEFAULT_MAX_OPERATORS;
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    let stop = move || asked.fetch_add(1, Ordering::Relaxed) > 0;
+
+    assert!(!TextExtractor::has_placed_tag(stream.as_bytes(), cap, None));
+    assert!(TextExtractor::has_placed_tag(stream.as_bytes(), cap, Some(&stop)));
 }

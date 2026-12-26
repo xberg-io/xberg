@@ -25,8 +25,23 @@ pub(crate) const OCR_ORIENTATION_DEGREES_METADATA_KEY: &str = "orientation_degre
 pub(crate) const OCR_ORIENTATION_CONFIDENCE_METADATA_KEY: &str = "orientation_confidence";
 /// Set when the pipeline actually rotated the image before running OCR.
 pub(crate) const OCR_AUTO_ROTATED_METADATA_KEY: &str = "auto_rotated";
+/// Set when `auto_rotate` was requested but orientation detection did not run to an answer.
+pub(crate) const OCR_ORIENTATION_FAILED_METADATA_KEY: &str = "auto_rotate_failed";
+/// The warning of a read that [`OCR_ORIENTATION_FAILED_METADATA_KEY`] marks.
+pub(crate) const OCR_ORIENTATION_FAILED_WARNING: &str = "auto_rotate was requested, but the page-orientation model \
+     PP-LCNet_x1_0_doc_ori was not available or failed, so the image was OCR'd without rotation";
+/// Whether the gates that only take a clean read may take this one. A failed orientation check does not
+/// count against it: the words are those of a read with no rotation requested. ~keep
+pub(crate) fn is_clean_read(warnings: &[crate::types::ProcessingWarning]) -> bool {
+    warnings
+        .iter()
+        .all(|warning| warning.message == OCR_ORIENTATION_FAILED_WARNING)
+}
 /// Backend rotation has already been inverted on all returned geometry; orientation metadata retains its provenance.
 pub(crate) const OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY: &str = "ocr_backend_rotation_undone";
+/// Degrees by which the page route turned the raster (a PDF `/Rotate`) before the backend read it, also
+/// inverted on all returned geometry. Absent when it did not turn the raster.
+pub(crate) const OCR_PAGE_CORRECTION_METADATA_KEY: &str = "ocr_page_correction_degrees";
 /// Fraction of a page's dictionary-checkable words that Tesseract's own DAWG dictionary
 /// (`TesseractAPI::is_valid_word`) rejects as not-a-word. Tesseract-only: other backends
 /// never write this key, so consumers must treat its absence as "no evidence" rather than
@@ -58,3 +73,69 @@ pub(crate) const OCR_TABLE_DETECTION_STOPPED_METADATA_KEY: &str = "ocr_table_det
 pub(crate) const OCR_SOURCE_STRIP_ORIGINAL_FRAMES_METADATA_KEY: &str = "ocr_source_strip_original_frames";
 /// Compatibility object for the first entry of `ocr_source_strip_original_frames`.
 pub(crate) const OCR_SOURCE_STRIP_ORIGINAL_FRAME_METADATA_KEY: &str = "ocr_source_strip_original_frame";
+
+/// The metadata of one OCR page read by a backend that takes encoded image bytes: the table count,
+/// `ocr_used` and the image dimensions. Dimensions that cannot be read from the header are left out.
+#[cfg(any(
+    all(feature = "liter-llm", not(target_arch = "wasm32")),
+    feature = "candle-trocr",
+    feature = "candle-paddleocr-vl",
+    all(
+        not(target_arch = "wasm32"),
+        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+    )
+))]
+pub(crate) fn ocr_page_metadata(image_bytes: &[u8], table_count: u32) -> crate::types::Metadata {
+    let mut metadata = crate::types::Metadata {
+        format: Some(crate::types::FormatMetadata::Ocr(crate::types::OcrMetadata {
+            table_count,
+            ..Default::default()
+        })),
+        ocr_used: true,
+        ..Default::default()
+    };
+
+    if let Ok((width, height, _)) =
+        crate::extraction::image_decode::probe_standard_image_with_default_security_limits(image_bytes)
+    {
+        crate::ocr_receipt::set_processed_size(&mut metadata.additional, width, height);
+    }
+
+    metadata
+}
+
+#[cfg(all(
+    test,
+    any(
+        all(feature = "liter-llm", not(target_arch = "wasm32")),
+        feature = "candle-trocr",
+        feature = "candle-paddleocr-vl",
+        all(
+            not(target_arch = "wasm32"),
+            any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        )
+    )
+))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_metadata_reports_the_image_dimensions_of_an_ocr_read() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(3, 2)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("encode a 3x2 PNG");
+
+        let metadata = ocr_page_metadata(png.get_ref(), 0);
+
+        assert!(metadata.ocr_used);
+        assert_eq!(
+            metadata.additional.get(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY),
+            Some(&serde_json::json!(3))
+        );
+        assert_eq!(
+            metadata.additional.get(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY),
+            Some(&serde_json::json!(2))
+        );
+    }
+}

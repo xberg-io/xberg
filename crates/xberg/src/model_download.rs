@@ -24,6 +24,59 @@ use std::path::Path;
 #[cfg(model_download)]
 use std::path::PathBuf;
 
+/// Why a model artifact could not be resolved, fetched or verified.
+///
+/// String-returning callers keep using `?`: the conversion yields the `Display` text.
+// Without a `model_download` feature only the watchdog compiles, which builds two of these. ~keep
+#[cfg_attr(not(model_download), allow(dead_code))]
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ModelDownloadError {
+    /// Offline mode forbids the network request that would be needed.
+    #[error("{0}")]
+    Offline(String),
+    /// A download or a lock wait ran past its deadline.
+    #[error("{0}")]
+    Timeout(String),
+    /// hf-hub or its HTTP client failed.
+    #[error("{context}: {source}")]
+    Transport {
+        context: String,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    #[error("{context}: {source}")]
+    Io {
+        context: String,
+        #[source]
+        source: std::io::Error,
+    },
+    /// The file does not hold the pinned bytes.
+    #[error("{0}")]
+    Checksum(String),
+    /// The model-cache lock could not be taken.
+    #[error("{context}: {source}")]
+    Lock {
+        context: String,
+        #[source]
+        source: std::io::Error,
+    },
+    /// A checksum pin or manifest is malformed.
+    #[error("{0}")]
+    InvalidManifest(String),
+    /// The cache is in a state that cannot be repaired.
+    #[error("{0}")]
+    Cache(String),
+    /// The download thread ended without a result.
+    #[error("{0}")]
+    Worker(String),
+}
+
+impl From<ModelDownloadError> for String {
+    fn from(error: ModelDownloadError) -> Self {
+        error.to_string()
+    }
+}
+
 /// Default wall-clock ceiling for a single model-file download. This is a *total* deadline covering
 /// the whole transfer, so it stays generous — a cold GB-scale model legitimately takes minutes — and
 /// serves only as a final backstop; override with `XBERG_MODEL_DOWNLOAD_TIMEOUT_SECS`. Fast failure
@@ -31,6 +84,12 @@ use std::path::PathBuf;
 /// count on the client built by [`hf_client_builder`], not from shortening this deadline (which would
 /// break legitimate slow downloads).
 const DEFAULT_MODEL_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Default longest silence tolerated between two reads of a response on the client built by
+/// [`hf_client_builder`]; override with `XBERG_MODEL_DOWNLOAD_READ_TIMEOUT_SECS`. It resets on every
+/// read, so it does not limit how long a slow but moving transfer may take.
+#[cfg(model_download)]
+const DEFAULT_MODEL_DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[cfg(all(any(windows, test), model_download))]
 static QUARANTINE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -87,24 +146,32 @@ fn order_ipv4_first(addrs: &mut [std::net::SocketAddr]) {
     addrs.sort_by_key(std::net::SocketAddr::is_ipv6);
 }
 
+/// The reqwest configuration of the client [`hf_client_builder`] injects.
+#[cfg(model_download)]
+fn http_client_builder(read_timeout: Duration) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .connect_timeout(HF_CONNECT_TIMEOUT)
+        .read_timeout(read_timeout)
+        .dns_resolver(Ipv4FirstResolver)
+}
+
 /// Build an [`hf_hub::HFClientBuilder`] pre-configured for resilience on hostile networks: a
-/// `reqwest::Client` with a bounded [`HF_CONNECT_TIMEOUT`], an IPv4-first DNS resolver
+/// `reqwest::Client` with a bounded [`HF_CONNECT_TIMEOUT`], a read timeout
+/// ([`model_download_read_timeout`]), an IPv4-first DNS resolver
 /// ([`Ipv4FirstResolver`]), and [`HF_MAX_RETRY_ATTEMPTS`] retries, injected as the transfer client.
 /// Callers chain `.cache_dir(...)` / `.build_sync()` as needed.
 ///
 /// The injected client only overrides hf-hub's main `GET` client; its internal `no_redirect_client`
 /// (used for the metadata `HEAD`) is not overridable, so the lowered retry count is what bounds the
-/// `HEAD` path. The HF auth token is applied per-request by hf-hub (not via client default headers),
+/// `HEAD` path. Neither that internal client nor hf-hub's Xet transfer path goes through the
+/// injected client, so the read timeout does not apply to them: there only the
+/// [`with_download_deadline`] watchdog ends the wait. The HF auth token is applied per-request by hf-hub (not via client default headers),
 /// so injecting our own client does not disturb `HF_TOKEN`-gated downloads. If the client fails to
 /// build we fall back to hf-hub's default (unbounded) client rather than failing the download.
 #[cfg(model_download)]
 pub(crate) fn hf_client_builder() -> hf_hub::HFClientBuilder {
     let builder = hf_hub::HFClientBuilder::new().retry_max_attempts(HF_MAX_RETRY_ATTEMPTS);
-    match reqwest::Client::builder()
-        .connect_timeout(HF_CONNECT_TIMEOUT)
-        .dns_resolver(Ipv4FirstResolver)
-        .build()
-    {
+    match http_client_builder(model_download_read_timeout()).build() {
         Ok(client) => builder.client(client),
         Err(error) => {
             tracing::warn!(
@@ -123,39 +190,41 @@ pub(crate) fn hf_client_builder() -> hf_hub::HFClientBuilder {
 /// Ungated inside the module: its `test` arm builds the watchdog tests without any
 /// `model_download` feature.
 pub(crate) fn model_download_timeout() -> Duration {
-    std::env::var("XBERG_MODEL_DOWNLOAD_TIMEOUT_SECS")
+    env_seconds("XBERG_MODEL_DOWNLOAD_TIMEOUT_SECS", DEFAULT_MODEL_DOWNLOAD_TIMEOUT)
+}
+
+/// Resolve the read timeout, honoring `XBERG_MODEL_DOWNLOAD_READ_TIMEOUT_SECS` (seconds; a value of 0
+/// or unparseable falls back to the default).
+#[cfg(model_download)]
+fn model_download_read_timeout() -> Duration {
+    env_seconds(
+        "XBERG_MODEL_DOWNLOAD_READ_TIMEOUT_SECS",
+        DEFAULT_MODEL_DOWNLOAD_READ_TIMEOUT,
+    )
+}
+
+fn env_seconds(variable: &str, default: Duration) -> Duration {
+    std::env::var(variable)
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|&s| s > 0)
         .map(Duration::from_secs)
-        .unwrap_or(DEFAULT_MODEL_DOWNLOAD_TIMEOUT)
+        .unwrap_or(default)
 }
 
-/// Whether Hugging Face network access is explicitly disabled for this process.
-///
-/// Match the boolean spellings accepted by the Python Hugging Face clients while
-/// honoring both the current and legacy environment variable names.
+/// Whether network access for model downloads is explicitly disabled for this process.
 #[cfg(model_download)]
 pub(crate) fn hf_offline_mode() -> bool {
-    ["HF_HUB_OFFLINE", "HUGGINGFACE_HUB_OFFLINE"]
-        .iter()
-        .filter_map(std::env::var_os)
-        .any(|value| env_flag_enabled(&value))
+    crate::cache_dir::offline_mode()
 }
 
 #[cfg(model_download)]
-fn env_flag_enabled(value: &std::ffi::OsStr) -> bool {
-    value
-        .to_str()
-        .is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "on" | "yes" | "true"))
-}
-
-#[cfg(model_download)]
-fn offline_cache_miss(repo_id: &str, remote_filename: &str, revision: Option<&str>) -> String {
-    format!(
-        "Hugging Face offline mode is enabled and '{remote_filename}' from {repo_id}@{} is not available in the local cache",
+fn offline_cache_miss(repo_id: &str, remote_filename: &str, revision: Option<&str>) -> ModelDownloadError {
+    ModelDownloadError::Offline(format!(
+        "{} and '{remote_filename}' from {repo_id}@{} is not available in the local cache",
+        crate::cache_dir::OFFLINE_MODE_MESSAGE,
         revision.unwrap_or("main")
-    )
+    ))
 }
 
 /// Run a blocking model-download closure under a hard wall-clock deadline so a hung network cannot
@@ -167,19 +236,23 @@ fn offline_cache_miss(repo_id: &str, remote_filename: &str, revision: Option<&st
 ///
 /// Ungated inside the module: its `test` arm builds the watchdog tests without any
 /// `model_download` feature.
-pub(crate) fn with_download_deadline<T, F>(label: &str, f: F) -> Result<T, String>
+pub(crate) fn with_download_deadline<T, E, F>(label: &str, f: F) -> Result<T, E>
 where
-    F: FnOnce() -> Result<T, String> + Send + 'static,
+    F: FnOnce() -> Result<T, E> + Send + 'static,
     T: Send + 'static,
+    E: From<ModelDownloadError> + Send + 'static,
 {
     let deadline = model_download_timeout();
-    let (tx, rx) = std::sync::mpsc::sync_channel::<Result<T, String>>(1);
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Result<T, E>>(1);
     std::thread::Builder::new()
         .name("xberg-model-download".into())
         .spawn(move || {
             let _ = tx.send(f());
         })
-        .map_err(|e| format!("failed to spawn model-download thread: {e}"))?;
+        .map_err(|source| ModelDownloadError::Io {
+            context: "failed to spawn model-download thread".to_string(),
+            source,
+        })?;
     match rx.recv_timeout(deadline) {
         Ok(result) => result,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
@@ -190,13 +263,14 @@ where
                 "model download exceeded deadline (network unreachable / firewalled?); aborting so \
                  the extraction pipeline does not hang. Set XBERG_MODEL_DOWNLOAD_TIMEOUT_SECS to adjust."
             );
-            Err(format!(
+            Err(ModelDownloadError::Timeout(format!(
                 "model download '{label}' timed out after {}s (HuggingFace unreachable?)",
                 deadline.as_secs()
             ))
+            .into())
         }
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            Err(format!("model-download thread for '{label}' died unexpectedly"))
+            Err(ModelDownloadError::Worker(format!("model-download thread for '{label}' died unexpectedly")).into())
         }
     }
 }
@@ -243,7 +317,7 @@ impl Drop for ArtifactFileLock {
 }
 
 #[cfg(model_download)]
-pub(crate) fn acquire_artifact_file_lock(path: &Path) -> Result<ArtifactFileLock, String> {
+pub(crate) fn acquire_artifact_file_lock(path: &Path) -> Result<ArtifactFileLock, ModelDownloadError> {
     acquire_artifact_file_lock_with_timeout(path, model_download_timeout())
 }
 
@@ -251,15 +325,13 @@ pub(crate) fn acquire_artifact_file_lock(path: &Path) -> Result<ArtifactFileLock
 pub(crate) fn acquire_artifact_file_lock_with_timeout(
     path: &Path,
     timeout: Duration,
-) -> Result<ArtifactFileLock, String> {
+) -> Result<ArtifactFileLock, ModelDownloadError> {
     const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| {
-            format!(
-                "Failed to create model-cache lock directory {}: {error}",
-                parent.display()
-            )
+        std::fs::create_dir_all(parent).map_err(|source| ModelDownloadError::Io {
+            context: format!("Failed to create model-cache lock directory {}", parent.display()),
+            source,
         })?;
     }
     let file = std::fs::OpenOptions::new()
@@ -268,7 +340,10 @@ pub(crate) fn acquire_artifact_file_lock_with_timeout(
         .read(true)
         .write(true)
         .open(path)
-        .map_err(|error| format!("Failed to open model-cache lock {}: {error}", path.display()))?;
+        .map_err(|source| ModelDownloadError::Io {
+            context: format!("Failed to open model-cache lock {}", path.display()),
+            source,
+        })?;
     let started = web_time::Instant::now();
     loop {
         match fs2::FileExt::try_lock_exclusive(&file) {
@@ -282,26 +357,32 @@ pub(crate) fn acquire_artifact_file_lock_with_timeout(
                 std::thread::sleep(LOCK_RETRY_INTERVAL.min(timeout.saturating_sub(started.elapsed())));
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                return Err(format!(
+                return Err(ModelDownloadError::Timeout(format!(
                     "Timed out after {}s waiting for model-cache lock {}",
                     timeout.as_secs_f64(),
                     path.display()
-                ));
+                )));
             }
             Err(error) => {
-                return Err(format!(
-                    "Failed to acquire model-cache lock {}: {error}",
-                    path.display()
-                ));
+                return Err(ModelDownloadError::Lock {
+                    context: format!("Failed to acquire model-cache lock {}", path.display()),
+                    source: error,
+                });
             }
         }
     }
 }
 
 #[cfg(model_download)]
-fn hf_artifact_lock_path(repo_id: &str, cache_dir: Option<&Path>, expected_sha256: &str) -> Result<PathBuf, String> {
+fn hf_artifact_lock_path(
+    repo_id: &str,
+    cache_dir: Option<&Path>,
+    expected_sha256: &str,
+) -> Result<PathBuf, ModelDownloadError> {
     if !is_sha256_hex(expected_sha256) {
-        return Err("Cannot construct Hugging Face artifact lock for an invalid SHA-256".to_string());
+        return Err(ModelDownloadError::InvalidManifest(
+            "Cannot construct Hugging Face artifact lock for an invalid SHA-256".to_string(),
+        ));
     }
     Ok(cache_dir
         .map(Path::to_path_buf)
@@ -318,15 +399,16 @@ fn is_sha256_hex(value: &str) -> bool {
 /// Build an hf-hub client using its standard cache resolution unless the caller
 /// explicitly supplied an alternative Hugging Face cache root.
 #[cfg(model_download)]
-pub(crate) fn hf_client(cache_dir: Option<&Path>) -> Result<hf_hub::HFClientSync, String> {
+pub(crate) fn hf_client(cache_dir: Option<&Path>) -> Result<hf_hub::HFClientSync, ModelDownloadError> {
     let builder = hf_client_builder();
     let builder = match cache_dir {
         Some(path) => builder.cache_dir(path.to_path_buf()),
         None => builder,
     };
-    builder
-        .build_sync()
-        .map_err(|error| format!("Failed to initialize Hugging Face Hub client: {error}"))
+    builder.build_sync().map_err(|error| ModelDownloadError::Transport {
+        context: "Failed to initialize Hugging Face Hub client".to_string(),
+        source: Box::new(error),
+    })
 }
 
 /// Resolve the effective Hugging Face cache root for in-process model cache keys.
@@ -334,7 +416,12 @@ pub(crate) fn hf_client(cache_dir: Option<&Path>) -> Result<hf_hub::HFClientSync
 /// This does not create an Xberg cache or stage files. It mirrors the root used
 /// by [`hf_client`] so changing standard HF environment configuration cannot
 /// accidentally reuse an engine loaded from a different snapshot cache.
-#[cfg(any(onnx_retrieval, all(test, feature = "onnx-runtime"), feature = "static-embeddings"))]
+#[cfg(any(
+    onnx_retrieval,
+    all(test, feature = "onnx-runtime"),
+    feature = "static-embeddings",
+    feature = "ner-onnx"
+))]
 pub(crate) fn hf_cache_key(cache_dir: Option<&Path>) -> String {
     cache_dir
         .map(Path::to_path_buf)
@@ -344,13 +431,13 @@ pub(crate) fn hf_cache_key(cache_dir: Option<&Path>) -> String {
 }
 
 /// Resolve an artifact strictly from an existing Hugging Face cache entry.
-#[cfg(feature = "transcription")]
+#[cfg(any(feature = "transcription", feature = "candle-deepseek-ocr"))]
 pub(crate) fn hf_cached_file(
     repo_id: &str,
     remote_filename: &str,
     revision: Option<&str>,
     cache_dir: Option<&Path>,
-) -> Result<Option<PathBuf>, String> {
+) -> Result<Option<PathBuf>, ModelDownloadError> {
     let api = hf_client(cache_dir)?;
     hf_cached_revision_with_client(&api, repo_id, remote_filename, revision)
 }
@@ -574,7 +661,7 @@ pub(crate) fn hf_resolve_file(
     revision: Option<&str>,
     cache_dir: Option<&Path>,
     expected_sha256: Option<&str>,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, ModelDownloadError> {
     hf_resolve_file_with_progress(
         repo_id,
         remote_filename,
@@ -582,6 +669,21 @@ pub(crate) fn hf_resolve_file(
         cache_dir,
         expected_sha256,
         crate::core::config::DownloadProgress::SILENT,
+    )
+}
+
+/// The download resolver passed into `xberg-candle-ocr`, which cannot depend on this crate.
+#[cfg(any(feature = "candle-trocr", feature = "candle-glm-ocr"))]
+pub(crate) fn resolve_candle_artifact(
+    cache_dir: &Path,
+    request: &xberg_candle_ocr::artifacts::ArtifactRequest<'_>,
+) -> Result<PathBuf, ModelDownloadError> {
+    hf_resolve_file(
+        request.repo_id,
+        request.filename,
+        Some(request.revision),
+        Some(cache_dir),
+        Some(request.sha256),
     )
 }
 
@@ -606,11 +708,13 @@ pub(crate) fn hf_resolve_file_with_progress(
     cache_dir: Option<&Path>,
     expected_sha256: Option<&str>,
     progress: crate::core::config::DownloadProgress,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, ModelDownloadError> {
     if let Some(expected) = expected_sha256
         && !is_sha256_hex(expected)
     {
-        return Err(format!("Invalid SHA-256 for {repo_id}/{remote_filename}"));
+        return Err(ModelDownloadError::InvalidManifest(format!(
+            "Invalid SHA-256 for {repo_id}/{remote_filename}"
+        )));
     }
 
     let api = hf_client(cache_dir)?;
@@ -622,21 +726,22 @@ pub(crate) fn hf_resolve_file_with_progress(
     };
     if !cached_is_valid
         && let (Some(failed), Some(expected)) = (cached.as_deref(), expected_sha256)
-        && let Some(repaired) =
-            hf_writable_replacement(&api, repo_id, remote_filename, revision, failed, (None, expected))
+        && let Some(repaired) = hf_writable_replacement(&api, repo_id, remote_filename, revision, failed, expected)
     {
         cached = Some(repaired);
         cached_is_valid = true;
     }
     if cached_is_valid {
-        return cached.ok_or_else(|| "validated Hugging Face cache entry disappeared".to_string());
+        return cached
+            .ok_or_else(|| ModelDownloadError::Cache("validated Hugging Face cache entry disappeared".to_string()));
     }
     if hf_offline_mode() {
         if cached.is_some() {
-            return Err(format!(
-                "Hugging Face offline mode is enabled and cached artifact '{remote_filename}' from {repo_id}@{} failed checksum verification; network repair is disabled",
+            return Err(ModelDownloadError::Offline(format!(
+                "{} and cached artifact '{remote_filename}' from {repo_id}@{} failed checksum verification; network repair is disabled",
+                crate::cache_dir::OFFLINE_MODE_MESSAGE,
                 revision.unwrap_or("main")
-            ));
+            )));
         }
         return Err(offline_cache_miss(repo_id, remote_filename, revision));
     }
@@ -664,7 +769,7 @@ pub(crate) fn hf_resolve_file_with_progress(
                 None => return Ok(path.to_path_buf()),
                 Some(sha) => {
                     if let Some(repaired) =
-                        hf_writable_replacement(&api, &repo, &filename, revision.as_deref(), path, (None, sha))
+                        hf_writable_replacement(&api, &repo, &filename, revision.as_deref(), path, sha)
                     {
                         return Ok(repaired);
                     }
@@ -713,7 +818,10 @@ pub(crate) fn hf_resolve_file_with_progress(
                 .send(),
         };
         let refreshed = result
-            .map_err(|error| format!("Failed to download '{filename}' from {repo}: {error}"))
+            .map_err(|error| ModelDownloadError::Transport {
+                context: format!("Failed to download '{filename}' from {repo}"),
+                source: Box::new(error),
+            })
             .and_then(|path| {
                 if let Some(sha) = expected.as_deref() {
                     verify_cached_artifact(&path, None, sha, &filename)?;
@@ -727,182 +835,15 @@ pub(crate) fn hf_resolve_file_with_progress(
                 remove_quarantined_entries(&quarantined);
                 Ok(path)
             }
-            Err(error) => {
-                restore_quarantined_entries(&quarantined, None, expected.as_deref().unwrap_or_default(), &filename)
-                    .map_err(|restore| {
-                        format!("{error}; additionally failed to restore corrupt cache entry: {restore}")
-                    })?;
-                Err(error)
-            }
-        }
-        #[cfg(not(windows))]
-        refreshed
-    })
-}
-
-/// Download a file from a HuggingFace Hub repository.
-///
-/// Uses `hf-hub`'s built-in caching so repeated calls for the same file are fast.
-/// Concurrent calls for the same file serialize (see [`download_lock`]) so a cold
-/// cache is populated once instead of racing hf-hub's blob lock.
-#[cfg(any(
-    paddle_ocr,
-    layout_detection,
-    auto_rotate,
-    feature = "ner-onnx",
-    feature = "candle-paddleocr-vl"
-))]
-#[allow(dead_code)]
-pub(crate) fn hf_download(repo_id: &str, remote_filename: &str) -> Result<PathBuf, String> {
-    hf_download_at_revision(repo_id, remote_filename, None)
-}
-
-/// Resolve a pinned model artifact from the standard Hugging Face cache, falling
-/// back to the network only on a cache miss.
-#[cfg(any(layout_detection, paddle_ocr))]
-#[allow(dead_code)]
-pub(crate) fn hf_download_revision(repo_id: &str, remote_filename: &str, revision: &str) -> Result<PathBuf, String> {
-    hf_download_at_revision(repo_id, remote_filename, Some(revision))
-}
-
-#[cfg(model_download)]
-#[allow(dead_code)]
-fn hf_download_at_revision(repo_id: &str, remote_filename: &str, revision: Option<&str>) -> Result<PathBuf, String> {
-    tracing::info!(
-        repo = repo_id,
-        filename = remote_filename,
-        revision,
-        "Resolving via hf-hub"
-    );
-
-    let label = format!("{repo_id}/{remote_filename}@{}", revision.unwrap_or("main"));
-    let api = hf_client_builder()
-        .build_sync()
-        .map_err(|e| format!("Failed to initialize HuggingFace Hub API: {e}"))?;
-    if let Some(path) = hf_cached_revision_with_client(&api, repo_id, remote_filename, revision)? {
-        return Ok(path);
-    }
-    if hf_offline_mode() {
-        return Err(offline_cache_miss(repo_id, remote_filename, revision));
-    }
-
-    let file_lock = download_lock(&label);
-    let filename = remote_filename.to_string();
-    let repo_id = repo_id.to_string();
-    let revision = revision.map(str::to_string);
-
-    with_download_deadline(&label, move || {
-        // Keep the per-artifact lock in the worker. If the caller's deadline
-        // expires, the detached transfer continues to own the lock and a retry
-        // cannot race hf-hub's in-flight cache publication. ~keep
-        let _guard = file_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(path) = hf_cached_revision_with_client(&api, &repo_id, &filename, revision.as_deref())? {
-            tracing::debug!(repo = repo_id, filename, revision, "Using standard Hugging Face cache");
-            return Ok(path);
-        }
-
-        let (owner, name) = hf_hub::split_id(&repo_id);
-        let repository = api.model(owner, name);
-        let request = repository.download_file().filename(filename.clone());
-        let result = match revision {
-            Some(revision) => request.revision(revision).send(),
-            None => request.send(),
-        };
-        result.map_err(|e| format!("Failed to download '{filename}' from {repo_id}: {e}"))
-    })
-}
-
-/// Force a network refresh of a pinned artifact in the standard Hugging Face cache.
-#[cfg(layout_detection)]
-pub(crate) fn hf_force_download_revision(
-    repo_id: &str,
-    remote_filename: &str,
-    revision: &str,
-    expected_size: u64,
-    expected_sha256: &str,
-    label: &str,
-) -> Result<PathBuf, String> {
-    let artifact_key = format!("{repo_id}/{remote_filename}@{revision}");
-    let file_lock = download_lock(&artifact_key);
-    let artifact_file_lock = hf_artifact_lock_path(repo_id, None, expected_sha256)?;
-    let filename = remote_filename.to_string();
-    let repo_id = repo_id.to_string();
-    let revision = revision.to_string();
-    let expected_sha256 = expected_sha256.to_string();
-    let model_label = label.to_string();
-    with_download_deadline(&artifact_key, move || {
-        let _guard = file_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _file_guard = acquire_artifact_file_lock(&artifact_file_lock)?;
-        let api = hf_client_builder()
-            .build_sync()
-            .map_err(|e| format!("Failed to initialize HuggingFace Hub API: {e}"))?;
-
-        // Another caller may have repaired the entry while this caller waited.
-        // Revalidate under the same artifact lock before forcing any network I/O. ~keep
-        let cached = hf_cached_revision_with_client(&api, &repo_id, &filename, Some(&revision))?;
-        if let Some(path) = verified_cached_path(cached.as_deref(), expected_size, &expected_sha256, &model_label) {
-            return Ok(path);
-        }
-        if let Some(failed) = cached.as_deref()
-            && let Some(repaired) = hf_writable_replacement(
-                &api,
-                &repo_id,
+            Err(error) => settle_failed_refresh(
+                hf_cached_revision_with_client(&api, &repo, &filename, revision.as_deref())
+                    .ok()
+                    .flatten(),
+                expected.as_deref().unwrap_or_default(),
                 &filename,
-                Some(revision.as_str()),
-                failed,
-                (Some(expected_size), &expected_sha256),
-            )
-        {
-            return Ok(repaired);
-        }
-        if hf_offline_mode() {
-            return Err(format!(
-                "Hugging Face offline mode is enabled; cannot refresh '{filename}' from {repo_id}@{revision}"
-            ));
-        }
-
-        #[cfg(windows)]
-        let quarantined = match cached.as_deref() {
-            Some(path) if !in_model_store(path, &crate::cache_dir::model_store_roots()) => {
-                quarantine_hf_cache_entry(path, Some(expected_size), &expected_sha256, &model_label)?
-            }
-            Some(_) | None => Vec::new(),
-        };
-
-        let (owner, name) = hf_hub::split_id(&repo_id);
-        let refreshed = api
-            .model(owner, name)
-            .download_file()
-            .filename(filename.clone())
-            .revision(revision.clone())
-            .force_download(true)
-            .send()
-            .map_err(|error| format!("Failed to refresh '{filename}' from {repo_id}@{revision}: {error}"))
-            .and_then(|path| {
-                verify_cached_artifact(&path, Some(expected_size), &expected_sha256, &model_label)
-                    .map(|()| path)
-                    .map_err(|error| format!("Refreshed artifact failed verification: {error}"))
-            });
-
-        #[cfg(windows)]
-        match refreshed {
-            Ok(path) => {
-                remove_quarantined_entries(&quarantined);
-                Ok(path)
-            }
-            Err(error) => {
-                if let Ok(Some(peer_path)) = hf_cached_revision_with_client(&api, &repo_id, &filename, Some(&revision))
-                    && verify_cached_artifact(&peer_path, Some(expected_size), &expected_sha256, &model_label).is_ok()
-                {
-                    remove_quarantined_entries(&quarantined);
-                    return Ok(peer_path);
-                }
-                restore_quarantined_entries(&quarantined, Some(expected_size), &expected_sha256, &model_label)
-                    .map_err(|restore| {
-                        format!("{error}; additionally failed to restore corrupt cache entry: {restore}")
-                    })?;
-                Err(error)
-            }
+                &quarantined,
+                error,
+            ),
         }
         #[cfg(not(windows))]
         refreshed
@@ -915,29 +856,21 @@ fn verify_cached_artifact(
     expected_size: Option<u64>,
     expected_sha256: &str,
     label: &str,
-) -> Result<(), String> {
+) -> Result<(), ModelDownloadError> {
     let actual_size = std::fs::metadata(path)
-        .map_err(|error| format!("Failed to inspect cached {label}: {error}"))?
+        .map_err(|source| ModelDownloadError::Io {
+            context: format!("Failed to inspect cached {label}"),
+            source,
+        })?
         .len();
     if let Some(expected_size) = expected_size
         && actual_size != expected_size
     {
-        return Err(format!(
+        return Err(ModelDownloadError::Checksum(format!(
             "Size mismatch for {label}: expected {expected_size} bytes, got {actual_size}"
-        ));
+        )));
     }
     verify_sha256(path, expected_sha256, label)
-}
-
-#[cfg(layout_detection)]
-fn verified_cached_path(
-    path: Option<&Path>,
-    expected_size: u64,
-    expected_sha256: &str,
-    label: &str,
-) -> Option<PathBuf> {
-    path.filter(|path| verify_cached_artifact(path, Some(expected_size), expected_sha256, label).is_ok())
-        .map(Path::to_path_buf)
 }
 
 #[cfg(all(any(windows, test), model_download))]
@@ -959,7 +892,7 @@ fn quarantine_hf_cache_entry(
     expected_size: Option<u64>,
     expected_sha256: &str,
     label: &str,
-) -> Result<Vec<QuarantinedEntry>, String> {
+) -> Result<Vec<QuarantinedEntry>, ModelDownloadError> {
     let canonical = std::fs::canonicalize(path).ok();
     let mut originals = vec![path.to_path_buf()];
     if let Some(blob) = canonical
@@ -990,7 +923,7 @@ fn quarantine_hf_cache_entry(
                 return Ok(Vec::new());
             }
             let restore_error = restore_quarantined_entries(&moved, expected_size, expected_sha256, label).err();
-            return Err(match restore_error {
+            return Err(ModelDownloadError::Cache(match restore_error {
                 Some(restore) => format!(
                     "Failed to quarantine corrupt cache entry {}: {error}; rollback also failed: {restore}",
                     original.display()
@@ -999,7 +932,7 @@ fn quarantine_hf_cache_entry(
                     "Failed to quarantine corrupt cache entry {}: {error}",
                     original.display()
                 ),
-            });
+            }));
         }
         moved.push(QuarantinedEntry { original, quarantine });
     }
@@ -1038,7 +971,7 @@ fn restore_quarantined_entries(
     expected_size: Option<u64>,
     expected_sha256: &str,
     label: &str,
-) -> Result<(), String> {
+) -> Result<(), ModelDownloadError> {
     // hf-hub does not honor Xberg's advisory lock. If it has installed either
     // the expected snapshot or blob since quarantine began, its publication is
     // authoritative and the old corrupt entries must not be restored over it. ~keep
@@ -1056,10 +989,10 @@ fn restore_quarantined_entries(
         .map(|entry| entry.original.display().to_string())
         .collect();
     if !conflicting.is_empty() {
-        return Err(format!(
+        return Err(ModelDownloadError::Cache(format!(
             "refusing to replace cache entries created by another Hugging Face client: {}",
             conflicting.join(", ")
-        ));
+        )));
     }
 
     let mut failures = Vec::new();
@@ -1091,7 +1024,7 @@ fn restore_quarantined_entries(
     if failures.is_empty() {
         Ok(())
     } else {
-        Err(failures.join("; "))
+        Err(ModelDownloadError::Cache(failures.join("; ")))
     }
 }
 
@@ -1113,17 +1046,108 @@ fn remove_quarantined_entries(entries: &[QuarantinedEntry]) {
     }
 }
 
+/// Settle a refresh that failed after the corrupt entry was moved aside. Other Hugging Face clients
+/// do not take Xberg's locks, so a verified copy one of them published meanwhile wins over the error.
+#[cfg(all(any(windows, test), model_download))]
+fn settle_failed_refresh(
+    published: Option<PathBuf>,
+    expected_sha256: &str,
+    label: &str,
+    quarantined: &[QuarantinedEntry],
+    error: ModelDownloadError,
+) -> Result<PathBuf, ModelDownloadError> {
+    if let Some(peer) = published
+        && verify_cached_artifact(&peer, None, expected_sha256, label).is_ok()
+    {
+        remove_quarantined_entries(quarantined);
+        return Ok(peer);
+    }
+    restore_quarantined_entries(quarantined, None, expected_sha256, label).map_err(|restore| {
+        ModelDownloadError::Cache(format!(
+            "{error}; additionally failed to restore corrupt cache entry: {restore}"
+        ))
+    })?;
+    Err(error)
+}
+
 /// Resolve a pinned artifact strictly from the standard Hugging Face cache.
 #[cfg(layout_detection)]
 pub(crate) fn hf_cached_revision(
     repo_id: &str,
     remote_filename: &str,
     revision: &str,
-) -> Result<Option<PathBuf>, String> {
-    let api = hf_client_builder()
-        .build_sync()
-        .map_err(|e| format!("Failed to initialize HuggingFace Hub API: {e}"))?;
+) -> Result<Option<PathBuf>, ModelDownloadError> {
+    let api = hf_client(None)?;
     hf_cached_revision_with_client(&api, repo_id, remote_filename, Some(revision))
+}
+
+/// Whether every file of `files` is in the model store or the Hugging Face cache. Reads no network.
+#[cfg(any(
+    feature = "embeddings",
+    feature = "static-embeddings",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "ner-onnx",
+    feature = "candle-paddleocr-vl",
+    feature = "candle-deepseek-ocr",
+    feature = "candle-trocr",
+    feature = "candle-glm-ocr",
+    feature = "chunking-tokenizers",
+    all(auto_rotate, any(feature = "ocr", sceptre_ocr))
+))]
+pub(crate) fn hf_files_cached(
+    repo_id: &str,
+    files: &[&str],
+    revision: Option<&str>,
+    cache_dir: Option<&Path>,
+) -> Result<bool, ModelDownloadError> {
+    let api = hf_client(cache_dir)?;
+    for file in files {
+        if hf_cached_revision_with_client(&api, repo_id, file, revision)?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether the files a tokenizer-based model load resolves are cached: the model, its sibling
+/// files, and `tokenizer.json` and `config.json` from the model's directory or the repository
+/// root. Reads no network.
+#[cfg(any(
+    feature = "embeddings",
+    feature = "static-embeddings",
+    feature = "sparse-embeddings",
+    feature = "late-interaction"
+))]
+pub(crate) fn hf_model_cached(
+    repo_id: &str,
+    model_file: &str,
+    additional_files: &[String],
+    revision: Option<&str>,
+    cache_dir: Option<&Path>,
+) -> Result<bool, ModelDownloadError> {
+    let mut files = vec![model_file];
+    files.extend(additional_files.iter().map(String::as_str));
+    if !hf_files_cached(repo_id, &files, revision, cache_dir)? {
+        return Ok(false);
+    }
+    let model_dir = Path::new(model_file)
+        .parent()
+        .and_then(Path::to_str)
+        .filter(|directory| !directory.is_empty());
+    for companion in ["tokenizer.json", "config.json"] {
+        let beside = match model_dir {
+            Some(directory) => {
+                let path = format!("{directory}/{companion}");
+                hf_files_cached(repo_id, &[path.as_str()], revision, cache_dir)?
+            }
+            None => false,
+        };
+        if !beside && !hf_files_cached(repo_id, &[companion], revision, cache_dir)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Look an artifact up in the read-only model store ([`crate::cache_dir::MODEL_PATH_ENV`])
@@ -1135,7 +1159,7 @@ pub(crate) fn hf_cached_revision_with_client(
     repo_id: &str,
     remote_filename: &str,
     revision: Option<&str>,
-) -> Result<Option<PathBuf>, String> {
+) -> Result<Option<PathBuf>, ModelDownloadError> {
     let roots = crate::cache_dir::model_store_roots();
     if let Some(path) = hf_model_store_lookup(&roots, repo_id, remote_filename, revision) {
         return Ok(Some(path));
@@ -1175,7 +1199,7 @@ fn hf_writable_replacement(
     remote_filename: &str,
     revision: Option<&str>,
     failed: &Path,
-    (expected_size, expected_sha256): (Option<u64>, &str),
+    expected_sha256: &str,
 ) -> Option<PathBuf> {
     if !in_model_store(failed, &crate::cache_dir::model_store_roots()) {
         return None;
@@ -1183,8 +1207,7 @@ fn hf_writable_replacement(
     let found = hf_cached_in_client(api, repo_id, remote_filename, revision)
         .ok()
         .flatten()?;
-    (found != failed && verify_cached_artifact(&found, expected_size, expected_sha256, remote_filename).is_ok())
-        .then_some(found)
+    (found != failed && verify_cached_artifact(&found, None, expected_sha256, remote_filename).is_ok()).then_some(found)
 }
 
 /// Whether `path` lies under a read-only model store root, so it must never be moved or rewritten.
@@ -1202,7 +1225,7 @@ fn hf_cached_in_client(
     repo_id: &str,
     remote_filename: &str,
     revision: Option<&str>,
-) -> Result<Option<PathBuf>, String> {
+) -> Result<Option<PathBuf>, ModelDownloadError> {
     let (owner, name) = hf_hub::split_id(repo_id);
     let repository = api.model(owner, name);
     let request = repository
@@ -1216,9 +1239,10 @@ fn hf_cached_in_client(
     match result {
         Ok(path) => Ok(Some(path)),
         Err(hf_hub::HFError::LocalEntryNotFound { .. } | hf_hub::HFError::EntryNotFound { .. }) => Ok(None),
-        Err(error) => Err(format!(
-            "Failed to inspect Hugging Face cache for '{remote_filename}' from {repo_id}: {error}"
-        )),
+        Err(error) => Err(ModelDownloadError::Transport {
+            context: format!("Failed to inspect Hugging Face cache for '{remote_filename}' from {repo_id}"),
+            source: Box::new(error),
+        }),
     }
 }
 
@@ -1240,10 +1264,11 @@ fn hf_cached_in_client(
     feature = "candle-paddleocr-vl",
     feature = "candle-deepseek-ocr",
     feature = "onnx-runtime",
-    feature = "static-embeddings"
+    feature = "static-embeddings",
+    feature = "transcription"
 ))]
 #[allow(dead_code)]
-pub(crate) fn parse_sha256_manifest(content: &str) -> Result<Vec<(String, String)>, String> {
+pub(crate) fn parse_sha256_manifest(content: &str) -> Result<Vec<(String, String)>, ModelDownloadError> {
     let mut entries = Vec::new();
     let mut paths = std::collections::HashSet::new();
     for (index, line) in content.lines().enumerate() {
@@ -1253,29 +1278,29 @@ pub(crate) fn parse_sha256_manifest(content: &str) -> Result<Vec<(String, String
         }
         let mut parts = trimmed.split_whitespace();
         let (Some(checksum), Some(path), None) = (parts.next(), parts.next(), parts.next()) else {
-            return Err(format!(
+            return Err(ModelDownloadError::InvalidManifest(format!(
                 "Invalid checksum line {}: expected exactly two fields",
                 index + 1
-            ));
+            )));
         };
         if checksum.len() != 64 || !checksum.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(format!(
+            return Err(ModelDownloadError::InvalidManifest(format!(
                 "Invalid checksum line {}: checksum must be SHA256 hex",
                 index + 1
-            ));
+            )));
         }
         let path = path.strip_prefix("./").unwrap_or(path);
         if !path.split('/').all(portable_artifact_component) {
-            return Err(format!(
+            return Err(ModelDownloadError::InvalidManifest(format!(
                 "Invalid checksum line {}: path must be a relative artifact file",
                 index + 1
-            ));
+            )));
         }
         if !paths.insert(path.to_ascii_lowercase()) {
-            return Err(format!(
+            return Err(ModelDownloadError::InvalidManifest(format!(
                 "Invalid checksum line {}: duplicate artifact path {path}",
                 index + 1
-            ));
+            )));
         }
         entries.push((path.to_owned(), checksum.to_ascii_lowercase()));
     }
@@ -1287,7 +1312,8 @@ pub(crate) fn parse_sha256_manifest(content: &str) -> Result<Vec<(String, String
     feature = "candle-paddleocr-vl",
     feature = "candle-deepseek-ocr",
     feature = "onnx-runtime",
-    feature = "static-embeddings"
+    feature = "static-embeddings",
+    feature = "transcription"
 ))]
 #[allow(dead_code)]
 fn portable_artifact_component(component: &str) -> bool {
@@ -1320,7 +1346,7 @@ fn portable_artifact_component(component: &str) -> bool {
 /// On Unix, a file this process already hashed to `expected` is not hashed again while its
 /// [`VerifiedStamp`] is unchanged; a failed check is never remembered.
 #[cfg(model_download)]
-pub(crate) fn verify_sha256(path: &Path, expected: &str, label: &str) -> Result<(), String> {
+pub(crate) fn verify_sha256(path: &Path, expected: &str, label: &str) -> Result<(), ModelDownloadError> {
     verify_sha256_with(
         path,
         expected,
@@ -1354,7 +1380,7 @@ fn verify_sha256_with(
     label: &str,
     roots: &[PathBuf],
     trust: StoreTrust,
-) -> Result<(), String> {
+) -> Result<(), ModelDownloadError> {
     if expected.is_empty() {
         return Ok(());
     }
@@ -1395,7 +1421,10 @@ fn verify_sha256_with(
         return Ok(());
     }
 
-    let mut file = std::fs::File::open(path).map_err(|e| format!("Failed to open file for checksum: {e}"))?;
+    let mut file = std::fs::File::open(path).map_err(|source| ModelDownloadError::Io {
+        context: "Failed to open file for checksum".to_string(),
+        source,
+    })?;
     let stamp_before = file.metadata().ok().and_then(|metadata| VerifiedStamp::of(&metadata));
     #[cfg(all(unix, inference_ort, model_download, any(layout_detection, auto_rotate)))]
     let identity_before = file.metadata().ok().map(|metadata| FileIdentity::of(&metadata));
@@ -1405,9 +1434,10 @@ fn verify_sha256_with(
 
     let mut buf = vec![0u8; 1024 * 1024];
     loop {
-        let n = file
-            .read(&mut buf)
-            .map_err(|e| format!("Failed to read file for checksum: {e}"))?;
+        let n = file.read(&mut buf).map_err(|source| ModelDownloadError::Io {
+            context: "Failed to read file for checksum".to_string(),
+            source,
+        })?;
         if n == 0 {
             break;
         }
@@ -1417,9 +1447,9 @@ fn verify_sha256_with(
     let hash_hex = hex::encode(hasher.finalize());
 
     if hash_hex != expected {
-        return Err(format!(
+        return Err(ModelDownloadError::Checksum(format!(
             "Checksum mismatch for {label}: expected {expected}, got {hash_hex}"
-        ));
+        )));
     }
 
     // Only a file that did not change while it was hashed is recorded as holding the hashed bytes.
@@ -1610,15 +1640,19 @@ impl VerifiedSnapshot {
     /// that does not hold it is an error before any load. A file that changed while it was hashed, or that has no
     /// checksum to hash against, keeps no record and its snapshot fails
     /// [`Self::check_unchanged`].
-    pub(crate) fn take_verified(path: &Path, expected: &str, label: &str) -> Result<Self, String> {
+    pub(crate) fn take_verified(path: &Path, expected: &str, label: &str) -> Result<Self, ModelDownloadError> {
+        let unresolved = |source| ModelDownloadError::Io {
+            context: format!("Failed to resolve {}", path.display()),
+            source,
+        };
         let path = match std::fs::canonicalize(path) {
             Ok(resolved) => resolved,
             // Off Unix a path that cannot be canonicalized for a reason other than being absent (a
             // verbatim-path limit, say) is loaded as given; the checksum below still has to hold.
             Err(e) if cfg!(not(unix)) && e.kind() != std::io::ErrorKind::NotFound => {
-                std::path::absolute(path).map_err(|e| format!("Failed to resolve {}: {e}", path.display()))?
+                std::path::absolute(path).map_err(unresolved)?
             }
-            Err(e) => return Err(format!("Failed to resolve {}: {e}", path.display())),
+            Err(e) => return Err(unresolved(e)),
         };
         let recorded = |reusable_only: bool| {
             let current = current_stamp(&path)?;
@@ -1663,12 +1697,16 @@ impl VerifiedSnapshot {
     }
 
     /// Whether the file still holds what was verified, saying why it does not.
-    pub(crate) fn check_unchanged(&self) -> Result<(), String> {
+    pub(crate) fn check_unchanged(&self) -> Result<(), ModelDownloadError> {
         let Some(stamp) = &self.stamp else {
-            return Err("no verification record was left for it".to_string());
+            return Err(ModelDownloadError::Checksum(
+                "no verification record was left for it".to_string(),
+            ));
         };
         if current_stamp(&self.path).as_ref() != Some(stamp) {
-            return Err("it no longer holds the verified contents".to_string());
+            return Err(ModelDownloadError::Checksum(
+                "it no longer holds the verified contents".to_string(),
+            ));
         }
         if cfg!(unix) {
             return Ok(());
@@ -1874,7 +1912,9 @@ mod verified_memo_tests {
         // Same length, so only the timestamps tell the two files apart.
         write_aged(&path, b"tampered weights", HOUR / 2);
 
-        let error = verify_sha256(&path, &sha256(b"verified weights"), "model").unwrap_err();
+        let error = verify_sha256(&path, &sha256(b"verified weights"), "model")
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("Checksum mismatch"), "{error}");
         assert_eq!(hashed() - before, 1, "the rewritten file was read");
 
@@ -1968,7 +2008,9 @@ mod verified_memo_tests {
         assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), modified);
         let before = hashed();
 
-        let error = verify_sha256(&path, &sha256(b"verified weights"), "model").unwrap_err();
+        let error = verify_sha256(&path, &sha256(b"verified weights"), "model")
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("Checksum mismatch"), "{error}");
         assert_eq!(hashed() - before, 1);
     }
@@ -1993,7 +2035,9 @@ mod verified_memo_tests {
         std::fs::rename(&sibling, &path).unwrap();
         let before = hashed();
 
-        let error = verify_sha256(&path, &sha256(b"verified weights"), "model").unwrap_err();
+        let error = verify_sha256(&path, &sha256(b"verified weights"), "model")
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("Checksum mismatch"), "{error}");
         assert_eq!(hashed() - before, 1);
     }
@@ -2055,7 +2099,8 @@ mod verified_memo_tests {
 
         let error = VerifiedSnapshot::take_verified(&path, &sha256(b"weights"), "model")
             .err()
-            .expect("the replaced file is hashed, not trusted from the old record");
+            .expect("the replaced file is hashed, not trusted from the old record")
+            .to_string();
         assert!(error.contains("Checksum mismatch"), "{error}");
     }
 
@@ -2118,7 +2163,8 @@ mod verified_memo_tests {
 
         let error = VerifiedSnapshot::take_verified(&path, &sha256(b"weights"), "model")
             .err()
-            .expect("a file that does not hash to the checksum is refused");
+            .expect("a file that does not hash to the checksum is refused")
+            .to_string();
 
         assert!(error.contains("Checksum mismatch"), "{error}");
     }
@@ -2143,7 +2189,8 @@ mod verified_memo_tests {
 
         let error = VerifiedSnapshot::take_verified(&path, &sha256(b"other weights"), "model")
             .err()
-            .expect("the file does not hold the requested digest");
+            .expect("the file does not hold the requested digest")
+            .to_string();
 
         assert!(error.contains("Checksum mismatch"), "{error}");
     }
@@ -2180,7 +2227,8 @@ mod verified_memo_tests {
 
         let error = VerifiedSnapshot::take_verified(&path, &sha256(b"verified weights"), "model")
             .err()
-            .expect("the replaced file is hashed, not vouched for by the old record");
+            .expect("the replaced file is hashed, not vouched for by the old record")
+            .to_string();
         assert!(error.contains("Checksum mismatch"), "{error}");
         assert!(!snapshot.unchanged_since_verified());
     }
@@ -2246,7 +2294,9 @@ mod verified_memo_tests {
 
         std::fs::remove_file(&path).unwrap();
 
-        let error = verify_sha256(&path, &sha256(b"weights"), "model").unwrap_err();
+        let error = verify_sha256(&path, &sha256(b"weights"), "model")
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("Failed to open file for checksum"), "{error}");
     }
 
@@ -2283,6 +2333,7 @@ mod hf_cache_tests {
         crate::utils::test_support::run_child_test(test_name, CACHE_ROOT, cache, |command| {
             command
                 .env("HF_HUB_CACHE", cache)
+                .env_remove("XBERG_OFFLINE")
                 .env_remove("HF_HUB_OFFLINE")
                 .env_remove("HUGGINGFACE_HUB_OFFLINE");
             if let Some(variable) = offline_variable {
@@ -2401,7 +2452,7 @@ mod hf_cache_tests {
         std::fs::create_dir_all(cached_file.parent().unwrap()).unwrap();
         std::fs::write(&cached_file, b"corrupt").unwrap();
 
-        for variable in ["HF_HUB_OFFLINE", "HUGGINGFACE_HUB_OFFLINE"] {
+        for variable in ["XBERG_OFFLINE", "HF_HUB_OFFLINE", "HUGGINGFACE_HUB_OFFLINE"] {
             run_env_child(
                 "model_download::hf_cache_tests::offline_cache_miss_and_corruption_child",
                 cache.path(),
@@ -2423,7 +2474,9 @@ mod hf_cache_tests {
             .join(revision)
             .join("corrupt.onnx");
 
-        let missing = hf_resolve_file("owner/repo", "missing.onnx", Some(revision), Some(&cache), None).unwrap_err();
+        let missing = hf_resolve_file("owner/repo", "missing.onnx", Some(revision), Some(&cache), None)
+            .unwrap_err()
+            .to_string();
         let corrupt = hf_resolve_file(
             "owner/repo",
             "corrupt.onnx",
@@ -2431,7 +2484,8 @@ mod hf_cache_tests {
             Some(&cache),
             Some(&sha256(b"expected")),
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
 
         assert!(missing.contains("offline mode"), "{missing}");
         assert!(corrupt.contains("offline mode"), "{corrupt}");
@@ -2441,41 +2495,57 @@ mod hf_cache_tests {
 
     #[test]
     fn shared_resolver_rejects_invalid_checksum_before_cache_or_network_access() {
-        let error =
-            hf_resolve_file("owner/repo", "model.onnx", Some("revision"), None, Some("not-a-sha256")).unwrap_err();
+        let error = hf_resolve_file("owner/repo", "model.onnx", Some("revision"), None, Some("not-a-sha256"))
+            .unwrap_err()
+            .to_string();
 
         assert!(error.contains("Invalid SHA-256"));
     }
 
     #[test]
-    fn offline_flag_parser_accepts_only_explicit_truthy_values() {
-        for value in ["1", "true", "TRUE", " yes ", "On"] {
-            assert!(env_flag_enabled(std::ffi::OsStr::new(value)), "{value}");
-        }
-        for value in ["", "0", "false", "off", "anything"] {
-            assert!(!env_flag_enabled(std::ffi::OsStr::new(value)), "{value}");
-        }
-    }
-
-    #[test]
     fn offline_cache_miss_identifies_pinned_artifact() {
-        let error = offline_cache_miss("owner/repo", "model.onnx", Some("abc123"));
+        let error = offline_cache_miss("owner/repo", "model.onnx", Some("abc123")).to_string();
         assert!(error.contains("offline mode"));
         assert!(error.contains("owner/repo@abc123"));
         assert!(error.contains("model.onnx"));
     }
 
-    #[cfg(layout_detection)]
     #[test]
-    fn verified_cached_path_accepts_a_concurrently_repaired_artifact() {
+    fn size_checked_verification_accepts_a_repaired_artifact() {
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("model.onnx");
         let payload = b"repaired model";
         std::fs::write(&path, payload).unwrap();
 
-        let resolved = verified_cached_path(Some(&path), payload.len() as u64, &sha256(payload), "test-model");
+        verify_cached_artifact(&path, Some(payload.len() as u64), &sha256(payload), "test-model").unwrap();
+    }
 
-        assert_eq!(resolved.as_deref(), Some(path.as_path()));
+    #[cfg(any(feature = "candle-trocr", feature = "candle-glm-ocr"))]
+    #[test]
+    fn the_candle_resolver_returns_the_pinned_file_from_the_given_cache_root() {
+        let cache = tempfile::TempDir::new().unwrap();
+        let revision = "0123456789abcdef0123456789abcdef01234567";
+        let payload = b"candle weights";
+        let cached_file = cache
+            .path()
+            .join("models--owner--repo")
+            .join("snapshots")
+            .join(revision)
+            .join("model.safetensors");
+        std::fs::create_dir_all(cached_file.parent().unwrap()).unwrap();
+        std::fs::write(&cached_file, payload).unwrap();
+
+        let resolved = resolve_candle_artifact(
+            cache.path(),
+            &xberg_candle_ocr::artifacts::ArtifactRequest {
+                repo_id: "owner/repo",
+                filename: "model.safetensors",
+                revision,
+                sha256: &sha256(payload),
+            },
+        );
+
+        assert_eq!(resolved.expect("the cached file matches its pin"), cached_file);
     }
 
     #[test]
@@ -2590,7 +2660,8 @@ mod hf_cache_tests {
         std::fs::write(&path, b"peer-bad").unwrap();
 
         let error = restore_quarantined_entries(&quarantined, Some(valid.len() as u64), &sha256(valid), "test-model")
-            .unwrap_err();
+            .unwrap_err()
+            .to_string();
 
         assert!(error.contains("refusing to replace cache entries"), "{error}");
         assert_eq!(std::fs::read(&path).unwrap(), b"peer-bad");
@@ -2617,12 +2688,62 @@ mod hf_cache_tests {
     }
 
     #[test]
+    fn failed_refresh_returns_the_copy_another_client_published() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let valid = b"peer model";
+        let snapshot = dir.path().join("model.onnx");
+        std::fs::write(&snapshot, b"corrupt model").unwrap();
+        let quarantined = quarantine_hf_cache_entry(&snapshot, None, &sha256(valid), "model.onnx").unwrap();
+        std::fs::write(&snapshot, valid).unwrap();
+
+        let resolved = settle_failed_refresh(
+            Some(snapshot.clone()),
+            &sha256(valid),
+            "model.onnx",
+            &quarantined,
+            ModelDownloadError::Cache("refresh failed".to_string()),
+        )
+        .unwrap();
+
+        assert_eq!(resolved, snapshot);
+        assert!(!quarantined[0].quarantine.exists());
+    }
+
+    #[test]
+    fn failed_refresh_without_a_published_copy_restores_the_entry_and_keeps_the_error() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let expected = sha256(b"valid model");
+        let snapshot = dir.path().join("model.onnx");
+        std::fs::write(&snapshot, b"corrupt model").unwrap();
+        let quarantined = quarantine_hf_cache_entry(&snapshot, None, &expected, "model.onnx").unwrap();
+
+        let error = settle_failed_refresh(
+            None,
+            &expected,
+            "model.onnx",
+            &quarantined,
+            ModelDownloadError::Cache("refresh failed".to_string()),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert_eq!(
+            error,
+            ModelDownloadError::Cache("refresh failed".to_string()).to_string()
+        );
+        assert_eq!(std::fs::read(&snapshot).unwrap(), b"corrupt model");
+        assert!(!quarantined[0].quarantine.exists());
+    }
+
+    #[test]
     fn artifact_file_lock_is_bounded_and_released() {
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("artifact.lock");
         let first = acquire_artifact_file_lock_with_timeout(&path, Duration::from_secs(1)).unwrap();
 
-        let error = acquire_artifact_file_lock_with_timeout(&path, Duration::from_millis(100)).unwrap_err();
+        let error = acquire_artifact_file_lock_with_timeout(&path, Duration::from_millis(100))
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("Timed out"), "{error}");
 
         drop(first);
@@ -2814,6 +2935,174 @@ mod hf_client_builder_tests {
             !addrs[0].is_ipv6(),
             "the first address offered to the connector must be IPv4"
         );
+    }
+}
+
+#[cfg(all(test, model_download))]
+mod error_tests {
+    use super::*;
+    use std::error::Error as _;
+
+    #[test]
+    fn an_unreadable_file_keeps_its_io_error_as_the_source() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let error = verify_sha256(&dir.path().join("absent"), &"a".repeat(64), "model").unwrap_err();
+
+        assert!(matches!(error, ModelDownloadError::Io { .. }), "{error:?}");
+        let cause = error
+            .source()
+            .and_then(|source| source.downcast_ref::<std::io::Error>())
+            .expect("the io error is the source");
+        assert_eq!(cause.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(
+            String::from(error),
+            format!(
+                "Failed to open file for checksum: {}",
+                std::fs::File::open(dir.path().join("absent")).unwrap_err()
+            )
+        );
+    }
+
+    #[test]
+    fn failures_without_a_cause_are_typed_and_keep_their_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("model.onnx");
+        std::fs::write(&path, b"weights").unwrap();
+
+        let mismatch = verify_sha256(&path, &"0".repeat(64), "model").unwrap_err();
+        let offline = offline_cache_miss("owner/repo", "model.onnx", None);
+
+        assert!(matches!(mismatch, ModelDownloadError::Checksum(_)), "{mismatch:?}");
+        assert!(matches!(offline, ModelDownloadError::Offline(_)), "{offline:?}");
+        assert_eq!(
+            offline.to_string(),
+            "offline mode is enabled (XBERG_OFFLINE or HF_HUB_OFFLINE) and 'model.onnx' from owner/repo@main is \
+             not available in the local cache"
+        );
+    }
+
+    #[test]
+    fn an_unverifiable_artifact_that_cannot_be_read_is_an_io_error() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let error = verify_cached_artifact(&dir.path().join("absent"), None, &"a".repeat(64), "model").unwrap_err();
+
+        assert!(matches!(error, ModelDownloadError::Io { .. }), "{error:?}");
+        let cause = error
+            .source()
+            .and_then(|source| source.downcast_ref::<std::io::Error>())
+            .expect("the io error is the source");
+        assert_eq!(cause.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn an_artifact_with_the_wrong_bytes_is_a_checksum_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("model.onnx");
+        std::fs::write(&path, b"wrong bytes").unwrap();
+
+        let error = verify_cached_artifact(&path, None, &"a".repeat(64), "model").unwrap_err();
+
+        assert!(matches!(error, ModelDownloadError::Checksum(_)), "{error:?}");
+    }
+
+    #[cfg(any(feature = "ner-onnx", feature = "onnx-runtime"))]
+    #[test]
+    fn a_malformed_manifest_line_is_an_invalid_manifest() {
+        let error = parse_sha256_manifest("short  model.onnx").unwrap_err();
+
+        assert!(matches!(error, ModelDownloadError::InvalidManifest(_)), "{error:?}");
+        assert_eq!(
+            error.to_string(),
+            "Invalid checksum line 1: checksum must be SHA256 hex"
+        );
+    }
+}
+
+/// Against a local server that accepts a request and then goes silent.
+#[cfg(all(test, model_download))]
+mod read_timeout_tests {
+    use super::*;
+    use std::io::Write as _;
+
+    const READ_TIMEOUT: Duration = Duration::from_millis(200);
+    /// Fails the test instead of hanging it when the client has no read timeout.
+    const TEST_CEILING: Duration = Duration::from_secs(30);
+
+    /// Serves one request with `response`, then keeps the connection open until the returned
+    /// sender is dropped.
+    fn stalling_server(response: &'static [u8]) -> (String, std::sync::mpsc::Sender<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/model.onnx", listener.local_addr().unwrap());
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = stream.read(&mut chunk).unwrap();
+                assert_ne!(read, 0, "client closed before sending its request");
+                request.extend_from_slice(&chunk[..read]);
+            }
+            stream.write_all(response).unwrap();
+            let _ = held.recv();
+        });
+        (url, release)
+    }
+
+    fn client() -> reqwest::Client {
+        http_client_builder(READ_TIMEOUT).no_proxy().build().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_server_that_never_answers_hits_the_read_timeout() {
+        let (url, _release) = stalling_server(b"");
+
+        let error = tokio::time::timeout(TEST_CEILING, client().get(url).send())
+            .await
+            .expect("the read timeout must end the request")
+            .expect_err("a silent server must fail the request");
+
+        assert!(error.is_timeout(), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn a_body_that_stops_midway_hits_the_read_timeout() {
+        let (url, _release) = stalling_server(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc");
+
+        let response = tokio::time::timeout(TEST_CEILING, client().get(url).send())
+            .await
+            .expect("the headers arrive at once")
+            .expect("the headers are complete");
+        let error = tokio::time::timeout(TEST_CEILING, response.bytes())
+            .await
+            .expect("the read timeout must end the body")
+            .expect_err("a truncated body must fail");
+
+        assert!(error.is_timeout(), "{error:?}");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn read_timeout_env_override_falls_back_on_zero_and_garbage() {
+        const VARIABLE: &str = "XBERG_MODEL_DOWNLOAD_READ_TIMEOUT_SECS";
+        let resolve = |value: &str| {
+            #[allow(unsafe_code)]
+            unsafe {
+                std::env::set_var(VARIABLE, value);
+            }
+            model_download_read_timeout()
+        };
+
+        assert_eq!(resolve("7"), Duration::from_secs(7));
+        assert_eq!(resolve("0"), Duration::from_secs(30));
+        assert_eq!(resolve("soon"), Duration::from_secs(30));
+        #[allow(unsafe_code)]
+        unsafe {
+            std::env::remove_var(VARIABLE);
+        }
+        assert_eq!(model_download_read_timeout(), Duration::from_secs(30));
     }
 }
 
@@ -3104,7 +3393,9 @@ mod model_store_tests {
         if crate::utils::test_support::child_test_root(STORE_ROOT).is_none() {
             return;
         }
-        let error = hf_resolve_file("owner/repo", "model.onnx", Some(REVISION), None, Some(&sha256(GOOD))).unwrap_err();
+        let error = hf_resolve_file("owner/repo", "model.onnx", Some(REVISION), None, Some(&sha256(GOOD)))
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("failed checksum verification"), "{error}");
     }
 
@@ -3154,7 +3445,9 @@ mod model_store_tests {
         let trust = crate::model_store::Trust::standing_in_for_root();
         let before = hashed();
 
-        let error = verify_sha256_with(&file, &sha256(GOOD), "model.onnx", &roots, trust).unwrap_err();
+        let error = verify_sha256_with(&file, &sha256(GOOD), "model.onnx", &roots, trust)
+            .unwrap_err()
+            .to_string();
 
         assert_eq!(hashed(), before + 1);
         assert!(error.contains("Checksum mismatch"), "{error}");
@@ -3189,7 +3482,6 @@ mod model_store_tests {
         assert_eq!(std::fs::read(store_file(&store)).unwrap(), b"bit-rotted bytes");
     }
 
-    #[cfg(layout_detection)]
     #[test]
     fn an_offline_refresh_returns_the_repaired_writable_copy_of_a_corrupt_store_file() {
         let store = read_only_store(b"bit-rotted bytes");
@@ -3207,22 +3499,20 @@ mod model_store_tests {
         set_modes(store.path(), 0o755, 0o644);
     }
 
-    #[cfg(layout_detection)]
     #[test]
     #[ignore = "run in an isolated subprocess by an_offline_refresh_returns_the_repaired_writable_copy_of_a_corrupt_store_file"]
     fn offline_refresh_child() {
         let Some(store) = crate::utils::test_support::child_test_root(STORE_ROOT) else {
             return;
         };
-        let size = GOOD.len() as u64;
-        let refreshed =
-            hf_force_download_revision("owner/repo", "model.onnx", REVISION, size, &sha256(GOOD), "model").unwrap();
+        let refreshed = hf_resolve_file("owner/repo", "model.onnx", Some(REVISION), None, Some(&sha256(GOOD))).unwrap();
         assert_ne!(refreshed, store_file(&store));
         assert_eq!(std::fs::read(&refreshed).unwrap(), GOOD);
 
-        let error = hf_force_download_revision("owner/repo", "absent.onnx", REVISION, size, &sha256(GOOD), "model")
-            .unwrap_err();
-        assert!(error.contains("cannot refresh"), "{error}");
+        let error = hf_resolve_file("owner/repo", "absent.onnx", Some(REVISION), None, Some(&sha256(GOOD)))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not available in the local cache"), "{error}");
     }
 
     #[test]
@@ -3243,5 +3533,44 @@ mod model_store_tests {
         assert!(!missing.exists(), "a lookup must not create the root");
         assert!(in_model_store(&store_file(second.path()), &roots));
         assert!(!in_model_store(Path::new("/elsewhere/model.onnx"), &roots));
+    }
+}
+
+#[cfg(all(
+    test,
+    any(
+        feature = "embeddings",
+        feature = "static-embeddings",
+        feature = "sparse-embeddings",
+        feature = "late-interaction"
+    )
+))]
+mod cache_presence_tests {
+    use super::*;
+
+    #[test]
+    fn a_model_is_cached_only_with_its_model_tokenizer_and_config_files() {
+        let cache = tempfile::TempDir::new().unwrap();
+        let repository = cache.path().join("models--xberg-test--presence");
+        let revision = "0123456789012345678901234567890123456789";
+        let snapshot = repository.join("snapshots").join(revision);
+        std::fs::create_dir_all(snapshot.join("onnx")).unwrap();
+        let cached = || {
+            hf_model_cached(
+                "xberg-test/presence",
+                "onnx/model.onnx",
+                &[],
+                Some(revision),
+                Some(cache.path()),
+            )
+            .unwrap()
+        };
+
+        assert!(!cached());
+        std::fs::write(snapshot.join("onnx/model.onnx"), "model").unwrap();
+        std::fs::write(snapshot.join("tokenizer.json"), "{}").unwrap();
+        assert!(!cached());
+        std::fs::write(snapshot.join("onnx/config.json"), "{}").unwrap();
+        assert!(cached());
     }
 }

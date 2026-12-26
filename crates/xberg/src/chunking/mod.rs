@@ -59,7 +59,6 @@ pub mod core;
 mod headings;
 mod node_text_trie;
 pub(crate) mod page_spans;
-pub mod processor;
 pub mod rag;
 mod section_spans;
 pub mod semantic;
@@ -71,16 +70,13 @@ pub(crate) mod vectors;
 mod yaml_section;
 
 pub(crate) use builder::heading_path_from_context;
+pub(crate) use builder::{
+    new_chunk, number_chunks, report_tokenizer_failure, resolve_token_counter, tokenizer_failure_mark,
+    tokenizer_failure_since,
+};
 pub use config::{ChunkSizing, ChunkerType, ChunkingConfig, ChunkingResult};
+pub(crate) use core::{HeadingScope, chunk_text_with_heading_source};
 pub use core::{chunk_text, render_heading_breadcrumb};
-// Only used by `core::pipeline::features::try_code_chunks`, which is gated on
-// `tree-sitter` in addition to `chunking` — unused (and so `allow`ed) under other
-// feature combinations that enable `chunking` alone. ~keep
-#[allow(unused_imports)]
-pub(crate) use builder::resolve_token_counter;
-pub(crate) use builder::{report_tokenizer_failure, tokenizer_failure_mark, tokenizer_failure_since};
-pub(crate) use core::{HeadingScope, chunk_text_lenient, chunk_text_with_heading_source};
-pub use processor::ChunkingProcessor;
 pub use rag::chunk_for_rag;
 #[cfg(feature = "chunking-tokenizers")]
 pub use tokenizer_cache::{

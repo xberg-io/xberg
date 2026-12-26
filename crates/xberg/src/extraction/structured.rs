@@ -883,6 +883,23 @@ mod tests {
     }
 
     #[test]
+    fn should_reject_yaml_nested_past_the_parser_depth_limit() {
+        let yaml = format!("key: {}{}", "[".repeat(10_000), "]".repeat(10_000));
+        let error = parse_yaml(yaml.as_bytes()).expect_err("the parser limits nesting");
+        assert!(error.to_string().contains("recursion limit"), "{error}");
+    }
+
+    #[test]
+    fn should_reject_toml_nested_past_the_parser_depth_limit() {
+        let arrays = format!("key = {}{}", "[".repeat(10_000), "]".repeat(10_000));
+        let header = format!("[{}a]", "a.".repeat(10_000));
+        for toml in [arrays, header] {
+            let error = parse_toml(toml.as_bytes()).expect_err("the parser limits nesting");
+            assert!(error.to_string().contains("recursion"), "{error}");
+        }
+    }
+
+    #[test]
     fn test_parse_toml_invalid() {
         let toml = "invalid = [unclosed";
         let result = parse_toml(toml.as_bytes());

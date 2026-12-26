@@ -19,22 +19,14 @@
 use crate::fork_safety::PidSession;
 use image::RgbImage;
 use ndarray::Array4;
-use ort::{inputs, session::Session, value::Tensor};
+use ort::{inputs, value::Tensor};
 
 use crate::layout::error::LayoutError;
-use crate::layout::session::build_session;
+use crate::layout::models::normalize::{ChannelOrder, ImageNetNormalizer, softmax_argmax};
+use crate::layout::session::build_session_with_cpu_retry;
 
 /// SLANeXT fixed input dimensions.
 const INPUT_SIZE: u32 = 512;
-
-/// ImageNet normalization mean, applied in BGR channel order.
-///
-/// PaddleOCR uses OpenCV (BGR) convention: these values are applied as
-/// B=0.485, G=0.456, R=0.406 — matching PaddleOCR's `cv2.split()` order.
-const IMAGENET_MEAN_BGR: [f32; 3] = [0.485, 0.456, 0.406];
-
-/// ImageNet normalization std, applied in BGR channel order.
-const IMAGENET_STD_BGR: [f32; 3] = [0.229, 0.224, 0.225];
 
 /// Vocabulary size for structure token logits.
 const VOCAB_SIZE: usize = 50;
@@ -106,10 +98,7 @@ const TOKEN_DICT: [&str; VOCAB_SIZE] = [
 /// A single cell detected by SLANeXT.
 #[derive(Debug, Clone)]
 pub struct SlanetCell {
-    /// Bounding box polygon in image pixel coordinates.
-    /// Format: [x1, y1, x2, y2, x3, y3, x4, y4] (4 corners, clockwise from top-left).
-    pub polygon: [f32; 8],
-    /// Axis-aligned bounding box derived from polygon: [left, top, right, bottom].
+    /// Axis-aligned bounding box of the predicted cell polygon, in image pixels: [left, top, right, bottom].
     pub bbox: [f32; 4],
     /// Row index in the table (0-based).
     pub row: usize,
@@ -166,35 +155,12 @@ impl SlanetModel {
         thread_budget: usize,
     ) -> Result<Self, LayoutError> {
         let thread_budget = thread_budget.max(1);
-        let session = match build_session(path, accel, thread_budget) {
-            Ok(s) => s,
-            Err(first_err) => {
-                tracing::warn!("SLANeXT: platform EP failed ({first_err}), retrying with CPU-only");
-                match Self::build_cpu_session(path, thread_budget) {
-                    Ok(s) => s,
-                    Err(cpu_err) => {
-                        tracing::warn!("SLANeXT: CPU-only also failed: {cpu_err}");
-                        return Err(cpu_err);
-                    }
-                }
-            }
-        };
+        let session = build_session_with_cpu_retry(path, accel, thread_budget, "SLANeXT")?;
         let input_name = session.inputs()[0].name().to_string();
         Ok(Self {
             session: SlanetSession::Ort(session),
             input_name,
         })
-    }
-
-    /// Build a CPU-only ORT session (no CoreML/CUDA).
-    fn build_cpu_session(path: &str, thread_budget: usize) -> Result<PidSession, LayoutError> {
-        use ort::session::builder::GraphOptimizationLevel;
-        let builder =
-            Session::builder(crate::ort_discovery::ort_environment().map_err(LayoutError::from_ort_session)?)?
-                .with_optimization_level(GraphOptimizationLevel::All)
-                .map_err(|e| LayoutError::Ort(ort::Error::new(e.message())))?;
-        let mut builder = crate::ort_discovery::with_session_threads(builder, thread_budget)?;
-        Ok(PidSession::new(builder.commit_from_file(path)?))
     }
 
     /// Recognize table structure from a cropped table image.
@@ -299,7 +265,7 @@ impl SlanetModel {
             let offset = t * vocab;
             let logits_slice = &logits_data[offset..offset + vocab];
 
-            let (idx, score) = argmax_with_score(logits_slice);
+            let (idx, score) = softmax_argmax(logits_slice);
 
             if t > 0 && idx == EOS_TOKEN_IDX {
                 break;
@@ -327,110 +293,79 @@ impl SlanetModel {
             "SLANeXT: decoded structure tokens"
         );
 
+        let (positions, num_rows, num_cols) = place_cells(&tokens);
         let mut cells = Vec::new();
-        let mut current_row: usize = 0;
-        let mut current_col: usize = 0;
-        let mut max_cols: usize = 0;
-        let mut in_td = false;
 
-        for &(idx, seq_pos) in &token_entries {
-            let token = TOKEN_DICT[idx];
-            match token {
-                "<tr>" => {
-                    if current_row > 0 || current_col > 0 {
-                        max_cols = max_cols.max(current_col);
-                        current_row += 1;
-                    }
-                    current_col = 0;
+        for position in positions {
+            let seq_pos = token_entries[position.token].1;
+            let bbox_offset = seq_pos * 8;
+            if bbox_offset + 8 <= bbox_data.len() {
+                let polygon = [
+                    bbox_data[bbox_offset],
+                    bbox_data[bbox_offset + 1],
+                    bbox_data[bbox_offset + 2],
+                    bbox_data[bbox_offset + 3],
+                    bbox_data[bbox_offset + 4],
+                    bbox_data[bbox_offset + 5],
+                    bbox_data[bbox_offset + 6],
+                    bbox_data[bbox_offset + 7],
+                ];
+
+                let mut pixel_polygon = polygon;
+                pixel_polygon[0] = polygon[0] * orig_w;
+                pixel_polygon[2] = polygon[2] * orig_w;
+                pixel_polygon[4] = polygon[4] * orig_w;
+                pixel_polygon[6] = polygon[6] * orig_w;
+                pixel_polygon[1] = polygon[1] * orig_h;
+                pixel_polygon[3] = polygon[3] * orig_h;
+                pixel_polygon[5] = polygon[5] * orig_h;
+                pixel_polygon[7] = polygon[7] * orig_h;
+
+                for i in (0..8).step_by(2) {
+                    pixel_polygon[i] = pixel_polygon[i].clamp(0.0, orig_w);
                 }
-                "</tr>" => {
-                    max_cols = max_cols.max(current_col);
+                for i in (1..8).step_by(2) {
+                    pixel_polygon[i] = pixel_polygon[i].clamp(0.0, orig_h);
                 }
-                "<td>" | "<td" => {
-                    let bbox_offset = seq_pos * 8;
-                    if bbox_offset + 8 <= bbox_data.len() {
-                        let polygon = [
-                            bbox_data[bbox_offset],
-                            bbox_data[bbox_offset + 1],
-                            bbox_data[bbox_offset + 2],
-                            bbox_data[bbox_offset + 3],
-                            bbox_data[bbox_offset + 4],
-                            bbox_data[bbox_offset + 5],
-                            bbox_data[bbox_offset + 6],
-                            bbox_data[bbox_offset + 7],
-                        ];
 
-                        let mut pixel_polygon = polygon;
-                        pixel_polygon[0] = polygon[0] * orig_w;
-                        pixel_polygon[2] = polygon[2] * orig_w;
-                        pixel_polygon[4] = polygon[4] * orig_w;
-                        pixel_polygon[6] = polygon[6] * orig_w;
-                        pixel_polygon[1] = polygon[1] * orig_h;
-                        pixel_polygon[3] = polygon[3] * orig_h;
-                        pixel_polygon[5] = polygon[5] * orig_h;
-                        pixel_polygon[7] = polygon[7] * orig_h;
+                let left = pixel_polygon[0]
+                    .min(pixel_polygon[2])
+                    .min(pixel_polygon[4])
+                    .min(pixel_polygon[6]);
+                let top = pixel_polygon[1]
+                    .min(pixel_polygon[3])
+                    .min(pixel_polygon[5])
+                    .min(pixel_polygon[7]);
+                let right = pixel_polygon[0]
+                    .max(pixel_polygon[2])
+                    .max(pixel_polygon[4])
+                    .max(pixel_polygon[6]);
+                let bottom = pixel_polygon[1]
+                    .max(pixel_polygon[3])
+                    .max(pixel_polygon[5])
+                    .max(pixel_polygon[7]);
 
-                        for i in (0..8).step_by(2) {
-                            pixel_polygon[i] = pixel_polygon[i].clamp(0.0, orig_w);
-                        }
-                        for i in (1..8).step_by(2) {
-                            pixel_polygon[i] = pixel_polygon[i].clamp(0.0, orig_h);
-                        }
+                tracing::trace!(
+                    seq_pos,
+                    row = position.row,
+                    col = position.col,
+                    raw_bbox = ?(polygon[0], polygon[1], polygon[2], polygon[3]),
+                    pixel_bbox = ?(left, top, right, bottom),
+                    "SLANeXT: cell bbox extracted"
+                );
 
-                        let left = pixel_polygon[0]
-                            .min(pixel_polygon[2])
-                            .min(pixel_polygon[4])
-                            .min(pixel_polygon[6]);
-                        let top = pixel_polygon[1]
-                            .min(pixel_polygon[3])
-                            .min(pixel_polygon[5])
-                            .min(pixel_polygon[7]);
-                        let right = pixel_polygon[0]
-                            .max(pixel_polygon[2])
-                            .max(pixel_polygon[4])
-                            .max(pixel_polygon[6]);
-                        let bottom = pixel_polygon[1]
-                            .max(pixel_polygon[3])
-                            .max(pixel_polygon[5])
-                            .max(pixel_polygon[7]);
-
-                        tracing::trace!(
-                            seq_pos,
-                            row = current_row,
-                            col = current_col,
-                            raw_bbox = ?(polygon[0], polygon[1], polygon[2], polygon[3]),
-                            pixel_bbox = ?(left, top, right, bottom),
-                            "SLANeXT: cell bbox extracted"
-                        );
-
-                        cells.push(SlanetCell {
-                            polygon: pixel_polygon,
-                            bbox: [left, top, right, bottom],
-                            row: current_row,
-                            col: current_col,
-                        });
-                    }
-                    if token == "<td>" {
-                        current_col += 1;
-                    } else {
-                        in_td = true;
-                    }
-                }
-                ">" if in_td => {
-                    current_col += 1;
-                    in_td = false;
-                }
-                "</td>" => {}
-                _ => {}
+                cells.push(SlanetCell {
+                    bbox: [left, top, right, bottom],
+                    row: position.row,
+                    col: position.col,
+                });
             }
         }
-        max_cols = max_cols.max(current_col);
-        let num_rows = if max_cols > 0 { current_row + 1 } else { 0 };
 
         tracing::debug!(
             num_cells = cells.len(),
             num_rows,
-            num_cols = max_cols,
+            num_cols,
             confidence = format!("{:.3}", confidence),
             tokens = tokens.len(),
             "SLANeXT inference result"
@@ -439,11 +374,83 @@ impl SlanetModel {
         Ok(SlanetResult {
             cells,
             num_rows,
-            num_cols: max_cols,
+            num_cols,
             confidence,
             structure_tokens: tokens,
         })
     }
+}
+
+/// The grid position of the cell that one structure token opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CellPosition {
+    /// Index of the opening `<td>` or `<td` token.
+    token: usize,
+    row: usize,
+    col: usize,
+}
+
+/// The value of a ` colspan="N"` or ` rowspan="N"` token.
+fn span_value(token: &str, name: &str) -> Option<usize> {
+    token
+        .trim_start()
+        .strip_prefix(name)?
+        .strip_prefix("=\"")?
+        .strip_suffix('"')?
+        .parse()
+        .ok()
+}
+
+/// Lay the cells of a structure token sequence out on a grid, as an HTML table does: a cell takes
+/// the next column of its row that no `rowspan` above covers, and holds `colspan` columns.
+///
+/// Returns the cell positions, the row count and the column count.
+fn place_cells(tokens: &[&str]) -> (Vec<CellPosition>, usize, usize) {
+    let mut cells = Vec::new();
+    let mut covered = std::collections::HashSet::<(usize, usize)>::new();
+    let (mut row, mut col, mut columns) = (0_usize, 0_usize, 0_usize);
+    let (mut colspan, mut rowspan) = (1_usize, 1_usize);
+    let mut in_td = false;
+
+    for (index, &token) in tokens.iter().enumerate() {
+        match token {
+            "<tr>" => {
+                if row > 0 || col > 0 {
+                    row += 1;
+                }
+                col = 0;
+                continue;
+            }
+            "<td>" | "<td" => {
+                while covered.contains(&(row, col)) {
+                    col += 1;
+                }
+                cells.push(CellPosition { token: index, row, col });
+                (colspan, rowspan) = (1, 1);
+                in_td = token == "<td";
+                if in_td {
+                    continue;
+                }
+            }
+            ">" if in_td => in_td = false,
+            _ => {
+                if in_td {
+                    colspan = span_value(token, "colspan").unwrap_or(colspan);
+                    rowspan = span_value(token, "rowspan").unwrap_or(rowspan);
+                }
+                continue;
+            }
+        }
+        // The opening tag is complete.
+        for below in 1..rowspan {
+            covered.extend((col..col + colspan).map(|covered_col| (row + below, covered_col)));
+        }
+        col += colspan;
+        columns = columns.max(col);
+    }
+
+    let rows = if columns > 0 { row + 1 } else { 0 };
+    (cells, rows, columns)
 }
 
 /// Preprocess an image for SLANeXT inference.
@@ -470,19 +477,15 @@ fn preprocess_slanet(img: &RgbImage) -> Array4<f32> {
     let h = INPUT_SIZE as usize;
     let hw = h * w;
 
-    const INV_255: f32 = 1.0 / 255.0;
-    let alpha_b = INV_255 / IMAGENET_STD_BGR[0];
-    let alpha_g = INV_255 / IMAGENET_STD_BGR[1];
-    let alpha_r = INV_255 / IMAGENET_STD_BGR[2];
-    let beta_b = -IMAGENET_MEAN_BGR[0] / IMAGENET_STD_BGR[0];
-    let beta_g = -IMAGENET_MEAN_BGR[1] / IMAGENET_STD_BGR[1];
-    let beta_r = -IMAGENET_MEAN_BGR[2] / IMAGENET_STD_BGR[2];
+    // The ImageNet values apply by position to B, G, R: PaddleOCR reads images with OpenCV. ~keep
+    let normalizer = ImageNetNormalizer::new(ChannelOrder::Bgr);
+    let [pad_b, pad_g, pad_r] = normalizer.normalize([0; 3]);
 
     let mut data = vec![0.0f32; 3 * hw];
     for i in 0..hw {
-        data[i] = beta_b;
-        data[hw + i] = beta_g;
-        data[2 * hw + i] = beta_r;
+        data[i] = pad_b;
+        data[hw + i] = pad_g;
+        data[2 * hw + i] = pad_r;
     }
 
     let resized_pixels = resized.as_raw();
@@ -495,30 +498,125 @@ fn preprocess_slanet(img: &RgbImage) -> Array4<f32> {
         for x in 0..rw {
             let src_idx = row_start + x * 3;
             let dst_idx = dst_row_start + x;
-            let r = resized_pixels[src_idx] as f32;
-            let g = resized_pixels[src_idx + 1] as f32;
-            let b = resized_pixels[src_idx + 2] as f32;
-            data[dst_idx] = b * alpha_b + beta_b;
-            data[hw + dst_idx] = g * alpha_g + beta_g;
-            data[2 * hw + dst_idx] = r * alpha_r + beta_r;
+            let [b, g, r] = normalizer.normalize([
+                resized_pixels[src_idx],
+                resized_pixels[src_idx + 1],
+                resized_pixels[src_idx + 2],
+            ]);
+            data[dst_idx] = b;
+            data[hw + dst_idx] = g;
+            data[2 * hw + dst_idx] = r;
         }
     }
 
     Array4::from_shape_vec((1, 3, h, w), data).expect("shape mismatch in preprocess_slanet")
 }
 
-/// Argmax with maximum score (softmax not needed — we just want the index).
-fn argmax_with_score(logits: &[f32]) -> (usize, f32) {
-    let mut max_idx = 0;
-    let mut max_val = f32::NEG_INFINITY;
-    for (i, &v) in logits.iter().enumerate() {
-        if v > max_val {
-            max_val = v;
-            max_idx = i;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gradient(width: u32, height: u32) -> RgbImage {
+        RgbImage::from_fn(width, height, |x, y| {
+            image::Rgb([(x % 256) as u8, (y % 256) as u8, ((x + y) % 256) as u8])
+        })
+    }
+
+    #[cfg(all(unix, not(feature = "cuda")))]
+    #[test]
+    fn an_explicit_provider_that_cannot_build_is_not_retried_on_cpu() {
+        use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
+
+        let test = "an_explicit_provider_that_cannot_build_is_not_retried_on_cpu";
+        if crate::ort_discovery::test_ort_environment(test).is_none() {
+            return;
+        }
+        let cuda = AccelerationConfig {
+            provider: ExecutionProviderType::Cuda,
+            device_id: 0,
+        };
+        let Err(error) = SlanetModel::from_file("missing.onnx", Some(&cuda), 1) else {
+            panic!("a CUDA request built a SLANeXT session without CUDA");
+        };
+        assert!(error.to_string().contains("compiled without CUDA"), "{error}");
+    }
+
+    /// The `(row, col)` of each cell, then the row and column counts.
+    fn laid_out(tokens: &[&str]) -> (Vec<(usize, usize)>, usize, usize) {
+        let (cells, rows, columns) = place_cells(tokens);
+        (cells.iter().map(|cell| (cell.row, cell.col)).collect(), rows, columns)
+    }
+
+    #[test]
+    fn a_cell_after_a_column_span_starts_past_it() {
+        let tokens = [
+            "<tr>",
+            "<td",
+            " colspan=\"2\"",
+            ">",
+            "</td>",
+            "<td>",
+            "</td>",
+            "</tr>",
+            "<tr>",
+            "<td>",
+            "</td>",
+            "<td>",
+            "</td>",
+            "<td>",
+            "</td>",
+            "</tr>",
+        ];
+        assert_eq!(laid_out(&tokens), (vec![(0, 0), (0, 2), (1, 0), (1, 1), (1, 2)], 2, 3));
+    }
+
+    #[test]
+    fn a_row_below_a_row_span_skips_the_covered_column() {
+        let tokens = [
+            "<tr>",
+            "<td",
+            " rowspan=\"3\"",
+            ">",
+            "</td>",
+            "<td>",
+            "</td>",
+            "<td",
+            " rowspan=\"2\"",
+            " colspan=\"2\"",
+            ">",
+            "</td>",
+            "</tr>",
+            "<tr>",
+            "<td>",
+            "</td>",
+            "<td>",
+            "</td>",
+            "</tr>",
+            "<tr>",
+            "<td>",
+            "</td>",
+            "<td>",
+            "</td>",
+            "</tr>",
+        ];
+        assert_eq!(
+            laid_out(&tokens),
+            (vec![(0, 0), (0, 1), (0, 2), (1, 1), (1, 4), (2, 1), (2, 2)], 3, 5)
+        );
+    }
+
+    #[test]
+    fn preprocess_slanet_keeps_its_exact_tensor_values() {
+        // 512x384 needs no resize, so every value is the normalised source pixel or the padding.
+        let tensor = preprocess_slanet(&gradient(512, 384));
+        for ((x, y), expected) in [
+            ((0, 0), [0xc007_8bbd_u32, 0xc002_4924, 0xbfe6_f809]),
+            ((3, 2), [0xc002_10e1, 0xc000_0b79, 0xbfe0_46ad]),
+            ((511, 383), [0x3d23_1540, 0x3e40_2df0, 0x4028_f5c4]),
+            ((0, 511), [0xc007_8bbd, 0xc002_4924, 0xbfe6_f809]),
+        ] {
+            let actual = [0, 1, 2].map(|c| tensor[[0, c, y, x]].to_bits());
+            assert_eq!(actual, expected, "pixel ({x}, {y})");
         }
     }
-    let max_logit = max_val;
-    let sum_exp: f32 = logits.iter().map(|&v| (v - max_logit).exp()).sum();
-    let prob = 1.0 / sum_exp;
-    (max_idx, prob)
 }

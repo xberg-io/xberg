@@ -29,10 +29,7 @@ impl<'a> StageModelInputs<'a> {
     }
     #[cfg(any(test, all(feature = "ocr", not(target_arch = "wasm32"))))]
     pub(crate) fn languages(&self) -> Vec<String> {
-        crate::core::config::ocr::effective_tesseract_language_for(
-            self.stage.language.as_deref().unwrap_or(&self.parent.language),
-            self.tesseract(),
-        )
+        crate::core::config::ocr::tesseract_languages(self.stage.language.as_deref().unwrap_or(&self.parent.language))
     }
     pub(crate) fn apply_to(&self, target: &mut OcrConfig) {
         target.backend = self.backend().into();
@@ -41,6 +38,9 @@ impl<'a> StageModelInputs<'a> {
             .clone_from(self.stage.language.as_ref().unwrap_or(&self.parent.language));
         if let Some(tesseract) = &self.stage.tesseract_config {
             target.tesseract_config = Some(tesseract.clone());
+        }
+        if let Some(preprocessing) = &self.stage.preprocessing {
+            target.preprocessing = Some(preprocessing.clone());
         }
     }
 }
@@ -58,8 +58,8 @@ mod tests {
         let mut actual = parent.clone();
         inputs.apply_to(&mut actual);
         assert_eq!(actual.backend, "tesseract");
-        assert_eq!(actual.effective_tesseract_language(), [language]);
-        assert_eq!(inputs.languages(), actual.effective_tesseract_language());
+        assert_eq!(actual.tesseract_languages(), [language]);
+        assert_eq!(inputs.languages(), actual.tesseract_languages());
         assert_eq!(inputs.tesseract().and_then(|config| config.psm), psm);
         assert_eq!(actual.tesseract_config.as_ref().and_then(|config| config.psm), psm);
         assert_eq!(inputs.directory(), actual.tessdata_path.as_deref());
@@ -69,21 +69,21 @@ mod tests {
     fn inherited_settings_and_explicit_unset_psm_match_the_runner() {
         for (top, stage, language, psm) in [
             (
-                serde_json::json!({"language":["deu"],"tesseract_config":{"language":["fra"],"psm":3}}),
+                serde_json::json!({"language":["deu"],"tesseract_config":{"psm":3}}),
                 serde_json::json!({}),
                 "deu",
                 Some(3),
             ),
             (
-                serde_json::json!({"tesseract_config":{"language":["fra"],"psm":1}}),
+                serde_json::json!({"language":["fra"],"tesseract_config":{"psm":1}}),
                 serde_json::json!({}),
                 "fra",
                 Some(1),
             ),
             (
-                serde_json::json!({"tesseract_config":{"language":["fra"],"psm":1}}),
+                serde_json::json!({"language":["fra"],"tesseract_config":{"psm":1}}),
                 serde_json::json!({"tesseract_config":{}}),
-                "eng",
+                "fra",
                 None,
             ),
         ] {
@@ -96,7 +96,7 @@ mod tests {
         for (top, stage, language, psm) in [
             (
                 serde_json::json!({"language":["deu"],"tesseract_config":{"psm":3}}),
-                serde_json::json!({"language":["eng"],"tesseract_config":{"language":["fra"],"psm":12}}),
+                serde_json::json!({"language":["fra"],"tesseract_config":{"psm":12}}),
                 "fra",
                 Some(12),
             ),
@@ -118,18 +118,32 @@ mod tests {
     }
 
     #[test]
+    fn a_stage_preprocessing_block_replaces_the_inherited_one() {
+        let parent: OcrConfig =
+            serde_json::from_value(serde_json::json!({"preprocessing":{"target_dpi":400}})).unwrap();
+        for (stage, target_dpi) in [
+            (serde_json::json!({"backend":"tesseract"}), 400),
+            (
+                serde_json::json!({"backend":"tesseract","preprocessing":{"target_dpi":150}}),
+                150,
+            ),
+        ] {
+            let stage: OcrPipelineStage = serde_json::from_value(stage).unwrap();
+            let mut actual = parent.clone();
+            StageModelInputs::new(&parent, &stage).apply_to(&mut actual);
+            assert_eq!(actual.preprocessing.map(|block| block.target_dpi), Some(target_dpi));
+        }
+    }
+
+    #[test]
     fn empty_language_fallbacks_keep_the_existing_reconciliation() {
         for (stage, language, psm) in [
             (
-                serde_json::json!({"language":[],"tesseract_config":{"language":["fra"],"psm":6}}),
+                serde_json::json!({"language":[],"tesseract_config":{"psm":6}}),
                 "eng",
                 Some(6),
             ),
-            (
-                serde_json::json!({"tesseract_config":{"language":[],"psm":0}}),
-                "eng",
-                Some(0),
-            ),
+            (serde_json::json!({"tesseract_config":{"psm":0}}), "eng", Some(0)),
         ] {
             assert_projection(serde_json::json!({}), stage, language, psm);
         }

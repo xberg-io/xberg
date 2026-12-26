@@ -5,10 +5,43 @@
 
 use super::super::*;
 use super::*;
-use crate::plugins::registry::get_ocr_backend_registry;
 use std::sync::Arc;
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use tokio::task::JoinSet;
+
+/// The original and effective configs of a page's primary read, and the handle its observations come
+/// back on. The observer and the orientation retry's capture are for that read alone, so the inputs
+/// stay unmarked. `retry` comes with the config the capture is judged by.
+#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+fn primary_read_configs(
+    original: &crate::core::config::OcrConfig,
+    effective: &crate::core::config::OcrConfig,
+    retry: Option<(
+        &super::orientation_retry::OrientationRetry,
+        &crate::core::config::OcrConfig,
+    )>,
+    word_inventory: bool,
+    geometry_only: bool,
+) -> (
+    crate::core::config::OcrConfig,
+    crate::core::config::OcrConfig,
+    Option<crate::ocr::preprocessing::geometry_evidence::GeometryEvidence>,
+) {
+    use crate::ocr::preprocessing::geometry_evidence::GeometryEvidence;
+
+    let geometry = if word_inventory {
+        Some(GeometryEvidence::with_word_inventory())
+    } else {
+        geometry_only.then(GeometryEvidence::of_geometry)
+    };
+    let mut configs = (original.clone(), effective.clone());
+    configs.0.read_runtime.geometry.clone_from(&geometry);
+    configs.1.read_runtime.geometry.clone_from(&geometry);
+    if let Some((retry, config)) = retry {
+        retry.capture_primary(config, [&mut configs.0, &mut configs.1]);
+    }
+    (configs.0, configs.1, geometry)
+}
 
 impl PageOcrContext<'_> {
     /// Read every page of one rendered batch, in parallel where OS threads exist.
@@ -130,7 +163,7 @@ impl PageOcrContext<'_> {
             #[cfg(feature = "pdf")]
             mut paragraph_rasters,
             #[cfg(feature = "pdf")]
-            mut half_turned_pages,
+            mut page_turns,
             mut public_ocr_pages,
             mut ocr_page_heights,
             mut pages_text_claimed_by_tables,
@@ -290,9 +323,11 @@ impl PageOcrContext<'_> {
         #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
         {
             let mut join_set = JoinSet::new();
+            #[cfg(feature = "pdf")]
+            let stop_token = document_page_loop_token(config, content, detached_page.is_some());
             for (page_idx, image_data, width, height) in encoded {
                 let idx = *page_idx;
-                let cancel_token = config.cancel_token.clone();
+                let cancel_token = config.runtime.cancel_token.clone();
                 if cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
                     return Err(crate::XbergError::Cancelled.into());
                 }
@@ -360,6 +395,7 @@ impl PageOcrContext<'_> {
                 #[cfg(not(feature = "pdf"))]
                 let prefer_single_block = false;
                 let mut config_clone = ocr_config_with_page_rotation_hint(
+                    config.plugins(),
                     &ocr_config_owned,
                     page_rotation_degrees,
                     source_dpi,
@@ -369,12 +405,14 @@ impl PageOcrContext<'_> {
                 )
                 .into_owned();
                 crate::core::config::ocr::stamp_page_number_hint(
+                    config.plugins(),
                     &mut config_clone,
                     u32::try_from(page_index_offset + *page_idx + 1).unwrap_or(u32::MAX),
                 );
+                config.stamp_ocr_call_allowance(&mut config_clone, page_index_offset + *page_idx);
                 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
                 let (config_clone, observe_number_frame) =
-                    if get_ocr_backend_registry().read().is_builtin_tesseract(&backend) {
+                    if config.plugins().ocr().read().is_builtin_tesseract(&backend) {
                         super::number_recovery::prepare_read(
                             config_clone,
                             number_config,
@@ -401,7 +439,7 @@ impl PageOcrContext<'_> {
                     && lazy_pdf_render_state.is_some()
                     && !has_layout_detections
                     && !has_stored_scan
-                    && get_ocr_backend_registry().read().is_builtin_tesseract(&backend)
+                    && config.plugins().ocr().read().is_builtin_tesseract(&backend)
                 {
                     let mut config = ensure_elements_enabled(&config_clone);
                     if let Some(elements) = config.element_config.as_mut() {
@@ -411,7 +449,7 @@ impl PageOcrContext<'_> {
                 } else {
                     config_clone
                 };
-                let original_config = ocr_config_owned.clone();
+                let original_config = config.ocr_for_page(&ocr_config_owned, page_index_offset + *page_idx);
                 // No PDF `/Rotate` is ever known without the `pdf` feature (`page_rotation_degrees`
                 // is always `0` above in that build), so there is nothing to correct upright.
                 #[cfg(feature = "pdf")]
@@ -451,7 +489,7 @@ impl PageOcrContext<'_> {
                 if matches!(
                     recognition_recovery,
                     super::orientation_retry::RecognitionRecovery::MixedPage { .. }
-                ) && !get_ocr_backend_registry().read().is_builtin_tesseract(&backend)
+                ) && !config.plugins().ocr().read().is_builtin_tesseract(&backend)
                 {
                     recognition_recovery = super::orientation_retry::RecognitionRecovery::Table;
                 }
@@ -487,7 +525,7 @@ impl PageOcrContext<'_> {
                 let retained_source_bytes = retained_ocr_source_bytes(image_data, &upright_data, retained_pixels);
                 #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
                 let ordered_raster = (try_tall_source
-                    && super::tall_source::augmentation::supports_run(base_ocr_config, *height)
+                    && super::tall_source::augmentation::supports_run(*height)
                     && total_pages == 1
                     && page_index_offset == 0
                     && idx == 0
@@ -506,14 +544,15 @@ impl PageOcrContext<'_> {
                     && correction_degrees == 0
                     && base_ocr_config.auto_rotate.is_none()
                     && base_ocr_config.tesseract_config.is_none()
-                    && base_ocr_config.effective_tesseract_language().as_slice() == ["eng"];
+                    && base_ocr_config.preprocessing.is_none()
+                    && base_ocr_config.tesseract_languages().as_slice() == ["eng"];
                 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
                 let observe_paint_frame = ocr_output_thresholds.prune_symbol_noise_lines
                     && lazy_pdf_render_state.is_some()
                     && !has_layout_detections
                     && !has_stored_scan
                     && correction_degrees == 0
-                    && get_ocr_backend_registry().read().is_builtin_tesseract(&backend);
+                    && config.plugins().ocr().read().is_builtin_tesseract(&backend);
                 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
                 let probe_reads = page_ocr_hints.as_ref().and_then(|hints| hints.probe_reads.clone());
                 #[cfg(all(
@@ -528,9 +567,10 @@ impl PageOcrContext<'_> {
                     && page_rotation_degrees == 0
                     && correction_degrees == 0
                     && super::column_retry::request_admits_retry(config, base_ocr_config)
-                    && get_ocr_backend_registry().read().is_builtin_tesseract(&backend)
+                    && config.plugins().ocr().read().is_builtin_tesseract(&backend)
                     && xobject_document.is_none_or(|pdf| pdf.page_count().ok() == Some(1)))
                 .then(|| upright_data.ocr_page());
+                let plugins = std::sync::Arc::clone(config.plugins());
                 let task = crate::engine::seams::inherit_progress(async move {
                     if cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
                         return PageRead::failed(
@@ -541,6 +581,7 @@ impl PageOcrContext<'_> {
                         );
                     }
                     let (original_config, config_clone) = match crate::extractors::image::reserve_retained_ocr_raster(
+                        &plugins,
                         &backend_clone,
                         (original_config, config_clone),
                         retained_source_bytes,
@@ -559,12 +600,24 @@ impl PageOcrContext<'_> {
                     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
                     let read_config = &config_clone;
                     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+                    let (original_read, effective_read, geometry) = primary_read_configs(
+                        &original_config,
+                        read_config,
+                        retry.as_ref().map(|(retry, _)| (&**retry, &config_clone)),
+                        caption_raster.is_some(),
+                        ordered_raster.is_some()
+                            || observe_detached_frame
+                            || observe_number_frame
+                            || observe_paint_frame,
+                    );
+                    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
                     let read = super::read_reuse::read(
                         probe_reads.as_ref().filter(|_| primary_config.is_none()),
                         super::read_reuse::ReadIdentity {
+                            plugins: &plugins,
                             page: (page_index_offset + idx + 1) as u32,
                             backend: &backend_clone,
-                            configs: (&original_config, read_config),
+                            configs: (&original_read, &effective_read),
                             whole_page_raster,
                             correction_degrees,
                         },
@@ -572,10 +625,11 @@ impl PageOcrContext<'_> {
                         cancel_token.as_ref(),
                         |data| {
                             crate::extractors::image::process_whole_page_ocr_with_sparse_retry(
+                                &plugins,
                                 &backend_clone,
                                 data,
-                                &original_config,
-                                read_config,
+                                &original_read,
+                                &effective_read,
                                 crate::extractors::image::SparseRetryPolicy {
                                     whole_page_raster,
                                     allow_standard_retry: false,
@@ -586,6 +640,7 @@ impl PageOcrContext<'_> {
                     );
                     #[cfg(not(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32"))))]
                     let read = crate::extractors::image::process_whole_page_ocr_with_sparse_retry(
+                        &plugins,
                         &backend_clone,
                         upright_data.ocr_page(),
                         &original_config,
@@ -597,25 +652,11 @@ impl PageOcrContext<'_> {
                         cancel_token.as_ref(),
                     );
                     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-                    let primary = async {
-                        if let Some((retry, _)) = &retry {
-                            retry.read_primary(&config_clone, read).await
-                        } else {
-                            read.await
-                        }
-                    };
-                    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-                    let (result, scale_only, inventory) = if caption_raster.is_some() {
-                        crate::ocr::preprocessing::geometry_evidence::observe_with_word_inventory(primary).await
-                    } else if ordered_raster.is_some()
-                        || observe_detached_frame
-                        || observe_number_frame
-                        || observe_paint_frame
-                    {
-                        let (result, scale_only) = crate::ocr::preprocessing::geometry_evidence::observe(primary).await;
-                        (result, scale_only, None)
-                    } else {
-                        (primary.await, false, None)
+                    let (result, scale_only, inventory) = {
+                        let result = read.await;
+                        let scale_only = geometry.as_ref().is_some_and(|evidence| evidence.scale_only());
+                        let inventory = geometry.as_ref().and_then(|evidence| evidence.word_inventory());
+                        (result, scale_only, inventory)
                     };
                     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
                     let paint_read = (observe_paint_frame && scale_only)
@@ -710,6 +751,7 @@ impl PageOcrContext<'_> {
                     ))]
                     let (result, column_order) = match (column_raster, result) {
                         (Some(raster), Ok(baseline)) if !detached_frame_read => super::column_retry::retry(
+                            &plugins,
                             baseline,
                             &backend_clone,
                             raster,
@@ -760,9 +802,42 @@ impl PageOcrContext<'_> {
                         background,
                     }
                 });
+                // A read that fails once the deadline has passed was cut off by it, so the page
+                // counts as unread. The task notes this as it ends: a later join could not. ~keep
+                #[cfg(feature = "pdf")]
+                let task = {
+                    let deadline_token = stop_token.cloned();
+                    async move {
+                        let read = task.await;
+                        let failed =
+                            matches!(&read.result, Err(error) if !matches!(error, crate::XbergError::Cancelled));
+                        let cut_off = failed && deadline_token.is_some_and(|token| token.deadline_elapsed());
+                        (read, cut_off)
+                    }
+                };
                 join_set.spawn(crate::core::extractor::cacheability::inherit(task));
             }
-            while let Some(join_result) = join_set.join_next().await {
+            #[cfg(feature = "pdf")]
+            let mut abandon_at = None;
+            loop {
+                // A page without a result when this loop ends is unread. ~keep
+                #[cfg(feature = "pdf")]
+                let join_result = match next_page_task(&mut join_set, stop_token, &mut abandon_at).await {
+                    NextPageTask::Finished(join_result) => join_result,
+                    NextPageTask::Cancelled => return Err(crate::XbergError::Cancelled.into()),
+                    NextPageTask::Abandoned | NextPageTask::Drained => break,
+                };
+                #[cfg(not(feature = "pdf"))]
+                let Some(join_result) = join_set.join_next().await else {
+                    break;
+                };
+                let joined = join_result.map_err(crate::core::runtime::join_error)?;
+                #[cfg(feature = "pdf")]
+                let (joined, cut_off) = joined;
+                #[cfg(feature = "pdf")]
+                if cut_off {
+                    continue;
+                }
                 let PageRead {
                     page_idx,
                     correction_degrees,
@@ -784,10 +859,7 @@ impl PageOcrContext<'_> {
                     paint_frame,
                     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                     background,
-                } = join_result.map_err(|e| crate::XbergError::Plugin {
-                    message: format!("OCR task panicked: {}", e),
-                    plugin_name: "ocr".to_string(),
-                })?;
+                } = joined;
                 if matches!(&ocr_result, Err(crate::XbergError::Cancelled)) {
                     return Err(crate::XbergError::Cancelled.into());
                 }
@@ -821,12 +893,18 @@ impl PageOcrContext<'_> {
                             .as_ref()
                             .map(|(pdf, _, _)| (pdf.as_ref(), page_idx))
                             .or_else(|| xobject_document.map(|pdf| (pdf, page_index_offset + page_idx)))
+                        && !skip_optional_read_at_limit(
+                            config,
+                            content,
+                            detached_page.is_some(),
+                            &mut page_failure_warnings,
+                        )
                     {
                         tall_source_used |= super::tall_source::try_replace(
                             document,
                             &backend,
                             config,
-                            base_ocr_config,
+                            &config.ocr_for_page(base_ocr_config, page_index_offset + page_idx),
                             source,
                             &encoded[page_idx - batch_start],
                         )
@@ -949,6 +1027,7 @@ impl PageOcrContext<'_> {
                 #[cfg(not(feature = "pdf"))]
                 let prefer_single_block = false;
                 let config_for_page = ocr_config_with_page_rotation_hint(
+                    config.plugins(),
                     &ocr_config_owned,
                     page_rotation_degrees,
                     source_dpi,
@@ -956,10 +1035,12 @@ impl PageOcrContext<'_> {
                     prefer_single_block,
                     has_layout_detections,
                 );
-                let config_for_page = crate::core::config::ocr::with_page_number_hint(
+                let mut config_for_page = crate::core::config::ocr::with_page_number_hint(
+                    config.plugins(),
                     &config_for_page,
                     u32::try_from(page_index_offset + *page_idx + 1).unwrap_or(u32::MAX),
                 );
+                config.stamp_ocr_call_allowance(config_for_page.to_mut(), page_index_offset + *page_idx);
                 #[cfg(feature = "pdf")]
                 let (upright_data, upright_width, upright_height, correction_degrees) = upright_raster_for_backend(
                     image_data,
@@ -973,7 +1054,7 @@ impl PageOcrContext<'_> {
                 let (upright_data, upright_width, upright_height, correction_degrees) =
                     (image_data.clone(), *width, *height, 0u32);
                 // Route token cancellation through the same terminal result check as backend cancellation. ~keep
-                let ocr_result = if config.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
+                let ocr_result = if config.runtime.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
                     Err(crate::XbergError::Cancelled)
                 } else {
                     #[cfg(not(target_arch = "wasm32"))]
@@ -985,11 +1066,16 @@ impl PageOcrContext<'_> {
                                 .map_or(0, |image| image.as_bytes().len());
                             let retained = retained_ocr_source_bytes(image_data, &upright_data, retained_pixels);
                             let (original, effective) = crate::extractors::image::reserve_retained_ocr_raster(
+                                config.plugins(),
                                 &backend,
-                                (ocr_config_owned.clone(), config_for_page.as_ref().clone()),
+                                (
+                                    config.ocr_for_page(&ocr_config_owned, page_index_offset + *page_idx),
+                                    config_for_page.as_ref().clone(),
+                                ),
                                 retained,
                             )?;
                             crate::extractors::image::process_whole_page_ocr_with_sparse_retry(
+                                config.plugins(),
                                 &backend,
                                 upright_data.ocr_page(),
                                 &original,
@@ -998,7 +1084,7 @@ impl PageOcrContext<'_> {
                                     whole_page_raster,
                                     allow_standard_retry: false,
                                 },
-                                config.cancel_token.as_ref(),
+                                config.runtime.cancel_token.as_ref(),
                             )
                             .await
                         }
@@ -1149,7 +1235,7 @@ impl PageOcrContext<'_> {
                 #[cfg(feature = "pdf")]
                 paragraph_rasters,
                 #[cfg(feature = "pdf")]
-                half_turned_pages,
+                page_turns,
                 public_ocr_pages,
                 ocr_page_heights,
                 pages_text_claimed_by_tables,
@@ -1245,6 +1331,7 @@ impl PageOcrContext<'_> {
                 upright_correction: batch_upright_correction,
                 results: batch_ocr_results,
                 errors: batch_page_errors,
+                unrecovered_at_limit: Vec::new(),
                 #[cfg(all(
                     feature = "ocr",
                     feature = "layout-detection",
@@ -1270,5 +1357,65 @@ impl PageOcrContext<'_> {
                 paint_frames,
             },
         ))
+    }
+}
+
+#[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+mod tests {
+    use super::super::orientation_retry::OrientationRetry;
+    use super::primary_read_configs;
+    use crate::core::config::{ExtractionConfig, OcrConfig};
+    use crate::ocr::preprocessing::{ReadObservations, geometry_evidence::WordInventory};
+
+    #[test]
+    fn a_primary_page_read_carries_the_observer_and_capture_on_copies() {
+        let retry = OrientationRetry::new(&ExtractionConfig::default(), Default::default());
+        let original = OcrConfig::default();
+        let effective = OcrConfig::default();
+
+        for (word_inventory, geometry_only) in [(true, false), (true, true), (false, true)] {
+            for copy in 0..2 {
+                let (original_read, effective_read, geometry) = primary_read_configs(
+                    &original,
+                    &effective,
+                    Some((&retry, &effective)),
+                    word_inventory,
+                    geometry_only,
+                );
+                let geometry = geometry.expect("a condition asks for an observer");
+                let reads = [original_read, effective_read];
+                reads[copy]
+                    .read_runtime
+                    .geometry
+                    .as_ref()
+                    .expect("the read carries the observer")
+                    .absorb(&ReadObservations {
+                        deskews: vec![true],
+                        word_inventories: vec![(7, 0)],
+                    });
+                assert!(geometry.scale_only(), "the read reports to the returned observer");
+                assert_eq!(
+                    geometry
+                        .word_inventory()
+                        .map(|WordInventory { count, skipped }| (count, skipped)),
+                    word_inventory.then_some((7, 0))
+                );
+                #[cfg(auto_rotate)]
+                for read in &reads {
+                    assert!(matches!(
+                        read.read_runtime.orientation_capture,
+                        Some(crate::ocr::tesseract_backend::orientation_evidence::Capture::Primary)
+                    ));
+                }
+            }
+        }
+
+        let (original_read, effective_read, geometry) = primary_read_configs(&original, &effective, None, false, false);
+        assert!(geometry.is_none());
+        for read in [&original_read, &effective_read, &original, &effective] {
+            assert!(read.read_runtime.geometry.is_none());
+            #[cfg(auto_rotate)]
+            assert!(read.read_runtime.orientation_capture.is_none());
+        }
     }
 }

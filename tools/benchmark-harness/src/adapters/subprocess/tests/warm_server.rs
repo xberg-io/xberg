@@ -32,6 +32,8 @@ for line in sys.stdin:
     request_id = request.get("_request_id")
     if mode == "hang":
         time.sleep(60)
+    if mode == "die_on_first" or (mode == "die_on_second" and not first_request):
+        os._exit(3)
     if mode == "hang_once" and not os.path.exists(hang_marker):
         open(hang_marker, "w").write("1")
         time.sleep(60)
@@ -657,5 +659,21 @@ fn the_declared_timing_regime_decides_whether_a_warm_server_attaches() {
             "{name}"
         );
         assert_eq!(adapter.timing_regime(), expected, "{name}");
+    }
+}
+
+/// A server that dies during a request is the extractor crashing, whether the death hits the
+/// discarded warmup or the measured request.
+#[tokio::test]
+async fn warm_server_death_during_a_request_is_a_framework_error() {
+    for mode in ["die_on_first", "die_on_second"] {
+        let fixture = fixture(mode);
+        let adapter = single_adapter(&fixture, mode);
+
+        let result = extract(&adapter, &fixture.document, Duration::from_secs(10)).await;
+
+        assert!(!result.success, "{mode}");
+        assert_eq!(result.error_kind, ErrorKind::FrameworkError, "{mode}");
+        adapter.teardown().await.unwrap();
     }
 }

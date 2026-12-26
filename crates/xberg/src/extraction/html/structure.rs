@@ -7,16 +7,32 @@
 
 use ahash::AHashMap;
 
+use crate::cancellation::CancellationToken;
+use crate::extractors::security::SecurityLimits;
 use crate::types::builder::{self, DocumentStructureBuilder};
 use crate::types::document_structure::{DocumentStructure, NodeIndex, TextAnnotation};
 
 /// `<tag>` open/close dispatch, split out to keep this file under the line-count limit.
 mod tag_handlers;
 
-/// Build a `DocumentStructure` from raw HTML.
+/// Build a `DocumentStructure` from raw HTML under the default table cell limit.
+#[cfg(test)]
 pub(crate) fn build_document_structure(html: &str) -> DocumentStructure {
+    build_document_structure_within(html, &SecurityLimits::default(), None)
+}
+
+/// Build a `DocumentStructure` from raw HTML. A table whose spans imply more than
+/// `limits.max_table_cells` cells keeps its text and drops the spans. Equations are converted
+/// under `limits` and are left out once `cancel` is cancelled.
+pub(crate) fn build_document_structure_within(
+    html: &str,
+    limits: &SecurityLimits,
+    cancel: Option<&CancellationToken>,
+) -> DocumentStructure {
     let mut builder = DocumentStructureBuilder::new().source_format("html");
     let mut walker = HtmlWalker::new(html, &mut builder);
+    walker.limits = limits.clone();
+    walker.cancel = cancel.cloned();
     walker.walk();
     builder.build()
 }
@@ -69,6 +85,7 @@ struct TableAccumulator {
     current_is_header: bool,
     in_row: bool,
     in_cell: bool,
+    in_thead: bool,
 }
 
 impl TableAccumulator {
@@ -82,6 +99,7 @@ impl TableAccumulator {
             current_is_header: false,
             in_row: false,
             in_cell: false,
+            in_thead: false,
         }
     }
 
@@ -184,6 +202,9 @@ struct HtmlWalker<'a, 'b> {
     list_stack: Vec<ListContext>,
     in_list_item: bool,
     list_item_text: String,
+    /// The list stack that each open `<blockquote>` set aside, innermost last. A list inside a
+    /// quote is the quote's own, not a sublist of the list around it.
+    suspended_lists: Vec<Vec<ListContext>>,
     def_list: Option<DefListContext>,
     in_dt: bool,
     in_dd: bool,
@@ -200,6 +221,10 @@ struct HtmlWalker<'a, 'b> {
     head_end: Option<usize>,
 
     pending_classes: Option<String>,
+    limits: SecurityLimits,
+    /// Read by the equation conversion only.
+    #[cfg_attr(not(feature = "office"), allow(dead_code))]
+    cancel: Option<CancellationToken>,
 }
 
 impl<'a, 'b> HtmlWalker<'a, 'b> {
@@ -218,6 +243,7 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             list_stack: Vec::new(),
             in_list_item: false,
             list_item_text: String::new(),
+            suspended_lists: Vec::new(),
             def_list: None,
             in_dt: false,
             in_dd: false,
@@ -229,6 +255,8 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             missing_close_tags: Vec::new(),
             head_end: None,
             pending_classes: None,
+            limits: SecurityLimits::default(),
+            cancel: None,
         }
     }
 
@@ -334,19 +362,17 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         let has_spans = rows.iter().any(|r| r.iter().any(|c| c.col_span > 1 || c.row_span > 1));
 
         if !has_spans {
-            let simple: Vec<Vec<String>> = rows
-                .iter()
-                .map(|r| r.iter().map(|c| c.text.clone()).collect())
-                .collect();
-            self.builder.push_table_from_cells(&simple, None, true);
+            self.emit_table_without_spans(rows);
             return;
         }
 
+        let max_cols = self.limits.max_table_cells / rows.len().max(1);
         let mut grid_cells = Vec::new();
-        let cols = crate::extraction::grid_flatten::resolve_span_grid(
+        let cols = crate::extraction::grid_flatten::resolve_span_grid_within(
             rows,
             |c| c.col_span,
             |c| c.row_span,
+            max_cols,
             |row_idx, col, cell| {
                 grid_cells.push(GridCell {
                     content: cell.text.clone(),
@@ -362,12 +388,28 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             },
         );
 
+        // A grid wider than the cell limit keeps every cell's text and drops the spans. ~keep
+        if cols as usize > max_cols {
+            self.emit_table_without_spans(rows);
+            return;
+        }
+
         let grid = TableGrid {
             rows: num_rows,
             cols,
             cells: grid_cells,
         };
         self.builder.push_table(grid, None, None);
+    }
+
+    /// Push the cells of `rows` as they are written, one per column.
+    fn emit_table_without_spans(&mut self, rows: &[Vec<CellMeta>]) {
+        let simple: Vec<Vec<String>> = rows
+            .iter()
+            .map(|r| r.iter().map(|c| c.text.clone()).collect())
+            .collect();
+        let has_header = rows.first().is_some_and(|row| row.iter().any(|cell| cell.is_header));
+        self.builder.push_table_from_cells(&simple, None, has_header);
     }
 
     fn push_inline(&mut self, kind: InlineKind) {
@@ -445,9 +487,9 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
     }
 
     fn flush_paragraph(&mut self) {
-        let text = normalize_whitespace(&self.text_buf);
+        let mut annotations = std::mem::take(&mut self.annotations);
+        let text = normalize_annotated(&self.text_buf, &mut annotations);
         if !text.is_empty() {
-            let annotations = std::mem::take(&mut self.annotations);
             let idx = self.builder.push_paragraph(&text, annotations, None, None);
             if let Some(classes) = self.pending_classes.take() {
                 let mut attrs = AHashMap::new();
@@ -458,6 +500,18 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         self.text_buf.clear();
         self.annotations.clear();
         self.inline_stack.clear();
+    }
+
+    /// The node of the innermost open list that a sublist or quote written here belongs to, or
+    /// `None` outside a list.
+    fn list_parent(&self) -> Option<NodeIndex> {
+        self.list_stack.last().map(|ctx| {
+            if ctx.item_open {
+                ctx.last_item_idx.unwrap_or(ctx.node_idx)
+            } else {
+                ctx.node_idx
+            }
+        })
     }
 
     /// Create the `List` node for a `<ul>`/`<ol>` start tag, parented at the level the
@@ -473,14 +527,7 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
     /// another `<ul>` with no `<li>` open. Both fall back to the enclosing `List` node,
     /// which keeps the sublist inside the list subtree without minting an empty item.
     fn push_list_node(&mut self, ordered: bool) -> NodeIndex {
-        let parent = self.list_stack.last().map(|ctx| {
-            if ctx.item_open {
-                ctx.last_item_idx.unwrap_or(ctx.node_idx)
-            } else {
-                ctx.node_idx
-            }
-        });
-        match parent {
+        match self.list_parent() {
             Some(parent_idx) => self.builder.push_nested_list(parent_idx, ordered, None),
             None => self.builder.push_list(ordered, None),
         }
@@ -500,8 +547,8 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             return;
         }
         self.in_list_item = false;
-        let text = normalize_whitespace(&self.list_item_text);
-        let annotations = std::mem::take(&mut self.annotations);
+        let mut annotations = std::mem::take(&mut self.annotations);
+        let text = normalize_annotated(&self.list_item_text, &mut annotations);
         if !text.is_empty()
             && let Some(list_idx) = self.list_stack.last().map(|ctx| ctx.node_idx)
         {
@@ -544,10 +591,12 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
 /// feature). Returns `None` if the fragment fails to parse, converts to empty
 /// output, or the security budget is exhausted on hostile input.
 #[cfg(feature = "office")]
-fn convert_math_subtree_to_latex(raw_xml: &str) -> Option<String> {
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(
-        &crate::extractors::security::SecurityLimits::default(),
-    );
+fn convert_math_subtree_to_latex(
+    raw_xml: &str,
+    limits: &SecurityLimits,
+    cancel: Option<&CancellationToken>,
+) -> Option<String> {
+    let mut budget = crate::extractors::security::SecurityBudget::from_limits(limits).with_cancel(cancel);
     crate::extraction::mathml::convert_mathml_str_to_latex(raw_xml, &mut budget)
         .ok()
         .filter(|latex| !latex.trim().is_empty())
@@ -556,7 +605,11 @@ fn convert_math_subtree_to_latex(raw_xml: &str) -> Option<String> {
 /// The `mathml` converter lives behind the `office` feature; without it, `math`
 /// elements are dropped rather than mangled into stray inline text.
 #[cfg(not(feature = "office"))]
-fn convert_math_subtree_to_latex(_raw_xml: &str) -> Option<String> {
+fn convert_math_subtree_to_latex(
+    _raw_xml: &str,
+    _limits: &SecurityLimits,
+    _cancel: Option<&CancellationToken>,
+) -> Option<String> {
     None
 }
 
@@ -740,10 +793,18 @@ fn push_numeric_entity_or_literal(entity: &str, out: &mut String) {
 /// `<br>` tag handling. These are converted to real newlines in the output
 /// while all other whitespace (including source HTML newlines) is collapsed.
 fn normalize_whitespace(s: &str) -> String {
+    normalize_annotated(s, &mut Vec::new())
+}
+
+/// [`normalize_whitespace`], moving `annotations` from offsets in `s` to offsets in the result.
+/// An annotation that covers only whitespace is removed.
+fn normalize_annotated(s: &str, annotations: &mut Vec<TextAnnotation>) -> String {
+    // Where each visible character of `s` starts, and where it lands in the result. ~keep
+    let mut moved: Vec<(usize, usize, usize)> = Vec::new();
     let mut out = String::with_capacity(s.len());
     let mut last_was_space = true;
 
-    for c in s.chars() {
+    for (at, c) in s.char_indices() {
         if c == '\x01' {
             while out.ends_with(' ') {
                 out.pop();
@@ -756,6 +817,9 @@ fn normalize_whitespace(s: &str) -> String {
                 last_was_space = true;
             }
         } else {
+            if !annotations.is_empty() {
+                moved.push((at, out.len(), out.len() + c.len_utf8()));
+            }
             out.push(c);
             last_was_space = false;
         }
@@ -763,6 +827,16 @@ fn normalize_whitespace(s: &str) -> String {
     if out.ends_with(' ') {
         out.pop();
     }
+    annotations.retain_mut(|annotation| {
+        let first = moved.partition_point(|&(at, ..)| at < annotation.start as usize);
+        let past = moved.partition_point(|&(at, ..)| at < annotation.end as usize);
+        if first >= past {
+            return false;
+        }
+        annotation.start = moved[first].1 as u32;
+        annotation.end = moved[past - 1].2 as u32;
+        true
+    });
     out
 }
 

@@ -2,7 +2,7 @@
 
 421
 
-series; at any rate the proof of ? 185 fails completely, as it depended essen-$P_{v_{n}}$ $P_{w_{n}}$ tially on the convergence of and separately. We shall see in a moment that this conjecture is well founded, and that the theorem is not true for series such as we are now considering.
+series; at any rate the proof of ? 185 fails completely, as it depended essen- $P_{v_{n}}$ $P_{w_{n}}$ tially on the convergence of and separately. We shall see in a moment that this conjecture is well founded, and that the theorem is not true for series such as we are now considering.
 
 187. **Tests of convergence for conditionally convergent series.**
 

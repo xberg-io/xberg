@@ -43,6 +43,17 @@ pub enum ProcessingStage {
     Late,
 }
 
+/// What the pipeline does when a post-processor returns an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(alef, alef(skip))]
+pub enum FailurePolicy {
+    /// Record a processing warning and continue with the remaining processors.
+    #[default]
+    Warn,
+    /// Fail the extraction with the processor's error.
+    Fatal,
+}
+
 /// Trait for post-processor plugins.
 ///
 /// Post-processors transform or enrich extraction results after the initial
@@ -62,10 +73,21 @@ pub enum ProcessingStage {
 ///
 /// Within each stage, processors are executed in registration order.
 ///
+/// # Text And Output Formats
+///
+/// A processor sees the extracted plain text in `content`. The requested output format is
+/// rendered before the processors run and replaces `content` after the last one. A processor
+/// that edits `content` therefore drops the rendering: the result keeps the edited plain text,
+/// sets `output_format_downgraded`, and records an `output_format` warning. Processors written
+/// in a binding language cannot edit the rendering, so any edit of theirs to `content` does
+/// this.
+///
 /// # Error Handling
 ///
-/// Post-processor errors are non-fatal by default - they're captured in metadata
-/// and execution continues. To make errors fatal, return an error from `process()`.
+/// The processor declares what its errors mean through [`PostProcessor::failure_policy`];
+/// the error variant plays no part. Under [`FailurePolicy::Warn`], the default, an error
+/// is recorded in `processing_warnings` and execution continues. Under
+/// [`FailurePolicy::Fatal`] it fails the extraction.
 ///
 /// # Thread Safety
 ///
@@ -123,12 +145,12 @@ pub trait PostProcessor: Plugin {
     ///
     /// # Returns
     ///
-    /// `Ok(())` if processing succeeded, `Err(...)` for fatal failures.
+    /// `Ok(())` if processing succeeded, `Err(...)` otherwise.
     ///
     /// # Errors
     ///
-    /// Return errors for fatal processing failures. Non-fatal errors should be
-    /// captured in metadata directly on the result.
+    /// Return an error when processing fails. [`PostProcessor::failure_policy`] decides
+    /// whether it fails the extraction or becomes a processing warning.
     ///
     /// # Performance
     ///
@@ -268,21 +290,6 @@ pub trait PostProcessor: Plugin {
         true
     }
 
-    /// Optional: Estimate processing time in milliseconds.
-    ///
-    /// Used for logging and debugging. Defaults to 0 (unknown).
-    ///
-    /// # Arguments
-    ///
-    /// * `result` - The extraction result to estimate for
-    ///
-    /// # Returns
-    ///
-    /// Estimated processing time in milliseconds.
-    fn estimated_duration_ms(&self, _result: &ExtractedDocument) -> u64 {
-        0
-    }
-
     /// Execution priority within the processing stage.
     ///
     /// Higher values run first within the same `ProcessingStage`. Defaults to 50.
@@ -290,5 +297,14 @@ pub trait PostProcessor: Plugin {
     /// for high-priority processors that should run early in their stage.
     fn priority(&self) -> i32 {
         50
+    }
+
+    /// What an error from [`PostProcessor::process`] does to the extraction.
+    ///
+    /// Defaults to [`FailurePolicy::Warn`]. Return [`FailurePolicy::Fatal`] when a result
+    /// that skipped this processor must never be returned.
+    #[cfg_attr(alef, alef(skip))]
+    fn failure_policy(&self) -> FailurePolicy {
+        FailurePolicy::Warn
     }
 }

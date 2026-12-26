@@ -309,7 +309,6 @@ fn scan_verdict(page_index: usize, check: impl FnOnce() -> bool) -> bool {
 enum LanguageSource {
     OcrLanguage,
     StageLanguage,
-    TesseractConfig,
 }
 
 /// A Tesseract stage of the route: the models it reads, where they come from, and its position in
@@ -320,17 +319,9 @@ pub(super) struct RouteStage {
     position: usize,
 }
 
-/// Where `effective_tesseract_language_for` takes the languages from: `tesseract_config.language`
-/// only while the language it is given is the default `eng`, otherwise the language itself.
-fn language_source(
-    language: &[String],
-    stage_sets_language: bool,
-    tesseract: Option<&crate::types::TesseractConfig>,
-) -> LanguageSource {
-    let default = language.len() == 1 && language[0] == crate::core::config::ocr::DEFAULT_OCR_LANGUAGE;
-    if default && tesseract.is_some_and(|tesseract| !tesseract.language.is_empty()) {
-        LanguageSource::TesseractConfig
-    } else if stage_sets_language {
+/// The setting a stage's languages were taken from: its own `language`, or `ocr.language`.
+fn language_source(stage_sets_language: bool) -> LanguageSource {
+    if stage_sets_language {
         LanguageSource::StageLanguage
     } else {
         LanguageSource::OcrLanguage
@@ -357,10 +348,11 @@ fn route(ocr: &crate::OcrConfig) -> Option<Vec<RouteStage>> {
         return None;
     }
     let Some(pipeline) = &ocr.pipeline else {
-        return (ocr.backend == "tesseract").then(|| {
+        // Not the stock-profile capability: the languages come from the built-in engine's models. ~keep
+        return crate::plugins::registry::backend_is(&ocr.backend, crate::plugins::registry::TESSERACT).then(|| {
             vec![RouteStage {
-                languages: ocr.effective_tesseract_language(),
-                source: language_source(&ocr.language, false, ocr.tesseract_config.as_ref()),
+                languages: ocr.tesseract_languages(),
+                source: LanguageSource::OcrLanguage,
                 position: 0,
             }]
         });
@@ -368,7 +360,7 @@ fn route(ocr: &crate::OcrConfig) -> Option<Vec<RouteStage>> {
     if !pipeline
         .stages
         .iter()
-        .all(|stage| stage.backend.eq_ignore_ascii_case("tesseract"))
+        .all(|stage| crate::plugins::registry::backend_is(&stage.backend, crate::plugins::registry::TESSERACT))
     {
         return None;
     }
@@ -381,11 +373,7 @@ fn route(ocr: &crate::OcrConfig) -> Option<Vec<RouteStage>> {
             let inputs = StageModelInputs::new(ocr, stage);
             RouteStage {
                 languages: inputs.languages(),
-                source: language_source(
-                    stage.language.as_deref().unwrap_or(&ocr.language),
-                    stage.language.is_some(),
-                    inputs.tesseract(),
-                ),
+                source: language_source(stage.language.is_some()),
                 position,
             }
         })
@@ -623,7 +611,6 @@ fn where_to_add(stage: &RouteStage) -> String {
             "the language of the first stage of ocr.pipeline".into()
         }
         LanguageSource::StageLanguage => format!("the language of stage {} of ocr.pipeline", stage.position + 1),
-        LanguageSource::TesseractConfig => "tesseract_config.language".into(),
         LanguageSource::OcrLanguage => "ocr.language".into(),
     }
 }
@@ -707,7 +694,7 @@ pub(super) fn retain_unreadable_script_pages(
     let Some(route) = route(ocr) else {
         return Vec::new();
     };
-    let document = match super::pdf_reopen(config).open(content.clone()) {
+    let document = match super::pdf_reopen(config).open_shared(content) {
         Ok(document) => document,
         Err(error) => {
             tracing::debug!(%error, "script evidence skipped: the PDF could not be opened to check for pictures");
@@ -860,7 +847,7 @@ pub(super) fn native_script_pages(
     if candidates.is_empty() {
         return Vec::new();
     }
-    let Ok(document) = super::pdf_reopen(config).open(content.clone()) else {
+    let Ok(document) = super::pdf_reopen(config).open_shared(content) else {
         return Vec::new();
     };
     candidates
@@ -1440,44 +1427,36 @@ mod tests {
         }
     }
 
-    fn with_tesseract_language(config: &mut ExtractionConfig, language: &str) {
-        config.ocr.as_mut().unwrap().tesseract_config =
-            Some(serde_json::from_value(serde_json::json!({"language": [language]})).unwrap());
+    fn with_ocr_language(config: &mut ExtractionConfig, language: &str) {
+        config.ocr.as_mut().unwrap().language = langs(&[language]);
     }
 
     #[test]
-    fn the_stage_languages_follow_the_runner_through_the_tesseract_config() {
-        // The parent `tesseract_config.language` names `khm` when the stage names none.
+    fn the_stage_languages_follow_the_runner() {
+        // `ocr.language` names `khm` when the stage names none.
         let mut inherited = pipeline_config(serde_json::json!({"stages": [{"backend": "tesseract", "priority": 100}]}));
-        with_tesseract_language(&mut inherited, "khm");
+        with_ocr_language(&mut inherited, "khm");
         let (decision, warnings) = run(&[KHMER_MARKED], ONE_PAGE, &inherited);
         assert_eq!(decision.failing_pages, [1]);
         assert!(warnings.is_empty());
 
-        // The stage `tesseract_config.language` wins over a parent that names another model.
+        // The stage `language` wins over an `ocr.language` that names another model.
         let mut own = pipeline_config(serde_json::json!({"stages": [
-            {"backend": "tesseract", "priority": 100, "tesseract_config": {"language": ["khm"]}},
+            {"backend": "tesseract", "priority": 100, "language": ["khm"]},
         ]}));
-        with_tesseract_language(&mut own, "deu");
+        with_ocr_language(&mut own, "deu");
         let (decision, warnings) = run(&[KHMER_MARKED], ONE_PAGE, &own);
         assert_eq!(decision.failing_pages, [1]);
         assert!(warnings.is_empty());
 
-        // Without a pipeline the parent `tesseract_config.language` is read too.
-        let mut plain = config_with(&["eng"]);
-        with_tesseract_language(&mut plain, "khm");
-        let (decision, warnings) = run(&[KHMER_MARKED], ONE_PAGE, &plain);
-        assert_eq!(decision.failing_pages, [1]);
-        assert!(warnings.is_empty());
-
-        // A stage `language` is read before any `tesseract_config.language`, which then names the loser.
         let mut stage_language = pipeline_config(serde_json::json!({"stages": [
             {"backend": "tesseract", "priority": 100, "language": ["deu"]},
         ]}));
-        with_tesseract_language(&mut stage_language, "khm");
+        with_ocr_language(&mut stage_language, "khm");
         let (decision, warnings) = run(&[KHMER_MARKED], ONE_PAGE, &stage_language);
         assert!(decision.failing_pages.is_empty());
         assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].message.contains("(deu"), "{}", warnings[0].message);
     }
 
     #[test]
@@ -1529,41 +1508,6 @@ mod tests {
     }
 
     #[test]
-    fn the_warning_names_tesseract_config_when_the_shown_languages_came_from_it() {
-        let mut inherited = pipeline_config(serde_json::json!({"stages": [{"backend": "tesseract", "priority": 100}]}));
-        with_tesseract_language(&mut inherited, "deu");
-        let mut plain = config_with(&["eng"]);
-        with_tesseract_language(&mut plain, "deu");
-        let mut stage_eng = pipeline_config(serde_json::json!({"stages": [
-            {"backend": "tesseract", "priority": 100, "language": ["eng"]},
-        ]}));
-        with_tesseract_language(&mut stage_eng, "deu");
-        let mut stage_language = pipeline_config(serde_json::json!({"stages": [
-            {"backend": "tesseract", "priority": 100, "language": ["fra"]},
-        ]}));
-        with_tesseract_language(&mut stage_language, "deu");
-        let sidecar = scan_with_sidecar();
-        for content in [ONE_PAGE, sidecar.as_slice()] {
-            for config in [&inherited, &plain, &stage_eng] {
-                let (_, warnings) = run(&[KHMER_MARKED], content, config);
-                assert_eq!(warnings.len(), 1);
-                assert!(warnings[0].message.contains("(deu"), "{}", warnings[0].message);
-                assert!(
-                    warnings[0].message.contains("tesseract_config.language"),
-                    "{}",
-                    warnings[0].message
-                );
-            }
-            let (_, warnings) = run(&[KHMER_MARKED], content, &stage_language);
-            assert!(
-                warnings[0].message.contains("first stage of ocr.pipeline"),
-                "{}",
-                warnings[0].message
-            );
-        }
-    }
-
-    #[test]
     fn the_lost_glyph_clause_names_the_marked_pages_unless_every_kept_page_is_marked() {
         let stage = RouteStage {
             languages: langs(&["eng"]),
@@ -1590,33 +1534,9 @@ mod tests {
     }
 
     #[test]
-    fn language_source_agrees_with_the_branch_the_language_resolution_takes() {
-        let tesseract = |language: &str| -> crate::types::TesseractConfig {
-            serde_json::from_value(serde_json::json!({"language": [language]})).unwrap()
-        };
-        let deu = tesseract("deu");
-        let cases = [
-            (
-                &["eng"][..],
-                false,
-                Some(&deu),
-                LanguageSource::TesseractConfig,
-                &["deu"][..],
-            ),
-            (&["eng"], true, Some(&deu), LanguageSource::TesseractConfig, &["deu"]),
-            (&["fra"], true, Some(&deu), LanguageSource::StageLanguage, &["fra"]),
-            (&["fra"], false, Some(&deu), LanguageSource::OcrLanguage, &["fra"]),
-            (&["eng"], false, None, LanguageSource::OcrLanguage, &["eng"]),
-        ];
-        for (language, stage_sets, config, source, resolved) in cases {
-            let language = langs(language);
-            assert_eq!(language_source(&language, stage_sets, config), source, "{language:?}");
-            assert_eq!(
-                crate::core::config::ocr::effective_tesseract_language_for(&language, config),
-                langs(resolved),
-                "{language:?}"
-            );
-        }
+    fn language_source_names_the_setting_that_holds_the_languages() {
+        assert_eq!(language_source(true), LanguageSource::StageLanguage);
+        assert_eq!(language_source(false), LanguageSource::OcrLanguage);
     }
 
     fn marked_for(pages: &[&str], config: &ExtractionConfig) -> (Vec<u32>, Vec<u32>) {

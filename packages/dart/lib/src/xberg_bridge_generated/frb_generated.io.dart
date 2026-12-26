@@ -65,20 +65,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEmbeddingBackendDartImplPtr;
 
   CrossPlatformFinalizerArg
-  get rust_arc_decrement_strong_count_MetaSchemaPtr => wire
-      ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchemaPtr;
-
-  CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_OcrBackendDartImplPtr => wire
       ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOcrBackendDartImplPtr;
 
   CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_PostProcessorDartImplPtr => wire
       ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPostProcessorDartImplPtr;
-
-  CrossPlatformFinalizerArg
-  get rust_arc_decrement_strong_count_RegistryPtr => wire
-      ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistryPtr;
 
   CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_RendererDartImplPtr => wire
@@ -170,12 +162,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  MetaSchema
-  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchema(
-    dynamic raw,
-  );
-
-  @protected
   OcrBackendDartImpl
   dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOcrBackendDartImpl(
     dynamic raw,
@@ -184,12 +170,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   PostProcessorDartImpl
   dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPostProcessorDartImpl(
-    dynamic raw,
-  );
-
-  @protected
-  Registry
-  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry(
     dynamic raw,
   );
 
@@ -248,12 +228,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  Registry
-  dco_decode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry(
-    dynamic raw,
-  );
-
-  @protected
   RendererDartImpl
   dco_decode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRendererDartImpl(
     dynamic raw,
@@ -290,12 +264,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  MetaSchema
-  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchema(
-    dynamic raw,
-  );
-
-  @protected
   OcrBackendDartImpl
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOcrBackendDartImpl(
     dynamic raw,
@@ -304,12 +272,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   PostProcessorDartImpl
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPostProcessorDartImpl(
-    dynamic raw,
-  );
-
-  @protected
-  Registry
-  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry(
     dynamic raw,
   );
 
@@ -424,12 +386,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  FutureOr<BigInt> Function(ExtractedDocument)
-  dco_decode_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
-    dynamic raw,
-  );
-
-  @protected
   FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)
   dco_decode_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
     dynamic raw,
@@ -478,7 +434,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Map<String, PlatformInt64> dco_decode_Map_String_i_64_None(dynamic raw);
 
   @protected
-  Map<String, List<String>> dco_decode_Map_String_list_String_None(dynamic raw);
+  Map<String, BigInt> dco_decode_Map_String_u_64_None(dynamic raw);
 
   @protected
   ArcDocumentExtractor
@@ -547,12 +503,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  MetaSchema
-  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchema(
-    dynamic raw,
-  );
-
-  @protected
   OcrBackendDartImpl
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOcrBackendDartImpl(
     dynamic raw,
@@ -561,12 +511,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   PostProcessorDartImpl
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPostProcessorDartImpl(
-    dynamic raw,
-  );
-
-  @protected
-  Registry
-  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry(
     dynamic raw,
   );
 
@@ -625,9 +569,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AssetCategory dco_decode_asset_category(dynamic raw);
 
   @protected
-  Attributes dco_decode_attributes(dynamic raw);
-
-  @protected
   AudioMetadata dco_decode_audio_metadata(dynamic raw);
 
   @protected
@@ -641,9 +582,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BibtexMetadata dco_decode_bibtex_metadata(dynamic raw);
-
-  @protected
-  BlockType dco_decode_block_type(dynamic raw);
 
   @protected
   bool dco_decode_bool(dynamic raw);
@@ -709,12 +647,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  FutureOr<BigInt> Function(ExtractedDocument)
-  dco_decode_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
-    dynamic raw,
-  );
-
-  @protected
   FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)
   dco_decode_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
     dynamic raw,
@@ -737,9 +669,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ArchiveMetadata dco_decode_box_autoadd_archive_metadata(dynamic raw);
-
-  @protected
-  Attributes dco_decode_box_autoadd_attributes(dynamic raw);
 
   @protected
   AudioMetadata dco_decode_box_autoadd_audio_metadata(dynamic raw);
@@ -793,9 +722,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CodeMetadata dco_decode_box_autoadd_code_metadata(dynamic raw);
 
   @protected
-  ConcurrencyConfig dco_decode_box_autoadd_concurrency_config(dynamic raw);
-
-  @protected
   ContentFilterConfig dco_decode_box_autoadd_content_filter_config(dynamic raw);
 
   @protected
@@ -822,9 +748,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DbfMetadata dco_decode_box_autoadd_dbf_metadata(dynamic raw);
 
   @protected
-  DjotContent dco_decode_box_autoadd_djot_content(dynamic raw);
-
-  @protected
   DocumentContentEncoding dco_decode_box_autoadd_document_content_encoding(
     dynamic raw,
   );
@@ -842,6 +765,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DocxMetadata dco_decode_box_autoadd_docx_metadata(dynamic raw);
 
   @protected
+  DxfMetadata dco_decode_box_autoadd_dxf_metadata(dynamic raw);
+
+  @protected
   EmailConfig dco_decode_box_autoadd_email_config(dynamic raw);
 
   @protected
@@ -854,18 +780,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EpubMetadata dco_decode_box_autoadd_epub_metadata(dynamic raw);
 
   @protected
-  ErrorMetadata dco_decode_box_autoadd_error_metadata(dynamic raw);
-
-  @protected
   ExcelMetadata dco_decode_box_autoadd_excel_metadata(dynamic raw);
 
   @protected
   ExtractInput dco_decode_box_autoadd_extract_input(dynamic raw);
-
-  @protected
-  ExtractInputWithOptions dco_decode_box_autoadd_extract_input_with_options(
-    dynamic raw,
-  );
 
   @protected
   ExtractedDocument dco_decode_box_autoadd_extracted_document(dynamic raw);
@@ -904,16 +822,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  GeoJsonMetadata dco_decode_box_autoadd_geo_json_metadata(dynamic raw);
+
+  @protected
+  GeoTiffBounds dco_decode_box_autoadd_geo_tiff_bounds(dynamic raw);
+
+  @protected
+  GeoTiffMetadata dco_decode_box_autoadd_geo_tiff_metadata(dynamic raw);
+
+  @protected
   GlmOcrLayoutMode dco_decode_box_autoadd_glm_ocr_layout_mode(dynamic raw);
 
   @protected
   GlmOcrTaskKind dco_decode_box_autoadd_glm_ocr_task_kind(dynamic raw);
 
   @protected
-  HeadingContext dco_decode_box_autoadd_heading_context(dynamic raw);
+  GmlMetadata dco_decode_box_autoadd_gml_metadata(dynamic raw);
 
   @protected
-  HeuristicsError dco_decode_box_autoadd_heuristics_error(dynamic raw);
+  GpxMetadata dco_decode_box_autoadd_gpx_metadata(dynamic raw);
+
+  @protected
+  HeadingContext dco_decode_box_autoadd_heading_context(dynamic raw);
 
   @protected
   HierarchicalBoundingBox dco_decode_box_autoadd_hierarchical_bounding_box(
@@ -931,6 +861,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  IfcMetadata dco_decode_box_autoadd_ifc_metadata(dynamic raw);
+
+  @protected
+  IgesMetadata dco_decode_box_autoadd_iges_metadata(dynamic raw);
 
   @protected
   ImageClassificationConfig dco_decode_box_autoadd_image_classification_config(
@@ -964,6 +900,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JatsMetadata dco_decode_box_autoadd_jats_metadata(dynamic raw);
 
   @protected
+  JupyterCellRendering dco_decode_box_autoadd_jupyter_cell_rendering(
+    dynamic raw,
+  );
+
+  @protected
   KeywordConfig dco_decode_box_autoadd_keyword_config(dynamic raw);
 
   @protected
@@ -992,9 +933,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LlmRateLimitConfig dco_decode_box_autoadd_llm_rate_limit_config(dynamic raw);
-
-  @protected
-  LoadError dco_decode_box_autoadd_load_error(dynamic raw);
 
   @protected
   MeasureData dco_decode_box_autoadd_measure_data(dynamic raw);
@@ -1110,12 +1048,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PptxMetadata dco_decode_box_autoadd_pptx_metadata(dynamic raw);
 
   @protected
-  Preset dco_decode_box_autoadd_preset(dynamic raw);
-
-  @protected
-  PresetSample dco_decode_box_autoadd_preset_sample(dynamic raw);
-
-  @protected
   ProxyConfig dco_decode_box_autoadd_proxy_config(dynamic raw);
 
   @protected
@@ -1141,6 +1073,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SecurityLimits dco_decode_box_autoadd_security_limits(dynamic raw);
+
+  @protected
+  ShapefileAttributes dco_decode_box_autoadd_shapefile_attributes(dynamic raw);
+
+  @protected
+  ShapefileCrs dco_decode_box_autoadd_shapefile_crs(dynamic raw);
+
+  @protected
+  ShapefileGeometry dco_decode_box_autoadd_shapefile_geometry(dynamic raw);
+
+  @protected
+  ShapefileMetadata dco_decode_box_autoadd_shapefile_metadata(dynamic raw);
+
+  @protected
+  SourceInfo dco_decode_box_autoadd_source_info(dynamic raw);
 
   @protected
   SparseEmbedding dco_decode_box_autoadd_sparse_embedding(dynamic raw);
@@ -1200,9 +1147,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   UrlExtractionConfig dco_decode_box_autoadd_url_extraction_config(dynamic raw);
-
-  @protected
-  UserChunkConfig dco_decode_box_autoadd_user_chunk_config(dynamic raw);
 
   @protected
   VectorColor dco_decode_box_autoadd_vector_color(dynamic raw);
@@ -1279,9 +1223,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  ChunkInfo dco_decode_chunk_info(dynamic raw);
-
-  @protected
   ChunkMetadata dco_decode_chunk_metadata(dynamic raw);
 
   @protected
@@ -1295,9 +1236,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChunkingConfig dco_decode_chunking_config(dynamic raw);
-
-  @protected
-  ChunkingReason dco_decode_chunking_reason(dynamic raw);
 
   @protected
   Citation dco_decode_citation(dynamic raw);
@@ -1404,18 +1342,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DiffOptions dco_decode_diff_options(dynamic raw);
 
   @protected
-  DjotAttributeGroup dco_decode_djot_attribute_group(dynamic raw);
-
-  @protected
-  DjotContent dco_decode_djot_content(dynamic raw);
-
-  @protected
-  DjotImage dco_decode_djot_image(dynamic raw);
-
-  @protected
-  DjotLink dco_decode_djot_link(dynamic raw);
-
-  @protected
   DoctorCheck dco_decode_doctor_check(dynamic raw);
 
   @protected
@@ -1429,9 +1355,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DocumentCounts dco_decode_document_counts(dynamic raw);
-
-  @protected
-  DocumentMetadata dco_decode_document_metadata(dynamic raw);
 
   @protected
   DocumentNode dco_decode_document_node(dynamic raw);
@@ -1455,6 +1378,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DocxMetadata dco_decode_docx_metadata(dynamic raw);
 
   @protected
+  DxfMetadata dco_decode_dxf_metadata(dynamic raw);
+
+  @protected
   Element dco_decode_element(dynamic raw);
 
   @protected
@@ -1474,6 +1400,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   EmailMetadata dco_decode_email_metadata(dynamic raw);
+
+  @protected
+  EmbedRole dco_decode_embed_role(dynamic raw);
 
   @protected
   EmbeddedChanges dco_decode_embedded_changes(dynamic raw);
@@ -1505,9 +1434,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EpubMetadata dco_decode_epub_metadata(dynamic raw);
 
   @protected
-  ErrorMetadata dco_decode_error_metadata(dynamic raw);
-
-  @protected
   ExcelMetadata dco_decode_excel_metadata(dynamic raw);
 
   @protected
@@ -1527,9 +1453,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ExtractInputKind dco_decode_extract_input_kind(dynamic raw);
-
-  @protected
-  ExtractInputWithOptions dco_decode_extract_input_with_options(dynamic raw);
 
   @protected
   ExtractedDocument dco_decode_extracted_document(dynamic raw);
@@ -1553,6 +1476,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExtractionErrorItem dco_decode_extraction_error_item(dynamic raw);
 
   @protected
+  ExtractionErrorType dco_decode_extraction_error_type(dynamic raw);
+
+  @protected
   ExtractionMethod dco_decode_extraction_method(dynamic raw);
 
   @protected
@@ -1571,9 +1497,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileExtractionConfig dco_decode_file_extraction_config(dynamic raw);
 
   @protected
-  Footnote dco_decode_footnote(dynamic raw);
-
-  @protected
   FootnoteAnchor dco_decode_footnote_anchor(dynamic raw);
 
   @protected
@@ -1589,9 +1512,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FormatMetadata dco_decode_format_metadata(dynamic raw);
 
   @protected
-  FormattedBlock dco_decode_formatted_block(dynamic raw);
-
-  @protected
   Formula dco_decode_formula(dynamic raw);
 
   @protected
@@ -1601,6 +1521,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   GeoJsonExtractionConfig dco_decode_geo_json_extraction_config(dynamic raw);
 
   @protected
+  GeoJsonGeometryTypes dco_decode_geo_json_geometry_types(dynamic raw);
+
+  @protected
+  GeoJsonMetadata dco_decode_geo_json_metadata(dynamic raw);
+
+  @protected
+  GeoTiffBounds dco_decode_geo_tiff_bounds(dynamic raw);
+
+  @protected
+  GeoTiffMetadata dco_decode_geo_tiff_metadata(dynamic raw);
+
+  @protected
   GlmOcrBackendOptions dco_decode_glm_ocr_backend_options(dynamic raw);
 
   @protected
@@ -1608,6 +1540,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GlmOcrTaskKind dco_decode_glm_ocr_task_kind(dynamic raw);
+
+  @protected
+  GmlMetadata dco_decode_gml_metadata(dynamic raw);
+
+  @protected
+  GpxMetadata dco_decode_gpx_metadata(dynamic raw);
 
   @protected
   GridCell dco_decode_grid_cell(dynamic raw);
@@ -1623,12 +1561,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   HeadingStyle dco_decode_heading_style(dynamic raw);
-
-  @protected
-  HeuristicsConfig dco_decode_heuristics_config(dynamic raw);
-
-  @protected
-  HeuristicsError dco_decode_heuristics_error(dynamic raw);
 
   @protected
   HiddenContent dco_decode_hidden_content(dynamic raw);
@@ -1669,6 +1601,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  IfcMetadata dco_decode_ifc_metadata(dynamic raw);
+
+  @protected
+  IgesMetadata dco_decode_iges_metadata(dynamic raw);
+
+  @protected
   ImageClassificationConfig dco_decode_image_classification_config(dynamic raw);
 
   @protected
@@ -1705,12 +1643,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   InlineDataMedia dco_decode_inline_data_media(dynamic raw);
-
-  @protected
-  InlineElement dco_decode_inline_element(dynamic raw);
-
-  @protected
-  InlineType dco_decode_inline_type(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_isize(dynamic raw);
@@ -1828,15 +1760,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DiffLine> dco_decode_list_diff_line(dynamic raw);
 
   @protected
-  List<DjotAttributeGroup> dco_decode_list_djot_attribute_group(dynamic raw);
-
-  @protected
-  List<DjotImage> dco_decode_list_djot_image(dynamic raw);
-
-  @protected
-  List<DjotLink> dco_decode_list_djot_link(dynamic raw);
-
-  @protected
   List<DoctorCheck> dco_decode_list_doctor_check(dynamic raw);
 
   @protected
@@ -1875,11 +1798,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ExtractInput> dco_decode_list_extract_input(dynamic raw);
 
   @protected
-  List<ExtractInputWithOptions> dco_decode_list_extract_input_with_options(
-    dynamic raw,
-  );
-
-  @protected
   List<ExtractedDocument> dco_decode_list_extracted_document(dynamic raw);
 
   @protected
@@ -1890,12 +1808,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ExtractionErrorItem> dco_decode_list_extraction_error_item(dynamic raw);
-
-  @protected
-  List<Footnote> dco_decode_list_footnote(dynamic raw);
-
-  @protected
-  List<FormattedBlock> dco_decode_list_formatted_block(dynamic raw);
 
   @protected
   List<Formula> dco_decode_list_formula(dynamic raw);
@@ -1920,9 +1832,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ListIndentType dco_decode_list_indent_type(dynamic raw);
-
-  @protected
-  List<InlineElement> dco_decode_list_inline_element(dynamic raw);
 
   @protected
   List<KeyValueAttribute> dco_decode_list_key_value_attribute(dynamic raw);
@@ -1971,6 +1880,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MarkdownLink> dco_decode_list_markdown_link(dynamic raw);
 
   @protected
+  List<MetadataChange> dco_decode_list_metadata_change(dynamic raw);
+
+  @protected
   List<MultiVectorEmbedding> dco_decode_list_multi_vector_embedding(
     dynamic raw,
   );
@@ -2013,9 +1925,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PageInfo> dco_decode_list_page_info(dynamic raw);
 
   @protected
-  List<PageRange> dco_decode_list_page_range(dynamic raw);
-
-  @protected
   List<PageSignals> dco_decode_list_page_signals(dynamic raw);
 
   @protected
@@ -2050,14 +1959,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<PresentationHyperlink> dco_decode_list_presentation_hyperlink(
-    dynamic raw,
-  );
-
-  @protected
-  List<PresetSummary> dco_decode_list_preset_summary(dynamic raw);
-
-  @protected
   Float64List dco_decode_list_prim_f_64_strict(dynamic raw);
 
   @protected
@@ -2085,12 +1986,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(String, PlatformInt64)> dco_decode_list_record_string_i_64(dynamic raw);
 
   @protected
-  List<(String, List<String>)> dco_decode_list_record_string_list_string(
-    dynamic raw,
-  );
+  List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
 
   @protected
-  List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
+  List<(String, BigInt)> dco_decode_list_record_string_u_64(dynamic raw);
 
   @protected
   List<RedactionFinding> dco_decode_list_redaction_finding(dynamic raw);
@@ -2100,6 +1999,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<RedactionTerm> dco_decode_list_redaction_term(dynamic raw);
+
+  @protected
+  List<ShapefileField> dco_decode_list_shapefile_field(dynamic raw);
+
+  @protected
+  List<ShapefileLayer> dco_decode_list_shapefile_layer(dynamic raw);
 
   @protected
   List<SitemapUrl> dco_decode_list_sitemap_url(dynamic raw);
@@ -2159,9 +2064,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LlmUsage dco_decode_llm_usage(dynamic raw);
 
   @protected
-  LoadError dco_decode_load_error(dynamic raw);
-
-  @protected
   MapResult dco_decode_map_result(dynamic raw);
 
   @protected
@@ -2178,6 +2080,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Metadata dco_decode_metadata(dynamic raw);
+
+  @protected
+  MetadataChange dco_decode_metadata_change(dynamic raw);
 
   @protected
   MimeDetectionPolicy dco_decode_mime_detection_policy(dynamic raw);
@@ -2205,9 +2110,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NgramRange dco_decode_ngram_range(dynamic raw);
-
-  @protected
-  NoChunkingReason dco_decode_no_chunking_reason(dynamic raw);
 
   @protected
   NodeContent dco_decode_node_content(dynamic raw);
@@ -2285,11 +2187,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Map<String, PlatformInt64>? dco_decode_opt_Map_String_i_64_None(dynamic raw);
 
   @protected
-  Map<String, List<String>>? dco_decode_opt_Map_String_list_String_None(
-    dynamic raw,
-  );
-
-  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -2347,12 +2244,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  FutureOr<BigInt> Function(ExtractedDocument)?
-  dco_decode_opt_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
-    dynamic raw,
-  );
-
-  @protected
   FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)?
   dco_decode_opt_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
     dynamic raw,
@@ -2374,9 +2265,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AccelerationConfig? dco_decode_opt_box_autoadd_acceleration_config(
     dynamic raw,
   );
-
-  @protected
-  Attributes? dco_decode_opt_box_autoadd_attributes(dynamic raw);
 
   @protected
   AuthConfig? dco_decode_opt_box_autoadd_auth_config(dynamic raw);
@@ -2419,9 +2307,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CodeDataNode? dco_decode_opt_box_autoadd_code_data_node(dynamic raw);
 
   @protected
-  ConcurrencyConfig? dco_decode_opt_box_autoadd_concurrency_config(dynamic raw);
-
-  @protected
   ContentFilterConfig? dco_decode_opt_box_autoadd_content_filter_config(
     dynamic raw,
   );
@@ -2445,9 +2330,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CsvConfig? dco_decode_opt_box_autoadd_csv_config(dynamic raw);
 
   @protected
-  DjotContent? dco_decode_opt_box_autoadd_djot_content(dynamic raw);
-
-  @protected
   DocumentContentEncoding? dco_decode_opt_box_autoadd_document_content_encoding(
     dynamic raw,
   );
@@ -2468,9 +2350,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   EmbeddingConfig? dco_decode_opt_box_autoadd_embedding_config(dynamic raw);
-
-  @protected
-  ErrorMetadata? dco_decode_opt_box_autoadd_error_metadata(dynamic raw);
 
   @protected
   ExtractedDocument? dco_decode_opt_box_autoadd_extracted_document(dynamic raw);
@@ -2500,6 +2379,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   GeoJsonExtractionConfig?
   dco_decode_opt_box_autoadd_geo_json_extraction_config(dynamic raw);
+
+  @protected
+  GeoTiffBounds? dco_decode_opt_box_autoadd_geo_tiff_bounds(dynamic raw);
+
+  @protected
+  GeoTiffMetadata? dco_decode_opt_box_autoadd_geo_tiff_metadata(dynamic raw);
 
   @protected
   GlmOcrLayoutMode? dco_decode_opt_box_autoadd_glm_ocr_layout_mode(dynamic raw);
@@ -2546,6 +2431,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   ImagePreprocessingMetadata?
   dco_decode_opt_box_autoadd_image_preprocessing_metadata(dynamic raw);
+
+  @protected
+  JupyterCellRendering? dco_decode_opt_box_autoadd_jupyter_cell_rendering(
+    dynamic raw,
+  );
 
   @protected
   KeywordConfig? dco_decode_opt_box_autoadd_keyword_config(dynamic raw);
@@ -2683,12 +2573,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  Preset? dco_decode_opt_box_autoadd_preset(dynamic raw);
-
-  @protected
-  PresetSample? dco_decode_opt_box_autoadd_preset_sample(dynamic raw);
-
-  @protected
   ProxyConfig? dco_decode_opt_box_autoadd_proxy_config(dynamic raw);
 
   @protected
@@ -2711,6 +2595,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SecurityLimits? dco_decode_opt_box_autoadd_security_limits(dynamic raw);
+
+  @protected
+  ShapefileAttributes? dco_decode_opt_box_autoadd_shapefile_attributes(
+    dynamic raw,
+  );
+
+  @protected
+  ShapefileCrs? dco_decode_opt_box_autoadd_shapefile_crs(dynamic raw);
+
+  @protected
+  ShapefileGeometry? dco_decode_opt_box_autoadd_shapefile_geometry(dynamic raw);
+
+  @protected
+  SourceInfo? dco_decode_opt_box_autoadd_source_info(dynamic raw);
 
   @protected
   SparseEmbedding? dco_decode_opt_box_autoadd_sparse_embedding(dynamic raw);
@@ -2769,9 +2667,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  UserChunkConfig? dco_decode_opt_box_autoadd_user_chunk_config(dynamic raw);
-
-  @protected
   VectorColor? dco_decode_opt_box_autoadd_vector_color(dynamic raw);
 
   @protected
@@ -2822,23 +2717,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ExtractedUri>? dco_decode_opt_list_extracted_uri(dynamic raw);
 
   @protected
-  List<Keyword>? dco_decode_opt_list_keyword(dynamic raw);
-
-  @protected
-  List<LanguageConfidence>? dco_decode_opt_list_language_confidence(
-    dynamic raw,
-  );
-
-  @protected
-  List<LayoutRegion>? dco_decode_opt_list_layout_region(dynamic raw);
-
-  @protected
   List<List<String>>? dco_decode_opt_list_list_String(dynamic raw);
 
   @protected
   List<List<AnnotationPoint>>? dco_decode_opt_list_list_annotation_point(
     dynamic raw,
   );
+
+  @protected
+  List<Float64List>? dco_decode_opt_list_list_prim_f_64_strict(dynamic raw);
 
   @protected
   List<LlmProviderConfig>? dco_decode_opt_list_llm_provider_config(dynamic raw);
@@ -2856,20 +2743,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OcrElement>? dco_decode_opt_list_ocr_element(dynamic raw);
 
   @protected
-  List<OcrPageCoordinateFrame>? dco_decode_opt_list_ocr_page_coordinate_frame(
-    dynamic raw,
-  );
-
-  @protected
   List<OcrPageFailure>? dco_decode_opt_list_ocr_page_failure(dynamic raw);
 
   @protected
   List<PageBoundary>? dco_decode_opt_list_page_boundary(dynamic raw);
-
-  @protected
-  List<PageClassification>? dco_decode_opt_list_page_classification(
-    dynamic raw,
-  );
 
   @protected
   List<PageContent>? dco_decode_opt_list_page_content(dynamic raw);
@@ -2878,18 +2755,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PageInfo>? dco_decode_opt_list_page_info(dynamic raw);
 
   @protected
-  List<PageRange>? dco_decode_opt_list_page_range(dynamic raw);
-
-  @protected
-  List<PageViewport>? dco_decode_opt_list_page_viewport(dynamic raw);
-
-  @protected
   List<PdfAnnotation>? dco_decode_opt_list_pdf_annotation(dynamic raw);
-
-  @protected
-  List<PdfPageCoordinateFrame>? dco_decode_opt_list_pdf_page_coordinate_frame(
-    dynamic raw,
-  );
 
   @protected
   List<Point2D>? dco_decode_opt_list_point_2_d(dynamic raw);
@@ -2902,9 +2768,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
-
-  @protected
-  List<QrCode>? dco_decode_opt_list_qr_code(dynamic raw);
 
   @protected
   OrientationResult dco_decode_orientation_result(dynamic raw);
@@ -2967,9 +2830,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PageOrientationHandling dco_decode_page_orientation_handling(dynamic raw);
-
-  @protected
-  PageRange dco_decode_page_range(dynamic raw);
 
   @protected
   PageSignals dco_decode_page_signals(dynamic raw);
@@ -3043,9 +2903,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PptxAppProperties dco_decode_pptx_app_properties(dynamic raw);
 
   @protected
-  PptxExtractionResult dco_decode_pptx_extraction_result(dynamic raw);
-
-  @protected
   PptxMetadata dco_decode_pptx_metadata(dynamic raw);
 
   @protected
@@ -3053,21 +2910,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PreprocessingPreset dco_decode_preprocessing_preset(dynamic raw);
-
-  @protected
-  PresentationHyperlink dco_decode_presentation_hyperlink(dynamic raw);
-
-  @protected
-  Preset dco_decode_preset(dynamic raw);
-
-  @protected
-  PresetCategory dco_decode_preset_category(dynamic raw);
-
-  @protected
-  PresetSample dco_decode_preset_sample(dynamic raw);
-
-  @protected
-  PresetSummary dco_decode_preset_summary(dynamic raw);
 
   @protected
   ProbeStatus dco_decode_probe_status(dynamic raw);
@@ -3109,10 +2951,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (String, PlatformInt64) dco_decode_record_string_i_64(dynamic raw);
 
   @protected
-  (String, List<String>) dco_decode_record_string_list_string(dynamic raw);
+  (String, String) dco_decode_record_string_string(dynamic raw);
 
   @protected
-  (String, String) dco_decode_record_string_string(dynamic raw);
+  (String, BigInt) dco_decode_record_string_u_64(dynamic raw);
 
   @protected
   RedactionConfig dco_decode_redaction_config(dynamic raw);
@@ -3160,12 +3002,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RerankerModelType dco_decode_reranker_model_type(dynamic raw);
 
   @protected
-  ResolveError dco_decode_resolve_error(dynamic raw);
-
-  @protected
-  ResolvedPreset dco_decode_resolved_preset(dynamic raw);
-
-  @protected
   ResultFormat dco_decode_result_format(dynamic raw);
 
   @protected
@@ -3187,10 +3023,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerConfig dco_decode_server_config(dynamic raw);
 
   @protected
+  ShapefileAttributes dco_decode_shapefile_attributes(dynamic raw);
+
+  @protected
+  ShapefileBounds dco_decode_shapefile_bounds(dynamic raw);
+
+  @protected
+  ShapefileCrs dco_decode_shapefile_crs(dynamic raw);
+
+  @protected
+  ShapefileField dco_decode_shapefile_field(dynamic raw);
+
+  @protected
+  ShapefileGeometry dco_decode_shapefile_geometry(dynamic raw);
+
+  @protected
+  ShapefileLayer dco_decode_shapefile_layer(dynamic raw);
+
+  @protected
+  ShapefileMetadata dco_decode_shapefile_metadata(dynamic raw);
+
+  @protected
   SheetMetadata dco_decode_sheet_metadata(dynamic raw);
 
   @protected
   SitemapUrl dco_decode_sitemap_url(dynamic raw);
+
+  @protected
+  SourceInfo dco_decode_source_info(dynamic raw);
 
   @protected
   SparseEmbedding dco_decode_sparse_embedding(dynamic raw);
@@ -3240,9 +3100,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Table dco_decode_table(dynamic raw);
 
   @protected
-  TableCell dco_decode_table_cell(dynamic raw);
-
-  @protected
   TableCellAnnotation dco_decode_table_cell_annotation(dynamic raw);
 
   @protected
@@ -3270,13 +3127,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TesseractConfig dco_decode_tesseract_config(dynamic raw);
 
   @protected
+  TesseractOutputFormat dco_decode_tesseract_output_format(dynamic raw);
+
+  @protected
   TextAnnotation dco_decode_text_annotation(dynamic raw);
 
   @protected
   TextDirection dco_decode_text_direction(dynamic raw);
-
-  @protected
-  TextExtractionResult dco_decode_text_extraction_result(dynamic raw);
 
   @protected
   TextLayerImagePolicy dco_decode_text_layer_image_policy(dynamic raw);
@@ -3286,9 +3143,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TierStrategy dco_decode_tier_strategy(dynamic raw);
-
-  @protected
-  TokenReductionConfig dco_decode_token_reduction_config(dynamic raw);
 
   @protected
   TokenReductionOptions dco_decode_token_reduction_options(dynamic raw);
@@ -3331,9 +3185,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   UrlExtractionMode dco_decode_url_extraction_mode(dynamic raw);
-
-  @protected
-  UserChunkConfig dco_decode_user_chunk_config(dynamic raw);
 
   @protected
   BigInt dco_decode_usize(dynamic raw);
@@ -3382,9 +3233,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   XlsxAppProperties dco_decode_xlsx_app_properties(dynamic raw);
-
-  @protected
-  XmlExtractionResult dco_decode_xml_extraction_result(dynamic raw);
 
   @protected
   XmlMetadata dco_decode_xml_metadata(dynamic raw);
@@ -3465,12 +3313,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  MetaSchema
-  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchema(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   OcrBackendDartImpl
   sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOcrBackendDartImpl(
     SseDeserializer deserializer,
@@ -3479,12 +3321,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   PostProcessorDartImpl
   sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPostProcessorDartImpl(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  Registry
-  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry(
     SseDeserializer deserializer,
   );
 
@@ -3543,12 +3379,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  Registry
-  sse_decode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   RendererDartImpl
   sse_decode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRendererDartImpl(
     SseDeserializer deserializer,
@@ -3585,12 +3415,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  MetaSchema
-  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchema(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   OcrBackendDartImpl
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOcrBackendDartImpl(
     SseDeserializer deserializer,
@@ -3599,12 +3423,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   PostProcessorDartImpl
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPostProcessorDartImpl(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  Registry
-  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry(
     SseDeserializer deserializer,
   );
 
@@ -3657,7 +3475,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  Map<String, List<String>> sse_decode_Map_String_list_String_None(
+  Map<String, BigInt> sse_decode_Map_String_u_64_None(
     SseDeserializer deserializer,
   );
 
@@ -3728,12 +3546,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  MetaSchema
-  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchema(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   OcrBackendDartImpl
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOcrBackendDartImpl(
     SseDeserializer deserializer,
@@ -3742,12 +3554,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   PostProcessorDartImpl
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPostProcessorDartImpl(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  Registry
-  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry(
     SseDeserializer deserializer,
   );
 
@@ -3810,9 +3616,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AssetCategory sse_decode_asset_category(SseDeserializer deserializer);
 
   @protected
-  Attributes sse_decode_attributes(SseDeserializer deserializer);
-
-  @protected
   AudioMetadata sse_decode_audio_metadata(SseDeserializer deserializer);
 
   @protected
@@ -3826,9 +3629,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BibtexMetadata sse_decode_bibtex_metadata(SseDeserializer deserializer);
-
-  @protected
-  BlockType sse_decode_block_type(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
@@ -3894,12 +3694,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  FutureOr<BigInt> Function(ExtractedDocument)
-  sse_decode_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)
   sse_decode_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
     SseDeserializer deserializer,
@@ -3926,9 +3720,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ArchiveMetadata sse_decode_box_autoadd_archive_metadata(
     SseDeserializer deserializer,
   );
-
-  @protected
-  Attributes sse_decode_box_autoadd_attributes(SseDeserializer deserializer);
 
   @protected
   AudioMetadata sse_decode_box_autoadd_audio_metadata(
@@ -4000,11 +3791,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  ConcurrencyConfig sse_decode_box_autoadd_concurrency_config(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   ContentFilterConfig sse_decode_box_autoadd_content_filter_config(
     SseDeserializer deserializer,
   );
@@ -4039,9 +3825,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DbfMetadata sse_decode_box_autoadd_dbf_metadata(SseDeserializer deserializer);
 
   @protected
-  DjotContent sse_decode_box_autoadd_djot_content(SseDeserializer deserializer);
-
-  @protected
   DocumentContentEncoding sse_decode_box_autoadd_document_content_encoding(
     SseDeserializer deserializer,
   );
@@ -4067,6 +3850,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  DxfMetadata sse_decode_box_autoadd_dxf_metadata(SseDeserializer deserializer);
+
+  @protected
   EmailConfig sse_decode_box_autoadd_email_config(SseDeserializer deserializer);
 
   @protected
@@ -4085,22 +3871,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  ErrorMetadata sse_decode_box_autoadd_error_metadata(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   ExcelMetadata sse_decode_box_autoadd_excel_metadata(
     SseDeserializer deserializer,
   );
 
   @protected
   ExtractInput sse_decode_box_autoadd_extract_input(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  ExtractInputWithOptions sse_decode_box_autoadd_extract_input_with_options(
     SseDeserializer deserializer,
   );
 
@@ -4153,6 +3929,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  GeoJsonMetadata sse_decode_box_autoadd_geo_json_metadata(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GeoTiffBounds sse_decode_box_autoadd_geo_tiff_bounds(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GeoTiffMetadata sse_decode_box_autoadd_geo_tiff_metadata(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   GlmOcrLayoutMode sse_decode_box_autoadd_glm_ocr_layout_mode(
     SseDeserializer deserializer,
   );
@@ -4163,12 +3954,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  HeadingContext sse_decode_box_autoadd_heading_context(
-    SseDeserializer deserializer,
-  );
+  GmlMetadata sse_decode_box_autoadd_gml_metadata(SseDeserializer deserializer);
 
   @protected
-  HeuristicsError sse_decode_box_autoadd_heuristics_error(
+  GpxMetadata sse_decode_box_autoadd_gpx_metadata(SseDeserializer deserializer);
+
+  @protected
+  HeadingContext sse_decode_box_autoadd_heading_context(
     SseDeserializer deserializer,
   );
 
@@ -4194,6 +3986,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  IfcMetadata sse_decode_box_autoadd_ifc_metadata(SseDeserializer deserializer);
+
+  @protected
+  IgesMetadata sse_decode_box_autoadd_iges_metadata(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ImageClassificationConfig sse_decode_box_autoadd_image_classification_config(
@@ -4235,6 +4035,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  JupyterCellRendering sse_decode_box_autoadd_jupyter_cell_rendering(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   KeywordConfig sse_decode_box_autoadd_keyword_config(
     SseDeserializer deserializer,
   );
@@ -4271,9 +4076,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LlmRateLimitConfig sse_decode_box_autoadd_llm_rate_limit_config(
     SseDeserializer deserializer,
   );
-
-  @protected
-  LoadError sse_decode_box_autoadd_load_error(SseDeserializer deserializer);
 
   @protected
   MeasureData sse_decode_box_autoadd_measure_data(SseDeserializer deserializer);
@@ -4421,14 +4223,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  Preset sse_decode_box_autoadd_preset(SseDeserializer deserializer);
-
-  @protected
-  PresetSample sse_decode_box_autoadd_preset_sample(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   ProxyConfig sse_decode_box_autoadd_proxy_config(SseDeserializer deserializer);
 
   @protected
@@ -4466,6 +4260,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SecurityLimits sse_decode_box_autoadd_security_limits(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ShapefileAttributes sse_decode_box_autoadd_shapefile_attributes(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ShapefileCrs sse_decode_box_autoadd_shapefile_crs(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ShapefileGeometry sse_decode_box_autoadd_shapefile_geometry(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ShapefileMetadata sse_decode_box_autoadd_shapefile_metadata(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SourceInfo sse_decode_box_autoadd_source_info(SseDeserializer deserializer);
 
   @protected
   SparseEmbedding sse_decode_box_autoadd_sparse_embedding(
@@ -4547,11 +4364,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   UrlExtractionConfig sse_decode_box_autoadd_url_extraction_config(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  UserChunkConfig sse_decode_box_autoadd_user_chunk_config(
     SseDeserializer deserializer,
   );
 
@@ -4646,9 +4458,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  ChunkInfo sse_decode_chunk_info(SseDeserializer deserializer);
-
-  @protected
   ChunkMetadata sse_decode_chunk_metadata(SseDeserializer deserializer);
 
   @protected
@@ -4662,9 +4471,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChunkingConfig sse_decode_chunking_config(SseDeserializer deserializer);
-
-  @protected
-  ChunkingReason sse_decode_chunking_reason(SseDeserializer deserializer);
 
   @protected
   Citation sse_decode_citation(SseDeserializer deserializer);
@@ -4785,20 +4591,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DiffOptions sse_decode_diff_options(SseDeserializer deserializer);
 
   @protected
-  DjotAttributeGroup sse_decode_djot_attribute_group(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  DjotContent sse_decode_djot_content(SseDeserializer deserializer);
-
-  @protected
-  DjotImage sse_decode_djot_image(SseDeserializer deserializer);
-
-  @protected
-  DjotLink sse_decode_djot_link(SseDeserializer deserializer);
-
-  @protected
   DoctorCheck sse_decode_doctor_check(SseDeserializer deserializer);
 
   @protected
@@ -4814,9 +4606,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DocumentCounts sse_decode_document_counts(SseDeserializer deserializer);
-
-  @protected
-  DocumentMetadata sse_decode_document_metadata(SseDeserializer deserializer);
 
   @protected
   DocumentNode sse_decode_document_node(SseDeserializer deserializer);
@@ -4844,6 +4633,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DocxMetadata sse_decode_docx_metadata(SseDeserializer deserializer);
 
   @protected
+  DxfMetadata sse_decode_dxf_metadata(SseDeserializer deserializer);
+
+  @protected
   Element sse_decode_element(SseDeserializer deserializer);
 
   @protected
@@ -4865,6 +4657,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   EmailMetadata sse_decode_email_metadata(SseDeserializer deserializer);
+
+  @protected
+  EmbedRole sse_decode_embed_role(SseDeserializer deserializer);
 
   @protected
   EmbeddedChanges sse_decode_embedded_changes(SseDeserializer deserializer);
@@ -4898,9 +4693,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EpubMetadata sse_decode_epub_metadata(SseDeserializer deserializer);
 
   @protected
-  ErrorMetadata sse_decode_error_metadata(SseDeserializer deserializer);
-
-  @protected
   ExcelMetadata sse_decode_excel_metadata(SseDeserializer deserializer);
 
   @protected
@@ -4924,11 +4716,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ExtractInputKind sse_decode_extract_input_kind(SseDeserializer deserializer);
-
-  @protected
-  ExtractInputWithOptions sse_decode_extract_input_with_options(
-    SseDeserializer deserializer,
-  );
 
   @protected
   ExtractedDocument sse_decode_extracted_document(SseDeserializer deserializer);
@@ -4956,6 +4743,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ExtractionErrorType sse_decode_extraction_error_type(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ExtractionMethod sse_decode_extraction_method(SseDeserializer deserializer);
 
   @protected
@@ -4978,9 +4770,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  Footnote sse_decode_footnote(SseDeserializer deserializer);
-
-  @protected
   FootnoteAnchor sse_decode_footnote_anchor(SseDeserializer deserializer);
 
   @protected
@@ -4998,9 +4787,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FormatMetadata sse_decode_format_metadata(SseDeserializer deserializer);
 
   @protected
-  FormattedBlock sse_decode_formatted_block(SseDeserializer deserializer);
-
-  @protected
   Formula sse_decode_formula(SseDeserializer deserializer);
 
   @protected
@@ -5012,6 +4798,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  GeoJsonGeometryTypes sse_decode_geo_json_geometry_types(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GeoJsonMetadata sse_decode_geo_json_metadata(SseDeserializer deserializer);
+
+  @protected
+  GeoTiffBounds sse_decode_geo_tiff_bounds(SseDeserializer deserializer);
+
+  @protected
+  GeoTiffMetadata sse_decode_geo_tiff_metadata(SseDeserializer deserializer);
+
+  @protected
   GlmOcrBackendOptions sse_decode_glm_ocr_backend_options(
     SseDeserializer deserializer,
   );
@@ -5021,6 +4821,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GlmOcrTaskKind sse_decode_glm_ocr_task_kind(SseDeserializer deserializer);
+
+  @protected
+  GmlMetadata sse_decode_gml_metadata(SseDeserializer deserializer);
+
+  @protected
+  GpxMetadata sse_decode_gpx_metadata(SseDeserializer deserializer);
 
   @protected
   GridCell sse_decode_grid_cell(SseDeserializer deserializer);
@@ -5036,12 +4842,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   HeadingStyle sse_decode_heading_style(SseDeserializer deserializer);
-
-  @protected
-  HeuristicsConfig sse_decode_heuristics_config(SseDeserializer deserializer);
-
-  @protected
-  HeuristicsError sse_decode_heuristics_error(SseDeserializer deserializer);
 
   @protected
   HiddenContent sse_decode_hidden_content(SseDeserializer deserializer);
@@ -5082,6 +4882,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
+  IfcMetadata sse_decode_ifc_metadata(SseDeserializer deserializer);
+
+  @protected
+  IgesMetadata sse_decode_iges_metadata(SseDeserializer deserializer);
 
   @protected
   ImageClassificationConfig sse_decode_image_classification_config(
@@ -5130,12 +4936,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   InlineDataMedia sse_decode_inline_data_media(SseDeserializer deserializer);
-
-  @protected
-  InlineElement sse_decode_inline_element(SseDeserializer deserializer);
-
-  @protected
-  InlineType sse_decode_inline_type(SseDeserializer deserializer);
 
   @protected
   PlatformInt64 sse_decode_isize(SseDeserializer deserializer);
@@ -5291,17 +5091,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DiffLine> sse_decode_list_diff_line(SseDeserializer deserializer);
 
   @protected
-  List<DjotAttributeGroup> sse_decode_list_djot_attribute_group(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  List<DjotImage> sse_decode_list_djot_image(SseDeserializer deserializer);
-
-  @protected
-  List<DjotLink> sse_decode_list_djot_link(SseDeserializer deserializer);
-
-  @protected
   List<DoctorCheck> sse_decode_list_doctor_check(SseDeserializer deserializer);
 
   @protected
@@ -5354,11 +5143,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<ExtractInputWithOptions> sse_decode_list_extract_input_with_options(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   List<ExtractedDocument> sse_decode_list_extracted_document(
     SseDeserializer deserializer,
   );
@@ -5375,14 +5159,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ExtractionErrorItem> sse_decode_list_extraction_error_item(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  List<Footnote> sse_decode_list_footnote(SseDeserializer deserializer);
-
-  @protected
-  List<FormattedBlock> sse_decode_list_formatted_block(
     SseDeserializer deserializer,
   );
 
@@ -5417,11 +5193,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ListIndentType sse_decode_list_indent_type(SseDeserializer deserializer);
-
-  @protected
-  List<InlineElement> sse_decode_list_inline_element(
-    SseDeserializer deserializer,
-  );
 
   @protected
   List<KeyValueAttribute> sse_decode_list_key_value_attribute(
@@ -5488,6 +5259,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<MetadataChange> sse_decode_list_metadata_change(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MultiVectorEmbedding> sse_decode_list_multi_vector_embedding(
     SseDeserializer deserializer,
   );
@@ -5538,9 +5314,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PageInfo> sse_decode_list_page_info(SseDeserializer deserializer);
 
   @protected
-  List<PageRange> sse_decode_list_page_range(SseDeserializer deserializer);
-
-  @protected
   List<PageSignals> sse_decode_list_page_signals(SseDeserializer deserializer);
 
   @protected
@@ -5581,16 +5354,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<PresentationHyperlink> sse_decode_list_presentation_hyperlink(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  List<PresetSummary> sse_decode_list_preset_summary(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   Float64List sse_decode_list_prim_f_64_strict(SseDeserializer deserializer);
 
   @protected
@@ -5626,12 +5389,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<(String, List<String>)> sse_decode_list_record_string_list_string(
+  List<(String, String)> sse_decode_list_record_string_string(
     SseDeserializer deserializer,
   );
 
   @protected
-  List<(String, String)> sse_decode_list_record_string_string(
+  List<(String, BigInt)> sse_decode_list_record_string_u_64(
     SseDeserializer deserializer,
   );
 
@@ -5647,6 +5410,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<RedactionTerm> sse_decode_list_redaction_term(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ShapefileField> sse_decode_list_shapefile_field(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ShapefileLayer> sse_decode_list_shapefile_layer(
     SseDeserializer deserializer,
   );
 
@@ -5726,9 +5499,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LlmUsage sse_decode_llm_usage(SseDeserializer deserializer);
 
   @protected
-  LoadError sse_decode_load_error(SseDeserializer deserializer);
-
-  @protected
   MapResult sse_decode_map_result(SseDeserializer deserializer);
 
   @protected
@@ -5747,6 +5517,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Metadata sse_decode_metadata(SseDeserializer deserializer);
+
+  @protected
+  MetadataChange sse_decode_metadata_change(SseDeserializer deserializer);
 
   @protected
   MimeDetectionPolicy sse_decode_mime_detection_policy(
@@ -5780,9 +5553,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   NgramRange sse_decode_ngram_range(SseDeserializer deserializer);
-
-  @protected
-  NoChunkingReason sse_decode_no_chunking_reason(SseDeserializer deserializer);
 
   @protected
   NodeContent sse_decode_node_content(SseDeserializer deserializer);
@@ -5880,11 +5650,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  Map<String, List<String>>? sse_decode_opt_Map_String_list_String_None(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
@@ -5942,12 +5707,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  FutureOr<BigInt> Function(ExtractedDocument)?
-  sse_decode_opt_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)?
   sse_decode_opt_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
     SseDeserializer deserializer,
@@ -5967,11 +5726,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AccelerationConfig? sse_decode_opt_box_autoadd_acceleration_config(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  Attributes? sse_decode_opt_box_autoadd_attributes(
     SseDeserializer deserializer,
   );
 
@@ -6030,11 +5784,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  ConcurrencyConfig? sse_decode_opt_box_autoadd_concurrency_config(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   ContentFilterConfig? sse_decode_opt_box_autoadd_content_filter_config(
     SseDeserializer deserializer,
   );
@@ -6066,11 +5815,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  DjotContent? sse_decode_opt_box_autoadd_djot_content(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   DocumentContentEncoding? sse_decode_opt_box_autoadd_document_content_encoding(
     SseDeserializer deserializer,
   );
@@ -6097,11 +5841,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   EmbeddingConfig? sse_decode_opt_box_autoadd_embedding_config(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  ErrorMetadata? sse_decode_opt_box_autoadd_error_metadata(
     SseDeserializer deserializer,
   );
 
@@ -6141,6 +5880,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   GeoJsonExtractionConfig?
   sse_decode_opt_box_autoadd_geo_json_extraction_config(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GeoTiffBounds? sse_decode_opt_box_autoadd_geo_tiff_bounds(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GeoTiffMetadata? sse_decode_opt_box_autoadd_geo_tiff_metadata(
     SseDeserializer deserializer,
   );
 
@@ -6207,6 +5956,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   ImagePreprocessingMetadata?
   sse_decode_opt_box_autoadd_image_preprocessing_metadata(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  JupyterCellRendering? sse_decode_opt_box_autoadd_jupyter_cell_rendering(
     SseDeserializer deserializer,
   );
 
@@ -6390,14 +6144,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  Preset? sse_decode_opt_box_autoadd_preset(SseDeserializer deserializer);
-
-  @protected
-  PresetSample? sse_decode_opt_box_autoadd_preset_sample(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   ProxyConfig? sse_decode_opt_box_autoadd_proxy_config(
     SseDeserializer deserializer,
   );
@@ -6434,6 +6180,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SecurityLimits? sse_decode_opt_box_autoadd_security_limits(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ShapefileAttributes? sse_decode_opt_box_autoadd_shapefile_attributes(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ShapefileCrs? sse_decode_opt_box_autoadd_shapefile_crs(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ShapefileGeometry? sse_decode_opt_box_autoadd_shapefile_geometry(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SourceInfo? sse_decode_opt_box_autoadd_source_info(
     SseDeserializer deserializer,
   );
 
@@ -6512,11 +6278,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  UserChunkConfig? sse_decode_opt_box_autoadd_user_chunk_config(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   VectorColor? sse_decode_opt_box_autoadd_vector_color(
     SseDeserializer deserializer,
   );
@@ -6589,25 +6350,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<Keyword>? sse_decode_opt_list_keyword(SseDeserializer deserializer);
-
-  @protected
-  List<LanguageConfidence>? sse_decode_opt_list_language_confidence(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  List<LayoutRegion>? sse_decode_opt_list_layout_region(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   List<List<String>>? sse_decode_opt_list_list_String(
     SseDeserializer deserializer,
   );
 
   @protected
   List<List<AnnotationPoint>>? sse_decode_opt_list_list_annotation_point(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<Float64List>? sse_decode_opt_list_list_prim_f_64_strict(
     SseDeserializer deserializer,
   );
 
@@ -6635,22 +6388,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<OcrPageCoordinateFrame>? sse_decode_opt_list_ocr_page_coordinate_frame(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   List<OcrPageFailure>? sse_decode_opt_list_ocr_page_failure(
     SseDeserializer deserializer,
   );
 
   @protected
   List<PageBoundary>? sse_decode_opt_list_page_boundary(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  List<PageClassification>? sse_decode_opt_list_page_classification(
     SseDeserializer deserializer,
   );
 
@@ -6663,20 +6406,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PageInfo>? sse_decode_opt_list_page_info(SseDeserializer deserializer);
 
   @protected
-  List<PageRange>? sse_decode_opt_list_page_range(SseDeserializer deserializer);
-
-  @protected
-  List<PageViewport>? sse_decode_opt_list_page_viewport(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   List<PdfAnnotation>? sse_decode_opt_list_pdf_annotation(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  List<PdfPageCoordinateFrame>? sse_decode_opt_list_pdf_page_coordinate_frame(
     SseDeserializer deserializer,
   );
 
@@ -6693,9 +6423,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
-
-  @protected
-  List<QrCode>? sse_decode_opt_list_qr_code(SseDeserializer deserializer);
 
   @protected
   OrientationResult sse_decode_orientation_result(SseDeserializer deserializer);
@@ -6772,9 +6499,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PageOrientationHandling sse_decode_page_orientation_handling(
     SseDeserializer deserializer,
   );
-
-  @protected
-  PageRange sse_decode_page_range(SseDeserializer deserializer);
 
   @protected
   PageSignals sse_decode_page_signals(SseDeserializer deserializer);
@@ -6858,11 +6582,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  PptxExtractionResult sse_decode_pptx_extraction_result(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   PptxMetadata sse_decode_pptx_metadata(SseDeserializer deserializer);
 
   @protected
@@ -6874,23 +6593,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PreprocessingPreset sse_decode_preprocessing_preset(
     SseDeserializer deserializer,
   );
-
-  @protected
-  PresentationHyperlink sse_decode_presentation_hyperlink(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  Preset sse_decode_preset(SseDeserializer deserializer);
-
-  @protected
-  PresetCategory sse_decode_preset_category(SseDeserializer deserializer);
-
-  @protected
-  PresetSample sse_decode_preset_sample(SseDeserializer deserializer);
-
-  @protected
-  PresetSummary sse_decode_preset_summary(SseDeserializer deserializer);
 
   @protected
   ProbeStatus sse_decode_probe_status(SseDeserializer deserializer);
@@ -6934,14 +6636,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  (String, List<String>) sse_decode_record_string_list_string(
+  (String, String) sse_decode_record_string_string(
     SseDeserializer deserializer,
   );
 
   @protected
-  (String, String) sse_decode_record_string_string(
-    SseDeserializer deserializer,
-  );
+  (String, BigInt) sse_decode_record_string_u_64(SseDeserializer deserializer);
 
   @protected
   RedactionConfig sse_decode_redaction_config(SseDeserializer deserializer);
@@ -6995,12 +6695,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  ResolveError sse_decode_resolve_error(SseDeserializer deserializer);
-
-  @protected
-  ResolvedPreset sse_decode_resolved_preset(SseDeserializer deserializer);
-
-  @protected
   ResultFormat sse_decode_result_format(SseDeserializer deserializer);
 
   @protected
@@ -7022,10 +6716,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ServerConfig sse_decode_server_config(SseDeserializer deserializer);
 
   @protected
+  ShapefileAttributes sse_decode_shapefile_attributes(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ShapefileBounds sse_decode_shapefile_bounds(SseDeserializer deserializer);
+
+  @protected
+  ShapefileCrs sse_decode_shapefile_crs(SseDeserializer deserializer);
+
+  @protected
+  ShapefileField sse_decode_shapefile_field(SseDeserializer deserializer);
+
+  @protected
+  ShapefileGeometry sse_decode_shapefile_geometry(SseDeserializer deserializer);
+
+  @protected
+  ShapefileLayer sse_decode_shapefile_layer(SseDeserializer deserializer);
+
+  @protected
+  ShapefileMetadata sse_decode_shapefile_metadata(SseDeserializer deserializer);
+
+  @protected
   SheetMetadata sse_decode_sheet_metadata(SseDeserializer deserializer);
 
   @protected
   SitemapUrl sse_decode_sitemap_url(SseDeserializer deserializer);
+
+  @protected
+  SourceInfo sse_decode_source_info(SseDeserializer deserializer);
 
   @protected
   SparseEmbedding sse_decode_sparse_embedding(SseDeserializer deserializer);
@@ -7087,9 +6807,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Table sse_decode_table(SseDeserializer deserializer);
 
   @protected
-  TableCell sse_decode_table_cell(SseDeserializer deserializer);
-
-  @protected
   TableCellAnnotation sse_decode_table_cell_annotation(
     SseDeserializer deserializer,
   );
@@ -7123,15 +6840,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TesseractConfig sse_decode_tesseract_config(SseDeserializer deserializer);
 
   @protected
+  TesseractOutputFormat sse_decode_tesseract_output_format(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   TextAnnotation sse_decode_text_annotation(SseDeserializer deserializer);
 
   @protected
   TextDirection sse_decode_text_direction(SseDeserializer deserializer);
-
-  @protected
-  TextExtractionResult sse_decode_text_extraction_result(
-    SseDeserializer deserializer,
-  );
 
   @protected
   TextLayerImagePolicy sse_decode_text_layer_image_policy(
@@ -7143,11 +6860,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TierStrategy sse_decode_tier_strategy(SseDeserializer deserializer);
-
-  @protected
-  TokenReductionConfig sse_decode_token_reduction_config(
-    SseDeserializer deserializer,
-  );
 
   @protected
   TokenReductionOptions sse_decode_token_reduction_options(
@@ -7204,9 +6916,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  UserChunkConfig sse_decode_user_chunk_config(SseDeserializer deserializer);
-
-  @protected
   BigInt sse_decode_usize(SseDeserializer deserializer);
 
   @protected
@@ -7257,11 +6966,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   XlsxAppProperties sse_decode_xlsx_app_properties(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  XmlExtractionResult sse_decode_xml_extraction_result(
     SseDeserializer deserializer,
   );
 
@@ -7359,13 +7063,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
-  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchema(
-    MetaSchema self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void
   sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOcrBackendDartImpl(
     OcrBackendDartImpl self,
     SseSerializer serializer,
@@ -7375,13 +7072,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPostProcessorDartImpl(
     PostProcessorDartImpl self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void
-  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry(
-    Registry self,
     SseSerializer serializer,
   );
 
@@ -7450,13 +7140,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
-  sse_encode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry(
-    Registry self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void
   sse_encode_Auto_RefMut_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRendererDartImpl(
     RendererDartImpl self,
     SseSerializer serializer,
@@ -7499,13 +7182,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
-  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchema(
-    MetaSchema self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOcrBackendDartImpl(
     OcrBackendDartImpl self,
     SseSerializer serializer,
@@ -7515,13 +7191,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPostProcessorDartImpl(
     PostProcessorDartImpl self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void
-  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry(
-    Registry self,
     SseSerializer serializer,
   );
 
@@ -7656,12 +7325,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
-    FutureOr<BigInt> Function(ExtractedDocument) self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void
   sse_encode_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
     FutureOr<bool> Function(ExtractedDocument, ExtractionConfig) self,
@@ -7723,8 +7386,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_Map_String_list_String_None(
-    Map<String, List<String>> self,
+  void sse_encode_Map_String_u_64_None(
+    Map<String, BigInt> self,
     SseSerializer serializer,
   );
 
@@ -7807,13 +7470,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
-  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchema(
-    MetaSchema self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOcrBackendDartImpl(
     OcrBackendDartImpl self,
     SseSerializer serializer,
@@ -7823,13 +7479,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPostProcessorDartImpl(
     PostProcessorDartImpl self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void
-  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry(
-    Registry self,
     SseSerializer serializer,
   );
 
@@ -7908,9 +7557,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_asset_category(AssetCategory self, SseSerializer serializer);
 
   @protected
-  void sse_encode_attributes(Attributes self, SseSerializer serializer);
-
-  @protected
   void sse_encode_audio_metadata(AudioMetadata self, SseSerializer serializer);
 
   @protected
@@ -7927,9 +7573,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     BibtexMetadata self,
     SseSerializer serializer,
   );
-
-  @protected
-  void sse_encode_block_type(BlockType self, SseSerializer serializer);
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
@@ -8005,13 +7648,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
-  sse_encode_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
-    FutureOr<BigInt> Function(ExtractedDocument) self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void
   sse_encode_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
     FutureOr<bool> Function(ExtractedDocument, ExtractionConfig) self,
     SseSerializer serializer,
@@ -8040,12 +7676,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_archive_metadata(
     ArchiveMetadata self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_box_autoadd_attributes(
-    Attributes self,
     SseSerializer serializer,
   );
 
@@ -8137,12 +7767,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_box_autoadd_concurrency_config(
-    ConcurrencyConfig self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_box_autoadd_content_filter_config(
     ContentFilterConfig self,
     SseSerializer serializer,
@@ -8191,12 +7815,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_box_autoadd_djot_content(
-    DjotContent self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_box_autoadd_document_content_encoding(
     DocumentContentEncoding self,
     SseSerializer serializer,
@@ -8227,6 +7845,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_dxf_metadata(
+    DxfMetadata self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_email_config(
     EmailConfig self,
     SseSerializer serializer,
@@ -8251,12 +7875,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_box_autoadd_error_metadata(
-    ErrorMetadata self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_box_autoadd_excel_metadata(
     ExcelMetadata self,
     SseSerializer serializer,
@@ -8265,12 +7883,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_extract_input(
     ExtractInput self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_box_autoadd_extract_input_with_options(
-    ExtractInputWithOptions self,
     SseSerializer serializer,
   );
 
@@ -8332,6 +7944,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_geo_json_metadata(
+    GeoJsonMetadata self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_geo_tiff_bounds(
+    GeoTiffBounds self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_geo_tiff_metadata(
+    GeoTiffMetadata self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_glm_ocr_layout_mode(
     GlmOcrLayoutMode self,
     SseSerializer serializer,
@@ -8344,14 +7974,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_box_autoadd_heading_context(
-    HeadingContext self,
+  void sse_encode_box_autoadd_gml_metadata(
+    GmlMetadata self,
     SseSerializer serializer,
   );
 
   @protected
-  void sse_encode_box_autoadd_heuristics_error(
-    HeuristicsError self,
+  void sse_encode_box_autoadd_gpx_metadata(
+    GpxMetadata self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_heading_context(
+    HeadingContext self,
     SseSerializer serializer,
   );
 
@@ -8382,6 +8018,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_ifc_metadata(
+    IfcMetadata self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_iges_metadata(
+    IgesMetadata self,
     SseSerializer serializer,
   );
 
@@ -8434,6 +8082,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_jupyter_cell_rendering(
+    JupyterCellRendering self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_keyword_config(
     KeywordConfig self,
     SseSerializer serializer,
@@ -8478,12 +8132,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_llm_rate_limit_config(
     LlmRateLimitConfig self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_box_autoadd_load_error(
-    LoadError self,
     SseSerializer serializer,
   );
 
@@ -8683,15 +8331,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_box_autoadd_preset(Preset self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_box_autoadd_preset_sample(
-    PresetSample self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_box_autoadd_proxy_config(
     ProxyConfig self,
     SseSerializer serializer,
@@ -8742,6 +8381,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_security_limits(
     SecurityLimits self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_shapefile_attributes(
+    ShapefileAttributes self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_shapefile_crs(
+    ShapefileCrs self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_shapefile_geometry(
+    ShapefileGeometry self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_shapefile_metadata(
+    ShapefileMetadata self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_source_info(
+    SourceInfo self,
     SseSerializer serializer,
   );
 
@@ -8844,12 +8513,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_url_extraction_config(
     UrlExtractionConfig self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_box_autoadd_user_chunk_config(
-    UserChunkConfig self,
     SseSerializer serializer,
   );
 
@@ -8977,9 +8640,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_chunk_info(ChunkInfo self, SseSerializer serializer);
-
-  @protected
   void sse_encode_chunk_metadata(ChunkMetadata self, SseSerializer serializer);
 
   @protected
@@ -8994,12 +8654,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_chunking_config(
     ChunkingConfig self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_chunking_reason(
-    ChunkingReason self,
     SseSerializer serializer,
   );
 
@@ -9166,21 +8820,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_diff_options(DiffOptions self, SseSerializer serializer);
 
   @protected
-  void sse_encode_djot_attribute_group(
-    DjotAttributeGroup self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_djot_content(DjotContent self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_djot_image(DjotImage self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_djot_link(DjotLink self, SseSerializer serializer);
-
-  @protected
   void sse_encode_doctor_check(DoctorCheck self, SseSerializer serializer);
 
   @protected
@@ -9201,12 +8840,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_document_counts(
     DocumentCounts self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_document_metadata(
-    DocumentMetadata self,
     SseSerializer serializer,
   );
 
@@ -9247,6 +8880,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_docx_metadata(DocxMetadata self, SseSerializer serializer);
 
   @protected
+  void sse_encode_dxf_metadata(DxfMetadata self, SseSerializer serializer);
+
+  @protected
   void sse_encode_element(Element self, SseSerializer serializer);
 
   @protected
@@ -9275,6 +8911,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_email_metadata(EmailMetadata self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_embed_role(EmbedRole self, SseSerializer serializer);
 
   @protected
   void sse_encode_embedded_changes(
@@ -9319,9 +8958,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_epub_metadata(EpubMetadata self, SseSerializer serializer);
 
   @protected
-  void sse_encode_error_metadata(ErrorMetadata self, SseSerializer serializer);
-
-  @protected
   void sse_encode_excel_metadata(ExcelMetadata self, SseSerializer serializer);
 
   @protected
@@ -9348,12 +8984,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_extract_input_kind(
     ExtractInputKind self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_extract_input_with_options(
-    ExtractInputWithOptions self,
     SseSerializer serializer,
   );
 
@@ -9397,6 +9027,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_extraction_error_type(
+    ExtractionErrorType self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_extraction_method(
     ExtractionMethod self,
     SseSerializer serializer,
@@ -9430,9 +9066,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_footnote(Footnote self, SseSerializer serializer);
-
-  @protected
   void sse_encode_footnote_anchor(
     FootnoteAnchor self,
     SseSerializer serializer,
@@ -9460,12 +9093,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_formatted_block(
-    FormattedBlock self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_formula(Formula self, SseSerializer serializer);
 
   @protected
@@ -9474,6 +9101,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_geo_json_extraction_config(
     GeoJsonExtractionConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_geo_json_geometry_types(
+    GeoJsonGeometryTypes self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_geo_json_metadata(
+    GeoJsonMetadata self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_geo_tiff_bounds(GeoTiffBounds self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_geo_tiff_metadata(
+    GeoTiffMetadata self,
     SseSerializer serializer,
   );
 
@@ -9496,6 +9144,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_gml_metadata(GmlMetadata self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_gpx_metadata(GpxMetadata self, SseSerializer serializer);
+
+  @protected
   void sse_encode_grid_cell(GridCell self, SseSerializer serializer);
 
   @protected
@@ -9515,18 +9169,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_heading_style(HeadingStyle self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_heuristics_config(
-    HeuristicsConfig self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_heuristics_error(
-    HeuristicsError self,
-    SseSerializer serializer,
-  );
 
   @protected
   void sse_encode_hidden_content(HiddenContent self, SseSerializer serializer);
@@ -9581,6 +9223,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ifc_metadata(IfcMetadata self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_iges_metadata(IgesMetadata self, SseSerializer serializer);
 
   @protected
   void sse_encode_image_classification_config(
@@ -9641,12 +9289,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     InlineDataMedia self,
     SseSerializer serializer,
   );
-
-  @protected
-  void sse_encode_inline_element(InlineElement self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_inline_type(InlineType self, SseSerializer serializer);
 
   @protected
   void sse_encode_isize(PlatformInt64 self, SseSerializer serializer);
@@ -9838,21 +9480,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_diff_line(List<DiffLine> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_djot_attribute_group(
-    List<DjotAttributeGroup> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_djot_image(
-    List<DjotImage> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_djot_link(List<DjotLink> self, SseSerializer serializer);
-
-  @protected
   void sse_encode_list_doctor_check(
     List<DoctorCheck> self,
     SseSerializer serializer,
@@ -9919,12 +9546,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_extract_input_with_options(
-    List<ExtractInputWithOptions> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_list_extracted_document(
     List<ExtractedDocument> self,
     SseSerializer serializer,
@@ -9945,15 +9566,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_extraction_error_item(
     List<ExtractionErrorItem> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_footnote(List<Footnote> self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_list_formatted_block(
-    List<FormattedBlock> self,
     SseSerializer serializer,
   );
 
@@ -9996,12 +9608,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_indent_type(
     ListIndentType self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_inline_element(
-    List<InlineElement> self,
     SseSerializer serializer,
   );
 
@@ -10084,6 +9690,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_metadata_change(
+    List<MetadataChange> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_multi_vector_embedding(
     List<MultiVectorEmbedding> self,
     SseSerializer serializer,
@@ -10147,12 +9759,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_page_info(List<PageInfo> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_page_range(
-    List<PageRange> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_list_page_signals(
     List<PageSignals> self,
     SseSerializer serializer,
@@ -10207,18 +9813,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_presentation_hyperlink(
-    List<PresentationHyperlink> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_preset_summary(
-    List<PresetSummary> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_list_prim_f_64_strict(
     Float64List self,
     SseSerializer serializer,
@@ -10267,14 +9861,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_record_string_list_string(
-    List<(String, List<String>)> self,
+  void sse_encode_list_record_string_string(
+    List<(String, String)> self,
     SseSerializer serializer,
   );
 
   @protected
-  void sse_encode_list_record_string_string(
-    List<(String, String)> self,
+  void sse_encode_list_record_string_u_64(
+    List<(String, BigInt)> self,
     SseSerializer serializer,
   );
 
@@ -10293,6 +9887,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_redaction_term(
     List<RedactionTerm> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_shapefile_field(
+    List<ShapefileField> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_shapefile_layer(
+    List<ShapefileLayer> self,
     SseSerializer serializer,
   );
 
@@ -10399,9 +10005,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_llm_usage(LlmUsage self, SseSerializer serializer);
 
   @protected
-  void sse_encode_load_error(LoadError self, SseSerializer serializer);
-
-  @protected
   void sse_encode_map_result(MapResult self, SseSerializer serializer);
 
   @protected
@@ -10421,6 +10024,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_metadata(Metadata self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_metadata_change(
+    MetadataChange self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_mime_detection_policy(
@@ -10460,12 +10069,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_ngram_range(NgramRange self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_no_chunking_reason(
-    NoChunkingReason self,
-    SseSerializer serializer,
-  );
 
   @protected
   void sse_encode_node_content(NodeContent self, SseSerializer serializer);
@@ -10588,12 +10191,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_Map_String_list_String_None(
-    Map<String, List<String>>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
@@ -10659,13 +10256,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
-  sse_encode_opt_box_autoadd_DartFn_Inputs_extracted_document_Output_u_64_AnyhowException(
-    FutureOr<BigInt> Function(ExtractedDocument)? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void
   sse_encode_opt_box_autoadd_DartFn_Inputs_extracted_document_extraction_config_Output_bool_AnyhowException(
     FutureOr<bool> Function(ExtractedDocument, ExtractionConfig)? self,
     SseSerializer serializer,
@@ -10688,12 +10278,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_acceleration_config(
     AccelerationConfig? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_box_autoadd_attributes(
-    Attributes? self,
     SseSerializer serializer,
   );
 
@@ -10761,12 +10345,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_box_autoadd_concurrency_config(
-    ConcurrencyConfig? self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_opt_box_autoadd_content_filter_config(
     ContentFilterConfig? self,
     SseSerializer serializer,
@@ -10803,12 +10381,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_box_autoadd_djot_content(
-    DjotContent? self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_opt_box_autoadd_document_content_encoding(
     DocumentContentEncoding? self,
     SseSerializer serializer,
@@ -10841,12 +10413,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_embedding_config(
     EmbeddingConfig? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_box_autoadd_error_metadata(
-    ErrorMetadata? self,
     SseSerializer serializer,
   );
 
@@ -10892,6 +10458,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_geo_json_extraction_config(
     GeoJsonExtractionConfig? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_geo_tiff_bounds(
+    GeoTiffBounds? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_geo_tiff_metadata(
+    GeoTiffMetadata? self,
     SseSerializer serializer,
   );
 
@@ -10970,6 +10548,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_image_preprocessing_metadata(
     ImagePreprocessingMetadata? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_jupyter_cell_rendering(
+    JupyterCellRendering? self,
     SseSerializer serializer,
   );
 
@@ -11190,18 +10774,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_box_autoadd_preset(
-    Preset? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_box_autoadd_preset_sample(
-    PresetSample? self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_opt_box_autoadd_proxy_config(
     ProxyConfig? self,
     SseSerializer serializer,
@@ -11246,6 +10818,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_security_limits(
     SecurityLimits? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_shapefile_attributes(
+    ShapefileAttributes? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_shapefile_crs(
+    ShapefileCrs? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_shapefile_geometry(
+    ShapefileGeometry? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_source_info(
+    SourceInfo? self,
     SseSerializer serializer,
   );
 
@@ -11337,12 +10933,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_box_autoadd_user_chunk_config(
-    UserChunkConfig? self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_opt_box_autoadd_vector_color(
     VectorColor? self,
     SseSerializer serializer,
@@ -11430,24 +11020,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_list_keyword(
-    List<Keyword>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_list_language_confidence(
-    List<LanguageConfidence>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_list_layout_region(
-    List<LayoutRegion>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_opt_list_list_String(
     List<List<String>>? self,
     SseSerializer serializer,
@@ -11456,6 +11028,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_list_list_annotation_point(
     List<List<AnnotationPoint>>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_list_prim_f_64_strict(
+    List<Float64List>? self,
     SseSerializer serializer,
   );
 
@@ -11490,12 +11068,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_list_ocr_page_coordinate_frame(
-    List<OcrPageCoordinateFrame>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_opt_list_ocr_page_failure(
     List<OcrPageFailure>? self,
     SseSerializer serializer,
@@ -11504,12 +11076,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_list_page_boundary(
     List<PageBoundary>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_list_page_classification(
-    List<PageClassification>? self,
     SseSerializer serializer,
   );
 
@@ -11526,26 +11092,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_list_page_range(
-    List<PageRange>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_list_page_viewport(
-    List<PageViewport>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_opt_list_pdf_annotation(
     List<PdfAnnotation>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_list_pdf_page_coordinate_frame(
-    List<PdfPageCoordinateFrame>? self,
     SseSerializer serializer,
   );
 
@@ -11570,12 +11118,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_list_prim_u_8_strict(
     Uint8List? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_list_qr_code(
-    List<QrCode>? self,
     SseSerializer serializer,
   );
 
@@ -11679,9 +11221,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_page_range(PageRange self, SseSerializer serializer);
-
-  @protected
   void sse_encode_page_signals(PageSignals self, SseSerializer serializer);
 
   @protected
@@ -11775,12 +11314,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_pptx_extraction_result(
-    PptxExtractionResult self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_pptx_metadata(PptxMetadata self, SseSerializer serializer);
 
   @protected
@@ -11794,27 +11327,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     PreprocessingPreset self,
     SseSerializer serializer,
   );
-
-  @protected
-  void sse_encode_presentation_hyperlink(
-    PresentationHyperlink self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_preset(Preset self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_preset_category(
-    PresetCategory self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_preset_sample(PresetSample self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_preset_summary(PresetSummary self, SseSerializer serializer);
 
   @protected
   void sse_encode_probe_status(ProbeStatus self, SseSerializer serializer);
@@ -11874,14 +11386,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_record_string_list_string(
-    (String, List<String>) self,
+  void sse_encode_record_string_string(
+    (String, String) self,
     SseSerializer serializer,
   );
 
   @protected
-  void sse_encode_record_string_string(
-    (String, String) self,
+  void sse_encode_record_string_u_64(
+    (String, BigInt) self,
     SseSerializer serializer,
   );
 
@@ -11967,15 +11479,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_resolve_error(ResolveError self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_resolved_preset(
-    ResolvedPreset self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_result_format(ResultFormat self, SseSerializer serializer);
 
   @protected
@@ -12006,10 +11509,52 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_server_config(ServerConfig self, SseSerializer serializer);
 
   @protected
+  void sse_encode_shapefile_attributes(
+    ShapefileAttributes self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_shapefile_bounds(
+    ShapefileBounds self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_shapefile_crs(ShapefileCrs self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_shapefile_field(
+    ShapefileField self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_shapefile_geometry(
+    ShapefileGeometry self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_shapefile_layer(
+    ShapefileLayer self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_shapefile_metadata(
+    ShapefileMetadata self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_sheet_metadata(SheetMetadata self, SseSerializer serializer);
 
   @protected
   void sse_encode_sitemap_url(SitemapUrl self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_source_info(SourceInfo self, SseSerializer serializer);
 
   @protected
   void sse_encode_sparse_embedding(
@@ -12093,9 +11638,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_table(Table self, SseSerializer serializer);
 
   @protected
-  void sse_encode_table_cell(TableCell self, SseSerializer serializer);
-
-  @protected
   void sse_encode_table_cell_annotation(
     TableCellAnnotation self,
     SseSerializer serializer,
@@ -12138,6 +11680,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_tesseract_output_format(
+    TesseractOutputFormat self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_text_annotation(
     TextAnnotation self,
     SseSerializer serializer,
@@ -12145,12 +11693,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_text_direction(TextDirection self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_text_extraction_result(
-    TextExtractionResult self,
-    SseSerializer serializer,
-  );
 
   @protected
   void sse_encode_text_layer_image_policy(
@@ -12163,12 +11705,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_tier_strategy(TierStrategy self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_token_reduction_config(
-    TokenReductionConfig self,
-    SseSerializer serializer,
-  );
 
   @protected
   void sse_encode_token_reduction_options(
@@ -12240,12 +11776,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_user_chunk_config(
-    UserChunkConfig self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);
 
   @protected
@@ -12308,12 +11838,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_xlsx_app_properties(
     XlsxAppProperties self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_xml_extraction_result(
-    XmlExtractionResult self,
     SseSerializer serializer,
   );
 
@@ -12716,40 +12240,6 @@ class RustLibWire implements BaseWire {
           .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
 
   void
-  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchema(
-    ffi.Pointer<ffi.Void> ptr,
-  ) {
-    return _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchema(
-      ptr,
-    );
-  }
-
-  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchemaPtr =
-      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
-        'frbgen_xberg_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchema',
-      );
-  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchema =
-      _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchemaPtr
-          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
-
-  void
-  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchema(
-    ffi.Pointer<ffi.Void> ptr,
-  ) {
-    return _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchema(
-      ptr,
-    );
-  }
-
-  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchemaPtr =
-      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
-        'frbgen_xberg_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchema',
-      );
-  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchema =
-      _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMetaSchemaPtr
-          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
-
-  void
   rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerOcrBackendDartImpl(
     ffi.Pointer<ffi.Void> ptr,
   ) {
@@ -12815,40 +12305,6 @@ class RustLibWire implements BaseWire {
       );
   late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPostProcessorDartImpl =
       _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerPostProcessorDartImplPtr
-          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
-
-  void
-  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry(
-    ffi.Pointer<ffi.Void> ptr,
-  ) {
-    return _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry(
-      ptr,
-    );
-  }
-
-  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistryPtr =
-      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
-        'frbgen_xberg_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry',
-      );
-  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry =
-      _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistryPtr
-          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
-
-  void
-  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry(
-    ffi.Pointer<ffi.Void> ptr,
-  ) {
-    return _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry(
-      ptr,
-    );
-  }
-
-  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistryPtr =
-      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
-        'frbgen_xberg_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry',
-      );
-  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistry =
-      _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRegistryPtr
           .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
 
   void

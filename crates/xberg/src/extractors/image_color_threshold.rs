@@ -75,7 +75,8 @@ pub(super) async fn retry(
     cancel: Option<&CancellationToken>,
     primary: ExtractedDocument,
 ) -> crate::Result<ExtractedDocument> {
-    let Some(backend) = backend.filter(|_| mime_type == "image/png" && original.tesseract_config.is_none()) else {
+    let stock_settings = original.tesseract_config.is_none() && original.preprocessing.is_none();
+    let Some(backend) = backend.filter(|_| mime_type == "image/png" && stock_settings) else {
         return Ok(primary);
     };
     let page = page.into();
@@ -83,7 +84,7 @@ pub(super) async fn retry(
     let limits = effective.security_limits.as_ref().unwrap_or(&defaults);
     retry_if_colored(
         cancel,
-        || has_colored_background(&page, limits),
+        || has_colored_background(&page, limits) && effective.admit_optional_read(),
         || async {
             let mut config = effective.clone();
             config
@@ -122,6 +123,8 @@ async fn retry_if_colored(
         Err(error @ crate::XbergError::Cancelled) => Err(error),
         Err(error) => {
             tracing::warn!(%error, "Colored image OCR retry failed");
+            let mut primary = primary;
+            super::optional_read_failed(&mut primary.processing_warnings, "colored background", &error);
             Ok(primary)
         }
         Ok(_) => Ok(primary),
@@ -254,5 +257,21 @@ mod tests {
         )
         .await;
         assert!(matches!(result, Err(crate::XbergError::Cancelled)));
+    }
+
+    #[tokio::test]
+    async fn optional_retry_failure_on_a_colored_background_is_reported() {
+        let read = async || Err(crate::XbergError::ocr("engine stopped at /private/model"));
+
+        let selected = retry_if_colored(None, || true, read, document("alpha bravo"))
+            .await
+            .unwrap();
+
+        assert_eq!(selected.content, "alpha bravo");
+        assert_eq!(selected.processing_warnings.len(), 1);
+        assert_eq!(
+            selected.processing_warnings[0].message,
+            "Optional OCR retry (colored background) failed (ocr); kept the first read."
+        );
     }
 }

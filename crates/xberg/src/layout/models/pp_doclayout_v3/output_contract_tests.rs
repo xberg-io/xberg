@@ -7,6 +7,7 @@ use ndarray::{Array, IxDyn, arr1, arr2};
 use super::PpDocLayoutV3Model;
 use crate::inference::{InferenceError, InferenceSession, InferenceTensor};
 use crate::layout::error::LayoutError;
+use crate::layout::models::LayoutModel;
 use crate::layout::types::LayoutDetection;
 
 const ROWS: usize = 4;
@@ -59,6 +60,13 @@ fn outputs() -> Vec<(String, InferenceTensor)> {
 }
 
 fn infer(outputs: Vec<(String, InferenceTensor)>) -> Result<Vec<LayoutDetection>, LayoutError> {
+    infer_with(outputs, |model, image| model.run_inference(image, 0.5))
+}
+
+fn infer_with<T>(
+    outputs: Vec<(String, InferenceTensor)>,
+    run: impl FnOnce(&mut PpDocLayoutV3Model, &RgbImage) -> Result<T, LayoutError>,
+) -> Result<T, LayoutError> {
     let names: Vec<String> = ["im_shape", "image", "scale_factor"].map(str::to_owned).into();
     let calls = Arc::new(AtomicUsize::new(0));
     let session = SyntheticOutputSession {
@@ -70,7 +78,7 @@ fn infer(outputs: Vec<(String, InferenceTensor)>) -> Result<Vec<LayoutDetection>
         session: Box::new(session),
         input_names: names,
     };
-    let result = model.run_inference(&RgbImage::new(64, 80), 0.5);
+    let result = run(&mut model, &RgbImage::new(64, 80));
     assert_eq!(
         calls.load(Ordering::SeqCst),
         1,
@@ -135,6 +143,25 @@ fn should_accept_nonconsecutive_and_repeated_provided_ranks_without_deduplicatin
     assert_eq!(
         detections.iter().map(|detection| detection.bbox.x1).collect::<Vec<_>>(),
         [40.0, 10.0, 20.0, 30.0]
+    );
+}
+
+#[test]
+fn should_return_detections_by_model_rank_when_reading_order_is_asked_for() {
+    let mut source = outputs();
+    let InferenceTensor::F32(rows) = &mut source[BOXES].1 else {
+        panic!("real F32 rows")
+    };
+    for (row, rank) in [2.0, 9.0, 1.0, 2.0].into_iter().enumerate() {
+        rows[[row, 1]] = 0.6 + row as f32 * 0.1;
+        rows[[row, 6]] = rank;
+    }
+    let detections = infer_with(source, |model, image| model.detect_in_reading_order(image))
+        .unwrap()
+        .expect("PP-DocLayout-V3 reports a reading order");
+    assert_eq!(
+        detections.iter().map(|detection| detection.bbox.x1).collect::<Vec<_>>(),
+        [20.0, 40.0, 30.0, 10.0]
     );
 }
 

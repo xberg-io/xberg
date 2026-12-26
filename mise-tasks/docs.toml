@@ -37,8 +37,9 @@ run = ["python3 -m unittest scripts/ci/test_changelog_sync.py", "python3 scripts
 # or a missing language variant cannot be judged from a subset) and need no build artifacts to
 # answer. ~keep
 ["docs:snippets:all"]
-description = "Run audit + gaps + validate (canonical docs:snippets gate)"
+description = "Run sample checks + audit + gaps + validate (canonical docs:snippets gate)"
 run = [
+  "python3 docs-site/src/snippets/test_doc_samples.py",
   { task = "docs:snippets:audit" },
   { task = "docs:snippets:gaps" },
   "alef snippets check --strict --lang c,csharp,dart,elixir,java,php,python,ruby,rust",

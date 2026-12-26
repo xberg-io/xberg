@@ -1,11 +1,13 @@
 """Xberg document extraction tools for CrewAI agents."""
 
 import asyncio
-from typing import Any, Literal
+from collections.abc import Coroutine
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Literal, TypeVar
 
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field
-from xberg import ExtractInput, ExtractionResult, extract, extract_batch, table_to_markdown
+from xberg import ExtractInput, ExtractionResult, extract, extract_batch
 
 OutputFormat = Literal["plain", "markdown", "html"]
 
@@ -30,6 +32,20 @@ _METADATA_FIELDS: tuple[str, ...] = (
     "ocr_used",
     "format",
 )
+
+
+_T = TypeVar("_T")
+
+
+def _run_sync(coroutine: Coroutine[Any, Any, _T]) -> _T:
+    """Run ``coroutine`` to completion, in a worker thread when a loop is already running."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coroutine)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coroutine).result()
 
 
 class _ExtractionOptions(BaseModel):
@@ -135,8 +151,9 @@ def _format_document(document: Any) -> str:
     """Render an extracted document as text, appending any rich results present.
 
     The extracted markdown/text always leads. Optional sections (languages,
-    keywords, entities, summary, tables, chunk count) are appended only when the
-    corresponding data is present, so a plain extraction stays plain.
+    keywords, entities, summary, chunk count) are appended only when the
+    corresponding data is present, so a plain extraction stays plain. Tables are
+    not appended because ``content`` already renders them.
     """
     parts: list[str] = [document.content]
 
@@ -158,13 +175,6 @@ def _format_document(document: Any) -> str:
     summary = getattr(document, "summary", None)
     if summary is not None:
         parts.append("## Summary\n" + summary.text)
-
-    tables = getattr(document, "tables", None)
-    if tables:
-        blocks = [table_to_markdown(table).strip() for table in tables]
-        blocks = [block for block in blocks if block]
-        if blocks:
-            parts.append("## Tables\n" + "\n\n".join(blocks))
 
     chunks = getattr(document, "chunks", None)
     if chunks:
@@ -195,14 +205,14 @@ def _metadata_to_lines(metadata: object) -> list[str]:
 class XbergExtractTool(BaseTool):
     """Extract text content from a single document file or URL.
 
-    Supports 116 file formats including PDF, DOCX, XLSX, HTML, and images with
+    Supports 134 file formats including PDF, DOCX, XLSX, HTML, and images with
     OCR. The agent picks the output format and can enable OCR, chunking, keyword
     extraction, named-entity recognition, and summarization per call.
     """
 
     name: str = "Extract Document"
     description: str = (
-        "Extract text content from a document file or URL. Supports 116 file formats "
+        "Extract text content from a document file or URL. Supports 134 file formats "
         "including PDF, DOCX, XLSX, HTML, and images with OCR. Optionally force OCR, "
         "chunk the document, or extract keywords, entities, and a summary."
     )
@@ -217,7 +227,7 @@ class XbergExtractTool(BaseTool):
         return _format_document(_first_document(result, options.file_path))
 
     def _run(self, **kwargs: Any) -> str:
-        return asyncio.run(self._arun(**kwargs))
+        return _run_sync(self._arun(**kwargs))
 
 
 class XbergExtractBatchTool(BaseTool):
@@ -232,7 +242,7 @@ class XbergExtractBatchTool(BaseTool):
     name: str = "Extract Documents (Batch)"
     description: str = (
         "Extract text from multiple document files or URLs in a single batched call — "
-        "faster than extracting them one at a time. Supports 116 file formats and the "
+        "faster than extracting them one at a time. Supports 134 file formats and the "
         "same OCR, chunking, keyword, entity, and summary options as single extraction."
     )
     args_schema: type[BaseModel] = ExtractBatchInput
@@ -244,7 +254,7 @@ class XbergExtractBatchTool(BaseTool):
         return _format_batch(result, options.file_paths)
 
     def _run(self, **kwargs: Any) -> str:
-        return asyncio.run(self._arun(**kwargs))
+        return _run_sync(self._arun(**kwargs))
 
 
 def _format_batch(result: ExtractionResult, file_paths: list[str]) -> str:
@@ -274,13 +284,13 @@ class XbergExtractMetadataTool(BaseTool):
     """Extract metadata from a document file.
 
     Returns metadata such as title, authors, dates, page count, and format-specific
-    details as a formatted string. Supports 116 file formats.
+    details as a formatted string. Supports 134 file formats.
     """
 
     name: str = "Extract Document Metadata"
     description: str = (
         "Extract metadata from a document file such as title, authors, dates, "
-        "page count, and format-specific details. Supports 116 file formats "
+        "page count, and format-specific details. Supports 134 file formats "
         "including PDF, DOCX, XLSX, HTML, images, and more."
     )
     args_schema: type[BaseModel] = ExtractMetadataInput
@@ -295,4 +305,4 @@ class XbergExtractMetadataTool(BaseTool):
         return "\n".join(lines) if lines else "No metadata found."
 
     def _run(self, file_path: str) -> str:
-        return asyncio.run(self._arun(file_path))
+        return _run_sync(self._arun(file_path))

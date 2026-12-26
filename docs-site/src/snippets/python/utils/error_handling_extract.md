@@ -6,14 +6,14 @@ try:
         with open("document.pdf", "rb") as f:
             files: dict = {"files": f}
             response: httpx.Response = client.post(
-                "http://localhost:8000/extract", files=files
+                "http://localhost:8000/v2/extract", files=files
             )
             response.raise_for_status()
-            results: list = response.json()
-            print(f"Extracted {len(results)} documents")
+            body: dict = response.json()
+            print(f"Extracted {len(body['results'])} documents")
 except httpx.HTTPStatusError as e:
     error: dict = e.response.json()
-    error_type: str = error.get("error_type", "Unknown")
+    code: str = error.get("code", "Unknown")
     message: str = error.get("message", "No message")
-    print(f"Error: {error_type}: {message}")
+    print(f"Error: {code}: {message}")
 ```

@@ -15,14 +15,14 @@ type VectorRecord struct {
 }
 
 func extractAndVectorize(documentPath string, documentID string) ([]VectorRecord, error) {
-	maxChars := uint(512)
+	maxSize := uint(512)
 	overlap := uint(50)
 	normalize := true
 	batchSize := uint(32)
 
 	cfg := xberg.ExtractionConfig{
 		Chunking: &xberg.ChunkingConfig{
-			MaxCharacters: &maxChars,
+			MaxSize:       &maxSize,
 			Overlap:       &overlap,
 			Embedding: &xberg.EmbeddingConfig{
 				Model:     xberg.EmbeddingModelTypePreset{Name: "balanced"},

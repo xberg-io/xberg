@@ -28,7 +28,8 @@ use crate::RegionKind;
 use crate::Result;
 use crate::core::config::{ExtractionConfig, ImageClassificationConfig};
 use crate::llm::region_extractor::extract_region_with_vlm_usage;
-use crate::plugins::{Plugin, PostProcessor, ProcessingStage, register_post_processor};
+use crate::plugins::processor::replace_builtin_post_processor;
+use crate::plugins::{Plugin, PostProcessor, ProcessingStage};
 use crate::types::{ExtractedDocument, ExtractedImage, ImageKind};
 
 type ClassificationOutcome = crate::Result<(String, Option<crate::types::LlmUsage>)>;
@@ -301,11 +302,19 @@ fn spawn_classification_task(
     prompt: Arc<String>,
     (idx, data, mime): PendingClassificationTask,
 ) {
-    join_set.spawn(async move {
+    join_set.spawn(crate::llm::transport::inherit(async move {
         let outcome =
             extract_region_with_vlm_usage(data.as_ref(), mime, RegionKind::Caption, &llm, Some(prompt.as_str())).await;
         (idx, outcome)
-    });
+    }));
+}
+
+/// The usage a failed classification call was billed, labelled as image classification.
+fn failed_classification_usage(error: &crate::XbergError) -> Option<crate::types::LlmUsage> {
+    crate::llm::usage::usage_from_error(error).map(|usage| crate::types::LlmUsage {
+        source: "image_classification".to_owned(),
+        ..usage
+    })
 }
 
 /// Record one finished classification call against `images` and `result`.
@@ -341,6 +350,7 @@ fn apply_classification_outcome(
             }
         }
         Err(error) => {
+            captured_usage.extend(failed_classification_usage(&error));
             crate::core::extractor::cacheability::block_publication_after_stage_failure(&error);
             tracing::warn!(
                 target: "xberg::image_classification",
@@ -399,10 +409,8 @@ async fn classify_images_with_vlm(
 
     // Bound concurrency by the per-LLM request limit when set, falling back to the
     // configured thread budget — the same rule the captioning path uses (#1378).
-    let max_tasks = crate::core::config::concurrency::resolve_llm_concurrency(
-        &classification_config.llm,
-        config.concurrency.as_ref(),
-    );
+    let max_tasks =
+        crate::core::config::concurrency::resolve_llm_concurrency(&classification_config.llm, config.thread_budget());
 
     let mut join_set: JoinSet<(usize, ClassificationOutcome)> = JoinSet::new();
     while join_set.len() < max_tasks {
@@ -444,9 +452,11 @@ async fn classify_images_with_vlm(
 }
 
 /// Register the default image-classification post-processor with the global registry.
+///
+/// Replaces any post-processor registered under the same name.
 #[cfg_attr(alef, alef(skip))]
 pub fn register() -> Result<()> {
-    register_post_processor(Arc::new(ImageClassificationProcessor))
+    replace_builtin_post_processor(Arc::new(ImageClassificationProcessor))
 }
 
 #[cfg(test)]
@@ -487,6 +497,66 @@ mod tests {
             kind_confidence: confidence,
             ..Default::default()
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn classification_tasks_use_the_operation_client() {
+        use crate::llm::transport::scoped;
+        use crate::llm::transport::test_client::{RecordingClient, provider};
+
+        let client = RecordingClient::new("logo");
+        let (_server, llm) = provider("unused", 0).await;
+        let config = ExtractionConfig {
+            image_classification: Some(ImageClassificationConfig {
+                llm,
+                ..classification_config()
+            }),
+            ..Default::default()
+        };
+        let mut result = ExtractedDocument {
+            images: Some(vec![image_with(None, None)]),
+            ..document()
+        };
+
+        scoped(
+            client.slot(),
+            ImageClassificationProcessor.process(&mut result, &config),
+        )
+        .await
+        .expect("classification succeeds");
+
+        assert_eq!(client.sources(), ["vlm_ocr"]);
+        let images = result.images.expect("images are kept");
+        assert_eq!(images[0].image_kind, Some(ImageKind::Logo));
+    }
+
+    #[test]
+    fn a_failed_classification_call_keeps_its_usage() {
+        let billed = crate::types::LlmUsage {
+            source: "vlm_ocr".to_owned(),
+            input_tokens: Some(7),
+            ..Default::default()
+        };
+        let error = crate::llm::usage::with_usage(
+            crate::XbergError::ocr_with_source("no content", std::io::Error::other("cause")),
+            Some(billed),
+        );
+        let mut images = [image_with(None, None)];
+        let mut usage = Vec::new();
+
+        apply_classification_outcome(
+            &mut document(),
+            &mut images,
+            &mut usage,
+            0,
+            Err(error),
+            &[ImageKind::Logo],
+        );
+
+        assert_eq!(usage.len(), 1);
+        assert_eq!(usage[0].source, "image_classification");
+        assert_eq!(usage[0].input_tokens, Some(7));
     }
 
     #[test]

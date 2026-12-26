@@ -9,13 +9,12 @@
 use xberg_native_pdf::layout::TextSpan;
 
 use super::super::text::span_has_ink;
+use super::rows::{Row, SAME_ROW_FRACTION, is_upright, sequence_rows};
 use crate::table_core::overlap::{
     STACKED_BAND_MAX_ROW_STEP, STACKED_BAND_MIN_ROW_WORDS, STACKED_BAND_MIN_ROWS, STACKED_BAND_MIN_STACKED_COLUMNS,
     extents_overlap, overlap_columns, ranges_intersect,
 };
 
-/// Baseline difference, as a fraction of the glyph height, within which consecutive spans share a row.
-const SAME_ROW_FRACTION: f32 = 0.2;
 /// Largest ratio between the tallest and the shortest glyph height in a band; raised and
 /// lowered script marks are smaller than their line.
 const MAX_BAND_HEIGHT_RATIO: f32 = 1.2;
@@ -42,54 +41,8 @@ pub(super) fn read_stacked_header_bands(spans: &mut [TextSpan]) {
     }
 }
 
-/// A run of consecutive spans on one baseline.
-struct Row {
-    start: usize,
-    end: usize,
-}
-
 fn glyph_height(span: &TextSpan) -> f32 {
     span.bbox.height
-}
-
-fn is_upright(span: &TextSpan) -> bool {
-    span.rotation_degrees == 0.0
-        && span.bbox.y.is_finite()
-        && span.bbox.x.is_finite()
-        && span.bbox.width.is_finite()
-        && glyph_height(span).is_finite()
-        && glyph_height(span) > 0.0
-}
-
-/// Split `spans` into runs of consecutive ink spans on one baseline; a whitespace span joins
-/// the row it follows.
-fn sequence_rows(spans: &[TextSpan]) -> Vec<Row> {
-    let mut rows: Vec<Row> = Vec::new();
-    let mut row_anchor: Option<usize> = None;
-    for (index, span) in spans.iter().enumerate() {
-        if !span_has_ink(span)
-            && let Some(row) = rows.last_mut()
-        {
-            row.end = index + 1;
-            continue;
-        }
-        let joins = row_anchor.is_some_and(|anchor| {
-            let anchor = &spans[anchor];
-            span_has_ink(span)
-                && (span.bbox.y - anchor.bbox.y).abs()
-                    <= SAME_ROW_FRACTION * glyph_height(anchor).min(glyph_height(span))
-        });
-        if joins && let Some(row) = rows.last_mut() {
-            row.end = index + 1;
-            continue;
-        }
-        rows.push(Row {
-            start: index,
-            end: index + 1,
-        });
-        row_anchor = span_has_ink(span).then_some(index);
-    }
-    rows
 }
 
 fn ink_spans<'a>(spans: &'a [TextSpan], row: &Row) -> Vec<&'a TextSpan> {

@@ -115,6 +115,7 @@ pub fn dimensions(image_bytes: &[u8]) -> Result<(u32, u32)> {
 
 impl ImageProcessor {
     /// Decode, resize and normalize into a `[1, 3, H, W]` float32 tensor under a 100 MiB budget.
+    #[doc(hidden)]
     pub fn process(&self, image_bytes: &[u8], device: &Device) -> Result<Tensor> {
         if image_bytes.is_empty() {
             return Err(CandleOcrError::UnsupportedConfig("empty image data".to_string()));

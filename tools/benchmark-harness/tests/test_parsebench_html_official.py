@@ -55,7 +55,7 @@ class OfficialControlsTest(unittest.TestCase):
                 "output_format": "html",
                 "use_cache": False,
                 "use_layout_for_markdown": True,
-                "ocr": {"tesseract_config": {"use_cache": False}},
+                "ocr": {"backend_options": {"use_cache": False}},
                 "layout": {"strategy": "always", "table_model": "tatr", "acceleration": {"provider": "cpu"}},
                 "concurrency": {"max_threads": 1},
             }

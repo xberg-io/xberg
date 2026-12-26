@@ -5,6 +5,8 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
+#[cfg(feature = "office")]
+use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
@@ -144,11 +146,16 @@ fn append_bibliography_entry(
 }
 
 #[cfg(feature = "office")]
-fn parse_bibliography(input: &str, builder: &mut InternalDocumentBuilder) -> ParsedBibliography {
+fn parse_bibliography(
+    input: &str,
+    builder: &mut InternalDocumentBuilder,
+    budget: &mut SecurityBudget,
+) -> Result<ParsedBibliography> {
     let mut parsed = ParsedBibliography::default();
     match Bibliography::parse(input) {
         Ok(bibliography) => {
             for entry in bibliography.iter() {
+                budget.step()?;
                 append_bibliography_entry(entry, &mut parsed, builder);
             }
         }
@@ -163,7 +170,7 @@ fn parse_bibliography(input: &str, builder: &mut InternalDocumentBuilder) -> Par
             builder.push_code(&parsed.formatted_entries, None, None, None);
         }
     }
-    parsed
+    Ok(parsed)
 }
 
 impl BibtexExtractor {
@@ -195,14 +202,6 @@ impl Plugin for BibtexExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts and parses BibTeX bibliography files with structured metadata"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg(feature = "office")]
@@ -210,21 +209,22 @@ impl Plugin for BibtexExtractor {
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl InternalDocumentExtractor for BibtexExtractor {
     #[cfg_attr(feature = "otel", tracing::instrument(
-        skip(self, content, _config),
+        skip(self, content, config),
         fields(
-            extractor.name = self.name(),
-            content.size_bytes = content.len(),
+            { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+            { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
         )
     ))]
     async fn extract_content(
         &self,
         content: &[u8],
         mime_type: &str,
-        _config: &ExtractionConfig,
+        config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         let bibtex_str = String::from_utf8_lossy(content);
         let mut builder = InternalDocumentBuilder::new("bibtex");
-        let parsed = parse_bibliography(&bibtex_str, &mut builder);
+        let mut budget = SecurityBudget::from_config(config);
+        let parsed = parse_bibliography(&bibtex_str, &mut builder, &mut budget)?;
         let citation_keys = parsed.entries.iter().map(|(key, _)| key.clone()).collect();
         let mut authors_list: Vec<String> = parsed.authors.into_iter().collect();
         authors_list.sort();
@@ -272,7 +272,10 @@ impl InternalDocumentExtractor for BibtexExtractor {
                 serde_json::Value::Object(entry_obj)
             })
             .collect();
-        additional.insert(Cow::Borrowed("entries"), serde_json::json!(entries_metadata));
+        additional.insert(
+            Cow::Borrowed(crate::types::metadata_keys::ENTRIES),
+            serde_json::json!(entries_metadata),
+        );
 
         let meta_authors = if authors_list.is_empty() {
             None
@@ -292,8 +295,12 @@ impl InternalDocumentExtractor for BibtexExtractor {
         Ok(doc)
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        &["application/x-bibtex", "text/x-bibtex", "application/x-biblatex"]
+        &["application/x-bibtex"]
     }
 
     fn priority(&self) -> i32 {
@@ -308,12 +315,7 @@ mod tests {
     #[tokio::test]
     async fn test_can_extract_bibtex_mime_types() {
         let extractor = BibtexExtractor::new();
-        let supported = extractor.supported_mime_types();
-
-        assert!(supported.contains(&"application/x-bibtex"));
-        assert!(supported.contains(&"text/x-bibtex"));
-        assert!(supported.contains(&"application/x-biblatex"));
-        assert_eq!(supported.len(), 3);
+        assert_eq!(extractor.supported_mime_types(), &["application/x-bibtex"]);
     }
 
     #[tokio::test]

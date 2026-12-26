@@ -36,6 +36,62 @@ async fn read_image_file(
     Ok(bytes)
 }
 
+/// Whether each `(repository, revision, file)` is in the model store or the Hugging Face cache.
+/// Reads no network and hashes nothing.
+#[cfg(any(
+    feature = "candle-trocr",
+    all(not(target_arch = "wasm32"), feature = "candle-glm-ocr")
+))]
+fn hub_files_cached(
+    files: &[(&str, &str, &str)],
+    cache_dir: Option<&std::path::Path>,
+) -> std::result::Result<bool, String> {
+    for (repo_id, revision, filename) in files {
+        let cached = crate::model_download::hf_files_cached(repo_id, &[*filename], Some(revision), cache_dir)
+            .map_err(|error| error.to_string())?;
+        if !cached {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The warning for a page whose decode stopped before the model ended its answer.
+#[cfg(any(
+    feature = "candle-trocr",
+    feature = "candle-paddleocr-vl",
+    all(
+        not(target_arch = "wasm32"),
+        any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
+    )
+))]
+fn truncation_warning(backend: &'static str) -> crate::types::ProcessingWarning {
+    crate::core::diagnostics::warning(
+        backend,
+        "the model stopped before the end of its answer (token limit or repetition guard); \
+         text may be missing",
+    )
+}
+
+/// Adds [`truncation_warning`] to `warnings` when the engine reported a cut-off answer.
+#[cfg(any(
+    feature = "candle-trocr",
+    feature = "candle-paddleocr-vl",
+    all(
+        not(target_arch = "wasm32"),
+        any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
+    )
+))]
+fn push_truncation_warning(
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
+    backend: &'static str,
+    truncated: bool,
+) {
+    if truncated {
+        warnings.push(truncation_warning(backend));
+    }
+}
+
 #[cfg(any(
     feature = "candle-trocr",
     feature = "candle-paddleocr-vl",
@@ -133,9 +189,9 @@ pub(crate) mod model_stager;
 pub mod deepseek_ocr_backend;
 
 pub use config::{
-    CandleDeepseekOcrDtype, CandleDevicePreference, CandleModelId, CandleOcrConfig, CandleTrocrVariant,
-    DeepseekOcrBackendOptions, GlmOcrBackendOptions, GlmOcrLayoutMode, GlmOcrTaskKind, PaddleOcrVlBackendOptions,
-    PaddleOcrVlTaskKind, TrocrBackendOptions,
+    CandleDeepseekOcrDtype, CandleDevicePreference, CandleTrocrVariant, DeepseekOcrBackendOptions,
+    GlmOcrBackendOptions, GlmOcrLayoutMode, GlmOcrTaskKind, PaddleOcrVlBackendOptions, PaddleOcrVlTaskKind,
+    TrocrBackendOptions,
 };
 
 /// Bound the resident engines of every Candle OCR pool, or lift the bound with `None`.
@@ -321,6 +377,36 @@ mod cancellation_tests {
         let error = super::engine_error("TrOCR inference failed", CandleOcrError::InferenceFailed("boom".into()));
         assert!(
             matches!(&error, crate::XbergError::Ocr { message, .. } if message == "TrOCR inference failed: inference failed: boom")
+        );
+    }
+}
+
+#[cfg(all(
+    test,
+    any(
+        feature = "candle-trocr",
+        feature = "candle-paddleocr-vl",
+        all(
+            not(target_arch = "wasm32"),
+            any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
+        )
+    )
+))]
+mod truncation_tests {
+    #[test]
+    fn a_truncated_answer_adds_one_warning_naming_the_backend() {
+        let mut warnings = Vec::new();
+
+        super::push_truncation_warning(&mut warnings, "candle-deepseek-ocr", false);
+        assert_eq!(warnings.len(), 0);
+
+        super::push_truncation_warning(&mut warnings, "candle-deepseek-ocr", true);
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].source, "candle-deepseek-ocr");
+        assert_eq!(
+            warnings[0].message,
+            "the model stopped before the end of its answer (token limit or repetition guard); \
+             text may be missing"
         );
     }
 }

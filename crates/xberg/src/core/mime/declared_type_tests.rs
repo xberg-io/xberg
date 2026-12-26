@@ -32,7 +32,7 @@ async fn assert_generic_detection(declared: &str) {
 fn assert_byte_detection(declared: &str) {
     for policy in POLICIES {
         assert_eq!(
-            detect_or_validate_bytes(TEXT, None, Some(declared), policy).unwrap(),
+            detect_or_validate_bytes(TEXT, None, Some(declared), policy, &SecurityLimits::default()).unwrap(),
             PLAIN_TEXT_MIME_TYPE
         );
         let expected = if policy == MimeDetectionPolicy::ContentOnly {
@@ -41,7 +41,14 @@ fn assert_byte_detection(declared: &str) {
             "application/x-bibtex"
         };
         assert_eq!(
-            detect_or_validate_bytes(BIBTEX, Some("routing.bib"), Some(declared), policy).unwrap(),
+            detect_or_validate_bytes(
+                BIBTEX,
+                Some("routing.bib"),
+                Some(declared),
+                policy,
+                &SecurityLimits::default()
+            )
+            .unwrap(),
             expected
         );
     }
@@ -59,7 +66,7 @@ fn assert_file_detection(declared: &str) {
             "application/x-bibtex"
         };
         assert_eq!(
-            detect_or_validate_file(&path, &mut file, Some(declared), policy).unwrap(),
+            detect_or_validate_file(&path, &mut file, Some(declared), policy, &SecurityLimits::default()).unwrap(),
             expected
         );
     }
@@ -73,10 +80,15 @@ async fn assert_owned_detection(declared: &str) {
             } else {
                 "application/x-bibtex"
             };
-            let (content, detected) =
-                resolve_owned_bytes_mime(BIBTEX.to_vec(), filename, Some(declared.to_string()), policy)
-                    .await
-                    .unwrap();
+            let (content, detected) = resolve_owned_bytes_mime(
+                BIBTEX.to_vec(),
+                filename,
+                Some(declared.to_string()),
+                policy,
+                SecurityLimits::default(),
+            )
+            .await
+            .unwrap();
             assert_eq!(content, BIBTEX);
             assert_eq!(detected, expected);
         }
@@ -112,13 +124,20 @@ async fn assert_bibtex_extraction(declared: &str) {
 #[tokio::test]
 async fn should_keep_specific_declared_types_authoritative() {
     for policy in POLICIES {
-        let result = detect_or_validate_bytes(TEXT, Some("routing.bib"), Some("application/json"), policy);
+        let result = detect_or_validate_bytes(
+            TEXT,
+            Some("routing.bib"),
+            Some("application/json"),
+            policy,
+            &SecurityLimits::default(),
+        );
         assert_eq!(result.unwrap(), JSON_MIME_TYPE);
         let (_, detected) = resolve_owned_bytes_mime(
             TEXT.to_vec(),
             Some("routing.bib".to_string()),
             Some("application/json".to_string()),
             policy,
+            SecurityLimits::default(),
         )
         .await
         .unwrap();
@@ -133,7 +152,14 @@ async fn should_accept_parameters_on_specific_declared_types() {
         assert_eq!(validate_mime_type(declared).unwrap(), PLAIN_TEXT_MIME_TYPE);
         for policy in POLICIES {
             assert_eq!(
-                detect_or_validate_bytes(TEXT, Some("routing.bib"), Some(declared), policy).unwrap(),
+                detect_or_validate_bytes(
+                    TEXT,
+                    Some("routing.bib"),
+                    Some(declared),
+                    policy,
+                    &SecurityLimits::default()
+                )
+                .unwrap(),
                 PLAIN_TEXT_MIME_TYPE
             );
         }
@@ -156,15 +182,22 @@ async fn assert_declared_types_rejected(declared: &[&str]) {
         for policy in POLICIES {
             let mut file = std::fs::File::open(&path).unwrap();
             assert!(matches!(
-                detect_or_validate_file(&path, &mut file, Some(declared), policy),
+                detect_or_validate_file(&path, &mut file, Some(declared), policy, &SecurityLimits::default()),
                 Err(XbergError::UnsupportedFormat(_))
             ));
             assert!(matches!(
-                detect_or_validate_bytes(TEXT, None, Some(declared), policy),
+                detect_or_validate_bytes(TEXT, None, Some(declared), policy, &SecurityLimits::default()),
                 Err(XbergError::UnsupportedFormat(_))
             ));
             assert!(matches!(
-                resolve_owned_bytes_mime(TEXT.to_vec(), None, Some((*declared).to_string()), policy).await,
+                resolve_owned_bytes_mime(
+                    TEXT.to_vec(),
+                    None,
+                    Some((*declared).to_string()),
+                    policy,
+                    SecurityLimits::default(),
+                )
+                .await,
                 Err(XbergError::UnsupportedFormat(_))
             ));
         }
@@ -197,16 +230,17 @@ async fn should_not_treat_other_unsupported_types_as_generic() {
 }
 
 #[test]
-fn should_preserve_preexisting_alias_return_values() {
-    for alias in ["text/x-tex", "text/x-python", "text/x-asciidoc", "application/docx"] {
-        assert_eq!(validate_mime_type(alias).unwrap(), alias);
-    }
-}
-
-#[test]
-fn should_canonicalize_registered_client_mime_aliases() {
+fn should_return_the_canonical_type_for_every_alias_spelling() {
     for (alias, canonical) in [
+        ("text/x-tex", "application/x-latex"),
         ("application/x-tex", "application/x-latex"),
+        ("text/x-asciidoc", "text/asciidoc"),
+        (
+            "application/docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ),
+        ("Text/YAML; charset=utf-8", "application/yaml"),
+        ("video/webm", "audio/webm"),
         ("application/x-sh", "text/x-source-code"),
         ("text/x-sh", "text/x-source-code"),
         ("text/x-shellscript", "text/x-source-code"),
@@ -217,7 +251,18 @@ fn should_canonicalize_registered_client_mime_aliases() {
         ),
         ("application/vnd.apple.keynote", "application/x-iwork-keynote-sffkey"),
     ] {
-        assert_eq!(validate_mime_type(alias).unwrap(), canonical);
+        assert_eq!(validate_mime_type(alias).unwrap(), canonical, "{alias}");
+    }
+}
+
+#[test]
+fn should_keep_types_that_select_another_reader_apart() {
+    for mime_type in [
+        "text/x-python",
+        "application/vnd.ms-excel.addin.macroEnabled",
+        "application/vnd.ms-excel.addin.macroEnabled.12",
+    ] {
+        assert_eq!(validate_mime_type(mime_type).unwrap(), mime_type);
     }
 }
 

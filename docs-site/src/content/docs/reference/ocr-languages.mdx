@@ -6,6 +6,10 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 
 Each OCR backend supports different sets of languages. Select the backend and language based on your document requirements.
 
+All backends share one vocabulary. Tesseract model names (`eng`, `deu`, `chi_sim`) are canonical; ISO 639 codes (`en`,
+`de`, `zh`) and English names (`english`, `german`) are aliases for them. Case is ignored, and `_` and `-` are
+interchangeable. A language the selected backend cannot read is a validation error.
+
 ## Backend Language Coverage
 
 ### Tesseract
@@ -146,64 +150,70 @@ Fast text detection and recognition for 80+ languages across 11 script families.
 
 | Language | Code | Family |
 |----------|------|--------|
-| Afrikaans | `afr` | Latin |
-| Arabic | `ara` | Arabic |
-| Bulgarian | `bul` | Cyrillic |
-| Chinese (Simplified) | `ch_sim` / `zh_hans` | CJK |
-| Chinese (Traditional) | `ch_tra` / `zh_hant` | CJK |
-| Czech | `cs` | Latin |
-| Danish | `da` | Latin |
-| Dutch | `nl` | Latin |
-| English | `en` | Latin |
-| Estonian | `et` | Latin |
-| Finnish | `fi` | Latin |
-| French | `fr` | Latin |
-| German | `de` | Latin |
-| Greek | `el` | Greek |
-| Hungarian | `hu` | Latin |
-| Indonesian | `id` | Latin |
-| Italian | `it` | Latin |
-| Japanese | `ja` | CJK |
-| Korean | `ko` | CJK |
-| Latin | `la` | Latin |
-| Latvian | `lv` | Latin |
-| Lithuanian | `lt` | Latin |
-| Norwegian | `nb` | Latin |
-| Persian | `fa` | Arabic |
-| Polish | `pl` | Latin |
-| Portuguese | `pt` | Latin |
-| Romanian | `ro` | Latin |
-| Russian | `ru` | Cyrillic |
-| Slovak | `sk` | Latin |
-| Slovenian | `sl` | Latin |
-| Spanish | `es` | Latin |
-| Swedish | `sv` | Latin |
-| Tagalog | `tl` | Latin |
-| Turkish | `tr` | Latin |
-| Ukrainian | `uk` | Cyrillic |
-| Vietnamese | `vi` | Latin |
+| Arabic | `ara` / `ar` | Arabic |
+| Belarusian | `bel` / `be` | Cyrillic |
+| Chinese (Simplified) | `chi_sim` / `zh` / `ch` | CJK |
+| Chinese (Traditional) | `chi_tra` / `zh_hant` / `chinese_cht` | CJK |
+| Croatian | `hrv` / `hr` | Latin |
+| Czech | `ces` / `cs` | Latin |
+| Danish | `dan` / `da` | Latin |
+| Dutch | `nld` / `nl` | Latin |
+| English | `eng` / `en` | English |
+| Finnish | `fin` / `fi` | Latin |
+| French | `fra` / `fr` | Latin |
+| German | `deu` / `de` | Latin |
+| Greek | `ell` / `el` | Greek |
+| Hindi | `hin` / `hi` | Devanagari |
+| Hungarian | `hun` / `hu` | Latin |
+| Indonesian | `ind` / `id` | Latin |
+| Italian | `ita` / `it` | Latin |
+| Japanese | `jpn` / `ja` | CJK |
+| Korean | `kor` / `ko` | Korean |
+| Malay | `msa` / `ms` | Latin |
+| Marathi | `mar` / `mr` | Devanagari |
+| Nepali | `nep` / `ne` | Devanagari |
+| Norwegian | `nor` / `no` | Latin |
+| Persian | `fas` / `fa` | Arabic |
+| Polish | `pol` / `pl` | Latin |
+| Portuguese | `por` / `pt` | Latin |
+| Romanian | `ron` / `ro` | Latin |
+| Russian | `rus` / `ru` | Cyrillic |
+| Sanskrit | `san` / `sa` | Devanagari |
+| Slovak | `slk` / `sk` | Latin |
+| Spanish | `spa` / `es` | Latin |
+| Swedish | `swe` / `sv` | Latin |
+| Tamil | `tam` / `ta` | Tamil |
+| Telugu | `tel` / `te` | Telugu |
+| Thai | `tha` / `th` | Thai |
+| Turkish | `tur` / `tr` | Latin |
+| Ukrainian | `ukr` / `uk` | Cyrillic |
+| Urdu | `urd` / `ur` | Arabic |
+| Vietnamese | `vie` / `vi` | Latin |
+
+The family names `latin`, `cyrillic`, `devanagari` and `arabic` select a family's model directly.
 
 **Installation:** Built into Xberg via the `paddle-ocr` feature. Models download automatically on first use.
 
-**Selection:** Use `--ocr-language` or config `ocr.language` with a single code or list. Join multiple codes with `+` for CLI: `--ocr-language en+de+zh_hans`.
+**Selection:** Use `--ocr-language` or config `ocr.language` with a single code or list. Join multiple codes with `+` for CLI: `--ocr-language en+de+fr`.
 
-**Note:** PaddleOCR uses two-letter ISO 639-1 codes and script-specific variants (e.g., `zh_hans` for Simplified Chinese). Consult the [paddleocr-vl backend source](https://github.com/xberg-io/xberg/blob/main/crates/xberg/src/candle_ocr/paddleocr_vl_backend.rs) for the authoritative list.
+**Note:** PaddleOCR loads one recognition model per run. Requested languages that the selected model does not cover
+are reported in a warning. A language without a PaddleOCR model is an error.
 
 ### Sceptre
 
 Sceptre implements the complete EasyOCR Gen2 recognizer family. Xberg accepts the raw model-group aliases
 `english`, `latin`, `chinese_simplified`, `japanese`, `korean`, `cyrillic`, `telugu`, and `kannada`. It also accepts
-the exact EasyOCR tokens and the additional ISO aliases below. A language is supported only when it appears here;
-sharing a script with a model does not make an arbitrary language code valid.
+the exact EasyOCR tokens, the additional ISO aliases below and the English names of these languages. A language is
+supported only when it has one of these recognizers; sharing a script with a model does not make an arbitrary language code valid.
 
 | Group | Official EasyOCR Gen2 tokens | Additional aliases accepted by Xberg |
 | --- | --- | --- |
 | `english` | `en` | `eng` |
 | `latin` | `af`, `az`, `bs`, `cs`, `cy`, `da`, `de`, `es`, `et`, `fr`, `ga`, `hr`, `hu`, `id`, `is`, `it`, `ku`, `la`, `lt`, `lv`, `mi`, `ms`, `mt`, `nl`, `no`, `oc`, `pi`, `pl`, `pt`, `ro`, `rs_latin`, `sk`, `sl`, `sq`, `sv`, `sw`, `tl`, `tr`, `uz`, `vi` | `afr`, `aze`, `bos`, `ces`/`cze`, `cym`/`wel`, `dan`, `deu`/`ger`, `spa`, `est`, `fra`/`fre`, `gle`, `hrv`, `hun`, `ind`, `isl`/`ice`, `ita`, `kur`, `lat`, `lit`, `lav`, `mri`/`mao`, `msa`/`may`, `mlt`, `nld`/`dut`, `nor`, `oci`, `pli`, `pol`, `por`, `ron`/`rum`, `sr-Latn`/`sr_Latn`, `srp-Latn`/`srp_Latn`, `slk`/`slo`, `slv`, `sqi`/`alb`, `swe`, `swa`, `fil`, `tur`, `uzb`, `vie` |
-| `chinese_simplified` | `ch_sim` | `zh`, `zh-CN`, `zh-Hans`, `zho`, `chi`, `chs` |
+| `chinese_simplified` | `ch_sim` | `chi_sim`, `zh`, `zh-CN`, `zh-Hans`, `zho`, `chi`, `chs` |
 | `japanese` | `ja` | `jpn`, `jpn_vert` |
 | `korean` | `ko` | `kor` |
-| `cyrillic` | `ru`, `rs_cyrillic`, `be`, `bg`, `uk`, `mn`, `abq`, `ady`, `kbd`, `ava`, `dar`, `inh`, `che`, `lbe`, `lez`, `tab`, `tjk` | `rus`, `sr-Cyrl`/`sr_Cyrl`, `srp-Cyrl`/`srp_Cyrl`, `bel`, `bul`, `ukr`, `mon`, `tg`/`tgk` |
+| `cyrillic` | `ru`, `rs_cyrillic`, `be`, `bg`, `uk`, `mn`, `abq`, `ady`, `kbd`, `ava`, `dar`, `inh`, `che`, `lbe`, `lez`, `tab`, `tjk` | `rus`, `sr`, `srp`, `sr-Cyrl`/`sr_Cyrl`, `srp-Cyrl`/`srp_Cyrl`, `bel`, `bul`, `ukr`, `mon`, `tg`/`tgk` |
 | `telugu` | `te` | `tel` |
 | `kannada` | `kn` | `kan` |
 
@@ -397,9 +407,9 @@ Language selection follows the configuration cascade (highest to lowest priority
 
 ### Code Format
 
-- **Tesseract:** ISO 639-3 three-letter codes (e.g., `eng`, `deu`, `fra`)
-- **PaddleOCR:** ISO 639-1 two-letter codes or script-specific variants (e.g., `en`, `de`, `zh_hans`)
-- **Candle VLMs:** Accept major language codes (e.g., `eng`, `en`, `zho`, `zh`)
+Every backend accepts the same names: a Tesseract model name, an ISO 639 code or an English name. Tesseract also
+accepts the name of a model of your own when you supply the models through `tessdata_path`, `tessdata_bytes` or
+`TESSDATA_PREFIX`.
 
 ### Multiple Languages
 
@@ -434,13 +444,13 @@ language = ["eng", "deu", "fra"]
 </TabItem>
 </Tabs>
 
-## Fallback Strategy
+## Unreadable Languages
 
-If a requested language is unavailable:
+A language the selected backend cannot read fails configuration validation; no backend substitutes another language.
 
-- **Tesseract:** Fails with an error if the tessdata pack is not installed
-- **PaddleOCR:** Falls back to the model's training base or returns an error
-- **Candle VLMs:** Accept all language codes and attempt recognition (graceful degradation)
+- **Tesseract:** also fails when the tessdata pack is neither installed nor available for download
+- **PaddleOCR and Sceptre:** fail for a language without a recognition model
+- **VLM and Candle backends:** accept every language of the vocabulary
 
 Install missing language packs for Tesseract via your OS package manager before OCR execution.
 

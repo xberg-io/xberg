@@ -25,7 +25,7 @@ fn config(passwords: Option<&str>, page_limit: Option<usize>) -> ExtractionConfi
     if let Some(limit) = page_limit {
         let mut token = crate::cancellation::CancellationToken::new();
         token.pdf_page_limit = Some(limit);
-        config.cancel_token = Some(token);
+        config.runtime.cancel_token = Some(token);
     }
     config
 }
@@ -60,6 +60,18 @@ fn page_geometry_reopen_reads_the_pages_of_an_authenticated_document() {
     assert_eq!(geometry.dimensions_pt, vec![(612.0, 792.0); 3]);
     let unreadable = pre_rendered_page_geometry(&content, 3, &pdf_reopen(&config(None, None)));
     assert!(unreadable.dimensions_pt.is_empty());
+}
+
+#[test]
+fn the_xobject_fallback_reads_the_shared_document() {
+    let content = content();
+    let mut reopen = pdf_reopen(&config(Some("secret"), None));
+    let shared = reopen.open_shared(&content).unwrap();
+    reopen.shared = Some(std::sync::Arc::clone(&shared));
+    let mut memo = None;
+    let document = fallback_render_document(&mut memo, Some(&content), &reopen).unwrap();
+    assert!(std::ptr::eq(document, std::sync::Arc::as_ptr(&shared)));
+    assert!(memo.is_none());
 }
 
 #[test]

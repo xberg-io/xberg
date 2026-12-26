@@ -1150,7 +1150,6 @@ fn test_stats_single_char() {
 
 #[cfg(feature = "ocr")]
 #[tokio::test]
-#[serial_test::serial]
 async fn test_process_document_propagation() {
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -1217,7 +1216,8 @@ async fn test_process_document_propagation() {
         ..Default::default()
     };
 
-    crate::plugins::register_ocr_backend(backend).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend]);
+    let config = config.with_plugin_set(plugins.clone());
 
     let path = Path::new("test.pdf");
     let result = extract_with_ocr(
@@ -1234,8 +1234,6 @@ async fn test_process_document_propagation() {
     assert!(called.load(Ordering::SeqCst), "process_document was not called");
     let (_, _, _, _, _, llm_usage, _, _, _, _, _) = result.unwrap();
     assert!(llm_usage.is_empty(), "No LLM usage expected for mock backend");
-
-    crate::plugins::unregister_ocr_backend("mock").unwrap();
 }
 
 /// GH#1554 regression, scanned-page route: `ExtractionConfig::security_limits` must
@@ -1249,7 +1247,6 @@ async fn test_process_document_propagation() {
 /// under `SecurityLimits::default()` regardless of what the caller configured.
 #[cfg(feature = "ocr")]
 #[tokio::test]
-#[serial_test::serial]
 async fn extraction_config_security_limits_reach_scanned_page_ocr_config() {
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -1293,17 +1290,9 @@ async fn extraction_config_security_limits_reach_scanned_page_ocr_config() {
     }
 
     let observed_max_content_size = Arc::new(Mutex::new(None));
-    crate::plugins::register_ocr_backend(Arc::new(SecurityLimitsCaptureBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(SecurityLimitsCaptureBackend {
         observed_max_content_size: Arc::clone(&observed_max_content_size),
-    }))
-    .unwrap();
-    struct Guard;
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            let _ = crate::plugins::unregister_ocr_backend(BACKEND_NAME);
-        }
-    }
-    let _guard = Guard;
+    })]);
 
     let configured_limit = 200 * 1024 * 1024;
     let config = ExtractionConfig {
@@ -1316,7 +1305,8 @@ async fn extraction_config_security_limits_reach_scanned_page_ocr_config() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let tiny_png = {
         use image::ImageEncoder;
@@ -1373,9 +1363,8 @@ async fn extraction_config_security_limits_reach_scanned_page_ocr_config() {
 /// or fewer the batch is four pages, 85,198,576 bytes, and the defect does not appear at all.
 #[cfg(feature = "ocr")]
 #[tokio::test]
-#[serial_test::serial]
 async fn a_batch_wider_than_the_content_limit_still_ocrs_every_pre_rendered_page() {
-    use crate::core::config::{ConcurrencyConfig, OcrConfig};
+    use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
     use crate::types::ExtractedDocument;
     use std::sync::Arc;
@@ -1425,14 +1414,7 @@ async fn a_batch_wider_than_the_content_limit_still_ocrs_every_pre_rendered_page
         }
     }
 
-    crate::plugins::register_ocr_backend(Arc::new(FixedTextBackend)).unwrap();
-    struct Guard;
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            let _ = crate::plugins::unregister_ocr_backend(BACKEND_NAME);
-        }
-    }
-    let _guard = Guard;
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(FixedTextBackend)]);
 
     // Pages a layout pass has already rendered and handed on, which is what makes the
     // whole-batch charge double-count: these rasters are live for the run either way.
@@ -1440,17 +1422,12 @@ async fn a_batch_wider_than_the_content_limit_still_ocrs_every_pre_rendered_page
         .map(|_| image::DynamicImage::ImageRgb8(image::RgbImage::new(PAGE_WIDTH, PAGE_HEIGHT)))
         .collect();
 
-    // `..Default::default()` below is redundant while `ConcurrencyConfig` carries one
-    // field, and #1733 adds a second. Without it this literal stops compiling the moment
-    // that branch merges, and the merge is textually clean, so nothing warns. `allow` and
-    // not `expect`: the lint stops firing once the second field exists. ~keep
-    #[allow(clippy::needless_update)]
     let config = ExtractionConfig {
         use_cache: false,
-        concurrency: Some(ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(PAGE_COUNT),
             ..Default::default()
-        }),
+        },
         security_limits: Some(crate::extractors::security::SecurityLimits {
             max_content_size: 100 * 1024 * 1024,
             ..Default::default()
@@ -1460,7 +1437,8 @@ async fn a_batch_wider_than_the_content_limit_still_ocrs_every_pre_rendered_page
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let (_, _, _, _, _, _, page_texts, _, _, _, _) = extract_with_ocr(
         None,

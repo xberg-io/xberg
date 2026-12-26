@@ -1,0 +1,42 @@
+# typed: false
+# frozen_string_literal: true
+
+class Xberg < Formula
+  desc "High-performance document intelligence CLI"
+  homepage "https://xberg.io"
+  url "${url}"
+  sha256 "${sha256}"
+  license all_of: ["MIT", "BSD-2-Clause", "BSD-3-Clause", "MPL-2.0"]
+  head "https://github.com/xberg-io/xberg.git", branch: "main"
+
+  depends_on "cmake" => :build
+  depends_on "pkg-config" => :build
+  depends_on "rust" => :build
+  depends_on "onnxruntime"
+  depends_on "openssl@3"
+  depends_on "tesseract"
+
+  def install
+    # ~keep Bottles are tagged for macOS 15, the org floor; Homebrew would otherwise target the build host.
+    ENV["MACOSX_DEPLOYMENT_TARGET"] = "15.0" if OS.mac?
+    ENV["OPENSSL_DIR"] = Formula["openssl"].opt_prefix
+
+    # The release CLI's features without candle-metal; ONNX Runtime is loaded at run time, not linked.
+    system(
+      "cargo",
+      "install",
+      "--features",
+      "api,api-compat,mcp,mcp-http,ort-dynamic,heic",
+      *std_cargo_args(path: "crates/xberg-cli")
+    )
+    libexec.install(bin / "xberg")
+    (bin / "xberg").write_env_script(
+      libexec / "xberg",
+      ORT_DYLIB_PATH: "${ORT_DYLIB_PATH:-#{Formula["onnxruntime"].opt_lib}/#{shared_library("libonnxruntime")}}"
+    )
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/xberg --version")
+  end
+end

@@ -8,8 +8,7 @@ use ahash::AHashMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, HashMap};
 
-#[cfg(feature = "pdf")]
-pub use crate::pdf::metadata::PdfMetadata;
+pub use super::pdf_metadata::PdfMetadata;
 
 use super::formats::ImagePreprocessingMetadata;
 use super::page::PageStructure;
@@ -55,12 +54,11 @@ mod additional_serde {
 /// type-safe, clean metadata without nested optionals.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "format_type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum FormatMetadata {
     /// Metadata extracted from a PDF document.
-    #[cfg(feature = "pdf")]
     Pdf(PdfMetadata),
     /// Metadata extracted from a DOCX Word document.
-    #[cfg(feature = "office")]
     Docx(Box<DocxMetadata>),
     /// Metadata extracted from an Excel spreadsheet.
     Excel(ExcelMetadata),
@@ -83,27 +81,20 @@ pub enum FormatMetadata {
     /// Metadata extracted from a CSV or TSV file.
     Csv(CsvMetadata),
     /// Metadata extracted from a BibTeX bibliography file.
-    #[cfg(feature = "office")]
     Bibtex(BibtexMetadata),
     /// Metadata extracted from a citation file (RIS, PubMed, EndNote).
-    #[cfg(feature = "office")]
     Citation(CitationMetadata),
     /// Metadata extracted from a FictionBook (FB2) e-book.
-    #[cfg(feature = "office")]
     FictionBook(FictionBookMetadata),
     /// Metadata extracted from a dBASE (DBF) database file.
-    #[cfg(feature = "office")]
     Dbf(DbfMetadata),
     /// Metadata extracted from a JATS (Journal Article Tag Suite) XML file.
-    #[cfg(feature = "xml")]
     Jats(JatsMetadata),
     /// Metadata extracted from an EPUB e-book.
-    #[cfg(feature = "office")]
     Epub(EpubMetadata),
     /// Metadata extracted from an Outlook PST archive.
     Pst(PstMetadata),
     /// Metadata extracted from an audio or video file.
-    #[cfg(feature = "transcription-types")]
     Audio(AudioMetadata),
     /// Code (tree-sitter analyzable source). Carries the structural chunks (function,
     /// class, and module boundaries) produced by the tree-sitter extractor, consumed by
@@ -116,8 +107,24 @@ pub enum FormatMetadata {
     /// map to live in. Wrapping a struct gives serde a map to hold the tag, and keeps this
     /// variant shape consistent with every sibling (`Variant(XMetadata)`) so the derived
     /// OpenAPI discriminator can reference a named component schema.
-    #[cfg(feature = "tree-sitter")]
     Code(CodeMetadata),
+    /// Summary of a GeoJSON document replaced by aggregates.
+    #[serde(rename = "geojson")]
+    GeoJson(GeoJsonMetadata),
+    /// Summary of a DXF drawing.
+    Dxf(DxfMetadata),
+    /// Summary of a GPX file.
+    Gpx(GpxMetadata),
+    /// Summary of a GML file.
+    Gml(GmlMetadata),
+    /// Summary of an IFC building model.
+    Ifc(IfcMetadata),
+    /// Summary of a STEP model that is not IFC.
+    Step(IfcMetadata),
+    /// Summary of an IGES model.
+    Iges(IgesMetadata),
+    /// Summary of a shapefile or a zipped shapefile bundle.
+    Shapefile(ShapefileMetadata),
 }
 
 /// Code-format metadata: the structural chunks produced by tree-sitter parsing.
@@ -125,7 +132,6 @@ pub enum FormatMetadata {
 /// Wrapped by [`FormatMetadata::Code`]. Kept as a named struct (rather than an inline
 /// enum-variant body) so serde can tag it under internal tagging and utoipa can emit a
 /// referenceable `CodeMetadata` component in the OpenAPI schema.
-#[cfg(feature = "tree-sitter")]
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 pub struct CodeMetadata {
@@ -143,7 +149,6 @@ pub struct CodeMetadata {
 /// Purpose-built payload owned by xberg — deliberately does not expose the upstream
 /// `tree_sitter_language_pack` types, so binding generators never need to resolve an
 /// external crate's types across FFI/language boundaries.
-#[cfg(feature = "tree-sitter")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 pub struct CodeChunkInfo {
@@ -165,7 +170,6 @@ pub struct CodeChunkInfo {
 /// Purpose-built mirror of `tree_sitter_language_pack::DataNodeKind` — kept as an
 /// xberg-owned type so binding generators never need to resolve the upstream crate's
 /// types across FFI/language boundaries.
-#[cfg(feature = "tree-sitter")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
@@ -185,7 +189,6 @@ pub enum CodeDataNodeKind {
 ///
 /// Populated only for `CodeDataNodeKind::Element`; always empty for `KeyValue` and
 /// `Sequence` nodes.
-#[cfg(feature = "tree-sitter")]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 pub struct CodeDataAttribute {
@@ -205,7 +208,6 @@ pub struct CodeDataAttribute {
 /// `tree_sitter_language_pack::DataNode` but flattens its `Span` down to plain byte
 /// offsets, so binding generators never need to resolve an external crate's types
 /// across FFI/language boundaries.
-#[cfg(feature = "tree-sitter")]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "api", schema(no_recursion))]
@@ -261,9 +263,7 @@ impl FormatMetadata {
 impl std::fmt::Display for FormatMetadata {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            #[cfg(feature = "pdf")]
             Self::Pdf(_) => f.write_str("pdf"),
-            #[cfg(feature = "office")]
             Self::Docx(_) => f.write_str("docx"),
             Self::Excel(_) => f.write_str("excel"),
             Self::Email(_) => f.write_str("email"),
@@ -275,23 +275,23 @@ impl std::fmt::Display for FormatMetadata {
             Self::Html(_) => f.write_str("html"),
             Self::Ocr(_) => f.write_str("ocr"),
             Self::Csv(_) => f.write_str("csv"),
-            #[cfg(feature = "office")]
             Self::Bibtex(_) => f.write_str("bibtex"),
-            #[cfg(feature = "office")]
             Self::Citation(_) => f.write_str("citation"),
-            #[cfg(feature = "office")]
             Self::FictionBook(_) => f.write_str("fictionbook"),
-            #[cfg(feature = "office")]
             Self::Dbf(_) => f.write_str("dbf"),
-            #[cfg(feature = "xml")]
             Self::Jats(_) => f.write_str("jats"),
-            #[cfg(feature = "office")]
             Self::Epub(_) => f.write_str("epub"),
             Self::Pst(_) => f.write_str("pst"),
-            #[cfg(feature = "transcription-types")]
             Self::Audio(_) => f.write_str("audio"),
-            #[cfg(feature = "tree-sitter")]
             Self::Code(_) => f.write_str("code"),
+            Self::GeoJson(_) => f.write_str("geojson"),
+            Self::Dxf(_) => f.write_str("dxf"),
+            Self::Gpx(_) => f.write_str("gpx"),
+            Self::Gml(_) => f.write_str("gml"),
+            Self::Ifc(_) => f.write_str("ifc"),
+            Self::Step(_) => f.write_str("step"),
+            Self::Iges(_) => f.write_str("iges"),
+            Self::Shapefile(_) => f.write_str("shapefile"),
         }
     }
 }
@@ -310,9 +310,7 @@ impl utoipa::PartialSchema for FormatMetadata {
             .discriminator(Some(Discriminator::with_mapping(
                 "format_type",
                 [
-                    #[cfg(feature = "pdf")]
                     ("pdf", "#/components/schemas/PdfMetadata"),
-                    #[cfg(feature = "office")]
                     ("docx", "#/components/schemas/DocxMetadata"),
                     ("excel", "#/components/schemas/ExcelMetadata"),
                     ("email", "#/components/schemas/EmailMetadata"),
@@ -324,78 +322,55 @@ impl utoipa::PartialSchema for FormatMetadata {
                     ("html", "#/components/schemas/HtmlMetadata"),
                     ("ocr", "#/components/schemas/OcrMetadata"),
                     ("csv", "#/components/schemas/CsvMetadata"),
-                    #[cfg(feature = "office")]
                     ("bibtex", "#/components/schemas/BibtexMetadata"),
-                    #[cfg(feature = "office")]
                     ("citation", "#/components/schemas/CitationMetadata"),
-                    #[cfg(feature = "office")]
                     ("fiction_book", "#/components/schemas/FictionBookMetadata"),
-                    #[cfg(feature = "office")]
                     ("dbf", "#/components/schemas/DbfMetadata"),
-                    #[cfg(feature = "xml")]
                     ("jats", "#/components/schemas/JatsMetadata"),
-                    #[cfg(feature = "office")]
                     ("epub", "#/components/schemas/EpubMetadata"),
                     ("pst", "#/components/schemas/PstMetadata"),
-                    #[cfg(feature = "transcription-types")]
                     ("audio", "#/components/schemas/AudioMetadata"),
-                    #[cfg(feature = "tree-sitter")]
                     ("code", "#/components/schemas/CodeMetadata"),
+                    ("geojson", "#/components/schemas/GeoJsonMetadata"),
+                    ("dxf", "#/components/schemas/DxfMetadata"),
+                    ("gpx", "#/components/schemas/GpxMetadata"),
+                    ("gml", "#/components/schemas/GmlMetadata"),
+                    ("ifc", "#/components/schemas/IfcMetadata"),
+                    ("step", "#/components/schemas/IfcMetadata"),
+                    ("iges", "#/components/schemas/IgesMetadata"),
+                    ("shapefile", "#/components/schemas/ShapefileMetadata"),
                 ],
             )));
 
-        let builder = {
-            #[cfg(feature = "pdf")]
-            let builder = builder.item(Ref::from_schema_name("PdfMetadata"));
-            #[cfg(not(feature = "pdf"))]
-            let builder = builder;
-
-            #[cfg(feature = "office")]
-            let builder = builder.item(Ref::from_schema_name("DocxMetadata"));
-            #[cfg(not(feature = "office"))]
-            let builder = builder;
-
-            let builder = builder
-                .item(Ref::from_schema_name("ExcelMetadata"))
-                .item(Ref::from_schema_name("EmailMetadata"))
-                .item(Ref::from_schema_name("PptxMetadata"))
-                .item(Ref::from_schema_name("ArchiveMetadata"))
-                .item(Ref::from_schema_name("ImageMetadata"))
-                .item(Ref::from_schema_name("XmlMetadata"))
-                .item(Ref::from_schema_name("TextMetadata"))
-                .item(Ref::from_schema_name("HtmlMetadata"))
-                .item(Ref::from_schema_name("OcrMetadata"))
-                .item(Ref::from_schema_name("CsvMetadata"));
-
-            #[cfg(feature = "office")]
-            let builder = builder
-                .item(Ref::from_schema_name("BibtexMetadata"))
-                .item(Ref::from_schema_name("CitationMetadata"))
-                .item(Ref::from_schema_name("FictionBookMetadata"))
-                .item(Ref::from_schema_name("DbfMetadata"))
-                .item(Ref::from_schema_name("EpubMetadata"));
-            #[cfg(not(feature = "office"))]
-            let builder = builder;
-
-            #[cfg(feature = "xml")]
-            let builder = builder.item(Ref::from_schema_name("JatsMetadata"));
-            #[cfg(not(feature = "xml"))]
-            let builder = builder;
-
-            let builder = builder.item(Ref::from_schema_name("PstMetadata"));
-
-            #[cfg(feature = "transcription-types")]
-            let builder = builder.item(Ref::from_schema_name("AudioMetadata"));
-            #[cfg(not(feature = "transcription-types"))]
-            let builder = builder;
-
-            #[cfg(feature = "tree-sitter")]
-            let builder = builder.item(Ref::from_schema_name("CodeMetadata"));
-            #[cfg(not(feature = "tree-sitter"))]
-            let builder = builder;
-
-            builder
-        };
+        let builder = builder
+            .item(Ref::from_schema_name("PdfMetadata"))
+            .item(Ref::from_schema_name("DocxMetadata"))
+            .item(Ref::from_schema_name("ExcelMetadata"))
+            .item(Ref::from_schema_name("EmailMetadata"))
+            .item(Ref::from_schema_name("PptxMetadata"))
+            .item(Ref::from_schema_name("ArchiveMetadata"))
+            .item(Ref::from_schema_name("ImageMetadata"))
+            .item(Ref::from_schema_name("XmlMetadata"))
+            .item(Ref::from_schema_name("TextMetadata"))
+            .item(Ref::from_schema_name("HtmlMetadata"))
+            .item(Ref::from_schema_name("OcrMetadata"))
+            .item(Ref::from_schema_name("CsvMetadata"))
+            .item(Ref::from_schema_name("BibtexMetadata"))
+            .item(Ref::from_schema_name("CitationMetadata"))
+            .item(Ref::from_schema_name("FictionBookMetadata"))
+            .item(Ref::from_schema_name("DbfMetadata"))
+            .item(Ref::from_schema_name("EpubMetadata"))
+            .item(Ref::from_schema_name("JatsMetadata"))
+            .item(Ref::from_schema_name("PstMetadata"))
+            .item(Ref::from_schema_name("AudioMetadata"))
+            .item(Ref::from_schema_name("CodeMetadata"))
+            .item(Ref::from_schema_name("GeoJsonMetadata"))
+            .item(Ref::from_schema_name("DxfMetadata"))
+            .item(Ref::from_schema_name("IfcMetadata"))
+            .item(Ref::from_schema_name("IgesMetadata"))
+            .item(Ref::from_schema_name("ShapefileMetadata"))
+            .item(Ref::from_schema_name("GpxMetadata"))
+            .item(Ref::from_schema_name("GmlMetadata"));
 
         builder.into()
     }
@@ -413,18 +388,13 @@ impl utoipa::ToSchema for FormatMetadata {
             };
         }
 
-        #[cfg(feature = "pdf")]
         push_schema!(PdfMetadata);
-        #[cfg(feature = "office")]
-        {
-            push_schema!(DocxMetadata);
-            push_schema!(BibtexMetadata);
-            push_schema!(CitationMetadata);
-            push_schema!(FictionBookMetadata);
-            push_schema!(DbfMetadata);
-            push_schema!(EpubMetadata);
-        }
-        #[cfg(feature = "xml")]
+        push_schema!(DocxMetadata);
+        push_schema!(BibtexMetadata);
+        push_schema!(CitationMetadata);
+        push_schema!(FictionBookMetadata);
+        push_schema!(DbfMetadata);
+        push_schema!(EpubMetadata);
         push_schema!(JatsMetadata);
         push_schema!(ExcelMetadata);
         push_schema!(EmailMetadata);
@@ -437,10 +407,15 @@ impl utoipa::ToSchema for FormatMetadata {
         push_schema!(OcrMetadata);
         push_schema!(CsvMetadata);
         push_schema!(PstMetadata);
-        #[cfg(feature = "transcription-types")]
         push_schema!(AudioMetadata);
-        #[cfg(feature = "tree-sitter")]
         push_schema!(CodeMetadata);
+        push_schema!(GeoJsonMetadata);
+        push_schema!(DxfMetadata);
+        push_schema!(IfcMetadata);
+        push_schema!(IgesMetadata);
+        push_schema!(ShapefileMetadata);
+        push_schema!(GpxMetadata);
+        push_schema!(GmlMetadata);
     }
 }
 
@@ -505,15 +480,6 @@ pub struct Metadata {
     #[cfg_attr(feature = "api", schema(nullable = false))]
     pub image_preprocessing: Option<ImagePreprocessingMetadata>,
 
-    /// JSON schema (for structured data extraction)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub json_schema: Option<serde_json::Value>,
-
-    /// Error metadata (for batch operations)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "api", schema(nullable = false))]
-    pub error: Option<ErrorMetadata>,
-
     /// Extraction duration in milliseconds (for benchmarking).
     ///
     /// This field is populated by batch extraction to provide per-file timing
@@ -552,6 +518,14 @@ pub struct Metadata {
     #[serde(default)]
     pub ocr_used: bool,
 
+    /// Which input of an extraction call produced this document.
+    ///
+    /// `None` for a document that did not come through `extract` or a batch call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "api", schema(nullable = false))]
+    #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
+    pub source: Option<SourceInfo>,
+
     /// Additional custom fields from postprocessors.
     ///
     /// Serialized as a nested `"additional"` object (not flattened at root level).
@@ -567,6 +541,23 @@ pub struct Metadata {
 }
 
 impl Metadata {
+    /// Set `created_at` from the date a document states. Text that is not a date is kept under
+    /// `additional["source_date"]`.
+    // Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+    #[allow(dead_code)]
+    pub(crate) fn record_created_at(&mut self, raw: Option<&str>) {
+        let Some(raw) = raw.map(str::trim).filter(|raw| !raw.is_empty()) else {
+            return;
+        };
+        match crate::utils::datetime::normalize_document_date(raw) {
+            Some(date) => self.created_at = Some(date),
+            None => {
+                self.additional
+                    .insert(Cow::Borrowed(crate::types::metadata_keys::SOURCE_DATE), raw.into());
+            }
+        }
+    }
+
     /// Returns `true` when no metadata fields, format-specific metadata, or
     /// additional postprocessor fields are populated.
     pub fn is_empty(&self) -> bool {
@@ -582,8 +573,6 @@ impl Metadata {
             && self.pages.is_none()
             && self.format.is_none()
             && self.image_preprocessing.is_none()
-            && self.json_schema.is_none()
-            && self.error.is_none()
             && self.extraction_duration_ms.is_none()
             && self.category.is_none()
             && self.tags.is_none()
@@ -591,8 +580,25 @@ impl Metadata {
             && self.abstract_text.is_none()
             && self.output_format.is_none()
             && !self.ocr_used
+            && self.source.is_none()
             && self.additional.is_empty()
     }
+}
+
+/// The input a document was extracted from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
+pub struct SourceInfo {
+    /// Position of the input in the call, starting at 0. Documents found by following links are
+    /// numbered after the original inputs.
+    pub index: u64,
+    /// The URI or file name of the input, or `<bytes>` for unnamed bytes.
+    pub uri: String,
+    /// How the input was read: `bytes`, `uri`, `url_document` or `url_page`.
+    pub kind: String,
+    /// The path or URL that was read after resolving the URI and following redirects.
+    pub final_uri: String,
 }
 
 /// Excel/spreadsheet format metadata.
@@ -675,6 +681,10 @@ pub struct ImageMetadata {
     pub format: String,
     /// EXIF metadata tags
     pub exif: HashMap<String, String>,
+    /// GeoTIFF georeferencing of a TIFF image
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "api", schema(nullable = false))]
+    pub georeferencing: Option<GeoTiffMetadata>,
 }
 
 /// XML metadata extracted during XML parsing.
@@ -1288,16 +1298,6 @@ pub struct OcrMetadata {
     pub table_cols: Option<u32>,
 }
 
-/// Error metadata (for batch operations).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
-pub struct ErrorMetadata {
-    /// Machine-readable error type identifier (e.g. "UnsupportedFormat").
-    pub error_type: String,
-    /// Human-readable error description.
-    pub message: String,
-}
-
 /// PowerPoint presentation metadata.
 ///
 /// Extracted from PPTX files containing slide counts and presentation details.
@@ -1320,7 +1320,6 @@ pub struct PptxMetadata {
 ///
 /// Extracted from DOCX files using shared Office Open XML metadata extraction.
 /// Integrates with `office_metadata` module for core/app/custom properties.
-#[cfg(feature = "office")]
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 pub struct DocxMetadata {
@@ -1330,7 +1329,7 @@ pub struct DocxMetadata {
     /// Shared format across DOCX/PPTX/XLSX documents.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "api", schema(value_type = Option<Object>))]
-    pub core_properties: Option<crate::extraction::office_metadata::CoreProperties>,
+    pub core_properties: Option<super::office_properties::CoreProperties>,
 
     /// Application properties from docProps/app.xml (Word-specific statistics)
     ///
@@ -1338,7 +1337,7 @@ pub struct DocxMetadata {
     /// DOCX-specific variant of Office application properties.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "api", schema(value_type = Option<Object>))]
-    pub app_properties: Option<crate::extraction::office_metadata::DocxAppProperties>,
+    pub app_properties: Option<super::office_properties::DocxAppProperties>,
 
     /// Custom properties from docProps/custom.xml (user-defined properties)
     ///
@@ -1528,8 +1527,7 @@ pub struct PstMetadata {
 /// Audio/video file metadata.
 ///
 /// Populated from container tags (ID3v2, MP4 atoms, Vorbis comments, etc.) and
-/// PCM decode properties. Available when the `transcription-types` feature is enabled.
-#[cfg(feature = "transcription-types")]
+/// PCM decode properties. Produced by builds with the `transcription-types` feature.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 pub struct AudioMetadata {
@@ -1553,7 +1551,395 @@ pub struct AudioMetadata {
     pub bitrate: Option<u32>,
 }
 
-#[cfg(all(test, feature = "tree-sitter"))]
+/// Aggregate summary of a GeoJSON document.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct GeoJsonMetadata {
+    /// The root `type`, or `Unknown`.
+    #[serde(rename = "type")]
+    pub document_type: String,
+    /// The root `name`, possibly truncated.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Whether `name` was truncated.
+    pub name_truncated: bool,
+    /// Number of features.
+    pub feature_count: u64,
+    /// Number of typed geometries.
+    pub geometry_count: u64,
+    /// Number of `null` geometries.
+    pub null_geometry_count: u64,
+    /// Number of invalid geometries.
+    pub invalid_geometry_count: u64,
+    /// Number of invalid features.
+    pub invalid_feature_count: u64,
+    /// Number of geometries of each type.
+    pub geometry_types: GeoJsonGeometryTypes,
+    /// Number of feature properties.
+    pub property_count: u64,
+    /// Distinct property keys, possibly truncated.
+    pub property_keys: Vec<String>,
+    /// Whether `property_keys` was truncated.
+    pub property_keys_truncated: bool,
+    /// Number of valid positions.
+    pub position_count: u64,
+    /// Number of malformed position arrays.
+    pub malformed_position_array_count: u64,
+    /// Number of empty coordinate arrays.
+    pub empty_coordinate_array_count: u64,
+    /// `[min_x, min_y, max_x, max_y]` of the valid positions.
+    #[serde(default)]
+    pub bounds: Option<Vec<f64>>,
+    /// Kinds of content the summary omits.
+    pub discarded_categories: Vec<String>,
+}
+
+/// Number of GeoJSON geometries of each type.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct GeoJsonGeometryTypes {
+    /// `Point` geometries.
+    #[serde(rename = "Point")]
+    pub point: u64,
+    /// `MultiPoint` geometries.
+    #[serde(rename = "MultiPoint")]
+    pub multi_point: u64,
+    /// `LineString` geometries.
+    #[serde(rename = "LineString")]
+    pub line_string: u64,
+    /// `MultiLineString` geometries.
+    #[serde(rename = "MultiLineString")]
+    pub multi_line_string: u64,
+    /// `Polygon` geometries.
+    #[serde(rename = "Polygon")]
+    pub polygon: u64,
+    /// `MultiPolygon` geometries.
+    #[serde(rename = "MultiPolygon")]
+    pub multi_polygon: u64,
+    /// `GeometryCollection` geometries.
+    #[serde(rename = "GeometryCollection")]
+    pub geometry_collection: u64,
+    /// `Unknown` geometries.
+    #[serde(rename = "Unknown")]
+    pub unknown: u64,
+}
+
+/// GeoTIFF georeferencing of an image.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct GeoTiffMetadata {
+    /// `projected`, `geographic` or `geocentric`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_type: Option<String>,
+    /// `pixel_is_area` or `pixel_is_point`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raster_type: Option<String>,
+    /// EPSG code of the projected, else geographic, CRS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crs_epsg: Option<u32>,
+    /// EPSG code of the projected CRS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projected_crs_epsg: Option<u32>,
+    /// EPSG code of the geographic CRS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geographic_crs_epsg: Option<u32>,
+    /// EPSG code of the vertical CRS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertical_crs_epsg: Option<u32>,
+    /// CRS citation text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub citation: Option<String>,
+    /// Model units per pixel in x, y and z.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pixel_scale: Option<Vec<f64>>,
+    /// Number of tiepoints in the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiepoint_count: Option<u64>,
+    /// The first tiepoints, each `[i, j, k, x, y, z]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiepoints: Option<Vec<Vec<f64>>>,
+    /// Row-major 4x4 raster-to-model matrix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transformation: Option<Vec<f64>>,
+    /// Model-space extent of the raster.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "api", schema(nullable = false))]
+    pub bounds: Option<GeoTiffBounds>,
+}
+
+/// Model-space extent of a georeferenced raster.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct GeoTiffBounds {
+    /// The smallest x coordinate.
+    pub min_x: f64,
+    /// The smallest y coordinate.
+    pub min_y: f64,
+    /// The largest x coordinate.
+    pub max_x: f64,
+    /// The largest y coordinate.
+    pub max_y: f64,
+}
+
+/// Summary of a DXF drawing.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct DxfMetadata {
+    /// Drawing database version, such as `AC1027`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Drawing code page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_page: Option<String>,
+    /// `$INSUNITS` value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub units: Option<i32>,
+    /// `[min_x, min_y, max_x, max_y]` of the drawing extents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<Vec<f64>>,
+    /// Number of entities.
+    pub entity_count: u64,
+    /// Number of entities of each type.
+    pub entity_types: BTreeMap<String, u64>,
+    /// Number of entities on each layer.
+    pub layers: BTreeMap<String, u64>,
+    /// Number of inserts of each block.
+    pub block_references: BTreeMap<String, u64>,
+    /// Number of text entities.
+    pub text_entity_count: u64,
+}
+
+/// Summary of a GPX file.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct GpxMetadata {
+    /// GPX schema version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Program that wrote the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<String>,
+    /// Number of waypoints.
+    pub waypoint_count: u64,
+    /// Number of routes.
+    pub route_count: u64,
+    /// Number of tracks.
+    pub track_count: u64,
+    /// Number of track segments.
+    pub track_segment_count: u64,
+    /// Number of valid points.
+    pub position_count: u64,
+    /// Number of points without valid coordinates.
+    pub invalid_point_count: u64,
+    /// `[min_longitude, min_latitude, max_longitude, max_latitude]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<Vec<f64>>,
+}
+
+/// Summary of a GML file.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct GmlMetadata {
+    /// Local name of the root element.
+    pub root_element: String,
+    /// Distinct `srsName` values.
+    pub reference_systems: Vec<String>,
+    /// `srsName` of the envelope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envelope_reference_system: Option<String>,
+    /// Lower then upper corner of the envelope, in the axis order of the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<Vec<f64>>,
+    /// Number of features.
+    pub feature_count: u64,
+    /// Number of features of each type.
+    pub feature_types: BTreeMap<String, u64>,
+    /// Number of geometries of each type.
+    pub geometry_types: BTreeMap<String, u64>,
+}
+
+/// Summary of an IFC or STEP model.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct IfcMetadata {
+    /// Schemas the header declares.
+    pub schemas: Vec<String>,
+    /// Number of entity instances.
+    pub entity_count: u64,
+    /// Number of instances of each entity type.
+    pub entity_types: BTreeMap<String, u64>,
+    /// Declared units.
+    pub units: Vec<String>,
+    /// Number of spatial structure elements.
+    pub spatial_element_count: u64,
+    /// Number of building elements.
+    pub element_count: u64,
+    /// Number of element properties.
+    pub property_count: u64,
+    /// Number of products.
+    pub product_count: u64,
+    /// Number of assembly relations.
+    pub assembly_count: u64,
+}
+
+/// Summary of an IGES model.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct IgesMetadata {
+    /// Product identification of the sender.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product: Option<String>,
+    /// File name in the global section.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
+    /// Native system identifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
+    /// Units flag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub units: Option<String>,
+    /// Name of the units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub units_name: Option<String>,
+    /// Author of the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// The author's organization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
+    /// Number of entities.
+    pub entity_count: u64,
+    /// Number of entities of each type.
+    pub entity_types: BTreeMap<String, u64>,
+    /// Number of text entities.
+    pub text_entity_count: u64,
+}
+
+/// Extent declared in a shapefile header.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct ShapefileBounds {
+    /// `[min, max]` of x.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<Vec<f64>>,
+    /// `[min, max]` of y.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<Vec<f64>>,
+    /// `[min, max]` of z, for a shape type with z.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<Vec<f64>>,
+    /// `[min, max]` of the measure, when the file holds one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub m: Option<Vec<f64>>,
+}
+
+/// Geometry summary of a `.shp` file.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct ShapefileGeometry {
+    /// Shape type name.
+    pub geometry_type: String,
+    /// Number of records.
+    pub feature_count: u64,
+    /// Number of null shapes.
+    pub null_feature_count: u64,
+    /// Number of points.
+    pub point_count: u64,
+    /// Declared extent.
+    pub bounds: ShapefileBounds,
+}
+
+/// Coordinate reference system named by a `.prj` file.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct ShapefileCrs {
+    /// Kind of system, such as `projected`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Name of the system.
+    pub name: String,
+    /// EPSG code, when the file states one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epsg: Option<u32>,
+}
+
+/// One attribute field of a shapefile layer.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct ShapefileField {
+    /// Field name.
+    pub name: String,
+    /// Field type name.
+    #[serde(rename = "type")]
+    pub field_type: String,
+    /// Field length in bytes.
+    pub length: u64,
+    /// Decimal places.
+    pub decimals: u32,
+}
+
+/// Attribute table of a shapefile layer.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct ShapefileAttributes {
+    /// Number of live records.
+    pub record_count: u64,
+    /// Number of deleted records.
+    pub deleted_record_count: u64,
+    /// Attribute fields.
+    pub fields: Vec<ShapefileField>,
+}
+
+/// One layer of a zipped shapefile bundle.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct ShapefileLayer {
+    /// Name of the `.shp` member.
+    pub shp: String,
+    /// Name of the `.dbf` member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dbf: Option<String>,
+    /// Geometry summary.
+    pub geometry: ShapefileGeometry,
+    /// Coordinate reference system.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "api", schema(nullable = false))]
+    pub crs: Option<ShapefileCrs>,
+    /// Attribute table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "api", schema(nullable = false))]
+    pub attributes: Option<ShapefileAttributes>,
+}
+
+/// Summary of a shapefile: `geometry` for a lone `.shp`, `layers` for a bundle.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct ShapefileMetadata {
+    /// Geometry summary of a lone `.shp`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "api", schema(nullable = false))]
+    pub geometry: Option<ShapefileGeometry>,
+    /// Layers of a zipped bundle.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<ShapefileLayer>,
+}
+
+/// `values` as a list, or `None` when one is not finite: JSON has no such number, and it would
+/// not read back.
+// Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+#[allow(dead_code)]
+pub(crate) fn finite_numbers<const N: usize>(values: [f64; N]) -> Option<Vec<f64>> {
+    values.iter().all(|value| value.is_finite()).then(|| values.to_vec())
+}
+
+/// `metadata.format` as the JSON a consumer reads.
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn format_json(metadata: &Metadata) -> serde_json::Value {
+    serde_json::to_value(&metadata.format).expect("format metadata serializes")
+}
+
+#[cfg(test)]
 mod code_metadata_serde_tests {
     use super::{CodeChunkInfo, CodeMetadata, FormatMetadata};
 
@@ -1757,5 +2143,30 @@ mod additional_serde_tests {
         let round_trip: Metadata = serde_json::from_str(&serialized).expect("metadata deserializes");
         assert_eq!(round_trip.additional.len(), 4);
         assert_eq!(round_trip.additional.get("mid"), Some(&json!(2)));
+    }
+}
+
+#[cfg(test)]
+mod record_created_at_tests {
+    use super::Metadata;
+
+    #[test]
+    fn should_keep_text_that_is_not_a_date_under_source_date() {
+        let cases = [
+            (Some("2026-01-02T03:04:05"), Some("2026-01-02T03:04:05Z"), None),
+            (Some("2023"), None, Some("2023")),
+            (Some("  "), None, None),
+            (None, None, None),
+        ];
+        for (raw, created_at, source_date) in cases {
+            let mut metadata = Metadata::default();
+            metadata.record_created_at(raw);
+            assert_eq!(metadata.created_at.as_deref(), created_at, "{raw:?}");
+            assert_eq!(
+                metadata.additional.get("source_date").and_then(|value| value.as_str()),
+                source_date,
+                "{raw:?}"
+            );
+        }
     }
 }

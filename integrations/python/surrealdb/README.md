@@ -26,11 +26,11 @@ docker run --rm -p 8000:8000 surrealdb/surrealdb:latest start --user root --pass
 
 ## Choose a class
 
-| Class                           | Stores             | Indexes             | Use for                          |
-| ------------------------------- | ------------------ | ------------------- | -------------------------------- |
-| `DocumentConnector`             | Whole documents    | BM25 on documents   | Keyword search over documents    |
-| `DocumentPipeline`              | Documents + chunks | BM25 + HNSW         | Semantic / hybrid search         |
-| `DocumentPipeline(embed=False)` | Documents + chunks | BM25 on chunks      | Keyword search over chunks       |
+| Class                           | Stores             | Indexes           | Use for                       |
+| ------------------------------- | ------------------ | ----------------- | ----------------------------- |
+| `DocumentConnector`             | Whole documents    | BM25 on documents | Keyword search over documents |
+| `DocumentPipeline`              | Documents + chunks | BM25 + HNSW       | Semantic / hybrid search      |
+| `DocumentPipeline(embed=False)` | Documents + chunks | BM25 on chunks    | Keyword search over chunks    |
 
 Both are fully async and accept any async SurrealDB connection, session, or transaction.
 
@@ -70,7 +70,11 @@ asyncio.run(main())
 ## Ingestion
 
 Every entry point extracts through Xberg, then stores idempotently (deterministic record IDs plus
-`INSERT IGNORE`, so re-ingesting the same content is a no-op):
+`INSERT IGNORE`, so re-ingesting the same content is a no-op). Ingesting a source again with different
+content replaces its document and chunks. `DocumentPipeline.setup_schema()` also defines an event that
+deletes a document's chunks with it, so a `DocumentConnector` sharing the table leaves none behind; run it
+again on a schema created earlier. Documents are deduplicated by content, so two sources with the
+same content are stored once, under the first one:
 
 ```python
 await pipeline.ingest_file("report.pdf")
@@ -89,7 +93,7 @@ connector = DocumentConnector(db=db, config=config)
 ```
 
 `DocumentPipeline` injects its embedding config into whatever `ChunkingConfig` you provide (or a default
-one), preserving your `max_characters`/`overlap`/`preset`.
+one), preserving your `max_size`/`overlap`/`preset`.
 
 ## Stored fields
 

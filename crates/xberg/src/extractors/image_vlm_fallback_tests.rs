@@ -10,6 +10,7 @@ use crate::core::config::{
     ExtractionConfig, LlmConfig, OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds, OutputFormat,
     VlmFallbackPolicy,
 };
+use crate::plugins::set::PluginSet;
 use crate::plugins::{ConfidenceSemantics, OcrBackend, OcrBackendType, OcrCapabilities, Plugin};
 use crate::types::{ExtractedDocument, Metadata};
 use std::io::Cursor;
@@ -130,36 +131,21 @@ impl OcrBackend for MockVlmBackend {
     }
 }
 
-struct CustomBackendGuard(&'static str);
-
-impl Drop for CustomBackendGuard {
-    fn drop(&mut self) {
-        let _ = crate::plugins::unregister_ocr_backend(self.0);
-    }
-}
-
-struct VlmBackendGuard;
-
-impl Drop for VlmBackendGuard {
-    fn drop(&mut self) {
-        let _ = crate::plugins::unregister_ocr_backend("vlm");
-        let _ = crate::plugins::register_ocr_backend(Arc::new(crate::llm::vlm_ocr::VlmOcrBackend));
-    }
-}
-
 type VlmCalls = Arc<AtomicUsize>;
 type SeenVlmConfigs = Arc<Mutex<Vec<Option<String>>>>;
 
-fn install_mock_vlm() -> (VlmBackendGuard, VlmCalls, SeenVlmConfigs) {
-    let _ = crate::plugins::unregister_ocr_backend("vlm");
+/// A set of its own whose `vlm` backend is a mock.
+fn install_mock_vlm() -> (Arc<PluginSet>, VlmCalls, SeenVlmConfigs) {
+    let plugins = PluginSet::cached_for_test();
     let calls = Arc::new(AtomicUsize::new(0));
     let seen_vlm_configs = Arc::new(Mutex::new(Vec::new()));
-    crate::plugins::register_ocr_backend(Arc::new(MockVlmBackend {
-        calls: calls.clone(),
-        seen_vlm_configs: seen_vlm_configs.clone(),
-    }))
-    .unwrap();
-    (VlmBackendGuard, calls, seen_vlm_configs)
+    plugins
+        .replace_ocr_backend(Arc::new(MockVlmBackend {
+            calls: calls.clone(),
+            seen_vlm_configs: seen_vlm_configs.clone(),
+        }))
+        .unwrap();
+    (Arc::new(plugins), calls, seen_vlm_configs)
 }
 
 fn degraded_photo_jpeg() -> Vec<u8> {
@@ -239,14 +225,14 @@ fn default_config_does_not_synthesise_a_vlm_or_vlm_stage_pipeline_for_a_standalo
 }
 
 #[test]
-#[serial_test::serial]
 fn default_config_does_not_call_the_vlm_backend_for_a_standalone_photo() {
-    let (_vlm_guard, vlm_calls, seen_vlm_configs) = install_mock_vlm();
+    let (plugins, vlm_calls, seen_vlm_configs) = install_mock_vlm();
     let config = ExtractionConfig {
         use_cache: false,
         output_format: OutputFormat::Markdown,
         ..Default::default()
     };
+    let config = config.with_plugin_set(plugins.clone());
     let rendered = run_standalone_ocr(config, degraded_photo_jpeg());
     assert_eq!(
         vlm_calls.load(Ordering::SeqCst),
@@ -261,18 +247,16 @@ fn default_config_does_not_call_the_vlm_backend_for_a_standalone_photo() {
 }
 
 #[test]
-#[serial_test::serial]
 fn configured_low_quality_vlm_fallback_uses_vlm_on_a_degraded_standalone_photo() {
-    let (_vlm_guard, vlm_calls, seen_vlm_configs) = install_mock_vlm();
+    let (plugins, vlm_calls, seen_vlm_configs) = install_mock_vlm();
     let primary_calls = Arc::new(AtomicUsize::new(0));
     let primary_vlm_configs = Arc::new(Mutex::new(Vec::new()));
-    let _ = crate::plugins::unregister_ocr_backend(DEGRADED_BACKEND);
-    crate::plugins::register_ocr_backend(Arc::new(DegradedPhotoBackend {
-        calls: primary_calls.clone(),
-        seen_vlm_configs: primary_vlm_configs.clone(),
-    }))
-    .unwrap();
-    let _primary_guard = CustomBackendGuard(DEGRADED_BACKEND);
+    plugins
+        .register_ocr_backend(Arc::new(DegradedPhotoBackend {
+            calls: primary_calls.clone(),
+            seen_vlm_configs: primary_vlm_configs.clone(),
+        }))
+        .unwrap();
 
     // Guard the fixture: the classical read clears the configured threshold on its blended score
     // yet is still flagged as recognition noise, which is the degraded-photo shape that used to
@@ -298,6 +282,7 @@ fn configured_low_quality_vlm_fallback_uses_vlm_on_a_degraded_standalone_photo()
         }),
         ..Default::default()
     };
+    let config = config.with_plugin_set(plugins.clone());
     config.validate().expect("configured VLM fallback config is valid");
 
     let rendered = run_standalone_ocr(config, degraded_photo_jpeg());
@@ -324,9 +309,8 @@ fn configured_low_quality_vlm_fallback_uses_vlm_on_a_degraded_standalone_photo()
 }
 
 #[test]
-#[serial_test::serial]
 fn explicit_vlm_pipeline_stage_inherits_parent_vlm_config_and_runs_on_a_photo() {
-    let (_vlm_guard, vlm_calls, seen_vlm_configs) = install_mock_vlm();
+    let (plugins, vlm_calls, seen_vlm_configs) = install_mock_vlm();
     let config = ExtractionConfig {
         use_cache: false,
         output_format: OutputFormat::Markdown,
@@ -337,6 +321,7 @@ fn explicit_vlm_pipeline_stage_inherits_parent_vlm_config_and_runs_on_a_photo() 
                     backend: "vlm".to_string(),
                     priority: 100,
                     language: None,
+                    preprocessing: None,
                     tesseract_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
@@ -351,6 +336,7 @@ fn explicit_vlm_pipeline_stage_inherits_parent_vlm_config_and_runs_on_a_photo() 
         }),
         ..Default::default()
     };
+    let config = config.with_plugin_set(plugins.clone());
     config
         .validate()
         .expect("pipeline VLM stage may inherit the parent vlm_config");
@@ -368,18 +354,16 @@ fn explicit_vlm_pipeline_stage_inherits_parent_vlm_config_and_runs_on_a_photo() 
 }
 
 #[test]
-#[serial_test::serial]
 fn explicit_pipeline_with_degraded_primary_and_vlm_stage_defers_to_vlm() {
-    let (_vlm_guard, vlm_calls, seen_vlm_configs) = install_mock_vlm();
+    let (plugins, vlm_calls, seen_vlm_configs) = install_mock_vlm();
     let primary_calls = Arc::new(AtomicUsize::new(0));
     let primary_vlm_configs = Arc::new(Mutex::new(Vec::new()));
-    let _ = crate::plugins::unregister_ocr_backend(DEGRADED_BACKEND);
-    crate::plugins::register_ocr_backend(Arc::new(DegradedPhotoBackend {
-        calls: primary_calls.clone(),
-        seen_vlm_configs: primary_vlm_configs.clone(),
-    }))
-    .unwrap();
-    let _primary_guard = CustomBackendGuard(DEGRADED_BACKEND);
+    plugins
+        .register_ocr_backend(Arc::new(DegradedPhotoBackend {
+            calls: primary_calls.clone(),
+            seen_vlm_configs: primary_vlm_configs.clone(),
+        }))
+        .unwrap();
 
     let thresholds = OcrQualityThresholds::default();
     assert!(
@@ -402,6 +386,7 @@ fn explicit_pipeline_with_degraded_primary_and_vlm_stage_defers_to_vlm() {
                         backend: DEGRADED_BACKEND.to_string(),
                         priority: 100,
                         language: None,
+                        preprocessing: None,
                         tesseract_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
@@ -411,6 +396,7 @@ fn explicit_pipeline_with_degraded_primary_and_vlm_stage_defers_to_vlm() {
                         backend: "vlm".to_string(),
                         priority: 50,
                         language: None,
+                        preprocessing: None,
                         tesseract_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
@@ -426,6 +412,7 @@ fn explicit_pipeline_with_degraded_primary_and_vlm_stage_defers_to_vlm() {
         }),
         ..Default::default()
     };
+    let config = config.with_plugin_set(plugins.clone());
     config.validate().expect("explicit pipeline with VLM stage is valid");
 
     let rendered = run_standalone_ocr(config, degraded_photo_jpeg());
@@ -443,18 +430,16 @@ fn explicit_pipeline_with_degraded_primary_and_vlm_stage_defers_to_vlm() {
 }
 
 #[test]
-#[serial_test::serial]
 fn explicit_pipeline_with_discarded_noisy_primary_still_defers_to_vlm() {
-    let (_vlm_guard, vlm_calls, seen_vlm_configs) = install_mock_vlm();
+    let (plugins, vlm_calls, seen_vlm_configs) = install_mock_vlm();
     let primary_calls = Arc::new(AtomicUsize::new(0));
     let primary_vlm_configs = Arc::new(Mutex::new(Vec::new()));
-    let _ = crate::plugins::unregister_ocr_backend(DEGRADED_BACKEND);
-    crate::plugins::register_ocr_backend(Arc::new(DegradedPhotoBackend {
-        calls: primary_calls.clone(),
-        seen_vlm_configs: primary_vlm_configs.clone(),
-    }))
-    .unwrap();
-    let _primary_guard = CustomBackendGuard(DEGRADED_BACKEND);
+    plugins
+        .register_ocr_backend(Arc::new(DegradedPhotoBackend {
+            calls: primary_calls.clone(),
+            seen_vlm_configs: primary_vlm_configs.clone(),
+        }))
+        .unwrap();
 
     let config = ExtractionConfig {
         use_cache: false,
@@ -467,6 +452,7 @@ fn explicit_pipeline_with_discarded_noisy_primary_still_defers_to_vlm() {
                         backend: DEGRADED_BACKEND.to_string(),
                         priority: 100,
                         language: None,
+                        preprocessing: None,
                         tesseract_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
@@ -476,6 +462,7 @@ fn explicit_pipeline_with_discarded_noisy_primary_still_defers_to_vlm() {
                         backend: "vlm".to_string(),
                         priority: 50,
                         language: None,
+                        preprocessing: None,
                         tesseract_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
@@ -494,6 +481,7 @@ fn explicit_pipeline_with_discarded_noisy_primary_still_defers_to_vlm() {
         }),
         ..Default::default()
     };
+    let config = config.with_plugin_set(plugins.clone());
     config.validate().expect("explicit pipeline with VLM stage is valid");
 
     let rendered = run_standalone_ocr(config, degraded_photo_jpeg());
@@ -510,42 +498,26 @@ fn explicit_pipeline_with_discarded_noisy_primary_still_defers_to_vlm() {
 }
 
 #[cfg(feature = "candle-paddleocr-vl")]
-struct CandleBackendGuard;
-
-#[cfg(feature = "candle-paddleocr-vl")]
-impl Drop for CandleBackendGuard {
-    fn drop(&mut self) {
-        let _ = crate::plugins::unregister_ocr_backend("candle-paddleocr-vl");
-        #[cfg(feature = "candle-paddleocr-vl")]
-        {
-            use crate::candle_ocr::PaddleOcrVlBackend;
-            use xberg_candle_ocr::models::PaddleOcrVlTask;
-            let _ = crate::plugins::register_ocr_backend(Arc::new(PaddleOcrVlBackend::new(PaddleOcrVlTask::default())));
-        }
-    }
-}
-
-#[cfg(feature = "candle-paddleocr-vl")]
 #[test]
-#[serial_test::serial]
 fn explicit_candle_paddleocr_vl_pipeline_stage_runs_on_a_standalone_photo() {
     const CANDLE_BACKEND: &str = "candle-paddleocr-vl";
-    crate::plugins::ensure_ocr_backends_initialized();
-    let _ = crate::plugins::unregister_ocr_backend(CANDLE_BACKEND);
+    let plugins = PluginSet::cached_for_test();
     let calls = Arc::new(AtomicUsize::new(0));
     let seen_vlm_configs = Arc::new(Mutex::new(Vec::new()));
-    crate::plugins::register_ocr_backend(Arc::new(MockNamedBackend {
-        name: CANDLE_BACKEND,
-        calls: calls.clone(),
-        seen_vlm_configs: seen_vlm_configs.clone(),
-    }))
-    .unwrap();
-    let _guard = CandleBackendGuard;
+    plugins
+        .replace_ocr_backend(Arc::new(MockNamedBackend {
+            name: CANDLE_BACKEND,
+            calls: calls.clone(),
+            seen_vlm_configs: seen_vlm_configs.clone(),
+        }))
+        .unwrap();
+    let plugins = Arc::new(plugins);
     let config = config_with_pipeline(OcrPipelineConfig {
         stages: vec![OcrPipelineStage {
             backend: CANDLE_BACKEND.to_string(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
@@ -556,6 +528,7 @@ fn explicit_candle_paddleocr_vl_pipeline_stage_runs_on_a_standalone_photo() {
             ..Default::default()
         },
     });
+    let config = config.with_plugin_set(plugins.clone());
     config.validate().expect("candle-paddleocr-vl pipeline config is valid");
     let rendered = run_standalone_ocr(config, degraded_photo_jpeg());
     assert_eq!(calls.load(Ordering::SeqCst), 1, "candle-paddleocr-vl stage must run");

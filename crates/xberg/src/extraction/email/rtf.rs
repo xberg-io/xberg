@@ -1,3 +1,5 @@
+use crate::text::windows_codepage::encoding_for_windows_codepage;
+
 /// Maximum capacity pre-allocated for a decompressed RTF body (16 MiB).
 ///
 /// `raw_size` in the OXRTFCP header is attacker-controlled; using it directly
@@ -82,152 +84,190 @@ pub(crate) fn decompress_rtf_compressed(data: &[u8]) -> Option<Vec<u8>> {
     Some(output)
 }
 
-/// Handle a `{` group open at `bytes[i]`, updating `depth` and, when the group is a
-/// destination this converter never emits text for (`\*` marked-content groups, and the
-/// `\fonttbl`/`\colortbl`/`\stylesheet`/`\info` destinations), setting `skip_depth` to the
-/// depth being skipped from. Returns the index just past the `{`.
-fn handle_rtf_group_open(
-    text: &str,
-    bytes: &[u8],
-    i: usize,
-    depth: &mut usize,
-    skip_depth: &mut Option<usize>,
-) -> usize {
-    *depth += 1;
-    let i = i + 1;
-    if i + 1 < bytes.len() && bytes[i] == b'\\' && bytes.get(i + 1) == Some(&b'*') && skip_depth.is_none() {
-        *skip_depth = Some(*depth);
-    }
-    if skip_depth.is_none() {
-        let rest = &text[i..];
-        if rest.starts_with("\\fonttbl")
-            || rest.starts_with("\\colortbl")
-            || rest.starts_with("\\stylesheet")
-            || rest.starts_with("\\info")
-        {
-            *skip_depth = Some(*depth);
-        }
-    }
-    i
+/// Groups whose content is data about the document, not text. `\*` marks further ones.
+const SKIPPED_DESTINATIONS: &[&str] = &["fonttbl", "colortbl", "stylesheet", "info", "pict", "objdata"];
+
+/// What a group inherits from the group around it.
+#[derive(Clone, Copy, PartialEq)]
+struct RtfGroup {
+    /// `\ucN`: how many fallback characters follow each `\u` escape.
+    fallback_length: usize,
+    skipped: bool,
 }
 
-/// Handle a `}` group close at `bytes[i]`, clearing `skip_depth` once its group has
-/// closed. Returns the index just past the `}`.
-fn handle_rtf_group_close(i: usize, depth: &mut usize, skip_depth: &mut Option<usize>) -> usize {
-    if let Some(sd) = *skip_depth
-        && *depth <= sd
-    {
-        *skip_depth = None;
-    }
-    *depth = depth.saturating_sub(1);
-    i + 1
+struct RtfTextReader {
+    output: String,
+    group: RtfGroup,
+    /// The states of the enclosing groups, each with how many times in a row it occurs.
+    enclosing: Vec<(RtfGroup, usize)>,
+    /// `\ansicpgN`, the code page of raw and `\'hh` bytes.
+    codepage: u32,
+    /// Bytes not decoded yet: a double-byte character spans two of them.
+    pending: Vec<u8>,
+    /// The first half of a surrogate pair written as two `\u` escapes.
+    high_surrogate: Option<u16>,
+    /// Fallback characters of the last `\u` escape still to be passed over.
+    fallback_left: usize,
 }
 
-/// Handle a `\uNNNN` Unicode escape starting at `bytes[i] == b'u'`, appending the decoded
-/// character to `output`. Per the RTF spec, a `\u` escape is followed by one
-/// ANSI-fallback character that a reader without Unicode support would show instead;
-/// that fallback is consumed here too since it carries no additional text.
-fn handle_rtf_unicode_escape(bytes: &[u8], i: usize, len: usize, output: &mut String) -> usize {
-    let mut i = i + 1;
-    let start = i;
-    if i < len && bytes[i] == b'-' {
-        i += 1;
-    }
-    while i < len && bytes[i].is_ascii_digit() {
-        i += 1;
-    }
-    if let Ok(num_str) = std::str::from_utf8(&bytes[start..i])
-        && let Ok(code) = num_str.parse::<i32>()
-    {
-        let cp = if code < 0 { (code + 65536) as u32 } else { code as u32 };
-        if let Some(ch) = char::from_u32(cp) {
-            output.push(ch);
-        }
-    }
-    if i < len && bytes[i] == b' ' {
-        i += 1;
-    }
-    if i < len && bytes[i] != b'\\' && bytes[i] != b'{' && bytes[i] != b'}' {
-        i += 1;
-    }
-    i
-}
-
-/// Handle a `\wordname[-digits][ ]` control word starting at `bytes[i]`, translating the
-/// handful this converter cares about (`par`, `line`, `tab`) to their plain-text
-/// equivalents and discarding the rest (and any numeric parameter). Returns the index
-/// just past the word, its optional signed numeric parameter, and one trailing space.
-fn handle_rtf_control_word_name(text: &str, bytes: &[u8], i: usize, len: usize, output: &mut String) -> usize {
-    let word_start = i;
-    let mut i = i;
-    while i < len && bytes[i].is_ascii_alphabetic() {
-        i += 1;
-    }
-    let word = &text[word_start..i];
-
-    if i < len && (bytes[i] == b'-' || bytes[i].is_ascii_digit()) {
-        if bytes[i] == b'-' {
-            i += 1;
-        }
-        while i < len && bytes[i].is_ascii_digit() {
-            i += 1;
+impl RtfTextReader {
+    fn flush(&mut self) {
+        if !self.pending.is_empty() {
+            let (text, _, _) = encoding_for_windows_codepage(self.codepage).decode(&self.pending);
+            self.output.push_str(&text);
+            self.pending.clear();
         }
     }
 
-    if i < len && bytes[i] == b' ' {
-        i += 1;
+    /// Whether the character about to be read is one to leave out as a `\u` fallback.
+    fn take_fallback(&mut self) -> bool {
+        let is_fallback = self.fallback_left > 0;
+        self.fallback_left = self.fallback_left.saturating_sub(1);
+        is_fallback
     }
 
-    match word {
-        "par" | "line" => output.push('\n'),
-        "tab" => output.push('\t'),
-        _ => {}
+    fn byte(&mut self, byte: u8) {
+        if !self.take_fallback() && !self.group.skipped {
+            self.pending.push(byte);
+        }
     }
-    i
-}
 
-/// Handle one `\<...>` RTF control word or symbol starting at `bytes[i] == b'\\'`,
-/// appending any resulting plain text to `output`. Returns the index just past the
-/// control sequence, or `len` when the backslash was the stream's last byte.
-fn handle_rtf_control_word(text: &str, bytes: &[u8], i: usize, len: usize, output: &mut String) -> usize {
-    let mut i = i + 1;
-    if i >= len {
-        return len;
+    fn character(&mut self, character: char) {
+        if !self.take_fallback() && !self.group.skipped {
+            self.flush();
+            self.output.push(character);
+        }
     }
-    match bytes[i] {
-        b'\\' => {
-            output.push('\\');
-            i += 1;
+
+    fn open_group(&mut self) {
+        self.flush();
+        self.fallback_left = 0;
+        match self.enclosing.last_mut() {
+            Some((group, count)) if *group == self.group => *count += 1,
+            _ => self.enclosing.push((self.group, 1)),
         }
-        b'{' => {
-            output.push('{');
-            i += 1;
-        }
-        b'}' => {
-            output.push('}');
-            i += 1;
-        }
-        b'\'' => {
-            i += 1;
-            if i + 2 <= len {
-                if let Ok(hex_str) = std::str::from_utf8(&bytes[i..i + 2])
-                    && let Ok(byte_val) = u8::from_str_radix(hex_str, 16)
-                {
-                    let byte_arr = [byte_val];
-                    let (decoded, _, _) = encoding_rs::WINDOWS_1252.decode(&byte_arr);
-                    output.push_str(&decoded);
-                }
-                i += 2;
+    }
+
+    fn close_group(&mut self) {
+        self.flush();
+        self.fallback_left = 0;
+        if let Some((group, count)) = self.enclosing.last_mut() {
+            self.group = *group;
+            *count -= 1;
+            if *count == 0 {
+                self.enclosing.pop();
             }
         }
-        b'u' if i + 1 < len && (bytes[i + 1].is_ascii_digit() || bytes[i + 1] == b'-') => {
-            i = handle_rtf_unicode_escape(bytes, i, len, output);
+    }
+
+    fn unicode_escape(&mut self, code: i32) {
+        // RTF writes a UTF-16 code unit as a signed 16-bit number.
+        let unit = if code < 0 { code.wrapping_add(65536) } else { code };
+        if !self.group.skipped {
+            self.flush();
+            let high = self.high_surrogate.take();
+            let character = match (high, u32::try_from(unit)) {
+                (Some(high), Ok(low @ 0xDC00..=0xDFFF)) => {
+                    char::from_u32(0x10000 + ((u32::from(high) - 0xD800) << 10) + (low - 0xDC00))
+                }
+                (_, Ok(high @ 0xD800..=0xDBFF)) => {
+                    self.high_surrogate = u16::try_from(high).ok();
+                    None
+                }
+                (_, Ok(unit)) => char::from_u32(unit),
+                (_, Err(_)) => None,
+            };
+            self.output.extend(character);
         }
-        _ => {
-            i = handle_rtf_control_word_name(text, bytes, i, len, output);
+        self.fallback_left = self.group.fallback_length;
+    }
+
+    fn control_word(&mut self, word: &[u8], parameter: Option<i32>) {
+        if self.take_fallback() {
+            return;
+        }
+        match (word, parameter) {
+            (b"u", Some(code)) => self.unicode_escape(code),
+            (b"uc", Some(length)) => self.group.fallback_length = usize::try_from(length).unwrap_or(0),
+            (b"ansicpg", Some(codepage)) => {
+                self.flush();
+                self.codepage = u32::try_from(codepage).unwrap_or(self.codepage);
+            }
+            (b"par" | b"line", _) => self.character('\n'),
+            (b"tab", _) => self.character('\t'),
+            (b"emdash", _) => self.character('\u{2014}'),
+            (b"endash", _) => self.character('\u{2013}'),
+            (b"lquote", _) => self.character('\u{2018}'),
+            (b"rquote", _) => self.character('\u{2019}'),
+            (b"ldblquote", _) => self.character('\u{201C}'),
+            (b"rdblquote", _) => self.character('\u{201D}'),
+            (b"bullet", _) => self.character('\u{2022}'),
+            _ if SKIPPED_DESTINATIONS.iter().any(|name| name.as_bytes() == word) => {
+                self.flush();
+                self.group.skipped = true;
+            }
+            _ => {}
         }
     }
-    i
+
+    /// Read the control word or symbol that follows a backslash at `rtf[start]`, returning the
+    /// index just past it.
+    fn control(&mut self, rtf: &[u8], start: usize) -> usize {
+        let Some(&first) = rtf.get(start) else {
+            return start;
+        };
+        if !first.is_ascii_alphabetic() {
+            match first {
+                b'\\' | b'{' | b'}' => self.byte(first),
+                b'\'' => {
+                    let value = rtf
+                        .get(start + 1..start + 3)
+                        .and_then(|digits| std::str::from_utf8(digits).ok())
+                        .and_then(|digits| u8::from_str_radix(digits, 16).ok());
+                    if let Some(value) = value {
+                        self.byte(value);
+                    }
+                    return (start + 3).min(rtf.len());
+                }
+                b'*' => {
+                    self.flush();
+                    self.group.skipped = true;
+                }
+                b'~' => self.character('\u{a0}'),
+                b'_' => self.character('\u{2011}'),
+                b'\r' | b'\n' => self.character('\n'),
+                _ => {}
+            }
+            return start + 1;
+        }
+
+        let mut i = start;
+        while rtf.get(i).is_some_and(u8::is_ascii_alphabetic) {
+            i += 1;
+        }
+        let word = &rtf[start..i];
+        let digits_start = i;
+        if rtf.get(i) == Some(&b'-') {
+            i += 1;
+        }
+        while rtf.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        let parameter = std::str::from_utf8(&rtf[digits_start..i])
+            .ok()
+            .and_then(|digits| digits.parse::<i32>().ok());
+        if rtf.get(i) == Some(&b' ') {
+            i += 1;
+        }
+        // `\binN` is followed by N bytes of data, which may hold braces and backslashes.
+        if word == b"bin" {
+            self.take_fallback();
+            let length = parameter.and_then(|length| usize::try_from(length).ok()).unwrap_or(0);
+            return i.saturating_add(length).min(rtf.len());
+        }
+        self.control_word(word, parameter);
+        i
+    }
 }
 
 /// Collapse RTF's over-eager paragraph/line-break output down to at most two consecutive
@@ -251,41 +291,34 @@ fn collapse_rtf_newlines(input: &str) -> String {
 
 /// Strip RTF control sequences and extract plain text.
 ///
-/// Handles `\par` → newline, `\uN` unicode escapes, `{` `}` grouping,
-/// and discards other `\command` sequences.  This is intentionally
-/// simplified — it covers the typical content produced by Outlook.
+/// Reads `\par`, `\tab` and the punctuation words, `\uN` escapes with their `\ucN` fallbacks,
+/// and raw and `\'hh` bytes in the `\ansicpg` code page. Data destinations are left out and
+/// other control words are dropped. Per-font charsets are not read.
 pub(crate) fn strip_rtf_to_plain_text(rtf: &[u8]) -> String {
-    let text = String::from_utf8_lossy(rtf);
-    let bytes = text.as_bytes();
-    let len = bytes.len();
-    let mut output = String::with_capacity(len / 2);
+    let mut reader = RtfTextReader {
+        output: String::with_capacity(rtf.len() / 2),
+        group: RtfGroup {
+            fallback_length: 1,
+            skipped: false,
+        },
+        enclosing: Vec::new(),
+        codepage: 1252,
+        pending: Vec::new(),
+        high_surrogate: None,
+        fallback_left: 0,
+    };
     let mut i = 0;
-    let mut skip_depth: Option<usize> = None;
-    let mut depth: usize = 0;
-
-    while i < len {
-        match bytes[i] {
-            b'{' => {
-                i = handle_rtf_group_open(&text, bytes, i, &mut depth, &mut skip_depth);
-            }
-            b'}' => {
-                i = handle_rtf_group_close(i, &mut depth, &mut skip_depth);
-            }
-            b'\\' if skip_depth.is_none() => {
-                i = handle_rtf_control_word(&text, bytes, i, len, &mut output);
-            }
-            b'\r' | b'\n' if skip_depth.is_none() => {
-                i += 1;
-            }
-            _ if skip_depth.is_some() => {
-                i += 1;
-            }
-            _ => {
-                output.push(bytes[i] as char);
-                i += 1;
-            }
+    while let Some(&byte) = rtf.get(i) {
+        i += 1;
+        match byte {
+            b'{' => reader.open_group(),
+            b'}' => reader.close_group(),
+            b'\\' => i = reader.control(rtf, i),
+            b'\r' | b'\n' => {}
+            _ => reader.byte(byte),
         }
     }
+    reader.flush();
 
-    collapse_rtf_newlines(&output).trim().to_string()
+    collapse_rtf_newlines(&reader.output).trim().to_string()
 }
