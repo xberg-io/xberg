@@ -2953,6 +2953,32 @@ fn a_less_confident_second_number_is_kept_beside_the_first_one() {
     assert_eq!(words_of(&primary), ["Roof", "inspection", "1385202731", "1388202731"]);
 }
 
+/// On a turned page the second read still adds the words the first one lacks.
+#[test]
+fn a_second_number_of_a_turned_page_is_left_out() {
+    let mut primary = document(&[(
+        "Roof 77,078",
+        [100, 100, 800, 140],
+        &[("Roof", [100, 100, 180, 140]), ("77,078", [600, 100, 800, 140])],
+    )]);
+    primary.metadata.additional.insert(
+        crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY.into(),
+        true.into(),
+    );
+    let candidate = document(&[(
+        "Roof inspection 17,078",
+        [100, 100, 800, 140],
+        &[
+            ("Roof", [100, 100, 180, 140]),
+            ("inspection", [190, 100, 400, 140]),
+            ("17,078", [600, 100, 800, 140]),
+        ],
+    )]);
+    assert!(merge(&mut primary, &candidate, false));
+    // A word that the first read lacks prints in a paragraph of its own here.
+    assert_eq!(primary.content, "Roof 77,078\n\ninspection");
+}
+
 #[test]
 fn a_second_number_of_a_table_row_line_prints_below_the_table() {
     let read = |number: &str| {
