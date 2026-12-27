@@ -286,6 +286,7 @@ pub(crate) mod testing {
     }
 
     /// `pdf` opened so that the renders of its pages may use `units` in all, and what they used.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     pub(crate) fn document_within(pdf: &[u8], units: u64) -> (xberg_native_pdf::PdfDocument, impl Fn() -> u64) {
         use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
         struct Limit(u64, AtomicU64);
@@ -305,6 +306,7 @@ pub(crate) mod testing {
 
     /// Gives the next extraction that this thread starts `page_limit` units for each page, and `page_limit`
     /// with `file_page_share` for each page of the file for the document.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     pub(crate) fn limit_next(page_limit: u64, file_page_share: u64) -> Arc<AddedPageWork> {
         let work = Arc::new(AddedPageWork {
             page_limit,
@@ -315,6 +317,7 @@ pub(crate) mod testing {
         work
     }
 
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     impl AddedPageWork {
         /// What happened since the checks started.
         pub(crate) fn events(&self) -> Vec<Event> {
