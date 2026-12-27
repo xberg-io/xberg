@@ -939,9 +939,10 @@ fn paragraph_is_covered_and_carried_by_table(
                 && (!coverage.closed_box || paragraph_lines_are_covered_by_box(paragraph, bbox))
         })
         && table_carries_every_token(text, &coverage.table)
-        // A title or a label can have the words of a longer cell that did not print it. For a table read
-        // with OCR, `ocr_table_lines` decides line by line what the table printed, so here a line inside
-        // one cell does not count. ~keep
+        // A title or a label can have the words of a longer cell that did not print it. For a table with a
+        // record of its OCR read, `ocr_table_lines` decides line by line what the table printed, so here a
+        // line inside one cell counts only when it is one whole line of a cell that the table holds on
+        // several lines. Beside a table without a record, a part of a cell counts too. ~keep
         && paragraph_line_texts(paragraph, text, hyphen_witnesses)
             .iter()
             .enumerate()

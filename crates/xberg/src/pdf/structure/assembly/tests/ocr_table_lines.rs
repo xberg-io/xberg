@@ -1572,6 +1572,87 @@ fn a_wrapped_line_of_a_cell_leaves_in_a_block_of_its_own() {
     assert_eq!(text_beside(page, &printed), NOTE);
 }
 
+const LONG_CELL: &[&[&str]] = &[
+    &["Family name", "Pay"],
+    &["Lindqvist", "21.0"],
+    &["Early crew total\nof the lock house", "43.1"],
+];
+
+/// A cell of a table of the text layer can hold a line of the page and more words. A line of two or more
+/// words leaves then. ~keep
+#[test]
+fn a_part_of_a_cell_line_leaves_beside_a_table_of_the_text_layer() {
+    let of_the_text_layer = Table {
+        ocr_read: TableOcrRead(None),
+        ..table(LONG_CELL, &[], &[])
+    };
+    for line in ["Early crew", "the lock house"] {
+        let mut page = vec![block_in_box(&[line]), block(&[NOTE])];
+        page[1].block_bbox = Some((40.0, 20.0, 560.0, 40.0));
+        assert_eq!(
+            text_beside(page, std::slice::from_ref(&of_the_text_layer)),
+            NOTE,
+            "{line}"
+        );
+    }
+}
+
+/// Beside a table read with OCR, a part of a line of a cell is not enough, and the signs of the line count
+/// too. ~keep
+#[test]
+fn a_line_that_is_no_whole_line_of_the_cell_stays_beside_a_table_read_with_ocr() {
+    for (line, cell) in [
+        ("Early crew", "Early crew total\nof the lock house"),
+        ("the lock house", "Early crew total\nof the lock house"),
+        ("3.2 net", "-3.2 net\nof the lock house"),
+    ] {
+        let mut page = vec![block_in_box(&[line]), block(&[NOTE])];
+        page[1].block_bbox = Some((40.0, 20.0, 560.0, 40.0));
+        let rows: &[&[&str]] = &[&["Family name", "Pay"], &["Lindqvist", "21.0"], &[cell, "43.1"]];
+        assert_eq!(
+            text_beside(page, &[table(rows, &[], &[NOTE])]),
+            format!("{line} {NOTE}")
+        );
+    }
+}
+
+/// The rule for lines of a cell reads only cells of several lines. A line break at the end of a cell does
+/// not make a second line. Other rules compare a line with a whole cell. ~keep
+#[test]
+fn only_a_cell_of_several_lines_has_whole_lines() {
+    for (cell, expected) in [
+        ("Early crew\nof the lock house", true),
+        ("Early crew", false),
+        ("Early crew\n", false),
+    ] {
+        let printed = table(&[&["Family name", "Pay"], &[cell, "43.1"]], &[], &[]);
+        assert_eq!(is_a_whole_line_of_a_cell("Early crew", &printed), expected, "{cell:?}");
+    }
+}
+
+/// A turned line is not a line of a cell, also when it has the words of one (#5295). ~keep
+#[test]
+fn a_turned_line_with_the_words_of_a_cell_line_stays_beside_each_kind_of_table() {
+    let read = table(LONG_CELL, &[], &[NOTE]);
+    let of_the_text_layer = Table {
+        ocr_read: TableOcrRead(None),
+        ..read.clone()
+    };
+    for printed in [read, of_the_text_layer] {
+        for (turn, expected) in [(0.0, NOTE.to_string()), (90.0, format!("Early crew total {NOTE}"))] {
+            let mut page = vec![block_in_box(&["Early crew total"]), block(&[NOTE])];
+            page[0].lines[0].segments[0].rotation_degrees = turn;
+            page[1].block_bbox = Some((40.0, 20.0, 560.0, 40.0));
+            assert_eq!(
+                text_beside(page, std::slice::from_ref(&printed)),
+                expected,
+                "turned by {turn}, read with OCR: {}",
+                printed.ocr_read.0.is_some()
+            );
+        }
+    }
+}
+
 /// A turned label beside a table read with OCR stays (#5295). ~keep
 #[test]
 fn a_turned_label_beside_a_table_read_with_ocr_stays() {
