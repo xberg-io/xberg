@@ -174,6 +174,13 @@ fn a_point_that_opens_a_number_keeps_the_step_s_space() {
     assert_eq!(text.trim(), "p = .05");
 }
 
+/// The text before the step starts with a digit and ends in a letter, so no number stands before the point.
+#[test]
+fn a_point_after_a_run_that_ends_in_a_letter_keeps_the_step_s_space() {
+    let text = extract(b"BT /F1 10 Tf 1 0 0 1 100 500 Tm [(2nd) -250 (5)] TJ 1 0 0 1 115 500 Tm (.) Tj ET");
+    assert_eq!(text.trim(), "2nd .5");
+}
+
 /// A known limit: a space read from a positioning step is dropped only for text drawn after it, so a
 /// point drawn before its digits keeps the space on one side.
 #[test]
