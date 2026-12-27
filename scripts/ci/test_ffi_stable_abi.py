@@ -39,48 +39,154 @@ STABLE = ("xberg_abi_version", "xberg_register_ocr_backend", "xberg_free_result"
 
 
 def config(version=1, stable=STABLE):
-    return {"crates": [{"name": "xberg", "ffi": {"abi_version": version, "stable_exports": list(stable)}}]}
+    return {
+        "crates": [
+            {
+                "name": "xberg",
+                "ffi": {"abi_version": version, "stable_exports": list(stable)},
+            }
+        ]
+    }
 
 
 class StableABITests(unittest.TestCase):
     def compare(self, header, *, version=1, stable=STABLE):
-        return incompatible_changes(read_abi(HEADER, config()), read_abi(header, config(version, stable)))
+        return incompatible_changes(
+            read_abi(HEADER, config()), read_abi(header, config(version, stable))
+        )
 
-    def test_should_ignore_parameter_names_layout_and_internal_changes(self):
+    def test_should_ignore_parameter_names_and_whitespace(self):
         changed = (
             HEADER.replace("const char *name", "const char* alias")
             .replace("char **name", "char * *out")
-            .replace("XBERG_INTERNAL int32_t", "XBERG_INTERNAL uint32_t")
-            .replace("    uintptr_t struct_size;", "    /* field */ uintptr_t struct_size;")
+            .replace(
+                "    uintptr_t struct_size;", "    /* field */ uintptr_t struct_size;"
+            )
         )
         self.assertEqual(self.compare(changed), [])
+
+    def test_should_reject_narrowed_stable_export_guard(self):
+        declaration = "void xberg_free_result(XbergHandle handle);"
+        changed = HEADER.replace(
+            declaration,
+            f"#if defined(XBERG_FEATURE_PDF) && \\\n    defined(XBERG_FEATURE_OCR)\n{declaration}\n#endif",
+        )
+        self.assertEqual(
+            self.compare(changed),
+            ["stable function removed or signature/guard changed: xberg_free_result"],
+        )
+        equivalent_spacing = changed.replace("    defined", "  defined")
+        self.assertEqual(
+            incompatible_changes(
+                read_abi(changed, config()), read_abi(equivalent_spacing, config())
+            ),
+            [],
+        )
+        with_empty_else = changed.replace(
+            f"{declaration}\n#endif", f"{declaration}\n#else\n#endif"
+        )
+        self.assertEqual(
+            incompatible_changes(
+                read_abi(changed, config()), read_abi(with_empty_else, config())
+            ),
+            [],
+        )
+
+    def test_should_reject_loss_of_the_static_embeddings_export(self):
+        declaration = "int32_t xberg_embed_texts(void);"
+        original_guard = "defined(EMBEDDINGS) || defined(STATIC_EMBEDDINGS)"
+        baseline = HEADER + f"#if {original_guard}\n{declaration}\n#endif\n"
+        narrowed = baseline.replace(original_guard, "defined(EMBEDDINGS)")
+        export_config = config(stable=(*STABLE, "xberg_embed_texts"))
+        self.assertEqual(
+            incompatible_changes(
+                read_abi(baseline, export_config), read_abi(narrowed, export_config)
+            ),
+            ["stable function removed or signature/guard changed: xberg_embed_texts"],
+        )
+
+    def test_should_require_version_bump_for_internal_signature_or_guard_changes(self):
+        declaration = "XBERG_INTERNAL int32_t xberg_internal(void);"
+        for replacement in (
+            "XBERG_INTERNAL uint32_t xberg_internal(void);",
+            f"#if defined(XBERG_FEATURE_PDF)\n{declaration}\n#endif",
+            "",
+        ):
+            with self.subTest(replacement=replacement):
+                changed = HEADER.replace(declaration, replacement)
+                self.assertEqual(
+                    self.compare(changed),
+                    [
+                        "wrapper-internal function removed or signature/guard changed: xberg_internal"
+                    ],
+                )
+                self.assertEqual(
+                    self.compare(
+                        changed.replace("ABI_VERSION 1", "ABI_VERSION 2"), version=2
+                    ),
+                    [],
+                )
+
+    def test_should_compare_nested_conditional_branches_conservatively(self):
+        declaration = "XBERG_INTERNAL int32_t xberg_internal(void);"
+        guarded = HEADER.replace(
+            declaration,
+            f"#ifdef TARGET\n#if defined(ONE)\n#elif defined(TWO)\n{declaration}\n#else\n#endif\n#endif",
+        )
+        changed = guarded.replace("defined(ONE)", "defined(OTHER)")
+        self.assertEqual(
+            incompatible_changes(
+                read_abi(guarded, config()), read_abi(changed, config())
+            ),
+            [
+                "wrapper-internal function removed or signature/guard changed: xberg_internal"
+            ],
+        )
 
     def test_should_reject_exact_type_change_without_version_increment(self):
         changed = HEADER.replace("int32_t xberg_register", "uint32_t xberg_register")
         self.assertEqual(
-            self.compare(changed), ["stable function removed or signature changed: xberg_register_ocr_backend"]
+            self.compare(changed),
+            [
+                "stable function removed or signature/guard changed: xberg_register_ocr_backend"
+            ],
         )
-        self.assertEqual(self.compare(changed.replace("ABI_VERSION 1", "ABI_VERSION 2"), version=2), [])
+        self.assertEqual(
+            self.compare(changed.replace("ABI_VERSION 1", "ABI_VERSION 2"), version=2),
+            [],
+        )
 
     def test_should_check_the_baseline_export_list_when_a_symbol_is_unmarked(self):
-        changed = HEADER.replace("void xberg_free_result", "XBERG_INTERNAL void xberg_free_result")
+        changed = HEADER.replace(
+            "void xberg_free_result", "XBERG_INTERNAL void xberg_free_result"
+        )
         self.assertEqual(
             self.compare(changed, stable=STABLE[:-1]),
-            ["stable function removed or signature changed: xberg_free_result"],
+            ["stable function removed or signature/guard changed: xberg_free_result"],
         )
 
     def test_should_allow_new_exports_enum_values_and_appended_vtable_callbacks(self):
         changed = (
-            HEADER.replace("    XbergErrorInvalid = 1,", "    XbergErrorInvalid = 1,\n    XbergErrorExtra = 2,")
-            .replace("} XbergOcrBackendVTable;", "    bool (*has_more)(void);\n} XbergOcrBackendVTable;")
+            HEADER.replace(
+                "    XbergErrorInvalid = 1,",
+                "    XbergErrorInvalid = 1,\n    XbergErrorExtra = 2,",
+            )
+            .replace(
+                "} XbergOcrBackendVTable;",
+                "    bool (*has_more)(void);\n} XbergOcrBackendVTable;",
+            )
             .replace("XBERG_INTERNAL int32_t xberg_internal", "int32_t xberg_internal")
         )
         self.assertEqual(self.compare(changed, stable=(*STABLE, "xberg_internal")), [])
 
-    def test_should_reject_changes_to_stable_scalar_types_and_existing_enum_values(self):
+    def test_should_reject_changes_to_stable_scalar_types_and_existing_enum_values(
+        self,
+    ):
         changed = (
             HEADER.replace("uint64_t XbergHandle", "uintptr_t XbergHandle")
-            .replace("typedef int32_t XbergErrorCode", "typedef uint32_t XbergErrorCode")
+            .replace(
+                "typedef int32_t XbergErrorCode", "typedef uint32_t XbergErrorCode"
+            )
             .replace("XbergErrorInvalid = 1", "XbergErrorInvalid = 2")
         )
         self.assertEqual(
@@ -94,22 +200,36 @@ class StableABITests(unittest.TestCase):
 
     def test_should_reject_vtable_field_insertion_and_callback_type_changes(self):
         for changed in (
-            HEADER.replace("    void (*free_string)", "    bool (*has_more)(void);\n    void (*free_string)"),
+            HEADER.replace(
+                "    void (*free_string)",
+                "    bool (*has_more)(void);\n    void (*free_string)",
+            ),
             HEADER.replace("char **name", "const char **name"),
-            HEADER.replace("} XbergOcrBackendVTable;", "    uintptr_t data;\n} XbergOcrBackendVTable;"),
+            HEADER.replace(
+                "} XbergOcrBackendVTable;",
+                "    uintptr_t data;\n} XbergOcrBackendVTable;",
+            ),
         ):
             with self.subTest(header=changed):
                 self.assertEqual(
-                    self.compare(changed), ["XbergOcrBackendVTable fields changed or callbacks were not appended"]
+                    self.compare(changed),
+                    [
+                        "XbergOcrBackendVTable fields changed or callbacks were not appended"
+                    ],
                 )
 
     def test_should_reject_missing_duplicate_or_marked_stable_declarations(self):
         for changed in (
             HEADER.replace("void xberg_free_result(XbergHandle handle);", ""),
             HEADER + "\nvoid xberg_free_result(XbergHandle handle);\n",
-            HEADER.replace("void xberg_free_result", "XBERG_INTERNAL void xberg_free_result"),
+            HEADER.replace(
+                "void xberg_free_result", "XBERG_INTERNAL void xberg_free_result"
+            ),
         ):
-            with self.subTest(header=changed), self.assertRaisesRegex(ValueError, "xberg_free_result"):
+            with (
+                self.subTest(header=changed),
+                self.assertRaisesRegex(ValueError, "xberg_free_result"),
+            ):
                 read_abi(changed, config())
 
     def test_should_distinguish_zero_parameters_from_an_unprototyped_declaration(self):
@@ -122,13 +242,19 @@ class StableABITests(unittest.TestCase):
             HEADER.replace("ABI_VERSION 1", "ABI_VERSION 2"),
             HEADER.replace("#define XBERG_ABI_VERSION 1", ""),
         ):
-            with self.subTest(header=changed), self.assertRaisesRegex(ValueError, "XBERG_ABI_VERSION"):
+            with (
+                self.subTest(header=changed),
+                self.assertRaisesRegex(ValueError, "XBERG_ABI_VERSION"),
+            ):
                 read_abi(changed, config())
 
     def test_should_refuse_a_version_decrease(self):
-        higher = read_abi(HEADER.replace("ABI_VERSION 1", "ABI_VERSION 2"), config(version=2))
+        higher = read_abi(
+            HEADER.replace("ABI_VERSION 1", "ABI_VERSION 2"), config(version=2)
+        )
         self.assertEqual(
-            incompatible_changes(higher, read_abi(HEADER, config())), ["ABI version decreased from 2 to 1"]
+            incompatible_changes(higher, read_abi(HEADER, config())),
+            ["ABI version decreased from 2 to 1"],
         )
 
     def test_should_accept_an_unversioned_baseline_only_for_initial_adoption(self):
