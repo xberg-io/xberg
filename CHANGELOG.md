@@ -338,6 +338,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 #### PDF
 
 - **pdf:** fonts a Form XObject loads stay available for span merging, so text inside the form keeps the same word spacing as the page, including the space after `+` before a number (#5187).
+- **pdf:** an Identity-ordered embedded CIDFontType2 without a glyph map no longer turns glyph IDs into unrelated printable characters, so a typed text-layer row with a sign is restored beside its OCR read instead of dropped (#5185).
 - **pdf:** prose above a table stays a paragraph instead of becoming its first row, and subscripted column labels such as X1 keep the header row instead of rendering an empty header (#5226).
 - **ocr:** a page read by OCR no longer prints a native table twice: the table words are removed from the read paragraph while surrounding text stays, a paragraph inside the table box gives way whole, and the native table prints in their place (#5220).
 - **ocr:** a two-table page scanned upside down now passes the half-turn frame check and restores unread primary words in the page frame, so both tables print instead of noise (#5219).

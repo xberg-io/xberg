@@ -19,13 +19,12 @@ async fn sentence_above_table_stays_a_paragraph() {
     }
     let pdf = std::fs::read(helpers::get_test_documents_dir().join(BOOK)).expect("book fixture");
     let config = SplitConfig {
-        strategy: SplitStrategy::PageRanges(vec![67..=67]),
+        strategy: SplitStrategy::PageRanges(std::iter::once(67..=67).collect()),
         extraction: ExtractionConfig {
             use_cache: false,
             output_format: OutputFormat::Markdown,
             ..Default::default()
         },
-        ..Default::default()
     };
     let segments = split_and_extract(&pdf, &config, &Default::default())
         .await
