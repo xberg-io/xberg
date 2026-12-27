@@ -3055,6 +3055,7 @@ mod adaptive_spacing;
 mod advance;
 mod clustering;
 mod font_provenance;
+mod form_bbox_clip;
 mod marked_content;
 mod ocr_layer_rows;
 mod operators;
