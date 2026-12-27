@@ -118,6 +118,7 @@ impl<'doc> TextExtractor<'doc> {
         self.span_sequence_counter = 0;
         self.word_spaced_spans.clear();
         self.stretched_spans.clear();
+        self.added_char_spacing.clear();
         self.pen_seam = None;
         self.forget_drawn_end();
         self.pen_continuations.clear();
@@ -207,6 +208,10 @@ impl<'doc> TextExtractor<'doc> {
         // glyphs into a separate Y-band above the body, producing
         // output like `"1,2 ★ 3,4 5 / Chibueze, …"` instead of
         // `"Chibueze,1,2★ Caleb,3,4† …"`. ~keep
+        // Before the sort, so that a piece cut out of a string sorts to the place it was drawn. ~keep
+        let spans = std::mem::take(&mut self.spans);
+        self.spans = span_gaps::split_spans_around_ink(spans, &self.added_char_spacing, &mut self.ocr_layer_spans);
+
         self.sort_spans_preserving_script_geometry();
 
         self.deduplicate_overlapping_spans();
