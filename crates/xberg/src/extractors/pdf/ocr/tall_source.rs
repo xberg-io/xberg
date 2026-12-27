@@ -191,15 +191,16 @@ pub(super) async fn try_replace(
                 dictionary_ratio_is_diagnostic(ocr),
             ) =>
         {
-            read_geometry::record_original_frame(original, raster, page);
-            if read_is_illegible {
-                // The table or formula this read classified came from the illegible raster; it would
-                // be rendered beside the recovered strips as text the page does not say. ~keep
-                original.tables.clear();
-                original.formulas.clear();
+            AcceptedReplacement {
+                recovered,
+                page,
+                strips,
+                pdf_frame: Some(PdfReplacementFrame {
+                    raster,
+                    clear_tables_and_formulas: read_is_illegible,
+                }),
             }
-            apply_recovery(original, recovered, page, strips);
-            note_flat_structure(original, config, page);
+            .apply(original, config);
             return Ok(true);
         }
         Some(_) => Unrecovered::Rejected,
@@ -475,6 +476,35 @@ fn recovered_bilevel_lines_are_clean(
         && recovered.lowest_strip_confidence >= MIN_STRIP_MEAN_CONFIDENCE.max(thresholds.min_ocr_mean_confidence)
         && recovered.worst_dictionary_invalid <= MAX_STRIP_DICTIONARY_INVALID
         && recovered.worst_dictionary_invalid <= thresholds.max_ocr_output_dict_invalid_word_ratio
+}
+
+/// An accepted strip read and the changes needed to publish it. The PDF frame is
+/// recorded before replacing the read, while its processed dimensions are still available.
+struct AcceptedReplacement {
+    recovered: TextAccumulator,
+    page: usize,
+    strips: usize,
+    pdf_frame: Option<PdfReplacementFrame>,
+}
+
+struct PdfReplacementFrame {
+    raster: (u32, u32),
+    clear_tables_and_formulas: bool,
+}
+
+impl AcceptedReplacement {
+    fn apply(self, original: &mut ExtractedDocument, config: &ExtractionConfig) {
+        if let Some(frame) = self.pdf_frame {
+            read_geometry::record_original_frame(original, frame.raster, self.page);
+            if frame.clear_tables_and_formulas {
+                // The table or formula was classified from the illegible raster. ~keep
+                original.tables.clear();
+                original.formulas.clear();
+            }
+        }
+        apply_recovery(original, self.recovered, self.page, self.strips);
+        note_flat_structure(original, config, self.page);
+    }
 }
 
 fn apply_recovery(original: &mut ExtractedDocument, recovered: TextAccumulator, page: usize, strips: usize) {
@@ -1428,7 +1458,19 @@ mod tests {
             RecognitionQuality::from_result(&original).unwrap(),
             &recovered
         ));
-        apply_recovery(&mut original, recovered, 1, 2);
+        AcceptedReplacement {
+            recovered,
+            page: 1,
+            strips: 2,
+            pdf_frame: None,
+        }
+        .apply(
+            &mut original,
+            &ExtractionConfig {
+                output_format: crate::core::config::OutputFormat::Plain,
+                ..Default::default()
+            },
+        );
 
         assert_eq!(original.content, "The clean original\n\nhas more words");
         assert_eq!(original.mime_type, "application/pdf");
