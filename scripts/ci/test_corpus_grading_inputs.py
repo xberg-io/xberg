@@ -509,6 +509,14 @@ class RstSourceTests(Readings):
         for word in ["https", "example", "wien"]:
             assert word not in reading, word
 
+    def test_should_hide_a_multiline_target_title_of_an_rst_role(self) -> None:
+        source = "The cosine is :ref:`smeared <incoherent elastic\nangle>` over the bins.\n"
+        reading = CORPUS.words_of(CORPUS.rst_text(source))
+        for word in ["cosine", "smeared", "over", "bins"]:
+            assert word in reading, word
+        for word in ["incoherent", "elastic", "angle"]:
+            assert word not in reading, word
+
     def test_should_end_an_rst_comment_at_its_indent_across_a_blank_line(self) -> None:
         source = ".. comment\n\n   still comment\n\nTEXT\n"
         words = CORPUS.words_of(CORPUS.rst_text(source))
