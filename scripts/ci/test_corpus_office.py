@@ -320,6 +320,37 @@ class PartTests(unittest.TestCase):
         words = ["The", "copper", "ledger", "and", "tables", "Second", "heading"]
         assert self.read(body, ODT) == dict.fromkeys(words, 1)
 
+    def test_should_read_a_note_or_comment_apart_from_the_word_around_it(self) -> None:
+        note = (
+            '<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation>'
+            "<text:note-body><text:p>qua<text:span>rry</text:span></text:p></text:note-body></text:note>"
+        )
+        body = (
+            f"<text:p>The gran<text:span>ite</text:span>{note} stands</text:p>"
+            f"<text:p>The gran{note}ite stands</text:p>"
+            "<text:p>The slate<office:annotation><text:p>quarry</text:p></office:annotation> stands</text:p>"
+        )
+        words = self.read(body, ODT)
+        assert {word: words[word] for word in ("The", "granite", "slate", "stands", "quarry")} == {
+            "The": 3,
+            "granite": 2,
+            "slate": 1,
+            "stands": 3,
+            "quarry": 3,
+        }
+
+    def test_should_read_an_embedded_opendocument_object(self) -> None:
+        formula = (
+            '<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>velocity</mi><mo>=</mo>'
+            "<mfrac><mi>distance</mi><mi>duration</mi></mfrac></mrow></math>"
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder, Path(ODT).name)
+            file.write_bytes(office_file(ODT, **{"Object 1/content.xml": formula.encode()}))
+            words = CORPUS.office_words(file)
+        typed = ["The", "harbour", "ledger", "lists", "copper", "Payment", "is", "due", "in", "November"]
+        assert words == dict.fromkeys([*typed, "velocity", "distance", "duration"], 1)
+
     def test_should_read_an_opendocument_picture(self) -> None:
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(CORPUS, "scan_page", return_value=SEEN):
             file = Path(folder, Path(ODT).name)

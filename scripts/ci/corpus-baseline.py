@@ -274,9 +274,13 @@ SCAN_EXT = frozenset(
 OFFICE = "office"
 OFFICE_EXT = frozenset("docx docm dotx dotm pptx pptm ppsx ppsm potx potm odt ott odp otp".split())
 OFFICE_PICTURE = re.compile(r"(?:(?:word|ppt)/media/|Pictures/)[^/]+\.(?:png|jpe?g|tiff?|bmp|gif|webp)", re.IGNORECASE)
-OFFICE_TEXT = re.compile(r"(?:(?:word|ppt)/.+|content|styles)\.xml", re.IGNORECASE)
+OFFICE_TEXT = re.compile(r"(?:(?:word|ppt)/.+|(?:.+?/)?content|styles)\.xml", re.IGNORECASE)
 OFFICE_BREAKS = frozenset({"p", "h", "tab", "ptab", "br", "cr", "line-break"})  # the elements that end a word, however its runs are split
 OFFICE_SIGNS = {"noBreakHyphen": "-", "softHyphen": "\u00ad"}
+# Text inside a note or an annotation is read apart, never as part of the word it sits in or next to. ~keep
+OFFICE_NOTES = frozenset({"note", "annotation"})
+# MathML atoms are separate formula words. ~keep
+OFFICE_FORMULA_ATOMS = frozenset({"mi", "mn", "mo", "mtext", "ms", "mspace"})
 OFFICE_LIMIT = 256 * 2**20  # bytes, unpacked: of all text parts, and of one picture
 # What the zipfile module raises for a file that it cannot read; RuntimeError holds NotImplementedError, and a damaged
 # name of a member is a UnicodeError. ~keep
@@ -646,28 +650,48 @@ def office_words(path: Path) -> Counter[str] | None:
     """
     joined: list[str] = []
     apart: list[str] = []
+    noted: list[str] = []
+    note_depth = 0
 
     def start(name: str, attrs: dict[str, str]) -> None:
+        nonlocal note_depth
         local = name.rpartition(":")[2]
         apart.append(" ")
-        joined.append("\n" if local in OFFICE_BREAKS else OFFICE_SIGNS.get(local, ""))
+        if local in OFFICE_NOTES:
+            if note_depth == 0:
+                noted.append("\n")
+            note_depth += 1
+            return
+        target = noted if note_depth else joined
+        if note_depth and local == "note-body":
+            return
+        target.append("\n" if local in OFFICE_BREAKS or local in OFFICE_FORMULA_ATOMS else OFFICE_SIGNS.get(local, ""))
         if local == "sym":
-            joined.append(office_symbol(attrs))
+            target.append(office_symbol(attrs))
         if local == "s":
             count = next((value for key, value in attrs.items() if key.rpartition(":")[2] == "c"), "1")
             spaces = " " * min(int(count), 1024) if count.isdigit() and int(count) > 0 else " "
-            joined.append(spaces)
+            target.append(spaces)
             apart.append(spaces)
-        joined.extend(f"\n{attrs[key]}\n" for key in ("descr", "title") if key in attrs)
+        target.extend(f"\n{attrs[key]}\n" for key in ("descr", "title") if key in attrs)
 
     def end(name: str) -> None:
+        nonlocal note_depth
+        local = name.rpartition(":")[2]
         apart.append(" ")
-        if name.rpartition(":")[2] in OFFICE_BREAKS:
-            joined.append("\n")
+        if local in OFFICE_NOTES:
+            note_depth -= 1
+            if note_depth == 0:
+                noted.append("\n")
+            return
+        if note_depth and local == "note-body":
+            return
+        if local in OFFICE_BREAKS or local in OFFICE_FORMULA_ATOMS:
+            (noted if note_depth else joined).append("\n")
 
     def characters(text: str) -> None:
         apart.append(text)
-        joined.append(text)
+        (noted if note_depth else joined).append(text)
 
     try:
         with zipfile.ZipFile(path) as book:
@@ -682,7 +706,7 @@ def office_words(path: Path) -> Counter[str] | None:
                 joined.append("\n")
     except (*ZIP_ERRORS, expat.ExpatError, LookupError, ValueError):
         return None
-    return words_of("".join(joined)) | words_of("".join(apart))
+    return words_of("".join(joined)) | words_of("".join(apart)) | words_of("".join(noted))
 
 
 def page_count(path: Path) -> int:
