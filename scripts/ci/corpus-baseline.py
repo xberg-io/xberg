@@ -278,6 +278,15 @@ FINDINGS = "findings.json"
 # The documents of a private set have an id in place of a name. A finding is on one document or on the whole run; a
 # document has one entry in `summary.json`, of the first of its kinds in this order. ~keep
 SUMMARY = "summary.json"
+# A public command takes no output of a private run. The start script writes `private.log` before anything else, so it
+# marks the folder in every state. The two files that carry the ids and words to a public command also have a mark
+# inside, for a copy without the log. A quote in a JSON text has a backslash, so no text of a document has the form. ~keep
+PRIVATE_LOG = "private.log"
+PRIVATE_LINE = "# private"
+PRIVATE_MARKS = {
+    FINDINGS: re.compile(r'"private"\s*:\s*true\b'),
+    "manifest.tsv": re.compile(rf"^{PRIVATE_LINE}$", re.MULTILINE),
+}
 PRIVATE_SCHEMA = 1
 DOCUMENT_ID = re.compile(r"p[0-9]+-[a-z0-9]{10}")
 DOCUMENT_EXT = re.compile(r"[A-Za-z0-9]{1,16}")
@@ -755,9 +764,7 @@ class Readings:
         """Write the file in one step, so a run that is stopped leaves the last page or this one, never half a file."""
         file = self.out / f"{rel}.json"
         file.parent.mkdir(parents=True, exist_ok=True)
-        part = file.with_name(f"{file.name}.part")
-        part.write_text(json.dumps(reading, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
-        part.replace(file)
+        write_whole(file, json.dumps(reading, ensure_ascii=False, sort_keys=True) + "\n")
 
 
 def scan_words(text: str) -> Counter[str]:
@@ -1817,11 +1824,14 @@ def summary_entries(found: list[str]) -> list[Record]:
     """The id, the kind and the count of each finding, with no word. A finding of another form ends the run."""
     lines: dict[str, dict[str, list[str]]] = {}
     whole = []
+    unknown = 0
     for line in found:
         kind, name = [*line.split(), ""][:2]
         doc, _, ext = name.partition(".")
         if kind in WHOLE_RUN_KINDS:
             whole.append({"id": None, "kind": kind, "count": 1})
+        elif kind == "UNKNOWN":  # a name of `--only` can be any text, so only the number of them is told
+            unknown += 1
         elif kind in DOCUMENT_KINDS and DOCUMENT_ID.fullmatch(doc) and DOCUMENT_EXT.fullmatch(ext):
             lines.setdefault(doc, {}).setdefault(kind, []).append(line)
         else:
@@ -1831,6 +1841,8 @@ def summary_entries(found: list[str]) -> list[Record]:
         kind = next(k for k in DOCUMENT_KINDS if k in kinds)
         lost = sum(int(line.rsplit(" x", 1)[1]) for line in kinds[kind]) if kind == "LOST" else 1
         entries.append({"id": doc, "kind": kind, "count": lost})
+    if unknown:
+        whole.append({"id": None, "kind": "UNKNOWN", "count": unknown})
     return [*entries, *whole]
 
 
@@ -1843,15 +1855,21 @@ def write_summary(file: Path, head: Record, entries: list[Record]) -> int:
 
 
 def joined_entries(entries: list[Record]) -> list[Record]:
-    """One entry for each document. Every shard names a document that left the manifest, and one can name its new file."""
+    """One entry for each document, and the unknown names of `--only` once.
+
+    Every shard names each of those names and each document that left the manifest. One shard can also name the new
+    file of such a document.
+    """
     named: dict[str, Record] = {}
     for entry in sorted((e for e in entries if e["id"]), key=lambda e: (e["id"], DOCUMENT_KINDS.index(e["kind"]))):
         named.setdefault(entry["id"], entry)
-    return [*named.values(), *(e for e in entries if not e["id"])]
+    whole = [e for e in entries if not e["id"] and e["kind"] != "UNKNOWN"]
+    unknown = [e for e in entries if e["kind"] == "UNKNOWN"]
+    return [*named.values(), *whole, *unknown[:1]]
 
 
-def merge_summaries(a: argparse.Namespace) -> int:
-    """Join the summaries of all shards of a private run. A shard that is not there ends the merge."""
+def join_summaries(a: argparse.Namespace) -> tuple[Record, list[Record]]:
+    """The joined head and findings of all shards of a private run. A shard that is not there ends the merge."""
     parts = [json.loads((part / SUMMARY).read_text(encoding="utf-8")) for part in a.parts]
     count = len(parts)
     shards = sorted(str(p["shard"]) for p in parts)
@@ -1861,7 +1879,7 @@ def merge_summaries(a: argparse.Namespace) -> int:
         sys.exit("a part is of another commit")
     head = {"shard": None, "commit": a.commit}
     head |= {key: sum(p[key] for p in parts) for key in ("documents", "read")}
-    return write_summary(a.private, head, joined_entries([entry for p in parts for entry in p["findings"]]))
+    return head, joined_entries([entry for p in parts for entry in p["findings"]])
 
 
 def gitlink(root: Path) -> str:
@@ -2151,15 +2169,30 @@ def stable_counts(runs: list[dict[str, Record]], f: str, key: str) -> Counter[st
     return common
 
 
+def write_whole(file: Path, text: str) -> None:
+    """Write the file in one step: under its name it is never empty or cut short."""
+    part = file.with_name(f"{file.name}.part")
+    part.write_text(text, encoding="utf-8")
+    part.replace(file)
+
+
 def write_lists(
-    out: Path, files: list[str], runs: list[dict[str, Record]], pin: str, universe_size: int, *, output_format: str
+    out: Path,
+    files: list[str],
+    runs: list[dict[str, Record]],
+    pin: str,
+    universe_size: int,
+    *,
+    output_format: str,
+    private: bool = False,
 ) -> int:
     """Write the manifest rows and word files of `files`; the return value is the number of noisy documents.
 
     The header holds the rows of this manifest and the documents of the whole corpus, so `merge` can check the parts.
     """
     (out / "words").mkdir(parents=True, exist_ok=True)
-    rows = [f"# tokenizer {TOKENIZER_VERSION}", f"# test_documents {pin}", WORDS_HEADER]
+    rows = [PRIVATE_LINE] if private else []
+    rows += [f"# tokenizer {TOKENIZER_VERSION}", f"# test_documents {pin}", WORDS_HEADER]
     rows += [f"# words-format {WORDS_FORMAT}", f"# grading {GRADING}"]
     rows += [f"# output-format {output_format}", f"# documents {len(files)}", f"# universe {universe_size}"]
     noisy = 0
@@ -2179,7 +2212,7 @@ def write_lists(
                     held.unlink(missing_ok=True)  # an earlier write to the same folder may have left one
         cells = [f, first["status"], str(sum(core.values())), str(first["ocr"]), str(int(not same)), str(first["cost"])]
         rows.append("\t".join([*cells, first["mime"]]))
-    (out / "manifest.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    write_whole(out / "manifest.tsv", "\n".join(rows) + "\n")
     return noisy
 
 
@@ -2489,7 +2522,9 @@ def grade_document(
         elif share > REPEAT_LIMIT:
             found.append(f"REPEATED {f} prints {share:.0%} of its text twice: {was} words before, {is_now} now")
             row = {**row, "twice": True} if row else regression_row(f, ref, first, "repeated", {})
-    if private and base and grown and not judged:
+    # `grown` counts the new words alone, so a text of the same length with other words has it too ~keep
+    longer = base is not None and now.words.total() - base.words.total() > REPEAT_LIMIT * base.words.total()
+    if private and base and longer and not judged:
         was, is_now = base.words.total(), now.words.total()
         if (f, "*", was, is_now) in ledger:
             accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
@@ -2666,11 +2701,13 @@ def write_findings(
     """`findings.json` beside the lists: what `report` files. A loss that the ledger accepts is in no row.
 
     `words_graded` is false when no word was compared (`word_comparability`): no row then says nothing about a word.
+    A private run marks the file, first of all (`PRIVATE_MARKS`).
     """
     commit_file = a.reference / "commit.txt" if a.reference else None
     commit = commit_file.read_text(encoding="utf-8").strip() if commit_file and commit_file.exists() else None
     run_level = [{"kind": line.split()[0], "text": line} for line in found if line.split()[0] in RUN_KINDS]
     data = {
+        **({"private": True} if a.private else {}),
         "version": 1,
         "shard": a.shard,
         "reference": {"commit": commit},
@@ -2680,12 +2717,14 @@ def write_findings(
         "rows": sorted(({**r, "reference_commit": commit} for r in rows), key=lambda r: r["path"]),
         "run": run_level,
     }
-    (a.out / FINDINGS).write_text(json.dumps(data), encoding="utf-8")
+    write_whole(a.out / FINDINGS, json.dumps(data))
 
 
 def cmd_run(a: argparse.Namespace) -> int:
     if a.private and not a.manifest:
         sys.exit("--private needs --manifest: only its ids can stand in the summary")
+    if not a.private:
+        refuse_private([a.reference, a.readings])
     # the public ledger names no private document, so a private run without a ledger of its own accepts nothing ~keep
     ledger = read_ledger(None if a.private and a.ledger == DEFAULT_LEDGER else a.ledger)
     output_format = run_output_format(a.config)
@@ -2720,7 +2759,8 @@ def cmd_run(a: argparse.Namespace) -> int:
     begun = time.monotonic()
     runs = [run_all(a, mine, ref, begun, passes - n - 1) for n in range(passes)]
     pin = file_digest(a.manifest) if a.manifest else gitlink(a.root)
-    noisy = write_lists(a.out, mine, runs, pin, len(everyone), output_format=output_format)
+    private = a.private is not None
+    noisy = write_lists(a.out, mine, runs, pin, len(everyone), output_format=output_format, private=private)
     rows: list[Record] = []
     found = [f"MISSING {f}" for f in gone] + [f"CHANGED {f} is not the file of the manifest" for f in changed]
     if scope is not None:
@@ -2810,10 +2850,16 @@ def cmd_merge(a: argparse.Namespace) -> int:
     """Join the lists of the shards into one folder: one manifest, the union of the word files, the commit.
 
     Nothing is written unless every part holds the rows its header declares, no document is in two parts, and the
-    parts hold at least 90% of the documents of the corpus, so a cut-short shard never becomes the reference.
+    parts hold at least 90% of the documents of the corpus, so a cut-short shard never becomes the reference. The parts
+    must be of one version of the documents. A private merge takes only private parts, and it checks their summaries
+    before it writes too.
     """
+    if not a.private:
+        refuse_private(a.parts)
+    elif not all(has_mark(part / "manifest.tsv") for part in a.parts):
+        sys.exit("a part has no mark of a private run; read that shard again with corpus-baseline-private.py")
     rows: list[str] = []
-    pin = "unknown"
+    pins: set[str] = set()
     sizes: set[int] = set()
     formats = {reference_output_format(part) for part in a.parts}
     if len(formats) != 1:
@@ -2827,7 +2873,7 @@ def cmd_merge(a: argparse.Namespace) -> int:
             if manifest_cells(line) is not None:
                 part_rows.append(line)
             elif line.startswith("# test_documents"):
-                pin = line.split(" ", 2)[2]
+                pins.add(line.split(" ", 2)[2])
             elif m := re.fullmatch(r"# (documents|universe) (\d+)", line):
                 header[m[1]] = int(m[2])
         if header.get("documents") != len(part_rows) or "universe" not in header:
@@ -2836,11 +2882,14 @@ def cmd_merge(a: argparse.Namespace) -> int:
         sizes.add(header["universe"])
     if len(sizes) != 1:
         sys.exit(f"the parts disagree on the number of documents of the corpus: {sorted(sizes)}")
+    if len(pins) > 1:
+        sys.exit(f"the parts read different versions of the documents: {sorted(pins)}")
     if len({r.split("\t", 1)[0] for r in rows}) != len(rows):
         sys.exit("a document is listed by more than one part")
     total = sizes.pop()
     if not rows or len(rows) * 100 < total * MIN_PERCENT:
         sys.exit(f"the parts hold {len(rows)} of the {total} documents of the corpus; at least {MIN_PERCENT}% must")
+    summary = join_summaries(a) if a.private else None
     for lists in ("words", OTHER_DIR, NUMBERS_DIR):
         for part in a.parts:
             if (part / lists).is_dir():
@@ -2851,18 +2900,19 @@ def cmd_merge(a: argparse.Namespace) -> int:
     a.out.mkdir(parents=True, exist_ok=True)
     grading = min(header_number(part, GRADING_LINE) for part in a.parts)
     head = [
+        *([PRIVATE_LINE] if a.private else []),
         f"# commit {a.commit}",
         f"# tokenizer {TOKENIZER_VERSION}",
-        f"# test_documents {pin}",
+        f"# test_documents {pins.pop() if pins else 'unknown'}",
         WORDS_HEADER,
         f"# words-format {WORDS_FORMAT}",
         *([f"# grading {grading}"] if grading > 1 else []),
         *([f"# output-format {fmt}"] if (fmt := formats.pop()) else []),
     ]
-    (a.out / "manifest.tsv").write_text("\n".join([*head, *sorted(rows)]) + "\n", encoding="utf-8")
+    write_whole(a.out / "manifest.tsv", "\n".join([*head, *sorted(rows)]) + "\n")
     (a.out / "commit.txt").write_text(a.commit + "\n")
     print(f"MERGED {len(rows)} documents from {len(a.parts)} parts, commit {a.commit}")
-    return merge_summaries(a) if a.private else 0
+    return write_summary(a.private, *summary) if summary else 0
 
 
 def cmd_since(a: argparse.Namespace) -> int:
@@ -2873,6 +2923,7 @@ def cmd_since(a: argparse.Namespace) -> int:
     commit for the word rule, and puts the lists of the run in `since/`. It writes nothing when the reference has such
     lists, and nothing for a run that failed as a whole, lacks a shard, or compared with another reference.
     """
+    refuse_private([a.reference, *a.parts])
     if newer_base(a.reference):
         print(f"SKIP {a.reference} holds the lists of every rule")
         return 0
@@ -4106,6 +4157,22 @@ def part_files(parts: list[Path], name: str) -> list[Path]:
     return list(dict.fromkeys(f for f in named if f.name == name and f.is_file()))
 
 
+def has_mark(file: Path) -> bool:
+    """Whether the file holds the mark of a private run (`PRIVATE_MARKS`)."""
+    return file.is_file() and PRIVATE_MARKS[file.name].search(file.read_text("utf-8", "replace")) is not None
+
+
+def refuse_private(parts: list[Path | None]) -> None:
+    """End a public command when a private run wrote one of its folders or files. The message names none of them."""
+    given = [part for part in parts if part]
+    logs = [f for name in (PRIVATE_LOG, SUMMARY) for f in part_files(given, name)]
+    if logs or any(has_mark(f) for name in PRIVATE_MARKS for f in part_files(given, name)):
+        sys.exit(
+            "a folder or file here is the output of a private run, and this command is public. "
+            "Give it the output of a public run, or start `run` or `merge` with corpus-baseline-private.py."
+        )
+
+
 def unread_shards(files: list[Path], written: set[str | None]) -> list[str]:
     """The shards that recorded a skipped or cancelled read step and wrote no findings, as `I/N`, in order.
 
@@ -4142,8 +4209,7 @@ def cmd_report(a: argparse.Namespace) -> int:
     are the ones that wrote `findings.json`; a run that lacks a shard, reads nothing or compares with two references
     fails as a whole.
     """
-    if part_files(a.parts, SUMMARY):
-        sys.exit("a private run files no issue")
+    refuse_private(a.parts)
     on_main = os.environ.get("GITHUB_REF") == "refs/heads/main"
     event = os.environ.get("GITHUB_EVENT_NAME")
     rebaseline = os.environ.get("REBASELINE") == "true"

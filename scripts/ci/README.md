@@ -328,12 +328,16 @@ python3 -I scripts/ci/corpus-baseline-private.py run --manifest manifest.json --
 
 It prints one word and nothing else. Everything that the check prints goes to `private.log` in `--out`.
 
-| word    | exit code | meaning                                         |
-| ------- | --------- | ----------------------------------------------- |
-| `PASS`  | 0         | no finding                                      |
-| `FAIL`  | 1         | at least one finding                            |
-| `ERROR` | 2         | the arguments are wrong, or there is no `--out` |
-| `ERROR` | 3         | any other error                                 |
+`run` and `merge` need an `--out` that is empty or not there. In any other folder they print `ERROR` and change
+nothing, so files of an earlier start never stand beside those of a later one. Give each start a new folder.
+`readings` goes on in the same folder.
+
+| word    | exit code | meaning                                          |
+| ------- | --------- | ------------------------------------------------ |
+| `PASS`  | 0         | no finding                                       |
+| `FAIL`  | 1         | at least one finding                             |
+| `ERROR` | 2         | the arguments are wrong, or `--out` is not empty |
+| `ERROR` | 3         | any other error                                  |
 
 `summary.json` in `--out` holds no word of a document. After an error the file does not exist. Only the start script
 writes it, in one step after all others, so a run that is stopped before that step leaves no summary. A signal after it
@@ -353,18 +357,25 @@ changes nothing: the file holds the result of a complete run.
 
 - A document has one entry, also with more than one finding. The first of these kinds that it has stands in it: `LOST`,
   `REPEATED`, `UNREAD-SCAN`, `GREW`, `STATUS`, `INCOMPLETE`, `CHANGED`, `MISSING`, `STALE`. `count` is the number of lost
-  words for `LOST`, else 1.
+  words for `LOST`, the number of names for `UNKNOWN`, else 1.
 - `GREW` stands only in a private run. The text of the document is more than 30% longer than in the reference, and no
   independent reading can judge the new text. A DOCX has no such reading, and a scan has none for a page that
   Tesseract cannot read. The document can print its text twice, or the extractor can now read more of it. A person
   compares the output with the document. If the new text is right, accept it with a ledger line as for a repeat, or
   take the lists of the run as the next reference. If text stands there twice, it is a fault of the extractor.
-- `UNREAD`, `EMPTY`, `THIN`, `SHRUNK` and `FORMAT` are findings on the whole run. Their `id` is `null`.
-- `merge` joins the summaries of all shards, `0/N` to `N-1/N`. If a shard is missing, double or of another commit, it
-  ends with an error. Each shard names a document that left the manifest, and the joined summary names it once.
+- `UNREAD`, `EMPTY`, `THIN`, `SHRUNK`, `FORMAT` and `UNKNOWN` are findings on the whole run. Their `id` is `null`.
+- `UNKNOWN` says that the `--only` file names documents that neither the manifest nor the reference holds. Such a name
+  can be any text, so it stands only in `private.log`. `readings` ends with an error for it.
+- `merge` joins the summaries of all shards, `0/N` to `N-1/N`. It ends with an error and writes no lists if a shard is
+  missing, double, of another commit or of another manifest. It does the same if a part has no mark of a private run:
+  read that shard again. Each shard names a document that left the manifest, and the joined summary names it once.
 - A run accepts a loss only from the file of `--ledger`. It does not read the public ledger.
-- A run with no reference compares nothing and passes. `--require-reference` makes that an error.
-- `report` refuses the folder of a private run.
+- A run with no reference compares nothing. It still fails when a file of the manifest is missing or changed, when too
+  few documents read ok, or when too few of them hold words. `--require-reference` makes a missing reference an error.
+- The public commands take no output of a private run: not `report`, `since` or `merge`, and not a public `run` as its
+  `--reference` or `--readings`. They stop before any other step. `private.log` marks the folder from the start, also
+  after an error or a stop. `findings.json` and `manifest.tsv` have a mark inside, so a copy without the log is refused
+  too. The start script writes no mark into a folder that it refuses.
 - Another user can read `--out`: the files have the mode 0644 and the folders 0755. A link, a pipe, a file over 256 MB, or
   a name with other characters than letters, digits, `.`, `_` and `-` is an error.
 

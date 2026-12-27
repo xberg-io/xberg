@@ -11,7 +11,12 @@ kind and the count of each finding, with no word. After an error there is no `su
 
 The child writes the summary to a file with no name that only this start holds, and this script writes `summary.json`
 in one step, as its last one. So a start that is killed before that step leaves no summary, also when its child goes on.
-A start that gets SIGTERM before that step ends the child, waits for it and prints `ERROR`.
+A start that gets SIGTERM before that step ends the child, waits for it and prints `ERROR`. The output of the child up to
+then is in `private.log`.
+
+`run` and `merge` start only in a folder that is empty or not there. So the files of an earlier start never stand beside
+those of a later one, also when that start was killed and its child still runs. `private.log` is the first file in the
+folder, and the public commands of the check refuse a folder that holds it.
 
 Another user can read `--out`, so its files have the mode 0644 and its folders 0755. It holds only plain files and
 folders. A name in it that has another form, a link or a file over 256 MB is an error. Start the script with `python3 -I`:
@@ -103,22 +108,34 @@ def check(args: list[str]) -> int:
     if out is None or args[0] not in ("run", "readings", "merge"):
         return BAD_ARGUMENTS
     out.mkdir(parents=True, exist_ok=True)
-    for name in (SUMMARY, PART):
-        (out / name).unlink(missing_ok=True)
-    (out / LOG).write_bytes(b"")  # a folder that cannot be written to ends the run here, not after hours
+    goes_on = args[0] == "readings"  # it keeps what an earlier start read
+    if not goes_on and any(out.iterdir()):
+        return BAD_ARGUMENTS
+    log = out / (f"{LOG}.part" if goes_on else LOG)
+    if goes_on:
+        for old in (out / SUMMARY, out / PART, log):
+            old.unlink(missing_ok=True)
+    # A folder that cannot be written to ends the run here, not after hours. Of two starts at once, one makes the log.
+    os.close(os.open(log, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+    if goes_on:
+        os.replace(log, out / LOG)
     try:
+        if goes_on:
+            settle(out)  # the check would follow a link that stands here already ~keep
         with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as held:
             private = [] if args[0] == "readings" else ["--private", f"/dev/fd/{held.fileno()}"]
             command = [sys.executable, "-I", str(CHECK), args[0], *private, *args[1:]]
-            done = subprocess.run(
-                command,
-                stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=output,
-                pass_fds=[held.fileno()],
-                check=False,
-            )
-            keep_log(output, out / LOG)
+            try:
+                done = subprocess.run(
+                    command,
+                    stdin=subprocess.DEVNULL,
+                    stdout=output,
+                    stderr=output,
+                    pass_fds=[held.fileno()],
+                    check=False,
+                )
+            finally:  # a stop signal ends the child first, and what it printed stays
+                keep_log(output, out / LOG)
             held.seek(0)
             summary = held.read()
         code = verdict(args[0], done.returncode, summary)
@@ -128,8 +145,8 @@ def check(args: list[str]) -> int:
             publish(out, summary)
     except BaseException as err:  # a stop signal too
         (out / PART).unlink(missing_ok=True)
-        with (out / LOG).open("a", encoding="utf-8") as log:
-            log.write(f"\n{type(err).__name__}: {err}\n")
+        with (out / LOG).open("a", encoding="utf-8") as file:
+            file.write(f"\n{type(err).__name__}: {err}\n")
         settle(out)
         open_up(out)
         raise
