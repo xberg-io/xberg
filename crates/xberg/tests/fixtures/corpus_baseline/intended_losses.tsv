@@ -886,6 +886,9 @@ pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	2B0	4	3	equation (33) is a formul
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	Q0	13	10	equation (33) is a formula block and writes the subscript as Q_{0}
 pdf/regression_pages/gutenberg-36670-p133.pdf	12b	3	2	a grid of fractions is a formula block and writes 12b_{-}
 pdf/regression_pages/gutenberg-36670-p133.pdf	4c	11	10	a grid of fractions is a formula block and writes 4c_{+}
+pdf/regression_pages/nasa-naca-report-1135-p12.pdf	aboveseries	1	0	the OCR text layer words are now spaced: above series, nearly insentropic, retaining termsup
+pdf/regression_pages/nasa-naca-report-1135-p12.pdf	nearlyinsentropic	1	0	the OCR text layer words are now spaced: above series, nearly insentropic, retaining termsup
+pdf/regression_pages/nasa-naca-report-1135-p12.pdf	retainingtermsup	1	0	the OCR text layer words are now spaced: above series, nearly insentropic, retaining termsup
 pdf/regression_pages/nist-sp800-22r1a-p34.pdf	2	10	9	a subscript is joined to its symbol: ε 1 is now ε1
 pdf/regression_pages/nist-sp800-22r1a-p49.pdf	Ψ22	1	0	the superscript 2 stands apart from the subscript: Ψ32 is now Ψ3 2
 pdf/regression_pages/nist-sp800-22r1a-p49.pdf	Ψ32	1	0	the superscript 2 stands apart from the subscript: Ψ32 is now Ψ3 2
