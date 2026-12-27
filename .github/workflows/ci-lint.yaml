@@ -88,10 +88,12 @@ jobs:
         uses: xberg-io/actions/setup-mise@v1
         with:
           install-args: python uv ruby
+          # The NumPy/Pillow and language-sidecar tests explicitly request Python 3.13. ~keep
+          tools: python=3.13.18
       - name: Resolve the mise Python version
         id: mise-python
         shell: bash
-        run: echo "version=$(python -c 'import platform; print(platform.python_version())')" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(mise exec -- python -c 'import platform; print(platform.python_version())')" >> "$GITHUB_OUTPUT"
       - name: Cache uv downloads
         uses: actions/cache@v6
         with:
