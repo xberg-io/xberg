@@ -28,7 +28,7 @@ implicit unless callers also converted their coordinate frames.
 Chosen option: "Retain domain rectangle types and share arithmetic where the inputs have the same
 meaning", because rectangle coordinates alone do not identify their units or origin.
 
-* `crates/xberg/src/pdf/structure/geometry.rs` uses normalized `y_min` and `y_max` and allows
+* `crates/xberg/src/pdf/structure/geometry.rs` orders the vertical endpoints as `y_min <= y_max` and supports
   either top-down or bottom-up coordinates. Callers must compare rectangles in the same frame.
 * `crates/xberg-native-pdf/src/geometry/mod.rs` defines a document-space rectangle using
   top-left x/y and width/height. Its crate is an optional dependency enabled by
