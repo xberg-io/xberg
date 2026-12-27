@@ -9,6 +9,68 @@ use super::*;
 use crate::cache::MutexExt;
 
 impl<'doc> TextExtractor<'doc> {
+    /// Key each form-local font binding used by spans and characters created in
+    /// this form under a name unique to the form, so resolving and merging them
+    /// after the form scope closes does not read another scope's font under the
+    /// same resource alias. ~keep
+    fn key_form_fonts(
+        &mut self,
+        spans_before: usize,
+        chars_before: usize,
+        form_ref: crate::object::ObjectRef,
+        caller_fonts: &crate::document::ExtractorFonts,
+    ) {
+        let mut keys = ahash::AHashMap::<String, String>::new();
+        let mut keyed: Vec<(String, Arc<FontInfo>)> = Vec::new();
+        for alias in self
+            .spans
+            .get(spans_before..)
+            .unwrap_or(&[])
+            .iter()
+            .map(|span| span.font_name.to_string())
+            .chain(
+                self.chars
+                    .get(chars_before..)
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|character| character.font_name.to_string()),
+            )
+        {
+            if alias.starts_with(crate::document::FORM_FONT_KEY_PREFIX) || keys.contains_key(&alias) {
+                continue;
+            }
+            let Some(font) = self.fonts.get(&alias) else {
+                continue;
+            };
+            if caller_fonts
+                .get(&alias)
+                .is_some_and(|caller| std::ptr::eq(Arc::as_ptr(caller), Arc::as_ptr(font)))
+            {
+                continue;
+            }
+            let key = format!(
+                "{}{}:{}:{alias}",
+                crate::document::FORM_FONT_KEY_PREFIX,
+                form_ref.id,
+                form_ref.generation
+            );
+            keyed.push((key.clone(), Arc::clone(font)));
+            keys.insert(alias, key);
+        }
+        for (key, font) in keyed {
+            self.fonts.insert(key, font);
+        }
+        for span in self.spans.get_mut(spans_before..).unwrap_or(&mut []) {
+            if let Some(key) = keys.get(span.font_name.as_str()) {
+                span.font_name = key.as_str().into();
+            }
+        }
+        for character in self.chars.get_mut(chars_before..).unwrap_or(&mut []) {
+            if let Some(key) = keys.get(character.font_name.as_str()) {
+                character.font_name = key.as_str().into();
+            }
+        }
+    }
     /// Resolve XObject name to ObjectRef using cached mapping.
     fn resolve_xobject_ref(&mut self, name: &str) -> Result<Option<ObjectRef>> {
         if let Some(cached) = self.cached_xobject_refs.get(name) {
@@ -668,6 +730,13 @@ impl<'doc> TextExtractor<'doc> {
                     }
                 }
 
+                // Keep a form's own font bindings distinct from the caller's under
+                // the same resource alias, so a later form or the page does not
+                // decode or merge this form's spans with the wrong font. ~keep
+                if let Some(caller_fonts) = &saved_fonts {
+                    self.key_form_fonts(spans_before, chars_before, xobject_ref, caller_fonts);
+                }
+
                 // Cache span results for self-contained Form XObjects.
                 //
                 // The key separates caller CTMs and page-area clipping contexts,
@@ -709,9 +778,12 @@ impl<'doc> TextExtractor<'doc> {
                 self.state_stack.leave_isolated(state_frame);
                 self.forget_drawn_end();
                 if let Some(mut fonts) = saved_fonts {
-                    // Keep the form's fonts available for span merging after the page scope is back. ~keep
+                    // Carry this form's keyed fonts to the caller for span merging; a
+                    // raw resource alias keeps the caller's own binding. ~keep
                     for (name, font) in &self.fonts {
-                        fonts.entry(name.clone()).or_insert_with(|| std::sync::Arc::clone(font));
+                        if name.starts_with(crate::document::FORM_FONT_KEY_PREFIX) {
+                            fonts.insert(name.clone(), std::sync::Arc::clone(font));
+                        }
                     }
                     self.fonts = fonts;
                 }
