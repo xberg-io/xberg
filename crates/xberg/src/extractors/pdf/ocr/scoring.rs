@@ -147,18 +147,30 @@ pub(crate) fn evaluate_ocr_skip_gate(
         OcrGateOutcome::UseNative
     }
 }
-/// Count the single-marker runs, lost-glyph markers, marker runs, readable letters or digits,
-/// interior single-marker runs and whether a marker run lies inside the word. ~keep
+/// Whether a marker run at a word edge is a sign touching the word: a bullet before a capitalized
+/// word or a degree sign after a number. A lost letter at a word edge, such as `\u{FFFD}quiet` or
+/// `quie\u{FFFD}`, is content. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn word_marker_stats(word: &str) -> (usize, usize, usize, bool, usize, bool) {
+fn edge_run_is_decoration(chars: &[char], start: usize, end: usize) -> bool {
+    if start == 0 && end < chars.len() {
+        return chars[end].is_uppercase();
+    }
+    if end == chars.len() && start > 0 {
+        return chars[start - 1].is_ascii_digit();
+    }
+    false
+}
+/// Count lost-glyph markers and marker runs in one word, whether it has readable letters or
+/// digits, and the content single-marker runs and content markers outside decorative word edges. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn word_marker_stats(word: &str) -> (usize, usize, bool, usize, bool) {
     let chars: Vec<char> = word.chars().collect();
     let mut run = 0usize;
-    let mut singles = 0usize;
     let mut markers = 0usize;
     let mut runs = 0usize;
     let mut readable = false;
-    let mut interior_singles = 0usize;
-    let mut interior_markers = false;
+    let mut content_singles = 0usize;
+    let mut content_markers = false;
     for (at, &ch) in chars.iter().enumerate() {
         if super::super::unmapped_glyphs::is_lost_glyph(ch) {
             if run == 0 {
@@ -168,22 +180,22 @@ fn word_marker_stats(word: &str) -> (usize, usize, usize, bool, usize, bool) {
             markers += 1;
         } else {
             readable |= ch.is_alphanumeric();
-            if run > 0 && at > run {
-                interior_markers = true;
+            if run > 0 && !edge_run_is_decoration(&chars, at - run, at) {
+                content_markers = true;
                 if run == 1 {
-                    interior_singles += 1;
+                    content_singles += 1;
                 }
-            }
-            if run == 1 {
-                singles += 1;
             }
             run = 0;
         }
     }
-    if run == 1 {
-        singles += 1;
+    if run > 0 && !edge_run_is_decoration(&chars, chars.len() - run, chars.len()) {
+        content_markers = true;
+        if run == 1 {
+            content_singles += 1;
+        }
     }
-    (singles, markers, runs, readable, interior_singles, interior_markers)
+    (markers, runs, readable, content_singles, content_markers)
 }
 
 /// Whether a token is a whole number such as a table count or page number. ~keep
@@ -292,6 +304,19 @@ impl<'a> EdgeColumns<'a> {
 /// symbol glyph, or one on a marker-only row is a lost glyph in the text. A punctuated token with
 /// no readable letters or digits is a whole word. A bare whole-token marker run between a word and
 /// a final page number is a contents dot leader, decoration rather than a lost word. ~keep
+/// Whether a bare marker run between a readable word and the row's final number is a contents dot
+/// leader rather than a lost table cell. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn is_contents_dot_leader(words: &[&str], index: usize, line_readable: bool, markers: usize) -> bool {
+    line_readable
+        && index > 0
+        && index + 2 == words.len()
+        && markers >= MIN_DOT_LEADER_MARKERS
+        && words[index - 1].chars().any(char::is_alphanumeric)
+        && is_digit_token(words[index + 1])
+        && words[index].chars().all(super::super::unmapped_glyphs::is_lost_glyph)
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn word_garbage_counts(text: &str) -> (usize, usize, usize, usize, usize) {
     let lines: Vec<Vec<&str>> = text.lines().map(|line| line.split_whitespace().collect()).collect();
@@ -305,26 +330,17 @@ fn word_garbage_counts(text: &str) -> (usize, usize, usize, usize, usize) {
         let line_readable = words.iter().any(|word| word.chars().any(char::is_alphanumeric));
         let shape = words.len();
         for (index, word) in words.iter().enumerate() {
-            let (_singles, markers, runs, readable, interior_singles, interior_markers) = word_marker_stats(word);
+            let (markers, runs, readable, content_singles, content_markers) = word_marker_stats(word);
             if markers == 0 {
                 continue;
             }
             if readable {
-                if interior_markers {
-                    isolated += interior_singles;
+                if content_markers {
+                    isolated += content_singles;
                     broken_words += 1;
                 }
             } else if markers >= 2 {
-                let after_word = words
-                    .get(index.wrapping_sub(1))
-                    .is_some_and(|word| word.chars().any(char::is_alphanumeric));
-                let dot_leader = line_readable
-                    && index > 0
-                    && index + 2 == shape
-                    && after_word
-                    && is_digit_token(words[index + 1])
-                    && word.chars().all(super::super::unmapped_glyphs::is_lost_glyph);
-                if dot_leader {
+                if is_contents_dot_leader(words, index, line_readable, markers) {
                     decorative += markers;
                     decorative_runs += runs;
                 } else {
@@ -510,6 +526,9 @@ const MIN_BROKEN_WORD_PERCENT: usize = 1;
 /// needs at least two so a marker run outside the page boundaries does not trip it. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 const MIN_BROKEN_WORD_COUNT: usize = 2;
+/// A contents dot leader is a long run of missing dots, not a short table cell whose word is lost. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+const MIN_DOT_LEADER_MARKERS: usize = 8;
 
 /// Whether the page's lost-glyph markers make the text layer too broken to trust.
 ///
@@ -532,12 +551,12 @@ fn has_excessive_garbage(
         .garbage_run_count
         .saturating_sub(stats.decorative_garbage_run_count);
     let isolated_losses = counted > 0
-        && stats.isolated_garbage_char_count > min_garbage
+        && stats.isolated_garbage_char_count >= min_garbage
         && stats.isolated_garbage_char_count.saturating_mul(2) >= counted;
     let one_run = counted_runs == 1
-        && counted > min_garbage
+        && counted >= min_garbage
         && counted.saturating_mul(100) >= stats.non_whitespace * MIN_ONE_RUN_GARBAGE_PERCENT;
-    let whole_word_losses = stats.whole_word_garbage_char_count > min_garbage
+    let whole_word_losses = stats.whole_word_garbage_char_count >= min_garbage
         && stats.whole_word_garbage_char_count.saturating_mul(100)
             >= stats.non_whitespace * MIN_WHOLE_WORD_GARBAGE_PERCENT;
     let broken_words = stats.broken_word_count >= MIN_BROKEN_WORD_COUNT

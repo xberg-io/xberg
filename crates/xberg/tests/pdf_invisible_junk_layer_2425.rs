@@ -18,8 +18,8 @@ const PAGE_SHA256: &str = "1696465613177c9059fea2edd8a109c753c649fdfb80cf33712d9
 /// Words of the junk layer in the native output. The rebuild of a scan's text layer writes spaces
 /// between its strings (#4803), but some table entries stay glued: 115 of these words hold two or
 /// more decimals of at least three digits. The layer draws `3 26` and `3 48` with no point between,
-/// and none is added. ~keep
-const NATIVE_WORDS: usize = 1124;
+/// and none is added. One stray underscore-number token is dropped (#5333). ~keep
+const NATIVE_WORDS: usize = 1123;
 const FETCH_HINT: &str = "The corpus is fetched with: python3 test_documents/scripts/fetch_corpus.py";
 
 fn page_bytes() -> Vec<u8> {

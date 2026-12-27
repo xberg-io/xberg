@@ -1908,10 +1908,21 @@ struct TjBuffer {
     /// units of `accumulated_width`. Read by `tm_parts_words`. ~keep
     tm_jumps: u32,
     tm_gap_sum: f32,
+    /// Character spacing after the previous glyph of this run, used to see a tracking word gap (#4004).
+    last_glyph_tracking: Option<GlyphTracking>,
     /// One mark for each continuing `Tm`, read at flush by `drop_redrawn_draws`.
     draws: Vec<redraw::DrawMark>,
     /// A matrix that restates the run's unit (GH#2664) makes the marks unreadable.
     draws_ruled_out: bool,
+}
+
+/// Character spacing (`Tc`) after one glyph of a run, in em and in the run's text-space units, and
+/// whether that glyph opens a two-letter show after differently tracked text (#4004). ~keep
+#[derive(Clone, Copy, Debug)]
+struct GlyphTracking {
+    em: f32,
+    advance: f32,
+    two_letter_show_start: bool,
 }
 
 /// The pen range of a run's visible glyphs: none drawn yet, the range from the first one's origin to
@@ -1994,6 +2005,21 @@ fn edge_rounding_error(coordinate: f32) -> f32 {
 /// back by the whole space, and a pull-back of half the space leaves a word gap. Tests pin 60% (kept)
 /// and 96% (dropped). ~keep
 const ROOMLESS_SPACE_OVERLAP: f32 = 0.9;
+
+/// Narrowest positive `Tc`, in em, that a word gap between two simple-font glyphs can be (#4004). ~keep
+const TRACKING_WORD_GAP_EM: f32 = 0.25;
+
+/// Difference in `Tc`, in em, above which two glyphs count as differently tracked (#4004). ~keep
+const TRACKING_CHANGE_EM: f32 = 0.01;
+
+/// `char_space` in em, or `None` when the font size gives no usable em. ~keep
+fn tracking_em(char_space: f32, font_size: f32) -> Option<f32> {
+    if font_size <= 0.0 || !char_space.is_finite() {
+        return None;
+    }
+    let em = char_space / font_size;
+    em.is_finite().then_some(em)
+}
 
 /// Snap a run's display rotation (from the composed `T_m × CTM` rotation block,
 /// `θ = atan2(b, a)`) to the nearest of `0 / 90 / 180 / -90` when it is within
@@ -2139,6 +2165,7 @@ impl TjBuffer {
             ink: PenInk::Blank,
             tm_jumps: 0,
             tm_gap_sum: 0.0,
+            last_glyph_tracking: None,
             draws: Vec::new(),
             draws_ruled_out: false,
         }
@@ -2403,6 +2430,77 @@ impl TjBuffer {
         if let Err(index) = self.inferred_space_offsets.binary_search(&offset) {
             self.inferred_space_offsets.insert(index, offset);
         }
+    }
+
+    /// Record the character spacing after the glyph just appended, in text-space `advance` units.
+    /// `two_letter_show_start` marks the first glyph of a two-letter show, which can carry a word
+    /// gap inside the string when it starts after differently tracked text (#4004). ~keep
+    fn record_glyph_tracking(&mut self, char_space: f32, font_size: f32, advance: f32, two_letter_show_start: bool) {
+        let Some(em) = tracking_em(char_space, font_size) else {
+            self.last_glyph_tracking = None;
+            return;
+        };
+        let starts_after_change = self
+            .last_glyph_tracking
+            .is_some_and(|previous| (previous.em - em).abs() > TRACKING_CHANGE_EM);
+        self.last_glyph_tracking = Some(GlyphTracking {
+            em,
+            advance,
+            two_letter_show_start: two_letter_show_start && starts_after_change,
+        });
+    }
+
+    /// Whether the gap after the last glyph is a word gap from character spacing alone (#4004): the
+    /// glyph was shown under tracking of at least [`TRACKING_WORD_GAP_EM`] em, and either the tracking
+    /// changed or that glyph opens a two-letter show after differently tracked text. Uniform letter
+    /// spacing stays inside its word. ~keep
+    fn opens_tracking_word_gap(&self, char_space: f32, font_size: f32) -> bool {
+        let Some(last) = self.last_glyph_tracking else {
+            return false;
+        };
+        let Some(current_em) = tracking_em(char_space, font_size) else {
+            return false;
+        };
+        if !(last.em.is_finite() && last.em >= TRACKING_WORD_GAP_EM) {
+            return false;
+        }
+        (last.em - current_em).abs() > TRACKING_CHANGE_EM || last.two_letter_show_start
+    }
+
+    /// Split before the next simple-font glyph when the gap after the last glyph is a tracking word
+    /// gap (#4004), moving the tracking width from the previous glyph into an inferred space. Returns
+    /// whether a space was inserted. ~keep
+    fn split_before_tracking_word_gap(&mut self, char_space: f32, font_size: f32, current_is_text: bool) -> bool {
+        if !current_is_text
+            || !self.opens_tracking_word_gap(char_space, font_size)
+            || !self.unicode.chars().next_back().is_some_and(|c| !c.is_whitespace())
+        {
+            return false;
+        }
+        let Some(last) = self.last_glyph_tracking else {
+            return false;
+        };
+        let gap = last.advance;
+        if !(gap.is_finite() && gap > 0.0) {
+            return false;
+        }
+        let Some(width) = self.char_widths.last_mut() else {
+            return false;
+        };
+        let removed = gap.min(*width);
+        if !(removed.is_finite() && removed > 0.0) {
+            return false;
+        }
+        *width -= removed;
+        self.char_widths.push(removed);
+        self.push_inferred_space();
+        true
+    }
+
+    /// End the tracking-gap history: a `TJ` offset or a bulk decode moved the pen by more than the
+    /// glyph's character spacing, so the next boundary is judged without it. ~keep
+    fn clear_glyph_tracking(&mut self) {
+        self.last_glyph_tracking = None;
     }
 
     /// Check if the buffer is empty.
@@ -3055,6 +3153,7 @@ mod adaptive_spacing;
 mod advance;
 mod clustering;
 mod font_provenance;
+mod form_bbox_clip;
 mod marked_content;
 mod ocr_layer_rows;
 mod operators;
