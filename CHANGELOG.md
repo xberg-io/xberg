@@ -337,6 +337,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### PDF
 
+- **ocr:** a page read by OCR no longer prints a native table twice: the table words are removed from the read paragraph while surrounding text stays, a paragraph inside the table box gives way whole, and the native table prints in their place (#5220).
 - **ocr:** a two-table page scanned upside down now passes the half-turn frame check and restores unread primary words in the page frame, so both tables print instead of noise (#5219).
 - **pdf:** a short line set apart above a lower-case paragraph or across a 17 pt gap stays its own paragraph in Markdown instead of joining the paragraph below (#5218).
 - **pdf:** a line below a table whose words occur in one cell but not as the whole cell (`TOTAL GooDS` against `TOTAL NON GOODS`) no longer disappears when it overlaps the table, and OCR tables keep their per-page `table_id` on every route (#5188).
