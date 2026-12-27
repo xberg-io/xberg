@@ -38,11 +38,14 @@ meaning", because rectangle coordinates alone do not identify their units or ori
   these frames requires the crop offset. `crates/xberg/src/extraction/diagram/mod.rs` uses
   canvas coordinates, and `crates/xberg/src/rendering/pdf/layout.rs` stores drawing
   positions and dimensions.
-* Public `types::BoundingBox` uses f64 corners with bottom/top Y, while
-  `HierarchicalBoundingBox` and `OcrTableBoundingBox` retain their existing field shapes
-  and coordinate conventions. Preserve these public types and their serialized forms.
-* Use `layout::types::iou_from_areas` where the inputs are intersection and rectangle areas in
-  the same frame. It handles an empty union and supports f32 and f64. The mask-based
+* Public `types::BoundingBox` stores f64 corners in the producer's coordinate frame. Paired
+  GLM OCR formula boxes, for example, put top-left image coordinates directly into `y0`
+  and `y1`. Preserve the existing public forms of `BoundingBox`, `HierarchicalBoundingBox`
+  and `OcrTableBoundingBox`.
+* With `layout-types` enabled, use `layout::types::iou_from_areas` for intersection and
+  rectangle areas in the same frame. It handles an empty union and supports f32 and f64.
+  Consumers that build without `layout-types` need an overlap helper available in their
+  own feature set. The mask-based
   `iou_at_least` in `ocr/caption_grid_paint.rs` compares occupied pixel sets with an integer
   percentage threshold. It measures overlap of ink masks, which can differ from overlap of
   their enclosing rectangles.
