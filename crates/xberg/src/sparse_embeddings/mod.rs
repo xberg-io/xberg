@@ -5,7 +5,7 @@
 //! These enable hybrid dense+sparse retrieval: a sparse arm captures exact
 //! lexical term importance that dense vectors smear away.
 //!
-//! Built on the shared [`crate::onnx`] model-loading helpers. The engine math is
+//! Built on the shared [`crate::inference::ort::onnx`] model-loading helpers. The engine math is
 //! in [`engine`].
 //!
 
@@ -27,7 +27,7 @@ use crate::deadline::Deadline;
 use engine::SparseEmbeddingEngine;
 
 #[cfg(feature = "sparse-embeddings")]
-use crate::onnx::family::{ModelFiles, RetrievalFamily};
+use crate::inference::ort::onnx::family::{ModelFiles, RetrievalFamily};
 
 /// Default ONNX file for a `Custom` SPLADE repo when none is specified.
 #[cfg(feature = "sparse-embeddings")]
@@ -63,7 +63,10 @@ mod engine_cache_key_tests {
             },
             revision,
             "cache-root".to_string(),
-            crate::onnx::OnnxAccelerationCacheKey::from_resolved(acceleration.provider.clone(), acceleration.device_id),
+            crate::inference::ort::onnx::OnnxAccelerationCacheKey::from_resolved(
+                acceleration.provider.clone(),
+                acceleration.device_id,
+            ),
         )
     }
 
@@ -115,7 +118,7 @@ mod engine_cache_key_tests {
 /// Both produce MLM-logit `[B, S, vocab]` output that the SPLADE engine max-pools
 /// into a 30522-dim sparse vector.
 /// SHA-256 manifest pinning every hosted sparse-embedding preset file, verified
-/// at download time by [`crate::onnx::download_model_files`].
+/// at download time by [`crate::inference::ort::onnx::download_model_files`].
 #[cfg(any(feature = "sparse-embeddings", test))]
 pub(crate) const SPARSE_EMBEDDING_SHA256_MANIFEST: &str = include_str!("presets.sha256sum");
 
@@ -170,7 +173,7 @@ struct SparseEmbeddingEngineCacheKey {
     revision: String,
     max_length: usize,
     cache_root: String,
-    acceleration: crate::onnx::OnnxAccelerationCacheKey,
+    acceleration: crate::inference::ort::onnx::OnnxAccelerationCacheKey,
 }
 
 /// The model files and token limit that identify one sparse-embedding engine.
@@ -191,7 +194,7 @@ impl SparseEmbeddingEngineCacheKey {
         model: EngineModel<'_>,
         revision: Option<&str>,
         cache_root: String,
-        acceleration: crate::onnx::OnnxAccelerationCacheKey,
+        acceleration: crate::inference::ort::onnx::OnnxAccelerationCacheKey,
     ) -> Self {
         Self {
             repo_name: model.repo_name.to_string(),
@@ -216,7 +219,7 @@ static FAMILY: LazyLock<RetrievalFamily<SparseEmbeddingEngineCacheKey, SparseEmb
 });
 
 #[cfg(feature = "sparse-embeddings")]
-impl crate::onnx::family::EngineKey for SparseEmbeddingEngineCacheKey {
+impl crate::inference::ort::onnx::family::EngineKey for SparseEmbeddingEngineCacheKey {
     fn repo_name(&self) -> &str {
         &self.repo_name
     }
@@ -275,7 +278,7 @@ fn resolve_model_info(
 pub(crate) fn model_cached(config: &crate::core::config::SparseEmbeddingConfig) -> crate::Result<bool> {
     let (repo, model_file, additional_files, _) = resolve_model_info(&config.model, config.max_length)?;
     let revision = (repo == "xberg-io/sparse-embeddings").then_some(SPARSE_EMBEDDING_REVISION);
-    crate::model_download::hf_model_cached(
+    crate::models::download::hf_model_cached(
         &repo,
         &model_file,
         &additional_files,
@@ -304,8 +307,8 @@ fn get_or_init_engine(
     let engine_key = SparseEmbeddingEngineCacheKey::new(
         model,
         revision,
-        crate::model_download::hf_cache_key(cache_dir.as_deref()),
-        crate::onnx::OnnxAccelerationCacheKey::new(accel.as_ref()),
+        crate::models::download::hf_cache_key(cache_dir.as_deref()),
+        crate::inference::ort::onnx::OnnxAccelerationCacheKey::new(accel.as_ref()),
     );
 
     let files = ModelFiles {
@@ -316,8 +319,8 @@ fn get_or_init_engine(
         manifest,
     };
     FAMILY.get_or_init(engine_key, files, cache_dir.as_deref(), progress, |files| {
-        let tokenizer = crate::onnx::load_tokenizer(files, max_length, sparse_err)?;
-        let sessions = crate::onnx::build_session_pool(&files.model, accel.as_ref(), sparse_err)?;
+        let tokenizer = crate::inference::ort::onnx::load_tokenizer(files, max_length, sparse_err)?;
+        let sessions = crate::inference::ort::onnx::build_session_pool(&files.model, accel.as_ref(), sparse_err)?;
 
         Ok(SparseEmbeddingEngine::pooled(tokenizer, sessions))
     })
@@ -600,7 +603,7 @@ mod tests {
     #[test]
     fn an_onnx_runtime_inference_error_stays_an_embedding_error_whatever_its_text() {
         // Building an `ort::Error` needs the runtime loaded.
-        if crate::ort_discovery::test_ort_environment(
+        if crate::inference::discovery::test_ort_environment(
             "an_onnx_runtime_inference_error_stays_an_embedding_error_whatever_its_text",
         )
         .is_none()
@@ -623,7 +626,7 @@ mod tests {
     /// any external-data sibling) must be pinned in `presets.sha256sum`.
     #[test]
     fn every_preset_file_is_pinned_in_manifest() {
-        let manifest = crate::model_download::parse_sha256_manifest(SPARSE_EMBEDDING_SHA256_MANIFEST).unwrap();
+        let manifest = crate::models::download::parse_sha256_manifest(SPARSE_EMBEDDING_SHA256_MANIFEST).unwrap();
         let pinned: std::collections::HashSet<&str> = manifest.iter().map(|(p, _)| p.as_str()).collect();
         for preset in SPARSE_EMBEDDING_PRESETS.iter() {
             assert!(

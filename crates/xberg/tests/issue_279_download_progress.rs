@@ -10,7 +10,7 @@
 //!    the resulting handler with hf-hub. The download itself needs the network, so the wiring is
 //!    asserted against the source of the four call sites; the value-level behaviour (a `true`
 //!    setting yields a handler, a `false` setting yields none) is asserted in the unit tests in
-//!    `src/core/config/download_progress.rs` and `src/model_download.rs`.
+//!    `src/core/config/download_progress.rs` and `src/models/download.rs`.
 
 use xberg::{EmbeddingConfig, LateInteractionConfig, RerankerConfig, SparseEmbeddingConfig};
 
@@ -23,9 +23,9 @@ const EMBEDDINGS_SRC: &str = include_str!("../src/embeddings/mod.rs");
 const SPARSE_EMBEDDINGS_SRC: &str = include_str!("../src/sparse_embeddings/mod.rs");
 const RERANKING_SRC: &str = include_str!("../src/reranking/mod.rs");
 const LATE_INTERACTION_ENGINE_SRC: &str = include_str!("../src/late_interaction/mod.rs");
-const ONNX_SRC: &str = include_str!("../src/onnx/mod.rs");
+const ONNX_SRC: &str = include_str!("../src/inference/ort/onnx/mod.rs");
 const STATIC_ENGINE_SRC: &str = include_str!("../src/embeddings/static_engine.rs");
-const MODEL_DOWNLOAD_SRC: &str = include_str!("../src/model_download.rs");
+const MODEL_DOWNLOAD_SRC: &str = include_str!("../src/models/download.rs");
 
 /// Collapse every run of whitespace to a single space so source assertions survive rustfmt
 /// re-wrapping and indentation changes.
@@ -138,7 +138,7 @@ fn the_shared_onnx_downloader_forwards_progress_to_every_file_it_fetches() {
          progress-aware download entry point"
     );
     assert!(
-        !onnx.contains("model_download::hf_resolve_file("),
+        !onnx.contains("download::hf_resolve_file("),
         "no ONNX capability file may fall back to the progress-less download entry point"
     );
 }

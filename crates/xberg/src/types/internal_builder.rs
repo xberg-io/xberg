@@ -541,6 +541,16 @@ impl InternalDocumentBuilder {
         self.push_container_end(ElementKind::QuoteEnd);
     }
 
+    /// Push a thematic break (`<hr>`).
+    pub(crate) fn push_thematic_break(&mut self, page: Option<u32>) -> u32 {
+        let mut element = InternalElement::thematic_break();
+        let index = self.next_index();
+        element.id = InternalElementId::generate(element.kind.discriminant(), "", page, index);
+        element.page = page;
+        element.depth = self.depth;
+        self.doc.push_element(element)
+    }
+
     /// Push a page break marker at depth 0.
     pub fn push_page_break(&mut self) {
         self.push_page_break_with_page(None);

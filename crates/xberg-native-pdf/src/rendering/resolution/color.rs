@@ -97,10 +97,10 @@ impl ColorResolver {
         ctx: &ResolutionContext,
         alpha: f32,
     ) -> Result<Option<ResolvedColor>> {
-        let (override_obj, components): (Option<&Object>, smallvec::SmallVec<[f32; 4]>) = match dev {
-            DeviceColor::Gray(g) => (ctx.default_gray, smallvec::smallvec![g]),
-            DeviceColor::Rgb(r, g, b) => (ctx.default_rgb, smallvec::smallvec![r, g, b]),
-            DeviceColor::Cmyk(c, m, y, k) => (ctx.default_cmyk, smallvec::smallvec![c, m, y, k]),
+        let (override_obj, components): (Option<&Object>, smallvec::SmallVec<f32, 4>) = match dev {
+            DeviceColor::Gray(g) => (ctx.default_gray, smallvec::SmallVec::from([g])),
+            DeviceColor::Rgb(r, g, b) => (ctx.default_rgb, smallvec::SmallVec::from([r, g, b])),
+            DeviceColor::Cmyk(c, m, y, k) => (ctx.default_cmyk, smallvec::SmallVec::from([c, m, y, k])),
         };
         let Some(space) = override_obj else {
             return Ok(None);
@@ -1458,7 +1458,7 @@ mod tests {
         ]);
         let lc = LogicalColor::Spaced {
             space: &space,
-            components: smallvec::smallvec![1.0e19],
+            components: smallvec::SmallVec::from([1.0e19]),
         };
         let c = resolver.resolve(&lc, &ctx(&doc, &spaces), 1.0).unwrap();
         assert_rgba(c, 1.0, 1.0, 1.0, 1.0);
@@ -1517,7 +1517,7 @@ mod tests {
         let space = Object::Name("DeviceRGB".to_string());
         let lc = LogicalColor::Spaced {
             space: &space,
-            components: smallvec::smallvec![0.2, 0.4, 0.6],
+            components: smallvec::SmallVec::from([0.2, 0.4, 0.6]),
         };
         let c = resolver.resolve(&lc, &ctx(&doc, &spaces), 1.0).unwrap();
         assert_rgba(c, 0.2, 0.4, 0.6, 1.0);
@@ -1564,7 +1564,7 @@ mod tests {
         let resolver = ColorResolver::new();
         let lc = LogicalColor::Spaced {
             space: &space,
-            components: smallvec::smallvec![1.0],
+            components: smallvec::SmallVec::from([1.0]),
         };
         let c = resolver.resolve(&lc, &ctx(&doc, &spaces), 1.0).unwrap();
         // CMYK(0,1,0,0) -> process-ink magenta corner (0.9255, 0, 0.5490) ~keep
@@ -1641,7 +1641,7 @@ mod tests {
         let resolver = ColorResolver::new();
         let lc = LogicalColor::Spaced {
             space: &space,
-            components: smallvec::smallvec![1.0],
+            components: smallvec::SmallVec::from([1.0]),
         };
         let c = resolver.resolve(&lc, &ctx(&doc, &spaces), 1.0).unwrap();
         assert_rgba(c, 0.9255, 0.0, 0.5490, 1.0);
@@ -1677,7 +1677,7 @@ mod tests {
         let resolver = ColorResolver::new();
         let lc = LogicalColor::Spaced {
             space: &space,
-            components: smallvec::smallvec![1.0],
+            components: smallvec::SmallVec::from([1.0]),
         };
         let c = resolver.resolve(&lc, &ctx(&doc, &spaces), 1.0).unwrap();
         // Separation with a DeviceCMYK alternate now emits Cmyk so the
@@ -1831,7 +1831,7 @@ mod tests {
         let resolver = ColorResolver::new();
         let lc = LogicalColor::Spaced {
             space: &space,
-            components: smallvec::smallvec![1.0, 1.0],
+            components: smallvec::SmallVec::from([1.0, 1.0]),
         };
         let c = resolver.resolve(&lc, &ctx(&doc, &spaces), 1.0).unwrap();
         assert_rgba(c, 1.0, 0.0, 0.0, 1.0);
@@ -1859,7 +1859,7 @@ mod tests {
         let resolver = ColorResolver::new();
         let lc = LogicalColor::Spaced {
             space: &space,
-            components: smallvec::smallvec![0.5],
+            components: smallvec::SmallVec::from([0.5]),
         };
         let c = resolver.resolve(&lc, &ctx(&doc, &spaces), 0.9).unwrap();
         match c {
@@ -1890,7 +1890,7 @@ mod tests {
         let resolver = ColorResolver::new();
         let lc = LogicalColor::Spaced {
             space: &space,
-            components: smallvec::smallvec![0.5],
+            components: smallvec::SmallVec::from([0.5]),
         };
         let c = resolver.resolve(&lc, &ctx(&doc, &spaces), 1.0).unwrap();
         assert_rgba(c, 0.5, 0.5, 0.5, 1.0);
@@ -1914,7 +1914,7 @@ mod tests {
         let resolver = ColorResolver::new();
         let lc = LogicalColor::Spaced {
             space: &space,
-            components: smallvec::smallvec![1.0, 0.0, 0.0, 0.0],
+            components: smallvec::SmallVec::from([1.0, 0.0, 0.0, 0.0]),
         };
         let c = resolver.resolve(&lc, &ctx(&doc, &spaces), 1.0).unwrap();
         // ICCBased N=4 falls back to DeviceCMYK; CMYK(1,0,0,0) composites

@@ -210,7 +210,7 @@ pub(crate) fn cached_models_verified_in(dir: Option<&std::path::Path>) -> bool {
     let dir = dir.map(std::path::Path::to_path_buf).unwrap_or_else(default_cache_dir);
     MODEL_FILES
         .iter()
-        .all(|(name, sha256, _)| crate::model_download::verify_sha256(&dir.join(name), sha256, name).is_ok())
+        .all(|(name, sha256, _)| crate::models::download::verify_sha256(&dir.join(name), sha256, name).is_ok())
 }
 
 /// Largest accepted model download; the encoder is ~89 MB.
@@ -264,9 +264,9 @@ pub fn ensure_models_in(dir: Option<&std::path::Path>) -> crate::Result<FormulaM
 
     for (name, sha256, _) in MODEL_FILES {
         let target = dir.join(name);
-        let lock = crate::model_download::download_lock(&format!("formula-recognition/{name}"));
+        let lock = crate::models::download::download_lock(&format!("formula-recognition/{name}"));
         let _guard = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if target.is_file() && crate::model_download::verify_sha256(&target, sha256, name).is_ok() {
+        if target.is_file() && crate::models::download::verify_sha256(&target, sha256, name).is_ok() {
             continue;
         }
         if crate::cache_dir::offline_mode() {
@@ -279,7 +279,7 @@ pub fn ensure_models_in(dir: Option<&std::path::Path>) -> crate::Result<FormulaM
         let url = format!("{RELEASE_BASE_URL}/{name}");
         let staging = dir.join(format!(".{name}.{}.tmp", std::process::id()));
         let dl_staging = staging.clone();
-        crate::model_download::with_download_deadline(name, move || download_to_staging(&url, &dl_staging))
+        crate::models::download::with_download_deadline(name, move || download_to_staging(&url, &dl_staging))
             .map_err(load_error)?;
         let published = crate::layout::model_manager::atomic_publish(&staging, &target, &dir, sha256, name);
         let _ = std::fs::remove_file(&staging);
@@ -422,7 +422,8 @@ fn recognize_crop_pooled_with(
 fn uses_automatic_provider(accel: Option<&AccelerationConfig>) -> bool {
     use crate::core::config::acceleration::ExecutionProviderType::Auto;
 
-    accel.is_none_or(|config| config.provider == Auto) && crate::ort_discovery::execution_provider_override().is_none()
+    accel.is_none_or(|config| config.provider == Auto)
+        && crate::inference::discovery::execution_provider_override().is_none()
 }
 
 fn provider_inference_failure(error: &LayoutError) -> bool {
@@ -546,9 +547,9 @@ fn recognize_with_cpu_retry(
     accel: Option<&AccelerationConfig>,
     recognize: impl FnMut(Option<&AccelerationConfig>) -> Result<Option<String>, FormulaError>,
 ) -> Result<(Option<String>, Option<crate::types::ProcessingWarning>), FormulaError> {
-    use crate::ort_discovery::{CpuRetryFailure, cpu_recovery_warning, execution_provider_override};
+    use crate::inference::discovery::{CpuRetryFailure, cpu_recovery_warning, execution_provider_override};
 
-    crate::ort_discovery::run_with_auto_cpu_retry(
+    crate::inference::discovery::run_with_auto_cpu_retry(
         accel,
         execution_provider_override().is_some(),
         |error| !matches!(error, FormulaError::Cancelled),

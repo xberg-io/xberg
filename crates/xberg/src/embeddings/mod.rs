@@ -94,10 +94,10 @@ use engine::EmbeddingEngine;
 ))]
 use std::sync::Arc;
 
-#[cfg(feature = "static-embeddings")]
-use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 #[cfg(feature = "embeddings")]
-use crate::onnx::family::{ModelFiles, RetrievalFamily};
+use crate::inference::ort::onnx::family::{ModelFiles, RetrievalFamily};
+#[cfg(feature = "static-embeddings")]
+use crate::models::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 
 #[cfg(feature = "embeddings")]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -109,7 +109,7 @@ struct EmbeddingEngineCacheKey {
     pooling: engine::Pooling,
     max_sequence_length: usize,
     cache_root: String,
-    acceleration: crate::onnx::OnnxAccelerationCacheKey,
+    acceleration: crate::inference::ort::onnx::OnnxAccelerationCacheKey,
 }
 
 #[cfg(all(test, feature = "embeddings"))]
@@ -148,7 +148,10 @@ mod engine_cache_key_tests {
             pooling,
             max_sequence_length,
             "cache-root".to_string(),
-            crate::onnx::OnnxAccelerationCacheKey::from_resolved(acceleration.provider.clone(), acceleration.device_id),
+            crate::inference::ort::onnx::OnnxAccelerationCacheKey::from_resolved(
+                acceleration.provider.clone(),
+                acceleration.device_id,
+            ),
         )
     }
 
@@ -209,7 +212,7 @@ impl EmbeddingEngineCacheKey {
         pooling: engine::Pooling,
         max_sequence_length: usize,
         cache_root: String,
-        acceleration: crate::onnx::OnnxAccelerationCacheKey,
+        acceleration: crate::inference::ort::onnx::OnnxAccelerationCacheKey,
     ) -> Self {
         Self {
             repo_name: repo_name.to_string(),
@@ -225,7 +228,7 @@ impl EmbeddingEngineCacheKey {
 }
 
 #[cfg(feature = "embeddings")]
-impl crate::onnx::family::EngineKey for EmbeddingEngineCacheKey {
+impl crate::inference::ort::onnx::family::EngineKey for EmbeddingEngineCacheKey {
     fn repo_name(&self) -> &str {
         &self.repo_name
     }
@@ -346,7 +349,7 @@ pub struct EmbeddingPreset {
 
 /// All available embedding presets.
 /// SHA-256 manifest pinning every hosted embedding preset file, verified at
-/// download time by [`crate::onnx::download_model_files`].
+/// download time by [`crate::inference::ort::onnx::download_model_files`].
 #[cfg(any(
     feature = "embeddings",
     all(feature = "static-embeddings", not(target_arch = "wasm32")),
@@ -616,7 +619,7 @@ pub(crate) fn model_cached(config: &crate::core::config::EmbeddingConfig) -> Opt
         && let Some(preset) = get_preset(name)
         && preset.backend == EmbeddingBackend::Static
     {
-        let cached = crate::model_download::hf_model_cached(
+        let cached = crate::models::download::hf_model_cached(
             &preset.model_repo,
             &preset.model_file,
             &[],
@@ -630,7 +633,7 @@ pub(crate) fn model_cached(config: &crate::core::config::EmbeddingConfig) -> Opt
         Some(
             resolve_model_info(&config.model).and_then(|(repo, model_file, additional_files, _)| {
                 let revision = (repo == "xberg-io/embedding-models").then_some(EMBEDDING_MODEL_REVISION);
-                crate::model_download::hf_model_cached(
+                crate::models::download::hf_model_cached(
                     &repo,
                     &model_file,
                     &additional_files,
@@ -671,8 +674,8 @@ fn get_or_init_engine(
         revision,
         pooling.clone(),
         max_sequence_length,
-        crate::model_download::hf_cache_key(cache_dir.as_deref()),
-        crate::onnx::OnnxAccelerationCacheKey::new(accel.as_ref()),
+        crate::models::download::hf_cache_key(cache_dir.as_deref()),
+        crate::inference::ort::onnx::OnnxAccelerationCacheKey::new(accel.as_ref()),
     );
 
     let files = ModelFiles {
@@ -689,8 +692,8 @@ fn get_or_init_engine(
         progress,
         download_err,
         |files| {
-            let tokenizer = crate::onnx::load_tokenizer(files, max_sequence_length, embed_err)?;
-            let sessions = crate::onnx::build_session_pool(&files.model, accel.as_ref(), embed_err)?;
+            let tokenizer = crate::inference::ort::onnx::load_tokenizer(files, max_sequence_length, embed_err)?;
+            let sessions = crate::inference::ort::onnx::build_session_pool(&files.model, accel.as_ref(), embed_err)?;
 
             let dynamic_quantized = is_dynamic_quantized(repo_name, model_file);
             Ok(EmbeddingEngine::pooled(tokenizer, sessions, pooling, dynamic_quantized))
@@ -1390,7 +1393,7 @@ fn static_engine_cache_dir(cache_dir: Option<std::path::PathBuf>) -> Option<std:
 
 #[cfg(all(feature = "static-embeddings", not(target_arch = "wasm32")))]
 fn static_engine_cache_key(cache_dir: Option<&std::path::Path>) -> String {
-    crate::model_download::hf_cache_key(cache_dir)
+    crate::models::download::hf_cache_key(cache_dir)
 }
 
 #[cfg(all(feature = "static-embeddings", target_arch = "wasm32"))]
@@ -1919,7 +1922,7 @@ mod tests {
     #[cfg(feature = "embeddings")]
     #[test]
     fn a_custom_model_must_return_the_declared_dimensions() {
-        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+        use crate::inference::ort::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
 
         let name = "a_custom_model_must_return_the_declared_dimensions";
         let model = constant_outputs_model(&[("last_hidden_state", &[1, 3, 2], &[1.0; 6])]);
@@ -1928,7 +1931,7 @@ mod tests {
         };
         let engine = LocalEngine::Onnx(Arc::new(EmbeddingEngine::pooled(
             word_tokenizer(),
-            crate::onnx::SessionPool::new(vec![session]),
+            crate::inference::ort::onnx::SessionPool::new(vec![session]),
             engine::Pooling::Mean,
             false,
         )));
@@ -2068,7 +2071,7 @@ mod tests {
     /// verify it. Guards against a preset being added without a matching manifest entry.
     #[test]
     fn every_preset_file_is_pinned_in_manifest() {
-        let manifest = crate::model_download::parse_sha256_manifest(EMBEDDING_SHA256_MANIFEST).unwrap();
+        let manifest = crate::models::download::parse_sha256_manifest(EMBEDDING_SHA256_MANIFEST).unwrap();
         let pinned: std::collections::HashSet<&str> = manifest.iter().map(|(p, _)| p.as_str()).collect();
         for preset in EMBEDDING_PRESETS.iter() {
             assert!(

@@ -14,7 +14,7 @@
 //! # Download/cache machinery
 //!
 //! The ONNX path downloads models, loads the tokenizer, and builds the ORT
-//! session through the shared [`crate::onnx`] helpers (enabled by the
+//! session through the shared [`crate::inference::ort::onnx`] helpers (enabled by the
 //! `onnx-runtime` feature that `reranker` pulls in), so no download/lock or ORT
 //! diagnostic code is duplicated here — the cross-encoder pair encoding is the
 //! only reranker-specific step, applied at inference time via `EncodeInput::Dual`.
@@ -38,7 +38,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 #[cfg(feature = "reranker")]
-use crate::onnx::family::{ModelFiles, RetrievalFamily};
+use crate::inference::ort::onnx::family::{ModelFiles, RetrievalFamily};
 
 /// Path of the ONNX model inside a `Custom` reranker repository when none is given.
 #[cfg(feature = "reranker")]
@@ -53,7 +53,7 @@ struct RerankerEngineCacheKey {
     revision: String,
     max_length: usize,
     cache_root: String,
-    acceleration: crate::onnx::OnnxAccelerationCacheKey,
+    acceleration: crate::inference::ort::onnx::OnnxAccelerationCacheKey,
     head: crate::core::config::reranker::RerankerHead,
 }
 
@@ -87,7 +87,10 @@ mod engine_cache_key_tests {
             revision,
             max_length,
             "cache-root".to_string(),
-            crate::onnx::OnnxAccelerationCacheKey::from_resolved(acceleration.provider.clone(), acceleration.device_id),
+            crate::inference::ort::onnx::OnnxAccelerationCacheKey::from_resolved(
+                acceleration.provider.clone(),
+                acceleration.device_id,
+            ),
             head,
         )
     }
@@ -147,7 +150,7 @@ impl RerankerEngineCacheKey {
         revision: Option<&str>,
         max_length: usize,
         cache_root: String,
-        acceleration: crate::onnx::OnnxAccelerationCacheKey,
+        acceleration: crate::inference::ort::onnx::OnnxAccelerationCacheKey,
         head: crate::core::config::reranker::RerankerHead,
     ) -> Self {
         Self {
@@ -174,7 +177,7 @@ static FAMILY: LazyLock<RetrievalFamily<RerankerEngineCacheKey, RerankerEngine>>
 });
 
 #[cfg(feature = "reranker")]
-impl crate::onnx::family::EngineKey for RerankerEngineCacheKey {
+impl crate::inference::ort::onnx::family::EngineKey for RerankerEngineCacheKey {
     fn repo_name(&self) -> &str {
         &self.repo_name
     }
@@ -233,7 +236,7 @@ pub struct RerankerPreset {
 ///
 #[cfg(any(feature = "reranker", test))]
 /// SHA-256 manifest pinning every hosted reranker preset file, verified at
-/// download time by [`crate::onnx::download_model_files`].
+/// download time by [`crate::inference::ort::onnx::download_model_files`].
 pub(crate) const RERANKER_SHA256_MANIFEST: &str = include_str!("presets.sha256sum");
 
 #[cfg(feature = "reranker")]
@@ -472,8 +475,8 @@ fn get_or_init_engine(
         additional_files,
         revision,
         max_length,
-        crate::model_download::hf_cache_key(cache_dir.as_deref()),
-        crate::onnx::OnnxAccelerationCacheKey::new(accel.as_ref()),
+        crate::models::download::hf_cache_key(cache_dir.as_deref()),
+        crate::inference::ort::onnx::OnnxAccelerationCacheKey::new(accel.as_ref()),
         head,
     );
 
@@ -529,16 +532,16 @@ pub(crate) fn warm_engine(config: &crate::core::config::RerankerConfig) -> crate
 /// Load the tokenizer and ORT session from a model's downloaded files and build its engine.
 #[cfg(feature = "reranker")]
 fn build_engine(
-    files: &crate::onnx::DownloadedModel,
+    files: &crate::inference::ort::onnx::DownloadedModel,
     max_length: usize,
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
     head: crate::core::config::reranker::RerankerHead,
 ) -> crate::Result<RerankerEngine> {
-    let tokenizer = crate::onnx::load_tokenizer(files, max_length, rerank_err)?;
+    let tokenizer = crate::inference::ort::onnx::load_tokenizer(files, max_length, rerank_err)?;
     if matches!(head, crate::core::config::reranker::RerankerHead::CrossEncoder) {
-        crate::onnx::check_pair_truncation(&tokenizer, rerank_err)?;
+        crate::inference::ort::onnx::check_pair_truncation(&tokenizer, rerank_err)?;
     }
-    let sessions = crate::onnx::build_session_pool(&files.model, accel, rerank_err)?;
+    let sessions = crate::inference::ort::onnx::build_session_pool(&files.model, accel, rerank_err)?;
 
     let (true_token_id, false_token_id) = match head {
         crate::core::config::reranker::RerankerHead::Qwen3Generative => {
@@ -1308,7 +1311,7 @@ mod tests {
     /// external-data sibling) must be pinned in `presets.sha256sum`.
     #[test]
     fn every_preset_file_is_pinned_in_manifest() {
-        let manifest = crate::model_download::parse_sha256_manifest(RERANKER_SHA256_MANIFEST).unwrap();
+        let manifest = crate::models::download::parse_sha256_manifest(RERANKER_SHA256_MANIFEST).unwrap();
         let pinned: std::collections::HashSet<&str> = manifest.iter().map(|(p, _)| p.as_str()).collect();
         for preset in RERANKER_PRESETS.iter() {
             assert!(
@@ -1606,10 +1609,10 @@ mod tests {
     #[test]
     fn build_engine_rejects_a_max_length_below_a_text_pairs_special_tokens() {
         use crate::core::config::reranker::RerankerHead;
-        use crate::onnx::test_models::{constant_outputs_model, cpu, model_files};
+        use crate::inference::ort::onnx::test_models::{constant_outputs_model, cpu, model_files};
 
         let test = "build_engine_rejects_a_max_length_below_a_text_pairs_special_tokens";
-        if crate::ort_discovery::test_ort_environment(test).is_none() {
+        if crate::inference::discovery::test_ort_environment(test).is_none() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();

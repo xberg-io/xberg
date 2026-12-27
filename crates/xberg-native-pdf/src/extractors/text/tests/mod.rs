@@ -35,3 +35,4 @@ mod tracking_word_gaps;
 mod turned_runs;
 mod turned_text_matrix_extents;
 pub(in crate::extractors::text) mod utf8_cmap_advance;
+mod walked_stack;

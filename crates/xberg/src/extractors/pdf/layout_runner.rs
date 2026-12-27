@@ -163,13 +163,13 @@ fn run_layout_with_auto_cpu_retry<T>(
     initial_acceleration_override: Option<AccelerationConfig>,
     mut run_once: impl FnMut(&LayoutDetectionConfig) -> Result<T>,
 ) -> Result<LayoutAttempt<T>> {
-    use crate::ort_discovery::{CpuRetryFailure, cpu_recovery_warning, cpu_retry_acceleration};
+    use crate::inference::discovery::{CpuRetryFailure, cpu_recovery_warning, cpu_retry_acceleration};
 
     let initial_acceleration = initial_acceleration_override
         .clone()
         .or_else(|| layout_config.acceleration.clone());
     let is_inference_run_error = |error: &XbergError| matches!(error, XbergError::Other(message) if message.starts_with(LAYOUT_INFERENCE_RUN_ERROR_PREFIX));
-    let outcome = crate::ort_discovery::run_with_auto_cpu_retry(
+    let outcome = crate::inference::discovery::run_with_auto_cpu_retry(
         initial_acceleration.as_ref(),
         execution_provider_overridden,
         is_inference_run_error,
@@ -191,7 +191,7 @@ fn run_layout_with_auto_cpu_retry<T>(
             warning: Some(cpu_recovery_warning("layout", "layout inference", &initial_error)),
         }),
         Err(CpuRetryFailure::Initial(error)) => {
-            match crate::ort_discovery::explicit_provider_note(initial_acceleration.as_ref()) {
+            match crate::inference::discovery::explicit_provider_note(initial_acceleration.as_ref()) {
                 Some(note) => Err(XbergError::Other(format!("{error}; {note}"))),
                 None => Err(error),
             }
@@ -238,7 +238,7 @@ pub(super) fn formula_acceleration_override(
     acceleration_override: Option<AccelerationConfig>,
 ) -> Option<AccelerationConfig> {
     let layout = config.resolved_layout_config()?;
-    let execution_provider_overridden = crate::ort_discovery::execution_provider_override().is_some();
+    let execution_provider_overridden = crate::inference::discovery::execution_provider_override().is_some();
     let cpu_for_auto = rtdetr_runs_on_cpu_for_auto();
     if rtdetr_acceleration_override_on(&layout, execution_provider_overridden, cpu_for_auto).is_some() {
         None
@@ -362,7 +362,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
         let stub_run = STUB_LAYOUT_RUN.try_with(Clone::clone).ok();
         let cpu_for_auto = rtdetr_runs_on_cpu_for_auto();
         let (result, glyph_drop_warnings) = tokio::task::spawn_blocking(move || {
-            let execution_provider_overridden = crate::ort_discovery::execution_provider_override().is_some();
+            let execution_provider_overridden = crate::inference::discovery::execution_provider_override().is_some();
             let acceleration_override =
                 rtdetr_acceleration_override_on(&owned_config, execution_provider_overridden, cpu_for_auto);
             let render_warnings = crate::core::diagnostics::RenderWarnings::default();
@@ -2036,7 +2036,7 @@ mod tests {
     use crate::XbergError;
     use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
     use crate::core::config::layout::LayoutDetectionConfig;
-    use crate::ort_discovery::parse_execution_provider_override;
+    use crate::inference::discovery::parse_execution_provider_override;
     use crate::pdf::layout_gate::PageGateDecision;
 
     #[test]
@@ -2190,7 +2190,7 @@ mod tests {
             if explicit_provider == ExecutionProviderType::Cpu {
                 assert_eq!(error.to_string(), original);
             } else {
-                let name = crate::ort_discovery::provider_name(&explicit_provider);
+                let name = crate::inference::discovery::provider_name(&explicit_provider);
                 assert_eq!(
                     error.to_string(),
                     format!(
@@ -3444,7 +3444,7 @@ mod tests {
     /// discarding the other.
     #[test]
     fn should_concatenate_cpu_retry_and_render_failure_warnings_without_dropping_either() {
-        let cpu_retry_warning = crate::ort_discovery::cpu_recovery_warning(
+        let cpu_retry_warning = crate::inference::discovery::cpu_recovery_warning(
             "layout",
             "layout inference",
             &XbergError::Other("CoreML ExecuteKernel failed".to_string()),

@@ -69,6 +69,8 @@ pub(crate) struct SurfaceCapture {
     plain_annotation_separator: Option<usize>,
     html_heading_sources: Option<Vec<HtmlHeadingSource>>,
     owned_tags: Option<Vec<Range<usize>>>,
+    symbols: Vec<String>,
+    kept_tags: Vec<String>,
 }
 
 impl DerivationObserver for SurfaceCapture {
@@ -195,6 +197,12 @@ impl SurfaceContext {
 }
 
 impl RedactionSurfaces for SurfaceContext {
+    fn formatted_symbols(&self) -> &[String] {
+        &self.capture.symbols
+    }
+    fn formatted_kept_tags(&self) -> &[String] {
+        &self.capture.kept_tags
+    }
     fn validate(&self, document: &ExtractedDocument) -> crate::Result<()> {
         if let Some(markup) = &self.capture.markup {
             return self.validate_markup(document, markup);
@@ -489,7 +497,7 @@ pub(crate) fn derive_with_surfaces(
         include_document_structure,
         output_format,
         capture,
-        (false, false),
+        ((false, false), Vec::new(), Vec::new()),
     )
 }
 
@@ -508,14 +516,92 @@ pub(crate) fn derive_with_configured_surfaces(
     });
     #[cfg(not(feature = "html"))]
     let delimiters = (false, false);
+    #[cfg(feature = "html")]
+    let symbols = config
+        .html_options
+        .as_ref()
+        .filter(|_| capture && marks_scripts(&doc))
+        .map(custom_symbols)
+        .unwrap_or_default();
+    #[cfg(not(feature = "html"))]
+    let symbols = Vec::new();
+    // Only Markdown has raw inline HTML: the other formats show the tags as text. ~keep
+    let kept_tags = if capture && matches!(config.output_format, crate::core::config::OutputFormat::Markdown) {
+        kept_tags(&doc)
+    } else {
+        Vec::new()
+    };
     derive_observed(
         config.plugins(),
         doc,
         include_document_structure,
         config.output_format.clone(),
         capture,
-        delimiters,
+        (delimiters, symbols, kept_tags),
     )
+}
+
+/// The distinct inline tags that the Markdown writer copies from the source of `doc`, sorted.
+fn kept_tags(doc: &crate::types::internal::InternalDocument) -> Vec<String> {
+    use crate::types::document_structure::TextAnnotation;
+    use crate::types::internal::{raw_inline, raw_inline_markdown};
+
+    let tag = |text: &str, annotation: &TextAnnotation| {
+        let span = text.get(annotation.start as usize..annotation.end as usize)?;
+        raw_inline(span, &annotation.kind).map(raw_inline_markdown)
+    };
+    let in_elements = doc.elements.iter().flat_map(|element| {
+        element
+            .annotations
+            .iter()
+            .filter_map(move |annotation| tag(&element.text, annotation))
+    });
+    let in_cells = doc.tables.iter().flat_map(|table| {
+        table.cell_annotations.iter().filter_map(move |record| {
+            let cell = table.cells.get(record.row as usize)?.get(record.col as usize)?;
+            tag(cell, &record.annotation)
+        })
+    });
+    let tags: std::collections::BTreeSet<String> = in_elements.chain(in_cells).collect();
+    tags.into_iter().collect()
+}
+
+/// Whether any text of `doc` is a subscript, a superscript or underlined.
+#[cfg(feature = "html")]
+fn marks_scripts(doc: &crate::types::internal::InternalDocument) -> bool {
+    use crate::types::document_structure::AnnotationKind;
+
+    let cells = doc.tables.iter().flat_map(|table| &table.cell_annotations);
+    doc.elements
+        .iter()
+        .flat_map(|element| &element.annotations)
+        .chain(cells.map(|record| &record.annotation))
+        .any(|annotation| {
+            matches!(
+                annotation.kind,
+                AnnotationKind::Subscript | AnnotationKind::Superscript | AnnotationKind::Underline
+            )
+        })
+}
+
+/// The opening and closing marks of `options` that are not the tags a Markdown reading knows.
+#[cfg(feature = "html")]
+fn custom_symbols(options: &html_to_markdown_rs::ConversionOptions) -> Vec<String> {
+    let mut symbols = Vec::new();
+    for (symbol, tag) in [
+        (&options.sup_symbol, "<sup>"),
+        (&options.sub_symbol, "<sub>"),
+        (&options.underline_symbol, "<u>"),
+    ] {
+        if symbol.is_empty() || symbol == tag {
+            continue;
+        }
+        if let Some(name) = symbol.strip_prefix('<') {
+            symbols.push(format!("</{name}"));
+        }
+        symbols.push(symbol.clone());
+    }
+    symbols
 }
 
 fn derive_observed(
@@ -524,7 +610,7 @@ fn derive_observed(
     include_document_structure: bool,
     output_format: crate::core::config::OutputFormat,
     capture: bool,
-    unsupported_delimiters: (bool, bool),
+    (unsupported_delimiters, symbols, kept_tags): ((bool, bool), Vec<String>, Vec<String>),
 ) -> DerivedResult {
     if !capture {
         return DerivedResult::new(
@@ -534,7 +620,13 @@ fn derive_observed(
     }
     let mut observer = SurfaceCapture {
         remaining_tag_proof: crate::extractors::security::SecurityLimits::default().max_iterations,
-        html_heading_sources: html_heading_sources(&doc, unsupported_delimiters),
+        html_heading_sources: html_heading_sources(
+            &doc,
+            matches!(output_format, crate::core::config::OutputFormat::Markdown),
+            unsupported_delimiters,
+        ),
+        symbols,
+        kept_tags,
         ..Default::default()
     };
     let document = super::super::derive(
@@ -550,11 +642,16 @@ fn derive_observed(
 
 fn html_heading_sources(
     doc: &crate::types::internal::InternalDocument,
+    markdown_output: bool,
     (unsupported_superscript, unsupported_subscript): (bool, bool),
 ) -> Option<Vec<HtmlHeadingSource>> {
     use crate::types::{document_structure::AnnotationKind, internal::ElementKind};
 
-    if doc.source_format != "html" {
+    // EPUB headings have no metadata to pair with, so only a delimiter the proof cannot read
+    // calls for the check. ~keep
+    let unreadable_epub_delimiters =
+        doc.source_format == "epub" && markdown_output && (unsupported_superscript || unsupported_subscript);
+    if doc.source_format != "html" && !unreadable_epub_delimiters {
         return None;
     }
     let headings = doc.elements.iter().filter_map(|element| match element.kind {
@@ -569,8 +666,6 @@ fn html_heading_sources(
                 .zip(&html.headers)
                 .all(|((level, _), header)| level == header.level)
     });
-    let pre_rendered_markdown =
-        doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("markdown");
     let unpaired_metadata = !same_order && headers.is_some_and(|html| !html.headers.is_empty());
     let sources = headings
         .enumerate()
@@ -580,7 +675,7 @@ fn html_heading_sources(
                 .map(|html| &html.headers[index].text)
                 .filter(|text| **text != element.text)
                 .cloned();
-            let unsupported_markdown_delimiter = pre_rendered_markdown
+            let unsupported_markdown_delimiter = markdown_output
                 && element.annotations.iter().any(|annotation| {
                     (unsupported_superscript && matches!(annotation.kind, AnnotationKind::Superscript))
                         || (unsupported_subscript && matches!(annotation.kind, AnnotationKind::Subscript))

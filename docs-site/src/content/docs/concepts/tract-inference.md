@@ -67,7 +67,7 @@ Reproduce the table with:
 
 ```sh
 cargo test --release -p xberg --no-default-features --features "layout-detection,auto-rotate,tract" \
-  --lib inference::tract_backend::tests::tract_vs_ort_latency_report -- --ignored --nocapture
+  --lib inference::tract::tests::tract_vs_ort_latency_report -- --ignored --nocapture
 ```
 
 ## Platform availability

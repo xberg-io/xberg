@@ -4,7 +4,7 @@
 #![cfg(feature = "office")]
 
 mod helpers;
-use helpers::extract_uri_document;
+use helpers::{extract_bytes_document, extract_uri_document};
 
 use std::path::PathBuf;
 use xberg::core::config::{ExtractionConfig, OutputFormat};
@@ -204,4 +204,21 @@ async fn test_fictionbook_formatting_in_body_paragraphs() {
         md.contains("`verbatim`"),
         "Code formatting should be preserved in body content"
     );
+}
+
+#[tokio::test]
+async fn test_fictionbook_markdown_follows_escape_markdown() {
+    let fb2 = b"<FictionBook><body><section><p>a &lt; b</p></section></body></FictionBook>";
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        escape_markdown: false,
+        use_cache: false,
+        ..Default::default()
+    };
+
+    let result = extract_bytes_document(fb2, "application/x-fictionbook+xml", &config)
+        .await
+        .expect("Failed to extract FB2 bytes");
+
+    assert_eq!(result.content.trim_end(), "a < b");
 }

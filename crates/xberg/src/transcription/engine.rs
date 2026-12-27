@@ -7,7 +7,7 @@
 //! # Thread safety
 //!
 //! `WhisperEngine` is `Send + Sync`. Each of the three sessions (encoder,
-//! decoder, decoder_with_past) is served by a [`crate::ort_pool::SessionPool`],
+//! decoder, decoder_with_past) is served by a [`crate::inference::pool::SessionPool`],
 //! and both decoder passes of a merged layout share one pool;
 //! a session lock is held for one `run` call at a time, never across decode
 //! steps or for two sessions at once.
@@ -151,11 +151,11 @@ pub enum TranscriptionError {
 impl TranscriptionError {
     /// Never routes an unloaded runtime through `ort::Error`, whose construction would make ort
     /// retry its own library search. ~keep
-    fn from_ort_session(error: crate::ort_discovery::OrtSessionError) -> Self {
+    fn from_ort_session(error: crate::inference::discovery::OrtSessionError) -> Self {
         match error {
-            crate::ort_discovery::OrtSessionError::Ort(error) => Self::Ort(error),
+            crate::inference::discovery::OrtSessionError::Ort(error) => Self::Ort(error),
             #[cfg(ort_dynamic_discovery)]
-            unavailable @ crate::ort_discovery::OrtSessionError::Runtime(_) => {
+            unavailable @ crate::inference::discovery::OrtSessionError::Runtime(_) => {
                 Self::RuntimeUnavailable(unavailable.to_string())
             }
         }
@@ -352,7 +352,7 @@ pub fn parse_timestamped_segments(
 }
 
 /// Build one ORT session from a model file path: the standard session of
-/// [`crate::ort_session::session_builder`], with the execution providers `acceleration` selects, plus
+/// [`crate::inference::ort::session::session_builder`], with the execution providers `acceleration` selects, plus
 /// all-graph optimization and the pool's shared prepacked weights and initializers.
 fn build_session(
     path: &std::path::Path,
@@ -360,10 +360,11 @@ fn build_session(
     weights: Option<&ort::session::builder::PrepackedWeights>,
     shared_initializers: &[(String, std::sync::Arc<ort::value::DynValue>)],
 ) -> Result<Session, TranscriptionError> {
-    crate::ort_discovery::ensure_ort_available();
-    let thread_budget = crate::ort_options::intra_thread_count(&crate::ort_options::ort_session_options());
+    crate::inference::discovery::ensure_ort_available();
+    let thread_budget =
+        crate::inference::options::intra_thread_count(&crate::inference::options::ort_session_options());
 
-    let mut builder = crate::ort_session::session_builder(acceleration, thread_budget, true)
+    let mut builder = crate::inference::ort::session::session_builder(acceleration, thread_budget, true)
         .map_err(TranscriptionError::from_ort_session)?
         .with_optimization_level(GraphOptimizationLevel::All)
         .map_err(|e| ort::Error::new(e.message()))?;
@@ -372,22 +373,22 @@ fn build_session(
             .with_prepacked_weights(weights)
             .map_err(|e| ort::Error::new(e.message()))?;
     }
-    builder = crate::ort_pool::with_shared_initializers(builder, shared_initializers)?;
+    builder = crate::inference::pool::with_shared_initializers(builder, shared_initializers)?;
     let session = builder.commit_from_file(path)?;
     Ok(session)
 }
 
-/// Build the [`crate::ort_pool::SessionPool`] for one Whisper model file.
+/// Build the [`crate::inference::pool::SessionPool`] for one Whisper model file.
 fn build_session_pool(
     path: &std::path::Path,
     acceleration: Option<&AccelerationConfig>,
-) -> Result<crate::ort_pool::SessionPool, TranscriptionError> {
-    crate::ort_pool::build_pool(path, |weights, shared| {
+) -> Result<crate::inference::pool::SessionPool, TranscriptionError> {
+    crate::inference::pool::build_pool(path, |weights, shared| {
         build_session(path, acceleration, weights, shared)
     })
 }
 
-fn pool_io_names(pool: &crate::ort_pool::SessionPool) -> (Vec<String>, Vec<String>) {
+fn pool_io_names(pool: &crate::inference::pool::SessionPool) -> (Vec<String>, Vec<String>) {
     let session = pool.acquire();
     session_io_names(&session)
 }
@@ -414,9 +415,9 @@ fn load_pools<T>(
 /// tokenizer. Call [`WhisperEngine::transcribe`] to produce a transcript from PCM audio.
 #[cfg_attr(alef, alef(skip))]
 pub struct WhisperEngine {
-    encoder: crate::ort_pool::SessionPool,
-    decoder: Arc<crate::ort_pool::SessionPool>,
-    decoder_with_past: Arc<crate::ort_pool::SessionPool>,
+    encoder: crate::inference::pool::SessionPool,
+    decoder: Arc<crate::inference::pool::SessionPool>,
+    decoder_with_past: Arc<crate::inference::pool::SessionPool>,
     tokenizer: Tokenizer,
     special_tokens: SpecialTokens,
     mel_frontend: LogMelFrontend,
@@ -1114,7 +1115,7 @@ fn greedy_argmax_last(logits: &Value) -> Result<u32, TranscriptionError> {
 impl WhisperEngine {
     /// Load a tiny real Whisper engine for cache-clear tests, or `None` when ORT is unavailable.
     pub(crate) fn test_engine_for_cache() -> Option<Self> {
-        crate::ort_discovery::test_ort_environment("whisper_cache_clear_test")?;
+        crate::inference::discovery::test_ort_environment("whisper_cache_clear_test")?;
         let directory = tempfile::tempdir().ok()?;
         let paths = Self::tiny_model_paths(directory.path())?;
         Self::load(&paths, None).ok()
@@ -1125,7 +1126,7 @@ impl WhisperEngine {
         let model_path = directory.join("tiny-initializer.onnx");
         std::fs::write(
             &model_path,
-            crate::ort_pool::test_support::tiny_initializer_model_bytes(8, 2.0),
+            crate::inference::pool::test_support::tiny_initializer_model_bytes(8, 2.0),
         )
         .ok()?;
         let tokenizer_path = directory.join("tokenizer.json");

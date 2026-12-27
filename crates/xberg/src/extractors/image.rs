@@ -338,7 +338,7 @@ fn cached_whole_image_after_layout_error(
     let mut retained = whole_image_doc.clone();
     retained
         .processing_warnings
-        .push(crate::ort_discovery::provider_failure_warning(
+        .push(crate::inference::discovery::provider_failure_warning(
             "layout-ocr",
             "Layout-region OCR failed after whole-image OCR succeeded; retained whole-image output".to_string(),
             layout_acceleration,
@@ -1458,7 +1458,7 @@ async fn recognize_assembled_formula_regions(
                 tracing::warn!(error = %error, "cached-path formula recognition failed; keeping OCR text");
                 crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
                 doc.processing_warnings
-                    .push(crate::ort_discovery::provider_failure_warning(
+                    .push(crate::inference::discovery::provider_failure_warning(
                         "formula_recognition",
                         format!("formula recognition failed ({error}); kept the OCR text"),
                         layout.acceleration.as_ref(),
@@ -1618,7 +1618,7 @@ async fn extract_layout_regions(
                     tracing::warn!(error = %error, "formula recognition failed; using OCR text for the region");
                     crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
                     // The source keeps its published spelling: clients filter warnings by it. ~keep
-                    processing_warnings.push(crate::ort_discovery::provider_failure_warning(
+                    processing_warnings.push(crate::inference::discovery::provider_failure_warning(
                         "formula-recognition",
                         format!("formula region fell back to OCR text: {error}"),
                         layout.acceleration.as_ref(),
@@ -11657,7 +11657,7 @@ mod tests {
             if kind.is_multiple_of(2) || provider != ExecutionProviderType::Cpu {
                 return Some(Err(format!(
                     "stub {} load failed",
-                    crate::ort_discovery::provider_name(&provider)
+                    crate::inference::discovery::provider_name(&provider)
                 )));
             }
             Some(Ok(Some(STUB_LATEX.to_string())))

@@ -295,10 +295,10 @@ fn test_derive_extraction_result_unregistered_custom_format_emits_processing_war
 }
 
 #[test]
-fn should_not_mask_epub_custom_renderer_failure_with_pre_rendered_content() {
+fn should_not_mask_epub_custom_renderer_failure_with_supplied_content() {
     let mut document = make_doc("epub");
     document.push_element(InternalElement::text(ElementKind::Paragraph, "element text", 0));
-    document.pre_rendered_content = Some("stale custom output".to_string());
+    document.supplied_content = Some("stale custom output".to_string());
     document.metadata.output_format = Some("missing-epub-renderer".to_string());
 
     let result = derive_extraction_result(
@@ -320,7 +320,7 @@ fn should_not_mask_epub_custom_renderer_failure_with_pre_rendered_content() {
 fn should_keep_elements_authoritative_for_non_epub_plain_documents() {
     let mut document = make_doc("markdown");
     document.push_element(InternalElement::text(ElementKind::Paragraph, "element text", 0));
-    document.pre_rendered_content = Some("unrelated pre-render".to_string());
+    document.supplied_content = Some("unrelated pre-render".to_string());
     document.metadata.output_format = Some("plain".to_string());
 
     let result = derive_extraction_result(document, false, crate::core::config::OutputFormat::Plain);

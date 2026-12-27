@@ -158,6 +158,14 @@ fn the_word_bound_is_inclusive_at_80() {
 }
 
 #[test]
+fn one_or_two_stray_characters_above_the_confidence_floor_still_consult_paddle() {
+    for words in [vec![("i", 0.34)], vec![(">", 0.85), ("i", 0.34)]] {
+        let primary = tesseract_words(&words);
+        assert!(sparse_unreliable_read(&primary), "{words:?}");
+    }
+}
+
+#[test]
 fn a_dense_scan_with_rule_line_noise_is_never_read_again() {
     // 150 words, a third of them rule-line noise: unreliable, but not photo-shaped. ~keep
     let dense = tesseract_read(150, 100);

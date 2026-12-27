@@ -902,7 +902,7 @@ fn should_render_issue_2123_nested_math_as_native_djot() {
             },
         },
     ];
-    let output = render_djot_annotated(text, &annotations);
+    let output = render_djot_annotated(&Spelling::new(&RenderSettings::default()), text, &annotations);
     assert_eq!(output, r"[*$``\alpha  + `b` ``*](https://example.com)");
     let events: Vec<_> = jotdown::Parser::new(&output).collect();
     let literals: Vec<_> = events
@@ -962,7 +962,7 @@ fn should_keep_issue_2123_math_inside_transparent_djot_annotation() {
             },
         ];
         assert_eq!(
-            render_djot_annotated(text, &annotations),
+            render_djot_annotated(&Spelling::new(&RenderSettings::default()), text, &annotations),
             r"*$`\alpha  + x`*",
             "{annotations:?}"
         );
@@ -991,7 +991,11 @@ fn should_drop_nested_markup_under_transparent_djot_annotation() {
                 kind: AnnotationKind::Bold,
             },
         ];
-        assert_eq!(render_djot_annotated("plain", &annotations), "plain", "{annotations:?}");
+        assert_eq!(
+            render_djot_annotated(&Spelling::new(&RenderSettings::default()), "plain", &annotations),
+            "plain",
+            "{annotations:?}"
+        );
     }
 }
 
@@ -2306,7 +2310,7 @@ fn should_nest_coextensive_cell_scripts_and_keep_escapes_and_open_code_gh3505() 
         ],
     );
     scripts.insert((0, 1), vec![crate::types::builder::subscript(3, 4)]);
-    let marked = cells_with_djot_scripts(&cells, &scripts);
+    let marked = cells_with_djot_scripts(&RenderSettings::default(), &cells, &scripts);
     assert_eq!(marked, [["~^x^~", "\\*H~2~O `x~"]]);
 }
 
@@ -2315,7 +2319,10 @@ fn should_not_keep_an_escape_across_an_inserted_script_marker_gh3505() {
     let cells = vec![vec!["\\*".to_string()]];
     let mut scripts = ahash::AHashMap::new();
     scripts.insert((0, 0), vec![crate::types::builder::superscript(0, 1)]);
-    assert_eq!(cells_with_djot_scripts(&cells, &scripts), [["^\\\\^*"]]);
+    assert_eq!(
+        cells_with_djot_scripts(&RenderSettings::default(), &cells, &scripts),
+        [["^\\\\^*"]]
+    );
 }
 
 fn heading_list_and(follow: impl FnOnce(&mut InternalDocumentBuilder)) -> String {
@@ -2420,7 +2427,7 @@ fn formula_fence_is_longer_than_a_dollar_run_in_the_formula() {
 
 #[test]
 fn code_annotation_holding_a_backtick_takes_a_longer_delimiter() {
-    let span = render_djot_span("a`b", &AnnotationKind::Code);
+    let span = render_djot_span(&Spelling::new(&RenderSettings::default()), "a`b", &AnnotationKind::Code);
     assert_eq!(span, "``a`b``");
 }
 
@@ -2431,7 +2438,7 @@ fn link_destination_and_title_stay_inside_their_parentheses() {
             url: url.to_string(),
             title: title.map(str::to_string),
         };
-        render_djot_span("x", &kind)
+        render_djot_span(&Spelling::new(&RenderSettings::default()), "x", &kind)
     };
     assert_eq!(link("https://e.test/a_(b)", None), "[x](https://e.test/a_(b))");
     assert_eq!(link("https://e.test/a)b", None), "[x](https://e.test/a%29b)");

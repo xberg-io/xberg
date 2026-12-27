@@ -184,13 +184,13 @@ pub(crate) fn project_final_ocr_occurrence(
 pub(super) fn adopt_canonical_ocr_headings(doc: &mut InternalDocument) {
     tracing::trace!(
         source_format = %doc.source_format,
-        preformatted = doc.pre_rendered_content.is_some(),
+        preformatted = doc.supplied_content.is_some(),
         prebuilt_ocr = doc.prebuilt_ocr_elements.as_ref().map_or(0, Vec::len),
         pending = doc.elements.iter().flat_map(|element| &element.ocr_source_spans)
             .filter(|span| span.replacement.is_some()).count(),
         "canonical OCR heading admission"
     );
-    if doc.source_format != "pdf" || doc.pre_rendered_content.is_some() || doc.prebuilt_ocr_elements.is_some() {
+    if doc.source_format != "pdf" || doc.supplied_content.is_some() || doc.prebuilt_ocr_elements.is_some() {
         return;
     }
     for index in 0..doc.elements.len() {
@@ -1403,6 +1403,9 @@ fn build_sub_doc(elem_indices: &[usize], doc: &InternalDocument) -> InternalDocu
     // A page shows the OCR text of a picture the same way the document does. ~keep
     sub_doc.ocr_text_only = doc.ocr_text_only;
     sub_doc.append_ocr_text = doc.append_ocr_text;
+    sub_doc.render_settings = doc.render_settings.clone();
+    // The front matter leads the document, not each of its pages.
+    sub_doc.render_settings.front_matter = false;
     sub_doc
 }
 

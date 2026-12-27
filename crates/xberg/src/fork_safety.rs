@@ -262,7 +262,7 @@ pub(crate) fn tiny_ort_session_for_test() -> Option<ort::session::Session> {
     ]
     .concat();
     let bytes = [pb_varint(1, 8), pb_bytes(8, &pb_varint(2, 13)), pb_bytes(7, &graph)].concat();
-    let environment = crate::ort_discovery::ort_environment().ok()?;
+    let environment = crate::inference::discovery::ort_environment().ok()?;
     let mut builder = ort::session::Session::builder(environment).ok()?;
     builder.commit_from_memory(&bytes).ok()
 }

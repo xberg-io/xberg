@@ -554,7 +554,7 @@ fn forced_layout_ocr_recovers_the_complete_rotated_financial_table() {
     let config = xberg::ExtractionConfig {
         ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
-        output_format: OutputFormat::Plain,
+        output_format: OutputFormat::Markdown,
         layout: Some(LayoutDetectionConfig {
             strategy: LayoutStrategy::Always,
             acceleration: Some(xberg::AccelerationConfig {
@@ -565,7 +565,7 @@ fn forced_layout_ocr_recovers_the_complete_rotated_financial_table() {
         }),
         ..Default::default()
     };
-    let document = helpers::extract_bytes_document_blocking(bytes, "application/pdf", &config)
+    let mut document = helpers::extract_bytes_document_blocking(bytes, "application/pdf", &config)
         .expect("forced layout OCR of the financial scan");
     assert!(
         layout_acquired.load(Ordering::Relaxed),
@@ -586,6 +586,14 @@ fn forced_layout_ocr_recovers_the_complete_rotated_financial_table() {
         "expected one financial table, got OCR text {:?}",
         document.content
     );
+    // Layout detection refuses plain output, so take the words out of the Markdown rows.
+    document.content = document
+        .content
+        .lines()
+        .filter(|line| line.chars().any(|c| !matches!(c, '|' | '-' | ' ')))
+        .map(|line| line.replace('|', " "))
+        .collect::<Vec<_>>()
+        .join("\n");
     assert_recovered_financial_table(&document);
 
     let disabled = helpers::extract_bytes_document_blocking(

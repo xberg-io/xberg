@@ -49,29 +49,6 @@ fn block(lines: &[&str]) -> PdfParagraph {
     paragraph
 }
 
-/// A block that lies in the box of the table, so the check of the whole paragraph can take it.
-fn block_in_table(lines: &[&str]) -> PdfParagraph {
-    let mut paragraph = block(lines);
-    for (index, line) in paragraph.lines.iter_mut().enumerate() {
-        let y = 780.0 - 20.0 * index as f32;
-        line.baseline_y = Some(y);
-        (line.segments[0].y, line.segments[0].baseline_y) = (y, y);
-    }
-    paragraph.block_bbox = Some((40.0, 730.0, 560.0, 790.0));
-    paragraph
-}
-
-/// The blocks of `page` that the check of the whole paragraph takes.
-fn taken_whole(page: &[PdfParagraph], table: &Table) -> HashSet<usize> {
-    let coverage = TableTokenCoverage::new(table, false);
-    let witnesses = Default::default();
-    let is_taken = |paragraph: &PdfParagraph| {
-        let text = paragraph_effective_text(paragraph, &witnesses);
-        paragraph_is_covered_and_carried_by_table(paragraph, &text, table, &coverage, &witnesses)
-    };
-    (0..page.len()).filter(|&index| is_taken(&page[index])).collect()
-}
-
 /// The page as the result prints it: the lines of the tables leave when the result is derived.
 fn assemble(page: Vec<PdfParagraph>, tables: &[Table], frame: Option<Option<f32>>) -> InternalDocument {
     let mut document = assemble_until_the_result(page, tables, frame);
@@ -769,7 +746,7 @@ fn a_line_stays_when_the_table_lost_the_number_of_its_twin() {
     for (twin, hours) in [("< 38", "38"), ("38", "< 38")] {
         let text = |hours: &str| format!("Ada {hours} early");
         let page = [
-            block_in_table(&[&text(twin), "Ben 40 late"]),
+            block(&[&text(twin), "Ben 40 late"]),
             block(&[&text(hours), "Ben 40 late", NOTE]),
         ];
         for (cell, leaves) in [("", false), (twin, true)] {
@@ -779,13 +756,29 @@ fn a_line_stays_when_the_table_lost_the_number_of_its_twin() {
                 &["Ben", "40", "late"],
             ];
             let printed = [table(rows, &[&text(twin), &text(hours), "Ben 40 late"], &[NOTE])];
-            // The check of the whole block keeps a block with a sign that the table lacks.
-            let gone = taken_whole(&page, &printed[0]);
-            let lacks_the_sign = twin == "< 38" && cell.is_empty();
-            assert_eq!(gone.is_empty(), lacks_the_sign, "the block of {twin:?}, cell {cell:?}");
-            for gone in [gone, HashSet::from([0])] {
-                let (kept, _) = checked(&page, &printed, gone);
-                assert_eq!(kept.is_some(), leaves, "the twin has {twin:?}, its cell {cell:?}");
+            // The block of the twin can be there or can have left as a whole. ~keep
+            for gone in [HashSet::new(), HashSet::from([0])] {
+                let (kept, left) = checked(&page, &printed, gone.clone());
+                let case = format!("the twin has {twin:?}, its cell {cell:?}, blocks that left {gone:?}");
+                assert_eq!(kept.is_some(), leaves, "{case}");
+                // The output is the text that is left and the rows of the table. ~keep
+                let paragraphs = kept.as_deref().unwrap_or(&page).iter().enumerate();
+                let mut output: Vec<String> = rows.iter().map(|row| row.join(" ")).collect();
+                output.extend(
+                    paragraphs
+                        .filter(|(index, _)| !left.contains(index))
+                        .flat_map(|(_, paragraph)| &paragraph.lines)
+                        .map(|line| line.segments[0].text.clone()),
+                );
+                let count = |text: &str| output.iter().filter(|line| line.contains(text)).count();
+                assert!(count("38") >= 2, "a number of the page is lost: {case}");
+                assert!(
+                    count("40") >= 1 && count(NOTE) == 1,
+                    "a line of the page is lost: {case}"
+                );
+                // Without its cell, the sign is gone only when its own block left. ~keep
+                let left_with_the_sign = gone.contains(&0) && twin == "< 38" && cell.is_empty();
+                assert_eq!(count("< 38") >= 1, !left_with_the_sign, "the sign of the page: {case}");
             }
         }
     }
@@ -807,7 +800,7 @@ fn a_line_that_holds_a_number_twice_leaves_beside_a_block_that_holds_it_once() {
 /// The rule in every case: a line leaves only when the output still holds, for each time that its words
 /// stand on the page, one copy with every sign. A page has the line and at most one twin. Each has the sign
 /// or not, OCR misses it or reads it with or without the sign, and its cell has the sign or not. The block
-/// of the twin has left or not. ~keep
+/// of the twin has left as a whole or not: which blocks leave is the answer of another check. ~keep
 #[test]
 fn a_line_leaves_only_when_the_output_holds_each_copy_with_every_sign() {
     /// Whether the sign is there: on the page, and in the read and in the cell unless OCR missed the line.
@@ -822,11 +815,10 @@ fn a_line_leaves_only_when_the_output_holds_each_copy_with_every_sign() {
     twins.extend(
         copies
             .iter()
-            .flat_map(|&twin| both.map(|in_table| Some((twin, in_table)))),
+            .flat_map(|&twin| both.map(|has_left| Some((twin, has_left)))),
     );
     let (mut blocks_taken, mut signs_lost_before) = (0, 0);
     for signed in ["< 38", "-38", "−38", "–38", "(38)", "38-", "38−", "38 %", "$38"] {
-        let is_before = signed.starts_with(['<', '-', '−', '–']);
         let hours = |sign: bool| if sign { signed } else { "38" };
         let text = |sign: bool| format!("Ada {} early", hours(sign));
         for &line in &copies {
@@ -842,27 +834,15 @@ fn a_line_leaves_only_when_the_output_holds_each_copy_with_every_sign() {
                 let inside: Vec<&str> = inside.iter().map(String::as_str).collect();
                 let printed = [table(&rows, &inside, &[NOTE])];
                 let first = twin.map_or("Dan 42 night".to_string(), |(twin, _)| text(twin.0));
-                let is_in_table = twin.is_some_and(|(_, in_table)| in_table);
-                let block_of_twin = if is_in_table { block_in_table } else { block };
                 let page = [
-                    block_of_twin(&[&first, "Cleo 41 noon"]),
+                    block(&[&first, "Cleo 41 noon"]),
                     block(&[&text(line.0), "Ben 40 late", NOTE]),
                 ];
-                let gone_before = taken_whole(&page, &printed[0]);
+                // A block leaves as a whole only when the table has its words. ~keep
                 let has_row = on_page.iter().any(|copy| copy.1.is_some());
-                let case = format!("{signed}: line {line:?}, twin and whether its block is in the table {twin:?}");
-                // The check of the block compares a sign before the number, and no other sign. ~keep
-                let has_cell = on_page.iter().any(|copy| copy.1.is_some_and(|(_, cell)| cell));
-                let lacks_sign = is_before && twin.is_some_and(|(twin, _)| twin.0) && !has_cell;
-                assert_eq!(
-                    gone_before.contains(&0),
-                    is_in_table && has_row && !lacks_sign,
-                    "the check of the block: {case}"
-                );
-                assert!(
-                    !gone_before.contains(&1),
-                    "the check of the block takes the line: {case}"
-                );
+                let has_left = has_row && twin.is_some_and(|(_, has_left)| has_left);
+                let gone_before: HashSet<usize> = has_left.then_some(0).into_iter().collect();
+                let case = format!("{signed}: line {line:?}, twin and whether its block has left {twin:?}");
                 blocks_taken += gone_before.len();
                 let (kept, gone) = checked(&page, &printed, gone_before.clone());
                 let left: Vec<String> = kept
@@ -878,7 +858,9 @@ fn a_line_leaves_only_when_the_output_holds_each_copy_with_every_sign() {
                 let line_left = kept
                     .as_ref()
                     .is_some_and(|kept| kept[1].lines.iter().all(|kept| kept.segments[0].text != text(line.0)));
-                if line_left {
+                // A block that left without a copy took its words before the rule ran. Each other word and sign of
+                // the page is in the output. ~keep
+                if line_left || !has_left {
                     let cells = |sign: bool| {
                         on_page
                             .iter()
@@ -886,8 +868,8 @@ fn a_line_leaves_only_when_the_output_holds_each_copy_with_every_sign() {
                             .count()
                     };
                     let with_sign = count(&left, true) + cells(true);
-                    // The check of the whole block does not compare this sign. It took the only copy with the sign,
-                    // and this line has none: the sign is not printed, with or without the line. ~keep
+                    // The block that left had the only copy with the sign, and this line has none: the sign is not
+                    // printed, with or without the line. ~keep
                     let is_lost_before =
                         gone_before.contains(&0) && twin.is_some_and(|(twin, _)| twin.0) && !line.0 && cells(true) == 0;
                     if is_lost_before {
@@ -915,9 +897,8 @@ fn a_line_leaves_only_when_the_output_holds_each_copy_with_every_sign() {
             }
         }
     }
-    // For each of the nine signs, 96 of the 100 pairs: OCR read at least one of the two copies. For the four
-    // signs before the number, 16 of these blocks stay, because no cell has the sign. ~keep
-    assert_eq!((blocks_taken, signs_lost_before), (800, 15));
+    // For each of the nine signs, 96 of the 100 pairs: OCR read at least one of the two copies. ~keep
+    assert_eq!((blocks_taken, signs_lost_before), (864, 27));
 }
 
 /// A known limit: a bracket before a word is often a note. When the table drops it, the line leaves without

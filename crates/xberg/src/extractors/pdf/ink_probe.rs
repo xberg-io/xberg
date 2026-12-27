@@ -49,6 +49,9 @@ const MIN_DISTINCT_LETTERS_IN_LONG_WORD: usize = 3;
 pub(super) struct ProbeOutcome {
     /// Pages whose ink contradicts their layer; the script rule must leave them to OCR.
     pub(super) contradicted: Vec<u32>,
+    /// The pages of `contradicted` whose read proved the layer wrong. A page that is read as a scan
+    /// only because it could not be read is not one of them. ~keep
+    pub(super) refuted: Vec<u32>,
     pub(super) warnings: Vec<crate::types::ProcessingWarning>,
     pub(super) reads: Option<std::sync::Arc<super::ocr::read_reuse::ProbeReads>>,
 }
@@ -470,14 +473,20 @@ fn judge_reads(
              had no scored words); their native text is kept."
         )));
     }
-    outcome.contradicted.extend(pages.iter().copied().filter(|page| {
-        page_text(probe.layer, probe.boundaries, *page)
-            .zip(reads.get(page))
-            .is_some_and(|(native, read)| {
-                read_is_confident(confidence.get(page).and_then(|c| c.score), probe.thresholds)
-                    && read_contradicts_layer(native, read)
-            })
-    }));
+    let refuted: Vec<u32> = pages
+        .iter()
+        .copied()
+        .filter(|page| {
+            page_text(probe.layer, probe.boundaries, *page)
+                .zip(reads.get(page))
+                .is_some_and(|(native, read)| {
+                    read_is_confident(confidence.get(page).and_then(|c| c.score), probe.thresholds)
+                        && read_contradicts_layer(native, read)
+                })
+        })
+        .collect();
+    outcome.contradicted.extend_from_slice(&refuted);
+    outcome.refuted.extend(refuted);
 }
 
 /// The config the probe reads with: suspected recognition noise is discarded whatever the caller
@@ -526,6 +535,48 @@ mod tests {
     fn a_confident_prose_read_in_another_script_contradicts_the_layer() {
         let layer = format!("\u{FFFD}{ARABIC}");
         assert!(read_contradicts_layer(&layer, ENGLISH));
+    }
+
+    #[test]
+    fn only_a_page_whose_read_proves_the_layer_wrong_is_refuted() {
+        let layer = format!("\u{FFFD}{ARABIC}");
+        let text = format!("{layer}{layer}");
+        let boundaries = [
+            PageBoundary {
+                byte_start: 0,
+                byte_end: layer.len(),
+                page_number: 1,
+            },
+            PageBoundary {
+                byte_start: layer.len(),
+                byte_end: text.len(),
+                page_number: 2,
+            },
+        ];
+        let config = ExtractionConfig::default();
+        let thresholds = crate::core::config::OcrQualityThresholds::default();
+        let probe = Probe {
+            layer: &text,
+            boundaries: &boundaries,
+            config: &config,
+            thresholds: &thresholds,
+        };
+        let reads = ahash::AHashMap::from([(1, ENGLISH.to_owned())]);
+        let confidence = ahash::AHashMap::from([(
+            1,
+            crate::types::page::PageOcrConfidence {
+                score: Some(0.95),
+                word_count: 17,
+                backend: "tesseract".to_owned(),
+            },
+        )]);
+        let mut outcome = ProbeOutcome {
+            contradicted: vec![2],
+            ..Default::default()
+        };
+        judge_reads(&probe, &[1], (&reads, &confidence), &mut outcome);
+        assert_eq!(outcome.contradicted, vec![2, 1]);
+        assert_eq!(outcome.refuted, vec![1], "the page that was not read is not refuted");
     }
 
     #[test]

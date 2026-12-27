@@ -15,9 +15,9 @@ use xberg_gliner::{Gliner, Parameters, RuntimeConfig, SessionHook, TextInput};
 
 use crate::Result;
 use crate::core::config::AccelerationConfig;
-use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
+use crate::inference::options::OnnxAccelerationCacheKey;
+use crate::models::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::models::{ModelFamily, ModelManifestEntry};
-use crate::ort_options::OnnxAccelerationCacheKey;
 use crate::types::entity::{Entity, EntityCategory};
 
 use super::backend::NerBackend;
@@ -132,7 +132,7 @@ pub fn download_model(name: &str, cache_dir: Option<PathBuf>) -> Result<PathBuf>
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn model_cached(name: Option<&str>, cache_dir: Option<&std::path::Path>) -> Result<bool> {
     let definition = resolve_model(&requested_model_name(name)?)?;
-    crate::model_download::hf_files_cached(
+    crate::models::download::hf_files_cached(
         GLINER_MODELS_REPO,
         &[definition.model_file, definition.tokenizer_file],
         Some(GLINER_MODELS_REVISION),
@@ -146,7 +146,7 @@ fn ensure_model(name: &str, cache_dir: Option<PathBuf>) -> Result<GlinerModelFil
     let checksums = load_gliner_checksums()?;
     let model_sha256 = required_checksum(&checksums, definition.model_file)?;
     let tokenizer_sha256 = required_checksum(&checksums, definition.tokenizer_file)?;
-    let model_path = crate::model_download::hf_resolve_file(
+    let model_path = crate::models::download::hf_resolve_file(
         GLINER_MODELS_REPO,
         definition.model_file,
         Some(GLINER_MODELS_REVISION),
@@ -154,7 +154,7 @@ fn ensure_model(name: &str, cache_dir: Option<PathBuf>) -> Result<GlinerModelFil
         Some(model_sha256),
     )
     .map_err(|error| gliner_download_error(definition, "model", &error))?;
-    let tokenizer_path = crate::model_download::hf_resolve_file(
+    let tokenizer_path = crate::models::download::hf_resolve_file(
         GLINER_MODELS_REPO,
         definition.tokenizer_file,
         Some(GLINER_MODELS_REVISION),
@@ -227,7 +227,7 @@ fn load_gliner_checksums() -> Result<HashMap<String, String>> {
 }
 
 fn parse_checksums(content: &str) -> Result<HashMap<String, String>> {
-    let entries = crate::model_download::parse_sha256_manifest(content)
+    let entries = crate::models::download::parse_sha256_manifest(content)
         .map_err(|e| crate::XbergError::validation(format!("Invalid GLiNER checksums file: {e}")))?;
     Ok(entries.into_iter().collect())
 }
@@ -276,7 +276,7 @@ fn backend_cache_key(
     let definition = resolve_model(&requested)?;
     Ok(GlineBackendCacheKey {
         model_id: definition.id.to_string(),
-        cache_root: crate::model_download::hf_cache_key(cache_dir),
+        cache_root: crate::models::download::hf_cache_key(cache_dir),
         thread_budget,
         acceleration: OnnxAccelerationCacheKey::new(acceleration),
     })
@@ -286,7 +286,7 @@ fn backend_cache_key(
 /// `XBERG_ORT_EP` names one. Under `auto` it stays on ONNX Runtime's default CPU provider, because
 /// a platform GPU provider that cannot compile the graph would fail NER with no CPU retry.
 fn registers_execution_provider(acceleration: Option<&AccelerationConfig>) -> bool {
-    crate::ort_discovery::resolve_execution_provider(acceleration) != crate::ExecutionProviderType::Auto
+    crate::inference::discovery::resolve_execution_provider(acceleration) != crate::ExecutionProviderType::Auto
 }
 
 /// Load a GLiNER model whose session uses the execution provider `acceleration` or `XBERG_ORT_EP`
@@ -300,14 +300,14 @@ fn load_gliner(
 ) -> xberg_gliner::Result<Gliner> {
     let acceleration = acceleration.cloned();
     let hook = SessionHook::new(move |builder| {
-        crate::ort_discovery::validate_execution_provider_override()
+        crate::inference::discovery::validate_execution_provider_override()
             .map_err(|error| ort::Error::new(error.to_string()))?;
         let builder = if registers_execution_provider(acceleration.as_ref()) {
-            crate::ort_discovery::apply_execution_providers(builder, acceleration.as_ref())?
+            crate::inference::discovery::apply_execution_providers(builder, acceleration.as_ref())?
         } else {
             builder
         };
-        crate::ort_options::apply_memory_options(builder, &crate::ort_options::ort_session_options())
+        crate::inference::options::apply_memory_options(builder, &crate::inference::options::ort_session_options())
     });
     let runtime = RuntimeConfig::default()
         .with_intra_threads(thread_budget)
@@ -409,7 +409,8 @@ impl GlineBackend {
     /// on first use. After this returns, inference is available without
     /// further network I/O.
     pub fn new(model_name: Option<&str>) -> Result<Self> {
-        let thread_budget = crate::ort_options::intra_thread_count(&crate::ort_options::ort_session_options());
+        let thread_budget =
+            crate::inference::options::intra_thread_count(&crate::inference::options::ort_session_options());
         Self::new_with_options(model_name, None, thread_budget, None)
     }
 
@@ -421,7 +422,7 @@ impl GlineBackend {
     ) -> Result<Self> {
         let requested = requested_model_name(model_name)?;
         let files = ensure_model(&requested, cache_dir.map(Path::to_path_buf))?;
-        crate::ort_discovery::ort_environment().map_err(|error| {
+        crate::inference::discovery::ort_environment().map_err(|error| {
             crate::XbergError::model_load(
                 "ner-gliner",
                 format!("Failed to initialise ONNX Runtime for GLiNER: {error}"),
@@ -459,7 +460,8 @@ pub(crate) fn get_or_init_backend_blocking(
     cache_dir: Option<&Path>,
     acceleration: Option<&AccelerationConfig>,
 ) -> Result<Arc<GlineBackend>> {
-    let thread_budget = crate::ort_options::intra_thread_count(&crate::ort_options::ort_session_options());
+    let thread_budget =
+        crate::inference::options::intra_thread_count(&crate::inference::options::ort_session_options());
     let key = backend_cache_key(model_name, cache_dir, thread_budget, acceleration)?;
     let model_id = key.model_id.clone();
 
@@ -492,7 +494,8 @@ pub async fn get_or_init_backend(
     if backend_requests::record(cache_dir, acceleration) {
         return Err(crate::XbergError::Other("GLiNER backend request recorded".to_string()));
     }
-    let thread_budget = crate::ort_options::intra_thread_count(&crate::ort_options::ort_session_options());
+    let thread_budget =
+        crate::inference::options::intra_thread_count(&crate::inference::options::ort_session_options());
     let key = backend_cache_key(model_name, cache_dir, thread_budget, acceleration)?;
     if let Some(backend) = BACKEND_CACHE.get(&key) {
         return Ok(backend);
@@ -982,7 +985,7 @@ mod tests {
     /// stale or missing artifacts.
     #[test]
     fn every_gliner_model_file_is_pinned_in_manifest() {
-        let manifest = crate::model_download::parse_sha256_manifest(GLINER_SHA256_MANIFEST).unwrap();
+        let manifest = crate::models::download::parse_sha256_manifest(GLINER_SHA256_MANIFEST).unwrap();
         assert_eq!(manifest.len(), 6, "expected exactly 6 pinned GLiNER artifacts");
         let pinned: std::collections::HashSet<&str> = manifest.iter().map(|(p, _)| p.as_str()).collect();
         for definition in GLINER_MODELS {
@@ -1222,7 +1225,7 @@ mod tests {
     #[cfg(not(feature = "cuda"))]
     #[test]
     fn an_explicit_provider_this_build_lacks_fails_the_model_load() {
-        if let Err(error) = crate::ort_discovery::ort_environment() {
+        if let Err(error) = crate::inference::discovery::ort_environment() {
             eprintln!("SKIP: ONNX Runtime not available ({error})");
             return;
         }

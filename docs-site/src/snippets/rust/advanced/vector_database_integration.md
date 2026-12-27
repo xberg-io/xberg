@@ -33,21 +33,19 @@ async fn extract_and_vectorize(
     let result = &output.results[0];
 
     let mut records = Vec::new();
-    if let Some(chunks) = &result.chunks {
-        for (index, chunk) in chunks.iter().enumerate() {
-            if let Some(embedding) = &chunk.embedding {
-                let mut metadata = std::collections::HashMap::new();
-                metadata.insert("document_id".to_string(), document_id.to_string());
-                metadata.insert("chunk_index".to_string(), index.to_string());
-                metadata.insert("content_length".to_string(), chunk.content.len().to_string());
+    for (index, chunk) in result.chunks.iter().enumerate() {
+        if let Some(embedding) = &chunk.embedding {
+            let mut metadata = std::collections::HashMap::new();
+            metadata.insert("document_id".to_string(), document_id.to_string());
+            metadata.insert("chunk_index".to_string(), index.to_string());
+            metadata.insert("content_length".to_string(), chunk.content.len().to_string());
 
-                records.push(VectorRecord {
-                    id: format!("{}_chunk_{}", document_id, index),
-                    content: chunk.content.clone(),
-                    embedding: embedding.clone(),
-                    metadata,
-                });
-            }
+            records.push(VectorRecord {
+                id: format!("{}_chunk_{}", document_id, index),
+                content: chunk.content.clone(),
+                embedding: embedding.clone(),
+                metadata,
+            });
         }
     }
 

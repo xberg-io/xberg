@@ -3401,7 +3401,7 @@ fn splice_formula_page(
                 );
                 crate::core::diagnostics::push_warning_deduped(
                     &mut splice.warnings,
-                    crate::ort_discovery::provider_failure_warning(
+                    crate::inference::discovery::provider_failure_warning(
                         "formula_recognition",
                         format!("formula recognition failed on page {page_number} ({error}); kept the page text"),
                         plan.layout.acceleration.as_ref(),

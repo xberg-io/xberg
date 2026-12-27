@@ -237,12 +237,12 @@ fn without_overdraws(pieces: Vec<Piece<'_>>) -> (Vec<Piece<'_>>, Vec<(usize, usi
 
 /// Raw baselines of snapped script spans.
 #[derive(Default)]
-struct RawBaselines(std::collections::HashMap<(u32, u32, u32), f32>);
+pub(super) struct RawBaselines(std::collections::HashMap<(u32, u32, u32), f32>);
 
 impl RawBaselines {
     /// Keyed by origin x, snapped baseline and size: aligned equations stacked on a page
     /// share script x positions, so x and size alone would mix their rows.
-    fn new(recorded: &[(f32, f32, f32, f32)]) -> Self {
+    pub(super) fn new(recorded: &[(f32, f32, f32, f32)]) -> Self {
         let mut baselines = std::collections::HashMap::with_capacity(recorded.len());
         for &(x, size, snapped, raw) in recorded {
             baselines
@@ -252,7 +252,7 @@ impl RawBaselines {
         Self(baselines)
     }
 
-    fn of(&self, span: &TextSpan) -> f32 {
+    pub(super) fn of(&self, span: &TextSpan) -> f32 {
         if self.0.is_empty() {
             return span.bbox.y;
         }

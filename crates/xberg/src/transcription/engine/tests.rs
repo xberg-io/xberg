@@ -47,7 +47,7 @@ impl Drop for RestoreSessions {
 #[serial_test::serial]
 fn transcription_sessions_pool_with_shared_weights_and_initializers() {
     let name = "transcription_sessions_pool_with_shared_weights_and_initializers";
-    if crate::ort_discovery::test_ort_environment(name).is_none() {
+    if crate::inference::discovery::test_ort_environment(name).is_none() {
         return;
     }
     let _restore = RestoreSessions(crate::ort_sessions_per_model());
@@ -56,7 +56,7 @@ fn transcription_sessions_pool_with_shared_weights_and_initializers() {
     let model_path = directory.path().join("tiny.onnx");
     std::fs::write(
         &model_path,
-        crate::ort_pool::test_support::tiny_initializer_model_bytes(8, 2.0),
+        crate::inference::pool::test_support::tiny_initializer_model_bytes(8, 2.0),
     )
     .unwrap();
     let pool = build_session_pool(&model_path, None).expect("a two-session pool must build");
@@ -75,7 +75,7 @@ fn transcription_sessions_pool_with_shared_weights_and_initializers() {
 #[test]
 fn an_explicit_provider_this_build_lacks_fails_the_engine_load() {
     let name = "an_explicit_provider_this_build_lacks_fails_the_engine_load";
-    if crate::ort_discovery::test_ort_environment(name).is_none() {
+    if crate::inference::discovery::test_ort_environment(name).is_none() {
         return;
     }
     let directory = tempfile::tempdir().unwrap();
@@ -107,7 +107,7 @@ impl Drop for RestoreOptions {
 #[serial_test::serial]
 fn sessions_build_with_every_combination_of_memory_options() {
     let name = "sessions_build_with_every_combination_of_memory_options";
-    if crate::ort_discovery::test_ort_environment(name).is_none() {
+    if crate::inference::discovery::test_ort_environment(name).is_none() {
         return;
     }
     let _restore = RestoreOptions(crate::ort_session_options());
@@ -120,10 +120,10 @@ fn sessions_build_with_every_combination_of_memory_options() {
             cpu_arena,
             max_threads: None,
         });
-        crate::ort_options::APPLIED_MEMORY_OPTIONS.with(|applied| applied.borrow_mut().clear());
+        crate::inference::options::APPLIED_MEMORY_OPTIONS.with(|applied| applied.borrow_mut().clear());
         let pool = build_session_pool(&paths.encoder, None).expect("a session must build");
         assert!(!pool.acquire().inputs().is_empty());
-        let applied = crate::ort_options::APPLIED_MEMORY_OPTIONS.with(|applied| applied.take());
+        let applied = crate::inference::options::APPLIED_MEMORY_OPTIONS.with(|applied| applied.take());
         assert_eq!(applied, vec![(memory_pattern, cpu_arena)]);
     }
 }
@@ -132,7 +132,7 @@ fn sessions_build_with_every_combination_of_memory_options() {
 #[serial_test::serial]
 fn a_session_that_owns_its_threads_takes_max_threads() {
     let name = "a_session_that_owns_its_threads_takes_max_threads";
-    if crate::ort_discovery::test_ort_environment(name).is_none() {
+    if crate::inference::discovery::test_ort_environment(name).is_none() {
         return;
     }
     let _restore = RestoreOptions(crate::ort_session_options());
@@ -144,16 +144,63 @@ fn a_session_that_owns_its_threads_takes_max_threads() {
     });
     let directory = tempfile::tempdir().unwrap();
     let paths = WhisperEngine::tiny_model_paths(directory.path()).expect("tiny model files");
-    crate::ort_discovery::SESSION_THREADS_APPLIED.with(|cell| cell.set(None));
+    crate::inference::discovery::SESSION_THREADS_APPLIED.with(|cell| cell.set(None));
 
     let pool = build_session_pool(&paths.encoder, None).expect("a session must build");
 
     assert!(!pool.acquire().inputs().is_empty());
-    let own_threads = (!crate::ort_discovery::shared_thread_pool_active()).then_some(requested);
+    let own_threads = (!crate::inference::discovery::shared_thread_pool_active()).then_some(requested);
     assert_eq!(
-        crate::ort_discovery::SESSION_THREADS_APPLIED.with(|cell| cell.get()),
+        crate::inference::discovery::SESSION_THREADS_APPLIED.with(|cell| cell.get()),
         own_threads
     );
+}
+
+#[test]
+fn a_whisper_load_first_sizes_the_shared_pool_from_max_threads() {
+    const CHILD: &str = "XBERG_WHISPER_POOL_SIZE_CHILD";
+    let name = "a_whisper_load_first_sizes_the_shared_pool_from_max_threads";
+    // The pool is sized once per process, so only a fresh process can show which value sized it. ~keep
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().expect("locate the test executable"))
+            .args([
+                "--exact",
+                &format!("transcription::engine::tests::{name}"),
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .expect("run the isolated pool size test");
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"),
+            "isolated test failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    }
+    #[cfg(ort_dynamic_discovery)]
+    if let Err(error) = crate::inference::discovery::preload_ort_runtime() {
+        assert!(
+            std::env::var_os("XBERG_REQUIRE_TRACT_PARITY").is_none(),
+            "ONNX Runtime cannot be loaded for {name}: {error}"
+        );
+        eprintln!("SKIP: ONNX Runtime not available ({error}): {name}");
+        return;
+    }
+    let budget = crate::core::config::concurrency::resolve_thread_budget(None);
+    let requested: usize = if budget == 2 { 3 } else { 2 };
+    crate::set_ort_session_options(&crate::OrtSessionOptions {
+        max_threads: Some(i32::try_from(requested).expect("fits")),
+        ..Default::default()
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let paths = WhisperEngine::tiny_model_paths(directory.path()).expect("tiny model files");
+
+    let pool = build_session_pool(&paths.encoder, None).expect("a session must build");
+
+    assert!(!pool.acquire().inputs().is_empty());
+    assert_eq!(crate::inference::discovery::shared_thread_pool_size(), Some(requested));
 }
 
 #[test]
@@ -370,11 +417,11 @@ fn tiny_whisper_engine(owner_pid: Option<u32>) -> Option<WhisperEngine> {
     let mel_frontend =
         LogMelFrontend::new(WHISPER_SAMPLE_RATE, WHISPER_N_FFT, WHISPER_HOP_LENGTH, 80).expect("mel frontend");
     Some(WhisperEngine {
-        encoder: crate::ort_pool::SessionPool::with_pid_sessions(vec![session(owner_pid)?]),
-        decoder: Arc::new(crate::ort_pool::SessionPool::with_pid_sessions(vec![session(
+        encoder: crate::inference::pool::SessionPool::with_pid_sessions(vec![session(owner_pid)?]),
+        decoder: Arc::new(crate::inference::pool::SessionPool::with_pid_sessions(vec![session(
             owner_pid,
         )?])),
-        decoder_with_past: Arc::new(crate::ort_pool::SessionPool::with_pid_sessions(vec![session(
+        decoder_with_past: Arc::new(crate::inference::pool::SessionPool::with_pid_sessions(vec![session(
             owner_pid,
         )?])),
         tokenizer,

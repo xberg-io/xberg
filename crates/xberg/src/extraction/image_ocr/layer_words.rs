@@ -14,7 +14,7 @@ use xberg_native_pdf::geometry::Rect;
 use xberg_native_pdf::layout::{TextSpan, Word};
 
 use super::WordBoxes;
-use super::read_union::{Extent, applied_turn, extent, raster_size, word_key};
+use super::read_union::{Extent, applied_turn, extent, raster_size, takes_place, word_key};
 use crate::extraction::value_signs::{sign_of, value_signs};
 use crate::pdf::native::math_latex::glyphs::spell_glyph;
 use crate::rendering::common::is_body_element;
@@ -590,8 +590,37 @@ impl Held {
         } else {
             runs::copies_in_line_boxes(&read_words, &copies)
         };
+        let Some(found) = found else {
+            return Self::by_own_place(words, &copies, printed);
+        };
         for ((key, _), copy) in words.into_iter().zip(found) {
             let is_printed = copy.map_or(Printed::No, |copy| printed[copies[copy].on_page]);
+            held.entry(key).or_default().push_back(is_printed);
+        }
+        Self::ByPlace(held)
+    }
+
+    /// Each of `words` takes any copy that overlaps it. The words beside it do not count, so this needs no
+    /// search. For a read with too many equal words. ~keep
+    fn by_own_place(words: Vec<(String, Extent)>, copies: &[&LayerWord], printed: &[Printed]) -> Self {
+        let mut on_paper: HashMap<&str, Vec<Extent>> = HashMap::new();
+        let mut unknown: HashMap<&str, Vec<Extent>> = HashMap::new();
+        for copy in copies {
+            let free = match printed[copy.on_page] {
+                Printed::Unknown => &mut unknown,
+                _ => &mut on_paper,
+            };
+            free.entry(&copy.key).or_default().push(copy.place);
+        }
+        let mut held: HashMap<String, VecDeque<Printed>> = HashMap::new();
+        for (key, place) in words {
+            let is_printed = if takes_place(on_paper.get_mut(key.as_str()), &place) {
+                Printed::Yes
+            } else if takes_place(unknown.get_mut(key.as_str()), &place) {
+                Printed::Unknown
+            } else {
+                Printed::No
+            };
             held.entry(key).or_default().push_back(is_printed);
         }
         Self::ByPlace(held)
@@ -928,6 +957,79 @@ mod tests {
             &layer,
             &printed_in_blocks(&layer.on_page, vec![block]),
         )
+    }
+
+    /// The lines of `count` words in rows of eight, as the read and the layer of a page hold them.
+    fn rows_of(count: usize, word: impl Fn(usize) -> String) -> Vec<String> {
+        let words: Vec<String> = (0..count).map(word).collect();
+        words.chunks(8).map(|row| row.join(" ")).collect()
+    }
+
+    /// Whether `count` words in rows of fifty are matched, each with the box of `place` in the read and in
+    /// the layer.
+    fn is_matched(count: usize, word: impl Fn(usize) -> String, place: impl Fn(usize) -> Extent) -> bool {
+        let layer: Vec<LayerWord> = (0..count)
+            .map(|index| LayerWord {
+                key: word(index),
+                place: place(index),
+                along: 0,
+                line: index / 50,
+                on_page: index,
+            })
+            .collect();
+        let read: Vec<runs::ReadWord<'_>> = layer
+            .iter()
+            .map(|word| runs::ReadWord {
+                key: &word.key,
+                place: word.place,
+                line: Some(word.line),
+            })
+            .collect();
+        let copies: Vec<&LayerWord> = layer.iter().collect();
+        runs::copies_of(&read, &copies).is_some()
+    }
+
+    /// Without the count of one kind of work, one of these reads is matched.
+    #[test]
+    fn a_read_with_too_many_equal_words_is_not_matched() {
+        let apart = |index: usize| -> Extent {
+            let (left, top) = ((index % 50) as f64, (index / 50) as f64);
+            [left + 0.1, top + 0.1, left + 0.9, top + 0.9]
+        };
+        let one_box = |_: usize| -> Extent { [0.1, 0.1, 0.9, 0.9] };
+        let total = |_: usize| "total".to_string();
+        let of_twenty_signs = |index: usize| ["%", "$", "+", "<", ">"][index % 5].repeat(index / 5 % 4 + 1);
+        assert!(is_matched(800, total, apart), "a table with 800 equal values");
+        assert!(is_matched(800, total, one_box), "800 equal words in one box");
+        assert!(!is_matched(5_000, total, apart), "the pairs of a word and a copy");
+        assert!(!is_matched(2_000, total, one_box), "the steps back over a run");
+        assert!(
+            !is_matched(8_000, of_twenty_signs, apart),
+            "the pairs that can follow each other"
+        );
+    }
+
+    /// The middle of each word lies below its copy, and a read with too many equal words has no runs. Its
+    /// words and signs then leave where they overlap a copy.
+    #[test]
+    fn a_read_with_too_many_equal_words_repeats_no_row_and_loses_no_new_word_or_sign() {
+        let word = |index: usize| {
+            if index % 8 == 1 {
+                "%".to_string()
+            } else {
+                "0".to_string()
+            }
+        };
+        let mut lines = rows_of(5_600, word);
+        lines[300] = "left 5 40 right".to_string();
+        let held = lines.join("\n");
+        let held: Vec<&str> = held.lines().collect();
+        let low = |_: usize, [left, top, width, _]: [u32; 4]| [left, top + 60, width, 28];
+        assert_eq!(new_with_boxes(&held.join("\n"), &held, low), "");
+        for (read, new) in [("left 5 61 right", "61"), ("< 5 40 %", "< 5 40 %")] {
+            lines[300] = read.to_string();
+            assert_eq!(new_with_boxes(&lines.join("\n"), &held, low), new);
+        }
     }
 
     /// What `text`, read without boxes, adds to a layer that holds `lines`.

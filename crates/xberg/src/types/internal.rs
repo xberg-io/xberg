@@ -39,6 +39,14 @@ pub use element_id::InternalElementId;
 /// Plain output leaves it out: it describes the paragraph, it is not text of the paragraph.
 pub(crate) const STYLE_NAME_ATTRIBUTE: &str = "style_name";
 
+/// Marks an empty paragraph that stands for a thematic break (`<hr>`). Markdown and Djot write the
+/// break; plain output and the document structure hold nothing for it.
+pub(crate) const THEMATIC_BREAK_ATTRIBUTE: &str = "xberg:internal:thematic-break";
+/// The state of a list item's task checkbox: `checked` or `unchecked`.
+pub(crate) const TASK_STATE_ATTRIBUTE: &str = "xberg:internal:task-state";
+/// The title of the picture an image element stands for.
+pub(crate) const IMAGE_TITLE_ATTRIBUTE: &str = "xberg:internal:image-title";
+
 /// The one-based heading level the source declares, on a heading whose `level` was capped at 6.
 pub(crate) const SOURCE_HEADING_LEVEL_ATTRIBUTE: &str = "source_heading_level";
 pub(crate) const MARKDOWN_PLAIN_TEXT_ATTRIBUTE: &str = "xberg:internal:markdown-plain-text";
@@ -137,6 +145,79 @@ pub(crate) struct MarkdownInlineImage {
     /// The `InternalDocument::images` index of a picture decoded from a data URI, which `url`
     /// then names as a file.
     pub(crate) picture: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) title: Option<String>,
+    /// The address and title of a link around the picture alone, which no text annotation can say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) link: Option<(String, Option<String>)>,
+}
+
+/// The name of the annotation over a `![alt](url)` in a table cell, whose value is the JSON
+/// [`MarkdownInlineImage`] of the picture: a cell has no attribute to hold it.
+const PICTURE_ANNOTATION: &str = "xberg.picture";
+
+/// The annotation that makes the renderings write `picture` in place of the text it covers.
+#[cfg(feature = "html")]
+pub(crate) fn picture_annotation(picture: &MarkdownInlineImage) -> super::document_structure::AnnotationKind {
+    super::document_structure::AnnotationKind::Custom {
+        name: PICTURE_ANNOTATION.to_string(),
+        value: Some(serde_json::to_string(picture).expect("a picture is always serialisable")),
+    }
+}
+
+/// The picture of a [`picture_annotation`].
+pub(crate) fn annotated_picture(kind: &super::document_structure::AnnotationKind) -> Option<MarkdownInlineImage> {
+    let super::document_structure::AnnotationKind::Custom { name, value } = kind else {
+        return None;
+    };
+    (name == PICTURE_ANNOTATION)
+        .then(|| value.as_deref().and_then(|value| serde_json::from_str(value).ok()))
+        .flatten()
+}
+
+/// The name of the annotation over an inline tag the caller asked to keep. Markdown and Djot
+/// write the text it covers as it stands.
+const RAW_INLINE_ANNOTATION: &str = "xberg.raw-inline";
+
+/// The name of the annotation beside the underline of an `<ins>`, which Djot has a mark for.
+const INSERTED_ANNOTATION: &str = "xberg.inserted";
+
+#[cfg(feature = "html")]
+pub(crate) fn raw_inline_annotation() -> super::document_structure::AnnotationKind {
+    super::document_structure::AnnotationKind::Custom {
+        name: RAW_INLINE_ANNOTATION.to_string(),
+        value: None,
+    }
+}
+
+#[cfg(feature = "html")]
+pub(crate) fn inserted_annotation() -> super::document_structure::AnnotationKind {
+    super::document_structure::AnnotationKind::Custom {
+        name: INSERTED_ANNOTATION.to_string(),
+        value: None,
+    }
+}
+
+pub(crate) fn is_raw_inline_annotation(kind: &super::document_structure::AnnotationKind) -> bool {
+    matches!(kind, super::document_structure::AnnotationKind::Custom { name, .. } if name == RAW_INLINE_ANNOTATION)
+}
+
+pub(crate) fn is_inserted_annotation(kind: &super::document_structure::AnnotationKind) -> bool {
+    matches!(kind, super::document_structure::AnnotationKind::Custom { name, .. } if name == INSERTED_ANNOTATION)
+}
+
+/// The HTML that a raw-inline annotation over `span` writes. A span that no longer reads as
+/// markup, as after its text was rewritten, is written as text.
+pub(crate) fn raw_inline<'t>(span: &'t str, kind: &super::document_structure::AnnotationKind) -> Option<&'t str> {
+    (is_raw_inline_annotation(kind) && span.starts_with('<') && span.ends_with('>')).then_some(span)
+}
+
+/// A raw-inline span as the Markdown writer spells it: a line end or a `|` would end the heading
+/// or the table cell around the tag.
+pub(crate) fn raw_inline_markdown(html: &str) -> String {
+    html.replace("\r\n", " ")
+        .replace(['\r', '\n'], " ")
+        .replace('|', "&#124;")
 }
 
 /// Set on an admonition element whose body is the block elements that follow it, as a
@@ -234,15 +315,13 @@ pub struct InternalDocument {
     #[serde(skip)]
     pub ocr_text_pages: Vec<u32>,
 
-    /// Content that the element renderers did not produce.
-    ///
-    /// Extractors whose markup comes from their own converter set it (HTML and EPUB take it from
-    /// html-to-markdown), and it is returned when the requested format matches
-    /// `metadata.output_format`. `From<ExtractedDocument>` also sets it, to carry the text of a
-    /// plugin result that has no elements.
-    ///
-    /// The elements come from a separate walk of the source, so the two can differ in markup.
-    pub pre_rendered_content: Option<String>,
+    /// The content of a plugin result, which has no elements. Only
+    /// `From<ExtractedDocument>` sets it for a plugin; no built-in extractor does. It is the
+    /// plain `content`, and the formatted content when the requested format matches
+    /// `metadata.output_format`. Not on the wire.
+    #[doc(hidden)]
+    #[serde(skip)]
+    pub supplied_content: Option<String>,
 
     /// Pre-built OCR element list (set by extractors that have direct access to
     /// bounding-box element data alongside a separately produced coherent text).
@@ -351,6 +430,11 @@ pub struct InternalDocument {
     #[serde(skip)]
     pub table_anchors: bool,
 
+    /// The markup choices of the Markdown and Djot renderers. Set by an extractor whose source
+    /// options name them; the default changes nothing.
+    #[serde(skip)]
+    pub render_settings: super::render_settings::RenderSettings,
+
     /// Typed per-page PDF MediaBox coordinate frames, folded into
     /// `Metadata::additional["pdf_page_coordinate_frames"]` when the result is derived.
     /// Not carried on the plugin-bridge JSON wire (`#[serde(skip)]`); the additional key
@@ -397,13 +481,13 @@ impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
     /// Conversion used at FFI/trait-bridge boundaries where a foreign-language plugin
     /// returns the public `ExtractedDocument` shape but the canonical Rust trait
     /// signature requires an `InternalDocument`. The text content is stashed in
-    /// `pre_rendered_content` so the pipeline returns it verbatim instead of trying
+    /// `supplied_content` so the pipeline returns it verbatim instead of trying
     /// to re-render from a non-existent element tree.
     ///
     /// Every field with an exact `InternalDocument` destination is carried over. The
     /// conversion is still lossy for the derived-only parts of the public shape — the
     /// flat element list, the relationship graph, and `DocumentStructure` cannot be
-    /// reconstructed from `ExtractedDocument`, which is why `pre_rendered_content`
+    /// reconstructed from `ExtractedDocument`, which is why `supplied_content`
     /// carries the text.
     fn from(result: crate::types::extraction::ExtractedDocument) -> Self {
         let extraction_method = result.extraction_method;
@@ -453,7 +537,7 @@ impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
         doc.form_fields = result.form_fields;
         doc.formulas = result.formulas;
         doc.code_intelligence = result.code_intelligence;
-        doc.pre_rendered_content = if result.content.is_empty() {
+        doc.supplied_content = if result.content.is_empty() {
             None
         } else {
             Some(result.content)
@@ -581,7 +665,7 @@ impl InternalDocument {
             annotations: None,
             prebuilt_pages: None,
             ocr_text_pages: Vec::new(),
-            pre_rendered_content: None,
+            supplied_content: None,
             prebuilt_ocr_elements: None,
             llm_usage: None,
             revisions: None,
@@ -592,6 +676,7 @@ impl InternalDocument {
             page_marker_format: None,
             page_numbers: Vec::new(),
             table_anchors: false,
+            render_settings: super::render_settings::RenderSettings::default(),
             form_fields: Vec::new(),
             formulas: Vec::new(),
             recorded_formulas: Vec::new(),
@@ -929,6 +1014,56 @@ impl InternalElement {
             .insert(SUPPRESS_IMAGE_OCR_RENDER_ATTRIBUTE.to_string(), "true".to_string());
     }
 
+    /// The element of a thematic break.
+    pub fn thematic_break() -> Self {
+        let mut element = Self::text(ElementKind::Paragraph, "", 0);
+        element.set_attribute(THEMATIC_BREAK_ATTRIBUTE, "true");
+        element
+    }
+
+    /// Whether this element is a [`thematic_break`](Self::thematic_break).
+    pub(crate) fn is_thematic_break(&self) -> bool {
+        self.kind == ElementKind::Paragraph && self.attribute(THEMATIC_BREAK_ATTRIBUTE).is_some()
+    }
+
+    /// Give a list item a task checkbox.
+    pub fn set_task_state(&mut self, checked: bool) {
+        self.set_attribute(TASK_STATE_ATTRIBUTE, if checked { "checked" } else { "unchecked" });
+    }
+
+    /// Whether a list item's task checkbox is checked; `None` without a checkbox.
+    pub(crate) fn task_state(&self) -> Option<bool> {
+        task_state_from_attributes(self.attributes.as_ref())
+    }
+
+    /// Give an image element the title of its picture.
+    pub fn set_image_title(&mut self, title: impl Into<String>) {
+        let title = title.into();
+        if !title.is_empty() {
+            self.set_attribute(IMAGE_TITLE_ATTRIBUTE, title);
+        }
+    }
+
+    /// The title of the picture this image element stands for.
+    pub(crate) fn image_title(&self) -> Option<&str> {
+        self.attribute(IMAGE_TITLE_ATTRIBUTE)
+    }
+
+    /// Keep each `\n` of this paragraph, list item or table as a hard line break.
+    pub fn set_hard_line_breaks(&mut self) {
+        self.set_attribute(HARD_LINE_BREAKS_ATTRIBUTE, "true");
+    }
+
+    fn set_attribute(&mut self, key: &str, value: impl Into<String>) {
+        self.attributes
+            .get_or_insert_with(AHashMap::new)
+            .insert(key.to_string(), value.into());
+    }
+
+    fn attribute(&self, key: &str) -> Option<&str> {
+        self.attributes.as_ref()?.get(key).map(String::as_str)
+    }
+
     /// Whether renderers should include nested OCR text for this image element.
     pub(crate) fn should_render_image_ocr(&self) -> bool {
         !self
@@ -1087,6 +1222,19 @@ pub(crate) fn is_internal_only_attribute(key: &str) -> bool {
         || key == MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE
         || key == KML_FIELD_NAME_ATTRIBUTE
         || key == DOC_NESTED_TABLE_PARENT_ATTRIBUTE
+        || key == THEMATIC_BREAK_ATTRIBUTE
+        || key == TASK_STATE_ATTRIBUTE
+        || key == IMAGE_TITLE_ATTRIBUTE
+        || key == PICTURE_PLACEHOLDER_ATTRIBUTE
+}
+
+/// [`InternalElement::task_state`], for renderers that hold an element's attributes alone.
+pub(crate) fn task_state_from_attributes(attributes: Option<&AHashMap<String, String>>) -> Option<bool> {
+    match attributes?.get(TASK_STATE_ATTRIBUTE)?.as_str() {
+        "checked" => Some(true),
+        "unchecked" => Some(false),
+        _ => None,
+    }
 }
 
 /// [`InternalElement::list_item_source_label`], for renderers that flatten an

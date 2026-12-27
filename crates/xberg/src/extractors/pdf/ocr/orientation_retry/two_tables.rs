@@ -12,7 +12,9 @@ use crate::types::{BoundingBox, ExtractedDocument, OcrBoundingGeometry, OcrEleme
 
 const MAX_CELLS: usize = 1024;
 use crate::ocr::tesseract_backend::orientation_evidence::{MAX_BYTES, MAX_WORDS};
-const MAX_WORK: usize = MAX_WORDS * MAX_CELLS;
+/// Two reads are compared, each already capped at [`MAX_WORDS`] captured words. ~keep
+const MAX_PAIR_WORDS: usize = MAX_WORDS * 2;
+const MAX_WORK: usize = MAX_PAIR_WORDS * MAX_CELLS;
 const PROSE_WORK_PASSES: usize = 3;
 
 pub(super) fn complete_text(
@@ -105,7 +107,7 @@ fn plain_page_payload(result: &ExtractedDocument) -> bool {
                 && doc.revisions.is_none()
                 && doc.prebuilt_pages.is_none()
                 && doc.prebuilt_ocr_elements.is_none()
-                && doc.pre_rendered_content.is_none()
+                && doc.supplied_content.is_none()
         })
 }
 
@@ -153,7 +155,7 @@ fn remaining_work(
     limits: &SecurityLimits,
 ) -> Option<usize> {
     let elements = words.len().saturating_add(primary.len());
-    if elements > MAX_WORDS {
+    if elements > MAX_PAIR_WORDS {
         return None;
     }
     let mut bytes = reads
@@ -314,7 +316,7 @@ fn primary_inside_tables(
             if !super::recognition::protected(word, thresholds, minimum_protected_length(thresholds)) {
                 return true;
             }
-            rotated.iter().any(|b| contains(*b, rect))
+            rotated.iter().any(|table| reads_within(*table, rect))
                 || claim_primary_prose(word, rect, prose, dims, correction, &mut used)
         })
 }
@@ -490,6 +492,20 @@ fn minimum_protected_length(thresholds: &OcrQualityThresholds) -> usize {
 
 fn contains(outer: BoundingBox, inner: BoundingBox) -> bool {
     outer.x0 <= inner.x0 && inner.x1 <= outer.x1 && outer.y0 <= inner.y0 && inner.y1 <= outer.y1
+}
+
+/// Whether the page's own read has a word in `table`, whose box is the hull of the words of the turned read.
+/// The two reads can place one edge a few pixels apart, so the word can reach over it by a quarter of its
+/// shorter side. ~keep
+fn reads_within(table: BoundingBox, word: BoundingBox) -> bool {
+    let slack = (word.x1 - word.x0).min(word.y1 - word.y0) / 4.0;
+    let grown = BoundingBox {
+        x0: table.x0 - slack,
+        y0: table.y0 - slack,
+        x1: table.x1 + slack,
+        y1: table.y1 + slack,
+    };
+    contains(grown, word)
 }
 
 fn original_frame(bbox: BoundingBox, dims: (u32, u32), correction: u16) -> BoundingBox {
@@ -754,13 +770,21 @@ mod tests {
         }
     }
 
+    /// The acceptance counts a word inside the outline of a table, or a little over its edge, as covered.
+    /// Neither word has a cell (#5162).
     #[test]
-    fn a_page_whose_two_reads_accept_the_turned_read_prints_the_turned_read_alone() {
+    fn a_missed_word_prints_after_its_table_when_both_reads_accept_the_turned_read() {
         let (candidate, _) = two_table_candidate();
-        let primary = both_reads(vec![sideways_word("107", ON_CELL), sideways_word("482", GAP)], vec![]);
-        let selected = select(candidate.clone(), primary);
-        assert!(adopted(&selected));
-        assert_eq!(selected.content, candidate.content);
+        // The upper table ends at 180, and the second word at 182.
+        for place in [GAP, [172, 80]] {
+            let primary = both_reads(vec![sideways_word("107", ON_CELL), sideways_word("482", place)], vec![]);
+            let selected = select(candidate.clone(), primary);
+            assert!(adopted(&selected));
+            assert_eq!(selected.content, format!("{UPPER}\n\n482\n\n{UPPER}"), "{place:?}");
+            for (table, turned) in selected.tables.iter().zip(&candidate.tables) {
+                assert_eq!(table.cells, turned.cells, "no cell changes");
+            }
+        }
     }
 
     #[test]
@@ -1072,6 +1096,27 @@ mod tests {
         assert_eq!(prove(&primary), None);
     }
 
+    /// The noise word `AM` of a page on its side reached 3 pixels over the edge of a table and refused the
+    /// 400 words of the turned read.
+    #[test]
+    fn a_word_that_reaches_a_little_over_a_table_edge_is_a_word_of_the_table() {
+        let bbox = |x0, y0, x1, y1| BoundingBox { x0, y0, x1, y1 };
+        let table = bbox(1808.0, 572.0, 2984.0, 2392.0);
+        assert!(reads_within(table, bbox(2892.0, 1213.0, 2987.0, 1255.0)));
+        assert!(
+            !reads_within(table, bbox(2902.0, 1213.0, 2997.0, 1255.0)),
+            "13 of 42 pixels"
+        );
+        assert!(
+            !reads_within(table, bbox(2990.0, 1213.0, 3085.0, 1255.0)),
+            "beside the table"
+        );
+        assert!(
+            !reads_within(table, bbox(2000.0, 520.0, 2095.0, 562.0)),
+            "above the table"
+        );
+    }
+
     #[test]
     fn table_boxes_must_have_positive_vertical_separation() {
         let (mut candidate, _) = two_table_candidate();
@@ -1145,7 +1190,8 @@ mod tests {
                 .unwrap()
         };
         let accepted = select(&Default::default());
-        assert_eq!(accepted.content, candidate.content);
+        // The turned read has no word at the place of the upright "49", so that word is kept.
+        assert_eq!(accepted.content, format!("{UPPER}\n\n{UPPER}\n\n49"));
         assert_eq!(accepted.tables.len(), 2);
         let tight = crate::core::config::OcrConfig {
             security_limits: Some(SecurityLimits {
@@ -1439,6 +1485,24 @@ mod tests {
             prove(&tight),
             None,
             "one work unit of prose work short must refuse the read"
+        );
+    }
+
+    #[test]
+    fn two_reads_each_within_the_capture_word_bound_fit_the_work_budget() {
+        let (candidate, primary) = two_table_candidate();
+        let words = vec![candidate.ocr_elements[0].clone(); MAX_WORDS - 10];
+        let primary_words = vec![primary.ocr_elements[0].clone(); MAX_WORDS - 10];
+        assert!(words.len() + primary_words.len() > MAX_WORDS);
+        assert!(
+            remaining_work(
+                [&candidate.tables[0], &candidate.tables[1]],
+                [&candidate, &primary],
+                &words,
+                &primary_words,
+                &Default::default(),
+            )
+            .is_some()
         );
     }
 

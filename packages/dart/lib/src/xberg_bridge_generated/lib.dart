@@ -452,6 +452,42 @@ Future<List<Float64List>> embedTextsAsync({
   role: role,
 );
 
+/// Score a query against a document using ColBERT's MaxSim operator: for each
+/// query token vector, take the maximum dot product against any document
+/// token vector, then sum across query tokens.
+///
+/// Returns `0.0` if `query` and `doc` have mismatched dimensionality, if either
+/// has zero tokens, or if either is not well-formed per
+/// `MultiVectorEmbedding.is_well_formed` (its `data` length does not match
+/// `num_tokens * dim`).
+///
+/// Pure CPU primitive — available without ONNX Runtime.
+Future<double> maxSimScore({
+  required MultiVectorEmbedding query,
+  required MultiVectorEmbedding doc,
+}) => RustLib.instance.api.crateMaxSimScore(query: query, doc: doc);
+
+/// Rank a set of documents against a query by MaxSim score, descending.
+///
+/// Mirrors the sort/truncate shape of `crate.reranking`'s `build_results`,
+/// minus top-k truncation (callers slice the returned `Vec` themselves).
+///
+/// Pure CPU primitive — available without ONNX Runtime.
+Future<List<LateInteractionMatch>> maxSimRank({
+  required MultiVectorEmbedding query,
+  required List<MultiVectorEmbedding> docs,
+}) => RustLib.instance.api.crateMaxSimRank(query: query, docs: docs);
+
+/// Probe the backends and settings in `config` and report what will actually
+/// execute on this host.
+///
+/// Also checks the runtime libraries, cached models and LLM credentials the
+/// configuration needs, and that the cache base is writable (a temporary file is
+/// created and removed). Runs no downloads and no billable API calls. Backends that are not compiled
+/// in or whose models are not cached report `Skip` rather than failing.
+Future<DoctorReport> doctor({required ExtractionConfig config}) =>
+    RustLib.instance.api.crateDoctor(config: config);
+
 /// Set the `OrtSessionOptions` used for ONNX sessions built from now on.
 ///
 /// When the options actually change, the embedding, reranking, sparse-embedding,
@@ -488,42 +524,6 @@ Future<PlatformInt64> ortSessionsPerModel() =>
 /// The `OrtSessionOptions` currently in effect.
 Future<OrtSessionOptions> ortSessionOptions() =>
     RustLib.instance.api.crateOrtSessionOptions();
-
-/// Score a query against a document using ColBERT's MaxSim operator: for each
-/// query token vector, take the maximum dot product against any document
-/// token vector, then sum across query tokens.
-///
-/// Returns `0.0` if `query` and `doc` have mismatched dimensionality, if either
-/// has zero tokens, or if either is not well-formed per
-/// `MultiVectorEmbedding.is_well_formed` (its `data` length does not match
-/// `num_tokens * dim`).
-///
-/// Pure CPU primitive — available without ONNX Runtime.
-Future<double> maxSimScore({
-  required MultiVectorEmbedding query,
-  required MultiVectorEmbedding doc,
-}) => RustLib.instance.api.crateMaxSimScore(query: query, doc: doc);
-
-/// Rank a set of documents against a query by MaxSim score, descending.
-///
-/// Mirrors the sort/truncate shape of `crate.reranking`'s `build_results`,
-/// minus top-k truncation (callers slice the returned `Vec` themselves).
-///
-/// Pure CPU primitive — available without ONNX Runtime.
-Future<List<LateInteractionMatch>> maxSimRank({
-  required MultiVectorEmbedding query,
-  required List<MultiVectorEmbedding> docs,
-}) => RustLib.instance.api.crateMaxSimRank(query: query, docs: docs);
-
-/// Probe the backends and settings in `config` and report what will actually
-/// execute on this host.
-///
-/// Also checks the runtime libraries, cached models and LLM credentials the
-/// configuration needs, and that the cache base is writable (a temporary file is
-/// created and removed). Runs no downloads and no billable API calls. Backends that are not compiled
-/// in or whose models are not cached report `Skip` rather than failing.
-Future<DoctorReport> doctor({required ExtractionConfig config}) =>
-    RustLib.instance.api.crateDoctor(config: config);
 
 /// Count the pages in a PDF without rendering any of them.
 ///
@@ -1390,10 +1390,6 @@ Future<EmbeddedChanges> createEmbeddedChangesFromJson({required String json}) =>
 Future<EmbeddedDiff> createEmbeddedDiffFromJson({required String json}) =>
     RustLib.instance.api.crateCreateEmbeddedDiffFromJson(json: json);
 
-Future<OrtSessionOptions> createOrtSessionOptionsFromJson({
-  required String json,
-}) => RustLib.instance.api.crateCreateOrtSessionOptionsFromJson(json: json);
-
 Future<MultidocInput> createMultidocInputFromJson({required String json}) =>
     RustLib.instance.api.crateCreateMultidocInputFromJson(json: json);
 
@@ -1413,6 +1409,10 @@ Future<DoctorCheck> createDoctorCheckFromJson({required String json}) =>
 
 Future<DoctorReport> createDoctorReportFromJson({required String json}) =>
     RustLib.instance.api.crateCreateDoctorReportFromJson(json: json);
+
+Future<OrtSessionOptions> createOrtSessionOptionsFromJson({
+  required String json,
+}) => RustLib.instance.api.crateCreateOrtSessionOptionsFromJson(json: json);
 
 Future<PaddleOcrConfig> createPaddleOcrConfigFromJson({required String json}) =>
     RustLib.instance.api.crateCreatePaddleOcrConfigFromJson(json: json);
@@ -16051,17 +16051,15 @@ class OrientationResult {
 /// and GLiNER, but not the Sceptre OCR text models. The pure-Rust tract backends ignore them, and a build with no ONNX Runtime feature exposes these
 /// options without having a session to apply them to.
 ///
-/// In a build without `sceptre-ocr-ort`, `max_threads` sizes the one intra-op thread pool that
-/// every ONNX Runtime session in the process shares, including layout detection, SLANet, TATR, the
-/// inference backend, PaddleOCR, Whisper, GLiNER and local classification/captioning. The pool is
-/// created with the first model load; a later change only logs a warning and does not resize it.
-/// Layout, TATR, SLANet and table-classifier caches drop the per-session thread budget from their
-/// keys while the shared pool is active, so a changed budget reuses the resident session instead
-/// of rebuilding it.
+/// `max_threads` sizes the one intra-op thread pool that every ONNX Runtime session in the process
+/// shares, including layout detection, SLANet, TATR, the inference backend, PaddleOCR, Sceptre OCR,
+/// Whisper, GLiNER and local classification/captioning. The pool is created with the first model
+/// load; a later change only logs a warning and does not resize it. Layout, TATR, SLANet and
+/// table-classifier caches drop the per-session thread budget from their keys while the shared pool
+/// is active, so a changed budget reuses the resident session instead of rebuilding it.
 ///
-/// With `sceptre-ocr-ort` (part of `full`) there is no shared pool, and each session has its own
-/// intra-op threads. `max_threads` is then that count for embedding, reranking, sparse-embedding,
-/// late-interaction, Whisper and GLiNER sessions; other sessions take xberg's thread budget.
+/// A host that requests Sceptre's own environment (`sceptre::ort_environment`) before xberg's first
+/// model load gets no shared pool: each session then has its own intra-op threads.
 ///
 /// The defaults reproduce the historical behaviour: ORT's memory-pattern planner and
 /// CPU arena stay enabled and the intra-op thread count follows the default thread
@@ -16084,9 +16082,7 @@ class OrtSessionOptions {
   /// execution provider only; CUDA/TensorRT device arenas are unaffected. Default `true`.
   final bool cpuArena;
 
-  /// Size of the one intra-op thread pool every ONNX Runtime session in the process shares, or,
-  /// with `sceptre-ocr-ort`, which has no shared pool, the intra-op threads of each session
-  /// named in the type documentation.
+  /// Size of the one intra-op thread pool every ONNX Runtime session in the process shares.
   /// `None` (default) uses the standard thread budget (`min(cores, 8)` or the cgroup quota).
   /// Values below 1, negative ones included, are raised to 1. The shared pool is created with
   /// the first model load, so set this before then: a later change does not resize it (a warning

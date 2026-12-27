@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use crate::core::config::AccelerationConfig;
 use crate::core::config::ExtractionConfig;
-use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
-use crate::ort_options::OnnxAccelerationCacheKey;
+use crate::inference::options::OnnxAccelerationCacheKey;
+use crate::models::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::transcription::decode::{PcmAudio, decode_audio_to_pcm_bounded};
 use crate::transcription::engine::{TranscriptionError, TranscriptionWindowWarning, WhisperEngine, resolve_language};

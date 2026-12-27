@@ -55,7 +55,7 @@ fn table_only() -> InternalDocument {
 #[test]
 fn a_document_without_elements_has_no_map() {
     let mut document = InternalDocument::new("plugin");
-    document.pre_rendered_content = Some("Text from a plugin.".to_string());
+    document.supplied_content = Some("Text from a plugin.".to_string());
 
     let result = derive_extraction_result(document, false, OutputFormat::Plain);
 

@@ -1,13 +1,13 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:c006fc37f4e3492583936c6b8d875e99d2de9adc973a0079566419ebaa6489e5
-Source-Hash: blake3:8786ae7639eb36e734a4b8e9b800d1af51e02d2bddbbfd0491c84495abd481a7
+Content-Hash: blake3:e85f6d298cc2aefb8448c9c7118d1350269ae95bfa5a621786e1fb176c3ea22b
+Source-Hash: blake3:9130668e69ea2e55d7beac650df7bb82662cf4a556ecf448b459bec5a0a779f0
 Schema-Version: v1
 -->
 
 # Configuration Reference
 
-Xberg uses a hierarchical configuration system supporting multiple formats and auto-discovery mechanisms. This reference covers the Xberg 2.0.0 `ExtractionConfig` schema, config-file keys, defaults, and loading strategies.
+Xberg uses a hierarchical configuration system supporting multiple formats and auto-discovery mechanisms. This reference covers the Xberg 2.0.0-rc.1 `ExtractionConfig` schema, config-file keys, defaults, and loading strategies.
 
 Every key and default below is backed by the Rust config structs in `crates/xberg/src/core/config/` (the serde field name, after any `#[serde(rename)]`, is the authoritative config-file key) and mirrored by the generated binding option dataclasses in `packages/python/xberg/options.py`.
 

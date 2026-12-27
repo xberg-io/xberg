@@ -308,7 +308,8 @@ async fn should_keep_an_image_in_its_sentence_in_styled_html() {
     .await
     .expect("HTML extraction should succeed");
     let html = result.formatted_content.unwrap_or(result.content);
-    let paragraph = r#"<p class="kb-p">alpha <img class="kb-img" src="https:&#x2f;&#x2f;example.com&#x2f;i.png" alt="Logo"> omega</p>"#;
+    let paragraph =
+        r#"<p class="kb-p">alpha <img class="kb-img" src="https://example.com/i.png" alt="Logo" /> omega</p>"#;
     assert!(html.contains(paragraph), "{html}");
     assert_eq!(html.matches("<p ").count(), 1, "{html}");
 }

@@ -46,7 +46,7 @@ graph it executes is derived from verified bytes and checked against its own
 digest on each load.
 
 Scope: CPU-only sessions built from a model file, through the inference seam
-(`inference::ort_backend`) and the bare layout sessions (`layout::session`).
+(`inference::ort::backend`) and the bare layout sessions (`layout::session`).
 Sessions with CoreML, CUDA or TensorRT never use it, because compiled
 execution-provider nodes cannot be serialised and provider partitioning is not
 in the key. On macOS the default `Auto` provider registers CoreML, so the cache
@@ -56,7 +56,7 @@ the ownership checks below rely on Unix ownership and modes.
 Rules:
 
 * **Provenance.** A graph is saved and reused only for a source file that
-  `model_download::verify_sha256` hashed and matched in the same process. The
+  `models::download::verify_sha256` hashed and matched in the same process. The
   record of that match lives in memory, keyed by device, inode, size and
   nanosecond mtime and ctime, and is consulted only while those are
   unchanged. It is never written to disk, so the model is still hashed on
@@ -170,7 +170,7 @@ Rules:
 
 ### Confirmation
 
-`inference::ort_optimized` unit tests cover the key inputs, owner-only modes,
+`inference::ort::optimized` unit tests cover the key inputs, owner-only modes,
 refusal of group/world-writable and symlinked directories and entries,
 tampered, truncated, oversized, malformed and foreign sidecars, recording and
 trusting a settled graph's identity, re-hashing a graph rewritten in place or
@@ -186,7 +186,7 @@ saved, and bit-identical outputs. `saved_layout_graphs_reproduce_online_outputs_
 runs RT-DETR through the inference-seam route and TATR through the layout
 route with their production session builders and requires bit-identical
 outputs; it fails rather than skips under `XBERG_REQUIRE_TRACT_PARITY`, and the
-CI parity step runs it. `model_download` tests cover the in-memory verification
+CI parity step runs it. `models::download` tests cover the in-memory verification
 record. Cold-start time with `XBERG_ORT_OPTIMIZED_CACHE=0` and `1` is measured
 before acceptance.
 
@@ -226,7 +226,7 @@ before acceptance.
 ## Addendum: measured cost of mapped `.ort` initializers (#3814)
 
 Measurement only; no sharing feature was built. The probe is
-`resident_session_cost` in `crates/xberg/src/inference/ort_optimized/measure_sessions.rs`
+`resident_session_cost` in `crates/xberg/src/inference/ort/optimized/measure_sessions.rs`
 (ignored; set `XBERG_ORT_SESSION_BENCH_MODEL`). A mapped layout saves the model in `.ort`
 format, maps it, and loads it with `session.use_ort_model_bytes_directly` and
 `session.use_ort_model_bytes_for_initializers` set, so initializers stay in the read-only
@@ -287,5 +287,5 @@ them, and ONNX Runtime 1.31 (the version `ort` is built for) were not measured.
 * [MADR](https://adr.github.io/madr/)
 * ONNX Runtime graph optimisations, "Online/Offline mode": an `All`-level
   saved model is only valid on hardware matching the producing environment.
-* Code: `crates/xberg/src/inference/ort_optimized.rs`,
-  `crates/xberg/src/model_download.rs` (`pinned_file`).
+* Code: `crates/xberg/src/inference/ort/optimized.rs`,
+  `crates/xberg/src/models/download.rs` (`pinned_file`).

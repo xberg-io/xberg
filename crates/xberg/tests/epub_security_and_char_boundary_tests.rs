@@ -33,10 +33,6 @@ const EPUB_MIME_TYPE: &str = "application/epub+zip";
 /// `epub_spine_semantics_tests.rs` so exact-content assertions are stable across the
 /// element-tree render path rather than depending on the public rendering pipeline.
 fn content(document: &InternalDocument) -> String {
-    if let Some(content) = &document.pre_rendered_content {
-        return content.clone();
-    }
-
     document
         .elements
         .iter()

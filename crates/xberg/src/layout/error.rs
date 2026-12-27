@@ -30,7 +30,7 @@ pub enum LayoutError {
     /// Downloading or locating the model weights file failed.
     #[error("Model download failed: {0}")]
     ModelDownload(String),
-    /// Waiting for a pooled model slot outlasted [`crate::model_cache::MODEL_WAIT_TIMEOUT`]. The
+    /// Waiting for a pooled model slot outlasted [`crate::models::cache::MODEL_WAIT_TIMEOUT`]. The
     /// model itself is not known to be broken, so callers must not record it as unavailable.
     #[cfg(feature = "layout-detection")]
     #[error("timed out after {waited_secs}s waiting for a pooled layout model")]
@@ -42,7 +42,7 @@ pub enum LayoutError {
 
 #[cfg(feature = "layout-detection")]
 impl LayoutError {
-    /// A wait on a pooled layout model outlasted [`crate::model_cache::MODEL_WAIT_TIMEOUT`].
+    /// A wait on a pooled layout model outlasted [`crate::models::cache::MODEL_WAIT_TIMEOUT`].
     #[cfg(any(feature = "pdf", feature = "ocr", feature = "ocr-wasm"))]
     pub(crate) fn pool_wait_timeout(waited: std::time::Duration) -> Self {
         Self::PoolTimeout {
@@ -52,11 +52,13 @@ impl LayoutError {
 
     /// A runtime that could not be loaded becomes `Inference`: it carries no `ort::Error`, and
     /// building one would make ort retry its own library search. ~keep
-    pub(crate) fn from_ort_session(error: crate::ort_discovery::OrtSessionError) -> Self {
+    pub(crate) fn from_ort_session(error: crate::inference::discovery::OrtSessionError) -> Self {
         match error {
-            crate::ort_discovery::OrtSessionError::Ort(error) => Self::Ort(error),
+            crate::inference::discovery::OrtSessionError::Ort(error) => Self::Ort(error),
             #[cfg(ort_dynamic_discovery)]
-            unavailable @ crate::ort_discovery::OrtSessionError::Runtime(_) => Self::Inference(unavailable.to_string()),
+            unavailable @ crate::inference::discovery::OrtSessionError::Runtime(_) => {
+                Self::Inference(unavailable.to_string())
+            }
         }
     }
 }

@@ -4,7 +4,6 @@ namespace Xberg\E2e;
 
 use PHPUnit\Framework\TestCase;
 use Xberg\ExtractInput;
-use Xberg\ExtractInputWithOptions;
 use Xberg\ExtractionConfig;
 use Xberg\XbergApi;
 
@@ -12,10 +11,10 @@ final class PdfPageLimitTest extends TestCase
 {
     public function testConstructorLimitReachesNativeExtraction(): void
     {
-        $input = ExtractInput::fromUri(__DIR__ . '/../../../fixtures/repros/blank-page-coverage/empty-middle.pdf');
-        $options = [new ExtractInputWithOptions($input, null, 2), new ExtractInputWithOptions($input)];
+        $path = __DIR__ . '/../../../fixtures/repros/blank-page-coverage/empty-middle.pdf';
+        $inputs = [new ExtractInput('uri', null, $path, null, null, null, null, 2), ExtractInput::fromUri($path)];
         $config = ExtractionConfig::from_json('{"ocr_mode":{"mode":"disabled"},"use_cache":false}');
-        $result = XbergApi::extractBatchWithInputOptions($options, $config);
+        $result = XbergApi::extractBatch($inputs, $config);
 
         self::assertSame([], $result->getErrors());
         [$preview, $full] = $result->getResults();
@@ -27,6 +26,6 @@ final class PdfPageLimitTest extends TestCase
     public function testConstructorRejectsFractionalLimitsInWeakMode(): void
     {
         $this->expectException(\TypeError::class);
-        new ExtractInputWithOptions(ExtractInput::fromUri('preview.pdf'), null, 1.5);
+        new ExtractInput('uri', null, 'preview.pdf', null, null, null, null, 1.5);
     }
 }
