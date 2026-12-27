@@ -2358,7 +2358,8 @@ def grade_document(
         less = {**lost, **(base.numbers - now.numbers)} if base else lost
         back_at = copies_back(held, want.other, less, {**counted, **copies})
         row = regression_row(f, ref, first, "lost", counted, back_at)
-        if unsure:
+        # a number that is gone with its digits is no finding of its own, and only a page can prove its sign ~keep
+        if unsure or (missing and any(n > copies.get(w, 0) for w, n in gone.items())):
             row["partial"] = True  # it names only the losses that the pages that were read prove
     elif tokens and not unsure:
         notes.append(f"UNCONFIRMED {f} reading={source}: {tokens} lost tokens, none counted")

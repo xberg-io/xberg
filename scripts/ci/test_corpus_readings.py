@@ -351,6 +351,31 @@ class FailedPageTests(Scans):
         self.night(commit=FLOW.H3, env=self.env)
         assert self.issue(number)["state"] == "open"
 
+    def test_should_keep_a_recorded_sign_when_the_digits_are_lost_and_a_page_fails(self) -> None:
+        def rebaseline(text: list[str]) -> None:
+            self.reads("b/two.pdf", text)
+            assert self.cli(self.ref, "--noise-passes", "1", env=self.env)[0] == 0
+
+        plain = ["alder birch cedar dogwood elm", "fir ginkgo hazel ivy juniper", "larch maple oak pine rowan"]
+        failing = self.two_pages(["-5.40"])
+        (failing.parent / "page-1.pgm.ocr").write_text("\n".join([*plain, "+5.40"]))
+        rebaseline([*plain, "-5.40"])
+        self.reads("b/two.pdf", [*plain, "+5.40"])
+        code, text, _ = self.night(env=self.env)
+        assert (code, "LOST b/two.pdf -5.40 x1" in text) == (1, True), text
+        number = self.one_group()
+        failing.write_text("")
+        self.reads("b/two.pdf", plain)
+        code, text, _ = self.night(commit=FLOW.H2, env=self.env)
+        assert (code, "LOST b/two.pdf 40 x1" in text, "-5.40" in text) == (1, True, False), text
+        rebaseline(plain)
+        (self.ref / "commit.txt").write_text(FLOW.NEWER_REF + "\n")
+        for shown, state in (("+5.40", "open"), ("+5.40 -5.40", "closed")):
+            with self.subTest(shown=shown):
+                self.reads("b/two.pdf", [*plain, shown])
+                self.night(commit=FLOW.H3, env=self.env)
+                assert self.issue(number)["state"] == state
+
     def test_should_name_a_lost_sign_that_a_failed_page_can_hold(self) -> None:
         self.fail(SCANS[0])
         self.reads(SCANS[0], [LINES[0].replace("-", ""), *LINES[1:]])
