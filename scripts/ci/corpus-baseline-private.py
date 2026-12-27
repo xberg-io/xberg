@@ -9,6 +9,10 @@ This script prints one word, `PASS`, `FAIL` or `ERROR`, and nothing else. Everyt
 `run` and `merge` also write `summary.json` to `--out`: the shard, the commit, the number of documents, and the id, the
 kind and the count of each finding, with no word. After an error there is no `summary.json`.
 
+The child writes the summary to a file with no name that only this start holds, and this script writes `summary.json`
+in one step, as its last one. So a start that is killed before that step leaves no summary, also when its child goes on.
+A start that gets SIGTERM before that step ends the child, waits for it and prints `ERROR`.
+
 Another user can read `--out`, so its files have the mode 0644 and its folders 0755. It holds only plain files and
 folders. A name in it that has another form, a link or a file over 256 MB is an error. Start the script with `python3 -I`:
 without it, Python prints a bad PYTHON variable before any script starts.
@@ -19,15 +23,16 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import IO
+from typing import IO, NoReturn
 
 CHECK = Path(__file__).resolve().with_name("corpus-baseline.py")
-SUMMARY, LOG = "summary.json", "private.log"
+SUMMARY, PART, LOG = "summary.json", "summary.json.part", "private.log"
 WORDS = {0: "PASS", 1: "FAIL"}
 BAD_ARGUMENTS, FAILED = 2, 3
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
@@ -46,13 +51,13 @@ def out_folder(args: list[str]) -> Path | None:
     return Path(found) if found else None
 
 
-def verdict(command: str, code: int, out: Path) -> int:
+def verdict(command: str, code: int, summary: bytes) -> int:
     """The exit code of this script. A child that ends with 1 and wrote no summary stopped at an error."""
     if code == BAD_ARGUMENTS:
         return BAD_ARGUMENTS
     if command == "readings":
         return 0 if code == 0 else FAILED
-    result = json.loads((out / SUMMARY).read_text(encoding="utf-8"))["result"]
+    result = json.loads(summary)["result"]
     return code if WORDS.get(code) == result else FAILED
 
 
@@ -83,36 +88,62 @@ def settle(folder: Path) -> None:
             settle(Path(entry.path))
 
 
+def publish(folder: Path, summary: bytes) -> None:
+    """Write `summary.json` in one step. The run is complete then, so a stop signal after it changes nothing."""
+    part = folder / PART
+    part.write_bytes(summary)
+    part.chmod(0o644)
+    for name in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(name, signal.SIG_IGN)
+    os.replace(part, folder / SUMMARY)
+
+
 def check(args: list[str]) -> int:
     out = out_folder(args)
     if out is None or args[0] not in ("run", "readings", "merge"):
         return BAD_ARGUMENTS
     out.mkdir(parents=True, exist_ok=True)
-    (out / SUMMARY).unlink(missing_ok=True)
+    for name in (SUMMARY, PART):
+        (out / name).unlink(missing_ok=True)
     (out / LOG).write_bytes(b"")  # a folder that cannot be written to ends the run here, not after hours
-    private = [] if args[0] == "readings" else ["--private"]
     try:
-        with tempfile.TemporaryFile() as output:
+        with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as held:
+            private = [] if args[0] == "readings" else ["--private", f"/dev/fd/{held.fileno()}"]
             command = [sys.executable, "-I", str(CHECK), args[0], *private, *args[1:]]
-            done = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=output, stderr=output, check=False)
+            done = subprocess.run(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=output,
+                pass_fds=[held.fileno()],
+                check=False,
+            )
             keep_log(output, out / LOG)
-        code = verdict(args[0], done.returncode, out)
+            held.seek(0)
+            summary = held.read()
+        code = verdict(args[0], done.returncode, summary)
         settle(out)
         open_up(out)
-    except Exception as err:
-        (out / SUMMARY).unlink(missing_ok=True)
+        if private and code in WORDS:
+            publish(out, summary)
+    except BaseException as err:  # a stop signal too
+        (out / PART).unlink(missing_ok=True)
         with (out / LOG).open("a", encoding="utf-8") as log:
             log.write(f"\n{type(err).__name__}: {err}\n")
         settle(out)
         open_up(out)
         raise
-    if code not in WORDS:
-        (out / SUMMARY).unlink(missing_ok=True)
     return code
+
+
+def stop(*_: object) -> NoReturn:
+    """End this script at SIGTERM. `subprocess.run` kills the child and waits for it when an exception ends it."""
+    raise SystemExit(FAILED)
 
 
 def main() -> int:
     try:
+        signal.signal(signal.SIGTERM, stop)
         code = check(sys.argv[1:])
     except BaseException:  # noqa: BLE001  # the text of any error can hold a name; a stop signal prints one too
         code = FAILED

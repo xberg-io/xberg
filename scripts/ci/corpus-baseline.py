@@ -1834,11 +1834,11 @@ def summary_entries(found: list[str]) -> list[Record]:
     return [*entries, *whole]
 
 
-def write_summary(out: Path, head: Record, entries: list[Record]) -> int:
-    """Write `summary.json`; the return value is the exit code, 1 with a finding."""
+def write_summary(file: Path, head: Record, entries: list[Record]) -> int:
+    """Write the summary of a private run; the return value is the exit code, 1 with a finding."""
     result = "FAIL" if entries else "PASS"
     data = {"schema": PRIVATE_SCHEMA, **head, "result": result, "findings": entries}
-    (out / SUMMARY).write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    file.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     return 1 if entries else 0
 
 
@@ -1861,7 +1861,7 @@ def merge_summaries(a: argparse.Namespace) -> int:
         sys.exit("a part is of another commit")
     head = {"shard": None, "commit": a.commit}
     head |= {key: sum(p[key] for p in parts) for key in ("documents", "read")}
-    return write_summary(a.out, head, joined_entries([entry for p in parts for entry in p["findings"]]))
+    return write_summary(a.private, head, joined_entries([entry for p in parts for entry in p["findings"]]))
 
 
 def gitlink(root: Path) -> str:
@@ -2600,7 +2600,7 @@ def judge(
             ledger=ledger,
             read=functools.partial(oracle_of, a.root, f, twins, plain=plain),
             scan=functools.partial(readings.text, f) if scanned else None,
-            private=a.private,
+            private=a.private is not None,
         )
         found += grade.found
         notes += grade.notes
@@ -2765,7 +2765,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     print(f"CHECKED {len(mine)} documents, {noisy} noisy, {len(found)} findings, lists in {a.out}")
     if a.private:
         head = {"shard": a.shard, "commit": a.commit, "documents": len(mine) + len(gone) + len(changed)}
-        return write_summary(a.out, {**head, "read": reads["ok"]}, summary_entries(found))
+        return write_summary(a.private, {**head, "read": reads["ok"]}, summary_entries(found))
     return 1 if found else 0
 
 
@@ -4216,7 +4216,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--only", type=Path, help="a file with one document path on each line: read and compare only these")
     s.add_argument("--manifest", type=Path, help="a JSON list of the documents, in place of the git folder")
     s.add_argument("--commit", type=commit_sha, help="the commit of the build, for the summary of a private run")
-    s.add_argument("--private", action="store_true", help="write summary.json; see corpus-baseline-private.py")
+    s.add_argument("--private", type=Path, help="the file for the summary; see corpus-baseline-private.py")
     t = sub.add_parser("readings")
     t.add_argument("--root", required=True, type=Path, help="the test_documents folder")
     t.add_argument("--out", required=True, type=Path, help="the folder that keeps the readings")
@@ -4228,7 +4228,7 @@ def parser() -> argparse.ArgumentParser:
     m = sub.add_parser("merge")
     m.add_argument("--out", required=True, type=Path)
     m.add_argument("--commit", required=True)
-    m.add_argument("--private", action="store_true", help="join the summaries of the shards too")
+    m.add_argument("--private", type=Path, help="join the summaries of the shards too, in this file")
     m.add_argument("parts", nargs="+", type=Path)
     n = sub.add_parser("since")
     n.add_argument("--reference", required=True, type=Path, help="the reference that the run compared with")

@@ -47,6 +47,9 @@ WHOLE = "\n".join(LINES)
 DOCS = {LETTER: "txt", SCAN: "scan", PICTURE: "png", REPEAT: "txt", OFFICE: "docx"}
 DOCS |= {f"p3-{n:010d}": "txt" for n in range(12)}
 TYPES = {"txt": "text/plain", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+# a check that writes the summary of a run without a finding
+PASSED = "import sys, pathlib\n"
+PASSED += "pathlib.Path(sys.argv[sys.argv.index('--private') + 1]).write_text('{\"result\": \"PASS\"}')\n"
 FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
 
@@ -337,8 +340,7 @@ class ChildTests(Private):
         assert NAME in self.log(out)
 
     def test_should_end_with_an_error_when_the_child_leaves_no_summary_or_another_result(self) -> None:
-        passed = "import sys, pathlib\nout = pathlib.Path(sys.argv[sys.argv.index('--out') + 1])\n"
-        passed += "(out / 'summary.json').write_text('{\"result\": \"PASS\"}')\n"
+        passed = PASSED
         for case, text in {
             "an end with 1 and no summary": "raise SystemExit(1)\n",
             "an end with 0 and no summary": "",
@@ -363,12 +365,11 @@ class ChildTests(Private):
         self.expect_error(done, out)
 
     def test_should_refuse_an_output_folder_that_holds_more_than_plain_files(self) -> None:
-        head = "import os, sys, pathlib\nout = pathlib.Path(sys.argv[sys.argv.index('--out') + 1])\n"
-        head += "(out / 'summary.json').write_text('{\"result\": \"PASS\"}')\n"
+        head = f"import os\n{PASSED}out = pathlib.Path(sys.argv[sys.argv.index('--out') + 1])\n"
         big = CORPUS_LIMIT + 1
         for case, text in {
             "a link": f"os.symlink('/etc', out / '{NAME}')\n",
-            "a second hard link": "os.link(out / 'summary.json', out / 'again.json')\n",
+            "a second hard link": "os.link(out / 'private.log', out / 'again.log')\n",
             "a pipe": "os.mkfifo(out / 'pipe')\n",
             "a name with a space": f"(out / '{NAME} {WORD}').write_text('')\n",
             "a hidden file": "(out / '.hidden').write_text('')\n",
@@ -380,6 +381,111 @@ class ChildTests(Private):
                 self.expect(done, "ERROR", 3)
                 assert not (out / "summary.json").exists()
                 assert "is not a plain file or folder" in self.log(out)
+
+    def begin(self, start: Path, out: Path, mark: Path) -> tuple[subprocess.Popen[str], int]:
+        """Start the script and wait until its child has written its process id to `mark`."""
+        process = subprocess.Popen(
+            [sys.executable, "-I", str(start), *self.arguments(out)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        self.addCleanup(process.communicate)
+        self.addCleanup(process.kill)
+        self.wait_for(mark)
+        return process, int(mark.read_text())
+
+    def wait_for(self, mark: Path) -> None:
+        deadline = time.monotonic() + 50
+        while not mark.exists():
+            assert time.monotonic() < deadline, f"no {mark.name}"
+            time.sleep(0.01)
+
+    @staticmethod
+    def alive(process: int) -> bool:
+        try:
+            os.kill(process, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def test_should_end_the_check_and_wait_for_it_when_it_is_terminated(self) -> None:
+        mark, out = self.tmp / "started", self.tmp / "stopped"
+        text = "import os, pathlib, time\nnew = pathlib.Path('{0}.new')\nnew.write_text(str(os.getpid()))\n"
+        start = self.with_check(text.format(mark) + f"new.rename('{mark}')\ntime.sleep(20)\n")
+        process, child = self.begin(start, out, mark)
+        process.terminate()
+        printed, errors = process.communicate(timeout=30)
+        assert (printed, errors, process.returncode) == ("ERROR\n", "", 3)
+        assert not self.alive(child)
+        assert not (out / "summary.json").exists()
+
+    def with_step(self, text: str) -> Path:
+        """A copy of the start script beside a check without a finding; `text` can replace a step of it."""
+        start = self.with_check(PASSED)
+        head, main, tail = start.read_text().partition("def main() -> int:\n")
+        assert main
+        start.write_text(f"{head}{text}\n\n{main}{tail}")
+        return start
+
+    def test_should_leave_no_summary_when_it_is_killed_before_the_folder_is_checked(self) -> None:
+        mark, out = self.tmp / "started", self.tmp / "killed"
+        text = f"""import time
+def settle(folder: Path) -> None:
+    new = Path({f"{mark}.new"!r})
+    new.write_text(str(os.getpid()))
+    new.rename({str(mark)!r})
+    time.sleep(20)
+"""
+        process, _ = self.begin(self.with_step(text), out, mark)
+        process.kill()
+        process.communicate(timeout=30)
+        assert (out / "private.log").exists()
+        assert not (out / "summary.json").exists()
+
+    def test_should_print_the_result_when_a_stop_signal_comes_after_the_summary(self) -> None:
+        for name in ("SIGTERM", "SIGINT"):
+            with self.subTest(signal=name):
+                mark = self.tmp / name
+                text = f"""replace = os.replace
+def stopped(old: Path, new: Path) -> None:
+    replace(old, new)
+    os.kill(os.getpid(), signal.{name})
+    Path({str(mark)!r}).write_text("")
+os.replace = stopped
+"""
+                done, out = self.compare(start=self.with_step(text))
+                self.expect(done, "PASS", 0)
+                assert mark.exists()
+                assert self.summary(out) == {"result": "PASS"}
+                assert sorted(path.name for path in out.iterdir()) == ["private.log", "summary.json"]
+
+    def test_should_leave_no_summary_that_a_merge_takes_when_it_is_killed_and_the_check_goes_on(self) -> None:
+        mark, ended, out = self.tmp / "started", self.tmp / "ended", self.tmp / "killed"
+        # the real check, which starts only when the start script is gone ~keep
+        text = f"""import os, pathlib, runpy, sys, time
+parent, new = os.getppid(), pathlib.Path({f"{mark}.new"!r})
+new.write_text(str(os.getpid()))
+new.rename({str(mark)!r})
+while os.getppid() == parent:
+    time.sleep(0.01)
+os.environ["PATH"] = {str(self.tools)!r} + os.pathsep + os.environ["PATH"]
+sys.argv[0] = {str(HERE / "corpus-baseline.py")!r}
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+except SystemExit as end:
+    pathlib.Path({str(ended)!r}).write_text(str(end.code))
+"""
+        process, _ = self.begin(self.with_check(text), out, mark)
+        process.kill()
+        process.communicate(timeout=30)
+        self.wait_for(ended)
+        assert (out / "manifest.tsv").exists(), "the control: the check itself ran to its end"
+        self.last = self.tmp / "merged"
+        done = self.start("merge", "--out", str(self.last), "--commit", COMMIT, str(out))
+        self.expect_error(done, self.last)
+        assert not (out / "summary.json").exists()
 
     def test_should_print_nothing_but_the_word_when_it_is_interrupted(self) -> None:
         mark = self.tmp / "started"

@@ -335,7 +335,9 @@ It prints one word and nothing else. Everything that the check prints goes to `p
 | `ERROR` | 2         | the arguments are wrong, or there is no `--out` |
 | `ERROR` | 3         | any other error                                 |
 
-`summary.json` in `--out` holds no word of a document. After an error the file does not exist.
+`summary.json` in `--out` holds no word of a document. After an error the file does not exist. Only the start script
+writes it, in one step after all others, so a run that is stopped before that step leaves no summary. A signal after it
+changes nothing: the file holds the result of a complete run.
 
 ```json
 {
