@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 
 use super::super::classify::{SHORT_TITLE_MAX_SEGMENT_GAP_EM, margin_candidate_band, paragraph_plain_text};
 use super::super::margin_figures::{figures_follow_pages, margin_line};
-use super::super::page_number::classify_page_number_text;
+use super::super::page_number::{PageNumberConvention, classify_page_number_text};
 use super::super::types::{PdfLine, PdfParagraph};
 use super::PageBandFrame;
+use crate::pdf::bookmarks::PdfOutlineEntry;
 use crate::pdf::hierarchy::SegmentData;
 
 /// The share of a font size within which two segments stand on one baseline.
@@ -35,19 +36,16 @@ struct FolioSplit {
 pub(super) fn split_margin_folios(
     all_pages: &mut [Vec<PdfParagraph>],
     page_frames: &[PageBandFrame],
+    outline_entries: &[PdfOutlineEntry],
     mark_running_lines: impl Fn(&mut [Vec<PdfParagraph>]),
     remove_furniture: impl Fn(&mut [Vec<PdfParagraph>]),
 ) -> bool {
+    let outline_titles = outline_titles_by_page(all_pages.len(), outline_entries);
     let mut splits: Vec<Vec<FolioSplit>> = all_pages
         .iter()
         .zip(page_frames)
-        .map(|(page, &frame)| {
-            page.iter()
-                .enumerate()
-                .filter(|(_, paragraph)| margin_candidate_band(paragraph, frame).is_some())
-                .filter_map(|(index, paragraph)| split_line(index, paragraph))
-                .collect()
-        })
+        .enumerate()
+        .map(|(page_index, (page, &frame))| page_splits(page, frame, outline_titles.get(&page_index)))
         .collect();
     if splits.iter().all(Vec::is_empty) {
         return false;
@@ -56,7 +54,7 @@ pub(super) fn split_margin_folios(
     for (page, page_splits) in all_pages.iter().zip(&mut splits) {
         page_splits.retain(|split| {
             page.get(split.index)
-                .is_some_and(|line| !whole.contains(&margin_line(&line_text(line), false).key))
+                .is_some_and(|line| !whole.contains(&line_key_and_figures(line).0))
         });
     }
     if splits.iter().all(Vec::is_empty) {
@@ -96,6 +94,77 @@ pub(super) fn split_margin_folios(
         *page = joined;
     }
     true
+}
+
+/// The margin lines of one page that split into folios, excluding a running piece whose text is
+/// an outline title of the page: splitting it would change what outline recovery matches. ~keep
+fn page_splits(
+    page: &[PdfParagraph],
+    frame: PageBandFrame,
+    titles: Option<&ahash::AHashSet<String>>,
+) -> Vec<FolioSplit> {
+    page.iter()
+        .enumerate()
+        .filter(|(_, paragraph)| margin_candidate_band(paragraph, frame).is_some())
+        .filter_map(|(index, paragraph)| {
+            let split = split_line(index, paragraph)?;
+            let rest = split.pieces.get(split.rest)?;
+            let title = super::normalize_outline_title(&paragraph_plain_text(rest));
+            (!titles.is_some_and(|titles| titles.contains(&title))).then_some(split)
+        })
+        .collect()
+}
+
+/// The outline titles each page carries, keyed by normalized title. ~keep
+fn outline_titles_by_page(
+    page_count: usize,
+    outline_entries: &[PdfOutlineEntry],
+) -> ahash::AHashMap<usize, ahash::AHashSet<String>> {
+    let mut titles: ahash::AHashMap<usize, ahash::AHashSet<String>> = ahash::AHashMap::new();
+    for entry in outline_entries {
+        if let Some((page_index, title)) = super::outline_match_key(entry, page_count) {
+            titles.entry(page_index).or_default().insert(title);
+        }
+    }
+    titles
+}
+
+/// The line comparison key and the figures it hides. A Roman folio is parsed by the page-number
+/// rules so it reaches the restart check as an ordinal, and the key masks the folio away so lines
+/// that differ only by a Roman number share one key. ~keep
+fn line_key_and_figures(paragraph: &PdfParagraph) -> (String, Vec<u128>) {
+    let text = line_text(paragraph);
+    let line = margin_line(&text, false);
+    if let Some(split) = split_line(0, paragraph)
+        && let Some(rest) = split.pieces.get(split.rest)
+    {
+        let mut roman = Vec::new();
+        for (index, piece) in split.pieces.iter().enumerate() {
+            if index == split.rest {
+                continue;
+            }
+            if let Some(value) = classify_page_number_text(&paragraph_plain_text(piece))
+                .filter(|candidate| candidate.convention == PageNumberConvention::Roman)
+                .and_then(|candidate| candidate.value)
+            {
+                roman.push(u128::from(value));
+            }
+        }
+        if !roman.is_empty() {
+            let mut figures = line.figures;
+            figures.extend(roman);
+            let mut synthetic = String::new();
+            if split.rest > 0 {
+                synthetic.push_str("1 ");
+            }
+            synthetic.push_str(&line_text(rest));
+            if split.pieces.len() > split.rest + 1 {
+                synthetic.push_str(" 1");
+            }
+            return (margin_line(&synthetic, false).key, figures);
+        }
+    }
+    (line.key, line.figures)
 }
 
 /// The marked pages, with each line that stays as one paragraph again.
@@ -140,9 +209,9 @@ fn whole_line_keys(all_pages: &[Vec<PdfParagraph>], page_frames: &[PageBandFrame
             .iter()
             .filter(|paragraph| margin_candidate_band(paragraph, frame).is_some())
         {
-            let line = margin_line(&line_text(paragraph), false);
-            let of_key = figures.entry(line.key).or_default();
-            of_key.entry(page_index).or_default().extend(line.figures);
+            let (key, line_figures) = line_key_and_figures(paragraph);
+            let of_key = figures.entry(key).or_default();
+            of_key.entry(page_index).or_default().extend(line_figures);
         }
     }
     figures
@@ -405,9 +474,23 @@ mod tests {
         split_margin_folios(
             &mut pages,
             &frames,
+            &[],
             |_| {},
             |removed| removed.iter_mut().for_each(Vec::clear),
         )
+    }
+
+    #[test]
+    fn should_not_split_a_running_title_that_matches_the_page_outline() {
+        let mut pages = vec![vec![folio_line(15.0)]];
+        let outline = [PdfOutlineEntry::test_entry("Orchard committee report", 0, 1)];
+        assert!(!split_margin_folios(
+            &mut pages,
+            &frames(),
+            &outline,
+            |_| {},
+            |removed| removed.iter_mut().for_each(Vec::clear),
+        ));
     }
 
     #[test]
@@ -473,7 +556,7 @@ mod tests {
     fn should_leave_a_body_line_alone() {
         let mut pages = vec![vec![folio_line(400.0)]];
         let calls = Cell::new(0);
-        let split = split_margin_folios(&mut pages, &frames(), |_| calls.set(calls.get() + 1), |_| {});
+        let split = split_margin_folios(&mut pages, &frames(), &[], |_| calls.set(calls.get() + 1), |_| {});
         assert!(!split);
         assert_eq!(calls.get(), 0);
     }
@@ -488,6 +571,7 @@ mod tests {
         let split = split_margin_folios(
             &mut pages,
             &frames(),
+            &[],
             |marked| {
                 for piece in marked.iter_mut().flatten().filter(|piece| piece.word_count > 1) {
                     piece.is_page_furniture = true;
@@ -526,6 +610,7 @@ mod tests {
         let split = split_margin_folios(
             &mut pages,
             &frames(),
+            &[],
             |marked| {
                 for page in marked {
                     let counted = page.len() as u8;
@@ -626,7 +711,7 @@ mod tests {
             }
         };
         let mut pages = vec![page];
-        if !split_margin_folios(&mut pages, &frames(), mark, remove) {
+        if !split_margin_folios(&mut pages, &frames(), &[], mark, remove) {
             mark(&mut pages);
         }
         remove(&mut pages);

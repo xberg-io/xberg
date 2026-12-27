@@ -215,6 +215,7 @@ fn should_print_each_figure_with_its_label_when_the_figures_do_not_follow_the_pa
     for figure in figures {
         let printed = content.matches(&figure.to_string()).count();
         let with_label = content.matches(&format!("Households counted {figure}")).count();
+        assert_eq!(with_label, 1, "{content}");
         assert_eq!(printed, with_label, "{content}");
     }
 }
@@ -469,4 +470,25 @@ fn should_print_no_bare_number_from_a_running_line_whose_numbering_starts_again(
     let content = extract(&pages, false);
     assert_eq!(content.matches(LINE).count(), 1, "{content}");
     assert_eq!(bare_numbers(&content), Vec::<&str>::new(), "{content}");
+}
+
+#[test]
+fn should_keep_a_roman_numbered_line_whole_when_its_numbering_starts_again() {
+    let romans = ["i", "ii", "iii", "i", "ii", "iii", "i", "ii"];
+    let pages: Vec<String> = (1..=PAGES)
+        .map(|number| {
+            page(
+                number,
+                Some((568.0, romans[number - 1].to_string())),
+                Some((243.0, LINE)),
+            )
+        })
+        .collect();
+    let content = extract(&pages, false);
+    assert_eq!(content.matches(LINE).count(), 8, "{content}");
+    for roman in ["i", "ii", "iii"] {
+        assert!(content.contains(&format!("{LINE} {roman}")), "{content}");
+    }
+    let bare: Vec<&str> = content.lines().filter(|line| romans.contains(&line.trim())).collect();
+    assert_eq!(bare, Vec::<&str>::new(), "{content}");
 }

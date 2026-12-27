@@ -6980,6 +6980,7 @@ fn build_document_structure_with_native(
         && margin_folios::split_margin_folios(
             &mut all_page_paragraphs,
             &page_band_frames,
+            outline_entries,
             mark_running_lines,
             |pages| {
                 mark_validated_page_numbers(pages, &page_heights, include_headers, include_footers);
