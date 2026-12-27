@@ -1313,6 +1313,13 @@ impl ExtractionConfig {
                 cfg!(any(feature = "keywords-yake", feature = "keywords-rake")),
                 self.keywords.is_some(),
             ),
+            #[cfg(any(feature = "url-ingestion", feature = "url-config-types"))]
+            (
+                "url.crawl.browser.endpoint",
+                "`url-ingestion-browser`",
+                cfg!(feature = "url-ingestion-browser"),
+                self.url.crawl.browser.endpoint.is_some(),
+            ),
         ];
         match sections.into_iter().find(|&(_, _, built, set)| set && !built) {
             Some((section, feature, ..)) => Err(crate::XbergError::validation(format!(
@@ -2470,6 +2477,28 @@ mod tests {
         };
 
         config.validate().expect("markdown keeps the layout structure");
+    }
+
+    #[cfg(any(feature = "url-ingestion", feature = "url-config-types"))]
+    #[test]
+    fn a_browser_endpoint_is_accepted_only_with_the_browser_feature() {
+        let mut config = ExtractionConfig::default();
+        config.url.crawl.browser.endpoint = Some("ws://browser.internal/?token=s3cret".to_string());
+
+        let result = config.validate();
+
+        if cfg!(feature = "url-ingestion-browser") {
+            result.expect("the feature is compiled in");
+        } else {
+            match result {
+                // The whole message is compared: the endpoint can hold a token and must not appear. ~keep
+                Err(crate::XbergError::Validation { message, .. }) => assert_eq!(
+                    message,
+                    "`url.crawl.browser.endpoint` requires a build with the `url-ingestion-browser` feature"
+                ),
+                other => panic!("expected a validation error, got {other:?}"),
+            }
+        }
     }
 
     #[cfg(not(feature = "redaction"))]
