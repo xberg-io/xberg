@@ -424,7 +424,7 @@ mod tests {
         assert!(!certified_rgb_document(&document, 1, &config, config.ocr.as_ref().unwrap()).unwrap());
     }
 
-    #[cfg(feature = "bundle-tessdata-eng")]
+    #[cfg(feature = "ocr-tesseract-bundled-eng")]
     #[tokio::test]
     async fn two_image_reads_do_not_report_one_page_segmentation_mode() {
         let config = configuration();

@@ -9,7 +9,7 @@
 //! measured latency and risking a per-document timeout — silently corrupting
 //! the result.
 //!
-//! No language is exempt — not even `eng`. The `bundle-tessdata-eng` feature
+//! No language is exempt — not even `eng`. The `ocr-tesseract-bundled-eng` feature
 //! that embeds `eng.traineddata` is enabled only on xberg's `wasm32` target
 //! dependency, never in `full` (which is how this harness links xberg). On the
 //! native benchmark build `xberg_tesseract::bundled_eng_traineddata()` returns
@@ -735,7 +735,7 @@ mod tests {
 
     #[test]
     fn should_fail_for_eng_when_no_pack_on_disk_because_native_build_does_not_embed_it() {
-        // `bundle-tessdata-eng` is wasm-only; the native harness build downloads
+        // `ocr-tesseract-bundled-eng` is wasm-only; the native harness build downloads
         // eng like any other pack, so a missing eng pack must fail the preflight.
         let dir = TempDir::new().unwrap();
         let dirs = vec![dir.path().to_path_buf()];

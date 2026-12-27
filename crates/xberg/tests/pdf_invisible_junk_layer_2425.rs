@@ -4,7 +4,7 @@
     feature = "pdf",
     feature = "ocr",
     feature = "tokio-runtime",
-    feature = "bundle-tessdata-eng"
+    feature = "ocr-tesseract-bundled-eng"
 ))]
 #![allow(clippy::print_stderr)]
 // ~keep: test binaries print the p25 confidence margin by design; org logging policy exempts tests

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-features="pdf,pdf-native,ocr,ocr-pipeline,tokio-runtime,bundle-tessdata-eng,language-detection,html,image-encode"
+features="pdf,pdf-native,ocr,ocr-pipeline,tokio-runtime,ocr-tesseract-bundled-eng,language-detection,html,image-encode"
 test_case="automatic_english_ocr_preserves_known_native_khmer_even_when_mapping_is_partial"
 cargo_args=(test --locked -p xberg --no-default-features --features "$features"
   --test pdf_khmer_native_retention_2536)

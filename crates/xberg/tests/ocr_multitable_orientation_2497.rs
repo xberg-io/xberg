@@ -60,7 +60,7 @@ fn in_pinned_child(case: &str) -> bool {
     fs::write(model_path, bytes).unwrap();
     let tessdata = temp.path().join("tessdata");
     fs::create_dir(&tessdata).unwrap();
-    let english = xberg_tesseract::bundled_eng_traineddata().expect("enable bundle-tessdata-eng");
+    let english = xberg_tesseract::bundled_eng_traineddata().expect("enable ocr-tesseract-bundled-eng");
     assert_eq!(
         hex::encode(Sha256::digest(english)),
         "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"

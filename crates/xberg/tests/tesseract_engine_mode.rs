@@ -1,4 +1,4 @@
-#![cfg(all(feature = "ocr", feature = "bundle-tessdata-eng"))]
+#![cfg(all(feature = "ocr", feature = "ocr-tesseract-bundled-eng"))]
 
 mod helpers;
 

@@ -445,9 +445,9 @@ jobs:
       - name: Run doctests
         if: matrix.doctests
         run: |
-          features=full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
+          features=full,api-compat,formula-recognition,classification-onnx,ocr-tesseract-bundled-eng
           if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "aarch64" ]; then
-            features=full-no-candle,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
+            features=full-no-candle,api-compat,formula-recognition,classification-onnx,ocr-tesseract-bundled-eng
           fi
           echo "xberg doctest features: ${features}"
 
@@ -667,7 +667,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
     env:
-      TRACT_FEATURES: "ocr,pdf,auto-rotate-tract,layout-tract,sceptre-ocr-tract,paddle-ocr-tract,bundle-tessdata-eng"
+      TRACT_FEATURES: "ocr,pdf,auto-rotate-tract,layout-tract,sceptre-ocr-tract,paddle-ocr-tract,ocr-tesseract-bundled-eng"
     steps:
       - uses: actions/checkout@v7
         with:

@@ -469,5 +469,5 @@ mod tests {
 #[cfg(test)]
 mod entry_point_deadline_tests;
 
-#[cfg(all(test, feature = "ocr", feature = "pdf", feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr", feature = "pdf", feature = "ocr-tesseract-bundled-eng"))]
 mod ocr_worker_deadline_tests;

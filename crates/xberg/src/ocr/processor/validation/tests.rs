@@ -661,7 +661,7 @@ fn test_tessdata_env_parses_the_system_paths_switch() {
     assert!(parse(""));
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[test]
 fn test_materialize_eng_from_bundled_bytes() {
     let dir = tempfile::tempdir().unwrap();

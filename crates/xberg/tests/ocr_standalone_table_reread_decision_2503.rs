@@ -2,7 +2,7 @@
     feature = "ocr",
     feature = "pdf",
     feature = "tokio-runtime",
-    feature = "bundle-tessdata-eng"
+    feature = "ocr-tesseract-bundled-eng"
 ))]
 
 //! One test per process: the re-read decision is observed through its debug events, which a

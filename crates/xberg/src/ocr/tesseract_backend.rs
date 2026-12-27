@@ -540,7 +540,12 @@ impl Plugin for TesseractBackend {
 
 /// Counts reads per `security_limits.max_archive_size`, a field no scan read uses, so a test
 /// picks a value of its own and concurrent tests never see each other's reads.
-#[cfg(all(test, feature = "pdf", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
+#[cfg(all(
+    test,
+    feature = "pdf",
+    feature = "tokio-runtime",
+    feature = "ocr-tesseract-bundled-eng"
+))]
 pub(crate) mod read_counter {
     use super::OcrConfig;
     use std::collections::HashMap;
@@ -744,7 +749,12 @@ impl TesseractBackend {
         policy: ImageOcrPolicy,
         defer_element_selection: bool,
     ) -> Result<ExtractedDocument> {
-        #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
+        #[cfg(all(
+            test,
+            feature = "pdf",
+            feature = "tokio-runtime",
+            feature = "ocr-tesseract-bundled-eng"
+        ))]
         read_counter::record(config);
         Self::typed_options(config)?;
         let request = Self::read_request(config);
@@ -1662,11 +1672,11 @@ mod tests {
     }
 
     // Needs real, loadable eng.traineddata with no network fetch to distinguish a
-    // resolved-directory probe from a silent fallback; `bundle-tessdata-eng` is the
+    // resolved-directory probe from a silent fallback; `ocr-tesseract-bundled-eng` is the
     // only feature that gives this test that without hitting the network at run time.
     // The fix itself (resolving the datapath the same way the real job does) does not
     // need this feature; it is only how this test gets deterministic fixture bytes.
-    #[cfg(feature = "bundle-tessdata-eng")]
+    #[cfg(feature = "ocr-tesseract-bundled-eng")]
     #[test]
     fn query_available_languages_resolves_the_same_tessdata_directory_the_real_job_uses() {
         let temp_dir = tempfile::tempdir().expect("must create a temp dir for the fixture");
@@ -1704,11 +1714,11 @@ mod tests {
         );
     }
 
-    /// Real `eng.traineddata` bytes without the `bundle-tessdata-eng` feature.
+    /// Real `eng.traineddata` bytes without the `ocr-tesseract-bundled-eng` feature.
     ///
     /// `xberg-tesseract`'s build script downloads and caches real `eng.traineddata` into
     /// its own `OUT_DIR` unconditionally (`crates/xberg-tesseract/build.rs`), regardless of
-    /// `bundle-tessdata-eng`; that feature only controls whether the bytes are ALSO embedded
+    /// `ocr-tesseract-bundled-eng`; that feature only controls whether the bytes are ALSO embedded
     /// into the binary via `include_bytes!`. Building `xberg` with `pdf`/`ocr` builds
     /// `xberg-tesseract` first, so its `OUT_DIR` is a sibling of this crate's own `OUT_DIR`
     /// under `target/<profile>/build/` by the time this test runs. Returns `None`, rather
@@ -1732,7 +1742,7 @@ mod tests {
         None
     }
 
-    // The regression test above only runs under `bundle-tessdata-eng`, which is never
+    // The regression test above only runs under `ocr-tesseract-bundled-eng`, which is never
     // enabled outside wasm32 builds (`crates/xberg-tesseract/Cargo.toml`), so it protects
     // nothing in the feature set that actually ships (`pdf,ocr`, no bundle gate). This is
     // the same assertion against the same realistic `XBERG_CACHE_DIR/tessdata` fixture, but
@@ -1756,7 +1766,7 @@ mod tests {
         std::fs::write(tessdata_dir.join("zzz_probe_marker.traineddata"), b"not-a-real-model")
             .expect("must write the marker file");
 
-        // See the sibling `bundle-tessdata-eng` test above for why no prefix is passed. ~keep
+        // See the sibling `ocr-tesseract-bundled-eng` test above for why no prefix is passed. ~keep
         let tessdata_env = TessdataEnv {
             tessdata_prefix: None,
             cache_dir: Some(temp_dir.path().to_path_buf()),
@@ -2799,7 +2809,7 @@ mod tests {
     /// removed. The removed line is reported and neither line count reaches the public metadata. The
     /// test needs the bundled English data, as the byte-path integration test does.
     #[cfg(all(
-        feature = "bundle-tessdata-eng",
+        feature = "ocr-tesseract-bundled-eng",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
@@ -2837,7 +2847,7 @@ mod tests {
     /// that the restore wins back for a rejected table region are in that content, not only in the
     /// document tree. The test needs the bundled English data.
     #[cfg(all(
-        feature = "bundle-tessdata-eng",
+        feature = "ocr-tesseract-bundled-eng",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]

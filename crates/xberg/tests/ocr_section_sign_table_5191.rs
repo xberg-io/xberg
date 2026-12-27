@@ -3,7 +3,7 @@
     feature = "ocr",
     feature = "layout-detection",
     feature = "tokio-runtime",
-    feature = "bundle-tessdata-eng"
+    feature = "ocr-tesseract-bundled-eng"
 ))]
 
 mod helpers;

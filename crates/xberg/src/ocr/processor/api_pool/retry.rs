@@ -128,7 +128,7 @@ fn reset(api: &TesseractAPI) -> bool {
     true
 }
 
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 mod tests {
     use super::*;
     use crate::ocr::processor::api_pool::{TesseractApiPool, tests::bundled_tessdata};
