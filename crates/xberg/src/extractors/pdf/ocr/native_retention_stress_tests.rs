@@ -698,12 +698,12 @@ fn readable_page_with_lost_glyphs() -> String {
                  for every branch library after the long public meeting about the shared reading room";
     let mut page = String::new();
     for (at, word) in words.split(' ').enumerate() {
+        page.push_str(word);
+        page.push(' ');
         if at % 3 == 0 && at < 18 {
             page.push('\u{FFFD}');
             page.push(' ');
         }
-        page.push_str(word);
-        page.push(' ');
     }
     assert_eq!(page.matches('\u{FFFD}').count(), 6, "the fixture holds six markers");
     page
