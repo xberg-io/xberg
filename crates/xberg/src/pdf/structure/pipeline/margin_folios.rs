@@ -36,15 +36,11 @@ struct FolioSplit {
 pub(super) fn split_margin_folios(
     all_pages: &mut [Vec<PdfParagraph>],
     page_frames: &[PageBandFrame],
-    _outline_entries: &[PdfOutlineEntry],
+    outline_entries: &[PdfOutlineEntry],
     mark_running_lines: impl Fn(&mut [Vec<PdfParagraph>]),
     remove_furniture: impl Fn(&mut [Vec<PdfParagraph>]),
 ) -> bool {
-    let mut splits: Vec<Vec<FolioSplit>> = all_pages
-        .iter()
-        .zip(page_frames)
-        .map(|(page, &frame)| page_splits(page, frame))
-        .collect();
+    let mut splits = collect_splits(all_pages, page_frames, outline_entries);
     if splits.iter().all(Vec::is_empty) {
         return false;
     }
@@ -94,13 +90,78 @@ pub(super) fn split_margin_folios(
     true
 }
 
-/// The margin lines of one page that split into folios. ~keep
-fn page_splits(page: &[PdfParagraph], frame: PageBandFrame) -> Vec<FolioSplit> {
-    page.iter()
+/// The margin lines that split into folios, without lines whose running piece matches any
+/// outline title of a page that keeps it whole. ~keep
+fn collect_splits(
+    all_pages: &[Vec<PdfParagraph>],
+    page_frames: &[PageBandFrame],
+    outline_entries: &[PdfOutlineEntry],
+) -> Vec<Vec<FolioSplit>> {
+    let outline_titles = outline_titles_by_page(all_pages.len(), outline_entries);
+    let mut protected = ahash::AHashSet::new();
+    let mut splits: Vec<Vec<FolioSplit>> = all_pages
+        .iter()
+        .zip(page_frames)
+        .enumerate()
+        .map(|(page_index, (page, &frame))| {
+            let (page_splits, skipped) = page_splits(page, frame, outline_titles.get(&page_index));
+            protected.extend(skipped);
+            page_splits
+        })
+        .collect();
+    for page_splits in &mut splits {
+        page_splits.retain(|split| {
+            split
+                .pieces
+                .get(split.rest)
+                .is_some_and(|rest| !protected.contains(&super::normalize_outline_title(&paragraph_plain_text(rest))))
+        });
+    }
+    splits
+}
+
+/// The margin lines of one page that split into folios, plus the titles of running pieces that
+/// match an outline title of the page and stay whole. ~keep
+fn page_splits(
+    page: &[PdfParagraph],
+    frame: PageBandFrame,
+    titles: Option<&ahash::AHashSet<String>>,
+) -> (Vec<FolioSplit>, Vec<String>) {
+    let mut splits = Vec::new();
+    let mut skipped = Vec::new();
+    for (index, paragraph) in page
+        .iter()
         .enumerate()
         .filter(|(_, paragraph)| margin_candidate_band(paragraph, frame).is_some())
-        .filter_map(|(index, paragraph)| split_line(index, paragraph))
-        .collect()
+    {
+        let Some(split) = split_line(index, paragraph) else {
+            continue;
+        };
+        let Some(rest) = split.pieces.get(split.rest) else {
+            continue;
+        };
+        let title = super::normalize_outline_title(&paragraph_plain_text(rest));
+        if titles.is_some_and(|titles| titles.contains(&title)) {
+            skipped.push(title);
+        } else {
+            splits.push(split);
+        }
+    }
+    (splits, skipped)
+}
+
+/// The outline titles each page carries, keyed by normalized title. ~keep
+fn outline_titles_by_page(
+    page_count: usize,
+    outline_entries: &[PdfOutlineEntry],
+) -> ahash::AHashMap<usize, ahash::AHashSet<String>> {
+    let mut titles: ahash::AHashMap<usize, ahash::AHashSet<String>> = ahash::AHashMap::new();
+    for entry in outline_entries {
+        if let Some((page_index, title)) = super::outline_match_key(entry, page_count) {
+            titles.entry(page_index).or_default().insert(title);
+        }
+    }
+    titles
 }
 
 /// The line comparison key and the figures it hides. A Roman folio is parsed by the page-number
@@ -460,10 +521,10 @@ mod tests {
     }
 
     #[test]
-    fn should_split_a_running_title_that_matches_the_page_outline() {
+    fn should_not_split_a_running_title_that_matches_the_page_outline() {
         let mut pages = vec![vec![folio_line(15.0)]];
         let outline = [PdfOutlineEntry::test_entry("Orchard committee report", 0, 1)];
-        assert!(split_margin_folios(
+        assert!(!split_margin_folios(
             &mut pages,
             &frames(),
             &outline,

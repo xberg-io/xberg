@@ -8897,8 +8897,7 @@ fn recover_headings_from_outline(all_pages: &mut [Vec<PdfParagraph>], outline_en
 
     for matched in matches {
         let paragraph = &mut all_pages[matched.page_index][matched.paragraph_index];
-        if paragraph.heading_level.is_some() || !outline_layout_allows_heading(paragraph) || paragraph.is_page_furniture
-        {
+        if paragraph.heading_level.is_some() || !outline_layout_allows_heading(paragraph) {
             continue;
         }
         let depth = i64::try_from(matched.depth).unwrap_or(i64::MAX);
