@@ -745,6 +745,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **pdf:** a table of a forced OCR page that replaces the read paragraph keeps every word of the paragraph that its cells do not hold, so lines beside the table and lines in empty cells stay in the output (#5270).
 - **typst:** escaped signs in inline Typst math keep their backslash instead of turning into another formula (#5277).
 - **ocr:** a line above a scanned table that the grid reads as a caption row stays in the document instead of being dropped as a copy of a row below, and the table box no longer covers that caption (#5250).
 - **ocr:** a scanned page whose list markers the sparse first read drops or splits off reads the page a second time and prints each marker in front of its item, so `a.`, `1.` and `(a)` stay beside the item text and no word of the first read is lost (#5233).
