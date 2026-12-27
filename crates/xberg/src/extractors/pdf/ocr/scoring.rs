@@ -271,12 +271,18 @@ pub(crate) fn evaluate_native_text_for_ocr(
 ) -> OcrFallbackDecision {
     evaluate_native_text_for_ocr_with_garbage_threshold(native_text, page_count, thresholds, true)
 }
+/// A single contiguous run of markers is a broken layer only when it covers at least this share
+/// of the page's non-whitespace text; one unreadable picture label over long prose stays native. ~keep
+const MIN_ONE_RUN_GARBAGE_PERCENT: usize = 1;
+
 /// Whether the page's lost-glyph markers make the text layer too broken to trust.
 ///
 /// A stray marker or two on readable text is not a broken layer: the absolute count fails a
 /// page when unreadable characters are at least a fifth of its non-whitespace text, when most
-/// losses are isolated single glyphs (a broken text layer), or when all losses form one run.
-/// Long runs spread over a readable page, such as tiny text in pictures, stay native. ~keep
+/// losses are isolated single glyphs (a broken text layer), or when one run still covers a
+/// noticeable share. Long runs spread over a readable page, such as tiny text in pictures, stay
+/// native. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn has_excessive_garbage(
     stats: &NativeTextStats,
     thresholds: &OcrQualityThresholds,
@@ -286,7 +292,9 @@ fn has_excessive_garbage(
     let isolated_losses = stats.garbage_char_count > 0
         && stats.isolated_garbage_char_count > min_garbage
         && stats.isolated_garbage_char_count.saturating_mul(2) >= stats.garbage_char_count;
-    let one_run = stats.garbage_run_count == 1 && stats.garbage_char_count > min_garbage;
+    let one_run = stats.garbage_run_count == 1
+        && stats.garbage_char_count > min_garbage
+        && stats.garbage_char_count.saturating_mul(100) >= stats.non_whitespace * MIN_ONE_RUN_GARBAGE_PERCENT;
     apply_absolute_garbage_threshold
         && stats.garbage_char_count >= min_garbage
         && (stats.garbage_char_count.saturating_mul(5) >= stats.non_whitespace || isolated_losses || one_run)
