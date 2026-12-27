@@ -907,6 +907,10 @@ pdf/pdfa_033.pdf	œ	77	59	musical notation glyphs are now joined into one token:
 pdf/pdfa_033.pdf	œœ	1	0	musical notation glyphs are now joined into one token: œ J is now œJ
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	2B0	4	3	equation (33) is a formula block and writes the subscript as 2B_{0}
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	Q0	13	10	equation (33) is a formula block and writes the subscript as Q_{0}
+pdf/regression_pages/arxiv-2403.02894v1-p2.pdf	J	3	0	formula subscripts and function names stay attached to their base: J 2 is now J2, β n is now βn, βn sin is now βnsin
+pdf/regression_pages/arxiv-2403.02894v1-p2.pdf	n	20	17	formula subscripts and function names stay attached to their base: J 2 is now J2, β n is now βn, βn sin is now βnsin
+pdf/regression_pages/arxiv-2403.02894v1-p2.pdf	β	4	1	formula subscripts and function names stay attached to their base: J 2 is now J2, β n is now βn, βn sin is now βnsin
+pdf/regression_pages/arxiv-2403.02894v1-p2.pdf	sin	3	1	formula subscripts and function names stay attached to their base: J 2 is now J2, β n is now βn, βn sin is now βnsin
 pdf/regression_pages/gutenberg-36670-p133.pdf	12b	3	2	a grid of fractions is a formula block and writes 12b_{-}
 pdf/regression_pages/gutenberg-36670-p133.pdf	4c	11	10	a grid of fractions is a formula block and writes 4c_{+}
 pdf/regression_pages/nasa-naca-report-1135-p12.pdf	aboveseries	1	0	the OCR text layer words are now spaced: above series, nearly insentropic, retaining termsup
