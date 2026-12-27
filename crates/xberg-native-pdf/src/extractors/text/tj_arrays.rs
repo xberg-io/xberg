@@ -604,6 +604,7 @@ impl<'doc> TextExtractor<'doc> {
         let word_gap = match verdict {
             Some(PrimaryGap::LeadsWord) => {
                 self.advance_position_for_offset(offset)?;
+                buffer.clear_glyph_tracking();
                 return Ok((buffer, false));
             }
             Some(gap) => gap == PrimaryGap::Word,
@@ -662,6 +663,7 @@ impl<'doc> TextExtractor<'doc> {
         // post-space offsets accumulate into a multi-point undershoot. Folding keeps
         // `sum(char_widths) == accumulated_width == matrix advance` by construction. ~keep
         self.fold_offset_into_buffer(buffer, offset);
+        buffer.clear_glyph_tracking();
         Ok(())
     }
 

@@ -367,6 +367,8 @@ shared fetch.
 - `ImageExtractionConfig.max_image_dimension` is unsigned.
 - `RegionKind` values are `figure`, `dense_table`, `complex_layout` and `caption`.
 - `images.min_dpi` above `images.max_dpi` is a validation error.
+- `url.crawl.browser.endpoint` in a build without the `url-ingestion-browser` feature is a validation error; 1.x ignored
+  it. Remove it, or use the Core or Full Docker image.
 - A zero `concurrency.max_threads`, `concurrency.max_concurrent_ocr`, `max_concurrent_extractions`, embedding, sparse or
   late-interaction `batch_size`, or `chunking.embedding.dimensions` is a validation error, as is an unknown
   `chunking.preset`.

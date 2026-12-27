@@ -8,8 +8,10 @@
 # default features; an empty target column means every platform's target-specific dependencies
 # are resolved, not just the host's.
 xberg-cli (default)|crates/xberg-cli/Cargo.toml||
-# `all` is what the Docker images build; the musl images add `mimalloc` on top of it.
+# `all` is what the Docker images build; the musl images add `mimalloc` on top of it, and the Core
+# and Full images add `url-ingestion-browser`.
 xberg-cli --features all,mimalloc|crates/xberg-cli/Cargo.toml|all,mimalloc|
+xberg-cli --features all,url-ingestion-browser|crates/xberg-cli/Cargo.toml|all,url-ingestion-browser|
 xberg-py (default)|crates/xberg-py/Cargo.toml||
 xberg-node (default)|crates/xberg-node/Cargo.toml||
 xberg-php (default)|crates/xberg-php/Cargo.toml||
