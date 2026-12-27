@@ -1417,6 +1417,76 @@ class ReferenceTests(Base):
         assert self.issue(open_groups[0])["title"] == "bug(epub): 2 EPUB documents lose words"
 
 
+class ClosedDuringTheRunTests(Base):
+    """A fix merges while a run reads an earlier commit: the issue closes, and the run still finds the loss."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok(part(docs(2)), commit=H1)
+        self.first = self.group_of()
+        state = self.state()
+        state["issues"][str(self.first)] |= {"state": "closed", "closed_at": "2026-12-17T05:48:00Z"}
+        # H4 is the merge commit of the fix: GitHub closes the issue two seconds after it
+        dates = {H1: "2026-12-17T02:00:00Z", H2: "2026-12-17T03:10:00Z", H4: "2026-12-17T05:47:58Z"}
+        state["commit_dates"] = dates | {H3: "2026-12-17T05:49:00Z"}
+        self.state_path.write_text(json.dumps(state))
+
+    def open_groups(self) -> list[int]:
+        return [n for n in self.groups() if self.issue(n)["state"] == "open"]
+
+    def test_should_file_no_issue_for_a_loss_whose_issue_closed_after_the_checked_commit(self) -> None:
+        at = self.mark()
+        done = self.ok(part(docs(2)), commit=H2)
+        assert self.creates(at) == [], self.creates(at)
+        assert f"SKIP books/b0.epub: #{self.first} held the same loss" in done.stdout, done.stdout
+
+    def test_should_file_an_issue_when_the_loss_comes_back_in_a_commit_after_the_closing(self) -> None:
+        self.ok(part(docs(2)), commit=H2)
+        self.ok(part(docs(2)), commit=H3)
+        assert len(self.open_groups()) == 1
+        assert self.count(self.open_groups()[0]) == 2
+
+    def test_should_file_an_issue_for_another_word_or_count_in_the_same_document(self) -> None:
+        for words in ((("alpha", 3),), (("beta", 2),), (("alpha", 2), ("beta", 1))):
+            with self.subTest(words=words):
+                before = self.state_path.read_text()
+                self.ok(part([row("books/b0.epub", words=words), row("books/b1.epub")]), commit=H2)
+                assert len(self.open_groups()) == 1
+                held = CORPUS.decode_state(self.issue(self.open_groups()[0])["body"])["docs"]
+                assert list(held) == ["books/b0.epub"], "the other document lost what its closed issue held"
+                self.state_path.write_text(before)
+
+    def test_should_file_an_issue_when_the_closed_issue_was_only_updated_after_the_commit(self) -> None:
+        state = self.state()
+        # main had an earlier commit than the checked one at that time, so only the date tells the two cases apart
+        times = {"closed_at": "2026-12-17T02:30:00Z", "updated_at": "2026-12-17T05:00:00Z"}
+        state["issues"][str(self.first)] |= times
+        self.state_path.write_text(json.dumps(state))
+        self.ok(part(docs(2)), commit=H2)
+        assert len(self.open_groups()) == 1
+
+    def test_should_file_an_issue_when_the_reference_is_not_the_one_of_the_closed_issue(self) -> None:
+        self.ok(part(docs(2), ref=NEWER_REF), commit=H2)
+        assert len(self.open_groups()) == 1
+
+    def test_should_file_an_issue_when_the_merge_commit_of_the_fix_still_loses_the_words(self) -> None:
+        self.ok(part(docs(2)), commit=H4)
+        assert len(self.open_groups()) == 1
+        assert self.count(self.open_groups()[0]) == 2
+
+    def test_should_file_an_issue_when_the_commit_at_the_closing_is_unknown(self) -> None:
+        self.seed(fail_next={"GET /commits": 1})
+        done = self.ok(part(docs(2)), commit=H2)
+        assert len(self.open_groups()) == 1
+        assert f"WARN the commit at the closing of #{self.first} is unknown" in done.stdout, done.stdout
+
+    def test_should_file_an_issue_when_the_date_of_the_commit_is_unknown(self) -> None:
+        self.seed(fail_next={f"GET /commits/{H2}": 1})
+        done = self.ok(part(docs(2)), commit=H2)
+        assert len(self.open_groups()) == 1
+        assert "WARN the date of" in done.stdout, done.stdout
+
+
 class EpicTests(Base):
     def test_should_reuse_an_open_epic_with_the_exact_title_and_none_with_another_title(self) -> None:
         epic = self.add_issue(EPIC_TITLE, ["epic"])

@@ -3921,6 +3921,37 @@ class Reporter:
         self.comment(issue, " ".join(parts))
         self.call("PATCH", f"issues/{issue['number']}", {"body": body})
 
+    def closed_since(self, ref: str) -> dict[tuple[str, str], int]:
+        """The documents of each group that closed after the checked commit was made: path and row digest to the issue.
+
+        A run can take hours. A fix that merges in that time closes the issue, and this run still finds the loss,
+        because its commit is older than the fix. GitHub closes the issue a few seconds after it makes the merge commit,
+        so the time alone does not say that the commit lacks the fix. When main had no newer commit than the checked one
+        at the closing, this run holds everything that could have closed the issue, and the loss is filed.
+        """
+        try:
+            made = self.call("GET", f"commits/{self.a.commit}")["commit"]["committer"]["date"]
+        except GhError as err:
+            print(f"WARN the date of {self.a.commit[:7]} is unknown, so the report files each loss: {err}")
+            return {}
+        found: dict[tuple[str, str], int] = {}
+        for issue in self.open_issues("bug,testing", f"closed&since={made}"):
+            # GitHub lists by the last update, so an issue that closed before the commit can be in the list ~keep
+            if "<!-- corpus-regression: " not in issue["body"] or issue["closed_at"] <= made:
+                continue
+            state = decode_state(issue["body"])
+            if state.get("ref") != ref:
+                continue
+            try:
+                newest = self.call("GET", f"commits?sha=main&until={issue['closed_at']}&per_page=1")[0]["sha"]
+            except GhError as err:
+                at = f"the commit at the closing of #{issue['number']}"
+                print(f"WARN {at} is unknown, so the report files its losses: {err}")
+                continue
+            if newest != self.a.commit:
+                found |= dict.fromkeys(state.get("rows", {}).items(), issue["number"])
+        return found
+
     def sync(self, failures: list[str], ref: str) -> None:
         listing = self.open_issues("bug,testing")
         groups = [i for i in listing if "<!-- corpus-regression: " in i["body"]]
@@ -3962,8 +3993,12 @@ class Reporter:
             self.update_group(issue, state, owner, applied)
         taken = owner.keys() | {p for s in held for p in s["docs"]}
         fresh: dict[str, list[Record]] = {}
-        for r in self.rows:
-            if r["path"] not in taken:
+        new = [r for r in self.rows if r["path"] not in taken]
+        closed = self.closed_since(ref) if new else {}
+        for r in new:
+            if number := closed.get((r["path"], row_digest(r))):
+                print(f"SKIP {r['path']}: #{number} held the same loss and closed after {self.a.commit[:7]} was made")
+            else:
                 fresh.setdefault(r["mime"] or NO_MIME, []).append(r)
         self.refresh_epic(fresh, self.open_groups(fresh, ref), applied if self.partial else self.a.commit)
         self.refresh_nights()
