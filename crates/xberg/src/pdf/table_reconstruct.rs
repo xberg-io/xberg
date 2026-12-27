@@ -7739,7 +7739,11 @@ mod tests {
         let table = vec![
             vec!["Item".to_string(), "Amount".to_string(), "Marker".to_string()],
             vec!["Alpha".to_string(), "1,200".to_string(), "\u{2014}".to_string()],
-            vec!["Bravo".to_string(), "Your credit is\u{2014}".to_string(), "\u{2014}_\u{2014}".to_string()],
+            vec![
+                "Bravo".to_string(),
+                "Your credit is\u{2014}".to_string(),
+                "\u{2014}_\u{2014}".to_string(),
+            ],
             vec!["Charlie".to_string(), "1,300".to_string(), "\u{2014}".to_string()],
         ];
         let processed = post_process_table(table, true, false).expect("numeric table must be accepted");

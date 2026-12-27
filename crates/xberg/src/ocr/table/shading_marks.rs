@@ -98,7 +98,8 @@ fn is_dash_or_leader_marker(chars: &[char]) -> bool {
             '-' | '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2014}' | '\u{2015}' | '\u{2212}'
         )
     };
-    let dashes = chars.iter().copied().any(is_dash) && chars.iter().all(|&character| is_dash(character) || character == '_');
+    let dashes =
+        chars.iter().copied().any(is_dash) && chars.iter().all(|&character| is_dash(character) || character == '_');
     let leader = chars.len() >= 2 && chars.iter().all(|&character| character == '.');
     dashes || leader
 }
