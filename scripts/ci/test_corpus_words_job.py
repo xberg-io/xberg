@@ -77,6 +77,7 @@ TRIGGER_PATHS = (
 )
 RUN_GATE = "steps.select.outputs.run == 'true'"
 FETCH_ACTION = "xberg-io/actions/fetch-test-documents@v1"
+GRAMMAR_STEP = "Warm the tree-sitter grammars"
 TESSDATA_STEP = "Stage the pinned Tesseract data"
 READERS_STEP = "Install pdftotext and the encoding detector"
 STAGE_STEP = "Stage the CLI"
@@ -100,6 +101,7 @@ STEPS: tuple[tuple[str, str | None, str], ...] = (
     (FETCH_SOME_STEP, FETCH_ACTION, "some"),
     (FETCH_FULL_STEP, FETCH_ACTION, "full"),
     (LIBRARIES_STEP, None, "run"),
+    (GRAMMAR_STEP, None, "run"),
     (TESSDATA_STEP, None, "run"),
     (READERS_STEP, None, "run"),
     (RUN_STEP, None, "run"),
@@ -114,6 +116,7 @@ FAILURES: tuple[tuple[str, str], ...] = (
     ("select", SELECT_STEP),
     ("cargo", BUILD_STEP),
     ("ldd", LIBRARIES_STEP),
+    ("grammars", GRAMMAR_STEP),
     ("tessdata", TESSDATA_STEP),
     ("apt-get:update", READERS_STEP),
     ("apt-get:install", READERS_STEP),
@@ -394,6 +397,10 @@ def job_problems(workflow: dict, files: list[str] | None = None) -> list[str]:
         problems.append("the libraries of the CLI must be checked on the runner")
     if not any("corpus-baseline-tessdata.sh" in s.get("run", "") for s in after):
         problems.append("the run must use the pinned Tesseract data")
+    if not any(
+        "tree-sitter download --all" in s.get("run", "") and s.get("env", {}).get("HF_HUB_OFFLINE") == "" for s in after
+    ):
+        problems.append("the run must warm the tree-sitter grammars with network access")
     return problems
 
 
@@ -514,7 +521,10 @@ class Sandbox(unittest.TestCase):
             ("scripts/ci/corpus-baseline.py", BASELINE_STUB),
             ("scripts/ci/test_corpus_reach.py", MAP_TEST_STUB),
             ("scripts/ci/corpus-baseline-tessdata.sh", TESSDATA_STUB),
-            ("target/release/xberg", "binary\n"),
+            (
+                "target/release/xberg",
+                '#!/bin/sh\ntest "$STUB_FAIL" = grammars && exit 1\ntest "$HF_HUB_OFFLINE" = "" || exit 2\necho "$@" >> xberg.log\n',
+            ),
             ("ort-libs/libonnxruntime.so.1", "library\n"),
             ("test_documents/d1.txt", "x\n"),
         ):
@@ -871,6 +881,10 @@ class JobClauseTests(unittest.TestCase):
             "no onnx runtime in the folder": replace_in_run("cp ort-libs/libonnxruntime*.so* cli/", "true"),
             "no library check": replace_in_run("ldd cli/xberg", "true"),
             "no pinned tessdata": replace_in_run("corpus-baseline-tessdata.sh", "true"),
+            "no grammar warm": replace_in_run("tree-sitter download --all", "true"),
+            "offline grammar warm": lambda job: next(
+                s for s in job["steps"] if "tree-sitter download --all" in s.get("run", "")
+            )["env"].pop("HF_HUB_OFFLINE"),
             "fetch every document for a some verdict": lambda job: next(
                 s for s in job["steps"] if s.get("uses") == fetch_some and "include" in s["with"]
             ).update({"if": RUN_GATE}),
@@ -878,7 +892,13 @@ class JobClauseTests(unittest.TestCase):
                 s for s in job["steps"] if s.get("uses") == fetch_some and "include" in s["with"]
             )["with"].update({"include": ""}),
         }
-        for name in ("Build the release CLI", "Stage the CLI", RUN_STEP, "Stage the pinned Tesseract data"):
+        for name in (
+            "Build the release CLI",
+            "Stage the CLI",
+            GRAMMAR_STEP,
+            RUN_STEP,
+            "Stage the pinned Tesseract data",
+        ):
             changes[f"{name} ignores the run flag"] = step_change(name, lambda s: s.pop("if", None))
         base = load_workflow()
         for name, change in changes.items():
@@ -1043,6 +1063,11 @@ class WiringTests(Sandbox):
                 ["f2", "f3"],
             )
             expect("a some verdict: the build", some.read("cargo.log").strip(), "build --locked --release -p xberg-cli")
+            expect(
+                "a some verdict: the warmed grammars",
+                some.read("xberg.log").strip(),
+                "tree-sitter download --all",
+            )
             full = self.simulate(Case(verdict="full"), workflow)
             expect("a full verdict: the steps", full.ran, expected_steps("full"))
             expect("a full verdict: no include list", full.uses.get(FETCH_FULL_STEP), {})

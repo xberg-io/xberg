@@ -499,6 +499,14 @@ jobs:
           ldd cli/xberg | tee ldd.log
           if grep -qF 'not found' ldd.log; then exit 1; fi
 
+      # The code extractor refuses an uncached grammar in offline mode, and the corpus holds source files. The grammar
+      # downloader needs the network and keeps its cache for the read step below. ~keep
+      - name: Warm the tree-sitter grammars
+        if: steps.select.outputs.run == 'true'
+        env:
+          HF_HUB_OFFLINE: ""
+        run: cli/xberg tree-sitter download --all
+
       - name: Stage the pinned Tesseract data
         if: steps.select.outputs.run == 'true'
         run: |
