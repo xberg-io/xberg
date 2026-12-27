@@ -90,6 +90,9 @@ csharp = "record"
 
 [workspace.targets]
 mac_intel = false
+# The release matrices publish Windows x64 only. Keep generated binding
+# manifests from advertising a Windows ARM64 native package. ~keep
+windows_arm64 = false
 
 [workspace.generate]
 bindings = true
