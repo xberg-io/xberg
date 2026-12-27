@@ -1538,6 +1538,53 @@ fn a_title_and_a_label_that_the_table_does_not_print_stay_on_the_page() {
     }
 }
 
+/// The words alone do not show that a longer cell printed the line above it. ~keep
+#[test]
+fn a_label_a_date_or_a_time_inside_a_longer_cell_stays_on_the_page() {
+    for (line, cell) in [
+        ("Early crew", "Early crew total"),
+        ("2025-12-27", "Due 2025-12-27 noon"),
+        ("10:30", "From 10:30 on"),
+    ] {
+        let mut page = vec![block_in_box(&[line]), block(&[NOTE])];
+        page[1].block_bbox = Some((40.0, 20.0, 560.0, 40.0));
+        let rows: &[&[&str]] = &[&["Family name", "Pay"], &["Lindqvist", "21.0"], &[cell, "43.1"]];
+        assert_eq!(
+            text_beside(page, &[table(rows, &[], &[NOTE])]),
+            format!("{line} {NOTE}")
+        );
+    }
+}
+
+/// A line that a cell of two lines printed leaves, also when it stands in a block of its own (#5264). ~keep
+#[test]
+fn a_wrapped_line_of_a_cell_leaves_in_a_block_of_its_own() {
+    const STOP: &[&str] = &["The bus stops in front of the", "Ecole du nord"];
+    let cell = STOP.join("\n");
+    let rows: &[&[&str]] = &[&["Line", "Place"], &["12", &cell]];
+    let printed = [table(
+        rows,
+        &["Line Place", "12 The bus stops in front of the", "Ecole du nord"],
+        &[NOTE],
+    )];
+    let mut page = vec![block_in_box(&STOP[..1]), block_in_box(&STOP[1..]), block(&[NOTE])];
+    page[2].block_bbox = Some((40.0, 20.0, 560.0, 40.0));
+    assert_eq!(text_beside(page, &printed), NOTE);
+}
+
+/// A turned label beside a table read with OCR stays (#5295). ~keep
+#[test]
+fn a_turned_label_beside_a_table_read_with_ocr_stays() {
+    let mut label = block_in_box(&["Early crew"]);
+    label.lines[0].segments[0].rotation_degrees = 90.0;
+    let mut page = vec![label, block(&[NOTE])];
+    page[1].block_bbox = Some((40.0, 20.0, 560.0, 40.0));
+    assert_eq!(
+        text_beside(page, &[table(CREW, &[], &[NOTE])]),
+        format!("Early crew {NOTE}")
+    );
+}
+
 #[test]
 fn a_block_that_is_no_whole_cells_of_one_row_stays() {
     let blocks: &[&[&str]] = &[

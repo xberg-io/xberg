@@ -939,6 +939,9 @@ fn paragraph_is_covered_and_carried_by_table(
                 && (!coverage.closed_box || paragraph_lines_are_covered_by_box(paragraph, bbox))
         })
         && table_carries_every_token(text, &coverage.table)
+        // A title or a label can have the words of a longer cell that did not print it. For a table read
+        // with OCR, `ocr_table_lines` decides line by line what the table printed, so here a line inside
+        // one cell does not count. ~keep
         && paragraph_line_texts(paragraph, text, hyphen_witnesses)
             .iter()
             .enumerate()
@@ -948,7 +951,8 @@ fn paragraph_is_covered_and_carried_by_table(
                     &coverage.rows,
                     &coverage.row_cells,
                     &coverage.row_cell_tokens,
-                    paragraph.lines.get(index).is_none_or(line_is_horizontal),
+                    paragraph.lines.get(index).is_none_or(line_is_horizontal)
+                        && (table.ocr_read.0.is_none() || is_a_whole_line_of_a_cell(line, table)),
                 )
             })
 }
@@ -1119,6 +1123,14 @@ fn line_is_carried_by_rows(
     row_cell_tokens: &[Vec<Vec<String>>],
 ) -> bool {
     line_is_carried_by_rows_oriented(line, rows, row_cells, row_cell_tokens, true)
+}
+
+/// Whether `line` is one line of a cell that the table printed on several lines. ~keep
+fn is_a_whole_line_of_a_cell(line: &str, table: &crate::types::Table) -> bool {
+    let words = table_coverage_tokens(line);
+    table.cells.iter().flatten().any(|cell| {
+        cell.trim().contains('\n') && cell.lines().any(|cell_line| table_coverage_tokens(cell_line) == words)
+    })
 }
 
 /// Whether a line's segments run horizontally in the page frame, as table rows do. A turned
