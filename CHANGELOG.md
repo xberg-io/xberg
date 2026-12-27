@@ -337,6 +337,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### PDF
 
+- **ocr:** a two-table page scanned upside down now passes the half-turn frame check and restores unread primary words in the page frame, so both tables print instead of noise (#5219).
+- **pdf:** a short line set apart above a lower-case paragraph or across a 17 pt gap stays its own paragraph in Markdown instead of joining the paragraph below (#5218).
 - **pdf:** a line below a table whose words occur in one cell but not as the whole cell (`TOTAL GooDS` against `TOTAL NON GOODS`) no longer disappears when it overlaps the table, and OCR tables keep their per-page `table_id` on every route (#5188).
 - **pdf:** a table that runs over a page break keeps one `tables[]` entry per page, and on pages read from the text layer those entries now share one `table_id` (not in a plain-text extraction that builds no page structure). They are linked only when position, columns, the page flow and the header or cell types show one table, so `table_id` is no longer unique per entry (#5138).
 - **pdf:** `xberg::pdf::render::render_pdf_page_to_png_with_limits` renders one page inside explicit input, native raster working-set and encoded-PNG byte limits, and the Rust-only `BoundedPdfRenderSession` adds a physical page census plus canvas edge and pixel bounds before allocation. Empty or oversized input, non-positive DPI and out-of-range page indices are rejected before rasterization; existing renderer functions keep their behavior. The caller owns the isolated, killable worker process and its memory and wall-clock limits, as documented on both entry points (#4423).
@@ -735,6 +737,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### PDF
 
+- **ocr:** table cells rebuilt from an OCR read keep the section sign before a number, nil dashes and dot leaders, and em dashes in text that numeric-column cleanup used to clear or turn into hyphens (#5191).
+- **pdf:** a line that a table splits across cells prints once again: each cell contributes the contiguous words of the line, and a whole cell equal to the line is carried even when another cell repeats one of its words. A line that takes only part of a cell (`TOTAL GooDS` against `TOTAL NON GOODS`) still stays (#5217).
 - **pdf:** a table read from OCR is left out of Plain output only when the remaining text holds every one of its values; a line in the table's place with an unaccounted word no longer hides the rest of the table (#5198).
 - **ocr:** a line of a read page that holds a right number prints beside a table cell that misreads it instead of giving way to the misread cell (#5197).
 - **pdf:** a table of the text layer no longer prints on a page whose text layer an OCR read rejected as fabricated or implausible (#5199).
