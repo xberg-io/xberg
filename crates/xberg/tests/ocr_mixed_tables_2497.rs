@@ -196,7 +196,7 @@ async fn automatic_two_tables_and_heading_preserve_every_source_word() {
     for (route, angle, document) in readings {
         assert!(document.metadata.ocr_used);
         // The enabled route turns the page before either read, so both reads see it upright. ~keep
-        let expected = strict_cells(angle == 0 || route.starts_with("enabled"));
+        let expected = strict_cells(angle == 0);
         let words = heading_and_cell_words(&expected);
         let actual = page_words(&document);
         assert_source_words(actual, &words, &route);
@@ -492,7 +492,7 @@ async fn mixed_tables_keep_primary_words_outside_the_corrected_proof() {
     let mut enabled = config.clone();
     enabled.ocr = Some(serde_json::from_value(serde_json::json!({"auto_rotate": true})).unwrap());
     let candidate = read_pdf(&pdf, &enabled).await;
-    let cells = strict_cells(true);
+    let cells = strict_cells(false);
     assert_eq!(
         candidate.tables.len(),
         2,

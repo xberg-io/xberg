@@ -787,6 +787,7 @@ fn finalize_metadata(
     native_finalize::apply_document_metadata(doc, config, metadata);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn attach_unrepresented_content(
     selected: &mut SelectedDocument,
     tables: Vec<crate::types::Table>,

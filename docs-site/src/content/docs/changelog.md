@@ -738,6 +738,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 #### PDF
 
 - **ocr:** table cells rebuilt from an OCR read keep the section sign before a number, nil dashes and dot leaders, and em dashes in text that numeric-column cleanup used to clear or turn into hyphens (#5191).
+- **pdf:** a line that a table splits across cells prints once again: each cell contributes the contiguous words of the line, and a whole cell equal to the line is carried even when another cell repeats one of its words. A line that takes only part of a cell (`TOTAL GooDS` against `TOTAL NON GOODS`) still stays (#5217).
 - **pdf:** a table read from OCR is left out of Plain output only when the remaining text holds every one of its values; a line in the table's place with an unaccounted word no longer hides the rest of the table (#5198).
 - **ocr:** a line of a read page that holds a right number prints beside a table cell that misreads it instead of giving way to the misread cell (#5197).
 - **pdf:** a table of the text layer no longer prints on a page whose text layer an OCR read rejected as fabricated or implausible (#5199).
@@ -1062,6 +1063,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### OCR and layout
 
+- **ocr:** a sideways scanned page with two tables keeps both tables when the two reads together hold more words than one captured read may hold, so a scan lying on its side no longer prints only noise (#5189).
 - **ocr:** a camera photo whose Tesseract read is only one or two stray characters, even with word confidences above 0.30, is still handed to the PaddleOCR fallback, so a receipt no longer loses its text to a two-character first read (#5195).
 
 - **ocr:** on a scan that lies on its side, a word that stands upright inside or at the edge of a table is kept: it prints directly after the table (#5162).
@@ -1434,6 +1436,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **structured-extraction:** every frame of a multi-frame TIFF is rendered.
 
 #### Redaction
+
+- **redaction:** HTML extraction to DOCX or PDF survives a post-processor editing the formatted text: the edited Markdown is redacted as literal data and returned as plain text instead of aborting (#5194).
 
 - **redaction:** national phone forms no longer redact the tail of hyphenated ISBN and DOI numbers, decimals, exponent tails, single-digit table lists or year/page ranges, including any four-digit-year date shape, while real North American and mixed dot/space international numbers keep their whole span (#4680).
 - **redaction:** driver-licence and VAT detection now uses only rules with a public specification: driver-licence sources are cited for GB, ES, IE, FR and BR, the unsourced BR check digits and Polish slash-layout detector are removed, BG VAT keeps the sourced nine-digit EIK and ten-digit EGN forms, and LV VAT follows the Register of Natural Persons personal-code format and the OECD legal-entity shape without an unpublished check digit (#4682).

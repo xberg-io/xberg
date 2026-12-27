@@ -365,7 +365,6 @@ struct HtmlWalker<'a, 'b> {
     pending_classes: Option<String>,
     selection: Option<ContentSelection>,
     #[cfg_attr(not(feature = "office"), allow(dead_code))]
-    #[cfg_attr(not(feature = "office"), allow(dead_code))]
     excluded: bool,
     markup: bool,
     inline_math: bool,

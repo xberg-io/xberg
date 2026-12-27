@@ -632,11 +632,24 @@ fn reference_carries(table: &TableCoverage, text: &str) -> bool {
             table.cell_runs.iter().any(|runs| runs_spell(runs, &piece))
         };
     }
-    table.rows.iter().any(|row| row.contains(&normalized))
-        || table
-            .row_words
-            .iter()
-            .any(|row| text_words.iter().all(|word| row.contains(word)))
+    if table.rows.iter().any(|row| row.contains(&normalized)) {
+        return true;
+    }
+    let wanted: ahash::AHashSet<&str> = text_words.iter().map(String::as_str).collect();
+    table.row_words.iter().enumerate().any(|(row, row_words)| {
+        text_words.iter().all(|word| row_words.contains(word))
+            && (table.row_cell_words.get(row).is_some_and(|cells| {
+                cells.iter().all(|cell| {
+                    let matched = cell.iter().filter(|word| wanted.contains(word.as_str())).count();
+                    matched == 0 || matched == cell.len()
+                })
+            }) || table.row_cell_tokens.get(row).is_some_and(|tokens| {
+                tokens
+                    .iter()
+                    .any(|cell| super::tables::cell_matches_line_exactly(cell, &text_words))
+                    || super::tables::line_spans_cells(&text_words, tokens)
+            }))
+    })
 }
 
 fn reference_covers_and_carries(seg: &SegmentData, table: &TableCoverage) -> bool {
