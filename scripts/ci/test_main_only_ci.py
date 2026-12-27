@@ -803,6 +803,75 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         margin = 30 * 60
         assert int(given[1]) + margin <= job["timeout-minutes"] * 60
 
+    def test_the_scans_and_the_last_page_of_them_fit_in_the_job_after_the_reading(self) -> None:
+        job = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())["jobs"]["check"]
+        step = next(s for s in job["steps"] if "corpus-baseline.py run" in s.get("run", ""))
+        reading, scans = (re.search(rf"{flag}\s+(\d+)\b", step["run"]) for flag in ("--time-limit", "--scan-limit"))
+        assert reading is not None and scans is not None, "the corpus command passes both limits"
+        # a page is made and read with 300 s each, after 30 s to count the pages; 9 minutes stay for the other steps ~keep
+        last_page = 2 * 300 + 30
+        assert int(reading[1]) + int(scans[1]) + last_page + 9 * 60 <= job["timeout-minutes"] * 60
+
+    def test_a_run_goes_on_with_the_newest_readings_of_each_shard_of_main(self) -> None:
+        text = self.check_step("Download the readings of the scans")["run"]
+        # the fake answers for the shard that the call names, and a download writes the run and the name ~keep
+        fake = (
+            "#!/bin/sh\n"
+            'case "$1" in\n'
+            '  run) mkdir -p "$7"; echo "$3" > "$7/$5.json"; echo "$3" > "$7/both.json"\n'
+            '    test "$5" != "$FAKE_DOWNLOAD_FAILS" || exit 1 ;;\n'
+            '  api) case "$*" in *"${FAKE_LIST_FAILS:-no list}"*) exit 1 ;; esac\n'
+            '    case "$*" in *corpus-readings-0*) cat 0.json ;; *corpus-readings-1*) cat 1.json ;; *) exit 9 ;; esac ;;\n'
+            "esac\n"
+        )
+
+        def readings(first: list[dict], second: list[dict], **env: str) -> tuple[int, dict[str, str]]:
+            files = {"bin/gh": fake, "output.txt": ""}
+            for part, listed in enumerate((first, second)):
+                named = [{**a, "name": f"corpus-readings-{part}"} for a in listed]
+                files[f"{part}.json"] = json.dumps([{"artifacts": named}])
+            done, root = self.run_script(text, files, {"GITHUB_OUTPUT": "output.txt", **env})
+            self.addCleanup(shutil.rmtree, root)
+            assert (b"::warning::" in done.stdout) == bool(env), done.stdout
+            assert (root / "output.txt").read_text() == f"whole={'false' if env else 'true'}\n"
+            return done.returncode, {f.name: f.read_text().strip() for f in sorted((root / "readings").glob("*"))}
+
+        old, late = artifact(7, "2026-12-09T03:20:00Z"), artifact(8, "2026-12-10T10:00:00Z")
+        names = ("corpus-readings-0.json", "corpus-readings-1.json")
+        assert readings([], []) == (0, {})
+        assert readings([old, late], [late, old]) == (0, {"both.json": "8", names[0]: "8", names[1]: "8"})
+        # a document that moved to the other shard is in both, and the newer file stays
+        assert readings([late], [old]) == (0, {"both.json": "8", names[0]: "8", names[1]: "7"})
+        assert readings([old], [late]) == (0, {"both.json": "8", names[0]: "7", names[1]: "8"})
+        for other in (
+            artifact(9, "2026-12-11T10:00:00Z", expired=True),
+            artifact(9, "2026-12-11T10:00:00Z", branch="feature"),
+            artifact(9, "2026-12-11T10:00:00Z", head_repository=2),
+            artifact(9, "2026-12-11T10:00:00Z", repository=None, head_repository=None),
+        ):
+            assert readings([other], [other, old]) == (0, {"both.json": "7", names[1]: "7"})
+        # the readings are optional: the run goes on without those that cannot be had, and takes no half folder
+        for fault in ("FAKE_LIST_FAILS", "FAKE_DOWNLOAD_FAILS"):
+            kept = {"both.json": "7", names[1]: "7"}
+            assert readings([late], [old], **{fault: "corpus-readings-0"}) == (0, kept)
+
+    def test_a_red_run_keeps_the_readings_that_the_next_run_starts_from(self) -> None:
+        steps = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())["jobs"]["check"]["steps"]
+        names = [s.get("name", "") for s in steps]
+        read = next(i for i, s in enumerate(steps) if "corpus-baseline.py run" in s.get("run", ""))
+        assert names.index("Download the readings of the scans") < read
+        assert "--readings readings" in steps[read]["run"]
+        upload = steps[names.index("Upload the readings of the scans of this shard")]
+        # a run that did not get every earlier reading keeps none, so they stay the newest ~keep
+        assert steps[names.index("Download the readings of the scans")]["id"] == "readings"
+        assert steps.index(upload) > read
+        assert upload["if"] == "${{ always() && steps.readings.outputs.whole == 'true' }}"
+        kept = upload["with"]
+        assert kept["name"] == "corpus-readings-${{ strategy.job-index }}"
+        assert '--out "$RUNNER_TEMP/words"' in steps[read]["run"]
+        assert (kept["path"], kept["retention-days"]) == ("${{ runner.temp }}/words/readings", 90)
+        assert (kept["overwrite"], kept["if-no-files-found"]) == (True, "ignore")
+
     def test_corpus_baseline_check_stops_before_the_run_when_the_documents_on_disk_are_gone_or_few(self) -> None:
         workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
         step = next(s for s in workflow["jobs"]["check"]["steps"] if "corpus-baseline.py run" in s.get("run", ""))

@@ -338,6 +338,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 #### PDF
 
 - **ocr:** a picture-only ODP, DOCX or other container whose text comes from OCR now reports `ocr_used: true` and `extraction_method: ocr`, or `mixed` when native text is beside it (#5234).
+- **typ:** inline Typst math decodes `\u{...}` escapes to their characters while keeping other source spelling (#5210).
 - **msg:** Windows FILETIME metadata keeps fractional seconds instead of truncating to whole seconds, so MSG and HWP timestamps keep the subsecond part of the document time (#5203).
 - **md:** an ordered Markdown list that starts at a number other than one keeps its literal list number in Plain and structured output (#5207).
 - **pdf:** fonts a Form XObject loads stay available for span merging, so text inside the form keeps the same word spacing as the page, including the space after `+` before a number (#5187).
@@ -1046,6 +1047,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** whole numbers set as separate runs a narrow gap apart, such as the bit numbers of a register diagram, are no longer joined into one number (#4623).
 - **pdf:** lines larger than the body size but set in the same size as the running text of their page are no longer headings, such as the notation list of a page that is mostly a small-type table (#5009).
 - **ci:** The word check fails when a number loses or gets a sign or changes its separator, and when a document prints much of its text twice. A scan with no other reading fails when it loses a word that Tesseract reads with a confidence of 90 or more (#5147).
+- **ci:** The word check stops reading scans after a set time, names each scan that it did not read, and fails. It keeps the pages that it read, and the next run goes on from there (#5154).
 - **ocr:** a slightly tilted scan no longer prints words and table cells twice (#5153).
 - **pdf:** Markdown keeps the figures at the foot of a page when their labels repeat on each page (#5157).
 - **pdf:** a run of four or more short lines that each end in an end mark keeps each line on its own (#4609).
