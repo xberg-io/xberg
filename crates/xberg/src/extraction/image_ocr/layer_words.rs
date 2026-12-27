@@ -965,9 +965,17 @@ mod tests {
         words.chunks(8).map(|row| row.join(" ")).collect()
     }
 
-    /// Whether `count` words in rows of fifty are matched, each with the box of `place` in the read and in
-    /// the layer.
-    fn is_matched(count: usize, word: impl Fn(usize) -> String, place: impl Fn(usize) -> Extent) -> bool {
+    /// A way to find the copy of each word of a read, or nothing for too much work.
+    type Matching = fn(&[runs::ReadWord<'_>], &[&LayerWord]) -> Option<Vec<Option<usize>>>;
+
+    /// Whether `matching` ends for `count` words in rows of fifty, each with the box of `place` in the read
+    /// and in the layer.
+    fn is_matched(
+        matching: Matching,
+        count: usize,
+        word: impl Fn(usize) -> String,
+        place: impl Fn(usize) -> Extent,
+    ) -> bool {
         let layer: Vec<LayerWord> = (0..count)
             .map(|index| LayerWord {
                 key: word(index),
@@ -986,27 +994,42 @@ mod tests {
             })
             .collect();
         let copies: Vec<&LayerWord> = layer.iter().collect();
-        runs::copies_of(&read, &copies).is_some()
+        matching(&read, &copies).is_some()
+    }
+
+    /// The box of a word that no other word of the page overlaps.
+    fn apart(index: usize) -> Extent {
+        let (left, top) = ((index % 50) as f64, (index / 50) as f64);
+        [left + 0.1, top + 0.1, left + 0.9, top + 0.9]
     }
 
     /// Without the count of one kind of work, one of these reads is matched.
     #[test]
     fn a_read_with_too_many_equal_words_is_not_matched() {
-        let apart = |index: usize| -> Extent {
-            let (left, top) = ((index % 50) as f64, (index / 50) as f64);
-            [left + 0.1, top + 0.1, left + 0.9, top + 0.9]
-        };
+        let in_runs = runs::copies_of;
         let one_box = |_: usize| -> Extent { [0.1, 0.1, 0.9, 0.9] };
         let total = |_: usize| "total".to_string();
         let of_twenty_signs = |index: usize| ["%", "$", "+", "<", ">"][index % 5].repeat(index / 5 % 4 + 1);
-        assert!(is_matched(800, total, apart), "a table with 800 equal values");
-        assert!(is_matched(800, total, one_box), "800 equal words in one box");
-        assert!(!is_matched(5_000, total, apart), "the pairs of a word and a copy");
-        assert!(!is_matched(2_000, total, one_box), "the steps back over a run");
+        assert!(is_matched(in_runs, 800, total, apart), "a table with 800 equal values");
+        assert!(is_matched(in_runs, 800, total, one_box), "800 equal words in one box");
         assert!(
-            !is_matched(8_000, of_twenty_signs, apart),
+            !is_matched(in_runs, 5_000, total, apart),
+            "the pairs of a word and a copy"
+        );
+        assert!(!is_matched(in_runs, 2_000, total, one_box), "the steps back over a run");
+        assert!(
+            !is_matched(in_runs, 8_000, of_twenty_signs, apart),
             "the pairs that can follow each other"
         );
+    }
+
+    /// The matching by the boxes of whole lines has the same limit on the pairs of a word and a copy.
+    #[test]
+    fn a_read_in_line_boxes_with_too_many_equal_words_is_not_matched() {
+        let in_line_boxes = runs::copies_in_line_boxes;
+        let total = |_: usize| "total".to_string();
+        assert!(is_matched(in_line_boxes, 800, total, apart), "800 equal values");
+        assert!(!is_matched(in_line_boxes, 5_000, total, apart), "5,000 equal values");
     }
 
     /// The middle of each word lies below its copy, and a read with too many equal words has no runs. Its
