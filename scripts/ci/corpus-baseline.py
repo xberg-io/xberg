@@ -67,6 +67,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import bisect
 import codecs
 import concurrent.futures as cf
 import fnmatch
@@ -132,7 +133,8 @@ NO_MIME = "-"
 MANIFEST_WIDTHS = (6, 7)
 # The findings that fail a whole run, named by the first word of their line. ~keep
 RUN_KINDS = ("UNREAD", "EMPTY", "THIN", "SHRUNK", "MISSING", "INCOMPLETE", "FORMAT")
-# The lost words that a row of findings.json lists for one document. ~keep
+# The lost words that a row of findings.json, and so the issue, prints for one document. The counts that mean each
+# word is back (`back_at`) have no such limit: `fitted` alone decides which of them an issue can store. ~keep
 WORDS_PER_ROW = 50
 
 # The floor, in percent, for the documents that read ok and hold a word, when there is no reference to compare with
@@ -2108,16 +2110,15 @@ def regression_row(
     """One document that regressed. The MIME type is the one of this run, else the one of the reference, else none.
 
     `lost` holds the words that count, as `counted_loss` grades them. A word that the reading does not hold is no part
-    of any row. `back_at` (`copies_back`) gives, for each listed word, the copies that mean the loss is back, so a
+    of any row. `back_at` (`copies_back`) gives, for every lost word, the copies that mean the loss is back, so a
     later run can grade the loss against any reference. It can hold numbers that `lost` names by their digits alone.
     """
     also = sorted(set(back_at or {}) - set(lost))
-    if len(also) > WORDS_PER_ROW:
-        back_at = None  # a list that is cut would let the issue close too early
     mime = next((m for m in (now and now["mime"], ref[f]["mime"]) if m and m != NO_MIME), None)
-    top = sorted(lost.items(), key=lambda kv: (-kv[1], kv[0]))[:WORDS_PER_ROW]
+    ordered = sorted(lost.items(), key=lambda kv: (-kv[1], kv[0]))
+    top = ordered[:WORDS_PER_ROW]
     return {
-        "back_at": [[w, *back_at[w]] for w in (*dict(top), *also)] if back_at else [],
+        "back_at": [[w, *back_at[w]] for w in (*dict(ordered), *also)] if back_at else [],
         "path": f,
         "mime": mime,
         "kind": kind,
@@ -2871,12 +2872,10 @@ NAMES_LISTED = 10
 
 def back_of(rows: list[Record]) -> dict[str, list[list[Any]]]:
     """For each lost document, its words and the counts of each that mean the loss is back (`copies_back`). A document
-    with more lost words than its row lists has none: a later run could not see every lost word come back.
+    whose row does not give the counts of every lost word has none: a later run could not see each one come back.
     """
     return {
-        r["path"]: r["back_at"]
-        for r in rows
-        if r["kind"] == "lost" and "back_at" in r and r["real_distinct"] <= min(len(r["real_words"]), len(r["back_at"]))
+        r["path"]: r["back_at"] for r in rows if r["kind"] == "lost" and r["real_distinct"] <= len(r.get("back_at", []))
     }
 
 
@@ -3274,15 +3273,17 @@ def fitted(state: Record) -> Record:
     if "back" not in state:
         return state
     full = state["back"]
-    back = dict(full)
+    order = sorted(sorted(full, reverse=True), key=lambda p: len(full[p]))  # the largest last
 
-    def trimmed() -> Record:
+    def with_first(n: int) -> Record:
+        back = {p: full[p] for p in order[:n]}
         cut = sorted(({*state.get("cut", []), *full} & state["docs"].keys()) - back.keys())
         return {**state, "back": back, "cut": cut}
 
-    while back and len(encode_state(trimmed())) > BODY_BUDGET // 2:
-        del back[max(sorted(back), key=lambda p: len(back[p]))]
-    return trimmed()
+    # a search by halves: one try for each list took a minute for 300 lists of 1,000 words ~keep
+    sizes = range(len(order) + 1)
+    over = bisect.bisect_right(sizes, BODY_BUDGET // 2, key=lambda n: len(encode_state(with_first(n))))
+    return with_first(max(0, over - 1))
 
 
 def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: Record) -> str:

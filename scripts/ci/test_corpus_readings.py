@@ -7,6 +7,7 @@ The fake `tesseract` writes the name of each page that it reads to a file, so a 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import importlib.util
 import json
 import re
@@ -399,13 +400,29 @@ class PartialRowTests(FLOW.Base):
         assert self.rebaselined(number, beta=9) == "open"
 
     def test_should_not_close_when_the_issue_recorded_no_word_list(self) -> None:
-        whole = {**FLOW.lost(self.A, 4), "real_distinct": 10**6}  # more words than the row lists
+        whole = {**FLOW.lost(self.A, 4), "real_distinct": 10**6}  # the row does not give every lost word
         for count in (1, 9):
             with self.subTest(count=count):
                 self.seed(issues={}, parents={})
                 number, held = self.after(whole, self.partial(("alpha", count)))
                 assert self.A not in held["back"]
                 assert self.rebaselined(number, alpha=99) == "open"
+
+    def test_should_keep_the_issue_open_when_a_partial_row_names_more_words_than_a_row_prints(self) -> None:
+        """The second list does not fit in the text of an issue, so the issue then holds no list of the document."""
+        for count, stored in ((CORPUS.WORDS_PER_ROW + 5, True), (4000, False)):
+            with self.subTest(count=count):
+                self.seed(issues={}, parents={})
+                others = {hashlib.sha256(str(k).encode()).hexdigest()[:12]: 1 for k in range(count)}
+                row = self.partial(*others.items())
+                number, held = self.after(FLOW.lost(self.A, count + 1), row)
+                assert len(held["back"].get(self.A, [])) == (count + 1 if stored else 0)
+                assert (held["cut"], held["counts"][self.A][0]) == ([] if stored else [self.A], count + 1)
+                since = self.mark()
+                self.ok(FLOW.part([row]), commit=FLOW.H2)
+                assert (self.comments(number, since), self.patches(number, since)) == ([], [])
+                assert self.rebaselined(number, alpha=count + 1) == "open"
+                assert self.rebaselined(number, alpha=count + 1, **others) == ("closed" if stored else "open")
 
     def test_should_say_that_a_document_is_read_again_after_a_failed_read(self) -> None:
         self.ok(FLOW.part([FLOW.lost(self.A, 4)]))

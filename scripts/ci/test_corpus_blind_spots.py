@@ -318,19 +318,18 @@ class NumberTests(BlindSpots):
             self.night(commit=commit)
             assert self.issue(number)["state"] == state
 
-    def test_should_give_no_target_when_a_number_fills_the_place_of_a_word_that_was_cut(self) -> None:
+    def test_should_give_the_target_of_a_word_that_the_row_does_not_print(self) -> None:
         words = {f"word{n}": 1 for n in range(CORPUS.WORDS_PER_ROW + 1)}
         targets = {w: (1, 0) for w in (*words, "-5.40")}
         row = CORPUS.regression_row(TEXT, {TEXT: {"mime": "text/plain", "words": 99}}, None, "lost", words, targets)
-        assert len(row["back_at"]) == row["real_distinct"]
-        assert CORPUS.back_of([row]) == {}
+        assert (len(row["real_words"]), row["real_distinct"]) == (CORPUS.WORDS_PER_ROW, len(words))
+        assert {t[0] for t in CORPUS.back_of([row])[TEXT]} == set(targets)
 
-    def test_should_give_no_target_when_a_row_cannot_hold_every_number(self) -> None:
+    def test_should_give_the_target_of_every_number_beside_the_words(self) -> None:
         numbers = {f"-{n}.5": (1, 0) for n in range(CORPUS.WORDS_PER_ROW + 1)}
         ref = {TEXT: {"mime": "text/plain", "words": 9}}
-        for kept, want in ((numbers, {}), (dict(list(numbers.items())[1:]), {TEXT})):
-            row = CORPUS.regression_row(TEXT, ref, None, "lost", {"word": 1}, {"word": (1, 0), **kept})
-            assert set(CORPUS.back_of([row])) == set(want)
+        row = CORPUS.regression_row(TEXT, ref, None, "lost", {"word": 1}, {"word": (1, 0), **numbers})
+        assert {t[0] for t in CORPUS.back_of([row])[TEXT]} == {"word", *numbers}
 
     def test_should_count_a_number_once_when_its_digits_are_lost_too(self) -> None:
         self.reads(TEXT, [LINES[0].replace("-1125.40 ", ""), *LINES[1:]])

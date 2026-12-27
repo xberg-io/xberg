@@ -392,9 +392,10 @@ complete report grades each open group of the old reference against the words of
   words, and the documents that cannot be graded. A later run with the same result writes nothing.
 
 A document cannot be graded when the run did not read it, or when its group recorded no word list for it: a group filed
-before this rule, or a document that lost more words than its row lists. Such a group stays open until a person closes
-it with a reason. In a group filed before this rule, a document that failed to read and reads now cannot be graded
-either, and the comment says why. The findings artifact of each shard holds the word lists of the run for this grading.
+before this rule, or a document whose word list is too long for the text of the issue. Such a group stays open until a
+person closes it with a reason. In a group filed before this rule, a document that failed to read and reads now cannot
+be graded either, and the comment says why. The findings artifact of each shard holds the word lists of the run for
+this grading.
 
 #### Tokenizer version
 
