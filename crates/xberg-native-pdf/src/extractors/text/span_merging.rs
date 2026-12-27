@@ -360,12 +360,35 @@ impl<'doc> TextExtractor<'doc> {
             // snapped onto its base line) still occupies the gap between the two base-line runs
             // around it, as the `2` between `H` and `SO` of `H₂SO₄`. Folding those runs into one
             // span closes the gap, so the script can never rejoin its base downstream. ~keep
+            // Kerning can place the next letter under the overhang of the last one across two aliases of one face. ~keep
+            let same_face = !is_same_font
+                && self.merging_config.merge_tm_tj_runs
+                && current.font_size == span.font_size
+                && current.font_weight == span.font_weight
+                && current.is_italic == span.is_italic
+                && match (
+                    self.fonts.get(current.font_name.as_str()),
+                    self.fonts.get(span.font_name.as_str()),
+                ) {
+                    (Some(left), Some(right)) => !left.base_font.is_empty() && left.base_font == right.base_font,
+                    _ => false,
+                };
+            let kerned_continuation = same_line
+                && same_face
+                && same_mcid
+                && gap < self.merging_config.severe_overlap_threshold_pt
+                && gap >= -(font_size_ref * 0.25)
+                && !ink_rows.has_script_in_gap(&current.bbox, &span.bbox)
+                && span.bbox.x > current.bbox.x + current.bbox.width * 0.5
+                && current.text.chars().next_back().is_some_and(char::is_alphanumeric)
+                && span.text.chars().next().is_some_and(char::is_alphanumeric);
             let should_merge = (same_line
                 && is_same_font
                 && same_mcid
                 && (self.merging_config.severe_overlap_threshold_pt..merge_threshold_pt).contains(&gap)
                 && !large_gap_indicates_column
                 && !ink_rows.has_script_in_gap(&current.bbox, &span.bbox))
+                || kerned_continuation
                 || (same_line && has_split_boundary && same_mcid)
                 || (cross_font_word_glue && same_mcid)
                 || (small_caps_glue && same_mcid);
