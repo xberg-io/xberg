@@ -908,6 +908,7 @@ mod tests {
             internal_document: None,
             raw_ocr_source_frame: None,
             retained_hocr_read: None,
+            read_receipt: None,
         }
     }
 
