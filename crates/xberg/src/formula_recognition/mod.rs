@@ -271,9 +271,12 @@ pub fn ensure_models_in(dir: Option<&std::path::Path>) -> crate::Result<FormulaM
         }
         if crate::cache_dir::offline_mode() {
             return Err(load_error(format!(
-                "{}: formula model '{name}' is not cached at {}",
+                "{}: formula model '{name}' is not cached at {}. Run `xberg cache warm` with \
+                 a formula-recognition-enabled CLI where downloads are allowed, \
+                 then put the formula model files in {}",
                 crate::cache_dir::OFFLINE_MODE_MESSAGE,
-                target.display()
+                target.display(),
+                dir.display()
             )));
         }
         let url = format!("{RELEASE_BASE_URL}/{name}");
@@ -1044,8 +1047,11 @@ mod tests {
 
         let expected = format!(
             "Inference error in 'formula-recognition': offline mode is enabled (XBERG_OFFLINE or HF_HUB_OFFLINE): \
-             formula model 'image_resizer.onnx' is not cached at {}",
-            directory.join("image_resizer.onnx").display()
+             formula model 'image_resizer.onnx' is not cached at {}. Run `xberg cache warm` with \
+             a formula-recognition-enabled CLI where downloads are allowed, \
+             then put the formula model files in {}",
+            directory.join("image_resizer.onnx").display(),
+            directory.display()
         );
         assert_eq!(error.to_string(), expected);
     }
