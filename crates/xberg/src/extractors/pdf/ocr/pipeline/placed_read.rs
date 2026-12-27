@@ -7,6 +7,7 @@ use super::super::hidden_layer::{
 use super::super::native_word_coverage::native_box;
 use super::super::rendering::PageBoxPt;
 use super::MergeGeometrySession;
+use crate::pdf::structure::types::PdfParagraph;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 
 /// What a page lends to its join: the read's line boxes come from its paragraphs, and the page
@@ -14,7 +15,7 @@ use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 pub(super) struct PlacedPage<'a> {
     pub(super) number: u32,
     pub(super) scale: Option<(f32, f32)>,
-    pub(super) paragraphs: &'a ahash::AHashMap<u32, Vec<crate::pdf::structure::types::PdfParagraph>>,
+    pub(super) paragraphs: &'a ahash::AHashMap<u32, Vec<PdfParagraph>>,
     pub(super) documents: &'a mut ahash::AHashMap<u32, InternalDocument>,
 }
 
@@ -51,7 +52,7 @@ pub(super) fn join(
 fn shown_boxes(page: &PlacedPage<'_>, geometry: &mut MergeGeometrySession<'_>) -> Option<PageLineBoxes> {
     let segments = geometry.native_segments(page.number).ok().flatten()?;
     let paragraphs = page.paragraphs.get(&page.number).map_or(&[][..], Vec::as_slice);
-    let mut boxes = known_line_boxes(&segments, paragraphs, page.scale?);
+    let mut boxes = known_line_boxes(&segments, &with_a_place(paragraphs), page.scale?);
     if boxes.ocr.is_empty() {
         let (page_box, _) = geometry.page_box(page.number)?;
         let document = page.documents.get(&page.number);
@@ -65,6 +66,13 @@ fn shown_boxes(page: &PlacedPage<'_>, geometry: &mut MergeGeometrySession<'_>) -
         line.bbox = turn(line.bbox);
     }
     Some(boxes)
+}
+
+/// The paragraphs whose lines have a place. The segments of a line without a baseline are placeholders at the
+/// corner of the page.
+fn with_a_place(paragraphs: &[PdfParagraph]) -> Vec<PdfParagraph> {
+    let placed = |paragraph: &&PdfParagraph| paragraph.lines.iter().all(|line| line.baseline_y.is_some());
+    paragraphs.iter().filter(placed).cloned().collect()
 }
 
 /// The boxes of the text that paints, on the page as it is shown.

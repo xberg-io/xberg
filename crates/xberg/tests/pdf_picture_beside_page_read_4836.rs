@@ -2,7 +2,7 @@
 //! finds. A word that both reads hold at one place prints once (#4836).
 #![cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
 
-use xberg::{ExtractInput, ExtractionConfig, OcrConfig, OutputFormat, types::ExtractionMethod};
+use xberg::{ExtractInput, ExtractionConfig, ImageExtractionConfig, OcrConfig, OutputFormat, types::ExtractionMethod};
 
 /// The typed lines of both pages.
 const TYPED: [&str; 3] = [
@@ -20,9 +20,18 @@ const SCAN: [&str; 4] = ["council approved", "48 hydrants", "27,450", "counter a
 
 /// The text of an automatic read of `pdf` with an OCR block, and how it was read.
 async fn read(pdf: &'static [u8], output_format: OutputFormat) -> (String, Option<ExtractionMethod>) {
+    read_with(pdf, output_format, None).await
+}
+
+async fn read_with(
+    pdf: &'static [u8],
+    output_format: OutputFormat,
+    images: Option<ImageExtractionConfig>,
+) -> (String, Option<ExtractionMethod>) {
     let config = ExtractionConfig {
         use_cache: false,
         ocr: Some(OcrConfig::default()),
+        images,
         output_format,
         ..Default::default()
     };
@@ -90,6 +99,30 @@ async fn a_line_beside_a_table_that_the_read_of_the_page_reads_too_prints_once()
         assert_once(&text, &TYPED);
         assert_once(&text, &SMALL[..4]);
         assert_once(&text, &["Permit", "63,907", "August", "Invoice", "crates"]);
+    }
+}
+
+/// The page before holds a picture too. The small picture still keeps its numbers, and each picture is
+/// shown once.
+#[tokio::test]
+async fn a_small_picture_after_a_page_with_a_picture_keeps_its_numbers_and_is_shown_once() {
+    for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let is_markdown = matches!(output_format, OutputFormat::Markdown);
+        let pdf =
+            include_bytes!("fixtures/ocr/picture_beside_page_read_4836/picture_page_then_scan_and_small_picture.pdf");
+        let images = ImageExtractionConfig {
+            extract_images: true,
+            ..Default::default()
+        };
+        let (text, method) = read_with(pdf, output_format, Some(images)).await;
+        assert_eq!(method, Some(ExtractionMethod::Mixed), "OCR must read the page: {text}");
+        assert_once(&text, &["The page before it"]);
+        assert_once(&text, &SCAN);
+        assert_once(&text, &TYPED);
+        assert_once(&text, &SMALL);
+        if is_markdown {
+            assert_once(&text, &["](image_0.", "](image_1.", "](image_2."]);
+        }
     }
 }
 

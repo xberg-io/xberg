@@ -99,8 +99,8 @@ pub(super) fn inject_native_image_elements(
         }
         matches!(element.kind, ElementKind::Image { .. })
     });
-    // The read of a page of `read_beside_pictures` can bring picture elements of its own. They show
-    // regions of the page raster, not the pictures of the page, so they do not stand for those. ~keep
+    // A picture element of another page, or of a region that the read of the page found, does not stand
+    // for a picture of a page of `read_beside_pictures`. ~keep
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     let is_read_beside =
         |img: &ExtractedImage| img.page_number.is_some_and(|page| read_beside_pictures.contains(&page));
@@ -133,13 +133,21 @@ pub(super) fn inject_native_image_elements(
                 }
                 continue;
             }
-            let mut elem = InternalElement::text(
-                ElementKind::Image {
-                    image_index: idx as u32,
-                },
-                "",
-                0,
-            );
+            let kind = ElementKind::Image {
+                image_index: idx as u32,
+            };
+            // The merge of the read kept the placeholder of the picture and hid its text. ~keep
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+            if is_read_beside(img)
+                && let Some(own) = doc
+                    .elements
+                    .iter_mut()
+                    .find(|element| element.kind == kind && element.page == img.page_number)
+            {
+                own.restore_image_ocr_rendering();
+                continue;
+            }
+            let mut elem = InternalElement::text(kind, "", 0);
             elem.page = img.page_number;
             #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
             if page_text_is_from_ocr {

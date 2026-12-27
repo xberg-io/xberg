@@ -18,7 +18,7 @@ use super::read_union::{Extent, applied_turn, extent, raster_size, takes_place, 
 use crate::extraction::value_signs::{sign_of, value_signs};
 use crate::pdf::native::math_latex::glyphs::spell_glyph;
 use crate::rendering::common::is_body_element;
-use crate::types::internal::{InternalDocument, InternalElement};
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::{BoundingBox, ExtractedDocument, ExtractedImage, OcrElement, OcrElementLevel};
 
 mod runs;
@@ -130,7 +130,7 @@ pub(crate) fn words_under_pictures(doc: &PdfDocument, images: &[ExtractedImage])
 /// stands in the box of the element or the table that prints it. The place of a word of an element
 /// without a box is not known, so it stands under no picture and the picture keeps its own word.
 ///
-/// A flat document prints the paragraphs of a page read without a box, and at most its tables with
+/// A flat document prints the paragraphs of a page read without a box, and only its tables with
 /// one. `reads` holds the document of that read by page number, with the same words in their boxes,
 /// so the places of a page without a placed paragraph come from there. ~keep
 pub(crate) fn printed_words_under_pictures(
@@ -145,7 +145,7 @@ pub(crate) fn printed_words_under_pictures(
             .elements
             .iter()
             .filter(on_page)
-            .all(|element| element.bbox.is_none());
+            .all(|element| element.bbox.is_none() || matches!(element.kind, ElementKind::Table { .. }));
         let placed = match reads.and_then(|reads| reads.get(&page)) {
             Some(read) if is_flat => placed_texts(read, None),
             _ => placed_texts(doc, Some(page)),
