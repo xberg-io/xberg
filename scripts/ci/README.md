@@ -132,6 +132,8 @@ reporter. The tests in `test_corpus_report_flow.py` check it.
 - A `workflow_dispatch` run on main reports when it does not rebaseline. It is a complete run, so it reconciles, files,
   updates the bodies and closes like the nightly run. Use `gh workflow run ci-corpus-baseline.yaml --ref main` to start one.
 - A `workflow_dispatch` run with `rebaseline` compares nothing and files nothing.
+- A run files no issue for a loss when an issue with the same document, words and counts closed after the checked
+  commit was made. The run is older than the fix. A run on a later commit files the loss again if it is still there.
 - A `push` run on main only adds new issues. Only a complete run changes or closes an issue.
 - A manual run and the nightly run of one day use the same summary issue for that night.
 

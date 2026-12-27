@@ -14,8 +14,8 @@ if TYPE_CHECKING:
 SIBLING = Path(__file__).with_name("test_corpus_baseline.py").resolve()
 
 # The fake `gh api`. It appends each call and its JSON input to the file that GH_LOG names, answers a read with an
-# empty list (a page of it when the call asks for `--paginate`) and a compare with four commits, and answers a write
-# with a new issue whose id differs from its number, as GitHub does.
+# empty list (a page of it when the call asks for `--paginate`), a compare with four commits and a commit with its
+# date, and answers a write with a new issue whose id differs from its number, as GitHub does.
 FAKE_GH = """#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
@@ -27,6 +27,8 @@ if args[2] == "GET":
     out = {"total_commits": 4} if "/compare/" in args[3] else []
     if "/actions/runs/" in args[3]:
         out = {"created_at": "2026-12-17T23:59:59Z"}
+    if "/commits/" in args[3]:
+        out = {"commit": {"committer": {"date": "2026-12-17T12:00:00Z"}}}
     out = [out] if "--paginate" in args else out
 else:
     out = {"id": 7000 + count, "number": count + 1, "state": "open", "body": (body or {}).get("body", "")}
