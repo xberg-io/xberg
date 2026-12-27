@@ -2410,6 +2410,11 @@ def grade_document(
         elif share > REPEAT_LIMIT:
             found.append(f"REPEATED {f} prints {share:.0%} of its text twice: {was} words before, {is_now} now")
             row = {**row, "twice": True} if row else regression_row(f, ref, first, "repeated", {})
+        elif grown and missing:
+            if (f, "*", was, is_now) in ledger:
+                accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
+            else:
+                found += [] if unsure else [unread_scan(f, 0, missing)]
     # No reading can judge this text. `grown` is not enough: a text of the same length with other words has it too. ~keep
     elif base and now.words.total() - base.words.total() > REPEAT_LIMIT * base.words.total():
         was, is_now = base.words.total(), now.words.total()

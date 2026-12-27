@@ -325,6 +325,18 @@ class FailedPageTests(Scans):
         self.ledger(f"b/two.pdf\t*\t{want}\t{want + want // 2}\tthe page fails")
         assert self.go()[0] == 0
 
+    def test_should_fail_growth_when_a_page_fails_and_the_read_part_does_not_repeat(self) -> None:
+        failing = self.two_pages([*LINES[6:], *LINES[:6]])
+        failing.write_text("")
+        more = [f"new{n} words{n}" for n in range(50)]
+        self.reads("b/two.pdf", [*LINES, *more])
+        code, text, _ = self.go()
+        assert (
+            code,
+            "UNREAD-SCAN b/two.pdf new text not confirmed: the reading failed or timed out on page 2 of 2" in text,
+            "GREW" in text,
+        ) == (1, True, False), text
+
     def test_should_keep_the_issue_of_a_repeat_while_a_page_fails(self) -> None:
         failing = self.two_pages(LINES[6:])
         self.reads("b/two.pdf", [*LINES, *LINES[:6]])
