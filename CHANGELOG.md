@@ -485,6 +485,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 #### Build, packaging and deployment
 
 - **helm:** `xberg.config`, `xberg.existingConfigMap`, `extraArgs`, `extraVolumes`, `extraVolumeMounts` and `envFrom` values, and install notes.
+- **docker:** the core and full images, and their `best` twins, can render URLs in an external browser named by `url.crawl.browser.endpoint`. They ship no browser, so `browser.mode = "always"` without an endpoint is now an error in them instead of a plain HTTP fetch. The CLI has a matching `url-ingestion-browser` feature (#5337).
 - **docker:** published images are signed with cosign keyless signatures, by manifest digest.
 - **models, docker, helm:** the full image moves its warmed Tesseract `tessdata_fast` data into the read-only store `/usr/share/xberg/models/tessdata/fast` (world-readable), and tessdata resolution searches each `XBERG_MODEL_PATH` root's `tessdata/<model>` before the writable cache, so the Helm chart drops the `seed-cache` init container and `cache.seedFromImage` and `/app/.xberg` holds only writable cache (#3847).
 - **docker:** The full Docker images include the Fraktur model (`deu_latf`, also reached as `frk`) (#3723).
