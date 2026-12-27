@@ -80,17 +80,78 @@ pub(in crate::extractors::pdf::ocr) fn apply_minority_khmer(
         if cancelled() {
             break;
         }
-        if let Some(insertion) = line_insertion(read, &text, &area) {
-            insert_recovered_text(read, &mut text, run, place, page, insertion);
-        } else if let Some((flat, index, offset)) = shared_line_boundary(read, &text, &area) {
-            let prefix = format!("{run}\n");
-            read.content.insert_str(flat, &prefix);
-            if let Some(doc) = read.ocr_internal_document.as_mut() {
-                doc.elements[index].text.insert_str(offset, &prefix);
-            }
+        if let Some(plan) = plan_block(read, &text, run, place, page, &area) {
+            // Each following block must be planned against the updated surfaces and word boxes.
+            plan.apply(read, &mut text);
         }
     }
     None
+}
+
+enum BlockInsertion<'a> {
+    Line {
+        run: &'a str,
+        place: (u32, u32, u32, u32),
+        page: u32,
+        insertion: (Insertion, Option<usize>),
+    },
+    Shared {
+        run: &'a str,
+        flat: usize,
+        index: usize,
+        offset: usize,
+    },
+}
+
+fn plan_block<'a>(
+    read: &ExtractedDocument,
+    text: &PageText,
+    run: &'a str,
+    place: (u32, u32, u32, u32),
+    page: u32,
+    area: &PixelBox,
+) -> Option<BlockInsertion<'a>> {
+    if let Some(insertion) = line_insertion(read, text, area) {
+        Some(BlockInsertion::Line {
+            run,
+            place,
+            page,
+            insertion,
+        })
+    } else {
+        let (flat, index, offset) = shared_line_boundary(read, text, area)?;
+        Some(BlockInsertion::Shared {
+            run,
+            flat,
+            index,
+            offset,
+        })
+    }
+}
+
+impl BlockInsertion<'_> {
+    fn apply(self, read: &mut ExtractedDocument, text: &mut PageText) {
+        match self {
+            Self::Line {
+                run,
+                place,
+                page,
+                insertion,
+            } => insert_recovered_text(read, text, run, place, page, insertion),
+            Self::Shared {
+                run,
+                flat,
+                index,
+                offset,
+            } => {
+                let prefix = format!("{run}\n");
+                read.content.insert_str(flat, &prefix);
+                if let Some(doc) = read.ocr_internal_document.as_mut() {
+                    doc.elements[index].text.insert_str(offset, &prefix);
+                }
+            }
+        }
+    }
 }
 
 #[path = "leading_khmer.rs"]
