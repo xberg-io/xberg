@@ -327,6 +327,33 @@ fn should_keep_touching_signs_native() {
     }
 }
 
+/// A short page whose only losses are one whole-word run at the minimum count still reaches OCR. ~keep
+#[test]
+fn should_route_a_whole_lost_word_at_the_minimum_garbage_count_to_ocr() {
+    let thresholds = OcrQualityThresholds::default();
+    let text = format!(
+        "The quarterly report summarises revenue, staffing and capital spending for the regional offices.\n{}",
+        "\u{FFFD}".repeat(thresholds.min_garbage_chars)
+    );
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.garbage_char_count, thresholds.min_garbage_chars);
+    assert_eq!(stats.whole_word_garbage_char_count, thresholds.min_garbage_chars);
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(decision.fallback, "a lost word at the minimum count must reach OCR");
+}
+
+/// A missing first letter of a lowercase word is content, not a bullet touching the word. ~keep
+#[test]
+fn should_route_a_page_with_lost_letters_at_lowercase_word_edges() {
+    let thresholds = OcrQualityThresholds::default();
+    let text = "A \u{FFFD}uiet \u{FFFD}ueue of residents waited today\n".repeat(4);
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.isolated_garbage_char_count, 8);
+    assert_eq!(stats.broken_word_count, 8);
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(decision.fallback, "lost letters at lowercase word edges must reach OCR");
+}
+
 /// A punctuated unreadable cell is a lost word, even when a number follows it at line end. ~keep
 #[test]
 fn should_send_a_page_with_a_punctuated_cell_before_a_number_to_ocr() {
