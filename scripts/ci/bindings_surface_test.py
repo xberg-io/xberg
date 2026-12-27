@@ -63,6 +63,39 @@ class BindingSurface(unittest.TestCase):
             "every binding language excludes rerank: move it to [crates.exclude].functions"
         ]
 
+    def test_rust_reference_exception_requires_one_exact_language_group(self) -> None:
+        languages = ["ffi", *bindings_surface.FFI_HOSTS]
+        surface = config(**{language: {"exclude_functions": ["rerank"]} for language in languages})
+        row = {**allow("rerank")["allow"][0], "languages": languages, "keep_in_rust_reference": True}
+        assert bindings_surface.check(surface, {"allow": [row]}) == []
+
+        mismatches = [languages[:-1], [*languages, "jni"], [*languages, languages[0]]]
+        for annotated in mismatches:
+            with self.subTest(languages=annotated):
+                problems = bindings_surface.check(surface, {"allow": [{**row, "languages": annotated}]})
+                assert (
+                    "allowlist: keep_in_rust_reference requires a nonempty exclude_functions row "
+                    "with exactly the binding languages that have their own surface"
+                ) in problems
+                assert "every binding language excludes rerank: move it to [crates.exclude].functions" in problems
+
+    def test_rust_reference_exception_still_rejects_stale_and_globally_excluded_entries(self) -> None:
+        languages = ["ffi", *bindings_surface.FFI_HOSTS]
+        row = {**allow("rerank")["allow"][0], "languages": languages, "keep_in_rust_reference": True}
+        surface = config(**{language: {"exclude_functions": ["rerank"]} for language in languages})
+        crate = surface["crates"][0]
+        crate["go"]["exclude_functions"] = []
+        assert bindings_surface.check(surface, {"allow": [row]}) == [
+            "stale allowlist entry go.exclude_functions: rerank"
+        ]
+
+        crate["go"]["exclude_functions"] = ["rerank"]
+        crate["exclude"] = {"functions": ["rerank"]}
+        assert bindings_surface.check(surface, {"allow": [row]}) == [
+            f"[crates.{language}].exclude_functions: rerank is already in [crates.exclude]"
+            for language in sorted(languages)
+        ]
+
     def test_a_name_only_some_languages_share_passes(self) -> None:
         surface = config(go={"exclude_functions": ["rerank"]}, java={"exclude_functions": ["rerank"]})
         allowlist = allow("rerank")
