@@ -735,6 +735,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### PDF
 
+- **ocr:** table cells rebuilt from an OCR read keep the section sign before a number, nil dashes and dot leaders, and em dashes in text that numeric-column cleanup used to clear or turn into hyphens (#5191).
 - **pdf:** a line that a table splits across cells prints once again: each cell contributes the contiguous words of the line, and a whole cell equal to the line is carried even when another cell repeats one of its words. A line that takes only part of a cell (`TOTAL GooDS` against `TOTAL NON GOODS`) still stays (#5217).
 - **pdf:** a table read from OCR is left out of Plain output only when the remaining text holds every one of its values; a line in the table's place with an unaccounted word no longer hides the rest of the table (#5198).
 - **ocr:** a line of a read page that holds a right number prints beside a table cell that misreads it instead of giving way to the misread cell (#5197).
