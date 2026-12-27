@@ -891,11 +891,9 @@ pdf/regression_pages/nist-sp800-22r1a-p49.pdf	Ψ22	1	0	the superscript 2 stands 
 pdf/regression_pages/nist-sp800-22r1a-p49.pdf	Ψ32	1	0	the superscript 2 stands apart from the subscript: Ψ32 is now Ψ3 2
 pdf/regression_pages/openstax-introductory-business-statistics-1e-p362.pdf	2	7	6	an index is joined to its symbol: Zα 2 is now Zα2
 pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	F	7	0	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
-pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	T	3	1	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
+pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	T	3	0	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
 pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	f	14	10	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
 pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	o	2	1	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
-pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	H	3	2	a split word is whole again: the standalone H joins its word
-pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	Le	1	0	a split word is whole again: Le vel is now Level
 rst/math/fitting_71d4d8.rst	fit	51	50	the target of a role, link or label is not printed; the text that the page shows stays
 rst/math/fitting_71d4d8.rst	methods	13	12	the target of a role, link or label is not printed; the text that the page shows stays
 rst/math/fitting_71d4d8.rst	table	1	0	the target of a role, link or label is not printed; the text that the page shows stays
@@ -982,6 +980,20 @@ vendored/docling/md/docling.md	_3	1	0	the file is read as Markdown and no longer
 vendored/docling/md/docling.md	_call	1	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
 vendored/docling/md/docling.md	_index	1	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
 vendored/docling/md/docling.md	llama	1	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
+vendored/docling/pdf/2206.01062.pdf	0DQHXYHULQJ	2	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	5DGLXV	2	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	6WDQGDUG	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	7DEOH	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	7RXFKGRZQ	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	DLUSRUW	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	LUFOLQJ	2	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	LUSRUW	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	LUVSDFH	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	OHYDWLRQ	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	RQH	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	SDQGHG	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	SSO	2	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	SSURDFK	2	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
 vendored/markitdown/msg/test_outlook_msg.msg	00	3	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
 vendored/markitdown/test_outlook_msg.msg	00	3	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
 vendored/unstructured/msg/fake-email-attachment.msg	00	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
