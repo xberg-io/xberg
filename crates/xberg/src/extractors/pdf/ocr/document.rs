@@ -367,7 +367,12 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<BandPage<'_>
         &mut pairs,
         &mut used,
         RowPairing::Equal,
-        |_| band.is_none(),
+        |row| {
+            band.is_none()
+                && keys[row]
+                    .split_once(' ')
+                    .is_some_and(|(leading, _)| markers.contains(leading))
+        },
         |row, at| list_marker_covers(&keys[row], &ocr[at], &markers),
     );
     if let Some(band) = band {
@@ -1696,9 +1701,41 @@ pub(super) fn line_key(line: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-/// Leading tokens that open source rows as list markers: a lone punctuation character such as a
-/// bullet, or a single character repeated before consecutive rows (a bullet glyph mapped to a
-/// letter, such as `r` in a symbol font). ~keep
+/// Whether a single character is a bullet glyph a source row may open with. A value sign or a
+/// currency sign before a number is content, not a list marker. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn is_bullet_marker_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '•' | '·'
+            | '◦'
+            | '▪'
+            | '▫'
+            | '‣'
+            | '⁃'
+            | '∙'
+            | '●'
+            | '○'
+            | '■'
+            | '□'
+            | '►'
+            | '▶'
+            | '▸'
+            | '▹'
+            | '➤'
+            | '➢'
+            | '❖'
+            | '◆'
+            | '◇'
+            | '-'
+            | '–'
+            | '—'
+            | '*'
+    )
+}
+/// Leading tokens that open source rows as list markers: a lone bullet glyph, or a lowercase
+/// single character repeated before consecutive rows whose text opens capitalized (a bullet glyph
+/// mapped to a letter, such as `r` in a symbol font). A repeated ordinary word is no marker. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn list_marker_tokens(rows: &[&str]) -> ahash::AHashSet<String> {
     const MIN_REPEATED_MARKER_ROWS: usize = 3;
@@ -1706,31 +1743,44 @@ fn list_marker_tokens(rows: &[&str]) -> ahash::AHashSet<String> {
     let mut repeated: Option<(String, usize)> = None;
     for row in rows {
         let key = line_key(row);
-        let leading = key.split_once(' ').map(|(leading, _)| leading);
-        let single = leading.filter(|token| token.chars().count() == 1);
-        let Some(token) = single else {
+        let Some((leading, _)) = key.split_once(' ') else {
             repeated = None;
             continue;
         };
-        if !token.chars().all(char::is_alphanumeric) {
-            markers.insert(token.to_string());
+        let single = leading.chars().next().filter(|_| leading.chars().count() == 1);
+        let Some(ch) = single else {
             repeated = None;
-        } else {
+            continue;
+        };
+        if is_bullet_marker_char(ch) {
+            markers.insert(leading.to_string());
+            repeated = None;
+        } else if ch.is_ascii_lowercase() && rest_opens_capitalized(row) {
             match &mut repeated {
-                Some((previous, count)) if previous == token => {
+                Some((previous, count)) if previous == leading => {
                     *count += 1;
                     if *count >= MIN_REPEATED_MARKER_ROWS {
-                        markers.insert(token.to_string());
+                        markers.insert(leading.to_string());
                     }
                 }
-                _ => repeated = Some((token.to_string(), 1)),
+                _ => repeated = Some((leading.to_string(), 1)),
             }
+        } else {
+            repeated = None;
         }
     }
     markers
 }
-/// Whether `read` holds the words of `source` after its list marker. The OCR row may omit the
-/// marker or read it as another short token, such as `¢` or `e` for a bullet. ~keep
+/// Whether the row's text after its leading token opens with a capital letter. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn rest_opens_capitalized(row: &str) -> bool {
+    row.split_whitespace()
+        .nth(1)
+        .and_then(|word| word.chars().next())
+        .is_some_and(char::is_uppercase)
+}
+/// Whether the OCR row holds the source row after a list marker as one whole row, allowing only an
+/// optional leading OCR token in place of the marker. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn list_marker_covers(source: &str, read: &str, markers: &ahash::AHashSet<String>) -> bool {
     let Some((leading, rest)) = source.split_once(' ') else {
@@ -1741,7 +1791,10 @@ fn list_marker_covers(source: &str, read: &str, markers: &ahash::AHashSet<String
     }
     let words: Vec<&str> = rest.split_whitespace().collect();
     let read: Vec<&str> = read.split_whitespace().collect();
-    !words.is_empty() && read.windows(words.len()).any(|window| window == words)
+    if words.is_empty() {
+        return false;
+    }
+    read == words || (read.len() == words.len() + 1 && read[1..] == words)
 }
 /// The box of one line on its page. Both sides of a merge give their boxes in one coordinate
 /// space, with `top` below `bottom` on the axis of reading order; the unit does not matter. ~keep
@@ -2044,7 +2097,10 @@ fn layer_lines_missing_and_owned<'a>(
         let marker_covers = key
             .split_once(' ')
             .filter(|(leading, _)| markers.contains(*leading))
-            .is_some_and(|(_, rest)| read.take_whole(rest));
+            .is_some_and(|(_, rest)| {
+                let words: Vec<&str> = rest.split_whitespace().collect();
+                read.take_whole_row(&words)
+            });
         if marker_covers {
             continue;
         }
@@ -2071,6 +2127,20 @@ impl<'a> OcrRowSpans<'a> {
         let rows: Vec<Vec<&str>> = ocr.iter().map(|line| line.key.split_whitespace().collect()).collect();
         let taken = rows.iter().map(|row| vec![false; row.len()]).collect();
         Self { rows, taken }
+    }
+    /// Take a whole unused OCR row that is `words`, or `words` after one leading token. ~keep
+    fn take_whole_row(&mut self, words: &[&str]) -> bool {
+        if words.is_empty() {
+            return false;
+        }
+        let Some(at) = (0..self.rows.len()).find(|&at| {
+            self.taken[at].iter().all(|taken| !taken)
+                && (self.rows[at] == words || (self.rows[at].len() == words.len() + 1 && self.rows[at][1..] == *words))
+        }) else {
+            return false;
+        };
+        self.taken[at].fill(true);
+        true
     }
     /// The first untaken run of the words of `key` in OCR row `at`, marked taken. A row with
     /// lost-glyph markers takes the untaken words its pattern matches. ~keep

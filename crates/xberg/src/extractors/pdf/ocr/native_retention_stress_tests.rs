@@ -1066,6 +1066,38 @@ fn rows_with_a_repeated_letter_bullet_and_another_marker_keep_the_ocr_row() {
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[test]
+fn a_value_sign_before_a_number_is_not_a_list_marker() {
+    let layer = "≤ 100 units of stock remain in the warehouse today";
+    let read = "100 units of stock remain in the warehouse today";
+    assert_eq!(
+        merged_page(layer, read, None),
+        layer,
+        "the sign before a number is content, so the native row comes back"
+    );
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_marker_row_does_not_take_a_longer_prose_row_with_its_first_word() {
+    let filler = "The archive keeps the records in order.\n".repeat(8);
+    let layer = format!("• Backup\n{filler}Backup runs daily");
+    let read = format!("{filler}Backup runs daily with logging");
+    let merged = merged_page(&layer, &read, None);
+    assert!(merged.contains("• Backup"), "{merged}");
+    assert!(merged.contains("Backup runs daily with logging"), "{merged}");
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn repeated_uppercase_i_is_not_a_bullet_marker() {
+    let layer = "I approve the annual budget\nI support the library plans\nI recommend the revised schedule";
+    let read = "I approve the annual budget\nI support the library plans\nrecommend the revised schedule";
+    let merged = merged_page(layer, read, None);
+    assert!(merged.contains("I recommend the revised schedule"), "{merged}");
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
 fn a_row_without_a_native_box_of_its_text_comes_from_the_ocr_row_that_holds_it_whole() {
     let native = forty_rows();
     let mut segments = native.clone();
