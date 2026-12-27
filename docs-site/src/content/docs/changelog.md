@@ -745,6 +745,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **ci:** the word check copies held scan readings into a staging folder before they take their final name and merges every live reading set of both shards oldest first, so a cancelled copy or a scan that moved to another shard keeps its stored reading (#5237).
 - **ci:** the nightly word check counts second copies on a page that Tesseract could not read, so a scan that prints its text twice fails while the page is unread and reports `REPEATED` once it reads, while new words of a read page stay in the reference (#5236).
 - **pdf:** a table of a forced OCR page that replaces the read paragraph keeps every word of the paragraph that its cells do not hold, so lines beside the table and lines in empty cells stay in the output (#5270).
 - **pdf:** an Identity-ordered embedded TrueType CID font that reaches its glyphs through a `/CIDToGIDMap` stream keeps decoding its character codes when it has no character table or `/ToUnicode`, while glyph-ID fonts still report replacement characters (#5258).
