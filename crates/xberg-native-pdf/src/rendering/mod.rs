@@ -747,15 +747,15 @@ pub fn render_page_without_glyphs(
 }
 
 /// [`render_page_without_glyphs`] under a limit on work, so that the result does not depend on the
-/// load of the machine. A page with spot or overprint colour walks a whole-page colour plane for
-/// each path paint; a page that walks more than `max_plane_pixels` pixels of it is refused. Without
-/// `images`, no picture is painted either.
+/// load of the machine. The paints, pictures and canvases of the page, and of the forms, patterns, masks
+/// and glyphs that it draws, are one sum; a page over `max_work` of it is refused. Without `images`, no
+/// picture is painted either.
 pub fn render_page_without_glyphs_within(
     doc: &crate::document::PdfDocument,
     page_num: usize,
     dpi: u32,
     max_working_bytes: usize,
-    max_plane_pixels: u64,
+    max_work: u64,
     images: bool,
 ) -> Result<(u32, u32, Vec<u8>)> {
     let budget = page_renderer::PngRenderBudget {
@@ -767,9 +767,9 @@ pub fn render_page_without_glyphs_within(
     if !images {
         renderer = renderer.without_images();
     }
-    renderer.plane_pixels_left = Some(max_plane_pixels);
+    renderer.work_left = Some(max_work);
     let raster = luminance_from_renderer(doc, page_num, &mut renderer, budget)?;
-    if renderer.over_plane_limit {
+    if renderer.over_work_limit {
         return Err(crate::Error::InvalidOperation(
             "the page needs more render work than the limit allows".to_string(),
         ));

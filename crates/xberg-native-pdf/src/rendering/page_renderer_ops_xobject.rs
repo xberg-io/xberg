@@ -330,7 +330,7 @@ impl PageRenderer {
             page_num,
             resources,
         } = env;
-        if st.excluded_layer_depth == 0 {
+        if st.excluded_layer_depth == 0 && self.charge_shading(pixmap) {
             let mut gs_clone = st.gs_stack.current().clone();
             self.seed_shading_spot_inks(&mut gs_clone, name, resources, doc);
             // A one-colorant spot shading writes its own tint per pixel, not an endpoint tint. ~keep

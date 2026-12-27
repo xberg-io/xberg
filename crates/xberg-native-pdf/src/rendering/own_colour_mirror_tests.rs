@@ -124,14 +124,15 @@ fn mirroring_many_colours_resolves_the_output_intent_transform_once() {
 /// render under a limit on that work refuses a page that needs more.
 #[test]
 fn a_render_over_its_work_limit_is_refused() {
-    const PLANE: u64 = 139 * 139;
+    // Ten for each pixel of the plane. ~keep
+    const PLANE: u64 = 10 * 139 * 139;
     let content: String = (0..20)
         .map(|i| format!("/GS0 gs 0 0 0 1 k {i} 10 1 1 re f\n"))
         .collect();
     let doc = output_intent_page("/ExtGState << /GS0 << /OP true /op true >> >>", &content);
     let render = |limit| crate::rendering::render_page_without_glyphs_within(&doc, 0, 100, 64 << 20, limit, true);
 
-    let refused = render(10 * PLANE).expect_err("twenty paints walk twenty planes");
+    let refused = render(19 * PLANE).expect_err("twenty paints walk twenty planes");
     assert!(refused.to_string().contains("render work"), "{refused}");
-    assert_eq!(render(20 * PLANE).expect("within the limit").0, 139);
+    assert_eq!(render(22 * PLANE).expect("within the limit").0, 139);
 }

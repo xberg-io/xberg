@@ -165,9 +165,11 @@ async fn pass(time: Duration) {
 enum End {
     /// The time that the read may take is over, and the time limit is not. The read must give up here, to leave
     /// the work after it as much time as the work before it took: a quarter of the limit.
-    OfTheRead,
+    Read,
+    /// The time limit is over, and its grace is not.
+    Limit,
     /// The time limit and its grace are over in one step, so every timer of the call is due.
-    OfTheGrace,
+    Grace,
 }
 
 /// Awaits `call`, and moves the clock to `end` once `started` tells that the held work has begun.
@@ -176,13 +178,14 @@ async fn end_the_limit_when<T>(end: End, started: oneshot::Receiver<()>, call: i
         // The call is polled first, and a batch then spawns a task for its input. After one yield that task has
         // run up to its first wait, which comes after the start of the limit. ~keep
         tokio::task::yield_now().await;
-        if matches!(end, End::OfTheRead) {
+        if matches!(end, End::Read) {
             pass(LIMIT / 4).await;
         }
         if started.await.is_ok() {
             pass(match end {
-                End::OfTheRead => LIMIT * 5 / 8,
-                End::OfTheGrace => LIMIT + 2 * PARTIAL_RESULT_GRACE,
+                End::Read => LIMIT * 5 / 8,
+                End::Limit => LIMIT + PARTIAL_RESULT_GRACE / 2,
+                End::Grace => LIMIT + 2 * PARTIAL_RESULT_GRACE,
             })
             .await;
         }
@@ -269,8 +272,8 @@ fn assert_the_symbol_layer_is_kept(end: End, result: &ExtractionResult) {
     let gave_up = warnings.iter().any(|warning| warning.contains(KEPT_PAGE));
     assert!(
         match end {
-            End::OfTheRead => gave_up,
-            End::OfTheGrace => !warnings.is_empty(),
+            End::Read => gave_up,
+            End::Limit | End::Grace => !warnings.is_empty(),
         },
         "{end:?}: {:?}",
         document.processing_warnings
@@ -280,7 +283,7 @@ fn assert_the_symbol_layer_is_kept(end: End, result: &ExtractionResult) {
 /// A render that runs on past the time limit and its grace leaves both time limits due.
 #[test]
 fn a_render_slower_than_the_time_limit_returns_the_text_layer() {
-    for end in [End::OfTheRead, End::OfTheGrace] {
+    for end in [End::Read, End::Grace] {
         let (hook, mut render) = HeldRender::new();
         let config = held_render_config(hook);
         let engine = Engine::builder().build();
@@ -294,10 +297,11 @@ fn a_render_slower_than_the_time_limit_returns_the_text_layer() {
     }
 }
 
-/// The batch entry point has its own timer around each input. It must give the same grace.
+/// The batch entry point has its own timer around each input, which ends with the grace. The text layer
+/// must come back before it.
 #[test]
 fn a_render_slower_than_the_time_limit_returns_the_text_layer_from_a_batch() {
-    for end in [End::OfTheRead, End::OfTheGrace] {
+    for end in [End::Read, End::Limit] {
         let (hook, mut render) = HeldRender::new();
         let config = held_render_config(hook);
         let engine = Engine::builder().build();
@@ -358,7 +362,7 @@ fn extract_past_the_limit(pdf: Vec<u8>) -> ExtractionResult {
     let input = ExtractInput::from_bytes(pdf, "application/pdf", None);
     let call = engine.extract_on_current_stack(input, &config);
 
-    let result = run(end_the_limit_when(End::OfTheGrace, started, call));
+    let result = run(end_the_limit_when(End::Grace, started, call));
 
     assert!(start.0.lock().unwrap().is_none(), "no page went to OCR: {result:?}");
     let result = result.expect("the time limit is not an error for the native text");
@@ -459,10 +463,8 @@ mod optional_checks {
         pages.push(over_scan(&text(&[NATIVE], 0)));
         let input = ExtractInput::from_bytes(document(&pages), "application/pdf", None);
         let token = crate::cancellation::CancellationToken::new();
-        let config = ExtractionConfig {
-            runtime: ExtractionRuntime::with_token(token.clone()),
-            ..backend_config(DOCUMENT_LIMIT, Arc::new(Steady))
-        };
+        let mut config = backend_config(DOCUMENT_LIMIT, Arc::new(Steady));
+        config.runtime.cancel_token = Some(token.clone());
         let engine = Engine::builder().build();
 
         let result = run(async {

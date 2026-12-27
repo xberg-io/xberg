@@ -18,9 +18,9 @@ const MIN_UNCOVERED_ROWS: usize = 3;
 /// The least weight of marks that is a text, whatever the native layer holds: three rows of 16.
 const MIN_UNCOVERED_MARKS: usize = 48;
 const MIN_MARKS_PER_NATIVE_CHARACTER: usize = 2;
-/// The check render walks a page of spot colour once for each path paint. This many pixels of walk is
-/// about 500 paints on a letter page; a page that needs more stays native.
-const MAX_CHECK_PLANE_PIXELS: u64 = 1 << 29;
+/// The work that the check render of one page may take, in the units of the renderer. A page that needs more
+/// stays native. The most that one of 449 public pages needs is 390 million.
+const MAX_CHECK_WORK: u64 = 20_000_000_000;
 /// The check renders of one document take at most this part of the time limit: the reads the result
 /// needs come after them.
 const CHECK_SHARE_OF_TIME_LIMIT: u32 = 10;
@@ -156,8 +156,7 @@ fn only_page_wide_pictures_count(config: &ExtractionConfig) -> bool {
 /// stand for. When `page_wide_only`, a picture counts only when it covers the page.
 fn added_page(doc: &PdfDocument, index: usize, max_bytes: usize, allowance: usize, page_wide_only: bool) -> bool {
     let found = |pictures| {
-        uncovered::measure(doc, index, max_bytes, MAX_CHECK_PLANE_PIXELS, pictures)
-            .is_some_and(|ink| sends(ink, allowance))
+        uncovered::measure(doc, index, max_bytes, MAX_CHECK_WORK, pictures).is_some_and(|ink| sends(ink, allowance))
     };
     if page_wide_only {
         found(false) || (has_page_wide_picture(doc, index) && found(true))

@@ -1067,6 +1067,68 @@ fn a_page_with_a_form_that_draws_itself_is_not_measured() {
     }
 }
 
+/// A page of marks that also draws `ops` with `resources`. `others` are the objects from 5 on.
+fn page_of_marks_and(resources: &str, ops: &str, others: &[String]) -> PdfDocument {
+    let font = "/F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+    let page = format!("/Resources << /Font << {font} /F3 5 0 R >> {resources} >>");
+    let content = text_at(600, BODY_LINE) + &short_rows() + ops;
+    pdf_of_objects(&page_and_objects(&page, &content, others))
+}
+
+/// The limit of work counts what the page draws itself and what a form, a pattern or a glyph draws. The limit here
+/// is a small part of the true one.
+#[test]
+fn the_limit_of_work_counts_forms_patterns_and_glyphs() {
+    let empty = || form_with("", "");
+    let forms = |draws: usize| "/A Do ".repeat(draws);
+    let fills = |draws: usize| format!("/Pattern cs /T scn {}", "500 10 9 9 re f ".repeat(draws));
+    let glyphs = |draws: usize| format!("BT /F3 1 Tf 500 10 Td ({}) Tj ET", "a".repeat(draws));
+    let cell = "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 9 9] /XStep 9 /YStep 9 /Resources << >>";
+    let font = "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 9 9] /FontMatrix [0.1 0 0 0.1 0 0] /FirstChar 97 \
+                /LastChar 97 /Widths [1] /Encoding << /Type /Encoding /Differences [97 /a] >> \
+                /CharProcs << /a 6 0 R >> /Resources << >> >>";
+    let glyph = || vec![font.to_string(), stream("", "1 0 d0")];
+    let entries = "/XObject << /A 5 0 R >> /Pattern << /T 5 0 R >>";
+    let wrong: Vec<&str> = [
+        ("few forms", forms(100), vec![empty()], true),
+        ("more forms", forms(200), vec![empty()], false),
+        (
+            "few forms that each draw another one",
+            forms(100),
+            vec![form_with("/A 6 0 R", "/A Do"), empty()],
+            false,
+        ),
+        ("few patterns", fills(100), vec![stream(cell, "")], true),
+        ("more patterns", fills(1_600), vec![stream(cell, "")], false),
+        ("few glyphs", glyphs(100), glyph(), true),
+        ("more glyphs", glyphs(3_000), glyph(), false),
+    ]
+    .into_iter()
+    .filter(|(_, ops, others, measured)| {
+        let doc = page_of_marks_and(entries, ops, others);
+        uncovered::measure(&doc, 0, usize::MAX, MAX_CHECK_WORK / 400, true).is_some() != *measured
+    })
+    .map(|(case, ..)| case)
+    .collect();
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// The picture declares 40 million samples, five units each, so 100 draws of it are the whole limit.
+#[test]
+fn a_page_just_under_the_limit_of_work_is_measured_and_one_over_it_is_not() {
+    let size = "/Type /XObject /Subtype /Image /Width 5000 /Height 8000 /BitsPerComponent 8 /ColorSpace /DeviceGray";
+    let picture = stream(size, "");
+    for (draws, measured) in [(99, true), (100, false)] {
+        let doc = page_of_marks_and(
+            "/XObject << /A 5 0 R >>",
+            &"/A Do ".repeat(draws),
+            std::slice::from_ref(&picture),
+        );
+        let ink = uncovered::measure(&doc, 0, usize::MAX, MAX_CHECK_WORK, true);
+        assert_eq!(ink.is_some(), measured, "{draws} draws");
+    }
+}
+
 /// The work of the pages that the search refuses is limited for a document. Two thousand pages with a form that
 /// draws itself leave enough of it for the last page.
 #[test]
@@ -1188,12 +1250,12 @@ fn press_page(paints: usize) -> PdfDocument {
     ])
 }
 
-/// The colour plane counts for each path paint, and the limit is 574 paints of a letter page.
+/// The colour plane counts for each path paint. The limit here is a twentieth of the true one: 106 paints.
 #[test]
 fn a_page_of_spot_colour_that_needs_too_much_work_is_not_measured() {
-    let measured = |paints| added_page(&press_page(paints), 0, usize::MAX, 0, false);
-    assert!(measured(500));
-    assert!(!measured(650));
+    let measured = |paints| uncovered::measure(&press_page(paints), 0, usize::MAX, MAX_CHECK_WORK / 20, true).is_some();
+    assert!(measured(95));
+    assert!(!measured(110));
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
