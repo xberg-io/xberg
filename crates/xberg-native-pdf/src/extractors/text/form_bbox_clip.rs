@@ -302,7 +302,11 @@ struct HorizontalGlyphs {
 }
 
 struct VerticalGlyphs {
-    ystarts: Vec<f32>,
+    origin: Point,
+    along: (f32, f32),
+    across: (f32, f32),
+    across_extent: f32,
+    starts: Vec<f32>,
     advances: Vec<f32>,
 }
 
@@ -329,10 +333,10 @@ impl GlyphLayout {
                 .map(|(&char_x, &width)| clip.point_inside(horizontal_char_center(span, char_x, width)))
                 .collect(),
             Self::Vertical(glyphs) => glyphs
-                .ystarts
+                .starts
                 .iter()
                 .zip(&glyphs.advances)
-                .map(|(&char_y, &advance)| clip.point_inside(vertical_char_center(span, char_y, advance)))
+                .map(|(&start, &advance)| clip.point_inside(vertical_char_center(glyphs, start, advance)))
                 .collect(),
         }
     }
@@ -461,29 +465,72 @@ fn horizontal_extent_widths(span: &TextSpan, positions: &[f32], widths: &[f32]) 
         .collect()
 }
 
-/// Vertical-writing glyph bottoms and advances, matching `to_chars_vertical`.
+/// Vertical-writing glyph positions in page space. The span's box is the
+/// axis-aligned page-space hull of the column, so recover the run origin from
+/// the snapped rotation and step each glyph along its writing direction. ~keep
 fn vertical_glyph_layout(span: &TextSpan, count: usize) -> VerticalGlyphs {
-    let uniform = if count == 0 {
-        0.0
+    let theta = span.rotation_degrees.to_radians();
+    let (sin, cos) = theta.sin_cos();
+    let along = (sin, -cos);
+    let across = (cos, sin);
+    let across_extent = if across.0.abs() >= across.1.abs() {
+        span.bbox.width
     } else {
-        span.bbox.height / count as f32
+        span.bbox.height
     };
+    let along_extent = if along.0.abs() >= along.1.abs() {
+        span.bbox.width
+    } else {
+        span.bbox.height
+    };
+    let origin_x = if along.0.abs() >= across.0.abs() {
+        if along.0 >= 0.0 {
+            span.bbox.x
+        } else {
+            span.bbox.x + span.bbox.width
+        }
+    } else if across.0 >= 0.0 {
+        span.bbox.x
+    } else {
+        span.bbox.x + span.bbox.width
+    };
+    let origin_y = if along.1.abs() >= across.1.abs() {
+        if along.1 >= 0.0 {
+            span.bbox.y
+        } else {
+            span.bbox.y + span.bbox.height
+        }
+    } else if across.1 >= 0.0 {
+        span.bbox.y
+    } else {
+        span.bbox.y + span.bbox.height
+    };
+    let uniform = if count == 0 { 0.0 } else { along_extent / count as f32 };
     let has_widths = span.char_widths.len() == count;
-    let mut top = span.bbox.y + span.bbox.height;
-    let mut ystarts = Vec::with_capacity(count);
+    let clean = span.glyph_widths().filter(|widths| widths.len() == count);
+    let mut pen = 0.0;
+    let mut starts = Vec::with_capacity(count);
     let mut advances = Vec::with_capacity(count);
     for i in 0..count {
-        let advance = if has_widths && span.char_widths[i].is_finite() {
-            span.char_widths[i].abs()
-        } else {
-            uniform
-        };
-        let char_y = top - advance;
-        top = char_y;
-        ystarts.push(char_y);
+        let advance = clean
+            .map(|widths| widths[i].abs())
+            .or_else(|| (has_widths && span.char_widths[i].is_finite()).then(|| span.char_widths[i].abs()))
+            .unwrap_or(uniform);
+        starts.push(pen);
         advances.push(advance);
+        pen += advance;
     }
-    VerticalGlyphs { ystarts, advances }
+    VerticalGlyphs {
+        origin: Point {
+            x: origin_x,
+            y: origin_y,
+        },
+        along,
+        across,
+        across_extent,
+        starts,
+        advances,
+    }
 }
 
 fn horizontal_char_center(span: &TextSpan, char_x: f32, width: f32) -> Point {
@@ -503,10 +550,12 @@ fn horizontal_char_center(span: &TextSpan, char_x: f32, width: f32) -> Point {
     }
 }
 
-fn vertical_char_center(span: &TextSpan, char_y: f32, advance: f32) -> Point {
+fn vertical_char_center(glyphs: &VerticalGlyphs, start: f32, advance: f32) -> Point {
+    let along = start + advance * 0.5;
+    let across = glyphs.across_extent * 0.5;
     Point {
-        x: span.bbox.x + span.bbox.width * 0.5,
-        y: char_y + advance * 0.5,
+        x: glyphs.origin.x + glyphs.along.0 * along + glyphs.across.0 * across,
+        y: glyphs.origin.y + glyphs.along.1 * along + glyphs.across.1 * across,
     }
 }
 
@@ -575,9 +624,37 @@ fn build_vertical_piece(
     let mut piece = span.clone();
     set_piece_text(&mut piece, span, chars, first, last);
     let count = chars.len();
-    let height: f32 = glyphs.advances[first..=last].iter().sum();
-    piece.bbox.y = glyphs.ystarts[last];
-    piece.bbox.height = height;
+    let start = glyphs.starts[first];
+    let length: f32 = glyphs.advances[first..=last].iter().sum();
+    let base = Point {
+        x: glyphs.origin.x + glyphs.along.0 * start,
+        y: glyphs.origin.y + glyphs.along.1 * start,
+    };
+    let end = Point {
+        x: base.x + glyphs.along.0 * length,
+        y: base.y + glyphs.along.1 * length,
+    };
+    let across = Point {
+        x: glyphs.across.0 * glyphs.across_extent,
+        y: glyphs.across.1 * glyphs.across_extent,
+    };
+    let corners = [
+        base,
+        end,
+        Point {
+            x: base.x + across.x,
+            y: base.y + across.y,
+        },
+        Point {
+            x: end.x + across.x,
+            y: end.y + across.y,
+        },
+    ];
+    let min_x = corners.iter().map(|point| point.x).fold(f32::INFINITY, f32::min);
+    let max_x = corners.iter().map(|point| point.x).fold(f32::NEG_INFINITY, f32::max);
+    let min_y = corners.iter().map(|point| point.y).fold(f32::INFINITY, f32::min);
+    let max_y = corners.iter().map(|point| point.y).fold(f32::NEG_INFINITY, f32::max);
+    piece.bbox = Rect::new(min_x, min_y, max_x - min_x, max_y - min_y);
     piece.char_widths = if span.char_widths.len() == count {
         span.char_widths[first..=last].to_vec()
     } else {
@@ -794,5 +871,36 @@ mod tests {
         let pieces = clip.clip_span(pulled_back_run());
         assert_eq!(pieces.len(), 1);
         assert_eq!(pieces[0].text, "abcd");
+    }
+
+    fn turned_vertical_run(rotation: f32, bbox: Rect) -> TextSpan {
+        let mut input = span("ABCDEF", bbox, vec![-10.0; 6]);
+        input.wmode = 1;
+        input.rotation_degrees = rotation;
+        input
+    }
+
+    #[test]
+    fn a_vertical_run_in_a_turned_form_clips_along_its_page_direction() {
+        for (rotation, bbox, cut_box) in [
+            (0.0, Rect::new(200.0, 340.0, 10.0, 60.0), [190.0, 360.0, 220.0, 405.0]),
+            (90.0, Rect::new(300.0, 200.0, 60.0, 10.0), [290.0, 190.0, 340.0, 220.0]),
+            (180.0, Rect::new(390.0, 400.0, 10.0, 60.0), [380.0, 400.0, 400.0, 440.0]),
+            (-90.0, Rect::new(140.0, 390.0, 60.0, 10.0), [160.0, 380.0, 210.0, 410.0]),
+        ] {
+            let clip = FormBBoxClip::new(cut_box, &Matrix::identity()).expect("clip");
+            let pieces = clip.clip_span(turned_vertical_run(rotation, bbox));
+            assert_eq!(pieces.len(), 1, "rotation {rotation}");
+            assert_eq!(pieces[0].text, "ABCD", "rotation {rotation}");
+            let mut whole = cut_box;
+            whole[0] = bbox.x - 5.0;
+            whole[1] = bbox.y - 5.0;
+            whole[2] = bbox.x + bbox.width + 5.0;
+            whole[3] = bbox.y + bbox.height + 5.0;
+            let clip = FormBBoxClip::new(whole, &Matrix::identity()).expect("clip");
+            let pieces = clip.clip_span(turned_vertical_run(rotation, bbox));
+            assert_eq!(pieces.len(), 1, "whole rotation {rotation}");
+            assert_eq!(pieces[0].text, "ABCDEF", "whole rotation {rotation}");
+        }
     }
 }
