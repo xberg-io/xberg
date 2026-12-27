@@ -297,44 +297,68 @@ impl std::fmt::Display for FormatMetadata {
 }
 
 #[cfg(feature = "api")]
+const FORMAT_METADATA_BRANCHES: &[(&str, &[&str])] = &[
+    ("PdfMetadata", &["pdf"]),
+    ("DocxMetadata", &["docx"]),
+    ("ExcelMetadata", &["excel"]),
+    ("EmailMetadata", &["email"]),
+    ("PptxMetadata", &["pptx"]),
+    ("ArchiveMetadata", &["archive"]),
+    ("ImageMetadata", &["image"]),
+    ("XmlMetadata", &["xml"]),
+    ("TextMetadata", &["text"]),
+    ("HtmlMetadata", &["html"]),
+    ("OcrMetadata", &["ocr"]),
+    ("CsvMetadata", &["csv"]),
+    ("BibtexMetadata", &["bibtex"]),
+    ("CitationMetadata", &["citation"]),
+    ("FictionBookMetadata", &["fiction_book"]),
+    ("DbfMetadata", &["dbf"]),
+    ("JatsMetadata", &["jats"]),
+    ("EpubMetadata", &["epub"]),
+    ("PstMetadata", &["pst"]),
+    ("AudioMetadata", &["audio"]),
+    ("CodeMetadata", &["code"]),
+    ("GeoJsonMetadata", &["geojson"]),
+    ("DxfMetadata", &["dxf"]),
+    ("IfcMetadata", &["ifc", "step"]),
+    ("IgesMetadata", &["iges"]),
+    ("ShapefileMetadata", &["shapefile"]),
+    ("GpxMetadata", &["gpx"]),
+    ("GmlMetadata", &["gml"]),
+];
+
+#[cfg(feature = "api")]
+fn tagged_metadata_name(schema: &str) -> String {
+    format!("Tagged{schema}")
+}
+
+#[cfg(feature = "api")]
+fn tagged_metadata_schema(schema: &str, tags: &[&str]) -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+    use utoipa::openapi::Ref;
+    use utoipa::openapi::schema::{AllOfBuilder, ObjectBuilder, Type};
+
+    let tag = ObjectBuilder::new()
+        .schema_type(Type::String)
+        .enum_values(Some(tags.iter().copied()));
+    let tagged = ObjectBuilder::new()
+        .property("format_type", tag)
+        .required("format_type");
+    AllOfBuilder::new()
+        .item(Ref::from_schema_name(schema))
+        .item(tagged)
+        .into()
+}
+
+#[cfg(feature = "api")]
 impl utoipa::PartialSchema for FormatMetadata {
     fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
         use utoipa::openapi::Ref;
-        use utoipa::openapi::schema::{AllOfBuilder, Discriminator, ObjectBuilder, OneOfBuilder, Type};
+        use utoipa::openapi::schema::{Discriminator, OneOfBuilder};
 
-        let branches: &[(&str, &[&str])] = &[
-            ("PdfMetadata", &["pdf"]),
-            ("DocxMetadata", &["docx"]),
-            ("ExcelMetadata", &["excel"]),
-            ("EmailMetadata", &["email"]),
-            ("PptxMetadata", &["pptx"]),
-            ("ArchiveMetadata", &["archive"]),
-            ("ImageMetadata", &["image"]),
-            ("XmlMetadata", &["xml"]),
-            ("TextMetadata", &["text"]),
-            ("HtmlMetadata", &["html"]),
-            ("OcrMetadata", &["ocr"]),
-            ("CsvMetadata", &["csv"]),
-            ("BibtexMetadata", &["bibtex"]),
-            ("CitationMetadata", &["citation"]),
-            ("FictionBookMetadata", &["fiction_book"]),
-            ("DbfMetadata", &["dbf"]),
-            ("JatsMetadata", &["jats"]),
-            ("EpubMetadata", &["epub"]),
-            ("PstMetadata", &["pst"]),
-            ("AudioMetadata", &["audio"]),
-            ("CodeMetadata", &["code"]),
-            ("GeoJsonMetadata", &["geojson"]),
-            ("DxfMetadata", &["dxf"]),
-            ("IfcMetadata", &["ifc", "step"]),
-            ("IgesMetadata", &["iges"]),
-            ("ShapefileMetadata", &["shapefile"]),
-            ("GpxMetadata", &["gpx"]),
-            ("GmlMetadata", &["gml"]),
-        ];
-        let mapping = branches.iter().flat_map(|(schema, tags)| {
+        let mapping = FORMAT_METADATA_BRANCHES.iter().flat_map(|(schema, tags)| {
             tags.iter()
-                .map(move |&tag| (tag, format!("#/components/schemas/{schema}")))
+                .map(move |&tag| (tag, format!("#/components/schemas/{}", tagged_metadata_name(schema))))
         });
         let mut builder = OneOfBuilder::new()
             .description(Some(
@@ -343,15 +367,9 @@ impl utoipa::PartialSchema for FormatMetadata {
             ))
             .discriminator(Some(Discriminator::with_mapping("format_type", mapping)));
 
-        // The discriminator is a tooling hint. Requiring each branch's tag makes oneOf exclusive.
-        for &(schema, tags) in branches {
-            let tag = ObjectBuilder::new()
-                .schema_type(Type::String)
-                .enum_values(Some(tags.iter().copied()));
-            let tagged = ObjectBuilder::new()
-                .property("format_type", tag)
-                .required("format_type");
-            builder = builder.item(AllOfBuilder::new().item(Ref::from_schema_name(schema)).item(tagged));
+        // Named wrappers make the discriminator targets direct oneOf members.
+        for &(schema, _) in FORMAT_METADATA_BRANCHES {
+            builder = builder.item(Ref::from_schema_name(tagged_metadata_name(schema)));
         }
         builder.into()
     }
@@ -397,6 +415,10 @@ impl utoipa::ToSchema for FormatMetadata {
         push_schema!(ShapefileMetadata);
         push_schema!(GpxMetadata);
         push_schema!(GmlMetadata);
+
+        for &(schema, tags) in FORMAT_METADATA_BRANCHES {
+            schemas.push((tagged_metadata_name(schema), tagged_metadata_schema(schema, tags)));
+        }
     }
 }
 
@@ -1961,7 +1983,7 @@ mod code_metadata_serde_tests {
 mod format_metadata_schema_tests {
     use super::FormatMetadata;
     use serde_json::Value;
-    use utoipa::PartialSchema;
+    use utoipa::{PartialSchema, ToSchema};
 
     #[test]
     fn format_metadata_branches_require_distinct_wire_tags() {
@@ -1974,11 +1996,32 @@ mod format_metadata_schema_tests {
         assert_eq!(schema["discriminator"]["propertyName"], "format_type");
         assert_eq!(text["format_type"], "text");
 
+        let mut schemas = Vec::new();
+        FormatMetadata::schemas(&mut schemas);
+        let components: std::collections::BTreeMap<_, _> = schemas
+            .into_iter()
+            .map(|(name, schema)| (name, serde_json::to_value(schema).expect("component must serialize")))
+            .collect();
+
         let mut tags = std::collections::BTreeSet::new();
+        let mut references = std::collections::BTreeSet::new();
         let mut text_matches = Vec::new();
         for branch in branches {
-            let parts = branch["allOf"].as_array().expect("tagged branch");
-            let reference = parts[0]["$ref"].as_str().expect("metadata component reference");
+            let reference = branch["$ref"].as_str().expect("named union member");
+            assert!(references.insert(reference), "duplicate union member {reference}");
+            let name = reference
+                .strip_prefix("#/components/schemas/")
+                .expect("component reference");
+            let wrapper = components.get(name).expect("registered tagged component");
+            let parts = wrapper["allOf"].as_array().expect("tagged branch");
+            let original = parts[0]["$ref"].as_str().expect("metadata component reference");
+            let original_name = original
+                .strip_prefix("#/components/schemas/")
+                .expect("original reference");
+            assert!(
+                components.contains_key(original_name),
+                "original component must remain registered"
+            );
             let constraint = &parts[1];
             assert!(
                 constraint["required"]
@@ -1994,14 +2037,15 @@ mod format_metadata_schema_tests {
                 assert!(tags.insert(tag.to_string()), "duplicate tag {tag}");
                 assert_eq!(mapping.get(tag).and_then(Value::as_str), Some(reference));
             }
-            // Even if the text fields also satisfy another component's schema,
-            // its tag constraint prevents that component from matching.
+            // Even if text fields satisfy another component's schema, the tag
+            // constraint prevents that component from matching.
             if allowed.contains(&text["format_type"]) {
-                text_matches.push(reference);
+                text_matches.push(original);
             }
         }
         assert_eq!(tags.len(), mapping.len(), "every discriminator tag has a branch");
         assert_eq!(text_matches, ["#/components/schemas/TextMetadata"]);
+        assert_eq!(mapping["ifc"], mapping["step"]);
         assert!(tags.contains("ifc") && tags.contains("step"));
     }
 }

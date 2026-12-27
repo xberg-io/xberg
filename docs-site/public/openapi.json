@@ -3499,515 +3499,123 @@
       "FormatMetadata": {
         "oneOf": [
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/PdfMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["pdf"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedPdfMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/DocxMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["docx"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedDocxMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ExcelMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["excel"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedExcelMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/EmailMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["email"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedEmailMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/PptxMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["pptx"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedPptxMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ArchiveMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["archive"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedArchiveMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ImageMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["image"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedImageMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/XmlMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["xml"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedXmlMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/TextMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["text"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedTextMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/HtmlMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["html"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedHtmlMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/OcrMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["ocr"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedOcrMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/CsvMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["csv"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedCsvMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/BibtexMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["bibtex"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedBibtexMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/CitationMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["citation"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedCitationMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/FictionBookMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["fiction_book"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedFictionBookMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/DbfMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["dbf"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedDbfMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/JatsMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["jats"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedJatsMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/EpubMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["epub"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedEpubMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/PstMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["pst"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedPstMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/AudioMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["audio"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedAudioMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/CodeMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["code"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedCodeMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/GeoJsonMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["geojson"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedGeoJsonMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/DxfMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["dxf"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedDxfMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/IfcMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["ifc", "step"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedIfcMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/IgesMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["iges"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedIgesMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ShapefileMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["shapefile"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedShapefileMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/GpxMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["gpx"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedGpxMetadata"
           },
           {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/GmlMetadata"
-              },
-              {
-                "type": "object",
-                "required": ["format_type"],
-                "properties": {
-                  "format_type": {
-                    "type": "string",
-                    "enum": ["gml"]
-                  }
-                }
-              }
-            ]
+            "$ref": "#/components/schemas/TaggedGmlMetadata"
           }
         ],
         "description": "Format-specific metadata (discriminated union). Only one format type can exist per extraction result.",
         "discriminator": {
           "propertyName": "format_type",
           "mapping": {
-            "archive": "#/components/schemas/ArchiveMetadata",
-            "audio": "#/components/schemas/AudioMetadata",
-            "bibtex": "#/components/schemas/BibtexMetadata",
-            "citation": "#/components/schemas/CitationMetadata",
-            "code": "#/components/schemas/CodeMetadata",
-            "csv": "#/components/schemas/CsvMetadata",
-            "dbf": "#/components/schemas/DbfMetadata",
-            "docx": "#/components/schemas/DocxMetadata",
-            "dxf": "#/components/schemas/DxfMetadata",
-            "email": "#/components/schemas/EmailMetadata",
-            "epub": "#/components/schemas/EpubMetadata",
-            "excel": "#/components/schemas/ExcelMetadata",
-            "fiction_book": "#/components/schemas/FictionBookMetadata",
-            "geojson": "#/components/schemas/GeoJsonMetadata",
-            "gml": "#/components/schemas/GmlMetadata",
-            "gpx": "#/components/schemas/GpxMetadata",
-            "html": "#/components/schemas/HtmlMetadata",
-            "ifc": "#/components/schemas/IfcMetadata",
-            "iges": "#/components/schemas/IgesMetadata",
-            "image": "#/components/schemas/ImageMetadata",
-            "jats": "#/components/schemas/JatsMetadata",
-            "ocr": "#/components/schemas/OcrMetadata",
-            "pdf": "#/components/schemas/PdfMetadata",
-            "pptx": "#/components/schemas/PptxMetadata",
-            "pst": "#/components/schemas/PstMetadata",
-            "shapefile": "#/components/schemas/ShapefileMetadata",
-            "step": "#/components/schemas/IfcMetadata",
-            "text": "#/components/schemas/TextMetadata",
-            "xml": "#/components/schemas/XmlMetadata"
+            "archive": "#/components/schemas/TaggedArchiveMetadata",
+            "audio": "#/components/schemas/TaggedAudioMetadata",
+            "bibtex": "#/components/schemas/TaggedBibtexMetadata",
+            "citation": "#/components/schemas/TaggedCitationMetadata",
+            "code": "#/components/schemas/TaggedCodeMetadata",
+            "csv": "#/components/schemas/TaggedCsvMetadata",
+            "dbf": "#/components/schemas/TaggedDbfMetadata",
+            "docx": "#/components/schemas/TaggedDocxMetadata",
+            "dxf": "#/components/schemas/TaggedDxfMetadata",
+            "email": "#/components/schemas/TaggedEmailMetadata",
+            "epub": "#/components/schemas/TaggedEpubMetadata",
+            "excel": "#/components/schemas/TaggedExcelMetadata",
+            "fiction_book": "#/components/schemas/TaggedFictionBookMetadata",
+            "geojson": "#/components/schemas/TaggedGeoJsonMetadata",
+            "gml": "#/components/schemas/TaggedGmlMetadata",
+            "gpx": "#/components/schemas/TaggedGpxMetadata",
+            "html": "#/components/schemas/TaggedHtmlMetadata",
+            "ifc": "#/components/schemas/TaggedIfcMetadata",
+            "iges": "#/components/schemas/TaggedIgesMetadata",
+            "image": "#/components/schemas/TaggedImageMetadata",
+            "jats": "#/components/schemas/TaggedJatsMetadata",
+            "ocr": "#/components/schemas/TaggedOcrMetadata",
+            "pdf": "#/components/schemas/TaggedPdfMetadata",
+            "pptx": "#/components/schemas/TaggedPptxMetadata",
+            "pst": "#/components/schemas/TaggedPstMetadata",
+            "shapefile": "#/components/schemas/TaggedShapefileMetadata",
+            "step": "#/components/schemas/TaggedIfcMetadata",
+            "text": "#/components/schemas/TaggedTextMetadata",
+            "xml": "#/components/schemas/TaggedXmlMetadata"
           }
         }
       },
@@ -7920,6 +7528,482 @@
             "minimum": 0
           }
         }
+      },
+      "TaggedArchiveMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ArchiveMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["archive"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedAudioMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AudioMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["audio"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedBibtexMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BibtexMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["bibtex"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedCitationMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CitationMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["citation"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedCodeMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CodeMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["code"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedCsvMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CsvMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["csv"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedDbfMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DbfMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["dbf"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedDocxMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DocxMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["docx"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedDxfMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DxfMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["dxf"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedEmailMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EmailMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["email"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedEpubMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/EpubMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["epub"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedExcelMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ExcelMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["excel"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedFictionBookMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FictionBookMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["fiction_book"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedGeoJsonMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/GeoJsonMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["geojson"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedGmlMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/GmlMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["gml"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedGpxMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/GpxMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["gpx"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedHtmlMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/HtmlMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["html"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedIfcMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/IfcMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["ifc", "step"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedIgesMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/IgesMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["iges"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedImageMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ImageMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["image"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedJatsMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/JatsMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["jats"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedOcrMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/OcrMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["ocr"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedPdfMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PdfMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["pdf"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedPptxMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PptxMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["pptx"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedPstMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PstMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["pst"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedShapefileMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ShapefileMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["shapefile"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedTextMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TextMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["text"]
+              }
+            }
+          }
+        ]
+      },
+      "TaggedXmlMetadata": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/XmlMetadata"
+          },
+          {
+            "type": "object",
+            "required": ["format_type"],
+            "properties": {
+              "format_type": {
+                "type": "string",
+                "enum": ["xml"]
+              }
+            }
+          }
+        ]
       },
       "TextAnnotation": {
         "type": "object",
