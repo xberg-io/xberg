@@ -181,12 +181,23 @@ impl FormBBoxClip {
         (hull.width.is_finite() && hull.height.is_finite()).then_some(hull)
     }
 
+    /// Whether the span's run-frame box still covers its visible glyphs. A last glyph whose
+    /// recorded advance is smaller than its own width was pulled back by spacing or a trailing
+    /// `TJ` offset; its box ends before the drawn glyphs. ~keep
+    fn hull_is_trustworthy(span: &TextSpan) -> bool {
+        let count = span.text.chars().count();
+        let (Some(glyphs), true) = (span.glyph_widths(), span.char_widths.len() == count) else {
+            return true;
+        };
+        glyphs.len() != count || span.char_widths.last() >= glyphs.last()
+    }
+
     /// Whether `span` has any glyph outside the box and so must be cut or dropped.
     pub(super) fn span_needs_clip(&self, span: &TextSpan) -> bool {
         if span.text.is_empty() {
             return false;
         }
-        if let Some(hull) = Self::hull(span) {
+        if let Some(hull) = Self::hull(span).filter(|_| Self::hull_is_trustworthy(span)) {
             if self.rect_inside(&hull) {
                 return false;
             }
@@ -230,7 +241,7 @@ impl FormBBoxClip {
         if span.text.is_empty() {
             return vec![span];
         }
-        if let Some(hull) = Self::hull(&span) {
+        if let Some(hull) = Self::hull(&span).filter(|_| Self::hull_is_trustworthy(&span)) {
             if self.rect_inside(&hull) {
                 return vec![span];
             }
@@ -244,6 +255,10 @@ impl FormBBoxClip {
             return vec![span];
         }
         let layout = GlyphLayout::for_span(&span, count);
+        let source_glyphs = span
+            .glyph_widths()
+            .filter(|glyphs| glyphs.len() == count)
+            .map(<[f32]>::to_vec);
         let inside = layout.inside(&span, self);
         if inside.iter().all(|&kept| kept) {
             return vec![span];
@@ -262,6 +277,10 @@ impl FormBBoxClip {
                     }
                     GlyphLayout::Vertical(glyphs) => build_vertical_piece(&span, &chars, glyphs, first, last),
                 };
+                if let Some(source) = &source_glyphs {
+                    let ink = piece.ink_x_range();
+                    piece.set_ink_and_glyph_widths(ink, source[first..=last].to_vec());
+                }
                 piece.split_boundary_before = span.split_boundary_before || first > 0;
                 piece.ligature_glyph = span.ligature_glyph && first == 0 && last + 1 == count;
                 if piece_index > 0 {
@@ -363,7 +382,7 @@ fn horizontal_glyph_layout(span: &TextSpan, count: usize) -> HorizontalGlyphs {
                 }
             })
             .collect();
-        let extents = horizontal_extent_widths(span, &positions, &widths);
+        let extents = clean_or_extent_widths(span, &positions, &widths);
         return HorizontalGlyphs {
             positions,
             extents,
@@ -377,7 +396,7 @@ fn horizontal_glyph_layout(span: &TextSpan, count: usize) -> HorizontalGlyphs {
             positions.push(x);
             x += width;
         }
-        let extents = horizontal_extent_widths(span, &positions, &span.char_widths);
+        let extents = clean_or_extent_widths(span, &positions, &span.char_widths);
         return HorizontalGlyphs {
             positions,
             extents,
@@ -395,6 +414,13 @@ fn horizontal_glyph_layout(span: &TextSpan, count: usize) -> HorizontalGlyphs {
         positions,
         extents: vec![extent; count],
         uses_offsets: false,
+    }
+}
+
+fn clean_or_extent_widths(span: &TextSpan, positions: &[f32], widths: &[f32]) -> Vec<f32> {
+    match span.glyph_widths() {
+        Some(glyphs) if glyphs.len() == widths.len() && glyphs.iter().all(|width| width.is_finite()) => glyphs.to_vec(),
+        _ => horizontal_extent_widths(span, positions, widths),
     }
 }
 
