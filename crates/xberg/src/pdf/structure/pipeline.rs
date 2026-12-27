@@ -2809,7 +2809,17 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
         };
         let space_after =
             !at_block_pitch[index] && advance > leading + pair_height * PARAGRAPH_SPACING_HEIGHT_FACTOR && recurs();
-        if (gap > gap_threshold || advance > advance_threshold || space_after || short_entries[index])
+        let next_pitch = advances.get(index + 1).copied().unwrap_or(0.0);
+        let next_size = segments[lines[index + 1].last].font_size.max(1.0);
+        let apart_short_line = next_pitch > 0.0
+            && advance >= next_pitch * super::paragraphs::short_entry::APART_PITCH_FACTOR
+            && left_of(&lines[index]) - left_of(&lines[index + 1])
+                >= next_size * super::paragraphs::short_entry::APART_INDENT_FONT_FACTOR;
+        if (gap > gap_threshold
+            || advance > advance_threshold
+            || space_after
+            || short_entries[index]
+            || apart_short_line)
             && !(pair[0].monospace && pair[1].monospace)
         {
             gap_ys.push((pair[0].bottom + pair[1].top) / 2.0);
