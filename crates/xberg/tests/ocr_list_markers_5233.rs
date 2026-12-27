@@ -89,7 +89,7 @@ fn the_list_marks_of_scanned_pages_print_with_the_default_configuration() {
         ),
     ];
     for (scan_gz, marks) in cases {
-        let text = words(&plain_text(&scan(&scan_gz), models.path()));
+        let text = words(&plain_text(&scan(scan_gz), models.path()));
         for mark in marks {
             assert!(text.contains(mark), "missing {mark:?} in:\n{text}");
         }

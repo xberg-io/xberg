@@ -4640,12 +4640,11 @@ impl FontInfo {
                         return Some(unicode_char.to_string());
                     }
                     // CID lookup failed — fall through to Priority 2b and beyond ~keep
-                } else if !self.identity_gid_font() || char_code == 0x20 {
-                    if let Some(unicode_char) = char::from_u32(char_code)
-                        && (!unicode_char.is_control() || unicode_char == ' ')
-                    {
-                        return Some(unicode_char.to_string());
-                    }
+                } else if (!self.identity_gid_font() || char_code == 0x20)
+                    && let Some(unicode_char) = char::from_u32(char_code)
+                    && (!unicode_char.is_control() || unicode_char == ' ')
+                {
+                    return Some(unicode_char.to_string());
                 }
             } else {
                 // No CIDSystemInfo — use CID-as-Unicode as last resort.
