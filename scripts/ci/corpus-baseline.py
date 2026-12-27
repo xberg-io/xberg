@@ -3272,17 +3272,29 @@ def group_table(state: Record) -> str:
 def fitted(state: Record) -> Record:
     """The state with the lost-word lists (`back`) of the largest documents left out until it takes at most half the
     budget of a body. A document left out cannot close its group after a rebaseline; a person closes it. The state names
-    the documents that it leaves out (`cut`), so a later run does not write the same body again to add them back.
+    the documents that it leaves out (`cut`), so a later run does not write the same body again to add them back. A
+    group too large for its counts keeps the example words of its top table rows and names the run artifacts for all.
     """
     if "back" not in state:
         return state
     full = state["back"]
     order = sorted(sorted(full, reverse=True), key=lambda p: len(full[p]))  # the largest last
 
+    def trim_examples(candidate: Record) -> Record:
+        counts = candidate.get("counts")
+        if not counts:
+            return candidate
+        totals = sorted(counts, key=lambda p: (-((counts[p] or [0])[0]), p))
+        shown = set(totals[:TABLE_ROWS])
+        return {
+            **candidate,
+            "counts": {p: (c if p in shown or not c or len(c) < 2 else [c[0], [], *c[2:]]) for p, c in counts.items()},
+        }
+
     def with_first(n: int) -> Record:
         back = {p: full[p] for p in order[:n]}
         cut = sorted(({*state.get("cut", []), *full} & state["docs"].keys()) - back.keys())
-        return {**state, "back": back, "cut": cut}
+        return trim_examples({**state, "back": back, "cut": cut})
 
     # a search by halves: one try for each list took a minute for 300 lists of 1,000 words ~keep
     sizes = range(len(order) + 1)
@@ -3314,10 +3326,16 @@ def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: R
     tail = f"\n<!-- corpus-regression: {mime} {red} -->\n<!-- corpus-regression-state: {encode_state(state)} -->\n"
     for limit in range(len(listed), -1, -25):
         shown = listed[:limit]
-        if docs > limit:
+        cut_list = docs > limit
+        if cut_list:
             shown.append(f"- and {docs - limit} more documents")
         details = f"{DETAILS_OPEN}{chr(10).join(shown)}{DETAILS_CLOSE}\n\n" if shown else ""
-        body = f"{start}{details}{repro}"
+        artifacts = (
+            f"The full document list and word lists are in the run's `corpus-findings-part-*` artifacts: {a.run_url}.\n\n"
+            if cut_list
+            else ""
+        )
+        body = f"{start}{details}{artifacts}{repro}"
         if len(body) + len(tail) < BODY_BUDGET:
             return body + tail
     sys.exit("a group does not fit one issue body")

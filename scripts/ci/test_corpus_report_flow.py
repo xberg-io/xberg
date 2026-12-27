@@ -491,6 +491,20 @@ class FilingTests(Base):
         assert len(self.creates(at)) == 2
         assert len(self.groups()) == 12
 
+    def test_should_file_every_type_when_one_group_is_too_large_for_the_issue_body(self) -> None:
+        def large(k: int) -> dict:
+            path = f"pdf/document-{k:04d}.pdf"
+            words = tuple((hashlib.sha256(f"{path} {n}".encode()).hexdigest()[:8], 1) for n in range(60))
+            return row(path, PDF, words=words)
+
+        self.ok(part([*(large(k) for k in range(700)), row("epub/one.epub")]))
+        titles = [i["title"] for i in self.state()["issues"].values()]
+        assert "bug(pdf): 700 PDF documents lose words" in titles, titles
+        assert "bug(epub): 1 EPUB document loses words" in titles, titles
+        pdf_issue = next(i for i in self.state()["issues"].values() if i["title"].startswith("bug(pdf):"))
+        assert len(pdf_issue["body"]) < 65_536
+        assert "`corpus-findings-part-*` artifacts" in pdf_issue["body"]
+
     def test_should_file_the_largest_groups_first_when_a_limit_cuts_the_rest(self) -> None:
         self.ok(part(formats(4, sizes=(1, 3, 2, 1))), extra=("--limit", "2"))
         mimes = sorted(re.search(r"corpus-regression: (\S+) ", self.issue(n)["body"])[1] for n in self.groups())
