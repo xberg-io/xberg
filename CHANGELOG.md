@@ -84,6 +84,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### Configuration
 
+- **ocr:** A Tesseract pipeline stage rejects a non-null `source_region_max_calls`. Set the document-wide limit in `ocr.backend_options`. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#tesseract-region-replay-limit))
+
 - **config:** `ExtractionConfig::output_format` defaults to `Markdown` instead of `Plain`; `OutputFormat::default()` and the deserialization default follow, so a config or request that omits `output_format` returns Markdown content. Set `Plain` explicitly to keep raw text; a plugin `ExtractedDocument` with no `metadata.output_format` is still returned verbatim (#4264). ([guide](https://docs.xberg.io/migration/from-xberg-v1/#output-format))
 - **config:** enum values are matched exactly for output format, Jupyter cell rendering, formula model and PDF backend, and the spellings `latexocr`, `latex-ocr`, `code` and `output` are removed (use `latex_ocr`, `source`, `outputs`). `text` and `md` remain aliases of `plain` and `markdown`. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#stricter-values))
 - **output:** an unknown or differently cased output format name is read as a custom renderer name and is a validation error when extraction starts, instead of plain text with a warning. Register custom renderers before extracting. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#output-and-rendering))
