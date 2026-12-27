@@ -1426,7 +1426,9 @@ class ClosedDuringTheRunTests(Base):
         self.first = self.group_of()
         state = self.state()
         state["issues"][str(self.first)] |= {"state": "closed", "closed_at": "2026-12-17T05:48:00Z"}
-        state["commit_dates"] = {H2: "2026-12-17T03:10:00Z", H3: "2026-12-17T05:49:00Z"}
+        # H4 is the merge commit of the fix: GitHub closes the issue two seconds after it
+        dates = {H1: "2026-12-17T02:00:00Z", H2: "2026-12-17T03:10:00Z", H4: "2026-12-17T05:47:58Z"}
+        state["commit_dates"] = dates | {H3: "2026-12-17T05:49:00Z"}
         self.state_path.write_text(json.dumps(state))
 
     def open_groups(self) -> list[int]:
@@ -1456,7 +1458,9 @@ class ClosedDuringTheRunTests(Base):
 
     def test_should_file_an_issue_when_the_closed_issue_was_only_updated_after_the_commit(self) -> None:
         state = self.state()
-        state["issues"][str(self.first)] |= {"closed_at": "2026-12-17T03:10:00Z"}
+        # main had an earlier commit than the checked one at that time, so only the date tells the two cases apart
+        times = {"closed_at": "2026-12-17T02:30:00Z", "updated_at": "2026-12-17T05:00:00Z"}
+        state["issues"][str(self.first)] |= times
         self.state_path.write_text(json.dumps(state))
         self.ok(part(docs(2)), commit=H2)
         assert len(self.open_groups()) == 1
@@ -1464,6 +1468,17 @@ class ClosedDuringTheRunTests(Base):
     def test_should_file_an_issue_when_the_reference_is_not_the_one_of_the_closed_issue(self) -> None:
         self.ok(part(docs(2), ref=NEWER_REF), commit=H2)
         assert len(self.open_groups()) == 1
+
+    def test_should_file_an_issue_when_the_merge_commit_of_the_fix_still_loses_the_words(self) -> None:
+        self.ok(part(docs(2)), commit=H4)
+        assert len(self.open_groups()) == 1
+        assert self.count(self.open_groups()[0]) == 2
+
+    def test_should_file_an_issue_when_the_commit_at_the_closing_is_unknown(self) -> None:
+        self.seed(fail_next={"GET /commits": 1})
+        done = self.ok(part(docs(2)), commit=H2)
+        assert len(self.open_groups()) == 1
+        assert f"WARN the commit at the closing of #{self.first} is unknown" in done.stdout, done.stdout
 
     def test_should_file_an_issue_when_the_date_of_the_commit_is_unknown(self) -> None:
         self.seed(fail_next={f"GET /commits/{H2}": 1})

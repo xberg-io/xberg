@@ -3925,7 +3925,9 @@ class Reporter:
         """The documents of each group that closed after the checked commit was made: path and row digest to the issue.
 
         A run can take hours. A fix that merges in that time closes the issue, and this run still finds the loss,
-        because its commit is older than the fix.
+        because its commit is older than the fix. GitHub closes the issue a few seconds after it makes the merge commit,
+        so the time alone does not say that the commit lacks the fix. When main had no newer commit than the checked one
+        at the closing, this run holds everything that could have closed the issue, and the loss is filed.
         """
         try:
             made = self.call("GET", f"commits/{self.a.commit}")["commit"]["committer"]["date"]
@@ -3938,7 +3940,15 @@ class Reporter:
             if "<!-- corpus-regression: " not in issue["body"] or issue["closed_at"] <= made:
                 continue
             state = decode_state(issue["body"])
-            if state.get("ref") == ref:
+            if state.get("ref") != ref:
+                continue
+            try:
+                newest = self.call("GET", f"commits?sha=main&until={issue['closed_at']}&per_page=1")[0]["sha"]
+            except GhError as err:
+                at = f"the commit at the closing of #{issue['number']}"
+                print(f"WARN {at} is unknown, so the report files its losses: {err}")
+                continue
+            if newest != self.a.commit:
                 found |= dict.fromkeys(state.get("rows", {}).items(), issue["number"])
         return found
 
