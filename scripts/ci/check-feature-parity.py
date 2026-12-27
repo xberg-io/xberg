@@ -59,11 +59,11 @@ HEIC = frozenset({"heic"})
 # the candle VLM-OCR leaves for that reason. ~keep
 CANDLE = frozenset(
     {
-        "candle-ocr",
-        "candle-trocr",
-        "candle-glm-ocr",
-        "candle-paddleocr-vl",
-        "candle-deepseek-ocr",
+        "ocr-candle",
+        "ocr-candle-trocr",
+        "ocr-candle-glm",
+        "ocr-candle-paddleocr-vl",
+        "ocr-candle-deepseek",
     }
 )
 
@@ -78,9 +78,9 @@ ORT_DEPENDENT = frozenset(
         "ner-onnx",
         "onnx-runtime",
         "ort-bundled",
-        "paddle-ocr-ort",
+        "ocr-paddle-ort",
         "reranker",
-        "sceptre-ocr-ort",
+        "ocr-sceptre-ort",
         "sparse-embeddings",
         "transcription",
     }

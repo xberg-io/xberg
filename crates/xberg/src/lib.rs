@@ -121,16 +121,16 @@ pub const fn ocr_support_compiled() -> bool {
 }
 
 #[cfg(all(
-    feature = "sceptre-ocr-ort",
+    feature = "ocr-sceptre-ort",
     any(target_arch = "wasm32", target_os = "android", target_os = "ios")
 ))]
-compile_error!("`sceptre-ocr-ort` supports desktop and server targets only; use `sceptre-ocr-tract` on mobile");
+compile_error!("`ocr-sceptre-ort` supports desktop and server targets only; use `ocr-sceptre-tract` on mobile");
 
 #[cfg(all(
-    feature = "paddle-ocr-ort",
+    feature = "ocr-paddle-ort",
     any(target_arch = "wasm32", target_os = "android", target_os = "ios")
 ))]
-compile_error!("`paddle-ocr-ort` supports desktop and server targets only; use `paddle-ocr-tract` on mobile");
+compile_error!("`ocr-paddle-ort` supports desktop and server targets only; use `ocr-paddle-tract` on mobile");
 
 #[cfg(all(
     any(feature = "classification-onnx", feature = "captioning-onnx"),
@@ -161,7 +161,7 @@ use opentelemetry_sdk as _;
 #[cfg(feature = "otel")]
 use tracing_opentelemetry as _;
 // `ocr-pipeline` enables strsim for the PDF OCR passes, which only compile with `pdf` too; a
-// build with `ocr-pipeline` and without `pdf` (e.g. `sceptre-ocr-ort`) never names it. ~keep
+// build with `ocr-pipeline` and without `pdf` (e.g. `ocr-sceptre-ort`) never names it. ~keep
 #[cfg(feature = "ocr-pipeline")]
 use strsim as _;
 // `heic` enables nom-exif for HEIC EXIF blocks, but the only consumer is the EXIF module, which
@@ -243,7 +243,7 @@ mod deadline;
 #[cfg(any(
     feature = "ocr-pipeline",
     feature = "layout-detection",
-    feature = "layout-tract",
+    feature = "layout-detection-tract",
     feature = "auto-rotate",
     feature = "auto-rotate-tract"
 ))]
@@ -312,19 +312,19 @@ pub mod classic_ocr_cache;
 #[cfg(all(sceptre_ocr, not(target_arch = "wasm32")))]
 pub mod sceptre_ocr;
 
-#[cfg(any(sceptre_ocr, feature = "sceptre-wasm"))]
+#[cfg(any(sceptre_ocr, feature = "ocr-sceptre-wasm"))]
 mod sceptre_languages;
 
-#[cfg(feature = "sceptre-wasm")]
+#[cfg(feature = "ocr-sceptre-wasm")]
 pub mod sceptre_wasm;
 
-#[cfg(feature = "candle-ocr")]
+#[cfg(feature = "ocr-candle")]
 pub mod candle_ocr;
 
 #[cfg(feature = "auto-rotate-types")]
 pub mod doc_orientation;
 
-#[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 pub mod layout;
 
 /// LaTeX recognition for rasterized formula regions (RapidLaTeXOCR ONNX).
@@ -502,10 +502,10 @@ pub use types::ranking::{
 
 pub use core::config::{LayoutDetectionConfig, LayoutDetectionModel, LayoutStrategy, TableModel};
 
-#[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 pub use layout::types::{BBox, DetectionResult, LayoutClass, LayoutDetection, PageDeformation, Point2D};
 
-#[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 pub use layout::types::RecognizedTable;
 #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
 pub use ocr::types::PSMMode;
@@ -653,11 +653,11 @@ pub fn set_engine_cache_limits(max_resident: Option<std::num::NonZeroUsize>) {
     #[cfg(feature = "transcription")]
     extractors::transcription::set_resident_limit(max_resident);
     #[cfg(any(
-        feature = "candle-trocr",
-        feature = "candle-paddleocr-vl",
+        feature = "ocr-candle-trocr",
+        feature = "ocr-candle-paddleocr-vl",
         all(
             not(target_arch = "wasm32"),
-            any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+            any(feature = "ocr-candle-glm", feature = "ocr-candle-deepseek")
         )
     ))]
     candle_ocr::set_engine_cache_limit(max_resident);

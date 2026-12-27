@@ -1,4 +1,4 @@
-#![cfg(all(feature = "pdf", feature = "ocr", feature = "paddle-ocr-ort"))]
+#![cfg(all(feature = "pdf", feature = "ocr", feature = "ocr-paddle-ort"))]
 
 mod helpers;
 

@@ -30,9 +30,9 @@ path = "src/xberg_runtime_responsiveness_main.rs"
 default = []
 profiling = ["inferno", "pprof"]
 memory-profiling = ["tikv-jemallocator", "tikv-jemalloc-ctl"]
-glm-ocr-bench = ["xberg/candle-glm-ocr"]
-candle-deepseek-ocr-bench = ["xberg/candle-deepseek-ocr"]
-candle-paddleocr-vl-15-bench = ["xberg/candle-paddleocr-vl"]
+glm-ocr-bench = ["xberg/ocr-candle-glm"]
+candle-deepseek-ocr-bench = ["xberg/ocr-candle-deepseek"]
+candle-paddleocr-vl-15-bench = ["xberg/ocr-candle-paddleocr-vl"]
 # Passthrough for in-process `xberg::extract` call sites in this crate (e.g. `comparison.rs`'s
 # `build_extraction_config`) that build an `ExtractionConfig` with `PdfConfig::backend =
 # PdfBackend::Pdfium` directly. NOT default-on: `pdf-pdfium` links `pdfium-render`, which

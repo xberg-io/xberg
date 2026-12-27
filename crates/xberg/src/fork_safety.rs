@@ -115,7 +115,7 @@ impl<T> Drop for PidOwned<T> {
     feature = "onnx-runtime",
     feature = "layout-detection",
     feature = "auto-rotate",
-    feature = "paddle-ocr-ort",
+    feature = "ocr-paddle-ort",
     feature = "ner-onnx",
     feature = "transcription"
 ))]
@@ -204,7 +204,7 @@ impl<T> PidLazy<T> {
         feature = "onnx-runtime",
         feature = "layout-detection",
         feature = "auto-rotate",
-        feature = "paddle-ocr-ort",
+        feature = "ocr-paddle-ort",
         feature = "ner-onnx",
         feature = "transcription"
     )

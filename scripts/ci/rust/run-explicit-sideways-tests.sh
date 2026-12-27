@@ -16,7 +16,7 @@ expected_names=()
 case "$profile" in
 warm | paddle)
   features+=",auto-rotate-tract"
-  [ "$profile" = paddle ] && features+=",paddle-ocr-ort"
+  [ "$profile" = paddle ] && features+=",ocr-paddle-ort"
   expected=24
   expected_names=(
     caller_psm1_word_elements_on_an_upside_down_page_carry_no_internal_marker

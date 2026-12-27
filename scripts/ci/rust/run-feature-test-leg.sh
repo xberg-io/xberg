@@ -53,7 +53,7 @@ tract-parity)
   )
   # A missing model or page fails the test instead of skipping it. ~keep
   export XBERG_REQUIRE_TRACT_PARITY=1
-  xberg_test --no-default-features --features paddle-ocr-ort,paddle-ocr-tract,ort-bundled --lib -- \
+  xberg_test --no-default-features --features ocr-paddle-ort,ocr-paddle-tract,ort-bundled --lib -- \
     paddle_ocr::tract_parity::
   ;;
 no-tokio)
@@ -85,9 +85,9 @@ no-optional)
     should_keep_lossy_text_and_warning_without_eligible_charset
     should_warn_when_html_source_is_decoded_lossily
   )
-  xberg_test --features layout-types,office,xml --lib -- \
+  xberg_test --features layout-detection-types,office,xml --lib -- \
     doctor::tests:: forced_ocr_without_ocr_support should_warn_when should_decode_non_utf8_markup
-  xberg_test --features layout-types,office,xml \
+  xberg_test --features layout-detection-types,office,xml \
     --test layout_model_non_ort --test html_declared_charset --test issue_171_processing_warnings
   ;;
 captioning-onnx)

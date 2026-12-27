@@ -162,7 +162,7 @@ pub(crate) fn publish(placement: Published) {
 }
 
 pub(crate) fn eligible(config: &ExtractionConfig) -> bool {
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     if config.layout.is_some() {
         return false;
     }

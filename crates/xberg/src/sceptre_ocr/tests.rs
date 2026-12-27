@@ -359,14 +359,14 @@ fn should_clamp_sceptre_threads_to_xberg_budget_child() {
     assert_eq!(effective.concurrency.max_threads, Some(CHILD_THREAD_BUDGET));
 }
 
-#[cfg(all(feature = "sceptre-ocr-tract", not(feature = "sceptre-ocr-ort")))]
+#[cfg(all(feature = "ocr-sceptre-tract", not(feature = "ocr-sceptre-ort")))]
 #[test]
 fn tract_only_build_should_select_tract_by_default() {
     let (effective, _) = SceptreOcrBackend::effective_config(&OcrConfig::default()).expect("valid config");
     assert_eq!(effective.model.backend, Backend::Tract);
 }
 
-#[cfg(not(feature = "sceptre-ocr-tract"))]
+#[cfg(not(feature = "ocr-sceptre-tract"))]
 #[test]
 fn ort_only_build_should_reject_explicit_tract() {
     let config = OcrConfig {
@@ -374,13 +374,13 @@ fn ort_only_build_should_reject_explicit_tract() {
         ..Default::default()
     };
     let error = SceptreOcrBackend::effective_config(&config).expect_err("tract must require its feature");
-    assert!(error.to_string().contains("sceptre-ocr-tract"));
+    assert!(error.to_string().contains("ocr-sceptre-tract"));
 }
 
 // Candle is never the compile-time default (unlike tract in a tract-only build):
 // selecting it always requires an explicit `backend_options.model.backend = "candle"`,
 // so there is no "candle_only_build_should_select_candle_by_default" counterpart here.
-#[cfg(not(feature = "sceptre-ocr-candle"))]
+#[cfg(not(feature = "ocr-sceptre-candle"))]
 #[test]
 fn build_without_candle_should_reject_explicit_candle() {
     let config = OcrConfig {
@@ -388,10 +388,10 @@ fn build_without_candle_should_reject_explicit_candle() {
         ..Default::default()
     };
     let error = SceptreOcrBackend::effective_config(&config).expect_err("candle must require its feature");
-    assert!(error.to_string().contains("sceptre-ocr-candle"));
+    assert!(error.to_string().contains("ocr-sceptre-candle"));
 }
 
-#[cfg(feature = "sceptre-ocr-candle")]
+#[cfg(feature = "ocr-sceptre-candle")]
 #[test]
 fn should_accept_explicit_candle_backend_when_compiled_in() {
     let config = OcrConfig {
@@ -1049,7 +1049,7 @@ fn should_not_split_flush_continuation_lines_on_left_edge_jitter() {
     );
 }
 
-#[cfg(feature = "sceptre-ocr-ort")]
+#[cfg(feature = "ocr-sceptre-ort")]
 #[test]
 fn standalone_ort_feature_preserves_shared_provider_override_policy() {
     use crate::core::config::acceleration::ExecutionProviderType;

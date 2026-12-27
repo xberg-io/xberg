@@ -415,7 +415,7 @@ fn multi_backend_policies_layout_languages_and_tiff_keep_the_tesseract_read() {
         assert!(!eligible(&default_extraction(), &ocr, "image/jpeg"), "{name}");
     }
     assert!(!eligible(&default_extraction(), &OcrConfig::default(), "image/tiff"));
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     {
         let layout = ExtractionConfig {
             layout: Some(Default::default()),

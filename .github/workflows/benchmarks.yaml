@@ -131,7 +131,7 @@ jobs:
       # failed the instrumented fat-LTO link outright (R_AARCH64_CALL26 against __llvm_profile_*),
       # so the benchmark measures the same layout the release ships. ~keep
       - name: Build xberg-cli (release, all features + Sceptre tract diagnostic)
-        run: cargo build --locked --release -p xberg-cli --features all,ort-dynamic,xberg/sceptre-ocr-tract
+        run: cargo build --locked --release -p xberg-cli --features all,ort-dynamic,xberg/ocr-sceptre-tract
 
       # Bench cohorts span pdf/office/markup/ebook/email/data/images across the
       # xberg + 6 competitor jobs -- no glob subset is safe here. ~keep

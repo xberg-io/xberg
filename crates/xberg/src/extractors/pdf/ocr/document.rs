@@ -1341,7 +1341,7 @@ pub(super) fn automatic_tesseract_page(config: &ExtractionConfig, page: u32) -> 
 
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 fn automatic_tesseract_page_settings(config: &ExtractionConfig, ocr: &OcrConfig, page: u32) -> bool {
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     if config.layout.is_some() {
         return false;
     }

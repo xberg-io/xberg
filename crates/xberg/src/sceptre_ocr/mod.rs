@@ -318,7 +318,7 @@ impl SceptreOcrBackend {
         sceptre_config.model.cache_dir =
             crate::cache_dir::ocr_model_cache_override(sceptre_config.model.cache_dir.as_deref())?;
         if !has_explicit_model_backend(config) {
-            #[cfg(all(feature = "sceptre-ocr-tract", not(feature = "sceptre-ocr-ort")))]
+            #[cfg(all(feature = "ocr-sceptre-tract", not(feature = "ocr-sceptre-ort")))]
             {
                 sceptre_config.model.backend = Backend::Tract;
             }
@@ -508,7 +508,7 @@ fn run_blocking(
     #[cfg(not(auto_rotate))]
     let _ = rotation;
     // Before the reader's first session, so Sceptre adopts xberg's environment and shared pool. ~keep
-    #[cfg(feature = "sceptre-ocr-ort")]
+    #[cfg(feature = "ocr-sceptre-ort")]
     if config.model.backend == Backend::Ort {
         prepare_ort_environment()?;
     }
@@ -543,7 +543,7 @@ fn run_blocking(
     })
 }
 
-#[cfg(feature = "sceptre-ocr-ort")]
+#[cfg(feature = "ocr-sceptre-ort")]
 fn prepare_ort_environment() -> Result<()> {
     use crate::inference::discovery::OrtSessionError;
 
@@ -928,17 +928,17 @@ fn has_explicit_model_backend(config: &OcrConfig) -> bool {
 
 fn validate_inference_backend(backend: Backend) -> Result<()> {
     match backend {
-        Backend::Ort if cfg!(feature = "sceptre-ocr-ort") => Ok(()),
-        Backend::Tract if cfg!(feature = "sceptre-ocr-tract") => Ok(()),
-        Backend::Candle if cfg!(feature = "sceptre-ocr-candle") => Ok(()),
+        Backend::Ort if cfg!(feature = "ocr-sceptre-ort") => Ok(()),
+        Backend::Tract if cfg!(feature = "ocr-sceptre-tract") => Ok(()),
+        Backend::Candle if cfg!(feature = "ocr-sceptre-candle") => Ok(()),
         Backend::Ort => Err(ocr_error(
-            "Sceptre ORT inference is unavailable in this build; enable `sceptre-ocr-ort`",
+            "Sceptre ORT inference is unavailable in this build; enable `ocr-sceptre-ort`",
         )),
         Backend::Tract => Err(ocr_error(
-            "Sceptre tract inference is unavailable in this build; enable `sceptre-ocr-tract`",
+            "Sceptre tract inference is unavailable in this build; enable `ocr-sceptre-tract`",
         )),
         Backend::Candle => Err(ocr_error(
-            "Sceptre candle inference is unavailable in this build; enable `sceptre-ocr-candle`",
+            "Sceptre candle inference is unavailable in this build; enable `ocr-sceptre-candle`",
         )),
     }
 }

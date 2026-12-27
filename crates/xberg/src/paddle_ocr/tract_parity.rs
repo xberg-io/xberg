@@ -7,12 +7,12 @@
 //! # Running
 //!
 //! Both engines must be linked into one binary, so a single-engine feature set is not enough.
-//! `paddle-ocr-ort` pulls in `dep:ort` but not an actual ONNX Runtime binary, so `ort-bundled`
+//! `ocr-paddle-ort` pulls in `dep:ort` but not an actual ONNX Runtime binary, so `ort-bundled`
 //! is required too or every ORT session fails to create at run time:
 //!
 //! ```text
 //! cargo test -p xberg --no-default-features \
-//!     --features paddle-ocr-ort,paddle-ocr-tract,ort-bundled --lib paddle_ocr::tract_parity
+//!     --features ocr-paddle-ort,ocr-paddle-tract,ort-bundled --lib paddle_ocr::tract_parity
 //! ```
 //!
 //! # Non-vacuity

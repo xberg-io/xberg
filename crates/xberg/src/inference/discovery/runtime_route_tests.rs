@@ -28,7 +28,7 @@ fn isolated(test: &str, run: impl FnOnce()) {
     );
 }
 
-#[cfg(feature = "sceptre-ocr-ort")]
+#[cfg(feature = "ocr-sceptre-ort")]
 #[test]
 #[ignore = "requires ONNX Runtime staged in the platform discovery paths"]
 fn standalone_sceptre_preloads_before_reading_the_image() {
@@ -55,7 +55,7 @@ fn standalone_sceptre_preloads_before_reading_the_image() {
     });
 }
 
-#[cfg(all(feature = "auto-rotate", not(feature = "sceptre-ocr-ort")))]
+#[cfg(all(feature = "auto-rotate", not(feature = "ocr-sceptre-ort")))]
 #[test]
 #[ignore = "requires ONNX Runtime staged in the platform discovery paths"]
 fn environment_preloads_for_consumers_without_sceptre() {

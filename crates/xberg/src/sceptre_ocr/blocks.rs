@@ -72,7 +72,7 @@ const PARAGRAPH_MIN_INDENT_IN_LINE_HEIGHTS: f64 = 0.75;
 /// `crate::ocr::conversion::assign_line_block_ids`, which already gives
 /// PaddleOCR the same paragraph grouping it otherwise lacks (#631). That
 /// function is `#[cfg(paddle_ocr)]` inside a module gated on `feature =
-/// "ocr"`; sceptre-ocr builds (`sceptre-ocr-ort` / `sceptre-ocr-tract`) enable
+/// "ocr"`; sceptre-ocr builds (`ocr-sceptre-ort` / `ocr-sceptre-tract`) enable
 /// neither, so it cannot be called from here without pulling `feature = "ocr"`
 /// into every sceptre-ocr build. Reconcile by extracting a shared, ungated
 /// helper once both call sites are stable, rather than letting these two

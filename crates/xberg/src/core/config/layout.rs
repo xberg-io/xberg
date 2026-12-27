@@ -395,7 +395,7 @@ impl LayoutDetectionConfig {
     /// PP-DocLayout-V3 needs the ORT-backed `layout-detection` feature; without it the
     /// layout runner is compiled out, so accepting the selection would silently skip layout.
     /// `formula_model: vlm` requires the PDF formula recognition path and the VLM client.
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     pub(crate) fn validate_backend(&self) -> Result<(), crate::XbergError> {
         #[cfg(not(all(feature = "formula-recognition", feature = "layout-detection", feature = "liter-llm")))]
         if self.formula_model == Some(FormulaModel::Vlm) {
@@ -438,7 +438,7 @@ mod tests {
         assert_eq!("vlm".parse::<FormulaModel>().unwrap(), FormulaModel::Vlm);
     }
 
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     #[test]
     fn vlm_formula_model_requires_the_pdf_formula_features() {
         let config = LayoutDetectionConfig {

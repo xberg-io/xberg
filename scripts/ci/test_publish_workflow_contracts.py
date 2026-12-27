@@ -1918,8 +1918,8 @@ def test_cli_release_enables_metal_only_for_macos_arm64() -> None:
         block,
     )
     assert macos_arm64 is not None
-    assert "candle-metal" in macos_arm64.group(1).split(",")
-    assert block.count("candle-metal") == 1
+    assert "ocr-candle-metal" in macos_arm64.group(1).split(",")
+    assert block.count("ocr-candle-metal") == 1
 
 
 def test_cli_archives_have_no_suffixed_variant() -> None:

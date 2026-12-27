@@ -47,16 +47,16 @@ pub(crate) mod model_manager;
 /// Cross-engine (ORT vs tract) parity coverage for the classical PaddleOCR models.
 ///
 /// Needs *both* engines linked into one binary, which is exactly the
-/// `paddle-ocr-ort` + `paddle-ocr-tract` combination — see the module docs for the
+/// `ocr-paddle-ort` + `ocr-paddle-tract` combination — see the module docs for the
 /// full command line.
-#[cfg(all(test, feature = "paddle-ocr-ort", feature = "paddle-ocr-tract"))]
+#[cfg(all(test, feature = "ocr-paddle-ort", feature = "ocr-paddle-tract"))]
 mod tract_parity;
 
 #[cfg(paddle_ocr)]
 pub use backend::PaddleOcrBackend;
 #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
 pub(crate) use backend::RequiredModelSet;
-#[cfg(feature = "paddle-ocr-ort")]
+#[cfg(feature = "ocr-paddle-ort")]
 pub(crate) use backend::clear_paddle_engine_caches;
 pub use config::{PaddleInferenceBackend, PaddleLanguage, PaddleOcrConfig};
 pub use model_manager::{ModelPaths, RecModelPaths, ResolvedRecModel, SharedModelPaths};

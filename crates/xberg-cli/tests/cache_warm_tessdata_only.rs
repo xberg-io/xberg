@@ -5,7 +5,7 @@
     any(
         feature = "embeddings",
         feature = "layout-detection",
-        feature = "paddle-ocr",
+        feature = "ocr-paddle",
         feature = "tree-sitter",
         feature = "ner-onnx",
         feature = "classification-onnx",

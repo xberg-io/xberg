@@ -308,7 +308,7 @@ async fn automatic_upright_tables_stay_in_source_drawing_regions() {
     }
 }
 
-#[cfg(all(feature = "pdf-native", feature = "paddle-ocr-ort"))]
+#[cfg(all(feature = "pdf-native", feature = "ocr-paddle-ort"))]
 #[tokio::test]
 #[ignore = "needs the orientation model"]
 async fn detached_mixed_tables_keep_source_words_structure_and_frames() {

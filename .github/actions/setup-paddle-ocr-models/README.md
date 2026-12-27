@@ -10,7 +10,7 @@ The repository is pinned to commit `bc5ec866cf0e798e667808dfa51b0ba8ad0dafc8`. E
 - uses: ./.github/actions/setup-paddle-ocr-models
   id: paddle-models
 
-- run: cargo test -p xberg --features paddle-ocr
+- run: cargo test -p xberg --features ocr-paddle
   env:
     HF_HUB_CACHE: ${{ steps.paddle-models.outputs.cache-dir }}
 ```

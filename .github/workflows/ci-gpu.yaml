@@ -61,7 +61,7 @@ jobs:
           test-name: gpu_acceleration
           # The tests request the CUDA execution provider, which only the `cuda` feature compiles
           # in; TensorRT stays out, so no test needs the TensorRT libraries. ~keep
-          features: "paddle-ocr,layout-detection,embeddings,pdf,ocr,ort-dynamic,cuda"
+          features: "ocr-paddle,layout-detection,embeddings,pdf,ocr,ort-dynamic,cuda"
           output-name: gpu-acceleration-test
 
       - name: Upload test binary
@@ -162,10 +162,10 @@ jobs:
       fail-fast: false
       matrix:
         model:
-          - { name: trocr, feature: candle-trocr }
-          - { name: glm-ocr, feature: candle-glm-ocr }
-          - { name: deepseek-ocr, feature: candle-deepseek-ocr }
-          - { name: paddleocr-vl, feature: candle-paddleocr-vl }
+          - { name: trocr, feature: ocr-candle-trocr }
+          - { name: glm-ocr, feature: ocr-candle-glm }
+          - { name: deepseek-ocr, feature: ocr-candle-deepseek }
+          - { name: paddleocr-vl, feature: ocr-candle-paddleocr-vl }
 
     steps:
       - name: Checkout
@@ -225,7 +225,7 @@ jobs:
         with:
           package: xberg
           test-name: candle_backends
-          features: "${{ matrix.model.feature }},candle-cuda"
+          features: "${{ matrix.model.feature }},ocr-candle-cuda"
           output-name: candle-test-${{ matrix.model.name }}
 
       - name: Upload test binary
@@ -246,25 +246,25 @@ jobs:
       matrix:
         model:
           - name: trocr
-            feature: candle-trocr
+            feature: ocr-candle-trocr
             test: candle_trocr_e2e_extraction
             hf_repo: ""
             env_var: ""
             debug_env: XBERG_TROCR_DEBUG
           - name: glm-ocr
-            feature: candle-glm-ocr
+            feature: ocr-candle-glm
             test: candle_glm_ocr_e2e_extraction
             hf_repo: ""
             env_var: ""
             debug_env: XBERG_GLM_DEBUG
           - name: deepseek-ocr
-            feature: candle-deepseek-ocr
+            feature: ocr-candle-deepseek
             test: candle_deepseek_ocr_e2e_extraction
             hf_repo: deepseek-ai/DeepSeek-OCR
             env_var: XBERG_DEEPSEEK_OCR_MODEL_PATH
             debug_env: XBERG_DEEPSEEK_DEBUG
           - name: paddleocr-vl
-            feature: candle-paddleocr-vl
+            feature: ocr-candle-paddleocr-vl
             test: candle_paddleocr_vl_e2e_extraction
             hf_repo: PaddlePaddle/PaddleOCR-VL
             env_var: XBERG_PADDLEOCR_VL_MODEL_PATH

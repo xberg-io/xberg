@@ -57,7 +57,7 @@ pub(crate) struct EngineCache<K, V> {
 
 impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     /// A cache with no bound on the number of resident engines.
-    #[cfg(any(test, all(not(target_arch = "wasm32"), feature = "candle-deepseek-ocr")))]
+    #[cfg(any(test, all(not(target_arch = "wasm32"), feature = "ocr-candle-deepseek")))]
     pub(crate) fn unbounded() -> Self {
         Self {
             inner: RwLock::new(LruCache::unbounded()),
@@ -344,16 +344,16 @@ mod tests {
         limits.push(("candle-ner", crate::text::ner::candle::resident_limit()));
         #[cfg(feature = "transcription")]
         limits.push(("whisper", crate::extractors::transcription::resident_limit()));
-        #[cfg(feature = "candle-trocr")]
+        #[cfg(feature = "ocr-candle-trocr")]
         limits.push(("trocr", crate::candle_ocr::trocr_backend::resident_limit()));
-        #[cfg(feature = "candle-paddleocr-vl")]
+        #[cfg(feature = "ocr-candle-paddleocr-vl")]
         limits.push((
             "paddleocr-vl",
             crate::candle_ocr::paddleocr_vl_backend::resident_limit(),
         ));
-        #[cfg(all(feature = "candle-glm-ocr", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ocr-candle-glm", not(target_arch = "wasm32")))]
         limits.push(("glm-ocr", crate::candle_ocr::glm_ocr_backend::resident_limit()));
-        #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
         limits.push((
             "deepseek-ocr",
             crate::candle_ocr::deepseek_ocr_backend::resident_limit(),

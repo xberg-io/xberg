@@ -5,7 +5,7 @@ use crate::types::{BoundingBox, ExtractedDocument};
 
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(super) fn supports(config: &crate::core::config::ExtractionConfig, page_count: Option<usize>) -> bool {
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     if config.layout.is_some() {
         return false;
     }

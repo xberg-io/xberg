@@ -59,9 +59,9 @@ fn main() {
     }
 
     println!("cargo::rustc-check-cfg=cfg(sceptre_ocr)");
-    if std::env::var_os("CARGO_FEATURE_SCEPTRE_OCR_ORT").is_some()
-        || std::env::var_os("CARGO_FEATURE_SCEPTRE_OCR_TRACT").is_some()
-        || std::env::var_os("CARGO_FEATURE_SCEPTRE_OCR_CANDLE").is_some()
+    if std::env::var_os("CARGO_FEATURE_OCR_SCEPTRE_ORT").is_some()
+        || std::env::var_os("CARGO_FEATURE_OCR_SCEPTRE_TRACT").is_some()
+        || std::env::var_os("CARGO_FEATURE_OCR_SCEPTRE_CANDLE").is_some()
     {
         println!("cargo::rustc-cfg=sceptre_ocr");
     }
@@ -70,14 +70,14 @@ fn main() {
 
     println!("cargo::rustc-check-cfg=cfg(layout_detection)");
     let layout_detection = std::env::var_os("CARGO_FEATURE_LAYOUT_DETECTION").is_some()
-        || std::env::var_os("CARGO_FEATURE_LAYOUT_TRACT").is_some();
+        || std::env::var_os("CARGO_FEATURE_LAYOUT_DETECTION_TRACT").is_some();
     if layout_detection {
         println!("cargo::rustc-cfg=layout_detection");
     }
 
     println!("cargo::rustc-check-cfg=cfg(paddle_ocr)");
-    let paddle_ocr = std::env::var_os("CARGO_FEATURE_PADDLE_OCR_ORT").is_some()
-        || std::env::var_os("CARGO_FEATURE_PADDLE_OCR_TRACT").is_some();
+    let paddle_ocr = std::env::var_os("CARGO_FEATURE_OCR_PADDLE_ORT").is_some()
+        || std::env::var_os("CARGO_FEATURE_OCR_PADDLE_TRACT").is_some();
     if paddle_ocr {
         println!("cargo::rustc-cfg=paddle_ocr");
     }
@@ -118,9 +118,9 @@ fn feature_hash() -> String {
 fn has_direct_model_download_feature() -> bool {
     [
         "NER_ONNX",
-        "CANDLE_OCR",
-        "CANDLE_PADDLEOCR_VL",
-        "CANDLE_DEEPSEEK_OCR",
+        "OCR_CANDLE",
+        "OCR_CANDLE_PADDLEOCR_VL",
+        "OCR_CANDLE_DEEPSEEK",
         "TRANSCRIPTION",
         "CHUNKING_TOKENIZERS",
         "ONNX_RUNTIME",
@@ -135,7 +135,7 @@ fn configure_ort_discovery() {
     let ort_session_providers = [
         "LAYOUT_DETECTION",
         "EMBEDDINGS",
-        "PADDLE_OCR_ORT",
+        "OCR_PADDLE_ORT",
         "AUTO_ROTATE",
         "RERANKER",
         "ONNX_RUNTIME",
@@ -152,7 +152,7 @@ fn configure_ort_discovery() {
     // Several consumers enable ort-bundled transitively. ort/load-dynamic enables
     // ort-sys/disable-linking, which takes precedence over download-binaries. ~keep
     if std::env::var_os("CARGO_FEATURE_ORT_DYNAMIC").is_some()
-        && (ort_session_providers || std::env::var_os("CARGO_FEATURE_SCEPTRE_OCR_ORT").is_some())
+        && (ort_session_providers || std::env::var_os("CARGO_FEATURE_OCR_SCEPTRE_ORT").is_some())
     {
         println!("cargo::rustc-cfg=ort_dynamic_discovery");
     }

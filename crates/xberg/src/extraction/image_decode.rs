@@ -9,7 +9,7 @@ use std::io::Cursor;
     layout_detection,
     auto_rotate,
     sceptre_ocr,
-    feature = "sceptre-wasm"
+    feature = "ocr-sceptre-wasm"
 ))]
 use image::ColorType;
 use image::{ImageDecoder, ImageFormat, ImageReader};
@@ -97,7 +97,7 @@ struct StandardImageProbe {
         layout_detection,
         auto_rotate,
         sceptre_ocr,
-        feature = "sceptre-wasm"
+        feature = "ocr-sceptre-wasm"
     ))]
     color_type: ColorType,
     decoded_bytes: u64,
@@ -163,7 +163,7 @@ fn probe_standard_image_with_decoder_budget(
             layout_detection,
             auto_rotate,
             sceptre_ocr,
-            feature = "sceptre-wasm"
+            feature = "ocr-sceptre-wasm"
         ))]
         color_type: decoder.color_type(),
         decoded_bytes,
@@ -194,11 +194,11 @@ pub(crate) fn admit_standard_image_decode(bytes: &[u8], limits: &SecurityLimits)
 
 #[cfg(any(
     all(feature = "liter-llm", not(target_arch = "wasm32")),
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        any(feature = "ocr-candle-glm", feature = "ocr-candle-deepseek")
     )
 ))]
 pub(crate) fn probe_standard_image_with_default_security_limits(
@@ -256,7 +256,7 @@ pub(crate) fn decode_upright_image(
 }
 
 // Every caller outside tests is OCR code, so the definition is dead code in a build without it
-// (e.g. CI's `--no-default-features --features layout-tract`, which denies warnings). `test`
+// (e.g. CI's `--no-default-features --features layout-detection-tract`, which denies warnings). `test`
 // keeps `decode_for_encode_under_test` compiling. ~keep
 #[cfg(any(test, feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(crate) fn decode_standard_image_with_security_limits(
@@ -372,7 +372,7 @@ fn validate_standard_decode_peak(
     layout_detection,
     auto_rotate,
     sceptre_ocr,
-    feature = "sceptre-wasm"
+    feature = "ocr-sceptre-wasm"
 ))]
 fn conversion_peak_bytes(
     probe: StandardImageProbe,
@@ -406,7 +406,7 @@ fn conversion_peak_bytes(
     layout_detection,
     auto_rotate,
     sceptre_ocr,
-    feature = "sceptre-wasm"
+    feature = "ocr-sceptre-wasm"
 ))]
 fn decode_standard_rgb8(bytes: &[u8], limits: &SecurityLimits, additional_live_bytes: u64) -> Result<image::RgbImage> {
     let budget = ImageDecodeBudget::from_security_limits(limits);
@@ -433,7 +433,7 @@ fn decode_standard_rgb8(bytes: &[u8], limits: &SecurityLimits, additional_live_b
     layout_detection,
     auto_rotate,
     sceptre_ocr,
-    feature = "sceptre-wasm"
+    feature = "ocr-sceptre-wasm"
 ))]
 fn validate_standard_rgb8_peak(
     encoded_live_bytes: u64,
@@ -446,11 +446,11 @@ fn validate_standard_rgb8_peak(
 }
 
 #[cfg(any(
-    feature = "candle-paddleocr-vl",
-    feature = "candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
+        any(feature = "ocr-candle-deepseek", feature = "ocr-candle-glm")
     )
 ))]
 pub(crate) struct PreparedCandleImageDecode<'a> {
@@ -460,11 +460,11 @@ pub(crate) struct PreparedCandleImageDecode<'a> {
 }
 
 #[cfg(any(
-    feature = "candle-paddleocr-vl",
-    feature = "candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
+        any(feature = "ocr-candle-deepseek", feature = "ocr-candle-glm")
     )
 ))]
 impl<'a> PreparedCandleImageDecode<'a> {
@@ -497,14 +497,14 @@ impl<'a> PreparedCandleImageDecode<'a> {
         })
     }
 
-    #[cfg(feature = "candle-trocr")]
+    #[cfg(feature = "ocr-candle-trocr")]
     pub(crate) fn dimensions(&self) -> (u32, u32) {
         (self.probe.width, self.probe.height)
     }
 
     #[cfg(any(
-        feature = "candle-trocr",
-        all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32"))
+        feature = "ocr-candle-trocr",
+        all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32"))
     ))]
     pub(crate) fn validate_preprocessing_peak(
         &self,
@@ -536,7 +536,7 @@ impl<'a> PreparedCandleImageDecode<'a> {
     layout_detection,
     auto_rotate,
     sceptre_ocr,
-    feature = "sceptre-wasm"
+    feature = "ocr-sceptre-wasm"
 ))]
 pub(crate) fn decode_standard_rgb8_with_security_limits(
     bytes: &[u8],
@@ -545,7 +545,7 @@ pub(crate) fn decode_standard_rgb8_with_security_limits(
     decode_standard_rgb8(bytes, limits, 0)
 }
 
-#[cfg(any(layout_detection, auto_rotate, sceptre_ocr, feature = "sceptre-wasm"))]
+#[cfg(any(layout_detection, auto_rotate, sceptre_ocr, feature = "ocr-sceptre-wasm"))]
 pub(crate) fn decode_standard_rgb8_with_default_security_limits(bytes: &[u8]) -> Result<image::RgbImage> {
     decode_standard_rgb8_with_security_limits(bytes, &SecurityLimits::default())
 }

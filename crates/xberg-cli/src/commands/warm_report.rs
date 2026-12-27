@@ -12,7 +12,7 @@ use crate::{WireFormat, style};
 #[cfg(any(
     feature = "embeddings",
     feature = "layout-detection",
-    feature = "paddle-ocr",
+    feature = "ocr-paddle",
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
@@ -108,7 +108,7 @@ pub(super) fn print_warm_summary(
 #[cfg(any(
     feature = "embeddings",
     feature = "layout-detection",
-    feature = "paddle-ocr",
+    feature = "ocr-paddle",
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",

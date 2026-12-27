@@ -149,7 +149,7 @@ fn formats_json_lists_extension_and_mime_keys() {
     );
 }
 
-#[cfg(all(feature = "paddle-ocr", feature = "sceptre-ocr"))]
+#[cfg(all(feature = "ocr-paddle", feature = "ocr-sceptre"))]
 mod seed_classic_ocr {
     use super::*;
 

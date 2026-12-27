@@ -211,10 +211,10 @@ fn whisper_entries() -> impl Iterator<Item = ModelManifestEntry> {
 #[cfg(all(
     not(target_arch = "wasm32"),
     any(
-        feature = "candle-trocr",
-        feature = "candle-paddleocr-vl",
-        feature = "candle-glm-ocr",
-        feature = "candle-deepseek-ocr"
+        feature = "ocr-candle-trocr",
+        feature = "ocr-candle-paddleocr-vl",
+        feature = "ocr-candle-glm",
+        feature = "ocr-candle-deepseek"
     )
 ))]
 fn candle_entries() -> Vec<ModelManifestEntry> {
@@ -231,21 +231,21 @@ fn candle_entries() -> Vec<ModelManifestEntry> {
     #[allow(unused_mut)]
     let mut entries: Vec<ModelManifestEntry> = Vec::new();
 
-    #[cfg(feature = "candle-trocr")]
+    #[cfg(feature = "ocr-candle-trocr")]
     entries.extend(
         xberg_candle_ocr::models::trocr::pinned_artifacts()
             .iter()
             .map(|file| entry(file.repo_id, file.revision, file.filename, file.sha256)),
     );
 
-    #[cfg(feature = "candle-glm-ocr")]
+    #[cfg(feature = "ocr-candle-glm")]
     entries.extend(
         xberg_candle_ocr::models::glm_ocr::pinned_artifacts()
             .iter()
             .map(|file| entry(file.repo_id, file.revision, file.filename, file.sha256)),
     );
 
-    #[cfg(any(feature = "candle-paddleocr-vl", feature = "candle-deepseek-ocr"))]
+    #[cfg(any(feature = "ocr-candle-paddleocr-vl", feature = "ocr-candle-deepseek"))]
     entries.extend(
         crate::candle_ocr::model_stager::pinned_files()
             .iter()
@@ -319,10 +319,10 @@ pub fn manifest() -> Vec<ModelManifestEntry> {
     #[cfg(all(
         not(target_arch = "wasm32"),
         any(
-            feature = "candle-trocr",
-            feature = "candle-paddleocr-vl",
-            feature = "candle-glm-ocr",
-            feature = "candle-deepseek-ocr"
+            feature = "ocr-candle-trocr",
+            feature = "ocr-candle-paddleocr-vl",
+            feature = "ocr-candle-glm",
+            feature = "ocr-candle-deepseek"
         )
     ))]
     entries.extend(candle_entries());
@@ -452,10 +452,10 @@ mod tests {
         #[cfg(feature = "transcription")]
         expected.push(ModelFamily::Whisper);
         #[cfg(any(
-            feature = "candle-trocr",
-            feature = "candle-paddleocr-vl",
-            feature = "candle-glm-ocr",
-            feature = "candle-deepseek-ocr"
+            feature = "ocr-candle-trocr",
+            feature = "ocr-candle-paddleocr-vl",
+            feature = "ocr-candle-glm",
+            feature = "ocr-candle-deepseek"
         ))]
         expected.push(ModelFamily::CandleOcr);
         #[cfg(feature = "classification-onnx")]
@@ -590,18 +590,18 @@ mod tests {
     }
 
     #[cfg(any(
-        feature = "candle-trocr",
-        feature = "candle-paddleocr-vl",
-        feature = "candle-glm-ocr",
-        feature = "candle-deepseek-ocr"
+        feature = "ocr-candle-trocr",
+        feature = "ocr-candle-paddleocr-vl",
+        feature = "ocr-candle-glm",
+        feature = "ocr-candle-deepseek"
     ))]
     #[test]
     fn lists_every_compiled_candle_file() {
         let expected = [
-            (cfg!(feature = "candle-trocr"), 11),
-            (cfg!(feature = "candle-glm-ocr"), 3),
-            (cfg!(feature = "candle-paddleocr-vl"), 10),
-            (cfg!(feature = "candle-deepseek-ocr"), 4),
+            (cfg!(feature = "ocr-candle-trocr"), 11),
+            (cfg!(feature = "ocr-candle-glm"), 3),
+            (cfg!(feature = "ocr-candle-paddleocr-vl"), 10),
+            (cfg!(feature = "ocr-candle-deepseek"), 4),
         ];
         let expected: usize = expected.iter().filter(|(on, _)| *on).map(|(_, files)| files).sum();
 

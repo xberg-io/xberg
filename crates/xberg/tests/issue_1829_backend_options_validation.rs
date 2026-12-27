@@ -7,8 +7,8 @@
 //! Invalid typed `paddle_ocr_settings` are rejected when the config file loads. ~keep
 //!
 //! The `cfg` below looks narrow but `--features full` satisfies all of it: `full` pulls in
-//! `formats` (so `pdf`), `ocr`, `candle-vlm-ocr` (so both `candle-trocr` and
-//! `candle-paddleocr-vl`) and `paddle-ocr` (so `paddle-ocr-ort`, which makes `build.rs` emit
+//! `formats` (so `pdf`), `ocr`, `ocr-candle-vlm` (so both `candle-trocr` and
+//! `candle-paddleocr-vl`) and `paddle-ocr` (so `ocr-paddle-ort`, which makes `build.rs` emit
 //! `cfg(paddle_ocr)`). That is the feature set `scripts/ci/rust/run-unit-tests.sh` builds, so
 //! these tests run on the x86-64 Linux and macOS legs. Only the aarch64-Linux leg substitutes
 //! `full-no-candle`, which excludes candle deliberately, and skips them. Do not "fix" this cfg
@@ -20,8 +20,8 @@
 #![cfg(all(
     feature = "ocr",
     feature = "pdf",
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
     paddle_ocr
 ))]
 
@@ -115,7 +115,7 @@ async fn should_fail_before_any_page_when_a_pipeline_stage_has_invalid_candle_ba
     expect_validation_error(result, "candle-paddleocr-vl backend_options.model_id");
 }
 
-#[cfg(feature = "candle-glm-ocr")]
+#[cfg(feature = "ocr-candle-glm")]
 #[tokio::test]
 async fn should_fail_before_any_page_when_glm_ocr_backend_options_are_invalid() {
     let result = extract_plain_text(OcrConfig {
@@ -128,7 +128,7 @@ async fn should_fail_before_any_page_when_glm_ocr_backend_options_are_invalid() 
     expect_validation_error(result, "candle-glm-ocr backend_options.cache_dir");
 }
 
-#[cfg(feature = "candle-deepseek-ocr")]
+#[cfg(feature = "ocr-candle-deepseek")]
 #[tokio::test]
 async fn should_fail_before_any_page_when_deepseek_ocr_backend_options_are_invalid() {
     let result = extract_plain_text(OcrConfig {

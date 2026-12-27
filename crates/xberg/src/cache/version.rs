@@ -38,7 +38,7 @@ mod source_hash;
 /// Source hashes of the workspace crates this build links whose code can change extraction output.
 /// Each `cfg` matches features and targets under which `Cargo.toml` enables the dependency.
 const LINKED_SOURCE_HASHES: &[&str] = &[
-    #[cfg(all(feature = "candle-ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr-candle", not(target_arch = "wasm32")))]
     xberg_candle_ocr::SOURCE_HASH,
     #[cfg(any(feature = "ner-onnx", feature = "ner-candle-backend"))]
     xberg_gliner::SOURCE_HASH,
@@ -49,7 +49,7 @@ const LINKED_SOURCE_HASHES: &[&str] = &[
     #[cfg(feature = "pdf-native")]
     xberg_native_pdf::SOURCE_HASH,
     #[cfg(all(
-        any(feature = "paddle-ocr-ort", feature = "paddle-ocr-tract"),
+        any(feature = "ocr-paddle-ort", feature = "ocr-paddle-tract"),
         not(target_arch = "wasm32")
     ))]
     xberg_paddle_ocr::SOURCE_HASH,

@@ -3247,7 +3247,7 @@ fn allows_standalone_sparse_rows(
     ocr: &crate::core::config::OcrConfig,
     mime_type: &str,
 ) -> bool {
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     if config.layout.is_some() {
         return false;
     }
@@ -4050,7 +4050,7 @@ fn single_block_table_config(
     if config.include_document_structure {
         return None;
     }
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     if config.layout.is_some() {
         return None;
     }
@@ -6146,7 +6146,7 @@ mod tests {
     #[cfg(all(
         feature = "ocr",
         feature = "pdf",
-        feature = "layout-types",
+        feature = "layout-detection-types",
         not(target_arch = "wasm32")
     ))]
     #[test]
@@ -7006,7 +7006,7 @@ mod tests {
         structured.include_document_structure = true;
         assert!(single_block_table_config(&structured, "image/png", &first).is_none());
 
-        #[cfg(feature = "layout-types")]
+        #[cfg(feature = "layout-detection-types")]
         {
             let mut layout = config.clone();
             layout.layout = Some(Default::default());

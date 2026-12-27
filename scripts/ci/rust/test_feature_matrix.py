@@ -17,7 +17,7 @@ LEGS = [
     "pdf",
     "pdf-ocr-pipeline",
     "pdf-ocr-pipeline-tokio",
-    "sceptre-ocr-ort",
+    "ocr-sceptre-ort",
     "no-ort-target",
     "formats-no-heic",
     "email",
@@ -38,7 +38,7 @@ LEGS = [
     "transcription",
     "formula-recognition-pdf",
     "ocr-auto-rotate-tract",
-    "layout-tract",
+    "layout-detection-tract",
     "full-opt-in",
 ]
 # Records each call and fails the feature set named by STUB_FAIL.
@@ -95,10 +95,10 @@ class FeatureMatrixTests(unittest.TestCase):
         assert [leg["name"] for leg in matrix_legs() if leg["mode"] == "lib"] == ["xml", "hwpx"]
 
     def test_the_sceptre_leg_provisions_onnx_runtime(self) -> None:
-        [leg] = [leg for leg in matrix_legs() if leg["name"] == "sceptre-ocr-ort"]
+        [leg] = [leg for leg in matrix_legs() if leg["name"] == "ocr-sceptre-ort"]
         assert leg == {
-            "name": "sceptre-ocr-ort",
-            "features": "sceptre-ocr-ort",
+            "name": "ocr-sceptre-ort",
+            "features": "ocr-sceptre-ort",
             "mode": "all",
             "ort": True,
             "system_deps": False,

@@ -2211,11 +2211,11 @@ fn validate_backend_owned_options(
         // The candle backends own their option types, which exist only in builds that compile them.
         Some(_) => {
             #[cfg(any(
-                feature = "candle-trocr",
-                feature = "candle-paddleocr-vl",
+                feature = "ocr-candle-trocr",
+                feature = "ocr-candle-paddleocr-vl",
                 all(
                     not(target_arch = "wasm32"),
-                    any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+                    any(feature = "ocr-candle-glm", feature = "ocr-candle-deepseek")
                 )
             ))]
             crate::candle_ocr::validate_backend_options(backend, backend_options)?;
@@ -3444,7 +3444,7 @@ model_tier = "server"
     fn should_keep_synthesized_paddle_fallback_on_its_safe_table_default() {
         let pipeline = OcrConfig::default()
             .effective_pipeline()
-            .expect("paddle-ocr feature must produce a pipeline");
+            .expect("ocr-paddle feature must produce a pipeline");
         assert!(pipeline.stages[1].paddle_ocr_settings.is_none());
     }
 
@@ -3460,7 +3460,7 @@ model_tier = "server"
         };
         let pipeline = config
             .effective_pipeline()
-            .expect("paddle-ocr feature must produce a pipeline");
+            .expect("ocr-paddle feature must produce a pipeline");
         assert_eq!(pipeline.stages[1].paddle_ocr_settings, None);
     }
 
@@ -3474,7 +3474,7 @@ model_tier = "server"
         };
         let pipeline = config
             .effective_pipeline()
-            .expect("paddle-ocr feature must produce a pipeline");
+            .expect("ocr-paddle feature must produce a pipeline");
         assert_eq!(pipeline.stages[1].paddle_ocr_settings, Some(paddle_ocr_settings));
         assert!(
             !pipeline.stages[1]
@@ -3495,7 +3495,7 @@ model_tier = "server"
         };
         let pipeline = config
             .effective_pipeline()
-            .expect("paddle-ocr feature must produce a pipeline");
+            .expect("ocr-paddle feature must produce a pipeline");
         assert_eq!(pipeline.stages[1].paddle_ocr_settings, Some(paddle_ocr_settings));
     }
 
@@ -4265,7 +4265,7 @@ model_tier = "server"
         );
     }
 
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     #[test]
     fn validate_accepts_a_vlm_fallback_selecting_layout_regions_next_to_a_pipeline() {
         let config = crate::core::config::ExtractionConfig {
@@ -4409,7 +4409,7 @@ model_tier = "server"
         };
         let pipeline = config
             .effective_pipeline()
-            .expect("paddle-ocr feature must produce a pipeline");
+            .expect("ocr-paddle feature must produce a pipeline");
         assert_eq!(pipeline.stages.len(), 2);
 
         let primary = &pipeline.stages[0];

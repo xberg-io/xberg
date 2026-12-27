@@ -151,7 +151,7 @@ jobs:
 
       # actually exercises the `#[allow(dead_code)]` markers on hf_client /
       - name: Clippy no-ORT tract layout
-        run: mise run rust:lint:features --no-default-features layout-tract
+        run: mise run rust:lint:features --no-default-features layout-detection-tract
         shell: bash
 
       # `formula-recognition` is opt-in and excluded from `full`, so no other cell
@@ -162,12 +162,12 @@ jobs:
         run: mise run rust:lint:features --no-default-features "formula-recognition,pdf"
         shell: bash
 
-      # `candle-glm-ocr` is the only OCR backend that turns on `layout-detection`, so this
+      # `ocr-candle-glm` is the only OCR backend that turns on `layout-detection`, so this
       # cell compiles layout + OCR without `pdf`. It catches a helper gated wider than its
       # pdf-only callers. Skipped on Linux aarch64 for the same candle reason as below. ~keep
       - name: Clippy GLM-OCR single backend
         if: matrix.os != 'ubuntu-24.04-arm'
-        run: mise run rust:lint:features --no-default-features "tokio-runtime,ocr,candle-glm-ocr"
+        run: mise run rust:lint:features --no-default-features "tokio-runtime,ocr,ocr-candle-glm"
         shell: bash
 
       # `cargo clippy --workspace` above lints xberg-candle-ocr too, but only at its
@@ -201,7 +201,7 @@ jobs:
         shell: bash
 
       # The only leg that has ONNX Runtime and also runs the explicit-sideways suite; the no-ORT tract
-      # leg cannot build `paddle-ocr-ort`. The suite's children seed a private cache with the
+      # leg cannot build `ocr-paddle-ort`. The suite's children seed a private cache with the
       # orientation model only and never reach the Paddle stage (their Tesseract read is accepted), so
       # det/cls/rec are not provisioned. ~keep
       - name: Provision the orientation model for the sideways suite
@@ -654,7 +654,7 @@ jobs:
   # `--no-default-features --features "ocr,auto-rotate-tract,..."` cargo commands elsewhere in
   # this file are clippy-only (`--all-targets` compiles test targets but never runs them), so
   # tests gated on the tract-only cfg combination (e.g. `sceptre_ocr::tests::
-  # tract_only_build_should_select_tract_by_default`, gated `not(feature = "sceptre-ocr-ort")`)
+  # tract_only_build_should_select_tract_by_default`, gated `not(feature = "ocr-sceptre-ort")`)
   # have never actually executed in CI. This job runs them for real, under a feature set that
   # is asserted ORT-free below. Scoped to the modules the tract features touch (sceptre_ocr,
   # doc_orientation, layout, paddle_ocr) instead of the whole `--lib` suite -- the ORT-enabled
@@ -667,7 +667,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
     env:
-      TRACT_FEATURES: "ocr,pdf,auto-rotate-tract,layout-tract,sceptre-ocr-tract,paddle-ocr-tract,ocr-tesseract-bundled-eng"
+      TRACT_FEATURES: "ocr,pdf,auto-rotate-tract,layout-detection-tract,ocr-sceptre-tract,ocr-paddle-tract,ocr-tesseract-bundled-eng"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1005,7 +1005,7 @@ jobs:
   # first broken leg silently hid every leg after it in the same run. One matrix entry per
   # leg means every leg always reports, independently, whether it actually compiles clean.
   #
-  # `all` and `paddle-ocr` pull `xberg/paddle-ocr` (+ `embeddings`/`layout-detection` via
+  # `all` and `ocr-paddle` pull `xberg/ocr-paddle` (+ `embeddings`/`layout-detection` via
   # `all`'s `default`), which link ONNX Runtime; `all` and `pdf-ocr` pull `xberg/ocr`, which
   # links Tesseract. Every other leg (`pdf-heuristic`, `core-cli`, `candle-ocr`,
   # `liter-llm`) is native-dependency-free, so their setup steps are skipped by matrix flag
@@ -1054,12 +1054,12 @@ jobs:
             needs_tesseract: false
             run_tests: true
           - name: paddle-ocr
-            features: paddle-ocr
+            features: ocr-paddle
             needs_ort: true
             needs_tesseract: false
             run_tests: false
           - name: candle-ocr
-            features: candle-ocr
+            features: ocr-candle
             needs_ort: false
             needs_tesseract: false
             run_tests: false

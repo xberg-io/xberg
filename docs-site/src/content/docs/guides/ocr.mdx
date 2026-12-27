@@ -312,11 +312,11 @@ Run one OCR extraction to confirm that your binding finds Tesseract. The `force`
 <Tabs syncKey="lang">
 <TabItem label="Native bindings (Rust, Go, TypeScript, Java, C#, Ruby, PHP, Elixir)">
 
-Built in via the `paddle-ocr` feature flag. Models download automatically on first use — no extra installation needed.
+Built in via the `ocr-paddle` feature flag. Models download automatically on first use — no extra installation needed.
 
 ```toml title="Cargo.toml (Rust example)"
 [dependencies]
-xberg = { version = "2", features = ["paddle-ocr"] }
+xberg = { version = "2", features = ["ocr-paddle"] }
 ```
 
 </TabItem>
@@ -330,22 +330,22 @@ PaddleOCR is bundled via the native Rust bindings and works out of the box since
 ### PaddleOCR (tract backend)
 
 :::note[Available since 1.1.0]
-`paddle-ocr-tract` shipped in Xberg 1.1.0.
+`ocr-paddle-tract` shipped in Xberg 1.1.0.
 :::
 
-The ONNX Runtime PaddleOCR backend does not build for `wasm32`, Android or iOS. On those targets, enable `paddle-ocr-tract` instead of
-`paddle-ocr-ort` (or the `paddle-ocr` alias) to run PaddleOCR through the pure-Rust `tract` engine, with no ONNX Runtime in
+The ONNX Runtime PaddleOCR backend does not build for `wasm32`, Android or iOS. On those targets, enable `ocr-paddle-tract` instead of
+`ocr-paddle-ort` (or the `paddle-ocr` alias) to run PaddleOCR through the pure-Rust `tract` engine, with no ONNX Runtime in
 the dependency graph. It runs the same DBNet detector, CRNN recognizer, and PP-LCNet text-line orientation classifier.
-`paddle-ocr-tract` is included in `android-target`. See [Pure-Rust Inference (tract)](/concepts/tract-inference/#paddleocr)
+`ocr-paddle-tract` is included in `android-target`. See [Pure-Rust Inference (tract)](/concepts/tract-inference/#paddleocr)
 for how the engine handles PaddleOCR's shape requirements.
 
 ```toml title="Cargo.toml"
 [dependencies]
-xberg = { version = "2", features = ["paddle-ocr-tract"] }
+xberg = { version = "2", features = ["ocr-paddle-tract"] }
 ```
 
-Do not enable both an ORT PaddleOCR feature and `paddle-ocr-tract` in the same build — as with `auto-rotate` /
-`auto-rotate-tract` and `layout-detection` / `layout-tract`, the ORT and tract variants of a feature are
+Do not enable both an ORT PaddleOCR feature and `ocr-paddle-tract` in the same build — as with `auto-rotate` /
+`auto-rotate-tract` and `layout-detection` / `layout-detection-tract`, the ORT and tract variants of a feature are
 mutually exclusive.
 
 **Limitations on tract:**
@@ -396,15 +396,15 @@ enable `sceptre-ocr`; add `auto-rotate` if you also need automatic orientation c
 
 ```toml title="Cargo.toml"
 [dependencies]
-xberg = { version = "2", features = ["sceptre-ocr"] }
+xberg = { version = "2", features = ["ocr-sceptre"] }
 ```
 
-Android and iOS builds use the pure-Rust tract engine through `sceptre-ocr-tract`; use `auto-rotate-tract` for
+Android and iOS builds use the pure-Rust tract engine through `ocr-sceptre-tract`; use `auto-rotate-tract` for
 orientation correction. Mobile builds exclude Sceptre's Hugging Face downloader. Resolve packaged application assets
 to accessible filesystem paths and set both `backend_options.model.detector_path` and
 `backend_options.model.recognizer_path`. WebAssembly support is excluded from the published default bundle because of
 model and runtime size. Source builds can enable the separate byte-fed class with
-`wasm-pack build crates/xberg-wasm --target web --features sceptre-wasm`; application code must instantiate and call
+`wasm-pack build crates/xberg-wasm --target web --features ocr-sceptre-wasm`; application code must instantiate and call
 that synchronous class inside its own Web Worker. The JavaScript host fetches the CRAFT and recognizer models and
 supplies their bytes.
 All Sceptre paths are CPU-only.
@@ -756,11 +756,11 @@ memory than the default browser OCR path; run WebAssembly inference in a worker.
 
 Ships in the published package by default on native desktop/server platforms — no feature flag or custom build needed. Set `ocr.backend = "candle-glm-ocr"` and the GLM-OCR model downloads automatically on first use (~3 GB), cached at `~/.cache/huggingface/`. Not available on WebAssembly, Android, iOS, Dart, or Swift.
 
-For a custom Rust crate build, the model is gated behind the `candle-glm-ocr` feature (or the `candle-vlm-ocr` umbrella feature):
+For a custom Rust crate build, the model is gated behind the `ocr-candle-glm` feature (or the `ocr-candle-vlm` umbrella feature):
 
 ```toml title="Cargo.toml (Rust example)"
 [dependencies]
-xberg = { version = "2", features = ["candle-glm-ocr"] }
+xberg = { version = "2", features = ["ocr-candle-glm"] }
 ```
 
 **GPU support:**
@@ -904,11 +904,11 @@ DeepSeek-OCR — combination of SAM + CLIP encoder fused with Qwen2 decoder and 
 
 Ships in the published package by default on native desktop/server platforms — no feature flag or custom build needed. Set `ocr.backend = "candle-deepseek-ocr"` and the weights download automatically on first use from a checksum-pinned revision of `deepseek-ai/DeepSeek-OCR` (6.7 GB, BF16) into the standard Hugging Face cache (`HF_HUB_CACHE` / `HUGGINGFACE_HUB_CACHE` / `HF_HOME`, or `~/.cache/huggingface/` by default) — no `backend_options.model_path` needed. Not available on WebAssembly, Android, iOS, Dart, or Swift.
 
-For a custom Rust crate build, the model is gated behind the `candle-deepseek-ocr` feature (or the `candle-vlm-ocr` umbrella feature):
+For a custom Rust crate build, the model is gated behind the `ocr-candle-deepseek` feature (or the `ocr-candle-vlm` umbrella feature):
 
 ```toml title="Cargo.toml (Rust example)"
 [dependencies]
-xberg = { version = "2", features = ["candle-deepseek-ocr"] }
+xberg = { version = "2", features = ["ocr-candle-deepseek"] }
 ```
 
 **GPU support:** dtype follows the compute device (`backend_options.dtype = "auto"` by default; a wrong dtype fails the load hard rather than silently falling back, so override it only when you know the target device's kernel coverage).
@@ -1007,11 +1007,11 @@ PaddleOCR-VL 1.6 — SigLIP vision encoder + Ernie-4.5 text decoder for lightwei
 
 Ships in the published package by default on native desktop/server platforms — no feature flag or custom build needed. Set `ocr.backend = "candle-paddleocr-vl"` and the model downloads automatically on first use (~2.5 GB), cached at `~/.cache/huggingface/`. Not available on WebAssembly, Android, iOS, Dart, or Swift.
 
-For a custom Rust crate build, the model is gated behind the `candle-paddleocr-vl` feature (or the `candle-vlm-ocr` umbrella feature):
+For a custom Rust crate build, the model is gated behind the `ocr-candle-paddleocr-vl` feature (or the `ocr-candle-vlm` umbrella feature):
 
 ```toml title="Cargo.toml (Rust example)"
 [dependencies]
-xberg = { version = "2", features = ["candle-paddleocr-vl"] }
+xberg = { version = "2", features = ["ocr-candle-paddleocr-vl"] }
 ```
 
 **GPU support:**
@@ -1590,7 +1590,7 @@ Set `pipeline` (`OcrPipelineConfig`) to try several backends in priority order (
 When `pipeline` is set, configure each stage directly: the top-level `backend` is ignored, and top-level `backend_options` accepts only `source_dpi` and `source_region_max_calls` (any other key is a validation error). Page OCR also ignores `vlm_fallback`, so add a `vlm` stage instead; with layout detection on, `vlm_fallback` still selects PDF layout regions for `vlm_config`.
 
 :::note[Automatic paddle-ocr pipeline]
-When the `paddle-ocr` feature is compiled in and `backend` is the default (`tesseract`), xberg auto-constructs a `[tesseract @ 100, paddleocr @ 50]` pipeline. An explicitly chosen non-default backend is honored as-is with no silent fallback.
+When the `ocr-paddle` feature is compiled in and `backend` is the default (`tesseract`), xberg auto-constructs a `[tesseract @ 100, paddleocr @ 50]` pipeline. An explicitly chosen non-default backend is honored as-is with no silent fallback.
 :::
 
 <Tabs syncKey="lang">

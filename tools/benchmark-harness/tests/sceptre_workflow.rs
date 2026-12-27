@@ -11,7 +11,7 @@ fn workflow_prewarm_selects_explicit_sceptre_engines() {
     assert!(workflow.contains("Pre-warm Sceptre ORT models"));
     assert!(
         workflow
-            .contains("cargo build --locked --release -p xberg-cli --features all,ort-dynamic,xberg/sceptre-ocr-tract")
+            .contains("cargo build --locked --release -p xberg-cli --features all,ort-dynamic,xberg/ocr-sceptre-tract")
     );
     assert!(workflow.contains(r#"--ocr-backend-options '{"model":{"backend":"ort"}}'"#));
     assert!(workflow.contains("Pre-warm Sceptre diagnostic models"));

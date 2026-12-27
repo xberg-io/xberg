@@ -431,7 +431,7 @@ fn budget_warning(run: &Run, warnings: &mut Vec<crate::types::ProcessingWarning>
 }
 
 fn eligible(config: &ExtractionConfig, index: usize) -> bool {
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     if config.layout.is_some() {
         return false;
     }

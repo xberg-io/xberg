@@ -579,7 +579,7 @@ fn should_warn_once_per_ignored_variable_without_logging_its_value() {
     assert!(!log.contains("example-secret-value"), "{log}");
 }
 
-#[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 #[test]
 fn should_validate_the_config_the_overrides_produce() {
     const NAME: &str = "should_validate_the_config_the_overrides_produce";

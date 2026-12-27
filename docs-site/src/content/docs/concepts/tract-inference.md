@@ -16,7 +16,7 @@ Xberg does not use ORT, and it trades CPU latency for portability — see [Laten
 
 `tract` 0.23.4 does not execute every model Xberg ships. The seam routes each model to whichever engine
 is active; models tract cannot run stay ONNX Runtime-only and are compiled out of the pure-Rust
-feature sets (`layout-tract`, `auto-rotate-tract`).
+feature sets (`layout-detection-tract`, `auto-rotate-tract`).
 
 | Model                   | Role                                                          | `tract`                            |
 | ----------------------- | ------------------------------------------------------------- | ---------------------------------- |

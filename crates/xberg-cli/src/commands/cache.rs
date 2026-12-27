@@ -8,7 +8,7 @@ use serde_json::json;
 #[cfg(any(
     feature = "embeddings",
     feature = "layout-detection",
-    feature = "paddle-ocr",
+    feature = "ocr-paddle",
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use xberg::cache;
 #[cfg(any(
     feature = "embeddings",
-    feature = "paddle-ocr",
+    feature = "ocr-paddle",
     feature = "layout-detection",
     feature = "ner-onnx",
     feature = "reranker",
@@ -38,7 +38,7 @@ use crate::{WireFormat, style};
 #[cfg(any(
     feature = "embeddings",
     feature = "layout-detection",
-    feature = "paddle-ocr",
+    feature = "ocr-paddle",
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
@@ -50,7 +50,7 @@ use crate::{WireFormat, style};
 ))]
 use super::warm_report::print_warm_summary;
 
-#[cfg(all(feature = "paddle-ocr", feature = "sceptre-ocr"))]
+#[cfg(all(feature = "ocr-paddle", feature = "ocr-sceptre"))]
 pub fn parse_nonempty_cache_dir(value: &str) -> std::result::Result<PathBuf, String> {
     let path = PathBuf::from(value);
     if path.as_os_str().is_empty() {
@@ -64,7 +64,7 @@ pub fn parse_nonempty_cache_dir(value: &str) -> std::result::Result<PathBuf, Str
     any(
         feature = "embeddings",
         feature = "layout-detection",
-        feature = "paddle-ocr",
+        feature = "ocr-paddle",
         feature = "ner-onnx",
         feature = "classification-onnx",
         feature = "captioning-onnx",
@@ -93,7 +93,7 @@ pub fn seal_model_store_command(root: PathBuf, format: WireFormat) -> Result<()>
 }
 
 /// Seed the complete bounded PaddleOCR and Sceptre model catalog.
-#[cfg(all(feature = "paddle-ocr", feature = "sceptre-ocr"))]
+#[cfg(all(feature = "ocr-paddle", feature = "ocr-sceptre"))]
 #[expect(
     clippy::print_stdout,
     reason = "classic OCR seed manifest is the command's stdout result output"
@@ -255,8 +255,8 @@ pub fn manifest_command(format: WireFormat) -> Result<()> {
     if entries.is_empty() {
         anyhow::bail!(
             "manifest command unavailable: no model family with pinned files is compiled in; build xberg-cli with \
-             at least one of --features \"ocr\", \"paddle-ocr\", \"layout-detection\", \"ner-onnx\", \"embeddings\", \
-             \"transcription\", \"classification-onnx\", \"captioning-onnx\" or a \"candle-*\" OCR model"
+             at least one of --features \"ocr\", \"ocr-paddle\", \"layout-detection\", \"ner-onnx\", \"embeddings\", \
+             \"transcription\", \"classification-onnx\", \"captioning-onnx\" or a \"ocr-candle-*\" feature"
         );
     }
     print_manifest(format, &entries)
@@ -354,7 +354,7 @@ fn print_manifest(format: WireFormat, entries: &[xberg::ModelManifestEntry]) -> 
 #[cfg(any(
     feature = "embeddings",
     feature = "layout-detection",
-    feature = "paddle-ocr",
+    feature = "ocr-paddle",
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
@@ -405,24 +405,24 @@ pub struct WarmOptions {
     #[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
     pub onnx: super::onnx_candidates::StageSelection,
     /// Tesseract model sets to warm; empty means the default set.
-    #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
+    #[cfg(any(feature = "ocr", feature = "ocr-paddle"))]
     pub tessdata_models: Vec<xberg::TessdataModel>,
     /// Tesseract languages to warm; empty means every pinned language.
-    #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
+    #[cfg(any(feature = "ocr", feature = "ocr-paddle"))]
     pub tessdata_languages: Vec<String>,
     /// Warm only Tesseract models, skipping every other model family.
-    #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
+    #[cfg(any(feature = "ocr", feature = "ocr-paddle"))]
     pub tessdata_only: bool,
 }
 
 /// Resolve the Hugging Face cache label shown in the warm summary: `Some` only when at
-/// least one requested model source actually reads the HF cache (paddle-ocr always does;
+/// least one requested model source actually reads the HF cache (ocr-paddle always does;
 /// embeddings/ner-onnx depend on what was requested). `--tessdata-only` skips every other
 /// family, so it never reads the HF cache.
 #[cfg(any(
     feature = "embeddings",
     feature = "ner-onnx",
-    feature = "paddle-ocr",
+    feature = "ocr-paddle",
     feature = "classification-onnx",
     feature = "captioning-onnx",
     feature = "reranker",
@@ -437,7 +437,7 @@ fn resolve_hf_cache_label(
             feature = "embeddings",
             feature = "ner-onnx",
             feature = "ocr",
-            feature = "paddle-ocr",
+            feature = "ocr-paddle",
             feature = "reranker",
             feature = "sparse-embeddings",
             feature = "late-interaction",
@@ -447,16 +447,16 @@ fn resolve_hf_cache_label(
     )]
     options: &WarmOptions,
 ) -> Option<String> {
-    #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
+    #[cfg(any(feature = "ocr", feature = "ocr-paddle"))]
     if options.tessdata_only {
         return None;
     }
     let uses_hf_cache = {
-        #[cfg(feature = "paddle-ocr")]
+        #[cfg(feature = "ocr-paddle")]
         {
             true
         }
-        #[cfg(not(feature = "paddle-ocr"))]
+        #[cfg(not(feature = "ocr-paddle"))]
         {
             false
         }
@@ -557,7 +557,7 @@ fn selected_model_needs_download(selected: xberg::LayoutDetectionModel) -> bool 
 
 /// The model families this binary fetches before Tesseract's: PaddleOCR, formula recognition
 /// and layout.
-#[cfg(any(feature = "paddle-ocr", feature = "layout-detection"))]
+#[cfg(any(feature = "ocr-paddle", feature = "layout-detection"))]
 fn vision_warm_options(
     #[cfg_attr(not(feature = "layout-detection"), allow(unused_variables))] options: &WarmOptions,
     cache_dir: Option<&Path>,
@@ -595,7 +595,7 @@ fn embedding_warm_options(
 /// Fetch the models `options` names and add their labels to the summary lists.
 #[cfg(any(
     feature = "embeddings",
-    feature = "paddle-ocr",
+    feature = "ocr-paddle",
     feature = "layout-detection",
     feature = "reranker",
     feature = "sparse-embeddings",
@@ -625,7 +625,7 @@ fn warm_shared_models(
 /// Word a failed warm-up. A missing dependency stays in the error chain, which sets the exit code.
 #[cfg(any(
     feature = "embeddings",
-    feature = "paddle-ocr",
+    feature = "ocr-paddle",
     feature = "layout-detection",
     feature = "ner-onnx",
     feature = "reranker",
@@ -751,14 +751,14 @@ fn retrieval_warm_options(options: &WarmOptions, hf_cache_dir: Option<PathBuf>) 
 /// Download (or confirm already cached) the Tesseract language data files of each requested
 /// model set into `<cache>/tessdata/<model>`, the directory OCR resolves that set from.
 ///
-/// Needs only native Tesseract OCR (`ocr`, which `paddle-ocr` implies), in a build that has the
+/// Needs only native Tesseract OCR (`ocr`, which `ocr-paddle` implies), in a build that has the
 /// `warm` command at all.
 #[cfg(all(
-    any(feature = "ocr", feature = "paddle-ocr"),
+    any(feature = "ocr", feature = "ocr-paddle"),
     any(
         feature = "embeddings",
         feature = "layout-detection",
-        feature = "paddle-ocr",
+        feature = "ocr-paddle",
         feature = "tree-sitter",
         feature = "ner-onnx",
         feature = "classification-onnx",
@@ -813,11 +813,11 @@ fn warm_tessdata(
 /// the `ocr`-only builds had the command, otherwise only when a `--tessdata-*` flag asks, so
 /// warming another family does not first download every pinned language.
 #[cfg(all(
-    any(feature = "ocr", feature = "paddle-ocr"),
+    any(feature = "ocr", feature = "ocr-paddle"),
     any(
         feature = "embeddings",
         feature = "layout-detection",
-        feature = "paddle-ocr",
+        feature = "ocr-paddle",
         feature = "tree-sitter",
         feature = "ner-onnx",
         feature = "classification-onnx",
@@ -829,7 +829,7 @@ fn warm_tessdata(
     )
 ))]
 fn tessdata_requested(options: &WarmOptions) -> bool {
-    cfg!(feature = "paddle-ocr")
+    cfg!(feature = "ocr-paddle")
         || options.tessdata_only
         || !options.tessdata_models.is_empty()
         || !options.tessdata_languages.is_empty()
@@ -947,7 +947,7 @@ fn ner_summary(model: &str, warmed: cache_admin::WarmedModel) -> String {
 #[cfg(any(
     feature = "embeddings",
     feature = "layout-detection",
-    feature = "paddle-ocr",
+    feature = "ocr-paddle",
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
@@ -959,12 +959,12 @@ fn ner_summary(model: &str, warmed: cache_admin::WarmedModel) -> String {
 ))]
 fn warm_model_families(
     options: &WarmOptions,
-    #[cfg_attr(not(any(feature = "ocr", feature = "paddle-ocr")), allow(unused_variables))] cache_base: &Path,
-    #[cfg(any(feature = "paddle-ocr", feature = "layout-detection"))] cache_dir: Option<&Path>,
+    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-paddle")), allow(unused_variables))] cache_base: &Path,
+    #[cfg(any(feature = "ocr-paddle", feature = "layout-detection"))] cache_dir: Option<&Path>,
     #[cfg(any(
         feature = "embeddings",
         feature = "ner-onnx",
-        feature = "paddle-ocr",
+        feature = "ocr-paddle",
         feature = "classification-onnx",
         feature = "captioning-onnx",
         feature = "reranker",
@@ -976,7 +976,7 @@ fn warm_model_families(
     downloaded: &mut Vec<String>,
     #[cfg(any(
         feature = "ocr",
-        feature = "paddle-ocr",
+        feature = "ocr-paddle",
         feature = "layout-detection",
         feature = "tree-sitter",
         feature = "formula-recognition"
@@ -986,7 +986,7 @@ fn warm_model_families(
         super::onnx_candidates::CandidateSummary,
     >,
 ) -> Result<()> {
-    #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
+    #[cfg(any(feature = "ocr", feature = "ocr-paddle"))]
     if options.tessdata_only {
         return warm_tessdata(cache_base, options, downloaded, already_cached);
     }
@@ -1003,7 +1003,7 @@ fn warm_model_families(
     ))]
     let retrieval = retrieval_warm_options(options, hf_cache_dir.clone())?;
 
-    #[cfg(any(feature = "paddle-ocr", feature = "layout-detection"))]
+    #[cfg(any(feature = "ocr-paddle", feature = "layout-detection"))]
     {
         let vision = vision_warm_options(options, cache_dir)?;
         warm_shared_models(
@@ -1014,7 +1014,7 @@ fn warm_model_families(
         )?;
     }
 
-    #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
+    #[cfg(any(feature = "ocr", feature = "ocr-paddle"))]
     warm_tessdata(cache_base, options, downloaded, already_cached)?;
 
     #[cfg(feature = "embeddings")]
@@ -1073,7 +1073,7 @@ fn warm_model_families(
 #[cfg(any(
     feature = "embeddings",
     feature = "layout-detection",
-    feature = "paddle-ocr",
+    feature = "ocr-paddle",
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
@@ -1087,7 +1087,7 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
     #[cfg(any(
         feature = "embeddings",
         feature = "ner-onnx",
-        feature = "paddle-ocr",
+        feature = "ocr-paddle",
         feature = "classification-onnx",
         feature = "captioning-onnx",
         feature = "reranker",
@@ -1099,7 +1099,7 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
     #[cfg(any(
         feature = "embeddings",
         feature = "ner-onnx",
-        feature = "paddle-ocr",
+        feature = "ocr-paddle",
         feature = "classification-onnx",
         feature = "captioning-onnx",
         feature = "reranker",
@@ -1111,7 +1111,7 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
     #[cfg(not(any(
         feature = "embeddings",
         feature = "ner-onnx",
-        feature = "paddle-ocr",
+        feature = "ocr-paddle",
         feature = "classification-onnx",
         feature = "captioning-onnx",
         feature = "reranker",
@@ -1125,7 +1125,7 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
     let mut downloaded: Vec<String> = Vec::new();
     #[cfg(any(
         feature = "ocr",
-        feature = "paddle-ocr",
+        feature = "ocr-paddle",
         feature = "layout-detection",
         feature = "tree-sitter",
         feature = "formula-recognition"
@@ -1133,7 +1133,7 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
     let mut already_cached: Vec<String> = Vec::new();
     #[cfg(not(any(
         feature = "ocr",
-        feature = "paddle-ocr",
+        feature = "ocr-paddle",
         feature = "layout-detection",
         feature = "tree-sitter",
         feature = "formula-recognition"
@@ -1146,12 +1146,12 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
     warm_model_families(
         &options,
         &cache_base,
-        #[cfg(any(feature = "paddle-ocr", feature = "layout-detection"))]
+        #[cfg(any(feature = "ocr-paddle", feature = "layout-detection"))]
         cache_dir.as_deref(),
         #[cfg(any(
             feature = "embeddings",
             feature = "ner-onnx",
-            feature = "paddle-ocr",
+            feature = "ocr-paddle",
             feature = "classification-onnx",
             feature = "captioning-onnx",
             feature = "reranker",
@@ -1163,7 +1163,7 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
         &mut downloaded,
         #[cfg(any(
             feature = "ocr",
-            feature = "paddle-ocr",
+            feature = "ocr-paddle",
             feature = "layout-detection",
             feature = "tree-sitter",
             feature = "formula-recognition"
@@ -1194,7 +1194,7 @@ fn resolve_cache_base(cache_dir: Option<PathBuf>) -> PathBuf {
     cache_dir.unwrap_or_else(xberg::cache::resolve_cache_base_dir)
 }
 
-#[cfg(all(test, feature = "paddle-ocr", feature = "sceptre-ocr"))]
+#[cfg(all(test, feature = "ocr-paddle", feature = "ocr-sceptre"))]
 mod classic_ocr_seed_tests {
     use super::*;
 
@@ -1247,11 +1247,11 @@ mod layout_warm_tests {
 
 #[cfg(all(
     test,
-    any(feature = "ocr", feature = "paddle-ocr"),
+    any(feature = "ocr", feature = "ocr-paddle"),
     any(
         feature = "embeddings",
         feature = "layout-detection",
-        feature = "paddle-ocr",
+        feature = "ocr-paddle",
         feature = "tree-sitter",
         feature = "ner-onnx",
         feature = "classification-onnx",
@@ -1269,7 +1269,7 @@ mod tessdata_warm_tests {
     fn tessdata_is_warmed_without_a_flag_only_in_paddle_ocr_builds() {
         assert_eq!(
             tessdata_requested(&WarmOptions::default()),
-            cfg!(feature = "paddle-ocr")
+            cfg!(feature = "ocr-paddle")
         );
         assert!(tessdata_requested(&WarmOptions {
             tessdata_languages: vec!["eng".to_string()],
@@ -1280,7 +1280,7 @@ mod tessdata_warm_tests {
             ..Default::default()
         }));
     }
-    /// Only a build without `paddle-ocr` leaves this term as the sole reason tessdata is requested.
+    /// Only a build without `ocr-paddle` leaves this term as the sole reason tessdata is requested.
     #[test]
     fn tessdata_only_alone_requests_tessdata() {
         assert!(tessdata_requested(&WarmOptions {
@@ -1328,7 +1328,7 @@ mod tessdata_warm_tests {
     #[cfg(any(
         feature = "embeddings",
         feature = "ner-onnx",
-        feature = "paddle-ocr",
+        feature = "ocr-paddle",
         feature = "classification-onnx",
         feature = "captioning-onnx",
         feature = "reranker",
@@ -1376,7 +1376,7 @@ mod tessdata_warm_tests {
     test,
     any(
         feature = "ocr",
-        feature = "paddle-ocr",
+        feature = "ocr-paddle",
         feature = "layout-detection",
         feature = "ner-onnx"
     )

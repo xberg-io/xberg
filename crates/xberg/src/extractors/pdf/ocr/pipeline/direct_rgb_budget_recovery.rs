@@ -198,7 +198,7 @@ mod tests {
             ),
             ("/ocr/vlm_fallback", serde_json::json!({"mode": "always"})),
             ("/ocr/backend", serde_json::json!("unregistered-2880")),
-            #[cfg(feature = "layout-types")]
+            #[cfg(feature = "layout-detection-types")]
             ("/layout", serde_json::json!({})),
         ];
         let mut admitted = Vec::new();

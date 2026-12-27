@@ -35,7 +35,7 @@ struct HfModel {
 /// SHA-256 manifest pinning every hosted PaddleOCR-VL 1.6 file, checked in as the single
 /// source of truth. Trust attaches to the manifest, not the host — a changed or tampered
 /// upstream file fails staging instead of feeding wrong weights into inference.
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 pub(crate) const PADDLEOCR_VL_16_SHA256_MANIFEST: &str = include_str!("paddleocr-vl-1.6.sha256");
 
 /// PaddleOCR-VL 1.6 — re-hosted at `xberg-io/paddleocr-vl-1.6` (byte-identical mirror
@@ -43,7 +43,7 @@ pub(crate) const PADDLEOCR_VL_16_SHA256_MANIFEST: &str = include_str!("paddleocr
 /// mirror it anyway so the backend's default `model_id` resolves to a checksum-pinned
 /// copy under our control rather than trusting whatever the upstream repo currently
 /// contains at fetch time.
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 const PADDLEOCR_VL_16: HfModel = HfModel {
     repo: "xberg-io/paddleocr-vl-1.6",
     revision: "2ce18e126792e5e5e806553ff4fa84f3684c2c34",
@@ -51,11 +51,11 @@ const PADDLEOCR_VL_16: HfModel = HfModel {
 };
 
 /// SHA-256 manifest pinning every PaddleOCR-VL 1.8 file the engine reads.
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 pub(crate) const PADDLEOCR_VL_18_SHA256_MANIFEST: &str = include_str!("paddleocr-vl-1.8.sha256");
 
 /// PaddleOCR-VL 1.8, fetched from the official repository. It is not the default.
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 const PADDLEOCR_VL_18: HfModel = HfModel {
     repo: "PaddlePaddle/PaddleOCR-VL-1.8",
     revision: "104b2c073daf3dd0fa96d2f1eca46c5002f0e6f5",
@@ -63,7 +63,7 @@ const PADDLEOCR_VL_18: HfModel = HfModel {
 };
 
 /// Where the weights for a PaddleOCR-VL `repo_id` come from.
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 enum PaddleOcrVlSource<'a> {
     /// A checksum-pinned release.
     Pinned(&'static HfModel),
@@ -73,7 +73,7 @@ enum PaddleOcrVlSource<'a> {
 
 /// Choose between pinned and unverified staging. Separate from [`ensure_paddleocr_vl`]
 /// so the choice is testable without the Hub.
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 fn paddleocr_vl_source<'a>(repo_id: &str, revision: Option<&'a str>) -> Result<PaddleOcrVlSource<'a>, String> {
     if let Some(model) = [&PADDLEOCR_VL_16, &PADDLEOCR_VL_18]
         .into_iter()
@@ -106,11 +106,11 @@ pub(crate) struct PinnedFile {
 /// Every file of every pinned release compiled into this build.
 pub(crate) fn pinned_files() -> Vec<PinnedFile> {
     let releases: &[&HfModel] = &[
-        #[cfg(feature = "candle-paddleocr-vl")]
+        #[cfg(feature = "ocr-candle-paddleocr-vl")]
         &PADDLEOCR_VL_16,
-        #[cfg(feature = "candle-paddleocr-vl")]
+        #[cfg(feature = "ocr-candle-paddleocr-vl")]
         &PADDLEOCR_VL_18,
-        #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
         &DEEPSEEK_OCR,
     ];
     releases
@@ -153,7 +153,7 @@ fn manifest_files(content: &str) -> Result<Vec<(String, String)>, String> {
 /// pinned release has no corresponding checksum manifest, so it is fetched via plain
 /// `hf-hub` without checksum verification — the same trust level as pointing
 /// `model_path` at arbitrary local weights.
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 pub(crate) fn ensure_paddleocr_vl(
     repo_id: &str,
     revision: Option<&str>,
@@ -168,7 +168,7 @@ pub(crate) fn ensure_paddleocr_vl(
 }
 
 /// Whether the files [`ensure_paddleocr_vl`] resolves are cached. Reads no network.
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 pub(crate) fn paddleocr_vl_cached(
     repo_id: &str,
     revision: Option<&str>,
@@ -194,7 +194,7 @@ fn pinned_files_cached(model: &HfModel, revision: Option<&str>, cache_dir: Optio
 /// Fetch every file in `files` from `repo_id` via `hf-hub` without checksum
 /// verification, returning the shared snapshot directory. Used only for a
 /// non-default `model_id` override where no checked-in manifest exists.
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 fn ensure_model_unverified(
     repo_id: &str,
     revision: &str,
@@ -213,7 +213,7 @@ fn ensure_model_unverified(
 
 /// Filenames the PaddleOCR-VL engine and processor read, used to fetch a
 /// non-default `model_id` that has no checksum manifest of its own.
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 const PADDLEOCR_VL_FILES: &[&str] = &[
     "config.json",
     "preprocessor_config.json",
@@ -225,13 +225,13 @@ const PADDLEOCR_VL_FILES: &[&str] = &[
 /// revision, checked in as the single source of truth. Trust attaches to the manifest,
 /// not the host -- a changed or tampered upstream file fails staging instead of feeding
 /// wrong weights into inference.
-#[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
 pub(crate) const DEEPSEEK_OCR_SHA256_MANIFEST: &str = include_str!("deepseek-ocr.sha256");
 
 /// DeepSeek-OCR, fetched directly from the original `deepseek-ai/DeepSeek-OCR` repository
 /// (unlike PaddleOCR-VL 1.6 above, there is no re-hosted mirror): the upstream repo is the
 /// only source, so pinning the revision plus checksums is the whole trust boundary.
-#[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
 const DEEPSEEK_OCR: HfModel = HfModel {
     repo: "deepseek-ai/DeepSeek-OCR",
     revision: "9f30c71f441d010e5429c532364a86705536c53a",
@@ -240,7 +240,7 @@ const DEEPSEEK_OCR: HfModel = HfModel {
 
 /// Whether the files [`ensure_deepseek_ocr`] resolves are cached. For a repository without a
 /// checksum manifest the weight shards are those its safetensors index names. Reads no network.
-#[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
 pub(crate) fn deepseek_ocr_cached(
     repo_id: &str,
     revision: Option<&str>,
@@ -277,7 +277,7 @@ pub(crate) fn deepseek_ocr_cached(
 /// `tokenizer.json`, and every shard named by its own `model.safetensors.index.json` are
 /// fetched via plain `hf-hub` without checksum verification -- the same trust level as
 /// pointing `model_path` at arbitrary local weights.
-#[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
 pub(crate) fn ensure_deepseek_ocr(
     repo_id: &str,
     revision: Option<&str>,
@@ -307,7 +307,7 @@ pub(crate) fn ensure_deepseek_ocr(
 /// manifest exists; the shard set is read from the index rather than assumed, so this
 /// keeps working if a future custom repo shards its weights differently than the pinned
 /// default.
-#[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
 fn ensure_deepseek_ocr_unverified(repo_id: &str, revision: &str, cache_dir: Option<&Path>) -> Result<PathBuf, String> {
     let mut dir: Option<PathBuf> = None;
     for name in ["config.json", "tokenizer.json"] {
@@ -335,7 +335,7 @@ fn ensure_deepseek_ocr_unverified(repo_id: &str, revision: &str, cache_dir: Opti
 
 /// Parse a `model.safetensors.index.json` document's `weight_map` into the deduplicated,
 /// sorted set of shard filenames it names.
-#[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
 fn index_shard_files(index_json: &str) -> Result<Vec<String>, String> {
     let index: serde_json::Value =
         serde_json::from_str(index_json).map_err(|e| format!("Failed to parse safetensors index: {e}"))?;
@@ -364,7 +364,7 @@ fn fetch_pinned(
     cache_dir: Option<&Path>,
     sha256: &str,
 ) -> Result<PathBuf, String> {
-    #[cfg(all(test, feature = "candle-paddleocr-vl"))]
+    #[cfg(all(test, feature = "ocr-candle-paddleocr-vl"))]
     if let Some(path) = fake_hub::fetch(repo_id, name, revision, cache_dir, sha256) {
         return path;
     }
@@ -375,7 +375,7 @@ fn fetch_pinned(
 /// Stands in for the Hub in tests: a pinned fetch into a registered `cache_dir` is
 /// recorded and answered with a placeholder file, so the real staging path runs offline.
 /// Registration is per directory, so it also holds on the blocking pool.
-#[cfg(all(test, feature = "candle-paddleocr-vl"))]
+#[cfg(all(test, feature = "ocr-candle-paddleocr-vl"))]
 pub(crate) mod fake_hub {
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
@@ -474,7 +474,7 @@ mod tests {
         assert!(shared_dir(&[]).is_err());
     }
 
-    #[cfg(feature = "candle-paddleocr-vl")]
+    #[cfg(feature = "ocr-candle-paddleocr-vl")]
     #[test]
     fn paddleocr_vl_16_manifest_covers_every_file_the_engine_reads() {
         let files = manifest_files(PADDLEOCR_VL_16.manifest).expect("bundled manifest must parse");
@@ -489,7 +489,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "candle-paddleocr-vl")]
+    #[cfg(feature = "ocr-candle-paddleocr-vl")]
     #[test]
     fn paddleocr_vl_16_is_hosted_on_the_xberg_hf_repo() {
         assert_eq!(PADDLEOCR_VL_16.repo, "xberg-io/paddleocr-vl-1.6");
@@ -497,7 +497,7 @@ mod tests {
         assert!(PADDLEOCR_VL_16.revision.bytes().all(|byte| byte.is_ascii_hexdigit()));
     }
 
-    #[cfg(feature = "candle-paddleocr-vl")]
+    #[cfg(feature = "ocr-candle-paddleocr-vl")]
     #[test]
     fn paddleocr_vl_18_repo_id_resolves_to_the_pinned_official_release() {
         let source = paddleocr_vl_source("PaddlePaddle/PaddleOCR-VL-1.8", None).expect("1.8 needs no hf_revision");
@@ -520,7 +520,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "candle-paddleocr-vl")]
+    #[cfg(feature = "ocr-candle-paddleocr-vl")]
     #[test]
     fn paddleocr_vl_18_stays_checksum_pinned_with_a_caller_revision() {
         let source = paddleocr_vl_source("PaddlePaddle/PaddleOCR-VL-1.8", Some("0123456789abcdef"))
@@ -528,14 +528,14 @@ mod tests {
         assert!(matches!(source, PaddleOcrVlSource::Pinned(model) if model.repo == PADDLEOCR_VL_18.repo));
     }
 
-    #[cfg(feature = "candle-paddleocr-vl")]
+    #[cfg(feature = "ocr-candle-paddleocr-vl")]
     #[test]
     fn default_paddleocr_vl_repo_id_still_resolves_to_the_16_mirror() {
         let source = paddleocr_vl_source("xberg-io/paddleocr-vl-1.6", None).expect("1.6 needs no hf_revision");
         assert!(matches!(source, PaddleOcrVlSource::Pinned(model) if model.revision == PADDLEOCR_VL_16.revision));
     }
 
-    #[cfg(feature = "candle-paddleocr-vl")]
+    #[cfg(feature = "ocr-candle-paddleocr-vl")]
     #[test]
     fn unpinned_paddleocr_vl_repo_id_is_refused_without_a_revision() {
         let error = ensure_paddleocr_vl("some-org/custom-paddleocr-vl", None, None)
@@ -543,7 +543,7 @@ mod tests {
         assert!(error.contains("hf_revision"), "{error}");
     }
 
-    #[cfg(feature = "candle-paddleocr-vl")]
+    #[cfg(feature = "ocr-candle-paddleocr-vl")]
     #[test]
     fn unpinned_paddleocr_vl_repo_id_is_fetched_unverified_at_the_caller_revision() {
         let source = paddleocr_vl_source("some-org/custom-paddleocr-vl", Some("0123456789abcdef"))
@@ -558,7 +558,7 @@ mod tests {
 
     /// Stages the small 1.8 files from the official repository and verifies them
     /// against the bundled manifest.
-    #[cfg(feature = "candle-paddleocr-vl")]
+    #[cfg(feature = "ocr-candle-paddleocr-vl")]
     #[test]
     #[ignore = "hits the HuggingFace Hub; run with --ignored"]
     fn stages_paddleocr_vl_18_config_files_from_hf() {
@@ -592,7 +592,7 @@ mod tests {
     /// End-to-end check of the real hf-hub → verify path against the re-hosted
     /// `xberg-io/paddleocr-vl-1.6` mirror, using only the small config/tokenizer files
     /// (no ~2 GB safetensors shard). Ignored by default (network); run with `--ignored`.
-    #[cfg(feature = "candle-paddleocr-vl")]
+    #[cfg(feature = "ocr-candle-paddleocr-vl")]
     #[test]
     #[ignore = "hits the HuggingFace Hub; run with --ignored"]
     fn stages_paddleocr_vl_16_config_files_from_hf() {
@@ -629,7 +629,7 @@ mod tests {
         ensure_model(&model, None, None).expect("warm cache must succeed");
     }
 
-    #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
     #[test]
     fn deepseek_ocr_manifest_covers_every_file_the_engine_reads() {
         let files = manifest_files(DEEPSEEK_OCR.manifest).expect("bundled manifest must parse");
@@ -644,7 +644,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
     #[test]
     fn deepseek_ocr_is_pinned_to_the_upstream_hf_repo() {
         assert_eq!(DEEPSEEK_OCR.repo, "deepseek-ai/DeepSeek-OCR");
@@ -652,7 +652,7 @@ mod tests {
         assert!(DEEPSEEK_OCR.revision.bytes().all(|byte| byte.is_ascii_hexdigit()));
     }
 
-    #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
     #[test]
     fn index_shard_files_extracts_deduplicated_sorted_shard_names() {
         let index =
@@ -663,7 +663,7 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
     #[test]
     fn a_custom_deepseek_repository_is_cached_only_with_every_indexed_shard() {
         let cache = tempfile::TempDir::new().unwrap();
@@ -689,7 +689,7 @@ mod tests {
         assert_eq!(cached(), Ok(true));
     }
 
-    #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
     #[test]
     fn index_shard_files_rejects_a_missing_weight_map() {
         assert!(index_shard_files("{}").is_err());
@@ -699,7 +699,7 @@ mod tests {
     /// End-to-end check of the real hf-hub → verify path against the pinned
     /// `deepseek-ai/DeepSeek-OCR` revision, using only the small config/tokenizer/index files
     /// (no ~6.7 GB safetensors shard). Ignored by default (network); run with `--ignored`.
-    #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
     #[test]
     #[ignore = "hits the HuggingFace Hub; run with --ignored"]
     fn stages_deepseek_ocr_small_files_from_hf() {
