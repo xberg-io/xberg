@@ -208,6 +208,7 @@ async fn evaluate_auto_gate(
             has_boundaries,
         );
     }
+    flag_table_marker_pages(route, &mut decision);
     flag_no_text_pages(&mut decision, no_text, route.pdf_metadata.pdf_specific.page_count);
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     script
@@ -239,6 +240,34 @@ async fn evaluate_auto_gate(
             picture_candidates: script.picture_candidates,
         },
     ))
+}
+
+/// Adds the pages whose native table cell holds a lost-glyph marker to the pages to read. A table
+/// cell missing a digit or a sign is text the page prints and the native table cannot show, at any
+/// column and under any header, so the page's read can recover it. ~keep
+fn flag_table_marker_pages(route: &OcrRouteInputs<'_>, decision: &mut ocr::OcrFallbackDecision) {
+    let mut pages: Vec<u32> = route
+        .tables
+        .iter()
+        .filter(|table| {
+            table
+                .cells
+                .iter()
+                .flatten()
+                .any(|cell| cell.chars().any(unmapped_glyphs::is_lost_glyph))
+        })
+        .map(|table| table.page_number)
+        .filter(|page| *page > 0)
+        .collect();
+    pages.sort_unstable();
+    pages.dedup();
+    let has_boundaries = route.boundaries.is_some_and(|boundaries| !boundaries.is_empty());
+    ocr::apply_flagged_pages(
+        decision,
+        &pages,
+        has_boundaries,
+        route.pdf_metadata.pdf_specific.page_count,
+    );
 }
 
 /// Adds the pages whose layer holds no text to the pages to read. A failure of the whole document
@@ -1615,6 +1644,7 @@ mod held_inputs_tests {
             path: None,
             layout_pages: None,
             pdf_metadata: &metadata,
+            tables: &[],
             boundaries: None,
             page_contents: None,
             has_pre_rendered_doc: false,

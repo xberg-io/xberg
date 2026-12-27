@@ -831,6 +831,20 @@ fn glued_symbol_row_pattern(key: &str, whole: bool) -> Option<regex::Regex> {
         .then(|| marked_row_pattern_reading(key, whole, true))
         .flatten()
 }
+/// A literal of a marked row pattern whose `1`, `i` and `l` match the OCR confusions a read makes
+/// between a digit one and a letter. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn ocr_confusable_literal(literal: &str) -> String {
+    let mut out = String::new();
+    for ch in literal.chars() {
+        match ch {
+            '1' | 'i' | 'l' => out.push_str("[1il]"),
+            _ => out.push_str(&regex::escape(&ch.to_string())),
+        }
+    }
+    out
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn marked_row_pattern_reading(key: &str, whole: bool, symbols_glue: bool) -> Option<regex::Regex> {
     const UNKNOWN_RUN: &str = " ?[^ ]* ?";
@@ -847,7 +861,7 @@ fn marked_row_pattern_reading(key: &str, whole: bool, symbols_glue: bool) -> Opt
             .map_or(rest.len(), |run| start + run);
         let (before, run, after) = (&rest[..start], &rest[start..end], &rest[end..]);
         let at_word_edge = before.is_empty() || before.ends_with(' ') || after.is_empty() || after.starts_with(' ');
-        pattern.push_str(&regex::escape(before.trim()));
+        pattern.push_str(&ocr_confusable_literal(before.trim()));
         let token = if before.trim().is_empty() {
             "(?:[^ ]+ )?"
         } else if after.trim().is_empty() {
@@ -863,7 +877,7 @@ fn marked_row_pattern_reading(key: &str, whole: bool, symbols_glue: bool) -> Opt
         });
         rest = after;
     }
-    pattern.push_str(&regex::escape(rest.trim()));
+    pattern.push_str(&ocr_confusable_literal(rest.trim()));
     pattern.push_str(if whole { "$" } else { "(?: |$)" });
     regex::Regex::new(&pattern).ok()
 }

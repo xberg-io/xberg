@@ -148,22 +148,23 @@ pub(crate) fn evaluate_ocr_skip_gate(
     }
 }
 /// Whether a marker run at a word edge is a sign touching the word: a bullet before a capitalized
-/// word or a degree sign after a number. A lost letter at a word edge, such as `\u{FFFD}quiet` or
-/// `quie\u{FFFD}`, is content. ~keep
+/// word or a degree sign after a number in prose. A lost letter or digit at a word edge, such as
+/// `\u{FFFD}quiet` or `30.7\u{FFFD}`, is content whenever the line sits in a table with a header
+/// row: a digit column's trailing marker is a value, not a degree sign. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn edge_run_is_decoration(chars: &[char], start: usize, end: usize) -> bool {
+fn edge_run_is_decoration(chars: &[char], start: usize, end: usize, table_row: bool) -> bool {
     if start == 0 && end < chars.len() {
         return chars[end].is_uppercase();
     }
     if end == chars.len() && start > 0 {
-        return chars[start - 1].is_ascii_digit();
+        return !table_row && chars[start - 1].is_ascii_digit();
     }
     false
 }
 /// Count lost-glyph markers and marker runs in one word, whether it has readable letters or
 /// digits, and the content single-marker runs and content markers outside decorative word edges. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn word_marker_stats(word: &str) -> (usize, usize, bool, usize, bool) {
+fn word_marker_stats(word: &str, table_row: bool) -> (usize, usize, bool, usize, bool) {
     let chars: Vec<char> = word.chars().collect();
     let mut run = 0usize;
     let mut markers = 0usize;
@@ -180,7 +181,7 @@ fn word_marker_stats(word: &str) -> (usize, usize, bool, usize, bool) {
             markers += 1;
         } else {
             readable |= ch.is_alphanumeric();
-            if run > 0 && !edge_run_is_decoration(&chars, at - run, at) {
+            if run > 0 && !edge_run_is_decoration(&chars, at - run, at, table_row) {
                 content_markers = true;
                 if run == 1 {
                     content_singles += 1;
@@ -189,7 +190,7 @@ fn word_marker_stats(word: &str) -> (usize, usize, bool, usize, bool) {
             run = 0;
         }
     }
-    if run > 0 && !edge_run_is_decoration(&chars, chars.len() - run, chars.len()) {
+    if run > 0 && !edge_run_is_decoration(&chars, chars.len() - run, chars.len(), table_row) {
         content_markers = true;
         if run == 1 {
             content_singles += 1;
@@ -204,42 +205,44 @@ fn is_digit_token(word: &str) -> bool {
     !word.is_empty() && word.chars().all(|c| c.is_ascii_digit())
 }
 
-/// Whether a clean line is a table header that names a numeric column at an edge: every word
-/// starts uppercase and holds no digit, and the edge word names a count-like column. ~keep
+/// A word as a table header comparison sees it: lowercase letters and digits only. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn header_names_numeric_column(words: &[&str], edge: usize) -> bool {
-    let Some(label) = words.get(edge) else {
+fn header_word(word: &str) -> String {
+    word.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Whether a clean line is a table header: every word holds a letter and no digit, and most of its
+/// words appear nowhere else on the page. A title row names its own columns whatever language or
+/// wording it uses, while a repeated prose line (`Alpha beta gamma`) is not a header. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn is_table_header(words: &[&str], index: usize, lines: &[Vec<&str>]) -> bool {
+    if words.len() < 2
+        || !words
+            .iter()
+            .all(|word| !word.chars().any(char::is_numeric) && word.chars().any(char::is_alphabetic))
+    {
         return false;
-    };
-    let label = label.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
-    let named = matches!(
-        label.as_str(),
-        "count"
-            | "counts"
-            | "total"
-            | "totals"
-            | "quantity"
-            | "qty"
-            | "amount"
-            | "number"
-            | "no"
-            | "value"
-            | "values"
-            | "score"
-            | "units"
-    );
-    named
-        && words.iter().all(|word| {
-            !word.chars().any(char::is_numeric)
-                && word.chars().any(char::is_alphabetic)
-                && word.chars().next().is_some_and(char::is_uppercase)
+    }
+    let unique = words
+        .iter()
+        .filter(|word| {
+            let key = header_word(word);
+            !key.is_empty()
+                && !lines.iter().enumerate().any(|(other_index, other)| {
+                    other_index != index && other.iter().any(|other_word| header_word(other_word) == key)
+                })
         })
+        .count();
+    unique * 2 > words.len()
 }
 
 /// Evidence for the edge columns of a page where clean lines carry a value a lost marker at the
 /// same edge stands for. A table count column is numeric at its edge; variable-length item names
-/// do not change the edge column, so rows need not share a token count. A header naming a numeric
-/// column covers a table whose values are all lost. ~keep
+/// do not change the edge column, so rows need not share a token count. A header row covers a
+/// table whose values are all lost, whatever the column is called. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 struct EdgeColumns<'a> {
     leading_numeric: bool,
@@ -253,7 +256,7 @@ impl<'a> EdgeColumns<'a> {
         let mut leading_numeric = false;
         let mut trailing_numeric = false;
         let mut headers = Vec::new();
-        for words in lines {
+        for (index, words) in lines.iter().enumerate() {
             if words
                 .iter()
                 .any(|word| word.chars().any(super::super::unmapped_glyphs::is_lost_glyph))
@@ -264,13 +267,7 @@ impl<'a> EdgeColumns<'a> {
                 leading_numeric |= is_digit_token(words[0]);
                 trailing_numeric |= is_digit_token(words[words.len() - 1]);
             }
-            if words.len() >= 2
-                && words.iter().all(|word| {
-                    !word.chars().any(char::is_numeric)
-                        && word.chars().any(char::is_alphabetic)
-                        && word.chars().next().is_some_and(char::is_uppercase)
-                })
-            {
+            if is_table_header(words, index, lines) {
                 headers.push(words.clone());
             }
         }
@@ -287,11 +284,11 @@ impl<'a> EdgeColumns<'a> {
         } else {
             self.trailing_numeric
         };
-        numeric
-            || self
-                .headers
-                .iter()
-                .any(|header| header.len() == line.len() && header_names_numeric_column(header, edge))
+        numeric || self.headers.iter().any(|header| header.len() == line.len())
+    }
+
+    fn header_matches(&self, line_len: usize) -> bool {
+        self.headers.iter().any(|header| header.len() == line_len)
     }
 }
 
@@ -329,8 +326,9 @@ fn word_garbage_counts(text: &str) -> (usize, usize, usize, usize, usize) {
     for words in &lines {
         let line_readable = words.iter().any(|word| word.chars().any(char::is_alphanumeric));
         let shape = words.len();
+        let table_row = columns.header_matches(shape);
         for (index, word) in words.iter().enumerate() {
-            let (markers, runs, readable, content_singles, content_markers) = word_marker_stats(word);
+            let (markers, runs, readable, content_singles, content_markers) = word_marker_stats(word, table_row);
             if markers == 0 {
                 continue;
             }
