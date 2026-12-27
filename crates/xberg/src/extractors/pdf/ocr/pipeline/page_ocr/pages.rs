@@ -62,9 +62,9 @@ impl PageOcrContext<'_> {
             mut ocr_config_owned,
             mut ocr_output_thresholds,
             mut backend,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             mut builtin_tesseract,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             mut can_retry_orientation,
             mut can_prove_no_admitted_images,
             mut no_admitted_images,
@@ -167,7 +167,7 @@ impl PageOcrContext<'_> {
             mut detached_table_pair,
             #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
             mut collected_table_grids,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             mut orientation_retry,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             mut matched_layer_occurrences,
@@ -583,7 +583,7 @@ impl PageOcrContext<'_> {
         // tables in the render frame the page owner scales to points.
         #[cfg(feature = "pdf")]
         #[cfg_attr(
-            not(all(feature = "ocr", not(target_arch = "wasm32"))),
+            not(ocr_native),
             expect(unused_mut, reason = "only the Tesseract normalizers below set it")
         )]
         let mut tables_in_render = false;
@@ -615,7 +615,7 @@ impl PageOcrContext<'_> {
             }
             #[cfg(not(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32"))))]
             let _ = normalized_raw;
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             if detached_page.is_some()
                 && can_retry_orientation
                 && !has_stored_scan
@@ -1606,9 +1606,9 @@ impl PageOcrContext<'_> {
                 ocr_config_owned,
                 ocr_output_thresholds,
                 backend,
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 builtin_tesseract,
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 can_retry_orientation,
                 can_prove_no_admitted_images,
                 no_admitted_images,
@@ -1711,7 +1711,7 @@ impl PageOcrContext<'_> {
                 detached_table_pair,
                 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
                 collected_table_grids,
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 orientation_retry,
                 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 matched_layer_occurrences,
@@ -1943,9 +1943,9 @@ impl PageOcrContext<'_> {
             ocr_config_owned,
             ocr_output_thresholds,
             backend,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             builtin_tesseract,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             can_retry_orientation,
             can_prove_no_admitted_images,
             no_admitted_images,
@@ -2048,7 +2048,7 @@ impl PageOcrContext<'_> {
             detached_table_pair,
             #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
             collected_table_grids,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             orientation_retry,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             matched_layer_occurrences,

@@ -8,7 +8,7 @@ mod automatic_fallback;
 #[cfg(all(test, feature = "ocr-pipeline"))]
 mod automatic_fallback_tests;
 mod extraction;
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 mod ink_probe;
 #[cfg(feature = "layout-detection")]
 mod layout_hints;
@@ -24,7 +24,7 @@ mod native_auto_route;
 mod native_finalize;
 #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 mod native_routing;
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 mod picture_layer;
 #[cfg(feature = "ocr-pipeline")]
 mod read_page_tables;
@@ -38,7 +38,7 @@ mod read_page_tables;
 mod reopen_password_layout_tests;
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod reopen_password_tests;
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 mod unreadable_script;
 #[cfg(all(test, feature = "ocr-pipeline"))]
 mod whole_document_hints_tests;
@@ -4008,7 +4008,7 @@ fn whole_document_ocr_hints(
             })
             .native_page_layers = layers;
     }
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     if !config.requests_scanned_pages()
         && config.ocr.as_ref().is_some_and(ocr::uses_default_ocr_pipeline)
         && let Some([boundary]) = boundaries
@@ -4077,20 +4077,20 @@ fn layout_rasters_read_after_routing(config: &ExtractionConfig) -> bool {
     }
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 use unreadable_script::{dropped_script_warnings, every_page_dropped_script, pages_that_dropped_script};
 
-#[cfg(all(feature = "ocr-pipeline", not(all(feature = "ocr", not(target_arch = "wasm32")))))]
+#[cfg(all(feature = "ocr-pipeline", not(ocr_native)))]
 fn every_page_dropped_script(_: &[u32], _: &str, _: Option<&[crate::types::PageBoundary]>, _: &[String]) -> bool {
     false
 }
 
-#[cfg(all(feature = "ocr-pipeline", not(all(feature = "ocr", not(target_arch = "wasm32")))))]
+#[cfg(all(feature = "ocr-pipeline", not(ocr_native)))]
 fn pages_that_dropped_script(_: &[u32], _: &str, _: Option<&[crate::types::PageBoundary]>, _: &[String]) -> Vec<u32> {
     Vec::new()
 }
 
-#[cfg(all(feature = "ocr-pipeline", not(all(feature = "ocr", not(target_arch = "wasm32")))))]
+#[cfg(all(feature = "ocr-pipeline", not(ocr_native)))]
 fn dropped_script_warnings(
     _: &[u32],
     _: &str,

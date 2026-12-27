@@ -243,7 +243,7 @@ async fn extract_file_and_stage(
     unpublished: &mut Option<PendingEntry>,
 ) -> Result<ExtractedDocument> {
     let extraction = Box::pin(extract_file_scoped(path, mime_type, config, cache));
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let extraction = Box::pin(super::cacheability::with_ocr_request(
         config.runtime.cancel_token.as_ref(),
         config.use_cache && config.cache_ttl_secs != Some(0),
@@ -755,7 +755,7 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     #[tokio::test]
     async fn file_cache_publication_waits_for_request_model_validation() {
         use crate::core::config::ExtractInput;

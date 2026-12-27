@@ -3,7 +3,7 @@ use crate::core::config::ExtractionConfig;
 
 pub(super) fn automatic_page_acceptance_supported(config: &ExtractionConfig) -> bool {
     // Document-scoped OCR must keep its original input; only native-preserving single-backend reads may detach. ~keep
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     {
         let Some(ocr_config) = config.ocr.as_ref() else {
             return false;
@@ -26,7 +26,7 @@ pub(super) fn automatic_page_acceptance_supported(config: &ExtractionConfig) -> 
             .get(&ocr_config.backend)
             .is_ok_and(|backend| registry.is_builtin_tesseract(&backend))
     }
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     {
         let _ = config;
         false

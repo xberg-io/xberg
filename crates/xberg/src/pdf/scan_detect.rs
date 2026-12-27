@@ -241,7 +241,7 @@ pub(crate) fn carries_scan_raster(doc: &PdfDocument, page_index: usize) -> bool 
 
 /// Least share of a page's visible glyphs that must be drawn after its full-page picture for the
 /// text layer to be content on a background picture.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 const MIN_GLYPH_SHARE_OVER_PICTURE: f64 = 0.5;
 
 /// Text printed on a background picture, as on a flyer: when at least
@@ -249,7 +249,7 @@ const MIN_GLYPH_SHARE_OVER_PICTURE: f64 = 0.5;
 /// that alone covers [`IMAGE_COVERAGE_FULL`] of the page, the share of its painting glyphs that are.
 /// Glyphs in render mode 3 or 7 are excluded from both counts. `None` when the page has no such picture or no such text. Form XObjects are
 /// followed.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 pub(crate) fn glyph_share_over_full_page_picture(doc: &PdfDocument, page_index: usize) -> Option<f64> {
     let glyphs = doc.glyphs_over_covering_image(page_index, IMAGE_COVERAGE_FULL)?;
     (glyphs.visible > 0 && glyphs.over as f64 >= MIN_GLYPH_SHARE_OVER_PICTURE * glyphs.visible as f64)

@@ -6,19 +6,19 @@ use crate::core::config::ExtractionConfig;
 
 #[derive(Clone, Default)]
 pub(crate) struct CacheDependency {
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     model: Option<ModelSelection>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     stage_models: Vec<ModelSelection>,
     /// The script-retry models of the `ocr` section and of each Tesseract pipeline stage.
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     script_retry: Vec<ModelSelection>,
     /// The Tesseract models a request may read when OCR runs. Their resolved directory and the
     /// identity of their files enter the key, so text read with one set of model files is never
     /// served for another.
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     tessdata: Vec<ModelSelection>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     uncertifiable: bool,
     /// The OCR configuration of a request the image PaddleOCR fallback may run for; its model
     /// files' identity enters the key, so cold and warm model caches never share an entry.
@@ -28,7 +28,7 @@ pub(crate) struct CacheDependency {
 
 impl CacheDependency {
     pub(crate) fn for_config(config: &ExtractionConfig, mime: Option<&str>) -> Self {
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         {
             let dependency = Self {
                 model: ModelSelection::for_config(config, mime),
@@ -70,7 +70,7 @@ impl CacheDependency {
             }
             dependency
         }
-        #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+        #[cfg(not(ocr_native))]
         {
             let _ = (config, mime);
             Self::default()
@@ -112,11 +112,11 @@ pub(crate) async fn fingerprint(
     dependencies: &[CacheDependency],
     cancel: Option<&CancellationToken>,
 ) -> crate::Result<Option<String>> {
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     {
         fingerprint_with_reader(dependencies, cancel, fingerprint_models).await
     }
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     {
         check_cancelled(cancel)?;
         let _ = dependencies;
@@ -124,7 +124,7 @@ pub(crate) async fn fingerprint(
     }
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 async fn fingerprint_with_reader(
     dependencies: &[CacheDependency],
     cancel: Option<&CancellationToken>,
@@ -208,7 +208,7 @@ async fn fingerprint_with_reader(
     Ok(Some(String::new()))
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 enum Identified {
     Context(String),
     /// The script retry may read models the outer key cannot follow (a wildcard list, Khmer);
@@ -218,7 +218,7 @@ enum Identified {
     Unidentified,
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 impl Identified {
     /// The context, or nothing when the operation must not be cached.
     fn into_context(self) -> Option<String> {
@@ -235,7 +235,7 @@ impl Identified {
 ///
 /// The directories it resolves are bound ([`bind_primary_directory`]) only when its answer is
 /// kept: a discarded attempt's directory is not one the key in use resolved.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn inline_context(
     dependencies: &[CacheDependency],
     cancel: Option<&CancellationToken>,
@@ -262,7 +262,7 @@ fn inline_context(
 
 /// A binding held for an inline attempt: the selection's model set, configured directory and
 /// languages, and the directory the key resolved them to.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 struct PendingBinding {
     model: crate::core::config::TessdataModel,
     selected: Option<std::path::PathBuf>,
@@ -270,10 +270,10 @@ struct PendingBinding {
     directory: std::path::PathBuf,
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 type PendingBindings = Option<Vec<PendingBinding>>;
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 std::thread_local! {
     /// The bindings of the inline attempt running on this thread, held until it is kept.
     static PENDING_BINDINGS: std::cell::RefCell<PendingBindings> = const { std::cell::RefCell::new(None) };
@@ -281,7 +281,7 @@ std::thread_local! {
 
 /// Record that the key resolved `selection` to `directory`, or hold it for the inline attempt
 /// running on this thread.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn bind_primary_directory(selection: &super::cacheability::PrimarySelection<'_>, directory: &std::path::Path) {
     let held = PENDING_BINDINGS.with(|pending| {
         pending.borrow_mut().as_mut().map(|bindings| {
@@ -304,7 +304,7 @@ fn bind_primary_directory(selection: &super::cacheability::PrimarySelection<'_>,
 
 /// The context of requests with no orientation or PaddleOCR models: the script-retry context,
 /// then the tessdata identities, as the blocking path joins them.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn retry_and_tessdata_context(
     dependencies: &[CacheDependency],
     cancel: Option<&CancellationToken>,
@@ -320,7 +320,7 @@ fn retry_and_tessdata_context(
     Ok(Identified::Context(context))
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn paddle_fallback_requested(dependencies: &[CacheDependency]) -> bool {
     #[cfg(all(paddle_ocr, feature = "pdf"))]
     {
@@ -337,7 +337,7 @@ fn paddle_fallback_requested(dependencies: &[CacheDependency]) -> bool {
 
 /// The PaddleOCR model state of every request the image fallback may run for, or nothing when
 /// none may. Stats the model files on the caller's blocking thread; never reads or downloads.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn paddle_fallback_context(dependencies: &[CacheDependency]) -> String {
     #[cfg(all(paddle_ocr, feature = "pdf"))]
     {
@@ -365,7 +365,7 @@ fn paddle_fallback_context(dependencies: &[CacheDependency]) -> String {
 
 /// The resolved directory and model-file identity of every Tesseract selection the requests may
 /// run OCR with, or nothing when none may. `None` when a model file cannot be identified.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn tessdata_context(
     dependencies: &[CacheDependency],
     cancel: Option<&CancellationToken>,
@@ -397,7 +397,7 @@ fn tessdata_context(
 ///
 /// A platform that reports no modification time does so for every file and request, so the
 /// warning is given once per process; the results stay uncached every time.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn unidentified_model() -> Option<String> {
     static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     super::cacheability::invalidate_current();
@@ -421,7 +421,7 @@ fn unidentified_model() -> Option<String> {
 /// no directory serves yet (the engine would download its packs) is keyed on its set, languages,
 /// candidate directories and the identity of the packs already in them instead; once the packs
 /// exist the key changes, so nothing read before is served after.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[must_use]
 fn hash_tessdata_selection(
     hash: &mut blake3::Hasher,
@@ -485,7 +485,7 @@ fn hash_tessdata_selection(
 }
 
 /// Write `bytes` to `hash` behind their length, so adjacent fields cannot run together.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn frame(hash: &mut blake3::Hasher, bytes: &[u8]) {
     hash.update(&(bytes.len() as u64).to_le_bytes());
     hash.update(bytes);
@@ -494,7 +494,7 @@ fn frame(hash: &mut blake3::Hasher, bytes: &[u8]) {
 /// [`hash_tessdata_selection`] of a selection no directory serves yet: its candidate directories
 /// and the identity of the packs already in them, then its languages. Returns false when a model
 /// file cannot be identified.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[must_use]
 fn hash_unserved_selection(
     hash: &mut blake3::Hasher,
@@ -535,7 +535,7 @@ fn hash_unserved_selection(
 
 /// `directory` as the engine canonicalizes it once it exists: made absolute, its nearest
 /// existing ancestor resolved, with the rest of the path appended.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn canonical_once_created(directory: &std::path::Path) -> std::path::PathBuf {
     if let Ok(canonical) = std::fs::canonicalize(directory) {
         return canonical;
@@ -579,7 +579,7 @@ pub(crate) fn key_for_tests_in(
 
 /// The languages of the `.traineddata` files in `directory` that the wildcard expands to, sorted,
 /// as the engine lists them.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn installed_packs(directory: &std::path::Path) -> Vec<String> {
     let mut installed: Vec<String> = std::fs::read_dir(directory)
         .into_iter()
@@ -598,7 +598,7 @@ fn installed_packs(directory: &std::path::Path) -> Vec<String> {
 /// [`hash_pack_identities`](crate::ocr::processor::validation::hash_pack_identities) of
 /// `languages` in `directory`, also recorded as the identity this request's key saw, so the
 /// engine that later reads them can tell a pack swapped and restored in between.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[must_use]
 fn hash_observed_packs(hash: &mut blake3::Hasher, directory: &std::path::Path, languages: &[&str]) -> bool {
     let mut packs = blake3::Hasher::new();
@@ -615,7 +615,7 @@ fn hash_observed_packs(hash: &mut blake3::Hasher, directory: &std::path::Path, l
 }
 
 /// The vertical Japanese and Han retry models of every request, as the outer key follows them.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn script_retry_cache_context(
     dependencies: &[CacheDependency],
     cancel: Option<&CancellationToken>,
@@ -672,7 +672,7 @@ fn script_retry_cache_context(
     )))
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct ModelSelection {
     languages: Vec<String>,
@@ -687,7 +687,7 @@ struct ModelSelection {
 /// neither. The MIME types are those the built-in extractors register and their aliases, and each
 /// extracts its children only while `max_archive_depth` allows another level. Excel counts only
 /// for its OOXML types, the ones that carry embedded objects.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
     #[allow(unused_imports)]
     use crate::plugins::DocumentExtractor;
@@ -745,7 +745,7 @@ pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
 /// an input of unknown type, one whose embedded images are read, or a container whose children
 /// are, among the built-in extractors. Every model selector asks this, so none keys fewer inputs
 /// than another.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn may_run_ocr(config: &ExtractionConfig, mime: Option<&str>) -> bool {
     let Some(mime) = mime.filter(|mime| !mime.is_empty()) else {
         return true;
@@ -761,7 +761,7 @@ fn may_run_ocr(config: &ExtractionConfig, mime: Option<&str>) -> bool {
         || extracts_children(config, mime)
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 impl ModelSelection {
     /// The script-retry models of the `ocr` section and of each Tesseract pipeline stage, as the
     /// processor running that read would select them. Past the selection bound the outer cache
@@ -978,7 +978,7 @@ impl ModelSelection {
     }
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn fingerprint_models(dependencies: &[CacheDependency], cancel: Option<&CancellationToken>) -> crate::Result<String> {
     let mut revisions = std::collections::HashMap::new();
     fingerprint_models_using(dependencies, cancel, |model| {
@@ -986,7 +986,7 @@ fn fingerprint_models(dependencies: &[CacheDependency], cancel: Option<&Cancella
     })
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn fingerprint_models_using(
     dependencies: &[CacheDependency],
     cancel: Option<&CancellationToken>,
@@ -1028,7 +1028,7 @@ fn model_fingerprint(model: &ModelSelection) -> crate::Result<blake3::Hash> {
     )
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn model_fingerprint_with_reader(
     model: &ModelSelection,
     revisions: &mut std::collections::HashMap<std::path::PathBuf, blake3::Hash>,
@@ -1065,7 +1065,7 @@ fn model_fingerprint_with_reader(
     Ok(hash.finalize())
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 const MAX_MODEL_SELECTIONS: usize = 64;
 
 #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]

@@ -1947,7 +1947,7 @@ pub(crate) async fn retry_split_sparse_lines(
     image_split_line_retry::retry(backend, image_bytes, effective, cancel_token, primary).await
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn tesseract_table_page_text(
     raw: &str,
     doc: &InternalDocument,
@@ -2018,7 +2018,7 @@ fn paddle_table_page_text(
     render_covered_table_page_text(raw, &table.cells, &[], &[])
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn sparse_table_surrounding_text<'a>(
     source: &'a InternalDocument,
     table: &crate::types::extraction::BoundingBox,
@@ -2045,14 +2045,14 @@ fn sparse_table_surrounding_text<'a>(
     (!before.is_empty() || !after.is_empty()).then_some((before, after))
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn valid_sparse_table_bounds(bbox: &crate::types::extraction::BoundingBox) -> bool {
     [bbox.x0, bbox.y0, bbox.x1, bbox.y1].into_iter().all(f64::is_finite) && bbox.x0 < bbox.x1 && bbox.y0 < bbox.y1
 }
 
 // The table claim uses a word-count floor. Page text can use the row rendering only if it
 // preserves every literal token occurrence, including repeated values. ~keep
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn render_covered_table_page_text(raw: &str, cells: &[Vec<String>], before: &[&str], after: &[&str]) -> Option<String> {
     if cells.iter().flatten().any(|cell| cell.contains(['\r', '\n'])) {
         return None;
@@ -3148,7 +3148,7 @@ async fn select_rtl_retry_result(
 #[path = "image_ocr_budget.rs"]
 mod image_ocr_budget;
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[path = "image_color_threshold.rs"]
 mod image_color_threshold;
 #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
@@ -3188,10 +3188,10 @@ pub(crate) use image_paddle_fallback::{
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
 pub(crate) use ocr_page::OcrPage;
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[path = "image_photo_title.rs"]
 mod image_photo_title;
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[path = "image_table_reread.rs"]
 mod image_table_reread;
 #[cfg(feature = "ocr")]
@@ -3215,7 +3215,7 @@ pub(crate) struct SparseRetryPolicy {
     pub(crate) allow_standard_retry: bool,
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[derive(Default)]
 struct StandaloneTesseract<'a> {
     sparse_retry: Option<&'a crate::ocr::tesseract_backend::TesseractBackend>,
@@ -3224,7 +3224,7 @@ struct StandaloneTesseract<'a> {
     sparse_rows: bool,
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn standalone_table_psm(
     ocr: &crate::core::config::OcrConfig,
     output: &crate::core::config::OutputFormat,
@@ -3322,7 +3322,7 @@ pub(crate) async fn process_whole_page_ocr_with_sparse_retry(
 
 /// The first read of a page: through the standalone Tesseract policy when one applies, else as it is.
 /// Kept out of the caller's frame, which already holds every retry's state.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[cfg_attr(not(feature = "pdf"), allow(unused_variables))]
 async fn read_primary_page(
     plugins: &crate::plugins::set::PluginSet,
@@ -4024,7 +4024,7 @@ fn apply_numeric_repair_to_standalone_image_ocr(
 /// - the first pass found a table whose column rows do not hold misread dot leaders, whose detectors
 ///   already certified the rows;
 /// - the first pass shows no column structure in its word boxes.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn single_block_table_config(
     config: &ExtractionConfig,
     mime_type: &str,
@@ -4256,7 +4256,7 @@ impl ImageExtractor {
         Ok(result)
     }
 
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     async fn reread_standalone_table(
         &self,
         _content: &std::sync::Arc<Vec<u8>>,
@@ -4269,7 +4269,7 @@ impl ImageExtractor {
 
     /// The PSM 6 re-read of a standalone lattice table; returns `first` when the picture is not
     /// admitted or the re-read is not usable.
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     async fn reread_standalone_table(
         &self,
         content: &std::sync::Arc<Vec<u8>>,
@@ -4342,7 +4342,7 @@ impl ImageExtractor {
             return self.extract_with_ocr_pipeline(content, config, &pipeline).await;
         }
 
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         let (standalone_tesseract, table_tesseract, psm6_tesseract);
         #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
         let (builtin_paddle, fallback_paddle);
@@ -4358,7 +4358,7 @@ impl ImageExtractor {
                 fallback_paddle =
                     image_paddle_fallback::backend(&registry, &backend, (config, ocr_config), content, mime_type);
             }
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             {
                 let table_mode = standalone_table_psm(ocr_config, &config.output_format);
                 let sparse_retry = is_implicit_horizontal_tesseract(config.plugins(), ocr_config);
@@ -4418,7 +4418,7 @@ impl ImageExtractor {
         enable_image_ocr_elements(&mut ocr_config_with_format, include_words);
         #[cfg(not(target_arch = "wasm32"))]
         let include_tesseract_elements = is_implicit_horizontal_tesseract(config.plugins(), ocr_config);
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         let include_tesseract_elements = include_tesseract_elements
             || (config.output_format == crate::core::config::OutputFormat::Markdown && psm6_tesseract);
         #[cfg(not(target_arch = "wasm32"))]
@@ -4469,7 +4469,7 @@ impl ImageExtractor {
         );
         #[cfg(all(not(target_arch = "wasm32"), not(feature = "ocr-pipeline")))]
         let ocr_page = ocr_page::OcrPage::from(std::sync::Arc::clone(shared_content));
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         let title_source = match standalone_tesseract
             .as_deref()
             .filter(|_| image_photo_title::eligible(config, ocr_config, mime_type))
@@ -4504,7 +4504,7 @@ impl ImageExtractor {
             },
         )
         .await?;
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         let ocr_result = image_color_threshold::retry(
             standalone_tesseract.as_deref(),
             #[cfg(all(paddle_ocr, feature = "pdf"))]
@@ -4552,9 +4552,9 @@ impl ImageExtractor {
         #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
         let ocr_result = recover_tall_strips(ocr_result, content, &backend, config, ocr_config, recover_tall).await?;
 
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         let mut ocr_result = ocr_result;
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         let photo_title = Box::pin(image_photo_title::recover_if_eligible(
             title_source,
             &ocr_config_with_format,
@@ -4718,7 +4718,7 @@ impl ImageExtractor {
 
             doc.prebuilt_ocr_elements = ocr_elements;
 
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             if config.output_format == crate::core::config::OutputFormat::Markdown
                 && psm6_tesseract
                 && !has_public_ocr_structure
@@ -5610,7 +5610,7 @@ fn build_frame_image_document(images: Vec<crate::types::ExtractedImage>) -> Inte
 /// paragraph's line breaks as spaces, which would weld every row of a table with no cell
 /// structure into one line; the marker has Markdown give each row its own paragraph while
 /// Plain keeps the element's line breaks (#2503).
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn mark_leader_rows(doc: &mut InternalDocument) {
     use crate::types::internal::MARKDOWN_ROW_LINES_ATTRIBUTE;
 
@@ -6914,7 +6914,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     #[test]
     fn covered_table_page_text_requires_exact_literal_token_multiplicity() {
         let cells = vec![
@@ -6930,14 +6930,14 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     #[test]
     fn sparse_table_page_text_rejects_a_cell_that_cannot_fit_on_one_line() {
         let cells = vec![vec!["Annual\nRent".to_owned(), "14".to_owned()]];
         assert_eq!(render_covered_table_page_text("Annual Rent 14", &cells, &[], &[]), None);
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     #[test]
     fn sparse_table_context_requires_finite_nonoverlapping_bounds_in_reading_order() {
         use crate::types::extraction::BoundingBox;
@@ -6992,7 +6992,7 @@ mod tests {
         assert_eq!(ocr_config.language, vec!["jpn_vert"]);
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     #[test]
     fn table_reread_is_skipped_for_tiff_structure_layout_vertical_and_known_tables() {
         let first = image_table_reread::sample_table_document();
@@ -7036,7 +7036,7 @@ mod tests {
         assert!(single_block_table_config(&config, "image/png", &InternalDocument::default()).is_none());
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     #[test]
     fn table_reread_applies_to_a_first_read_table_garbled_by_misread_leaders() {
         let mut garbled = image_table_reread::sample_table_document();
@@ -7069,7 +7069,7 @@ mod tests {
         assert!(single_block_table_config(&ExtractionConfig::default(), "image/png", &garbled).is_some());
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     #[test]
     fn table_reread_applies_only_without_a_vlm_fallback_or_pipeline() {
         let first = image_table_reread::sample_table_document();
@@ -7097,7 +7097,7 @@ mod tests {
 
     /// A cancelled second read ends the extraction, while any other failure of it keeps the first
     /// read. The first read is a table page, so only the second read's own outcome differs.
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     #[tokio::test]
     async fn a_cancelled_table_reread_ends_the_extraction_but_a_failed_one_keeps_the_first_read() {
         let not_an_image = std::sync::Arc::new(b"not an image".to_vec());
@@ -7132,7 +7132,7 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     #[tokio::test]
     async fn the_table_reread_is_charged_to_the_optional_read_limit() {
         use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -7565,7 +7565,7 @@ mod tests {
 
     /// The plain page text of a sparse table still renders once the table sits among the
     /// paragraphs instead of after the source-image reference.
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     #[test]
     fn sparse_table_page_text_accepts_a_table_placed_among_paragraphs() {
         let source = InternalDocument {

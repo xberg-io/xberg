@@ -7,7 +7,7 @@ use super::layout_rasters_read_after_routing;
 #[cfg(feature = "ocr-pipeline")]
 use super::native_routing::OcrRoutingState;
 use super::page_model::{MarkdownLayout, NativeExtraction};
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 use super::picture_layer;
 #[cfg(all(
     test,
@@ -679,9 +679,9 @@ fn select_document(
 ) -> SelectedDocument {
     #[cfg(feature = "ocr-pipeline")]
     let selector_replacements = state.routing.results_map.as_ref();
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let filtered_replacements;
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let selector_replacements = if state.routing.picture_pages.is_empty() {
         selector_replacements
     } else {

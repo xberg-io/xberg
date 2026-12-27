@@ -749,7 +749,7 @@ pub(crate) struct OcrRasterDpi {
     requested: u32,
     actual: u32,
     budget_clamped: bool,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     pub(crate) type0_ink_loss: bool,
 }
 
@@ -931,13 +931,13 @@ fn render_pdf_ocr_page_through<T>(
             )
         })
     })?;
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     let _ = type0_ink_loss;
     let raster_dpi = OcrRasterDpi {
         requested: requested.max(1) as u32,
         actual: dpi,
         budget_clamped: dpi < requested.max(1) as u32 && (planned < requested || dpi < options.dpi),
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         type0_ink_loss,
     };
     if raster_dpi.budget_clamped {
