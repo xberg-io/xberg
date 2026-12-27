@@ -215,7 +215,7 @@ The reading is the first of these that exists:
    holds only the words that Tesseract gives a confidence of 90 or more, and no single letter. A page where fewer than
    half of the words reach 90 has no reading. The run makes this reading only for a scan that lost something or grew.
 
-A Word or PowerPoint file with pictures and no ground truth has two readings (`office`). The product reads its pictures by
+A Word, PowerPoint or OpenDocument file with pictures and no ground truth has two readings (`office`). The product reads its pictures by
 OCR, so a lost word can be a misread one:
 
 - A lost word counts when an XML part of the file holds it, or when Tesseract is sure of it on a picture (rule 6).
@@ -333,7 +333,7 @@ folder, also those that it does not need, so the next run has them too.
 - With `--scan-limit 0` the run reads no scan itself and uses the stored readings alone.
 
 `corpus-baseline.py readings --root <corpus> --out <folder>` reads every scan, and the pictures of every
-Word or PowerPoint file, that have no other reading.
+Word, PowerPoint or OpenDocument file, that have no other reading.
 It takes a PDF or an image for a scan by its extension (`SCAN_EXT`), because it runs no extraction. A second call
 goes on where the first stopped. It reads a scan again when the file, the rules, the version or the language changed.
 

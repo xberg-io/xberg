@@ -286,33 +286,99 @@ fn should_keep_a_contents_page_with_unreadable_dot_leaders_native() {
     }
 }
 
+/// Losses inside several words route to OCR even when they are not isolated single glyphs. ~keep
+#[test]
+fn should_send_a_page_with_damaged_words_to_ocr() {
+    let thresholds = OcrQualityThresholds::default();
+    let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(20);
+    let damaged = prose.replacen("committee", "comm\u{FFFD}\u{FFFD}ttee", 3);
+    let stats = NativeTextStats::compute(&damaged, &thresholds);
+    assert_eq!(stats.broken_word_count, 3);
+    assert_eq!(stats.isolated_garbage_char_count, 0);
+    assert_eq!(stats.whole_word_garbage_char_count, 0);
+    assert!(
+        stats.garbage_char_count.saturating_mul(5) < stats.non_whitespace,
+        "the losses are under a fifth of the page"
+    );
+    let decision = evaluate_native_text_for_ocr(&damaged, Some(1), &thresholds);
+    assert!(decision.fallback, "words with unreadable letters must reach OCR");
+}
+
+/// A few damaged words in long prose stay native: the page's words are mostly intact. ~keep
+#[test]
+fn should_keep_a_long_readable_page_with_a_few_damaged_words() {
+    let thresholds = OcrQualityThresholds::default();
+    let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(160);
+    let damaged = format!("{prose}{}", "comm\u{FFFD}\u{FFFD}ttee ".repeat(7));
+    let stats = NativeTextStats::compute(&damaged, &thresholds);
+    assert_eq!(stats.broken_word_count, 7);
+    assert_eq!(stats.isolated_garbage_char_count, 0);
+    assert!(stats.garbage_char_count.saturating_mul(5) < stats.non_whitespace);
+    let decision = evaluate_native_text_for_ocr(&damaged, Some(1), &thresholds);
+    assert!(!decision.fallback, "a few damaged words in long prose stay native");
+}
+
+/// A gap marker must not switch a document with two slightly damaged pages to whole-document OCR. ~keep
+#[test]
+fn should_judge_damaged_pages_individually_when_a_gap_marker_exists() {
+    let thresholds = OcrQualityThresholds::default();
+    let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(16);
+    let page = prose.replacen("committee", "comm\u{FFFD}\u{FFFD}ttee", 2);
+    let gap = LOST_SYMBOL_GLYPH_MARKER.to_string();
+    let text = format!("{page}{gap}{page}");
+    let boundaries = vec![
+        PageBoundary {
+            page_number: 1,
+            byte_start: 0,
+            byte_end: page.len(),
+        },
+        PageBoundary {
+            page_number: 2,
+            byte_start: page.len() + gap.len(),
+            byte_end: text.len(),
+        },
+    ];
+    let decision = evaluate_per_page_ocr(&text, Some(&boundaries), Some(2), &thresholds);
+    assert!(!decision.fallback);
+    assert!(decision.failing_pages.is_empty());
+}
+
 /// Lost symbol glyphs outside every page do not replace readable pages whose own text
 /// is clean and long enough to weigh the markers against it. ~keep
 #[test]
 fn should_keep_the_native_text_for_lost_symbol_glyphs_outside_the_page_boundaries() {
     let thresholds = OcrQualityThresholds::default();
     let first_page = "This first page contains reliable searchable measurements and explanatory text.";
-    let garbage = LOST_SYMBOL_GLYPH_MARKER
-        .to_string()
-        .repeat(thresholds.min_garbage_chars);
+    let marker = LOST_SYMBOL_GLYPH_MARKER.to_string();
     let second_page = "This second page also contains reliable searchable measurements and explanatory text.";
-    let text = format!("{first_page}{garbage}{second_page}");
-    let boundaries = vec![
-        PageBoundary {
-            page_number: 1,
-            byte_start: 0,
-            byte_end: first_page.len(),
-        },
-        PageBoundary {
-            page_number: 2,
-            byte_start: first_page.len() + garbage.len(),
-            byte_end: text.len(),
-        },
+    let gaps = [
+        marker.repeat(thresholds.min_garbage_chars),
+        format!(
+            "{}{} {}",
+            marker.repeat(thresholds.min_garbage_chars),
+            marker,
+            marker.repeat(thresholds.min_garbage_chars)
+        ),
     ];
+    for garbage in gaps {
+        let text = format!("{first_page}{garbage}{second_page}");
+        let boundaries = vec![
+            PageBoundary {
+                page_number: 1,
+                byte_start: 0,
+                byte_end: first_page.len(),
+            },
+            PageBoundary {
+                page_number: 2,
+                byte_start: first_page.len() + garbage.len(),
+                byte_end: text.len(),
+            },
+        ];
 
-    let decision = evaluate_per_page_ocr(&text, Some(&boundaries), Some(2), &thresholds);
+        let decision = evaluate_per_page_ocr(&text, Some(&boundaries), Some(2), &thresholds);
 
-    assert!(!decision.fallback);
-    assert!(!decision.whole_doc_failure);
-    assert!(decision.failing_pages.is_empty());
+        assert!(!decision.fallback, "{garbage:?}");
+        assert!(!decision.whole_doc_failure, "{garbage:?}");
+        assert!(decision.failing_pages.is_empty(), "{garbage:?}");
+    }
 }

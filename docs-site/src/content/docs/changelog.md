@@ -1603,6 +1603,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf,ocr:** isolated lost glyphs mark a broken layer only when they stand inside a word; standalone unreadable bullets or ticks keep the native text instead of sending a readable page to OCR (#5340).
 - **pdf,ocr:** a lost single-digit count at a table row edge still routes to OCR when other rows hold a value there, contents dot leaders stay native, and whole lost words need a 5% share (#5354, #5355).
 - **pdf:** removing a running header or footer no longer leaves its page number printed alone when the numbering restarts or an outline names the running title (#5343).
+- **pdf,ocr:** a page with lost glyphs inside a noticeable share of its words routes to OCR even when the letters are not isolated or the whole word is gone (#5344).
 - **pdf:** a hyphen at the end of a line no longer joins that line to the other column of the page.
 - **chunking:** the mark or number of a list item stays in the chunk of its text, so a chunk no longer ends in a bare `-` and takes the page of the next item (#5122).
 
