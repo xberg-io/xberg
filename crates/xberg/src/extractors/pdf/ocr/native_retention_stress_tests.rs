@@ -698,12 +698,12 @@ fn readable_page_with_lost_glyphs() -> String {
                  for every branch library after the long public meeting about the shared reading room";
     let mut page = String::new();
     for (at, word) in words.split(' ').enumerate() {
+        page.push_str(word);
+        page.push(' ');
         if at % 3 == 0 && at < 18 {
             page.push('\u{FFFD}');
             page.push(' ');
         }
-        page.push_str(word);
-        page.push(' ');
     }
     assert_eq!(page.matches('\u{FFFD}').count(), 6, "the fixture holds six markers");
     page
@@ -2088,7 +2088,7 @@ async fn a_long_marked_layer_nothing_corroborates_gives_way_to_the_short_correct
         noisy: false,
     })]);
     let pdf = blank_two_page_pdf();
-    let (_, marked_rows, _) = marked_cases().swap_remove(0);
+    let (_, marked_rows, _) = marked_cases().swap_remove(4);
     let marked = format!("{}\n", marked_rows[..20].join("\n"));
     let clean = format!("{}\n", forty_rows()[20..].join("\n"));
     let mut runs = Vec::new();
@@ -2165,7 +2165,7 @@ fn the_ink_gate_decides_whether_a_short_read_replaces_a_long_marked_layer() {
     const READ: &str = "visible invoice total";
     let thresholds = crate::core::config::OcrQualityThresholds::default();
     let config = mixed_route_config("tesseract", false);
-    let (_, marked_rows, _) = marked_cases().swap_remove(0);
+    let (_, marked_rows, _) = marked_cases().swap_remove(4);
     let marked = format!("{}\n", marked_rows[..20].join("\n"));
     let clean = format!("{}\n", forty_rows()[20..].join("\n"));
     for marked_first in [true, false] {
@@ -2263,7 +2263,7 @@ fn a_marked_page_is_judged_on_readable_text_only_in_automatic_mode_with_ink() {
 fn only_the_corroborated_marked_page_keeps_its_native_text() {
     use super::super::document::accepted_ocr_page_replacements;
     let thresholds = crate::core::config::OcrQualityThresholds::default();
-    let (_, marked, _) = marked_cases().swap_remove(0);
+    let (_, marked, _) = marked_cases().swap_remove(4);
     let page = format!("{}\n", marked[..20].join("\n"));
     let native = format!("{page}{page}");
     let boundaries = vec![
@@ -2985,10 +2985,8 @@ fn a_letter_by_letter_page_that_fails_another_clause_still_goes_to_ocr() {
     let thresholds = crate::core::config::OcrQualityThresholds::default();
     let (labels_text, labels) = letter_by_letter_labels(300);
     // Replacement characters count as garbage when the page is not judged on its readable text. ~keep
-    let native = format!(
-        "{labels_text}\n{}",
-        "\u{FFFD}".repeat(thresholds.min_garbage_chars + 10)
-    );
+    let readable = labels_text.chars().filter(|c| !c.is_whitespace()).count();
+    let native = format!("{labels_text}\n{}", "\u{FFFD}".repeat(readable / 3));
     let without = crate::core::config::OcrQualityThresholds {
         critical_fragmented_word_ratio: f64::INFINITY,
         ..thresholds.clone()

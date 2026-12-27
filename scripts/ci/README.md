@@ -215,6 +215,22 @@ The reading is the first of these that exists:
    holds only the words that Tesseract gives a confidence of 90 or more, and no single letter. A page where fewer than
    half of the words reach 90 has no reading. The run makes this reading only for a scan that lost something or grew.
 
+A Word or PowerPoint file with pictures and no ground truth has two readings (`office`). The product reads its pictures by
+OCR, so a lost word can be a misread one:
+
+- A lost word counts when an XML part of the file holds it, or when Tesseract is sure of it on a picture (rule 6).
+  Any other lost word is `UNCONFIRMED`. Every lost copy of a word of the XML parts counts, also a copy that stood on a
+  picture.
+- A lost word with a digit and a lost number always count.
+- The loss of a word that stands only on a picture stays green when Tesseract reads it with a confidence below 90, or
+  not at all.
+  In a formula, the loss of a LaTeX command, of a sign and of a name such as `a_n` stays green.
+- Tesseract reads the pictures only for a lost word that no XML part holds. `--scan-limit`, the stored
+  readings and `UNREAD-SCAN` apply as for a scan, with a picture in place of a page.
+- A file that embeds another document, a file with a part that cannot be read, and a file with an EMF, a WMF or any
+  other picture that Tesseract cannot read have no reading, so each lost word counts. A PNG beside the EMF does not
+  change that. The same holds for the other Office formats.
+
 Where a reading exists, it decides. A word that the reading lacks does not count, so a short ground truth hides it.
 A word is a run of Unicode letters, digits and underscores in NFC. There is no case folding, no word list and no length floor.
 A hyphen or soft hyphen at the end of a line joins the word to the first letter of the next non-blank line, unless that
@@ -246,7 +262,7 @@ as UTF-16 in a page of single bytes.
 A document with no reading counts all its lost words, unless OCR read it in the reference or in the new build. An OCR
 document with no reading counts none. When a document lost words and none of them counts, the run prints
 `UNCONFIRMED <path> reading=<source>: <n> lost tokens, none counted` and goes on. The source is `ground-truth`,
-`text-layer`, `source`, `tesseract` or `none`. An `UNCONFIRMED` document never fails the run and files no issue.
+`text-layer`, `source`, `tesseract`, `office` or `none`. An `UNCONFIRMED` document never fails the run and files no issue.
 
 A reading that cannot be made is no reading. If `pdftotext` times out, exits with an error or finds no PDF, the
 document has no reading, and the two rules above apply. For a failure of `tesseract` see "The time for scans". A text format that writes a character as an escape (`html`,
@@ -291,10 +307,11 @@ is not read to its end, so its lists never become the reference. The report file
 not close its issue. When the pages that were read prove a part of the losses, the report files that part, and the
 issue keeps each lost word that it recorded before.
 
-A scan with a page that Tesseract cannot read fails in the same way while it has a lost word that nothing confirms. The
-line gives the reason: the time ended before a page, or the pages that failed or timed out. The next run goes on after
-the time limit by itself, and tries a failed page once more. A page that failed in two runs is tried again only with
-another version of Tesseract, so a person accepts the change with ledger lines or with a new reference. A scan that did not change is never read and never fails.
+A scan with a page that Tesseract cannot read fails in the same way while it has a lost word, or a growth of more than
+30%, that nothing confirms. The line gives the reason: the time ended before a page, or the pages that failed or timed
+out. The next run goes on after the time limit by itself, and tries a failed page once more. A page that failed in two
+runs is tried again only with another version of Tesseract, so a person accepts the change with ledger lines or with a
+new reference. A scan that did not change is never read and never fails.
 
 #### Stored readings
 
@@ -315,7 +332,8 @@ folder, also those that it does not need, so the next run has them too.
   version. `pages` is 0 for a PDF that poppler cannot open, and the tries to count its pages stand under `0`.
 - With `--scan-limit 0` the run reads no scan itself and uses the stored readings alone.
 
-`corpus-baseline.py readings --root <corpus> --out <folder>` reads every scan that has no other reading.
+`corpus-baseline.py readings --root <corpus> --out <folder>` reads every scan, and the pictures of every
+Word or PowerPoint file, that have no other reading.
 It takes a PDF or an image for a scan by its extension (`SCAN_EXT`), because it runs no extraction. A second call
 goes on where the first stopped. It reads a scan again when the file, the rules, the version or the language changed.
 
@@ -344,8 +362,15 @@ word does, and a ledger line accepts it in the same way. `numbers/` holds the nu
 A document that prints much of its text twice prints `REPEATED <path>` and fails. The run counts the copies of each word
 of the reading that neither the reference nor the reading holds, less the words that are new to both. The document fails
 when that is more than 30% of its text. Between two builds of the public corpus, every true repeat was above 34% and
-every other document was under 25%. A document with no reading is not graded. To accept a repeat, write a ledger line
-with the word `*`, the word total of the reference and the word total now.
+every other document was under 25%. To accept a repeat, write a ledger line with the word `*`, the word total of the
+reference and the word total now.
+
+A document with no reading prints `GREW <path>` and fails when its text is more than 30% longer than in the reference.
+Examples are a DOCX with no ground truth and a scan that Tesseract cannot read. The text can stand there twice, or the
+extractor can now read more of the document. Compare the output with the document. If the new text is right, accept it
+with the same ledger line as a repeat. If the text stands there twice, it is a fault of the extractor. A `GREW` line
+files no issue. Between two builds of the public corpus that are 536 commits apart, 2 of 3,716 documents had such a
+line. A text that now has fewer than 10 words is not graded, because one to three more words can be over 30% there.
 
 The issue of a document that prints its text twice says so, also when the document loses words. After a rebaseline
 no run can show that the repeat is gone, so the issue stays open until a person closes it. A run that cannot
@@ -353,7 +378,8 @@ read the document does not change this. A scan that grew by more than the limit 
 read can hold a repeat on that page. Its issue stays open until every page is read, also when its lost words are back.
 That page can also hold the second copy itself. When the other pages show a repeat, the run therefore prints
 `UNREAD-SCAN <path> new text not confirmed` in place of `REPEATED`, and fails until a run reads the page or a
-ledger line accepts the repeat.
+ledger line accepts the repeat. It prints the same line when the text is more than 30% longer without the new words
+that the other pages hold. The same ledger line accepts that text.
 
 #### A reference from before a rule
 
@@ -373,6 +399,8 @@ that commit can be older than the run that wrote `since/`.
 #### What the check does not see
 
 - The order of the text. A document whose halves change places passes.
+- A repeat of up to 30% of the text.
+- A repeat in a document with no reading that now has fewer than 10 words.
 - A lost word of a scanned page in a PDF that has a text layer of 10 or more words: the layer is its reading.
 - A fault of Tesseract itself, because the extractor uses it too.
 
