@@ -214,6 +214,9 @@ impl FormBBoxClip {
 
     /// Whether `character`'s centre lies inside the box (in form space).
     pub(super) fn char_inside(&self, character: &TextChar) -> bool {
+        if let Some(matrix) = character.matrix {
+            return self.point_inside(character_center(character, matrix));
+        }
         let mirrored = character
             .matrix
             .is_some_and(|matrix| matrix[0] * matrix[3] - matrix[1] * matrix[2] < 0.0);
@@ -547,6 +550,33 @@ fn horizontal_char_center(span: &TextSpan, char_x: f32, width: f32) -> Point {
     Point {
         x: span.bbox.x + along * ux + across * vx,
         y: span.bbox.y + along * uy + across * vy,
+    }
+}
+
+/// Centre of a drawn glyph from its page-space origin and text rendering matrix.
+/// Horizontal runs advance along the matrix x axis and extend up its y axis;
+/// a negative font size flips both axes, and a vertical run advances down the
+/// matrix y axis from its origin with the glyph width across the x axis. ~keep
+fn character_center(character: &TextChar, matrix: [f32; 6]) -> Point {
+    let [a, b, c, d, _, _] = matrix;
+    let origin = Point {
+        x: character.origin_x,
+        y: character.origin_y,
+    };
+    let width = character.advance_width.abs();
+    let height = character.font_size.abs();
+    let (along, across) = if character.font_size > 0.0 && character.rendered_advance < 0.0 {
+        ((-c * height, -d * height), (a * width, b * width))
+    } else {
+        let flip = if character.font_size < 0.0 { -1.0 } else { 1.0 };
+        (
+            (a * width * flip, b * width * flip),
+            (c * height * flip, d * height * flip),
+        )
+    };
+    Point {
+        x: origin.x + 0.5 * (along.0 + across.0),
+        y: origin.y + 0.5 * (along.1 + across.1),
     }
 }
 
