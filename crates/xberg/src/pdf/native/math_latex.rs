@@ -268,7 +268,17 @@ fn rewrite_with_baselines(
     delimiters: Delimiters,
     baselines: &RawBaselines,
 ) -> Option<IndexedRewrite> {
-    if !has_math_font(spans) {
+    // Text drawn inside a Form XObject keeps its own drawing scope: reading it as page math
+    // joins paragraphs and pulls footnote marks into the body sentence. Its spans stay as
+    // read, as they did before the form's fonts reached the page. ~keep
+    // A page whose math fonts are all inside a Form XObject keeps its spans as read: reading
+    // them as page math joins paragraphs and pulls footnote marks into the body sentence, as
+    // they did not before the form's fonts reached the page. ~keep
+    let page_math = spans.iter().any(|span| {
+        math_font(&span.font_name).is_some()
+            && !matches!(span.mcid_scope, Some(xberg_native_pdf::structure::McidScope::Form(_)))
+    });
+    if !page_math {
         return None;
     }
     let all: Vec<Piece<'_>> = spans
