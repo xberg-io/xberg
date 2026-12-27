@@ -177,27 +177,101 @@ fn word_marker_stats(word: &str) -> (usize, usize, usize, bool) {
     (singles, markers, runs, readable)
 }
 
-/// Token shapes (line token count, token index) where a clean line carries readable letters or
-/// digits. A whole-token marker run in no such shape can be decoration, such as a contents dot
-/// leader, rather than a lost word. ~keep
+/// Whether a token is a whole number such as a table count or page number. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn content_columns(lines: &[Vec<&str>]) -> ahash::AHashSet<(usize, usize)> {
-    let mut columns = ahash::AHashSet::new();
-    for words in lines {
-        if words
-            .iter()
-            .any(|word| word.chars().any(super::super::unmapped_glyphs::is_lost_glyph))
-        {
-            continue;
-        }
-        let shape = words.len();
-        for (index, word) in words.iter().enumerate() {
-            if word.chars().any(char::is_alphanumeric) {
-                columns.insert((shape, index));
+fn is_digit_token(word: &str) -> bool {
+    !word.is_empty() && word.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Whether a clean line is a table header that names a numeric column at an edge: every word
+/// starts uppercase and holds no digit, and the edge word names a count-like column. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn header_names_numeric_column(words: &[&str], edge: usize) -> bool {
+    let Some(label) = words.get(edge) else {
+        return false;
+    };
+    let label = label.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let named = matches!(
+        label.as_str(),
+        "count"
+            | "counts"
+            | "total"
+            | "totals"
+            | "quantity"
+            | "qty"
+            | "amount"
+            | "number"
+            | "no"
+            | "value"
+            | "values"
+            | "score"
+            | "units"
+    );
+    named
+        && words.iter().all(|word| {
+            !word.chars().any(char::is_numeric)
+                && word.chars().any(char::is_alphabetic)
+                && word.chars().next().is_some_and(char::is_uppercase)
+        })
+}
+
+/// Evidence for the edge columns of a page where clean lines carry a value a lost marker at the
+/// same edge stands for. A table count column is numeric at its edge; variable-length item names
+/// do not change the edge column, so rows need not share a token count. A header naming a numeric
+/// column covers a table whose values are all lost. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+struct EdgeColumns<'a> {
+    leading_numeric: bool,
+    trailing_numeric: bool,
+    headers: Vec<Vec<&'a str>>,
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+impl<'a> EdgeColumns<'a> {
+    fn of(lines: &[Vec<&'a str>]) -> Self {
+        let mut leading_numeric = false;
+        let mut trailing_numeric = false;
+        let mut headers = Vec::new();
+        for words in lines {
+            if words
+                .iter()
+                .any(|word| word.chars().any(super::super::unmapped_glyphs::is_lost_glyph))
+            {
+                continue;
+            }
+            if words.len() >= 2 {
+                leading_numeric |= is_digit_token(words[0]);
+                trailing_numeric |= is_digit_token(words[words.len() - 1]);
+            }
+            if words.len() >= 2
+                && words.iter().all(|word| {
+                    !word.chars().any(char::is_numeric)
+                        && word.chars().any(char::is_alphabetic)
+                        && word.chars().next().is_some_and(char::is_uppercase)
+                })
+            {
+                headers.push(words.clone());
             }
         }
+        Self {
+            leading_numeric,
+            trailing_numeric,
+            headers,
+        }
     }
-    columns
+
+    fn corroborates(&self, line: &[&str], edge: usize) -> bool {
+        let numeric = if edge == 0 {
+            self.leading_numeric
+        } else {
+            self.trailing_numeric
+        };
+        numeric
+            || self
+                .headers
+                .iter()
+                .any(|header| header.len() == line.len() && header_names_numeric_column(header, edge))
+    }
 }
 
 /// Count lost-glyph markers that isolate a readable word, those that fill a whole word,
@@ -205,14 +279,14 @@ fn content_columns(lines: &[Vec<&str>]) -> ahash::AHashSet<(usize, usize)> {
 /// decoration.
 ///
 /// A standalone type-0 marker at the edge of a line with readable text is an unreadable bullet or
-/// tick unless other lines of the same shape carry content there; one between words of such a
-/// line, a lost symbol glyph, or one on a marker-only row is a lost glyph in the text. A
-/// punctuated token with no readable letters or digits is a whole word; a whole-token run in a
-/// shape where no line carries readable content is decoration. ~keep
+/// tick unless the edge is a numeric table column; one between words of such a line, a lost
+/// symbol glyph, or one on a marker-only row is a lost glyph in the text. A punctuated token with
+/// no readable letters or digits is a whole word. A bare whole-token marker run between a word and
+/// a final page number is a contents dot leader, decoration rather than a lost word. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn word_garbage_counts(text: &str) -> (usize, usize, usize, usize, usize) {
     let lines: Vec<Vec<&str>> = text.lines().map(|line| line.split_whitespace().collect()).collect();
-    let columns = content_columns(&lines);
+    let columns = EdgeColumns::of(&lines);
     let mut isolated = 0usize;
     let mut whole_word = 0usize;
     let mut broken_words = 0usize;
@@ -226,7 +300,6 @@ fn word_garbage_counts(text: &str) -> (usize, usize, usize, usize, usize) {
             if markers == 0 {
                 continue;
             }
-            let column_content = columns.contains(&(shape, index));
             if readable {
                 isolated += singles;
                 broken_words += 1;
@@ -234,25 +307,37 @@ fn word_garbage_counts(text: &str) -> (usize, usize, usize, usize, usize) {
                 let after_word = words
                     .get(index.wrapping_sub(1))
                     .is_some_and(|word| word.chars().any(char::is_alphanumeric));
-                let before_number = words
-                    .get(index + 1)
-                    .is_some_and(|word| !word.is_empty() && word.chars().all(|c| c.is_ascii_digit()));
-                let dot_leader = line_readable && !column_content && index > 0 && after_word && before_number;
+                let dot_leader = line_readable
+                    && index > 0
+                    && index + 2 == shape
+                    && after_word
+                    && is_digit_token(words[index + 1])
+                    && word.chars().all(super::super::unmapped_glyphs::is_lost_glyph);
                 if dot_leader {
                     decorative += markers;
                     decorative_runs += runs;
                 } else {
                     whole_word += markers;
                 }
-            } else if !line_readable
-                || (index > 0 && index + 1 < shape)
-                || column_content
-                || word.chars().count() > 1
-                || word
-                    .chars()
-                    .all(|c| c == super::super::unmapped_glyphs::LOST_SYMBOL_GLYPH_MARKER)
-            {
-                isolated += 1;
+            } else {
+                let edge = if index == 0 {
+                    Some(0)
+                } else if index + 1 == shape {
+                    Some(shape - 1)
+                } else {
+                    None
+                };
+                let edge_content = edge.is_some_and(|edge| columns.corroborates(words, edge));
+                if !line_readable
+                    || edge.is_none()
+                    || edge_content
+                    || word.chars().count() > 1
+                    || word
+                        .chars()
+                        .all(|c| c == super::super::unmapped_glyphs::LOST_SYMBOL_GLYPH_MARKER)
+                {
+                    isolated += 1;
+                }
             }
         }
     }
@@ -296,6 +381,7 @@ impl NativeTextStats {
             decorative_garbage_char_count,
             decorative_garbage_run_count,
         ) = word_garbage_counts(text);
+        let undecodable_count = undecodable_count.saturating_sub(decorative_garbage_char_count);
 
         let undecodable_ratio = if non_whitespace == 0 {
             0.0
