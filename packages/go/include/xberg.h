@@ -31,7 +31,7 @@
 #define XBERG_FEATURE_LATE_INTERACTION 1
 #define XBERG_FEATURE_LATE_INTERACTION_PRESETS 1
 #define XBERG_FEATURE_LAYOUT_DETECTION 1
-#define XBERG_FEATURE_LAYOUT_TYPES 1
+#define XBERG_FEATURE_LAYOUT_DETECTION_TYPES 1
 #define XBERG_FEATURE_LITER_LLM 1
 #define XBERG_FEATURE_MARKDOWN_FOOTNOTES 1
 #define XBERG_FEATURE_MCP 1
@@ -40,8 +40,9 @@
 #define XBERG_FEATURE_NER_LLM 1
 #define XBERG_FEATURE_NER_ONNX 1
 #define XBERG_FEATURE_OCR 1
+#define XBERG_FEATURE_OCR_PADDLE 1
+#define XBERG_FEATURE_OCR_SCEPTRE 1
 #define XBERG_FEATURE_OFFICE 1
-#define XBERG_FEATURE_PADDLE_OCR 1
 #define XBERG_FEATURE_PDF 1
 #define XBERG_FEATURE_PRESETS 1
 #define XBERG_FEATURE_QR_CODES 1
@@ -51,7 +52,6 @@
 #define XBERG_FEATURE_REDACTION_REHYDRATE 1
 #define XBERG_FEATURE_RERANKER 1
 #define XBERG_FEATURE_RERANKER_PRESETS 1
-#define XBERG_FEATURE_SCEPTRE_OCR 1
 #define XBERG_FEATURE_SPARSE_EMBEDDINGS 1
 #define XBERG_FEATURE_SPARSE_EMBEDDING_PRESETS 1
 #define XBERG_FEATURE_STATIC_EMBEDDINGS 1
@@ -2415,7 +2415,7 @@ typedef struct XBERGRakeParams XBERGRakeParams;
  * Pre-computed table markdown for a table detection region.
  *
  * Produced by the TATR-based table structure recognizer and surfaced as part of
- * layout-aware OCR results.  The struct lives here (under `layout-types`, pure-Rust)
+ * layout-aware OCR results.  The struct lives here (under `layout-detection-types`, pure-Rust)
  * so that consumers who do not enable `layout-detection` (ORT) can still reference
  * the type in their own code.
  */
@@ -4669,7 +4669,7 @@ uint32_t xberg_audio_metadata_bitrate(XbergHandle handle);
  */
 int32_t xberg_audio_metadata_has_bitrate(XbergHandle handle);
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Create a `BBox` from a JSON string. Returns null on failure.
  * # Safety
@@ -4679,7 +4679,7 @@ int32_t xberg_audio_metadata_has_bitrate(XbergHandle handle);
 XbergHandle xberg_b_box_from_json(const char *json);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Serialize a `BBox` to a JSON string. Returns null on failure.
  * # Safety
@@ -4689,7 +4689,7 @@ XbergHandle xberg_b_box_from_json(const char *json);
 char *xberg_b_box_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Free a `BBox` handle.
  * # Safety
@@ -4698,7 +4698,7 @@ char *xberg_b_box_to_json(XbergHandle handle);
 void xberg_b_box_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `x1` field from a `BBox`.
  * # Safety
@@ -4707,7 +4707,7 @@ void xberg_b_box_free(XbergHandle handle);
 float xberg_b_box_x1(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `y1` field from a `BBox`.
  * # Safety
@@ -4716,7 +4716,7 @@ float xberg_b_box_x1(XbergHandle handle);
 float xberg_b_box_y1(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `x2` field from a `BBox`.
  * # Safety
@@ -4725,7 +4725,7 @@ float xberg_b_box_y1(XbergHandle handle);
 float xberg_b_box_x2(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `y2` field from a `BBox`.
  * # Safety
@@ -8244,7 +8244,7 @@ uintptr_t xberg_dbf_metadata_fields_len(XbergHandle handle);
  */
 XbergHandle xberg_dbf_metadata_fields_get(XbergHandle handle, uintptr_t index);
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Create a `DeepseekOcrBackendOptions` from a JSON string. Returns null on failure.
  * # Safety
@@ -8254,7 +8254,7 @@ XbergHandle xberg_dbf_metadata_fields_get(XbergHandle handle, uintptr_t index);
 XbergHandle xberg_deepseek_ocr_backend_options_from_json(const char *json);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Serialize a `DeepseekOcrBackendOptions` to a JSON string. Returns null on failure.
  * # Safety
@@ -8264,7 +8264,7 @@ XbergHandle xberg_deepseek_ocr_backend_options_from_json(const char *json);
 char *xberg_deepseek_ocr_backend_options_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Free a `DeepseekOcrBackendOptions` handle.
  * # Safety
@@ -8273,7 +8273,7 @@ char *xberg_deepseek_ocr_backend_options_to_json(XbergHandle handle);
 void xberg_deepseek_ocr_backend_options_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `model_path` field from a `DeepseekOcrBackendOptions`.
  * A non-null returned pointer is owned by the caller.
@@ -8284,7 +8284,7 @@ void xberg_deepseek_ocr_backend_options_free(XbergHandle handle);
 char *xberg_deepseek_ocr_backend_options_model_path(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `model_id` field from a `DeepseekOcrBackendOptions`.
  * A non-null returned pointer is owned by the caller.
@@ -8295,7 +8295,7 @@ char *xberg_deepseek_ocr_backend_options_model_path(XbergHandle handle);
 char *xberg_deepseek_ocr_backend_options_model_id(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `hf_revision` field from a `DeepseekOcrBackendOptions`.
  * A non-null returned pointer is owned by the caller.
@@ -8306,7 +8306,7 @@ char *xberg_deepseek_ocr_backend_options_model_id(XbergHandle handle);
 char *xberg_deepseek_ocr_backend_options_hf_revision(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `cache_dir` field from a `DeepseekOcrBackendOptions`.
  * A non-null returned pointer is owned by the caller.
@@ -8317,7 +8317,7 @@ char *xberg_deepseek_ocr_backend_options_hf_revision(XbergHandle handle);
 char *xberg_deepseek_ocr_backend_options_cache_dir(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `device` field from a `DeepseekOcrBackendOptions`.
  * A non-null returned handle is owned by the caller.
@@ -8328,7 +8328,7 @@ char *xberg_deepseek_ocr_backend_options_cache_dir(XbergHandle handle);
 XbergHandle xberg_deepseek_ocr_backend_options_device(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `version` field from a `DeepseekOcrBackendOptions`.
  * # Safety
@@ -8337,7 +8337,7 @@ XbergHandle xberg_deepseek_ocr_backend_options_device(XbergHandle handle);
 uint32_t xberg_deepseek_ocr_backend_options_version(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Report whether the `version` field on a `DeepseekOcrBackendOptions` is `Some`.
  *
@@ -8352,7 +8352,7 @@ uint32_t xberg_deepseek_ocr_backend_options_version(XbergHandle handle);
 int32_t xberg_deepseek_ocr_backend_options_has_version(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `dtype` field from a `DeepseekOcrBackendOptions`.
  * A non-null returned handle is owned by the caller.
@@ -8414,7 +8414,7 @@ char *xberg_detect_response_mime_type(XbergHandle handle);
 char *xberg_detect_response_filename(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Create a `DetectionResult` from a JSON string. Returns null on failure.
  * # Safety
@@ -8424,7 +8424,7 @@ char *xberg_detect_response_filename(XbergHandle handle);
 XbergHandle xberg_detection_result_from_json(const char *json);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Serialize a `DetectionResult` to a JSON string. Returns null on failure.
  * # Safety
@@ -8434,7 +8434,7 @@ XbergHandle xberg_detection_result_from_json(const char *json);
 char *xberg_detection_result_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Free a `DetectionResult` handle.
  * # Safety
@@ -8443,7 +8443,7 @@ char *xberg_detection_result_to_json(XbergHandle handle);
 void xberg_detection_result_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `page_width` field from a `DetectionResult`.
  * # Safety
@@ -8452,7 +8452,7 @@ void xberg_detection_result_free(XbergHandle handle);
 uint32_t xberg_detection_result_page_width(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `page_height` field from a `DetectionResult`.
  * # Safety
@@ -8461,7 +8461,7 @@ uint32_t xberg_detection_result_page_width(XbergHandle handle);
 uint32_t xberg_detection_result_page_height(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `detections` field from a `DetectionResult`.
  * A non-null returned pointer is owned by the caller.
@@ -8489,7 +8489,7 @@ uintptr_t xberg_detection_result_detections_len(XbergHandle handle);
  */
 XbergHandle xberg_detection_result_detections_get(XbergHandle handle, uintptr_t index);
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `deformation` field from a `DetectionResult`.
  * A non-null returned handle is owned by the caller.
@@ -15011,7 +15011,7 @@ char *xberg_geo_tiff_metadata_transformation(XbergHandle handle);
  */
 XbergHandle xberg_geo_tiff_metadata_bounds(XbergHandle handle);
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Create a `GlmOcrBackendOptions` from a JSON string. Returns null on failure.
  * # Safety
@@ -15021,7 +15021,7 @@ XbergHandle xberg_geo_tiff_metadata_bounds(XbergHandle handle);
 XbergHandle xberg_glm_ocr_backend_options_from_json(const char *json);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Serialize a `GlmOcrBackendOptions` to a JSON string. Returns null on failure.
  * # Safety
@@ -15031,7 +15031,7 @@ XbergHandle xberg_glm_ocr_backend_options_from_json(const char *json);
 char *xberg_glm_ocr_backend_options_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Free a `GlmOcrBackendOptions` handle.
  * # Safety
@@ -15040,7 +15040,7 @@ char *xberg_glm_ocr_backend_options_to_json(XbergHandle handle);
 void xberg_glm_ocr_backend_options_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `task` field from a `GlmOcrBackendOptions`.
  * A non-null returned handle is owned by the caller.
@@ -15051,7 +15051,7 @@ void xberg_glm_ocr_backend_options_free(XbergHandle handle);
 XbergHandle xberg_glm_ocr_backend_options_task(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `device` field from a `GlmOcrBackendOptions`.
  * A non-null returned handle is owned by the caller.
@@ -15062,7 +15062,7 @@ XbergHandle xberg_glm_ocr_backend_options_task(XbergHandle handle);
 XbergHandle xberg_glm_ocr_backend_options_device(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `layout_mode` field from a `GlmOcrBackendOptions`.
  * A non-null returned handle is owned by the caller.
@@ -15073,7 +15073,7 @@ XbergHandle xberg_glm_ocr_backend_options_device(XbergHandle handle);
 XbergHandle xberg_glm_ocr_backend_options_layout_mode(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `enable_chart_understanding` field from a `GlmOcrBackendOptions`.
  * # Safety
@@ -15082,7 +15082,7 @@ XbergHandle xberg_glm_ocr_backend_options_layout_mode(XbergHandle handle);
 int32_t xberg_glm_ocr_backend_options_enable_chart_understanding(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Report whether the `enable_chart_understanding` field on a `GlmOcrBackendOptions` is `Some`.
  *
@@ -15097,7 +15097,7 @@ int32_t xberg_glm_ocr_backend_options_enable_chart_understanding(XbergHandle han
 int32_t xberg_glm_ocr_backend_options_has_enable_chart_understanding(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `cache_dir` field from a `GlmOcrBackendOptions`.
  * A non-null returned pointer is owned by the caller.
@@ -17588,7 +17588,7 @@ uintptr_t xberg_late_interaction_preset_dim(XbergHandle handle);
  */
 char *xberg_late_interaction_preset_description(XbergHandle handle);
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Create a `LayoutDetection` from a JSON string. Returns null on failure.
  * # Safety
@@ -17598,7 +17598,7 @@ char *xberg_late_interaction_preset_description(XbergHandle handle);
 XbergHandle xberg_layout_detection_from_json(const char *json);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Serialize a `LayoutDetection` to a JSON string. Returns null on failure.
  * # Safety
@@ -17608,7 +17608,7 @@ XbergHandle xberg_layout_detection_from_json(const char *json);
 char *xberg_layout_detection_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Free a `LayoutDetection` handle.
  * # Safety
@@ -17617,7 +17617,7 @@ char *xberg_layout_detection_to_json(XbergHandle handle);
 void xberg_layout_detection_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `class_name` field from a `LayoutDetection`.
  * A non-null returned handle is owned by the caller.
@@ -17628,7 +17628,7 @@ void xberg_layout_detection_free(XbergHandle handle);
 XbergHandle xberg_layout_detection_class_name(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `confidence` field from a `LayoutDetection`.
  * # Safety
@@ -17637,7 +17637,7 @@ XbergHandle xberg_layout_detection_class_name(XbergHandle handle);
 float xberg_layout_detection_confidence(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `bbox` field from a `LayoutDetection`.
  * A non-null returned handle is owned by the caller.
@@ -17648,7 +17648,7 @@ float xberg_layout_detection_confidence(XbergHandle handle);
 XbergHandle xberg_layout_detection_bbox(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `quad` field from a `LayoutDetection`.
  * A non-null returned pointer is owned by the caller.
@@ -21438,7 +21438,7 @@ XbergHandle xberg_paddle_ocr_config_with_model_version(XbergHandle this_, const 
  */
 XbergHandle xberg_paddle_ocr_config_default(void);
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Create a `PaddleOcrVlBackendOptions` from a JSON string. Returns null on failure.
  * # Safety
@@ -21448,7 +21448,7 @@ XbergHandle xberg_paddle_ocr_config_default(void);
 XbergHandle xberg_paddle_ocr_vl_backend_options_from_json(const char *json);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Serialize a `PaddleOcrVlBackendOptions` to a JSON string. Returns null on failure.
  * # Safety
@@ -21458,7 +21458,7 @@ XbergHandle xberg_paddle_ocr_vl_backend_options_from_json(const char *json);
 char *xberg_paddle_ocr_vl_backend_options_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Free a `PaddleOcrVlBackendOptions` handle.
  * # Safety
@@ -21467,7 +21467,7 @@ char *xberg_paddle_ocr_vl_backend_options_to_json(XbergHandle handle);
 void xberg_paddle_ocr_vl_backend_options_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `task` field from a `PaddleOcrVlBackendOptions`.
  * A non-null returned handle is owned by the caller.
@@ -21478,7 +21478,7 @@ void xberg_paddle_ocr_vl_backend_options_free(XbergHandle handle);
 XbergHandle xberg_paddle_ocr_vl_backend_options_task(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `model_path` field from a `PaddleOcrVlBackendOptions`.
  * A non-null returned pointer is owned by the caller.
@@ -21489,7 +21489,7 @@ XbergHandle xberg_paddle_ocr_vl_backend_options_task(XbergHandle handle);
 char *xberg_paddle_ocr_vl_backend_options_model_path(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `model_id` field from a `PaddleOcrVlBackendOptions`.
  * A non-null returned pointer is owned by the caller.
@@ -21500,7 +21500,7 @@ char *xberg_paddle_ocr_vl_backend_options_model_path(XbergHandle handle);
 char *xberg_paddle_ocr_vl_backend_options_model_id(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `hf_revision` field from a `PaddleOcrVlBackendOptions`.
  * A non-null returned pointer is owned by the caller.
@@ -21511,7 +21511,7 @@ char *xberg_paddle_ocr_vl_backend_options_model_id(XbergHandle handle);
 char *xberg_paddle_ocr_vl_backend_options_hf_revision(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `cache_dir` field from a `PaddleOcrVlBackendOptions`.
  * A non-null returned pointer is owned by the caller.
@@ -21522,7 +21522,7 @@ char *xberg_paddle_ocr_vl_backend_options_hf_revision(XbergHandle handle);
 char *xberg_paddle_ocr_vl_backend_options_cache_dir(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `device` field from a `PaddleOcrVlBackendOptions`.
  * A non-null returned handle is owned by the caller.
@@ -21987,7 +21987,7 @@ uintptr_t xberg_page_content_viewports_len(XbergHandle handle);
  */
 XbergHandle xberg_page_content_viewports_get(XbergHandle handle, uintptr_t index);
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Create a `PageDeformation` from a JSON string. Returns null on failure.
  * # Safety
@@ -21997,7 +21997,7 @@ XbergHandle xberg_page_content_viewports_get(XbergHandle handle, uintptr_t index
 XbergHandle xberg_page_deformation_from_json(const char *json);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Serialize a `PageDeformation` to a JSON string. Returns null on failure.
  * # Safety
@@ -22007,7 +22007,7 @@ XbergHandle xberg_page_deformation_from_json(const char *json);
 char *xberg_page_deformation_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Free a `PageDeformation` handle.
  * # Safety
@@ -22016,7 +22016,7 @@ char *xberg_page_deformation_to_json(XbergHandle handle);
 void xberg_page_deformation_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `roll_degrees` field from a `PageDeformation`.
  * # Safety
@@ -22025,7 +22025,7 @@ void xberg_page_deformation_free(XbergHandle handle);
 float xberg_page_deformation_roll_degrees(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `quadrant_confidence` field from a `PageDeformation`.
  * # Safety
@@ -22034,7 +22034,7 @@ float xberg_page_deformation_roll_degrees(XbergHandle handle);
 float xberg_page_deformation_quadrant_confidence(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `shear_degrees` field from a `PageDeformation`.
  * # Safety
@@ -22043,7 +22043,7 @@ float xberg_page_deformation_quadrant_confidence(XbergHandle handle);
 float xberg_page_deformation_shear_degrees(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `keystone_x` field from a `PageDeformation`.
  * # Safety
@@ -22052,7 +22052,7 @@ float xberg_page_deformation_shear_degrees(XbergHandle handle);
 float xberg_page_deformation_keystone_x(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `keystone_y` field from a `PageDeformation`.
  * # Safety
@@ -23782,7 +23782,7 @@ uintptr_t xberg_plan_region_config_max_segments(XbergHandle handle);
  */
 XbergHandle xberg_plan_region_config_default(void);
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Create a `Point2D` from a JSON string. Returns null on failure.
  * # Safety
@@ -23792,7 +23792,7 @@ XbergHandle xberg_plan_region_config_default(void);
 XbergHandle xberg_point2_d_from_json(const char *json);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Serialize a `Point2D` to a JSON string. Returns null on failure.
  * # Safety
@@ -23802,7 +23802,7 @@ XbergHandle xberg_point2_d_from_json(const char *json);
 char *xberg_point2_d_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Free a `Point2D` handle.
  * # Safety
@@ -23811,7 +23811,7 @@ char *xberg_point2_d_to_json(XbergHandle handle);
 void xberg_point2_d_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `x` field from a `Point2D`.
  * # Safety
@@ -23820,7 +23820,7 @@ void xberg_point2_d_free(XbergHandle handle);
 float xberg_point2_d_x(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `y` field from a `Point2D`.
  * # Safety
@@ -24765,7 +24765,7 @@ uintptr_t xberg_rake_params_max_words_per_phrase(XbergHandle handle);
 XbergHandle xberg_rake_params_default(void);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Create a `RecognizedTable` from a JSON string. Returns null on failure.
  * # Safety
@@ -24775,7 +24775,7 @@ XbergHandle xberg_rake_params_default(void);
 XbergHandle xberg_recognized_table_from_json(const char *json);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Serialize a `RecognizedTable` to a JSON string. Returns null on failure.
  * # Safety
@@ -24785,7 +24785,7 @@ XbergHandle xberg_recognized_table_from_json(const char *json);
 char *xberg_recognized_table_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Free a `RecognizedTable` handle.
  * # Safety
@@ -24794,7 +24794,7 @@ char *xberg_recognized_table_to_json(XbergHandle handle);
 void xberg_recognized_table_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `detection_bbox` field from a `RecognizedTable`.
  * A non-null returned handle is owned by the caller.
@@ -24805,7 +24805,7 @@ void xberg_recognized_table_free(XbergHandle handle);
 XbergHandle xberg_recognized_table_detection_bbox(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `cells` field from a `RecognizedTable`.
  * A non-null returned pointer is owned by the caller.
@@ -24816,7 +24816,7 @@ XbergHandle xberg_recognized_table_detection_bbox(XbergHandle handle);
 char *xberg_recognized_table_cells(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `markdown` field from a `RecognizedTable`.
  * A non-null returned pointer is owned by the caller.
@@ -28336,7 +28336,7 @@ XbergHandle xberg_tree_sitter_process_config_content_mode(XbergHandle handle);
  */
 XbergHandle xberg_tree_sitter_process_config_default(void);
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Create a `TrocrBackendOptions` from a JSON string. Returns null on failure.
  * # Safety
@@ -28346,7 +28346,7 @@ XbergHandle xberg_tree_sitter_process_config_default(void);
 XbergHandle xberg_trocr_backend_options_from_json(const char *json);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Serialize a `TrocrBackendOptions` to a JSON string. Returns null on failure.
  * # Safety
@@ -28356,7 +28356,7 @@ XbergHandle xberg_trocr_backend_options_from_json(const char *json);
 char *xberg_trocr_backend_options_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Free a `TrocrBackendOptions` handle.
  * # Safety
@@ -28365,7 +28365,7 @@ char *xberg_trocr_backend_options_to_json(XbergHandle handle);
 void xberg_trocr_backend_options_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `variant` field from a `TrocrBackendOptions`.
  * A non-null returned handle is owned by the caller.
@@ -28376,7 +28376,7 @@ void xberg_trocr_backend_options_free(XbergHandle handle);
 XbergHandle xberg_trocr_backend_options_variant(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `device` field from a `TrocrBackendOptions`.
  * A non-null returned handle is owned by the caller.
@@ -28387,7 +28387,7 @@ XbergHandle xberg_trocr_backend_options_variant(XbergHandle handle);
 XbergHandle xberg_trocr_backend_options_device(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `cache_dir` field from a `TrocrBackendOptions`.
  * A non-null returned pointer is owned by the caller.
@@ -28398,7 +28398,7 @@ XbergHandle xberg_trocr_backend_options_device(XbergHandle handle);
 char *xberg_trocr_backend_options_cache_dir(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `hf_revision` field from a `TrocrBackendOptions`.
  * A non-null returned pointer is owned by the caller.
@@ -28409,7 +28409,7 @@ char *xberg_trocr_backend_options_cache_dir(XbergHandle handle);
 char *xberg_trocr_backend_options_hf_revision(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Get the `full_page` field from a `TrocrBackendOptions`.
  * # Safety
@@ -28418,7 +28418,7 @@ char *xberg_trocr_backend_options_hf_revision(XbergHandle handle);
 int32_t xberg_trocr_backend_options_full_page(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Report whether the `full_page` field on a `TrocrBackendOptions` is `Some`.
  *
@@ -28874,7 +28874,7 @@ char *xberg_vector_subpath_segments(XbergHandle handle);
  */
 int32_t xberg_vector_subpath_closed(XbergHandle handle);
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Create a `VlmRegionConfig` from a JSON string. Returns null on failure.
  * # Safety
@@ -28884,7 +28884,7 @@ int32_t xberg_vector_subpath_closed(XbergHandle handle);
 XbergHandle xberg_vlm_region_config_from_json(const char *json);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Serialize a `VlmRegionConfig` to a JSON string. Returns null on failure.
  * # Safety
@@ -28894,7 +28894,7 @@ XbergHandle xberg_vlm_region_config_from_json(const char *json);
 char *xberg_vlm_region_config_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Free a `VlmRegionConfig` handle.
  * # Safety
@@ -28903,7 +28903,7 @@ char *xberg_vlm_region_config_to_json(XbergHandle handle);
 void xberg_vlm_region_config_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `tables` field from a `VlmRegionConfig`.
  * # Safety
@@ -28912,7 +28912,7 @@ void xberg_vlm_region_config_free(XbergHandle handle);
 int32_t xberg_vlm_region_config_tables(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `figures` field from a `VlmRegionConfig`.
  * # Safety
@@ -28921,7 +28921,7 @@ int32_t xberg_vlm_region_config_tables(XbergHandle handle);
 int32_t xberg_vlm_region_config_figures(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `table_prompt` field from a `VlmRegionConfig`.
  * A non-null returned pointer is owned by the caller.
@@ -28932,7 +28932,7 @@ int32_t xberg_vlm_region_config_figures(XbergHandle handle);
 char *xberg_vlm_region_config_table_prompt(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Get the `formula_prompt` field from a `VlmRegionConfig`.
  * A non-null returned pointer is owned by the caller.
@@ -28943,7 +28943,7 @@ char *xberg_vlm_region_config_table_prompt(XbergHandle handle);
 char *xberg_vlm_region_config_formula_prompt(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
@@ -31047,7 +31047,7 @@ char *xberg_browser_wait_to_json(XbergHandle handle);
  */
 char *xberg_browser_wait_to_string(XbergHandle handle);
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Free a `CandleDeepseekOcrDtype` handle.
  * # Safety
@@ -31056,7 +31056,7 @@ char *xberg_browser_wait_to_string(XbergHandle handle);
 void xberg_candle_deepseek_ocr_dtype_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Serialize a `CandleDeepseekOcrDtype` to a JSON string. Returns null on failure.
  * # Safety
@@ -31066,7 +31066,7 @@ void xberg_candle_deepseek_ocr_dtype_free(XbergHandle handle);
 char *xberg_candle_deepseek_ocr_dtype_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Render a `CandleDeepseekOcrDtype` as its string representation
  * (the unit-variant name as serialized by serde — e.g. `"completed"`,
@@ -31078,7 +31078,7 @@ char *xberg_candle_deepseek_ocr_dtype_to_json(XbergHandle handle);
 char *xberg_candle_deepseek_ocr_dtype_to_string(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Free a `CandleDevicePreference` handle.
  * # Safety
@@ -31087,7 +31087,7 @@ char *xberg_candle_deepseek_ocr_dtype_to_string(XbergHandle handle);
 void xberg_candle_device_preference_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Serialize a `CandleDevicePreference` to a JSON string. Returns null on failure.
  * # Safety
@@ -31097,7 +31097,7 @@ void xberg_candle_device_preference_free(XbergHandle handle);
 char *xberg_candle_device_preference_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Render a `CandleDevicePreference` as its string representation
  * (the unit-variant name as serialized by serde — e.g. `"completed"`,
@@ -31109,7 +31109,7 @@ char *xberg_candle_device_preference_to_json(XbergHandle handle);
 char *xberg_candle_device_preference_to_string(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Free a `CandleTrocrVariant` handle.
  * # Safety
@@ -31118,7 +31118,7 @@ char *xberg_candle_device_preference_to_string(XbergHandle handle);
 void xberg_candle_trocr_variant_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Serialize a `CandleTrocrVariant` to a JSON string. Returns null on failure.
  * # Safety
@@ -31128,7 +31128,7 @@ void xberg_candle_trocr_variant_free(XbergHandle handle);
 char *xberg_candle_trocr_variant_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Render a `CandleTrocrVariant` as its string representation
  * (the unit-variant name as serialized by serde — e.g. `"completed"`,
@@ -31697,7 +31697,7 @@ char *xberg_format_metadata_to_json(XbergHandle handle);
  */
 char *xberg_format_metadata_to_string(XbergHandle handle);
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Free a `FormulaModel` handle.
  * # Safety
@@ -31706,7 +31706,7 @@ char *xberg_format_metadata_to_string(XbergHandle handle);
 void xberg_formula_model_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Serialize a `FormulaModel` to a JSON string. Returns null on failure.
  * # Safety
@@ -31716,7 +31716,7 @@ void xberg_formula_model_free(XbergHandle handle);
 char *xberg_formula_model_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Render a `FormulaModel` as its string representation
  * (the unit-variant name as serialized by serde — e.g. `"completed"`,
@@ -31728,7 +31728,7 @@ char *xberg_formula_model_to_json(XbergHandle handle);
 char *xberg_formula_model_to_string(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Free a `GlmOcrLayoutMode` handle.
  * # Safety
@@ -31737,7 +31737,7 @@ char *xberg_formula_model_to_string(XbergHandle handle);
 void xberg_glm_ocr_layout_mode_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Serialize a `GlmOcrLayoutMode` to a JSON string. Returns null on failure.
  * # Safety
@@ -31747,7 +31747,7 @@ void xberg_glm_ocr_layout_mode_free(XbergHandle handle);
 char *xberg_glm_ocr_layout_mode_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Render a `GlmOcrLayoutMode` as its string representation
  * (the unit-variant name as serialized by serde — e.g. `"completed"`,
@@ -31759,7 +31759,7 @@ char *xberg_glm_ocr_layout_mode_to_json(XbergHandle handle);
 char *xberg_glm_ocr_layout_mode_to_string(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Free a `GlmOcrTaskKind` handle.
  * # Safety
@@ -31768,7 +31768,7 @@ char *xberg_glm_ocr_layout_mode_to_string(XbergHandle handle);
 void xberg_glm_ocr_task_kind_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Serialize a `GlmOcrTaskKind` to a JSON string. Returns null on failure.
  * # Safety
@@ -31778,7 +31778,7 @@ void xberg_glm_ocr_task_kind_free(XbergHandle handle);
 char *xberg_glm_ocr_task_kind_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Render a `GlmOcrTaskKind` as its string representation
  * (the unit-variant name as serialized by serde — e.g. `"completed"`,
@@ -32018,7 +32018,7 @@ char *xberg_late_interaction_model_type_to_json(XbergHandle handle);
  */
 char *xberg_late_interaction_model_type_to_string(XbergHandle handle);
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Free a `LayoutClass` handle.
  * # Safety
@@ -32027,7 +32027,7 @@ char *xberg_late_interaction_model_type_to_string(XbergHandle handle);
 void xberg_layout_class_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Serialize a `LayoutClass` to a JSON string. Returns null on failure.
  * # Safety
@@ -32037,7 +32037,7 @@ void xberg_layout_class_free(XbergHandle handle);
 char *xberg_layout_class_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Render a `LayoutClass` as its string representation
  * (the unit-variant name as serialized by serde — e.g. `"completed"`,
@@ -32345,7 +32345,7 @@ char *xberg_paddle_inference_backend_to_json(XbergHandle handle);
  */
 char *xberg_paddle_inference_backend_to_string(XbergHandle handle);
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Free a `PaddleOcrVlTaskKind` handle.
  * # Safety
@@ -32354,7 +32354,7 @@ char *xberg_paddle_inference_backend_to_string(XbergHandle handle);
 void xberg_paddle_ocr_vl_task_kind_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Serialize a `PaddleOcrVlTaskKind` to a JSON string. Returns null on failure.
  * # Safety
@@ -32364,7 +32364,7 @@ void xberg_paddle_ocr_vl_task_kind_free(XbergHandle handle);
 char *xberg_paddle_ocr_vl_task_kind_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_CANDLE_OCR)
+#if defined(XBERG_FEATURE_OCR_CANDLE)
 /**
  * Render a `PaddleOcrVlTaskKind` as its string representation
  * (the unit-variant name as serialized by serde — e.g. `"completed"`,
@@ -32876,7 +32876,7 @@ char *xberg_table_model_to_json(XbergHandle handle);
  */
 char *xberg_table_model_to_string(XbergHandle handle);
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Free a `TableOverlapPreference` handle.
  * # Safety
@@ -32885,7 +32885,7 @@ char *xberg_table_model_to_string(XbergHandle handle);
 void xberg_table_overlap_preference_free(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Serialize a `TableOverlapPreference` to a JSON string. Returns null on failure.
  * # Safety
@@ -32895,7 +32895,7 @@ void xberg_table_overlap_preference_free(XbergHandle handle);
 char *xberg_table_overlap_preference_to_json(XbergHandle handle);
 #endif
 
-#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+#if defined(XBERG_FEATURE_LAYOUT_DETECTION_TYPES)
 /**
  * Render a `TableOverlapPreference` as its string representation
  * (the unit-variant name as serialized by serde — e.g. `"completed"`,

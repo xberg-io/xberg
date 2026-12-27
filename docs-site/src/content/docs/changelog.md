@@ -321,6 +321,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### Build and platforms
 
+- Cargo features for PaddleOCR, Sceptre, Candle OCR, and layout detection use capability-first names. Update builds using the [migration table](https://docs.xberg.io/migration/from-xberg-v1/#cargo-feature-names). (#5086)
+
 - Cargo features `tesseract-dynamic` and `bundle-tessdata-eng` are now `ocr-tesseract-dynamic` and `ocr-tesseract-bundled-eng`. See the [migration guide](https://docs.xberg.io/migration/from-xberg-v1/#cargo-feature-names). (#5086)
 
 - **rust:** the minimum supported Rust version is 1.100. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#platforms-and-onnx-runtime))

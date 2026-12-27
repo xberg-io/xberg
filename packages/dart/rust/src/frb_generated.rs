@@ -1707,6 +1707,7 @@ fn wire__crate__create_auth_config_from_json_impl(
     )
 }
 #[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 fn wire__crate__create_b_box_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2017,6 +2018,7 @@ fn wire__crate__create_call_mode_from_json_impl(
     )
 }
 #[cfg(feature = "candle-ocr")]
+#[cfg(feature = "ocr-candle")]
 fn wire__crate__create_candle_deepseek_ocr_dtype_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2046,6 +2048,7 @@ fn wire__crate__create_candle_deepseek_ocr_dtype_from_json_impl(
     )
 }
 #[cfg(feature = "candle-ocr")]
+#[cfg(feature = "ocr-candle")]
 fn wire__crate__create_candle_device_preference_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2075,6 +2078,7 @@ fn wire__crate__create_candle_device_preference_from_json_impl(
     )
 }
 #[cfg(feature = "candle-ocr")]
+#[cfg(feature = "ocr-candle")]
 fn wire__crate__create_candle_trocr_variant_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3169,6 +3173,7 @@ fn wire__crate__create_dbf_metadata_from_json_impl(
     )
 }
 #[cfg(feature = "candle-ocr")]
+#[cfg(feature = "ocr-candle")]
 fn wire__crate__create_deepseek_ocr_backend_options_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3227,6 +3232,7 @@ fn wire__crate__create_detect_response_from_json_impl(
     )
 }
 #[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 fn wire__crate__create_detection_result_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -5016,6 +5022,7 @@ fn wire__crate__create_formula_from_json_impl(
     )
 }
 #[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 fn wire__crate__create_formula_model_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -5185,6 +5192,7 @@ fn wire__crate__create_geo_tiff_metadata_from_json_impl(
     )
 }
 #[cfg(feature = "candle-ocr")]
+#[cfg(feature = "ocr-candle")]
 fn wire__crate__create_glm_ocr_backend_options_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -5214,6 +5222,7 @@ fn wire__crate__create_glm_ocr_backend_options_from_json_impl(
     )
 }
 #[cfg(feature = "candle-ocr")]
+#[cfg(feature = "ocr-candle")]
 fn wire__crate__create_glm_ocr_layout_mode_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -5243,6 +5252,7 @@ fn wire__crate__create_glm_ocr_layout_mode_from_json_impl(
     )
 }
 #[cfg(feature = "candle-ocr")]
+#[cfg(feature = "ocr-candle")]
 fn wire__crate__create_glm_ocr_task_kind_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -6364,6 +6374,7 @@ fn wire__crate__create_late_interaction_preset_from_json_impl(
     )
 }
 #[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 fn wire__crate__create_layout_class_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -6421,6 +6432,7 @@ fn wire__crate__create_layout_detection_config_from_json_impl(
     )
 }
 #[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 fn wire__crate__create_layout_detection_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -8089,6 +8101,7 @@ fn wire__crate__create_paddle_ocr_config_from_json_impl(
     )
 }
 #[cfg(feature = "candle-ocr")]
+#[cfg(feature = "ocr-candle")]
 fn wire__crate__create_paddle_ocr_vl_backend_options_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -8118,6 +8131,7 @@ fn wire__crate__create_paddle_ocr_vl_backend_options_from_json_impl(
     )
 }
 #[cfg(feature = "candle-ocr")]
+#[cfg(feature = "ocr-candle")]
 fn wire__crate__create_paddle_ocr_vl_task_kind_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -8287,6 +8301,7 @@ fn wire__crate__create_page_content_from_json_impl(
     )
 }
 #[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 fn wire__crate__create_page_deformation_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -8989,6 +9004,7 @@ fn wire__crate__create_plan_region_from_json_impl(
     )
 }
 #[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 fn wire__crate__create_point2_d_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -9556,6 +9572,7 @@ fn wire__crate__create_rake_params_from_json_impl(
     )
 }
 #[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 fn wire__crate__create_recognized_table_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -11158,6 +11175,7 @@ fn wire__crate__create_table_model_from_json_impl(
     )
 }
 #[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 fn wire__crate__create_table_overlap_preference_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -11615,6 +11633,7 @@ fn wire__crate__create_tree_sitter_process_config_from_json_impl(
     )
 }
 #[cfg(feature = "candle-ocr")]
+#[cfg(feature = "ocr-candle")]
 fn wire__crate__create_trocr_backend_options_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -12062,6 +12081,7 @@ fn wire__crate__create_vlm_fallback_policy_from_json_impl(
     )
 }
 #[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 fn wire__crate__create_vlm_region_config_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -28557,6 +28577,7 @@ fn pde_ffi_dispatcher_primary_impl(
         54 => wire__crate__create_audio_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
         55 => wire__crate__create_auth_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
+        #[cfg(feature = "layout-detection-types")]
         56 => wire__crate__create_b_box_from_json_impl(port, ptr, rust_vec_len, data_len),
         57 => wire__crate__create_bedrock_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         58 => wire__crate__create_bibtex_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
@@ -28570,10 +28591,13 @@ fn pde_ffi_dispatcher_primary_impl(
         65 => wire__crate__create_cache_stats_from_json_impl(port, ptr, rust_vec_len, data_len),
         66 => wire__crate__create_call_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
+        #[cfg(feature = "ocr-candle")]
         67 => wire__crate__create_candle_deepseek_ocr_dtype_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
+        #[cfg(feature = "ocr-candle")]
         68 => wire__crate__create_candle_device_preference_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
+        #[cfg(feature = "ocr-candle")]
         69 => wire__crate__create_candle_trocr_variant_from_json_impl(port, ptr, rust_vec_len, data_len),
         70 => wire__crate__create_caption_alt_text_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
         71 => wire__crate__create_captioning_config_from_json_impl(port, ptr, rust_vec_len, data_len),
@@ -28615,10 +28639,12 @@ fn pde_ffi_dispatcher_primary_impl(
         106 => wire__crate__create_dbf_field_info_from_json_impl(port, ptr, rust_vec_len, data_len),
         107 => wire__crate__create_dbf_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
+        #[cfg(feature = "ocr-candle")]
         108 => wire__crate__create_deepseek_ocr_backend_options_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "api")]
         109 => wire__crate__create_detect_response_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
+        #[cfg(feature = "layout-detection-types")]
         110 => wire__crate__create_detection_result_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "diff")]
         111 => wire__crate__create_diff_hunk_from_json_impl(port, ptr, rust_vec_len, data_len),
@@ -28693,6 +28719,7 @@ fn pde_ffi_dispatcher_primary_impl(
         170 => wire__crate__create_format_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
         171 => wire__crate__create_formula_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
+        #[cfg(feature = "layout-detection-types")]
         172 => wire__crate__create_formula_model_from_json_impl(port, ptr, rust_vec_len, data_len),
         173 => wire__crate__create_geo_json_extraction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         174 => wire__crate__create_geo_json_geometry_types_from_json_impl(port, ptr, rust_vec_len, data_len),
@@ -28700,10 +28727,13 @@ fn pde_ffi_dispatcher_primary_impl(
         176 => wire__crate__create_geo_tiff_bounds_from_json_impl(port, ptr, rust_vec_len, data_len),
         177 => wire__crate__create_geo_tiff_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
+        #[cfg(feature = "ocr-candle")]
         178 => wire__crate__create_glm_ocr_backend_options_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
+        #[cfg(feature = "ocr-candle")]
         179 => wire__crate__create_glm_ocr_layout_mode_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
+        #[cfg(feature = "ocr-candle")]
         180 => wire__crate__create_glm_ocr_task_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
         181 => wire__crate__create_gml_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
         182 => wire__crate__create_gpx_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
@@ -28745,9 +28775,11 @@ fn pde_ffi_dispatcher_primary_impl(
         218 => wire__crate__create_late_interaction_model_type_from_json_impl(port, ptr, rust_vec_len, data_len),
         219 => wire__crate__create_late_interaction_preset_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
+        #[cfg(feature = "layout-detection-types")]
         220 => wire__crate__create_layout_class_from_json_impl(port, ptr, rust_vec_len, data_len),
         221 => wire__crate__create_layout_detection_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
+        #[cfg(feature = "layout-detection-types")]
         222 => wire__crate__create_layout_detection_from_json_impl(port, ptr, rust_vec_len, data_len),
         223 => wire__crate__create_layout_detection_model_from_json_impl(port, ptr, rust_vec_len, data_len),
         224 => wire__crate__create_layout_region_from_json_impl(port, ptr, rust_vec_len, data_len),
@@ -28809,8 +28841,10 @@ fn pde_ffi_dispatcher_primary_impl(
         276 => wire__crate__create_paddle_language_from_json_impl(port, ptr, rust_vec_len, data_len),
         277 => wire__crate__create_paddle_ocr_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
+        #[cfg(feature = "ocr-candle")]
         278 => wire__crate__create_paddle_ocr_vl_backend_options_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
+        #[cfg(feature = "ocr-candle")]
         279 => wire__crate__create_paddle_ocr_vl_task_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
         280 => wire__crate__create_page_boundary_from_json_impl(port, ptr, rust_vec_len, data_len),
         281 => wire__crate__create_page_classification_config_from_json_impl(port, ptr, rust_vec_len, data_len),
@@ -28818,6 +28852,7 @@ fn pde_ffi_dispatcher_primary_impl(
         283 => wire__crate__create_page_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         284 => wire__crate__create_page_content_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
+        #[cfg(feature = "layout-detection-types")]
         285 => wire__crate__create_page_deformation_from_json_impl(port, ptr, rust_vec_len, data_len),
         286 => wire__crate__create_page_dimensions_from_json_impl(port, ptr, rust_vec_len, data_len),
         287 => wire__crate__create_page_geometry_from_json_impl(port, ptr, rust_vec_len, data_len),
@@ -28845,6 +28880,7 @@ fn pde_ffi_dispatcher_primary_impl(
         308 => wire__crate__create_plan_region_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         309 => wire__crate__create_plan_region_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
+        #[cfg(feature = "layout-detection-types")]
         310 => wire__crate__create_point2_d_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "pdf")]
         311 => wire__crate__create_polygon_annotation_input_from_json_impl(port, ptr, rust_vec_len, data_len),
@@ -28869,6 +28905,7 @@ fn pde_ffi_dispatcher_primary_impl(
         #[cfg(feature = "keywords-rake")]
         328 => wire__crate__create_rake_params_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
+        #[cfg(feature = "layout-detection-types")]
         329 => wire__crate__create_recognized_table_from_json_impl(port, ptr, rust_vec_len, data_len),
         330 => wire__crate__create_redaction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         331 => wire__crate__create_redaction_finding_from_json_impl(port, ptr, rust_vec_len, data_len),
@@ -28929,6 +28966,7 @@ fn pde_ffi_dispatcher_primary_impl(
         383 => wire__crate__create_table_grid_from_json_impl(port, ptr, rust_vec_len, data_len),
         384 => wire__crate__create_table_model_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
+        #[cfg(feature = "layout-detection-types")]
         385 => wire__crate__create_table_overlap_preference_from_json_impl(port, ptr, rust_vec_len, data_len),
         386 => wire__crate__create_tessdata_model_from_json_impl(port, ptr, rust_vec_len, data_len),
         387 => wire__crate__create_tesseract_config_from_json_impl(port, ptr, rust_vec_len, data_len),
@@ -28946,6 +28984,7 @@ fn pde_ffi_dispatcher_primary_impl(
         399 => wire__crate__create_tree_sitter_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         400 => wire__crate__create_tree_sitter_process_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "candle-ocr")]
+        #[cfg(feature = "ocr-candle")]
         401 => wire__crate__create_trocr_backend_options_from_json_impl(port, ptr, rust_vec_len, data_len),
         402 => wire__crate__create_uri_kind_from_json_impl(port, ptr, rust_vec_len, data_len),
         403 => wire__crate__create_url_extraction_config_from_json_impl(port, ptr, rust_vec_len, data_len),
@@ -28962,6 +29001,7 @@ fn pde_ffi_dispatcher_primary_impl(
         414 => wire__crate__create_vector_subpath_from_json_impl(port, ptr, rust_vec_len, data_len),
         415 => wire__crate__create_vlm_fallback_policy_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "layout-types")]
+        #[cfg(feature = "layout-detection-types")]
         416 => wire__crate__create_vlm_region_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         417 => wire__crate__create_whisper_model_from_json_impl(port, ptr, rust_vec_len, data_len),
         418 => wire__crate__create_xlsx_app_properties_from_json_impl(port, ptr, rust_vec_len, data_len),
