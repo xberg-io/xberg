@@ -25,6 +25,8 @@ enum Read {
     Plain(&'static [&'static str]),
     /// These lines, each with its top in points from the top of the page.
     Placed(&'static [(&'static str, f64)]),
+    /// Tables alone: the first cell of each, with its top in points from the top of the page.
+    Tables(&'static [(&'static str, f64)]),
 }
 
 impl Plugin for Read {
@@ -39,6 +41,24 @@ impl Plugin for Read {
     }
     fn shutdown(&self) -> crate::Result<()> {
         Ok(())
+    }
+}
+
+/// A table of two rows of a backend for a `width` by `height` raster of the 200 by 100 page.
+fn placed_table((head, top): (&str, f64), width: f64, height: f64) -> crate::types::Table {
+    let (sx, sy) = (width / 200.0, height / 100.0);
+    let row = |cells: [&str; 2]| cells.map(str::to_owned).to_vec();
+    let cells = vec![row([head, "Count"]), row(["Total", "137"])];
+    crate::types::Table {
+        cells,
+        page_number: 1,
+        bounding_box: Some(crate::types::BoundingBox {
+            x0: 20.0 * sx,
+            y0: top * sy,
+            x1: 180.0 * sx,
+            y1: (top + 20.0) * sy,
+        }),
+        ..Default::default()
     }
 }
 
@@ -84,6 +104,19 @@ impl OcrBackend for Read {
                     ..text(&content)
                 }
             }
+            Self::Tables(heads) => {
+                let table = |&head| placed_table(head, width.into(), height.into());
+                let tables: Vec<_> = heads.iter().map(table).map(Arc::new).collect();
+                let content: Vec<String> = tables
+                    .iter()
+                    .map(|table| crate::types::table_to_markdown(table))
+                    .collect();
+                crate::ExtractedDocument {
+                    content: content.join("\n\n"),
+                    tables,
+                    ..Default::default()
+                }
+            }
             Self::Ink => {
                 // The native line stands in the middle band of the page; the picture stands below it. ~keep
                 let rows = height * 3 / 10..height * 7 / 10;
@@ -97,15 +130,32 @@ impl OcrBackend for Read {
     }
 }
 
-/// A page with `NATIVE` as native text in its middle and a filled block, the picture, at its foot.
-fn pdf() -> bytes::Bytes {
-    let content = format!("BT /F1 12 Tf 20 48 Td ({NATIVE}) Tj ET 20 6 120 14 re f");
+/// A page of 200 by 100 points as it is shown.
+#[derive(Clone, Copy, Debug, Default)]
+struct Page {
+    /// The lower left corner of its MediaBox.
+    corner: (i32, i32),
+    /// Its `/Rotate` is 90.
+    turned: bool,
+}
+
+/// `page` with `NATIVE` as native text in its middle and a filled block, the picture, at its foot.
+fn pdf(page: Page) -> bytes::Bytes {
+    let (x, y) = page.corner;
+    let (width, height, rotate, matrix) = if page.turned {
+        (100, 200, 90, format!("0 1 -1 0 {} {y}", x + 100))
+    } else {
+        (200, 100, 0, format!("1 0 0 1 {x} {y}"))
+    };
+    let media_box = format!("{x} {y} {} {}", x + width, y + height);
+    let content = format!("{matrix} cm BT /F1 12 Tf 20 48 Td ({NATIVE}) Tj ET 20 6 120 14 re f");
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F1 5 0 R >> >> \
-         /Contents 4 0 R >>"
-            .to_owned(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [{media_box}] /Rotate {rotate} \
+             /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"
+        ),
         format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
     ];
@@ -139,6 +189,7 @@ async fn read_page(read: Read, list: (&[u32], &[u32])) -> (String, Vec<String>) 
 /// [`read_page`] with the pages whose native script the read keeps.
 async fn read_page_with_script(read: Read, list: (&[u32], &[u32]), native_script: &[u32]) -> (String, Vec<String>) {
     read_page_with(
+        Page::default(),
         read,
         list,
         native_script,
@@ -149,6 +200,7 @@ async fn read_page_with_script(read: Read, list: (&[u32], &[u32]), native_script
 }
 
 async fn read_page_with(
+    page: Page,
     read: Read,
     (preserve, band): (&[u32], &[u32]),
     native_script: &[u32],
@@ -187,7 +239,7 @@ async fn read_page_with(
             single_native_type0_page: None,
             raster_dpis: None,
         },
-        &pdf(),
+        &pdf(page),
         &config,
         AllPagesFailedPolicy::PreserveNative,
         #[cfg(feature = "layout-detection")]
@@ -223,7 +275,8 @@ async fn a_layout_raster_with_native_glyphs_is_not_read() {
         vec![crate::layout::DetectionResult::new(400, 200, Vec::new())],
     );
     for list in LISTS {
-        let (text, _) = read_page_with(Read::Ink, list, &[], MixedLayoutInputs::Prepared(Some(&layout), None)).await;
+        let layout = MixedLayoutInputs::Prepared(Some(&layout), None);
+        let (text, _) = read_page_with(Page::default(), Read::Ink, list, &[], layout).await;
         assert!(text.contains("committee met"), "{text:?}");
         assert!(!text.contains("S4"), "the read saw the layout raster: {text:?}");
     }
@@ -301,4 +354,33 @@ async fn a_page_whose_native_script_the_read_keeps_takes_no_native_line() {
         let (text, _) = read_page_with_script(Read::Plain(&[PICTURE_LINE]), list, &[1]).await;
         assert_eq!(text.matches(NATIVE).count(), 1, "{text:?}");
     }
+}
+
+/// A line stands at the same place of the read whatever the corner of the page and its turn.
+#[tokio::test]
+async fn a_native_line_goes_to_its_place_on_a_page_with_a_corner_and_a_turn() {
+    const LINES: Read = Read::Placed(&[("Notice of the library", 2.0), ("The committee met on Tuesday.", 75.0)]);
+    const TABLES: Read = Read::Tables(&[("Notice", 2.0), ("committee", 75.0)]);
+    let mut faults = Vec::new();
+    for corner in [(0, 0), (30, -60)] {
+        for turned in [false, true] {
+            for (kind, read) in [("lines", LINES), ("tables", TABLES)] {
+                let page = Page { corner, turned };
+                let (text, _) = read_page_with(
+                    page,
+                    read,
+                    LISTS[0],
+                    &[],
+                    #[cfg(feature = "layout-detection")]
+                    MixedLayoutInputs::Resolve(None),
+                )
+                .await;
+                let places = ["Notice", NATIVE, "committee"].map(|part| text.find(part));
+                if places.contains(&None) || !places.is_sorted() || text.matches(NATIVE).count() != 1 {
+                    faults.push(format!("{kind} {page:?}: {text:?}"));
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
 }

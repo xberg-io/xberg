@@ -120,7 +120,8 @@ fn first_row_key(table: &crate::types::Table) -> Option<String> {
 }
 
 /// The place of `line` from the corner of its page after a clockwise turn of the page by `rotation` degrees.
-/// The vertical axis points up before and after the turn.
+/// The vertical axis points up before and after the turn. A read has the width and the height of the page
+/// before the turn, so a quarter turn stretches the place to them.
 fn turned(line: LineBox, rotation: i32, page: PageBoxPt) -> LineBox {
     let (left, bottom) = page.corner();
     let (right, top) = (left + page.width(), bottom + page.height());
@@ -132,10 +133,17 @@ fn turned(line: LineBox, rotation: i32, page: PageBoxPt) -> LineBox {
         (line.top - bottom, line.bottom - bottom),
         (top - line.bottom, top - line.top),
     );
+    let stretch = page.width() / page.height();
+    let quarter = |across: (f32, f32), up: (f32, f32)| {
+        (
+            (across.0 * stretch, across.1 * stretch),
+            (up.0 / stretch, up.1 / stretch),
+        )
+    };
     let (across, up) = match rotation {
-        90 => (from_bottom, from_right),
+        90 => quarter(from_bottom, from_right),
         180 => (from_right, from_top),
-        270 => (from_top, from_left),
+        270 => quarter(from_top, from_left),
         _ => (from_left, from_bottom),
     };
     LineBox {
@@ -239,12 +247,12 @@ mod tests {
             right,
             bottom,
         };
-        // A line near the top left corner of a page of 600 by 800 whose own corner is at (10, 20). ~keep
+        // A line near the top left corner of a page of 400 by 800 whose own corner is at (10, 20). ~keep
         let line = at(60.0, 780.0, 160.0, 790.0);
         let page = PageBoxPt {
             llx: 10.0,
             lly: 20.0,
-            urx: 610.0,
+            urx: 410.0,
             ury: 820.0,
         };
         assert_eq!(
@@ -254,17 +262,17 @@ mod tests {
         );
         assert_eq!(
             turned(line, 90, page),
-            at(760.0, 450.0, 770.0, 550.0),
+            at(380.0, 500.0, 385.0, 700.0),
             "the top right corner"
         );
         assert_eq!(
             turned(line, 180, page),
-            at(450.0, 30.0, 550.0, 40.0),
+            at(250.0, 30.0, 350.0, 40.0),
             "the bottom right corner"
         );
         assert_eq!(
             turned(line, 270, page),
-            at(30.0, 50.0, 40.0, 150.0),
+            at(15.0, 100.0, 20.0, 300.0),
             "the bottom left corner"
         );
     }
