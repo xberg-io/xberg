@@ -4633,8 +4633,8 @@ impl MixedOcrContext<'_> {
             && !self.alternative_raster_pages.contains(&((page_idx + 1) as u32))
             && let Some(raster) = encoded.iter().find(|(index, ..)| *index == page_idx)
         {
-            super::tall_source::probe_anchored_occurrences(
-                &mut extraction_result,
+            let plan = super::tall_source::plan_anchored_occurrences(
+                &extraction_result,
                 backend,
                 self.config,
                 &self.config.ocr_for_page(&self.ocr_config_resolved, page_idx),
@@ -4642,6 +4642,7 @@ impl MixedOcrContext<'_> {
                 raster,
             )
             .await?;
+            plan.apply(&mut extraction_result);
         }
         self.record_single_backend_read(
             page_idx,

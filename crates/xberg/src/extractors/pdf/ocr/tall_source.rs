@@ -259,14 +259,24 @@ pub(in crate::extractors::pdf) fn with_document_region_ocr_budget(
     Cow::Owned(scoped)
 }
 
-pub(super) async fn probe_anchored_occurrences(
-    selected: &mut ExtractedDocument,
+/// Source-strip annotations are attached to existing OCR owners without changing
+/// the page text or the ownership inventory used by later reconciliation.
+#[derive(Default)]
+pub(super) struct AnchoredPlan {
+    insertion: Option<crate::types::internal::OcrGapInsertion>,
+    panel_order: Option<crate::types::internal::OcrPanelOrder>,
+    replacements: Option<Vec<(usize, String, String)>>,
+    read_error: Option<crate::XbergError>,
+}
+
+pub(super) async fn plan_anchored_occurrences(
+    selected: &ExtractedDocument,
     backend: &Arc<dyn OcrBackend>,
     config: &ExtractionConfig,
     ocr: &OcrConfig,
     (pdf, page): (&PdfDocument, usize),
     (_, png, width, height): &super::rendering::EncodedPage,
-) -> crate::Result<()> {
+) -> crate::Result<AnchoredPlan> {
     if ocr
         .backend_options
         .as_ref()
@@ -274,13 +284,13 @@ pub(super) async fn probe_anchored_occurrences(
         .and_then(serde_json::Value::as_bool)
         != Some(true)
     {
-        return Ok(());
+        return Ok(AnchoredPlan::default());
     }
     let Some(budget) = config.runtime.pdf_region_ocr_calls.as_deref() else {
-        return Ok(());
+        return Ok(AnchoredPlan::default());
     };
     let Some(read) = selected.retained_hocr_read.as_ref() else {
-        return Ok(());
+        return Ok(AnchoredPlan::default());
     };
     use crate::core::config::OutputFormat;
     // Word edits reach plain output on its final text, and Markdown, HTML, Djot and DocTags on the
@@ -305,7 +315,7 @@ pub(super) async fn probe_anchored_occurrences(
         )
     {
         tracing::trace!("anchored OCR discovery declined selected raster geometry");
-        return Ok(());
+        return Ok(AnchoredPlan::default());
     }
     let attempt = Attempt::new(
         pdf,
@@ -318,11 +328,11 @@ pub(super) async fn probe_anchored_occurrences(
         (source, false)
     } else {
         if !selected.tables.is_empty() || !selected.formulas.is_empty() || read.dimensions.0 >= *width {
-            return Ok(());
+            return Ok(AnchoredPlan::default());
         }
         // The checked scale-only hOCR frame determines lost detail. The render still owns its allocation. ~keep
         let Some(source) = indexed::IndexedSource::load_with_selected_width(&attempt, Some(read.dimensions.0)) else {
-            return Ok(());
+            return Ok(AnchoredPlan::default());
         };
         (source, true)
     };
@@ -342,70 +352,92 @@ pub(super) async fn probe_anchored_occurrences(
             "structured OCR selected heading receipt"
         );
     }
-    if !collapsed_only
-        && plain
-        && edits.is_none()
-        && let Some(insertion) =
-            region_probe::scan_owned_gap(&attempt, &source, backend, ocr, selected, read, budget).await?
-        && let Some(doc) = selected.ocr_internal_document.as_mut()
-    {
-        let id = insertion.anchors[1][0];
-        let mut matches = doc
-            .elements
-            .iter_mut()
-            .flat_map(|element| &mut element.ocr_source_spans)
-            .filter(|span| span.occurrence == id);
-        if let Some(owner) = matches.next()
-            && matches.next().is_none()
-        {
-            owner.insertion = Some(insertion);
+    let insertion = if !collapsed_only && plain && edits.is_none() {
+        region_probe::scan_owned_gap(&attempt, &source, backend, ocr, selected, read, budget).await?
+    } else {
+        None
+    };
+    let panel_order = if plain && selected.tables.is_empty() && selected.formulas.is_empty() {
+        if let Some([first, last]) = edits.as_deref() {
+            region_probe::page_panel_order(&source, read, [first.0, last.0])
+        } else {
+            None
         }
-    }
-    if plain
-        && let Some([first, last]) = edits.as_deref()
-        && selected.tables.is_empty()
-        && selected.formulas.is_empty()
-        && let Some(order) = region_probe::page_panel_order(&source, read, [first.0, last.0])
-        && let Some(doc) = selected.ocr_internal_document.as_mut()
-    {
-        let mut matches = doc
-            .elements
-            .iter_mut()
-            .flat_map(|element| &mut element.ocr_source_spans)
-            .filter(|span| span.occurrence == order.panel[2]);
-        if let Some(owner) = matches.next()
-            && matches.next().is_none()
+    } else {
+        None
+    };
+    Ok(AnchoredPlan {
+        insertion,
+        panel_order,
+        replacements: edits,
+        read_error: attempt.read_error.into_inner(),
+    })
+}
+
+impl AnchoredPlan {
+    pub(super) fn apply(self, selected: &mut ExtractedDocument) {
+        let Self {
+            insertion,
+            panel_order,
+            replacements,
+            read_error,
+        } = self;
+        if let Some(insertion) = insertion
+            && let Some(doc) = selected.ocr_internal_document.as_mut()
         {
-            owner.panel_order = Some(order);
-        }
-    }
-    if let Some(edits) = edits
-        && let Some(doc) = selected.ocr_internal_document.as_mut()
-        && edits.iter().all(|(id, _, _)| {
-            doc.elements
-                .iter()
-                .flat_map(|element| &element.ocr_source_spans)
-                .filter(|span| span.occurrence == *id)
-                .count()
-                == 1
-        })
-    {
-        let edit_count = edits.len();
-        for (id, expected, replacement) in edits {
-            if let Some(owner) = doc
+            let id = insertion.anchors[1][0];
+            let mut matches = doc
                 .elements
                 .iter_mut()
                 .flat_map(|element| &mut element.ocr_source_spans)
-                .find(|span| span.occurrence == id)
+                .filter(|span| span.occurrence == id);
+            if let Some(owner) = matches.next()
+                && matches.next().is_none()
             {
-                owner.replacement = Some((expected, replacement, edit_count));
+                owner.insertion = Some(insertion);
             }
         }
+        if let Some(order) = panel_order
+            && let Some(doc) = selected.ocr_internal_document.as_mut()
+        {
+            let mut matches = doc
+                .elements
+                .iter_mut()
+                .flat_map(|element| &mut element.ocr_source_spans)
+                .filter(|span| span.occurrence == order.panel[2]);
+            if let Some(owner) = matches.next()
+                && matches.next().is_none()
+            {
+                owner.panel_order = Some(order);
+            }
+        }
+        if let Some(edits) = replacements
+            && let Some(doc) = selected.ocr_internal_document.as_mut()
+            && edits.iter().all(|(id, _, _)| {
+                doc.elements
+                    .iter()
+                    .flat_map(|element| &element.ocr_source_spans)
+                    .filter(|span| span.occurrence == *id)
+                    .count()
+                    == 1
+            })
+        {
+            let edit_count = edits.len();
+            for (id, expected, replacement) in edits {
+                if let Some(owner) = doc
+                    .elements
+                    .iter_mut()
+                    .flat_map(|element| &mut element.ocr_source_spans)
+                    .find(|span| span.occurrence == id)
+                {
+                    owner.replacement = Some((expected, replacement, edit_count));
+                }
+            }
+        }
+        if let Some(error) = read_error.as_ref() {
+            optional_read_failed(&mut selected.processing_warnings, "source strips", error);
+        }
     }
-    if let Some(error) = attempt.read_error.get() {
-        optional_read_failed(&mut selected.processing_warnings, "source strips", error);
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1166,6 +1198,53 @@ mod tests {
     use crate::extractors::pdf::ocr::rendering::PageSource;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
     use std::io::Write;
+
+    #[test]
+    fn anchored_plan_requires_unique_owners_before_attaching_replacements() {
+        use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OcrSourceSpan};
+
+        let mut element = InternalElement::text(ElementKind::Paragraph, "unchanged", 0);
+        let span = |occurrence| OcrSourceSpan {
+            owner: element.id.clone(),
+            occurrence,
+            replacement: None,
+            insertion: None,
+            panel_order: None,
+            source: 0..1,
+            destination: 0,
+        };
+        let spans = vec![span(1), span(2), span(2)];
+        element.ocr_source_spans = spans;
+        let mut read = ExtractedDocument::default();
+        read.ocr_internal_document = Some(InternalDocument {
+            elements: vec![element],
+            ..Default::default()
+        });
+        let plan = || AnchoredPlan {
+            replacements: Some(vec![(1, "a".into(), "A".into()), (2, "b".into(), "B".into())]),
+            ..Default::default()
+        };
+        plan().apply(&mut read);
+        let document = read.ocr_internal_document.as_mut().expect("internal document");
+        assert!(
+            document.elements[0]
+                .ocr_source_spans
+                .iter()
+                .all(|span| span.replacement.is_none())
+        );
+        document.elements[0].ocr_source_spans.pop();
+        plan().apply(&mut read);
+        let element = &read.ocr_internal_document.as_ref().expect("internal document").elements[0];
+        assert_eq!(element.text, "unchanged");
+        assert_eq!(
+            element.ocr_source_spans[0].replacement,
+            Some(("a".into(), "A".into(), 2))
+        );
+        assert_eq!(
+            element.ocr_source_spans[1].replacement,
+            Some(("b".into(), "B".into(), 2))
+        );
+    }
 
     const TALL_FIXTURE: &[u8] = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
