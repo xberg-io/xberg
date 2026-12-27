@@ -219,6 +219,7 @@ impl<'doc> TextExtractor<'doc> {
                         }
                         buffer.ligature_tail = false;
                         buffer.ink_unknown();
+                        buffer.clear_glyph_tracking();
                         // Fall through to the matrix update at the
                         // bottom of the function via `w_sum`. Vertical
                         // mode flips the axis inside the helper. ~keep
@@ -232,9 +233,12 @@ impl<'doc> TextExtractor<'doc> {
                 let mut w_sum = 0.0f32;
                 buffer.note_cmsy_slot(text);
                 let run_start = buffer.unicode.len();
-                for &byte in text {
+                let two_letter_show = text.len() == 2 && text.is_ascii();
+                for (byte_index, &byte) in text.iter().enumerate() {
                     let len_before = buffer.unicode.len();
                     let c = char_table[byte as usize];
+                    let current_is_text = c != '\0' && !c.is_whitespace();
+                    buffer.split_before_tracking_word_gap(char_space, font_size, current_is_text);
                     if c != '\0' {
                         buffer.unicode.push(c);
                     } else {
@@ -262,6 +266,7 @@ impl<'doc> TextExtractor<'doc> {
                             buffer.char_widths.push(per_char);
                         }
                     }
+                    buffer.record_glyph_tracking(char_space, font_size, cs_hs, two_letter_show && byte_index == 0);
                 }
                 buffer.record_decode(run_start, || text.len() == 1);
                 w_sum
@@ -461,6 +466,7 @@ impl<'doc> TextExtractor<'doc> {
                 };
                 if let Some(w) = utf8_width {
                     buffer.ink_unknown();
+                    buffer.clear_glyph_tracking();
                     buffer.add_width(w);
                     self.state_stack.current_mut().advance_text_matrix(w);
                     return Ok(());
@@ -472,7 +478,8 @@ impl<'doc> TextExtractor<'doc> {
                 let mut w_sum = 0.0f32;
                 buffer.note_cmsy_slot(text);
                 let run_start = buffer.unicode.len();
-                for &byte in text {
+                let two_letter_show = text.len() == 2 && text.is_ascii();
+                for (byte_index, &byte) in text.iter().enumerate() {
                     let len_before = buffer.unicode.len();
                     let c = char_table[byte as usize];
                     if c == ' ' {
@@ -485,6 +492,8 @@ impl<'doc> TextExtractor<'doc> {
                             continue;
                         }
                     }
+                    let current_is_text = c != '\0' && !c.is_whitespace();
+                    buffer.split_before_tracking_word_gap(char_space, font_size, current_is_text);
                     buffer.pullback = 0.0;
                     if c != '\0' {
                         buffer.unicode.push(c);
@@ -512,6 +521,7 @@ impl<'doc> TextExtractor<'doc> {
                             buffer.char_widths.push(per_char);
                         }
                     }
+                    buffer.record_glyph_tracking(char_space, font_size, cs_hs, two_letter_show && byte_index == 0);
                 }
                 buffer.record_decode(run_start, || text.len() == 1);
                 w_sum
@@ -985,6 +995,9 @@ impl<'doc> TextExtractor<'doc> {
         buffer.start_matrix.a = a;
         let pen = Self::text_space_advance(buffer.start_matrix, 0, e, buffer.start_matrix.f);
         buffer.restate_width_under_stretched_tm(ratio, pen);
+        if let Some(tracking) = &mut buffer.last_glyph_tracking {
+            tracking.advance *= ratio;
+        }
         // A new matrix sets the pen again: the pull-back after a ligature no longer refers to the
         // glyph that ends the run. ~keep
         buffer.ligature_tail = false;
