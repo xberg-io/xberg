@@ -637,6 +637,58 @@ class ScanRepeatTests(ScanTests):
         assert nights[0][0] == 0, nights[0][1]
         assert nights[1][0] == 1 and "LOST b/two.pdf page0 x1" in nights[1][1], nights[1][1]
 
+    def grow(self, held: int, new: int, *, read: int = 0, lost: int = 0) -> tuple[int, list[str], dict]:
+        """A night in which a scan of `held` words has `new` more, and Tesseract fails on its second page.
+
+        The first page holds half of the old words and `read` of the new ones, and the text has lost `lost` old words.
+        """
+        old, more = [f"harbour{n}" for n in range(held)], [f"copper{n}" for n in range(new)]
+        if not hasattr(self, "env"):
+            self.env = self.scanned_pdf()
+        pages = Path(self.env["FAKE_TESSERACT_PAGES"])
+        (pages / "page-1.pgm.ocr").write_text(" ".join([*old[: held // 2], *more[:read]]))
+        (pages / "page-2.pgm.fail").write_text("")
+        self.reads("b/two.pdf", [" ".join(old)])
+        assert self.cli(self.ref, "--noise-passes", "1", env=self.env)[0] == 0
+        self.reads("b/two.pdf", [" ".join([*old[: held - lost], *more])])
+        code, text, data = self.night(env=self.env)
+        return code, [ln for ln in text.splitlines() if ln.startswith(("UNREAD-SCAN ", "GREW ", "REPEATED "))], data
+
+    def test_should_report_growth_that_the_pages_that_were_read_do_not_hold(self) -> None:
+        for held, new, read, red in (
+            (100, 30, 0, False),
+            (100, 31, 0, True),
+            (100, 31, 1, False),  # the page that was read holds one of the new words
+            (100, 60, 29, True),
+            (100, 60, 60, False),
+            (6, 3, 0, False),  # under ten words
+            (6, 4, 0, True),
+        ):
+            with self.subTest(held=held, new=new, read=read):
+                code, found, data = self.grow(held, new, read=read)
+                assert (code, len(found), "b/two.pdf" in data["ok"]) == (int(red), int(red), new <= 0.3 * held), found
+                if red:
+                    line = found[0]
+                    assert line.startswith("UNREAD-SCAN b/two.pdf new text not confirmed: "), line
+                    assert f"{held} words before, {held + new} now, and no page that was read holds" in line, line
+
+    def test_should_accept_growth_of_a_partly_read_scan_that_a_ledger_line_names(self) -> None:
+        for now, code in ((131, 0), (132, 1)):
+            with self.subTest(now=now):
+                self.ledger(f"b/two.pdf\t*\t100\t{now}\tthe second page is read now")
+                assert self.grow(100, 31)[0] == code
+
+    def test_should_not_report_new_words_in_the_place_of_accepted_losses_of_a_partly_read_scan(self) -> None:
+        for new, red in ((40, 0), (70, 0), (71, 1)):
+            with self.subTest(new=new):
+                self.ledger("\n".join(f"b/two.pdf\tharbour{n}\t1\t0\tnot on the page" for n in range(60, 100)))
+                code, found, _ = self.grow(100, new, lost=40)
+                assert (code, len(found)) == (red, red), found
+
+    def test_should_name_a_lost_word_and_growth_of_a_partly_read_scan_once(self) -> None:
+        code, found, _ = self.grow(100, 40, lost=1)
+        assert (code, [ln.split(" not confirmed")[0] for ln in found]) == (1, ["UNREAD-SCAN b/two.pdf 1 lost token"])
+
 
 class GrowthTests(BlindSpots):
     """A document that no independent reading can judge: a DOCX, and a scan that Tesseract cannot read."""

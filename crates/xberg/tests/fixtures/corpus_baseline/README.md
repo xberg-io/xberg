@@ -81,7 +81,7 @@ A document that did not read in the reference and does not read now is not a los
 `intended_losses.tsv` holds one line for each accepted lost word: `<path><TAB><word><TAB><count in the reference><TAB><count now><TAB><reason>`.
 A line accepts the loss of that word in that document from the first count to the second count, and no other loss.
 A later loss of another word, or of the same word from other counts, fails.
-A document that stops being read has the word `*`, the word total of the reference and `0`. A document that prints its text twice, or that has a `GREW` line, has the word `*`, the word total of the reference and the word total now.
+A document that stops being read has the word `*`, the word total of the reference and `0`. A document that prints its text twice, or that has a `GREW` line, has the word `*`, the word total that the finding names and the word total now; the first total can come from `since/` when that holds the newer lists. The same line accepts an `UNREAD-SCAN` line for new text when Tesseract has tried every page, including pages it could not read; a scan stopped by the time budget before trying every page must finish its page attempts first.
 A document that read `ok` and now ends in `error` or `timeout` is never accepted.
 After the reference holds the loss, the line has no effect while the word stays out of the document. If the word comes back and a later run loses it again from the same count, the line accepts that loss too. Remove the line when the reference holds the change.
 
