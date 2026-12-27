@@ -2375,7 +2375,10 @@ mod tests {
             username: Some("operator".to_string()),
             password: Some("operator-secret".to_string()),
         });
-        operator.url.crawl.browser.endpoint = Some("ws://operator-browser.internal/devtools".to_string());
+        // A build without the feature refuses an endpoint before the request is resolved. ~keep
+        if cfg!(feature = "url-ingestion-browser") {
+            operator.url.crawl.browser.endpoint = Some("ws://operator-browser.internal/devtools".to_string());
+        }
         operator.url.crawl.browser.session_affinity = false;
         operator.url.crawl.document_output_dir = Some("/operator/documents".into());
         operator.url.crawl.warc_output = Some("/operator/archive.warc".into());
