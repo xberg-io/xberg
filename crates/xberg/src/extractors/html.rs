@@ -523,27 +523,22 @@ impl SyncExtractor for HtmlExtractor {
 
         let should_extract_images = config.needs_image_data();
 
-        // This conversion reads the metadata, the warnings and the images, under the caller's
-        // options. Its images are the ones appended below when the config wants them.
-        let (_, mut html_metadata, _, doc_structure, conversion_warnings, inline_images) =
-            crate::extraction::html::convert_html_structured(
-                &html,
-                Some(html_options.clone()),
-                Some(config.output_format.clone()),
-                crate::extraction::html::StructuredParts {
-                    tables: false,
-                    images: should_extract_images,
-                },
-            )?;
-
-        if cfg!(feature = "redaction")
-            && config.redaction.is_some()
-            && let (Some(metadata), Some(structure)) = (html_metadata.as_mut(), doc_structure.as_ref())
-        {
-            normalize_redaction_headings(metadata, structure);
-        }
-
         let mut budget = SecurityBudget::from_config(config);
+
+        let inject_placeholders = config
+            .images
+            .as_ref()
+            .map(|img| img.inject_placeholders)
+            .unwrap_or(true);
+
+        let (mut doc, mathml_formulas, html_metadata, conversion_warnings, inline_images) = element_tree(
+            &html,
+            config,
+            &html_options,
+            inject_placeholders,
+            should_extract_images,
+            &mut budget,
+        )?;
 
         let meta_title = html_metadata.as_ref().and_then(|m| m.title.clone());
         let meta_authors = html_metadata
@@ -560,14 +555,6 @@ impl SyncExtractor for HtmlExtractor {
         });
 
         let format_metadata = html_metadata.map(|m: HtmlMetadata| crate::types::FormatMetadata::Html(Box::new(m)));
-
-        let inject_placeholders = config
-            .images
-            .as_ref()
-            .map(|img| img.inject_placeholders)
-            .unwrap_or(true);
-
-        let (mut doc, mathml_formulas) = element_tree(&html, config, &html_options, inject_placeholders, &mut budget)?;
 
         crate::extraction::html::push_conversion_warnings(
             &mut doc.processing_warnings,
@@ -658,14 +645,23 @@ impl SyncExtractor for HtmlExtractor {
     }
 }
 
+type HtmlElementTree = (
+    InternalDocument,
+    Option<Vec<String>>,
+    Option<HtmlMetadata>,
+    Vec<html_to_markdown_rs::ProcessingWarning>,
+    Vec<html_to_markdown_rs::InlineImage>,
+);
+
 /// The elements of `html`, and the LaTeX of its MathML equations when they stand in the text.
 fn element_tree(
     html: &str,
     config: &ExtractionConfig,
     options: &html_to_markdown_rs::ConversionOptions,
     inject_placeholders: bool,
+    extract_images: bool,
     budget: &mut SecurityBudget,
-) -> Result<(InternalDocument, Option<Vec<String>>)> {
+) -> Result<HtmlElementTree> {
     // Only Markdown output writes MathML as LaTeX; a failed conversion of an equation keeps
     // its flattened text. ~keep
     #[cfg(feature = "office")]
@@ -678,17 +674,33 @@ fn element_tree(
 
     let tree_html = tree::prepare_html(&masked);
     let tree_options = tree::tree_options(options);
-    let (markdown, _, _, structure, _, _) = crate::extraction::html::convert_html_structured(
-        &tree_html,
-        Some(tree_options.clone()),
-        Some(OutputFormat::Markdown),
-        crate::extraction::html::StructuredParts {
-            tables: false,
-            images: false,
-        },
-    )?;
+    let (markdown, mut metadata, _, structure, conversion_warnings, inline_images) =
+        crate::extraction::html::convert_html_structured(
+            &tree_html,
+            Some(tree_options.clone()),
+            Some(OutputFormat::Markdown),
+            crate::extraction::html::StructuredParts {
+                tables: false,
+                images: extract_images,
+            },
+        )?;
+    if cfg!(feature = "redaction")
+        && config.redaction.is_some()
+        && let (Some(metadata), Some(structure)) = (metadata.as_mut(), structure.as_ref())
+    {
+        normalize_redaction_headings(metadata, structure);
+    }
     // Equations that did not convert leave the conversion's MathML comment behind.
-    let markdown = MATHML_COMMENT_RE.replace_all(&markdown, "");
+    let mut markdown = MATHML_COMMENT_RE.replace_all(&markdown, "").into_owned();
+    // Metadata is extracted in this one conversion, which prefixes YAML front matter to the
+    // Markdown it returns. The metadata is rendered from the document, so the parsed body must
+    // not read that front matter as a setext heading. ~keep
+    if metadata.is_some()
+        && let Some(body) = markdown.strip_prefix("---\n")
+        && let Some(end) = body.find("\n---\n")
+    {
+        markdown = body[end + 5..].trim_start_matches('\n').to_string();
+    }
 
     let sources = match &structure {
         Some(structure) => {
@@ -725,7 +737,7 @@ fn element_tree(
         document = paragraph;
     }
     let formulas = equations.map(|equations| equations.equations.into_iter().map(|(latex, _)| latex).collect());
-    Ok((document, formulas))
+    Ok((document, formulas, metadata, conversion_warnings, inline_images))
 }
 
 fn html_extract_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {

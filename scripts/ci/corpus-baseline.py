@@ -663,11 +663,31 @@ class Readings:
         """Copy the held reading of each of `files` to `out`, so that a run that does not need it hands it on.
 
         Only the documents of this run: a shard that copied the reading of another one would write an old copy over the
-        pages that the other shard reads now.
+        pages that the other shard reads now. The copy is built in a staging folder and takes its final name only after
+        every file is copied, so a step cancelled during the copy uploads no partial folder over the earlier readings.
         """
-        for rel in files if self.held else []:
-            if reading := stored_reading(self.held / f"{rel}.json", self.root / rel):
-                self.save(rel, reading)
+        if not self.held or not files:
+            return
+        parent = self.out.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=f".{self.out.name}.", dir=parent))
+        try:
+            for rel in files:
+                if reading := stored_reading(self.held / f"{rel}.json", self.root / rel):
+                    file = staging / f"{rel}.json"
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text(json.dumps(reading, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+            if not self.out.exists():
+                staging.replace(self.out)
+                return
+            for file in staging.rglob("*.json"):
+                target = self.out / file.relative_to(staging)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                file.replace(target)
+            shutil.rmtree(staging)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
 
     def text(self, rel: str, *, renew: bool = False) -> ScanReading:
         """The text of a scan, and why a part of it is missing.
@@ -2270,15 +2290,21 @@ def lost_numbers(
     return lost
 
 
-def repeated_share(want: Counter[str], core: Counter[str], reading: Counter[str]) -> float:
+def repeated_share(want: Counter[str], core: Counter[str], reading: Counter[str], *, partial: bool = False) -> float:
     """The share of a document that is a second copy of its text.
 
-    A copy is extra when neither the reference nor the reading holds it. Only words of the reading count, less the words
-    that neither side has: a document that now reads text that it did not read before has many of those, and a document
-    that prints its text twice has none.
+    A copy is extra when neither the reference nor the reading holds it. When the reading is partial, every word of
+    the document counts, less one copy of each new word that neither side has, so a second copy on a page that the
+    reading did not reach is seen. With a whole reading only words of the reading count, less the new words that
+    neither side has: a document that now reads text that it did not read before has many of those, and a document
+    that prints its text twice has more.
     """
-    copies = sum(max(0, core[w] - max(want[w], n)) for w, n in reading.items())
-    fresh = sum(n for w, n in core.items() if w not in want and w not in reading)
+    if partial:
+        copies = sum(max(0, n - max(want[w], reading[w])) for w, n in core.items())
+        fresh = sum(1 for w in core if w not in want and w not in reading)
+    else:
+        copies = sum(max(0, core[w] - max(want[w], n)) for w, n in reading.items())
+        fresh = sum(n for w, n in core.items() if w not in want and w not in reading)
     return (copies - fresh) / max(want.total(), reading.total(), 1)
 
 
@@ -2368,7 +2394,8 @@ def grade_document(
         notes.append(f"UNCONFIRMED {f} reading={source}: {tokens} lost tokens, none counted")
     repeat_open = bool(grown and missing)  # a page that is not read can hold the text that stands there twice
     if base and grown and source != NO_READING:
-        share, was, is_now = repeated_share(base.words, now.words, reading), base.words.total(), now.words.total()
+        share = repeated_share(base.words, now.words, reading, partial=bool(missing))
+        was, is_now = base.words.total(), now.words.total()
         if share > REPEAT_LIMIT and (f, "*", was, is_now) in ledger:
             accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
         elif share > REPEAT_LIMIT and missing:  # the page that is not read can hold the second copy itself

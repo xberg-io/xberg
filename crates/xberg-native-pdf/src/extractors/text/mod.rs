@@ -1231,6 +1231,20 @@ fn should_insert_space(
         return SpaceDecision::insert(SpaceSource::GeometricGap, 0.85);
     }
 
+    // An opening bracket's side bearing is not a word gap: `(Continued)` is one token even when
+    // the producer positions `(` and `Continued` as separate spans. ~keep
+    if preceding_text
+        .chars()
+        .next_back()
+        .is_some_and(|ch| matches!(ch, '(' | '[' | '{'))
+        && following_text
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_alphanumeric() || ch == '\u{FFFD}')
+    {
+        return SpaceDecision::no_space(SpaceSource::NoSpace, 0.95);
+    }
+
     if config.detect_email_patterns && is_email_context(preceding_text, following_text) {
         let geometric_threshold = if let Some(font_info) = fonts.get(font_name) {
             let space_width_units = font_info.get_space_glyph_width();

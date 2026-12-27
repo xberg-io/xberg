@@ -3454,24 +3454,40 @@ fn standalone_dot_leader_rows_keep_separate_cold_and_warm_cache_results() {
     };
     let default_cold = extract(ImageOcrPolicy::Default);
     let standalone_cold = extract(ImageOcrPolicy::StandaloneDotLeaderRows);
-    let duplicate = "Field lights ............ 54 547,599 608.29";
-    let duplicate_in_document = |result: &OcrExtractionResult| {
-        result
-            .internal_document
-            .as_ref()
-            .unwrap()
+    let row_prints = |result: &OcrExtractionResult| {
+        let document = result.internal_document.as_ref().unwrap();
+        let element_prints = document
             .elements
             .iter()
             .flat_map(|element| element.text.lines())
-            .any(|line| line == duplicate)
+            .filter(|line| line.contains("Field lights"))
+            .count();
+        let table_prints = result
+            .tables
+            .iter()
+            .map(|table| table.markdown.matches("Field lights").count())
+            .sum::<usize>();
+        element_prints + table_prints
     };
-    assert!(duplicate_in_document(&default_cold));
-    assert!(!duplicate_in_document(&standalone_cold));
-    assert_eq!(cache.get_stats().unwrap().total_files, 2);
+    assert_eq!(row_prints(&default_cold), 1, "the default read prints the row once");
+    assert_eq!(
+        row_prints(&standalone_cold),
+        1,
+        "the standalone policy has no second copy"
+    );
+    assert_eq!(
+        cache.get_stats().unwrap().total_files,
+        2,
+        "each policy keeps its own cache result"
+    );
     let default_warm = extract(ImageOcrPolicy::Default);
     let standalone_warm = extract(ImageOcrPolicy::StandaloneDotLeaderRows);
-    assert!(duplicate_in_document(&default_warm));
-    assert!(!duplicate_in_document(&standalone_warm));
+    assert_eq!(row_prints(&default_warm), 1, "warm default cache prints the row once");
+    assert_eq!(
+        row_prints(&standalone_warm),
+        1,
+        "warm standalone cache prints the row once"
+    );
     assert_eq!(cache.get_stats().unwrap().total_files, 2);
 }
 

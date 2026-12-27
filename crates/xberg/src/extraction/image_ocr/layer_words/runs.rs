@@ -174,15 +174,6 @@ fn pairs(read: &[ReadWord<'_>], by_key: &Copies<'_>) -> Option<usize> {
     (pairs <= MAX_WORK).then_some(pairs)
 }
 
-/// The same for a read whose engine gives one box for a whole line. All words of the line have that box,
-/// so it does not tell where one of them stands. A word takes any copy in the box. A sign belongs to the
-/// value beside it, so the words beside its copy must be the words beside it in the read. ~keep
-#[cfg(test)]
-pub(super) fn copies_in_line_boxes(read: &[ReadWord<'_>], layer: &[&LayerWord]) -> Option<Vec<Option<usize>>> {
-    let allowed = vec![true; layer.len()];
-    copies_in_line_boxes_allowed(read, layer, &allowed)
-}
-
 /// [`copies_in_line_boxes`] where only the copies `allowed` prints may be chosen. ~keep
 pub(super) fn copies_in_line_boxes_allowed(
     read: &[ReadWord<'_>],
