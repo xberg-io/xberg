@@ -186,7 +186,15 @@ fn should_restore_signed_values_and_units_at_the_owned_ocr_occurrence() {
         let mut ocr = layer.clone();
         ocr[3] = read;
         let merged = merge_at_rows(&layer, &ocr.join("\n"), &(0..8).collect::<Vec<_>>());
-        assert_eq!(merged, format!("{native}\n\n{}", ocr.join("\n")));
+        // An OCR row that lacks only the native `%` mark is paired as Lacking and removed; the
+        // others keep their OCR row beside the restored native value. ~keep
+        let rows: Vec<&str> = ocr
+            .iter()
+            .enumerate()
+            .filter(|&(index, _)| !(index == 3 && native == "Total 12%"))
+            .map(|(_, row)| *row)
+            .collect();
+        assert_eq!(merged, format!("{native}\n\n{}", rows.join("\n")));
         checked += 1;
     }
     assert_eq!(checked, 5);

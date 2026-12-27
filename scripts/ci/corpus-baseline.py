@@ -270,13 +270,18 @@ SCAN_EXT = frozenset(
     "pdf png jpg jpeg jpe tif tiff bmp gif webp jp2 jpg2 jpx jpm j2k j2c jpc mj2 "
     "jb2 jbig2 pnm pbm pgm ppm heic heics heif heifs hif avif avcs".split()
 )
-# A Word or PowerPoint file with pictures: OCR reads the pictures, and `ocr_used` can be false for it. ~keep
+# A Word, PowerPoint or OpenDocument file with pictures: OCR reads the pictures, and `ocr_used` can be false. ~keep
 OFFICE = "office"
-OFFICE_EXT = frozenset("docx docm dotx dotm pptx pptm ppsx ppsm potx potm".split())
-OFFICE_PICTURE = re.compile(r"(?:word|ppt)/media/[^/]+\.(?:png|jpe?g|tiff?|bmp|gif|webp)", re.IGNORECASE)
-OFFICE_TEXT = re.compile(r"(?:word|ppt)/.+\.xml", re.IGNORECASE)
-OFFICE_BREAKS = frozenset({"p", "tab", "ptab", "br", "cr"})  # the elements that end a word, however its runs are split
+OFFICE_EXT = frozenset("docx docm dotx dotm pptx pptm ppsx ppsm potx potm odt ott odp otp".split())
+OFFICE_PICTURE = re.compile(r"(?:(?:word|ppt)/media/|Pictures/)[^/]+\.(?:png|jpe?g|tiff?|bmp|gif|webp)", re.IGNORECASE)
+OFFICE_TEXT = re.compile(r"(?:(?:word|ppt)/.+|(?:.+?/)?content|styles)\.xml", re.IGNORECASE)
+# the elements that end a word, however its runs are split ~keep
+OFFICE_BREAKS = frozenset({"p", "h", "tab", "ptab", "br", "cr", "line-break"})
 OFFICE_SIGNS = {"noBreakHyphen": "-", "commentReference": "\n"}
+# Text inside a note or an annotation is read apart, never as part of the word it sits in or next to. ~keep
+OFFICE_NOTES = frozenset({"note", "annotation"})
+# MathML atoms are separate formula words. ~keep
+OFFICE_FORMULA_ATOMS = frozenset({"mi", "mn", "mo", "mtext", "ms", "mspace"})
 OFFICE_LIMIT = 256 * 2**20  # bytes, unpacked: of all text parts, and of one picture
 # What the zipfile module raises for a file that it cannot read; RuntimeError holds NotImplementedError, and a damaged
 # name of a member is a UnicodeError. ~keep
@@ -574,7 +579,7 @@ def is_office(path: Path) -> bool:
 
 
 def office_pictures(path: Path) -> list[str]:
-    """The pictures of a Word or PowerPoint file that Tesseract can read, sorted by name.
+    """The pictures of a Word, PowerPoint or OpenDocument file that Tesseract can read, sorted by name.
 
     A file has none here when it embeds another document or when its media folder holds any other file: the product
     can read text from those (it reads an EMF without OCR) and no reading holds it, so each lost word of the file counts.
@@ -588,7 +593,11 @@ def office_pictures(path: Path) -> list[str]:
         return []
     if any("/embeddings/" in f"/{name.lower()}" for name in names):
         return []
-    media = [name for name in names if "/media/" in f"/{name.lower()}" and not name.endswith("/")]
+    odf = path.suffix.lower().removeprefix(".") in {"odt", "ott", "odp", "otp"}
+    if odf:
+        media = [name for name in names if name.lower().startswith("pictures/") and not name.endswith("/")]
+    else:
+        media = [name for name in names if "/media/" in f"/{name.lower()}" and not name.endswith("/")]
     return media if all(OFFICE_PICTURE.fullmatch(name) for name in media) else []
 
 
@@ -633,38 +642,67 @@ def office_symbol(attrs: dict[str, str]) -> str:
 
 
 def office_words(path: Path) -> Counter[str] | None:
-    """The words of every XML part of a Word or PowerPoint file, and of the text that describes a picture.
+    """The words of every XML part of a Word, PowerPoint or OpenDocument file and of the text describing a picture.
 
     Three readings, one for each way in which the product prints a word, and the largest count of each word. Two join
     the runs of a word, which a change of format splits: `joined` is the body, where a page break does not end a word,
     and `bare` is a text box, where a page break does and no hyphen, symbol or comment mark is printed. `apart` ends a
-    word at every element, as in a formula. They hold more than the document shows (deleted text, a second form of a
-    text box), so they can only confirm a loss.
+    word at every element, as in a formula. A fourth, `noted`, holds the notes and comments of an OpenDocument file,
+    apart from the word they sit in. They hold more than the document shows (deleted text, a second form of a text box),
+    so they can only confirm a loss.
     None when a part cannot be read, because the words of that part would look like words of a picture.
     """
     joined: list[str] = []
     bare: list[str] = []
     apart: list[str] = []
+    noted: list[str] = []
+    note_depth = 0
 
     def start(name: str, attrs: dict[str, str]) -> None:
+        nonlocal note_depth
         local = name.rpartition(":")[2]
         apart.append(" ")
+        if local in OFFICE_NOTES:
+            if note_depth == 0:
+                noted.append("\n")
+            note_depth += 1
+            return
+        if note_depth and local == "note-body":
+            return
+        ends = local in OFFICE_BREAKS or local in OFFICE_FORMULA_ATOMS
         page = any(key.rpartition(":")[2] == "type" and value == "page" for key, value in attrs.items())
-        joined.append("\n" if local in OFFICE_BREAKS and not page else OFFICE_SIGNS.get(local, ""))
-        bare.append("\n" if local in OFFICE_BREAKS else "")
+        body = noted if note_depth else joined
+        body.append("\n" if ends and not page else OFFICE_SIGNS.get(local, ""))
+        if not note_depth:
+            bare.append("\n" if ends else "")
         if local == "sym":
-            joined.append(office_symbol(attrs))
-        for reading in (joined, bare):
+            body.append(office_symbol(attrs))
+        targets = (noted,) if note_depth else (joined, bare)
+        if local == "s":
+            count = next((value for key, value in attrs.items() if key.rpartition(":")[2] == "c"), "1")
+            spaces = " " * min(int(count), 1024) if count.isdigit() and int(count) > 0 else " "
+            for reading in (*targets, apart):
+                reading.append(spaces)
+        for reading in targets:
             reading.extend(f"\n{attrs[key]}\n" for key in ("descr", "title") if key in attrs)
 
     def end(name: str) -> None:
+        nonlocal note_depth
+        local = name.rpartition(":")[2]
         apart.append(" ")
-        if name.rpartition(":")[2] == "p":
-            joined.append("\n")
-            bare.append("\n")
+        if local in OFFICE_NOTES:
+            note_depth -= 1
+            if note_depth == 0:
+                noted.append("\n")
+            return
+        if note_depth and local == "note-body":
+            return
+        if local in ("p", "h") or local in OFFICE_FORMULA_ATOMS:
+            for reading in (noted,) if note_depth else (joined, bare):
+                reading.append("\n")
 
     def characters(text: str) -> None:
-        for reading in (joined, bare, apart):
+        for reading in (noted, apart) if note_depth else (joined, bare, apart):
             reading.append(text)
 
     try:
@@ -681,7 +719,7 @@ def office_words(path: Path) -> Counter[str] | None:
                 bare.append("\n")
     except (*ZIP_ERRORS, expat.ExpatError, LookupError, ValueError):
         return None
-    return words_of("".join(joined)) | words_of("".join(bare)) | words_of("".join(apart))
+    return words_of("".join(joined)) | words_of("".join(bare)) | words_of("".join(apart)) | words_of("".join(noted))
 
 
 def page_count(path: Path) -> int:
@@ -1881,7 +1919,7 @@ def beyond_target_lines(
 
 
 class Office(NamedTuple):
-    """The two readings of a Word or PowerPoint file with pictures: its text parts, and its pictures by Tesseract."""
+    """The two readings of an Office or OpenDocument file with pictures: its text parts, and its pictures by Tesseract."""
 
     typed: Callable[[], Counter[str] | None]
     pictures: Callable[[], ScanReading]
