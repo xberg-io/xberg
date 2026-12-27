@@ -97,21 +97,21 @@ pub(super) struct PreparedPage<'a> {
 
 pub(super) struct AcceptedRead<'a> {
     pub(super) accepted: bool,
-    pub(super) paragraphs: Option<&'a mut [PdfParagraph]>,
-    pub(super) text: &'a mut String,
+    pub(super) paragraphs: Option<&'a [PdfParagraph]>,
+    pub(super) text: &'a str,
     pub(super) warnings: &'a mut Vec<crate::types::ProcessingWarning>,
 }
 
 impl PreparedPage<'_> {
-    pub(super) async fn apply(
+    pub(super) async fn plan(
         mut self,
         read: AcceptedRead<'_>,
         tables: &[crate::types::Table],
         formulas: &[crate::types::Formula],
-    ) -> bool {
-        let Some(source) = self.source else { return false };
+    ) -> Option<NumberInsertPlan> {
+        let Some(source) = self.source else { return None };
         let Ok(page) = u32::try_from(source.index.saturating_add(1)) else {
-            return false;
+            return None;
         };
         self.policy.accepted = read.accepted;
         self.policy.structured = tables.iter().any(|table| table.page_number == page)
@@ -119,25 +119,25 @@ impl PreparedPage<'_> {
         let verified_frame = applicable(self.policy);
         self.policy.scale_only = true;
         if !applicable(self.policy) || !eligible(self.config, source.index) || !has_bounded_numbers(source.layer) {
-            return false;
+            return None;
         }
         if model_directory(self.config).is_none() {
             missing_model_warning(read.warnings, source.index);
-            return false;
+            return None;
         }
         if !self.run.budget.page_available(source.index, self.config) {
             budget_warning(self.run, read.warnings, source.index);
-            return false;
+            return None;
         }
         let Some(paragraphs) = read.paragraphs else {
             unproved_read_warning(read.warnings, source.index);
-            return false;
+            return None;
         };
         if !verified_frame && model_directory(self.config).is_some() {
             unproved_read_warning(read.warnings, source.index);
-            return false;
+            return None;
         }
-        recover(source, paragraphs, read.text, self.config, self.run, read.warnings).await
+        plan_recovery(source, paragraphs, read.text, self.config, self.run, read.warnings).await
     }
 }
 
@@ -150,16 +150,16 @@ pub(super) fn has_bounded_numbers(layer: &str) -> bool {
     (1..=MAX_NUMBER_GLYPHS).contains(&count)
 }
 
-pub(super) async fn recover(
+async fn plan_recovery(
     source: PageSource<'_>,
-    paragraphs: &mut [PdfParagraph],
-    read: &mut String,
+    paragraphs: &[PdfParagraph],
+    read: &str,
     config: &ExtractionConfig,
     run: &std::sync::Arc<Run>,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
-) -> bool {
+) -> Option<NumberInsertPlan> {
     let Some((directory, frame)) = recovery_context(&source, paragraphs, read, config, warnings) else {
-        return false;
+        return None;
     };
     let index = source.index;
     let Some((numbers, media)) = recognize(Verification {
@@ -177,16 +177,30 @@ pub(super) async fn recover(
         } else if !cancelled(config) {
             unproved_read_warning(warnings, index);
         }
-        return false;
+        return None;
     };
     if run.budget.limited() {
         budget_warning(run, warnings, index);
     }
     if cancelled(config) {
-        return false;
+        return None;
     }
     let scale = (media.width / frame.0 as f32, media.height / frame.1 as f32);
-    insert_into_read(numbers, paragraphs, read, scale, proof_limits(config).max_iterations)
+    plan_insert(numbers, paragraphs, scale, proof_limits(config).max_iterations)
+}
+
+#[cfg(test)]
+async fn recover(
+    source: PageSource<'_>,
+    paragraphs: &mut [PdfParagraph],
+    read: &mut String,
+    config: &ExtractionConfig,
+    run: &std::sync::Arc<Run>,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
+) -> bool {
+    plan_recovery(source, paragraphs, read, config, run, warnings)
+        .await
+        .is_some_and(|plan| plan.apply(paragraphs, read))
 }
 
 fn recovery_context(
@@ -822,11 +836,12 @@ fn insert(numbers: Vec<Number>, paragraphs: &mut [PdfParagraph], scale: (f32, f3
 
 /// Geometric ownership in source order. Splice positions are resolved while applying
 /// because earlier insertions change the text and segment offsets for later numbers.
-struct NumberInsertPlan {
+pub(super) struct NumberInsertPlan {
     numbers: Vec<(usize, usize, Number, Rect)>,
     scale: (f32, f32),
 }
 
+#[cfg(test)]
 fn insert_into_read(
     numbers: Vec<Number>,
     paragraphs: &mut [PdfParagraph],
@@ -879,14 +894,14 @@ fn plan_insert(
             Some((paragraph, line, number, bbox))
         })
         .collect::<Vec<_>>();
-    Some(NumberInsertPlan {
+    (!planned.is_empty()).then_some(NumberInsertPlan {
         numbers: planned,
         scale,
     })
 }
 
 impl NumberInsertPlan {
-    fn apply(self, paragraphs: &mut [PdfParagraph], read: &mut String) -> bool {
+    pub(super) fn apply(self, paragraphs: &mut [PdfParagraph], read: &mut String) -> bool {
         let scale = self.scale;
         let mut changed = false;
         for (paragraph, line, number, bbox) in self.numbers {
