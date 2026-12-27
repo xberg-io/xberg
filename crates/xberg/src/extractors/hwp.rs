@@ -361,8 +361,8 @@ mod tests {
             keywords: Some("k1, k2".to_string()),
             comments: None,
             last_author: Some("jinsol".to_string()),
-            created: Some("2024-07-01T06:05:58Z".to_string()),
-            modified: Some("2024-07-02T04:05:59Z".to_string()),
+            created: Some("2024-07-01T06:05:58.463Z".to_string()),
+            modified: Some("2024-07-02T04:05:59.755Z".to_string()),
         };
 
         let metadata = build_metadata(Some(&summary)).expect("must produce metadata");
@@ -370,8 +370,8 @@ mod tests {
         assert_eq!(metadata.subject.as_deref(), Some("Subject"));
         assert_eq!(metadata.authors, Some(vec!["Author".to_string()]));
         assert_eq!(metadata.keywords, Some(vec!["k1, k2".to_string()]));
-        assert_eq!(metadata.created_at.as_deref(), Some("2024-07-01T06:05:58Z"));
-        assert_eq!(metadata.modified_at.as_deref(), Some("2024-07-02T04:05:59Z"));
+        assert_eq!(metadata.created_at.as_deref(), Some("2024-07-01T06:05:58.463Z"));
+        assert_eq!(metadata.modified_at.as_deref(), Some("2024-07-02T04:05:59.755Z"));
         assert_eq!(
             metadata.additional.get("last_author"),
             Some(&serde_json::Value::String("jinsol".to_string()))

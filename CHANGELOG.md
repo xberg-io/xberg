@@ -337,6 +337,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### PDF
 
+- **msg:** Windows FILETIME metadata keeps fractional seconds instead of truncating to whole seconds, so MSG and HWP timestamps keep the subsecond part of the document time (#5203).
 - **md:** an ordered Markdown list that starts at a number other than one keeps its literal list number in Plain and structured output (#5207).
 - **pdf:** fonts a Form XObject loads stay available for span merging, so text inside the form keeps the same word spacing as the page, including the space after `+` before a number (#5187).
 - **pdf:** an Identity-ordered embedded CIDFontType2 without a glyph map no longer turns glyph IDs into unrelated printable characters, so a typed text-layer row with a sign is restored beside its OCR read instead of dropped (#5185).
