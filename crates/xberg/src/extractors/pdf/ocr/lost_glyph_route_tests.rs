@@ -270,27 +270,36 @@ fn should_keep_a_long_readable_page_with_a_few_damaged_words() {
 fn should_keep_the_native_text_for_lost_symbol_glyphs_outside_the_page_boundaries() {
     let thresholds = OcrQualityThresholds::default();
     let first_page = "This first page contains reliable searchable measurements and explanatory text.";
-    let garbage = LOST_SYMBOL_GLYPH_MARKER
-        .to_string()
-        .repeat(thresholds.min_garbage_chars);
+    let marker = LOST_SYMBOL_GLYPH_MARKER.to_string();
     let second_page = "This second page also contains reliable searchable measurements and explanatory text.";
-    let text = format!("{first_page}{garbage}{second_page}");
-    let boundaries = vec![
-        PageBoundary {
-            page_number: 1,
-            byte_start: 0,
-            byte_end: first_page.len(),
-        },
-        PageBoundary {
-            page_number: 2,
-            byte_start: first_page.len() + garbage.len(),
-            byte_end: text.len(),
-        },
+    let gaps = [
+        marker.repeat(thresholds.min_garbage_chars),
+        format!(
+            "{}{} {}",
+            marker.repeat(thresholds.min_garbage_chars),
+            marker,
+            marker.repeat(thresholds.min_garbage_chars)
+        ),
     ];
+    for garbage in gaps {
+        let text = format!("{first_page}{garbage}{second_page}");
+        let boundaries = vec![
+            PageBoundary {
+                page_number: 1,
+                byte_start: 0,
+                byte_end: first_page.len(),
+            },
+            PageBoundary {
+                page_number: 2,
+                byte_start: first_page.len() + garbage.len(),
+                byte_end: text.len(),
+            },
+        ];
 
-    let decision = evaluate_per_page_ocr(&text, Some(&boundaries), Some(2), &thresholds);
+        let decision = evaluate_per_page_ocr(&text, Some(&boundaries), Some(2), &thresholds);
 
-    assert!(!decision.fallback);
-    assert!(!decision.whole_doc_failure);
-    assert!(decision.failing_pages.is_empty());
+        assert!(!decision.fallback, "{garbage:?}");
+        assert!(!decision.whole_doc_failure, "{garbage:?}");
+        assert!(decision.failing_pages.is_empty(), "{garbage:?}");
+    }
 }

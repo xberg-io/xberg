@@ -1571,6 +1571,28 @@ pub(super) fn pipeline_stage_score(text_score: f64, mean_conf: Option<f64>) -> f
         None => text_score,
     }
 }
+/// Markers in the gaps outside every page are not page text: judge the aggregate on the page
+/// ranges when they cover the pages, so markers outside them cannot trip the share rules. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn document_grade_text<'a>(
+    native_text: &'a str,
+    boundaries: &[crate::types::PageBoundary],
+    page_ranges_cover_pages: bool,
+    all_garbage_is_covered: bool,
+) -> std::borrow::Cow<'a, str> {
+    if !page_ranges_cover_pages || all_garbage_is_covered {
+        return std::borrow::Cow::Borrowed(native_text);
+    }
+    let mut joined = String::new();
+    for boundary in boundaries {
+        if !joined.is_empty() {
+            joined.push('\n');
+        }
+        joined.push_str(&native_text[boundary.byte_start..boundary.byte_end]);
+    }
+    std::borrow::Cow::Owned(joined)
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) fn evaluate_per_page_ocr(
     native_text: &str,
@@ -1606,17 +1628,16 @@ pub(crate) fn evaluate_per_page_ocr(
             == native_text
                 .matches(super::super::unmapped_glyphs::is_lost_glyph)
                 .count();
-    let can_evaluate_every_page = boundary_count_matches_pages
-        && all_boundaries_are_valid
-        && boundaries_are_ordered
-        && page_numbers_are_complete
-        && all_garbage_is_covered;
+    let page_ranges_cover_pages =
+        boundary_count_matches_pages && all_boundaries_are_valid && boundaries_are_ordered && page_numbers_are_complete;
+    let can_evaluate_every_page = page_ranges_cover_pages && all_garbage_is_covered;
     let can_defer_absolute_garbage_threshold = boundaries.len() > 1 && can_evaluate_every_page;
 
+    let document_text = document_grade_text(native_text, boundaries, page_ranges_cover_pages, all_garbage_is_covered);
     // Defer the aggregate absolute count only when every page can be evaluated; otherwise
     // the document-level check is the only way to preserve the configured fallback threshold. ~keep
     let mut document_decision = evaluate_native_text_for_ocr_with_garbage_threshold(
-        native_text,
+        &document_text,
         page_count,
         thresholds,
         !can_defer_absolute_garbage_threshold,
