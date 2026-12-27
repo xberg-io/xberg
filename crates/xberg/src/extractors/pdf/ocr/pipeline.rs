@@ -5987,6 +5987,7 @@ impl MixedOcrContext<'_> {
         if self.structured_ocr_pages.is_empty() {
             return Ok(());
         }
+        self.unmark_margins_of_added_pages();
         let mut pages_for_heuristic: Vec<Vec<crate::pdf::structure::types::PdfParagraph>> =
             vec![Vec::new(); self.page_count];
         for (&page_number, paragraphs) in &self.ocr_page_paragraphs {
@@ -6054,6 +6055,7 @@ impl MixedOcrContext<'_> {
         let strip_upright = |pages: &mut [Vec<crate::pdf::structure::types::PdfParagraph>],
                              turns: &[Option<super::half_turn::QuarterTurn>],
                              filter: &crate::core::config::ContentFilterConfig| {
+            let added = self.take_added_pages(pages);
             super::half_turn::with_quarter_turns_upright(pages, turns, &upright_heights, |pages, _| {
                 strip_fallback_furniture_in_page_points(
                     pages,
@@ -6064,6 +6066,9 @@ impl MixedOcrContext<'_> {
                     filter,
                 );
             });
+            for (index, paragraphs) in added {
+                pages[index] = paragraphs;
+            }
         };
         // Raster-read pages hold pixel boxes against these point heights, so the furniture pass
         // runs in page points; the heuristic's output keeps the raster frame the rebuild expects
@@ -6084,6 +6089,7 @@ impl MixedOcrContext<'_> {
         )
         .map(|combined_doc| split_document_global_ocr_structure_by_page(combined_doc, &ocr_page_numbers))
         .unwrap_or_default();
+        self.keep_margins_of_added_pages(&mut split_pages);
         // A page the heuristic did not classify (document declined, or this page dropped)
         // falls back to rebuilding from `ocr_page_paragraphs`, and that path never ran the
         // native route's cross-page furniture pass. Strip the paragraph lists once,

@@ -40,6 +40,9 @@ WORDS = [
 ]
 STOCK = [("Item", "Units", "Cost"), ("Pump", "482", "1,274"), ("Valve", "316", "9,635"), ("Gasket", "57", "2,018")]
 LEFT, TOP, WIDTH, HEIGHT = 72, 440, 90, 24
+REPEATED = "Minutes of the harbour board 4,821"
+LONG = "Minutes of the harbour board and its working groups for moorings, dredging, storage and ferry services 4,821"
+DRAWN_BESIDE_TYPED = (3, 7, 8, 12, 17, 20)
 FONTS = [
     b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     b"<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiMin-W3 /Encoding /UniJIS-UCS2-H /DescendantFonts [5 0 R] >>",
@@ -115,6 +118,19 @@ def drawn(number, size):
     )
 
 
+def drawn_with_hidden_line(number, hidden, size=12):
+    """Five lines of large drawn letters over the small drawn line `hidden`, which the invisible text layer holds too."""
+    lines = [" ".join(WORDS[(number * 6 + 3 * row + k) % 20] for k in range(3)) for row in range(5)]
+    ops = "".join(g.lettering(line, 72, 700 - 70 * row, 34, "f") for row, line in enumerate(lines))
+    return ops + g.lettering(hidden, 72, 40, size, "f") + "3 Tr\n" + g.typed([(72, 40, size, hidden)])
+
+
+def typed_with_line(number):
+    """Twelve typed lines over the line that repeats."""
+    rows = [" ".join(WORDS[(number * 7 + 9 * row + k * (row % 3 + 1)) % 20] for k in range(8)) for row in range(12)]
+    return g.typed([*((72, 700 - 16 * row, 11, line) for row, line in enumerate(rows)), (72, 40, 12, REPEATED)])
+
+
 def document(path, count, table_on=None, sizes=(34,)):
     pages = [page(number, count) + (table() if number == table_on else "") for number in range(1, 9)]
     write(path, [*pages, *(drawn(number, size) for number, size in enumerate(sizes, 9))])
@@ -126,3 +142,15 @@ if __name__ == "__main__":
     document("table.pdf", 12, table_on=3)
     document("small_letters.pdf", 12, table_on=3, sizes=(30,))
     document("both_checks.pdf", 12, table_on=3, sizes=(30, 34))
+    write("repeated_hidden_line_3.pdf", [drawn_with_hidden_line(number, REPEATED) for number in range(3)])
+    write("repeated_hidden_line_6.pdf", [drawn_with_hidden_line(number, REPEATED) for number in range(6)])
+    write("repeated_long_hidden_line.pdf", [drawn_with_hidden_line(number, LONG, 9) for number in range(3)])
+    numbered = [f"Harbour board file 4471-B, sheet {number}" for number in range(1, 7)]
+    write("numbered_hidden_line.pdf", [drawn_with_hidden_line(number, line) for number, line in enumerate(numbered)])
+    mixed = [
+        drawn_with_hidden_line(number, REPEATED) if number in DRAWN_BESIDE_TYPED else typed_with_line(number)
+        for number in range(1, 23)
+    ]
+    write("hidden_line_beside_typed_pages.pdf", mixed)
+    few = [typed_with_line(1), drawn_with_hidden_line(3, REPEATED), typed_with_line(2), typed_with_line(3)]
+    write("running_line_of_typed_pages.pdf", few)

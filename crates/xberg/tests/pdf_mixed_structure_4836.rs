@@ -1,7 +1,7 @@
 //! A page that OCR does not replace prints the same text whether or not OCR reads another page (#4836).
 #![cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
 
-use xberg::{ExtractInput, ExtractionConfig, OutputFormat, PageConfig};
+use xberg::{ContentFilterConfig, ExtractInput, ExtractionConfig, OutputFormat, PageConfig};
 
 /// The structure of the typed pages holds a little less than the least share of their words, so the native text prints.
 const UNDER: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/under.pdf");
@@ -13,12 +13,40 @@ const TABLE: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/table.pdf
 const SMALL_LETTERS: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/small_letters.pdf");
 /// As `SMALL_LETTERS`, with the drawn letters of `TABLE` on one more page.
 const BOTH_CHECKS: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/both_checks.pdf");
+/// Drawn pages only. Their hidden text layer holds the line at the foot of each page, which the drawing shows too.
+const REPEATED_LINE_3: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/repeated_hidden_line_3.pdf");
+const REPEATED_LINE_6: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/repeated_hidden_line_6.pdf");
+/// As `REPEATED_LINE_3`, with a line of more than 80 letters and digits.
+const LONG_LINE: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/repeated_long_hidden_line.pdf");
+/// As `REPEATED_LINE_6`, with the number of the page in the line.
+const NUMBERED_LINE: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/numbered_hidden_line.pdf");
+/// Sixteen typed pages and six such drawn pages, all with the same line at the foot.
+const LINE_ON_ALL_PAGES: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/hidden_line_beside_typed_pages.pdf");
+/// Three typed pages, the least number on which the line at their foot counts as a running footer, and one such drawn
+/// page after the first of them.
+const RUNNING_LINE: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/running_line_of_typed_pages.pdf");
+const LONG: &str =
+    "Minutes of the harbour board and its working groups for moorings, dredging, storage and ferry services 4,821";
 /// The pages after these hold the drawn letters.
 const TYPED_PAGES: usize = 8;
 
 /// The text of each page. `reads_pages` is false for a run that sends no page to OCR by its text.
 async fn pages(pdf: &[u8], output_format: OutputFormat, reads_pages: bool) -> Vec<String> {
+    pages_with(pdf, output_format, reads_pages, true).await
+}
+
+async fn pages_with(
+    pdf: &[u8],
+    output_format: OutputFormat,
+    reads_pages: bool,
+    strip_repeating_text: bool,
+) -> Vec<String> {
     let config = ExtractionConfig {
+        // Even a default filter takes the page numbers out of Plain text when it is set. ~keep
+        content_filter: (!strip_repeating_text).then(|| ContentFilterConfig {
+            strip_repeating_text,
+            ..Default::default()
+        }),
         use_cache: false,
         output_format,
         ocr_near_empty_fallback: (!reads_pages).then_some(false),
@@ -28,8 +56,12 @@ async fn pages(pdf: &[u8], output_format: OutputFormat, reads_pages: bool) -> Ve
         }),
         ..Default::default()
     };
+    pages_of(pdf, &config).await
+}
+
+async fn pages_of(pdf: &[u8], config: &ExtractionConfig) -> Vec<String> {
     let input = ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None);
-    let mut output = xberg::extract(input, &config).await.expect("extract the file");
+    let mut output = xberg::extract(input, config).await.expect("extract the file");
     let pages = output.results.remove(0).pages;
     pages.into_iter().map(|page| page.content).collect()
 }
@@ -87,4 +119,98 @@ async fn a_document_that_is_mixed_without_an_added_page_prints_its_structure() {
             read[2]
         );
     }
+}
+
+/// A line of a hidden text layer that the drawing shows too stays on each page that is read, also when it repeats on
+/// other pages or differs only by its number.
+#[tokio::test]
+async fn a_hidden_line_that_repeats_stays_on_the_pages_that_are_read() {
+    let line = |_| "Minutes of the harbour board 4,821".to_string();
+    let long = |_| LONG.to_string();
+    let numbered = |page| format!("Harbour board file 4471-B, sheet {page}");
+    let drawn_beside_typed = [3, 7, 8, 12, 17, 20];
+    for (case, pdf, line, drawn) in [
+        (
+            "three pages",
+            REPEATED_LINE_3,
+            &line as &dyn Fn(usize) -> String,
+            &[1, 2, 3][..],
+        ),
+        ("six pages", REPEATED_LINE_6, &line, &[1, 2, 3, 4, 5, 6]),
+        ("a long line", LONG_LINE, &long, &[1, 2, 3]),
+        ("a number for each page", NUMBERED_LINE, &numbered, &[1, 2, 3, 4, 5, 6]),
+        ("beside typed pages", LINE_ON_ALL_PAGES, &line, &drawn_beside_typed),
+    ] {
+        for (output_format, strip_repeating_text) in [
+            (OutputFormat::Plain, true),
+            (OutputFormat::Markdown, true),
+            (OutputFormat::Markdown, false),
+        ] {
+            let case = format!("{case}, {output_format:?}, strip_repeating_text {strip_repeating_text}");
+            let unread = pages_with(pdf, output_format.clone(), false, strip_repeating_text).await;
+            let read = pages_with(pdf, output_format, true, strip_repeating_text).await;
+            assert_eq!(read.len(), unread.len(), "{case}");
+            for (page, (read, unread)) in (1..).zip(read.iter().zip(&unread)) {
+                if !drawn.contains(&page) {
+                    assert_eq!(read, unread, "{case}, page {page}");
+                    continue;
+                }
+                let line = line(page);
+                assert_eq!(unread.trim(), line, "{case}, page {page}");
+                assert!(read.split_whitespace().count() > 12, "{case}, page {page}: {read}");
+                assert_eq!(read.matches(&line).count(), 1, "{case}, page {page}: {read}");
+            }
+        }
+    }
+}
+
+/// As above, with a layout model that marks the line as the footer of its page.
+#[cfg(feature = "layout-detection")]
+#[tokio::test]
+async fn a_hidden_line_that_layout_detection_marks_as_a_footer_stays_on_the_pages_that_are_read() {
+    for (case, pdf, line) in [
+        ("three pages", REPEATED_LINE_3, "Minutes of the harbour board 4,821"),
+        ("a long line", LONG_LINE, LONG),
+    ] {
+        for strip_repeating_text in [true, false] {
+            let case = format!("{case}, strip_repeating_text {strip_repeating_text}");
+            let config = ExtractionConfig {
+                content_filter: Some(ContentFilterConfig {
+                    strip_repeating_text,
+                    ..Default::default()
+                }),
+                use_cache: false,
+                output_format: OutputFormat::Markdown,
+                layout: Some(xberg::core::config::layout::LayoutDetectionConfig::default()),
+                pages: Some(PageConfig {
+                    extract_pages: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let read = pages_of(pdf, &config).await;
+            assert_eq!(read.len(), 3, "{case}");
+            for page in read {
+                assert!(page.split_whitespace().count() > 12, "{case}: {page}");
+                assert_eq!(page.matches(line).count(), 1, "{case}: {page}");
+            }
+        }
+    }
+}
+
+/// Markdown leaves a running footer out of the typed pages. The read of one more page does not bring it back, and the
+/// page that is read keeps its own copy.
+#[tokio::test]
+async fn a_running_footer_stays_off_the_typed_pages_when_another_page_is_read() {
+    let line = "Minutes of the harbour board 4,821";
+    let unread = pages(RUNNING_LINE, OutputFormat::Markdown, false).await;
+    let read = pages(RUNNING_LINE, OutputFormat::Markdown, true).await;
+    assert_eq!((unread.len(), read.len()), (4, 4));
+    for index in [0, 2, 3] {
+        assert!(!unread[index].contains(line), "page {}: {}", index + 1, unread[index]);
+        assert_eq!(read[index], unread[index], "page {}", index + 1);
+    }
+    assert_eq!(unread[1].trim(), line);
+    assert!(read[1].split_whitespace().count() > 12, "{}", read[1]);
+    assert_eq!(read[1].matches(line).count(), 1, "{}", read[1]);
 }

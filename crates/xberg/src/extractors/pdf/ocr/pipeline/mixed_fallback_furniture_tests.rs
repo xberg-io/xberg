@@ -163,3 +163,32 @@ fn heuristic_furniture_pass_keeps_a_repeated_body_line_read_from_a_raster() {
     assert_eq!(plain.matches("Field 4:").count(), 4, "{plain}");
     assert_eq!(plain.matches("Intake Section").count(), 4, "{plain}");
 }
+
+/// The structure pass keeps a repeated foot line of more than 80 letters and digits in the document, on the footer
+/// layer that no page prints. An added page prints it.
+#[test]
+fn a_long_repeated_foot_line_prints_when_its_page_keeps_its_margins() {
+    let line = "Minutes of the harbour board and its working groups for moorings, dredging, storage and ferry services";
+    let pages: Vec<Vec<PdfParagraph>> = (0..3)
+        .map(|index| {
+            vec![
+                paragraph(body_text(index), (72.0, 600.0, 540.0, 700.0)),
+                paragraph(body_text(index), (72.0, 350.0, 540.0, 450.0)),
+                paragraph(line, (72.0, 30.0, 540.0, 40.0)),
+            ]
+        })
+        .collect();
+    let config = ExtractionConfig {
+        output_format: crate::core::config::OutputFormat::Markdown,
+        ..ExtractionConfig::default()
+    };
+    let doc = heuristically_restructured_ocr_pages_with_furniture_strip(&pages, &[], &config, |_, _| {})
+        .expect("the pass keeps each letter of the pages");
+    let mut split = split_document_global_ocr_structure_by_page(doc, &[1, 2, 3]);
+    assert_eq!(split.len(), 3);
+    for page in split.values_mut() {
+        assert!(!crate::rendering::render_plain(page).contains(line));
+        textless_pages::margins_to_body(page);
+        assert_eq!(crate::rendering::render_plain(page).matches(line).count(), 1);
+    }
+}

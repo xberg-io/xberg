@@ -62,6 +62,14 @@ other = [*COURSES[:2], ("Row", "9-12", "15-13"), COURSES[3]]
 page("typed_table_other_cell_in_scan.pdf", cells(other, scanned), rules() + cells(COURSES, typed))
 note = "Counted by hand in March"
 page("typed_line_also_in_scan.pdf", rules() + cells(STOCK, scanned) + scanned(72, 340, note), typed(72, 340, note))
+contents = [("1.", "Tide tables", "12"), ("2.", "Dock repairs", "18"), ("3.", "Audit of fees", "23")]
+contents += [("4.", "Pilot boat", "31")]
+listing = [
+    (x, 130 - 14 * row, 9, cell)
+    for row, line in enumerate(contents)
+    for x, cell in zip((72, 100, 500), line, strict=True)
+]
+page("typed_contents_list.pdf", "", g.typed(listing))
 # Two equal rows in the scan and in the typed text, and the same row typed once more in the slot between them.
 equal = [STOCK[0], STOCK[2], (), STOCK[2], STOCK[3]]
 between = typed(LEFT + 6, TOP - 16 - HEIGHT * 2, " ".join(STOCK[2]))

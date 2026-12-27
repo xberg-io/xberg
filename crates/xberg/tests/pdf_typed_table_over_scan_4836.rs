@@ -10,6 +10,7 @@ const ALSO_IN_SCAN: &[u8] = include_bytes!("fixtures/ocr/typed_table_over_scan_4
 const OTHER_CELL_IN_SCAN: &[u8] =
     include_bytes!("fixtures/ocr/typed_table_over_scan_4836/typed_table_other_cell_in_scan.pdf");
 const EQUAL_ROWS: &[u8] = include_bytes!("fixtures/ocr/typed_table_over_scan_4836/typed_equal_rows_also_in_scan.pdf");
+const CONTENTS_LIST: &[u8] = include_bytes!("fixtures/ocr/typed_table_over_scan_4836/typed_contents_list.pdf");
 const LINE_IN_SCAN: &[u8] = include_bytes!("fixtures/ocr/typed_table_over_scan_4836/typed_line_also_in_scan.pdf");
 
 /// The whole result without its times. `reads_pages` is false for a run that sends no page to OCR by its text.
@@ -112,6 +113,29 @@ async fn a_page_with_a_typed_table_is_read_when_no_tables_are_asked_for() {
         let read = result(RULED, output_format, true, false).await;
         assert_eq!(printed(content(&read), "council approved"), 1, "{read}");
         assert_eq!(printed(content(&read), "Valve 316 9,635"), 1, "{read}");
+    }
+}
+
+/// Known limit: the search for tables takes this typed table of contents for a table, so the scan stays unread.
+#[tokio::test]
+async fn known_limit_a_page_with_a_typed_contents_list_is_read_only_when_no_tables_are_asked_for() {
+    for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        for (extract_tables, sentences) in [(true, 0), (false, 1)] {
+            let case = format!("{output_format:?}, extract_tables {extract_tables}");
+            let read = result(CONTENTS_LIST, output_format.clone(), true, extract_tables).await;
+            assert_eq!(printed(content(&read), "council approved"), sentences, "{case}: {read}");
+            assert_eq!(printed(content(&read), "Dock repairs 18"), 1, "{case}: {read}");
+        }
+    }
+}
+
+/// Known limit: without a search for tables, a typed table row that the scan holds too prints twice.
+#[tokio::test]
+async fn known_limit_a_typed_table_row_that_the_scan_holds_too_prints_twice_when_no_tables_are_asked_for() {
+    for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let read = result(ALSO_IN_SCAN, output_format, true, false).await;
+        assert_eq!(printed(content(&read), "council approved"), 1, "{read}");
+        assert_eq!(printed(content(&read), "Swim 5-48 10-14"), 2, "{read}");
     }
 }
 

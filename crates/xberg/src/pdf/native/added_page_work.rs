@@ -152,7 +152,6 @@ impl AddedPageWork {
     }
 
     /// Whether the read that runs now limits the page of index `page`.
-    #[cfg(any(feature = "layout-detection", all(feature = "ocr", not(target_arch = "wasm32"))))]
     pub(crate) fn limits(&self, page: usize) -> bool {
         self.state().running.contains_key(&page)
     }
