@@ -533,7 +533,8 @@ class RepeatTests(BlindSpots):
         number = self.one_group()
         self.put(f"{SCAN}.fail", "")
         code, text, data = self.night(commit=FLOW.H2)
-        assert (code, SCAN in data["ok"], self.issue(number)["state"]) == (0, False, "open"), text
+        assert (code, SCAN in data["ok"], self.issue(number)["state"]) == (1, False, "open"), text
+        assert f"GREW {SCAN} " in text  # that night no reading can judge the longer text
         (self.root / f"{SCAN}.fail").unlink()
         self.reads(SCAN, LINES)
         self.night(commit=FLOW.H3)
@@ -569,9 +570,10 @@ class RepeatTests(BlindSpots):
         code, text, _ = self.night()
         assert code == 0, text
 
-    def test_should_pass_a_repeat_of_a_document_with_no_second_reading(self) -> None:
+    def test_should_report_a_repeat_of_a_document_with_no_second_reading_as_growth(self) -> None:
         self.stage({"b/blob.dat": ("\n".join(LINES), "\n".join(LINES + LINES), None)})
-        assert self.night()[0] == 0
+        code, text, _ = self.night()
+        assert (code, "GREW b/blob.dat " in text, "REPEATED" in text) == (1, True, False), text
 
     def test_should_accept_a_repeat_that_a_ledger_line_names(self) -> None:
         self.reads(TEXT, LINES + LINES[6:])
@@ -579,6 +581,93 @@ class RepeatTests(BlindSpots):
         self.ledger(f"{TEXT}\t*\t{want}\t{want + want // 2}\tintended")
         code, text, _ = self.night()
         assert (code, f"ACCEPTED {TEXT} * " in text) == (0, True), text
+
+
+class GrowthTests(BlindSpots):
+    """A document that no independent reading can judge: a DOCX, and a scan that Tesseract cannot read."""
+
+    LETTER = "b/letter.docx"
+
+    def setUp(self) -> None:
+        super().setUp()
+        whole = "\n".join(LINES)
+        self.stage({self.LETTER: (whole, whole, None), TEXT: (whole, whole, None), SCAN: (whole, whole, None)})
+
+    def grown(self, rel: str, lines: list[str]) -> tuple[int, list[str], dict]:
+        """The exit code, the findings on growth and on repeats, and `findings.json` of a night that reads `lines`."""
+        self.reads(rel, lines)
+        code, text, data = self.night()
+        return code, [ln for ln in text.splitlines() if ln.startswith(("GREW ", "REPEATED "))], data
+
+    def test_should_report_growth_that_no_reading_can_judge(self) -> None:
+        held = CORPUS.words_of("\n".join(LINES)).total()
+        line = f"GREW {self.LETTER} no independent reading of the new text: {held} words before, {2 * held} now"
+        for lines, found in ((LINES, []), (LINES + LINES[9:], []), (LINES + LINES, [line])):
+            with self.subTest(lines=len(lines)):
+                assert self.grown(self.LETTER, lines)[:2] == (int(bool(found)), found)
+
+    def test_should_report_growth_by_new_words_too(self) -> None:
+        more = [f"Account {w}x closed the {w}y month at {w}z euro." for w in NAMES]
+        code, found, _ = self.grown(self.LETTER, LINES + more)
+        assert (code, len(found)) == (1, 1), found
+
+    def test_should_judge_a_document_that_has_a_reading_by_that_reading(self) -> None:
+        for rel in (TEXT, SCAN):
+            with self.subTest(document=rel):
+                code, found, _ = self.grown(rel, LINES + LINES)
+                assert (code, [ln.split()[0] for ln in found]) == (1, ["REPEATED"]), found
+                self.reads(rel, LINES)
+
+    def test_should_pass_a_document_that_now_reads_what_its_source_holds(self) -> None:
+        whole = "\n".join(LINES)
+        self.stage({TEXT: ("\n".join(LINES[:4]), "\n".join(LINES[:4]), None)})
+        self.put(TEXT, whole)
+        code, found, _ = self.grown(TEXT, LINES)
+        assert (code, found) == (0, [])
+
+    def test_should_report_growth_of_a_scan_that_tesseract_cannot_read(self) -> None:
+        self.put(f"{SCAN}.fail", "")
+        assert self.grown(SCAN, LINES)[:2] == (0, [])
+        code, found, _ = self.grown(SCAN, LINES + LINES)
+        assert (code, [ln.split()[:2] for ln in found]) == (1, [["GREW", SCAN]]), found
+
+    def test_should_not_call_a_text_longer_when_new_words_take_the_place_of_lost_ones(self) -> None:
+        other = [re.sub(r"(closed|month|euro|after|payments)", r"new\1", line) for line in LINES]
+        held, now = (CORPUS.words_of("\n".join(lines)) for lines in (LINES, other))
+        assert held.total() == now.total()
+        assert (now - held).total() > CORPUS.REPEAT_LIMIT * held.total(), "the new words alone are over the limit"
+        code, found, _ = self.grown(self.LETTER, other)
+        assert (code, found) == (1, [])  # the lost words make the run red
+
+    def test_should_not_report_growth_below_the_limit_in_a_document_that_lost_a_word(self) -> None:
+        code, found, data = self.grown(self.LETTER, [line.replace("payments", "") for line in LINES + LINES[9:]])
+        assert (code, found, list(self.rows(data))) == (1, [], [self.LETTER])
+
+    def test_should_not_report_growth_of_a_text_of_under_ten_words(self) -> None:
+        names = " ".join(NAMES)
+        for before, after, grew in (
+            ("nonlinear stays", "non-linear stays", False),
+            ("", "one two", False),
+            (names[:13], names[:13] + "\n" + names[:13], False),
+            ("one two three four five six", " ".join(NAMES[:9]), False),
+            ("one two three four five six seven", " ".join(NAMES[:10]), True),
+            ("", " ".join(NAMES[:10]), True),
+        ):
+            with self.subTest(before=before, after=after):
+                self.stage({self.LETTER: (before, after, None), TEXT: ("\n".join(LINES), "\n".join(LINES), None)})
+                code, text, _ = self.night()
+                assert (code, f"GREW {self.LETTER} " in text) == (int(grew), grew), text
+
+    def test_should_accept_growth_that_a_ledger_line_names(self) -> None:
+        held = CORPUS.words_of("\n".join(LINES)).total()
+        for now, code in ((2 * held, 0), (2 * held - 1, 1)):
+            with self.subTest(now=now):
+                self.ledger(f"{self.LETTER}\t*\t{held}\t{now}\tthe tables are read now")
+                assert self.grown(self.LETTER, LINES + LINES)[0] == code
+
+    def test_should_not_file_growth_as_a_lost_word_or_a_repeat(self) -> None:
+        _, _, data = self.grown(self.LETTER, LINES + LINES)
+        assert (data["rows"], data["run"]) == ([], [])
 
 
 class RepeatIssueTests(FLOW.Base):

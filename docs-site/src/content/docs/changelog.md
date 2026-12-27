@@ -1058,6 +1058,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** a fraction drawn with a bar in a table is one `a/b` cell instead of two rows, and no longer prints again below the table (#5164).
 - **pdf:** whole numbers set as separate runs a narrow gap apart, such as the bit numbers of a register diagram, are no longer joined into one number (#4623).
 - **pdf:** lines larger than the body size but set in the same size as the running text of their page are no longer headings, such as the notation list of a page that is mostly a small-type table (#5009).
+- **ci:** The word check fails with `GREW` when a document with no independent reading, such as a DOCX, becomes more than 30% longer, because its text can stand there twice. A ledger line accepts new text that is right (#5161).
 - **ci:** The word check fails when a number loses or gets a sign or changes its separator, and when a document prints much of its text twice. A scan with no other reading fails when it loses a word that Tesseract reads with a confidence of 90 or more (#5147).
 - **ci:** The word check stops reading scans after a set time, names each scan that it did not read, and fails. It keeps the pages that it read, and the next run goes on from there (#5154).
 - **ocr:** a slightly tilted scan no longer prints words and table cells twice (#5153).
