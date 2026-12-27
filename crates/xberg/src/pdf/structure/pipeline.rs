@@ -2811,8 +2811,13 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
             !at_block_pitch[index] && advance > leading + pair_height * PARAGRAPH_SPACING_HEIGHT_FACTOR && recurs();
         let next_pitch = advances.get(index + 1).copied().unwrap_or(0.0);
         let next_size = segments[lines[index + 1].last].font_size.max(1.0);
+        let line_width = right_of(&lines[index]) - left_of(&lines[index]);
+        let next_width = right_of(&lines[index + 1]) - left_of(&lines[index + 1]);
         let apart_short_line = next_pitch > 0.0
             && advance >= next_pitch * super::paragraphs::short_entry::APART_PITCH_FACTOR
+            && line_width > 0.0
+            && next_width > 0.0
+            && line_width < next_width * super::paragraphs::short_entry::APART_SHORT_LINE_WIDTH_FACTOR
             && left_of(&lines[index]) - left_of(&lines[index + 1])
                 >= next_size * super::paragraphs::short_entry::APART_INDENT_FONT_FACTOR;
         if (gap > gap_threshold

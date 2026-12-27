@@ -79,6 +79,8 @@ pub(super) fn print_tables_of_read_pages(
                     element: span.element,
                     range: span.start..span.end,
                     table: None,
+                    keep: span.keep.clone(),
+                    contained: span.contained,
                 });
             }
         } else if let Some((first, rest)) = claim.spans.split_first() {
@@ -86,12 +88,16 @@ pub(super) fn print_tables_of_read_pages(
                 element: first.element,
                 range: first.start..first.end,
                 table: Some(element),
+                keep: first.keep.clone(),
+                contained: first.contained,
             });
             for span in rest {
                 partials.push(PartialEdit {
                     element: span.element,
                     range: span.start..span.end,
                     table: None,
+                    keep: span.keep.clone(),
+                    contained: span.contained,
                 });
             }
         } else {
@@ -179,11 +185,15 @@ struct Claim {
 }
 
 /// A byte range of one read element that holds text of the table.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct SpanClaim {
     element: usize,
     start: usize,
     end: usize,
+    /// Words in the range that the table cells do not hold, kept as text.
+    keep: String,
+    /// Whether the whole read element lies inside the table's box.
+    contained: bool,
 }
 
 /// A paragraph range a printing table removes, with the table element when it goes in that place.
@@ -191,6 +201,8 @@ struct PartialEdit {
     element: usize,
     range: Range<usize>,
     table: Option<InternalElement>,
+    keep: String,
+    contained: bool,
 }
 
 /// Whether `element` is text that a read found on `page`.
@@ -341,15 +353,14 @@ fn match_lines(
                 }
             }
             words.retain(|_, count| *count > 0);
-            if contained {
-                lines.push(index);
-            } else {
-                spans.push(SpanClaim {
-                    element: index,
-                    start: tokens[start].range.start,
-                    end: tokens[end].range.end,
-                });
-            }
+            let keep = unheld_tokens(&sequence, &tokens, start..end + 1, &element.text);
+            spans.push(SpanClaim {
+                element: index,
+                start: tokens[start].range.start,
+                end: tokens[end].range.end,
+                keep,
+                contained,
+            });
         }
     }
     lines.sort_unstable();
@@ -360,6 +371,30 @@ fn match_lines(
         uncovered: words,
     };
     (claim, unaccounted)
+}
+
+/// The words of `tokens[range]` that the table cells do not hold, in order and without duplicates
+/// from one source word. They stay beside the table, so a removed range loses no word that the
+/// table does not print. ~keep
+fn unheld_tokens(sequence: &[String], tokens: &[TextToken], range: std::ops::Range<usize>, text: &str) -> String {
+    let held: ahash::AHashSet<&str> = sequence.iter().map(String::as_str).collect();
+    let mut keep = String::new();
+    let mut kept_range: Option<&Range<usize>> = None;
+    for token in tokens.iter().take(range.end).skip(range.start) {
+        let word = &text[token.range.clone()];
+        if held.contains(token.token.as_str())
+            || !word.chars().any(char::is_alphabetic)
+            || kept_range.is_some_and(|own| own == &token.range)
+        {
+            continue;
+        }
+        if !keep.is_empty() {
+            keep.push(' ');
+        }
+        keep.push_str(word);
+        kept_range = Some(&token.range);
+    }
+    keep
 }
 
 /// A token of read text with its byte range in the element.
@@ -587,6 +622,20 @@ fn text_outside_ranges(text: &str, ranges: &[Range<usize>]) -> String {
     kept
 }
 
+/// The trimmed `piece`; inside a table block of the read, bare numbers and marks around the table
+/// cells are dropped, as the cells print the values. ~keep
+fn text_keeping_words(piece: &str, inside_table_block: bool) -> String {
+    let trimmed = piece.trim();
+    if !inside_table_block {
+        return trimmed.to_string();
+    }
+    trimmed
+        .split_whitespace()
+        .filter(|word| word.chars().any(char::is_alphabetic))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Drops the `removed` elements, puts each element of `inserted` before the element at its index,
 /// trims the paragraph `partials` and puts their tables in place, and moves the relationships along.
 /// A relationship of a dropped element goes with it.
@@ -615,11 +664,12 @@ fn rewrite_elements(
             if has_table {
                 let mut cursor = 0usize;
                 let mut first_emitted = None;
+                let contained = edits.iter().any(|edit| edit.contained);
                 for edit in edits {
                     let start = edit.range.start.min(element.text.len());
                     let end = edit.range.end.min(element.text.len());
                     if start > cursor {
-                        let piece = element.text[cursor..start].trim();
+                        let piece = text_keeping_words(&element.text[cursor..start], contained);
                         if !piece.is_empty() {
                             let mut fragment = element.clone();
                             fragment.text = piece.to_string();
@@ -635,9 +685,17 @@ fn rewrite_elements(
                         }
                         doc.elements.push(table);
                     }
+                    if !edit.keep.is_empty() {
+                        let mut fragment = element.clone();
+                        fragment.text = edit.keep;
+                        if first_emitted.is_none() {
+                            first_emitted = Some(doc.elements.len() as u32);
+                        }
+                        doc.elements.push(fragment);
+                    }
                     cursor = cursor.max(end);
                 }
-                let piece = element.text[cursor.min(element.text.len())..].trim();
+                let piece = text_keeping_words(&element.text[cursor.min(element.text.len())..], contained);
                 if !piece.is_empty() {
                     let mut fragment = element.clone();
                     fragment.text = piece.to_string();
@@ -648,9 +706,22 @@ fn rewrite_elements(
                 }
                 moved[index] = first_emitted;
             } else {
-                let ranges: Vec<Range<usize>> = edits.iter().map(|edit| edit.range.clone()).collect();
-                let text = text_outside_ranges(&element.text, &ranges);
-                let kept = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let inside_table_block = edits.iter().any(|edit| edit.contained);
+                let mut replaced = element.text.clone();
+                let mut sorted = edits;
+                sorted.sort_by_key(|edit| std::cmp::Reverse(edit.range.start));
+                for edit in sorted {
+                    let start = edit.range.start.min(replaced.len());
+                    let end = edit.range.end.min(replaced.len());
+                    if start <= end {
+                        replaced.replace_range(start..end, &edit.keep);
+                    }
+                }
+                let words: Vec<&str> = replaced
+                    .split_whitespace()
+                    .filter(|word| !inside_table_block || word.chars().any(char::is_alphabetic))
+                    .collect();
+                let kept = words.join(" ");
                 if !kept.is_empty() {
                     let mut fragment = element;
                     fragment.text = kept;
@@ -1060,6 +1131,19 @@ mod tests {
         print_tables_of_read_pages(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["Lead words", "table 0 on 1", "tail words"]);
+    }
+
+    #[test]
+    fn words_that_the_table_does_not_hold_stay_when_its_paragraph_gives_way() {
+        let mut doc = InternalDocument::new("pdf");
+        let prose = "stray words beside the table stay printed once";
+        doc.push_element(line("3.06 2489", 435.0, 450.0));
+        doc.push_element(line(&format!("{ROWS} {prose}"), 420.0, 435.0));
+        doc.tables = vec![placed_table(400.0, 450.0, ROWS)];
+
+        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+
+        assert_eq!(printed(&doc), ["table 0 on 1", prose]);
     }
 
     /// The later injection appends the tables of a document that prints none.

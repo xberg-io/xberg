@@ -4640,12 +4640,11 @@ impl FontInfo {
                         return Some(unicode_char.to_string());
                     }
                     // CID lookup failed — fall through to Priority 2b and beyond ~keep
-                } else if !self.identity_gid_font() || char_code == 0x20 {
-                    if let Some(unicode_char) = char::from_u32(char_code)
-                        && (!unicode_char.is_control() || unicode_char == ' ')
-                    {
-                        return Some(unicode_char.to_string());
-                    }
+                } else if (!self.identity_gid_font() || char_code == 0x20)
+                    && let Some(unicode_char) = char::from_u32(char_code)
+                    && (!unicode_char.is_control() || unicode_char == ' ')
+                {
+                    return Some(unicode_char.to_string());
                 }
             } else {
                 // No CIDSystemInfo — use CID-as-Unicode as last resort.
@@ -4902,6 +4901,7 @@ impl FontInfo {
             .is_some_and(|info| info.ordering == "Identity")
             && self.cid_font_type.as_deref() == Some("CIDFontType2")
             && self.embedded_font_data.is_some()
+            && !matches!(self.cid_to_gid_map, Some(CIDToGIDMap::Explicit(_)))
     }
 
     /// Priority 3 onwards for a Type0 font with Identity encoding. Its answer is final.

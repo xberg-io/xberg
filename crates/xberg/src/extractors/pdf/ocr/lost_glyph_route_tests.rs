@@ -36,9 +36,29 @@ fn should_keep_the_native_route_for_a_page_whose_decode_writes_u_ffff_for_an_unm
     );
 }
 
-/// Lost symbol glyphs outside every page keep the aggregate check, as U+FFFD markers do. ~keep
+/// A long readable page with five unreadable characters keeps its own text. ~keep
 #[test]
-fn should_keep_the_aggregate_fallback_for_lost_symbol_glyphs_outside_the_page_boundaries() {
+fn should_keep_a_long_readable_page_with_five_unreadable_characters() {
+    let thresholds = OcrQualityThresholds::default();
+    let prose = "The committee reviewed the measured values and the method in plain words. ";
+    let text = format!(
+        "{}{}{}",
+        "Caption \u{FFFD} one. ",
+        prose.repeat(120),
+        "\u{FFFD}".repeat(4)
+    );
+    assert!(text.matches('\u{FFFD}').count() >= thresholds.min_garbage_chars);
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(
+        !decision.fallback,
+        "five unreadable characters in readable text must not send the page to OCR"
+    );
+}
+
+/// Lost symbol glyphs outside every page do not replace readable pages whose own text
+/// is clean and long enough to weigh the markers against it. ~keep
+#[test]
+fn should_keep_the_native_text_for_lost_symbol_glyphs_outside_the_page_boundaries() {
     let thresholds = OcrQualityThresholds::default();
     let first_page = "This first page contains reliable searchable measurements and explanatory text.";
     let garbage = LOST_SYMBOL_GLYPH_MARKER
@@ -61,7 +81,7 @@ fn should_keep_the_aggregate_fallback_for_lost_symbol_glyphs_outside_the_page_bo
 
     let decision = evaluate_per_page_ocr(&text, Some(&boundaries), Some(2), &thresholds);
 
-    assert!(decision.fallback);
-    assert!(decision.whole_doc_failure);
+    assert!(!decision.fallback);
+    assert!(!decision.whole_doc_failure);
     assert!(decision.failing_pages.is_empty());
 }

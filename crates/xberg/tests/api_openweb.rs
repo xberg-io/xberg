@@ -964,7 +964,7 @@ async fn test_openweb_docling_async_timeout_fails_task() {
     let message = status["error_message"]
         .as_str()
         .expect("timeout failure must carry a message");
-    assert!(message.contains("timed out"), "unexpected timeout message: {message}");
+    assert_eq!(message, "extraction timed out after 1s");
 
     let response = get_with_optional_header(&app, &format!("/v1/result/{task_id}"), None).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -973,11 +973,10 @@ async fn test_openweb_docling_async_timeout_fails_task() {
         .expect("Failed to read HTTP response body");
     let result: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
     assert_eq!(result["status"], "failure");
-    assert!(
-        result["errors"][0]["error_message"]
-            .as_str()
-            .is_some_and(|message| message.contains("timed out")),
-        "timeout result must carry the timeout error: {result}"
+    assert_eq!(
+        result["errors"][0]["error_message"].as_str(),
+        Some("extraction timed out after 1s"),
+        "timeout result must carry the same timeout message: {result}"
     );
 }
 

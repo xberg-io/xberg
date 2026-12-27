@@ -13,8 +13,16 @@ pub(in crate::extractors::pdf) fn replace_tables_with_ocr_output(
         return;
     }
 
+    // A page whose text layer already has a native table keeps it: the OCR read's table can depend
+    // on the engine build or machine, and the text-layer values are the ones the page prints.
+    let native_pages: ahash::AHashSet<u32> = tables.iter().map(|table| table.page_number).collect();
+    ocr_tables.retain(|table| !native_pages.contains(&table.page_number));
+    if ocr_tables.is_empty() {
+        return;
+    }
     ocr_tables.sort_by_key(|table| table.page_number);
-    *tables = ocr_tables;
+    tables.extend(ocr_tables);
+    tables.sort_by_key(|table| table.page_number);
 }
 
 /// Merges the OCR pages into `doc`. A native table whose place a table of the page's read covers gives way

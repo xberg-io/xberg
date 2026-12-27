@@ -1532,6 +1532,24 @@ fn compute_paragraph_gap_ys_breaks_a_short_indented_line_at_seventeen_points() {
     assert_eq!(gaps.len(), 1, "one gap above the paragraph: {gaps:?}");
 }
 
+/// A full-width line whose next line sits close, as before a subscript, is not a short line:
+/// the indentation gap and pitch ratio alone must not split it.
+#[test]
+fn compute_paragraph_gap_ys_keeps_a_full_line_before_a_close_line_together() {
+    let mut full = seg_at(
+        "The value is considerably less than the limit given",
+        120.0,
+        343.0,
+        10.0,
+        false,
+    );
+    full.width = 300.0;
+    let mut below = seg_at("in the table, and this sentence goes on", 315.0, 335.0, 10.0, false);
+    below.width = 320.0;
+    let segments = vec![full, below];
+    assert!(compute_paragraph_gap_ys(&segments).is_empty());
+}
+
 /// A wrapped line at the column edge at ordinary pitch still joins the paragraph below it.
 #[test]
 fn compute_paragraph_gap_ys_keeps_a_wrapped_line_at_ordinary_pitch() {

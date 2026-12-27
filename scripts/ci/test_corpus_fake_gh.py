@@ -20,10 +20,15 @@ Emulated, for the repository o/r:
   GET    /repos/o/r/compare/A...B                       total_commits, html_url, status, commits (the state key
                                                         `compare_date` sets the date of each; without it, none)
   GET    /repos/o/r/actions/runs/N                      created_at, from the state key `run_created`
+  GET    /repos/o/r/commits/SHA                         the date, from the state key `commit_dates` {SHA: date};
+                                                        a commit that it does not name is newer than every close
+  GET    /repos/o/r/commits?sha=main&until=T&per_page=1  the newest commit of `commit_dates` at the time T
 An issue that has a parent carries `parent_issue_url`. An issue with no parent omits the key, as the list endpoint of
 GitHub does.
 `--paginate --slurp` returns a list of pages, as `gh` 2.48 and later do. `--paginate` without `--slurp` is refused,
 because its output (several JSON arrays in a row) is not one JSON document.
+An issue that closes gets `closed_at` from the state key `now`. `since` keeps the issues updated at or after it: at
+`updated_at` when a test sets it, else at the close.
 An issue lists its `assignees` (logins) and its `events` (names such as `reopened`) when a test sets them.
 State keys a test may set: `fail_next` {"POST /issues/N/sub_issues": count} makes that call fail with HTTP 500 count
 times; `sub_cap` is the most sub-issues of one parent (GitHub: 100).
@@ -106,6 +111,10 @@ def parse_args(argv: list[str]) -> dict:
     return out
 
 
+def updated(issue: dict) -> str:
+    return issue.get("updated_at") or issue.get("closed_at") or "9"
+
+
 def issue_view(state: dict, n: int) -> dict:
     i = state["issues"][str(n)]
     return {
@@ -115,6 +124,7 @@ def issue_view(state: dict, n: int) -> dict:
         "body": i["body"],
         "state": i["state"],
         "state_reason": i.get("state_reason"),
+        "closed_at": i.get("closed_at"),
         "labels": [{"name": name} for name in i["labels"]],
         "user": {"login": i.get("user", "github-actions[bot]"), "type": i.get("user_type", "Bot")},
         "comments": len(i.get("comment_list", [])),
@@ -179,6 +189,7 @@ def handle(args: dict, body: dict) -> object:
             for n in sorted(state["issues"], key=int, reverse=True)
             if want_state in ("all", state["issues"][n]["state"])
             and all(label in state["issues"][n]["labels"] for label in labels)
+            and updated(state["issues"][n]) >= query.get("since", [""])[0]
         ]
         return page_of(rows, query, args)
     if method == "POST" and rest == "issues":
@@ -210,6 +221,8 @@ def handle(args: dict, body: dict) -> object:
             for key in ("title", "body", "labels", "state", "state_reason"):
                 if key in body:
                     issue[key] = body[key]
+            if "state" in body:
+                issue["closed_at"] = state.get("now", "2026-12-17T06:00:00Z") if body["state"] == "closed" else None
             if issue["state"] not in ("open", "closed"):
                 die(1, "gh: Validation Failed (HTTP 422): state")
             if issue.get("state_reason") not in (None, "completed", "not_planned", "reopened"):
@@ -264,6 +277,15 @@ def handle(args: dict, body: dict) -> object:
     m = re.fullmatch(r"actions/runs/(\d+)", rest)
     if m and method == "GET":
         return {"id": int(m[1]), "created_at": state.get("run_created", "2026-12-17T03:17:42Z")}
+    if method == "GET" and rest == "commits":
+        if query.get("sha") != ["main"] or query.get("per_page") != ["1"]:
+            die(1, "gh: the fake lists only the newest commit of main")
+        dates = {date: sha for sha, date in state.get("commit_dates", {}).items() if date <= query["until"][0]}
+        return [{"sha": dates[max(dates)]}] if dates else []
+    m = re.fullmatch(r"commits/(\w+)", rest)
+    if m and method == "GET":
+        date = state.get("commit_dates", {}).get(m[1], "2026-12-31T00:00:00Z")
+        return {"sha": m[1], "commit": {"committer": {"date": date}}}
     m = re.fullmatch(r"compare/(.+)\.\.\.(.+)", rest)
     if m and method == "GET":
         total = state.get("compare_total", 7)

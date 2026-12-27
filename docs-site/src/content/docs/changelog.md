@@ -341,7 +341,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 - **ocr:** the mixed OCR raster-bound test waits for its expected concurrent batch instead of racing a fixed sleep, so a busy test machine no longer flakes the control (#5232).
 - **ocr:** a picture-only ODP, DOCX or other container whose text comes from OCR now reports `ocr_used: true` and `extraction_method: ocr`, or `mixed` when native text is beside it (#5234).
-- **typ:** inline Typst math decodes `\u{...}` escapes to their characters while keeping other source spelling (#5210).
+- **ocr:** native text read from EMF/WMF drawing records does not mark a document as OCR or override `extraction_method: native` (#5272).
+- **typ:** inline Typst math decodes `\u{...}` escapes to their characters in paragraphs, headings, lists, table cells and emphasis, while keeping other source spelling and backslashes (#5210).
 - **msg:** Windows FILETIME metadata keeps fractional seconds instead of truncating to whole seconds, so MSG and HWP timestamps keep the subsecond part of the document time (#5203).
 - **md:** an ordered Markdown list that starts at a number other than one keeps its literal list number in Plain and structured output (#5207).
 - **pdf:** fonts a Form XObject loads stay available for span merging, so text inside the form keeps the same word spacing as the page, including the space after `+` before a number (#5187).
@@ -744,6 +745,22 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **pdf:** a table of a forced OCR page that replaces the read paragraph keeps every word of the paragraph that its cells do not hold, so lines beside the table and lines in empty cells stay in the output (#5270).
+- **pdf:** an Identity-ordered embedded TrueType CID font that reaches its glyphs through a `/CIDToGIDMap` stream keeps decoding its character codes when it has no character table or `/ToUnicode`, while glyph-ID fonts still report replacement characters (#5258).
+- **pdf:** a turned label beside a table whose words also stand inside a table cell stays in the output (#5295).
+- **pdf:** a short-line paragraph break now requires the line to be clearly narrower than the line below it, so a normal line before a subscript or fraction stays in its sentence (#5261).
+- **ocr:** unreadable characters send a page to OCR only when they are at least half of its non-whitespace characters, so a few lost-glyph markers on a readable page keep the native text instead of replacing the page and losing its words (#5284, #4827).
+- **pdf:** pages whose text is drawn through a Form XObject keep their paragraphs and footnotes apart; their spans are no longer rebuilt as math formulas (#5260).
+- **ocr:** a word of a slanted layer line gets its text line from its box place, and the line comparison still sees words the output leaves out, so a sign beside them is not printed twice or lost (#5256).
+- **ocr:** a restored native row whose value sign touches its number in the OCR text but stands apart in the text layer matches the OCR row once, so the row no longer prints twice (#5281).
+- **ocr:** forced OCR keeps a native table on a page whose text layer already has one, so its printed values do not depend on whether the OCR engine reads a competing table on that machine (#5276).
+- **typst:** escaped signs in inline Typst math keep their backslash instead of turning into another formula (#5277).
+- **ocr:** a line above a scanned table that the grid reads as a caption row stays in the document instead of being dropped as a copy of a row below, and the table box no longer covers that caption (#5250).
+- **ocr:** a scanned page whose list markers the sparse first read drops or splits off reads the page a second time and prints each marker in front of its item, so `a.`, `1.` and `(a)` stay beside the item text and no word of the first read is lost (#5233).
+- **html:** a line break at the end of a link whose text is its address stays, and bold, italic or struck-through text that touches a letter or punctuation no longer prints its Markdown marks in plain text (#5202).
+- **html:** elements nested inside bold, italic or struck-through text render as text, links and pictures again instead of raw HTML in Plain and Markdown (#5271).
+- **api:** an async extraction job that hits its time limit reports one timeout message whether the inner extraction or the job timer ends first (#5278).
+- **pdf:** a wrapped table-cell line that opens with a drawn accent stays in the table and no longer prints again below it (#5264).
 - **ci:** the nightly and pushed word checks download the tree-sitter grammars before reading files offline, so source files in the corpus read again (#5201).
 - **epub:** a self-closing `<pre/>` no longer opens a code block that swallows the rest of the chapter (#5190).
 

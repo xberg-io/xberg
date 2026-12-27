@@ -3272,17 +3272,29 @@ def group_table(state: Record) -> str:
 def fitted(state: Record) -> Record:
     """The state with the lost-word lists (`back`) of the largest documents left out until it takes at most half the
     budget of a body. A document left out cannot close its group after a rebaseline; a person closes it. The state names
-    the documents that it leaves out (`cut`), so a later run does not write the same body again to add them back.
+    the documents that it leaves out (`cut`), so a later run does not write the same body again to add them back. A
+    group too large for its counts keeps the example words of its top table rows and names the run artifacts for all.
     """
     if "back" not in state:
         return state
     full = state["back"]
     order = sorted(sorted(full, reverse=True), key=lambda p: len(full[p]))  # the largest last
 
+    def trim_examples(candidate: Record) -> Record:
+        counts = candidate.get("counts")
+        if not counts:
+            return candidate
+        totals = sorted(counts, key=lambda p: (-((counts[p] or [0])[0]), p))
+        shown = set(totals[:TABLE_ROWS])
+        return {
+            **candidate,
+            "counts": {p: (c if p in shown or not c or len(c) < 2 else [c[0], [], *c[2:]]) for p, c in counts.items()},
+        }
+
     def with_first(n: int) -> Record:
         back = {p: full[p] for p in order[:n]}
         cut = sorted(({*state.get("cut", []), *full} & state["docs"].keys()) - back.keys())
-        return {**state, "back": back, "cut": cut}
+        return trim_examples({**state, "back": back, "cut": cut})
 
     # a search by halves: one try for each list took a minute for 300 lists of 1,000 words ~keep
     sizes = range(len(order) + 1)
@@ -3314,10 +3326,16 @@ def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: R
     tail = f"\n<!-- corpus-regression: {mime} {red} -->\n<!-- corpus-regression-state: {encode_state(state)} -->\n"
     for limit in range(len(listed), -1, -25):
         shown = listed[:limit]
-        if docs > limit:
+        cut_list = docs > limit
+        if cut_list:
             shown.append(f"- and {docs - limit} more documents")
         details = f"{DETAILS_OPEN}{chr(10).join(shown)}{DETAILS_CLOSE}\n\n" if shown else ""
-        body = f"{start}{details}{repro}"
+        artifacts = (
+            f"The full document list and word lists are in the run's `corpus-findings-part-*` artifacts: {a.run_url}.\n\n"
+            if cut_list
+            else ""
+        )
+        body = f"{start}{details}{artifacts}{repro}"
         if len(body) + len(tail) < BODY_BUDGET:
             return body + tail
     sys.exit("a group does not fit one issue body")
@@ -3921,6 +3939,37 @@ class Reporter:
         self.comment(issue, " ".join(parts))
         self.call("PATCH", f"issues/{issue['number']}", {"body": body})
 
+    def closed_since(self, ref: str) -> dict[tuple[str, str], int]:
+        """The documents of each group that closed after the checked commit was made: path and row digest to the issue.
+
+        A run can take hours. A fix that merges in that time closes the issue, and this run still finds the loss,
+        because its commit is older than the fix. GitHub closes the issue a few seconds after it makes the merge commit,
+        so the time alone does not say that the commit lacks the fix. When main had no newer commit than the checked one
+        at the closing, this run holds everything that could have closed the issue, and the loss is filed.
+        """
+        try:
+            made = self.call("GET", f"commits/{self.a.commit}")["commit"]["committer"]["date"]
+        except GhError as err:
+            print(f"WARN the date of {self.a.commit[:7]} is unknown, so the report files each loss: {err}")
+            return {}
+        found: dict[tuple[str, str], int] = {}
+        for issue in self.open_issues("bug,testing", f"closed&since={made}"):
+            # GitHub lists by the last update, so an issue that closed before the commit can be in the list ~keep
+            if "<!-- corpus-regression: " not in issue["body"] or issue["closed_at"] <= made:
+                continue
+            state = decode_state(issue["body"])
+            if state.get("ref") != ref:
+                continue
+            try:
+                newest = self.call("GET", f"commits?sha=main&until={issue['closed_at']}&per_page=1")[0]["sha"]
+            except GhError as err:
+                at = f"the commit at the closing of #{issue['number']}"
+                print(f"WARN {at} is unknown, so the report files its losses: {err}")
+                continue
+            if newest != self.a.commit:
+                found |= dict.fromkeys(state.get("rows", {}).items(), issue["number"])
+        return found
+
     def sync(self, failures: list[str], ref: str) -> None:
         listing = self.open_issues("bug,testing")
         groups = [i for i in listing if "<!-- corpus-regression: " in i["body"]]
@@ -3962,8 +4011,12 @@ class Reporter:
             self.update_group(issue, state, owner, applied)
         taken = owner.keys() | {p for s in held for p in s["docs"]}
         fresh: dict[str, list[Record]] = {}
-        for r in self.rows:
-            if r["path"] not in taken:
+        new = [r for r in self.rows if r["path"] not in taken]
+        closed = self.closed_since(ref) if new else {}
+        for r in new:
+            if number := closed.get((r["path"], row_digest(r))):
+                print(f"SKIP {r['path']}: #{number} held the same loss and closed after {self.a.commit[:7]} was made")
+            else:
                 fresh.setdefault(r["mime"] or NO_MIME, []).append(r)
         self.refresh_epic(fresh, self.open_groups(fresh, ref), applied if self.partial else self.a.commit)
         self.refresh_nights()
