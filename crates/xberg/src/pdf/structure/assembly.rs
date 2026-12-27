@@ -8929,7 +8929,11 @@ mod tests {
     fn a_line_that_takes_only_part_of_a_cell_is_not_carried_by_the_row() {
         let row = token_counts(["TOTAL", "NON", "GOODS"]);
         let cells = vec![vec![token_counts(["TOTAL"]), token_counts(["NON", "GOODS"])]];
-        assert!(!line_is_carried_by_rows("TOTAL GooDS", &[row.clone()], &cells));
+        assert!(!line_is_carried_by_rows(
+            "TOTAL GooDS",
+            std::slice::from_ref(&row),
+            &cells
+        ));
         assert!(line_is_carried_by_rows("TOTAL NON GOODS", &[row], &cells));
     }
 

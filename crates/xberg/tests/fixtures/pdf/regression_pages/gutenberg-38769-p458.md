@@ -46,14 +46,11 @@ $$
 
 a
 
-|  |  |  |  |
+| and that Z ∞ |  | Z ∞ | Z ∞ p |
 | --- | --- | --- | --- |
-| and that |  |  |  |
-| Z ∞ |  | Z ∞ | Z ∞ p |
 |  | b | 2 yf (y ) | 2 |
-| f 1 | ax + dx = | p | dy = f { z<sup>2</sup> + ab } dz. |
-| 2 | x | a √ y<sup>2</sup> − ab | a |
-| 0 |  | ab | 0 |
+| f 1/2 | ax + dx = | p | dy = f { z<sup>2</sup> + ab } dz. |
+| 0 | x | a √ ab y<sup>2</sup> − ab | a 0 |
 
 33. Prove the formula ${}^{Z}{}&#95;{0}{}^{\pi}f(\sec\frac{1}{2}x+\tan\frac{1}{2}x)\sqrt{\sin xdx}={}&#95;{0}$
 

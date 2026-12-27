@@ -1132,9 +1132,9 @@ DO
 
 **NOTATIONS FOR TABLES I AND II**
 
-# M or MI local Mach number or Mach number upstream of a normal shock wave
+**_M_** **or** *MI* local Mach number **or Mach** number upstream of **a** normal shock wave
 
-# P ratio of static pressure to total pressure
+*P* ratio of static pressure to total pressure
 
 *Pt*
 
@@ -1142,23 +1142,23 @@ ratio of static density to total density
 
 **_p,_**
 
-# T ratio of static temperature to total temperature
+*T* ratio **of** static temperature to total temperature
 
 *T_*
 
 *q* ratio **of** dynamic pressure, 1 **_pV2,_** to total pressure *P' A* ratio of local cross-sectional area of an isentropic
 
-# A, stream tube to cross-sectional area at the point where 2_: 1
+*A,* stream tube to cross-sectional area at the point where *2_:* 1
 
-## V ratio of local Speed to speed of sound at the point a, where M= 1
+*V* ratio of local Speed to speed of sound at the point *a,* where $M= 1$
 
-# Prandtl-Meyer angle (angle through which a super- v
+Prandtl-Meyer angle (angle through which a super- *v*
 
 sonic stream is turned to expand from $M= 1$ to $M> 1$), deg 1
 
 **_p_**
 
-# Mach angle, sin -1 -&#95;, deg Mach number downstream of a normal shock wave &#95;/2
+Mach **angle,** sin -1 **-&#95;,** deg Mach number downstream of a normal shock wave &#95;/2
 
 *P_3* static pressure ratio across a normal shock wave
 
@@ -1168,12 +1168,12 @@ static density ratio across a normal shock wave
 
 **_P]_**
 
-# T2
+*T2*
 
 static temperature ratio across a normal shock wave *T_*
 
-# P'..A total pressure ratio across a normal shock wave
+*P'..A* total pressure ratio across a normal shock wave
 
-# P_L ratio of static pressure upstream of a normal shock
+*P_L* ratio of static pressure upstream of a normal shock
 
-# P'2 wave to total pressure downstream
+*P'2* wave to total pressure downstream
