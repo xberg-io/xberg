@@ -670,7 +670,8 @@ class ScanRepeatTests(ScanTests):
                 if red:
                     line = found[0]
                     assert line.startswith("UNREAD-SCAN b/two.pdf new text not confirmed: "), line
-                    assert f"{held} words before, {held + new} now, and no page that was read holds" in line, line
+                    grew = f"{held} words before, {held + new} now"
+                    assert f"{grew}, and the pages that were read do not hold all of the new text" in line, line
 
     def test_should_accept_growth_of_a_partly_read_scan_that_a_ledger_line_names(self) -> None:
         for now, code in ((131, 0), (132, 1)):

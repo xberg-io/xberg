@@ -2599,7 +2599,8 @@ def grade_document(
             if (f, "*", was, is_now) in ledger:
                 accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
             else:
-                grew = f"{was} words before, {is_now} now, and no page that was read holds the new text"
+                short = "the pages that were read do not hold all of the new text"
+                grew = f"{was} words before, {is_now} now, and {short}"
                 found += [] if unsure else [unread_scan(f, 0, f"{missing}; {grew}")]
     # No reading can judge this text. `grown` is not enough: a text of the same length with other words has it too. ~keep
     elif base and now.words.total() - base.words.total() > REPEAT_LIMIT * base.words.total():
