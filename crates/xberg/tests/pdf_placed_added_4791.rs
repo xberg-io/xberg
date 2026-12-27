@@ -616,6 +616,20 @@ mod with_ocr {
         }
     }
 
+    /// OCR reads every page of the document, so no page takes a line, although each page shows one.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_document_that_ocr_read_as_a_whole_takes_no_added_line() {
+        let page = format!("{}{}", body(), placed(&line(300.0, 750.0, LABEL)));
+        let config = ExtractionConfig {
+            ocr_mode: xberg::OcrMode::Force,
+            ..Default::default()
+        };
+        let text = read_with_ocr(&[page.clone(), page], OCR_LINE, config).await;
+        assert!(text.contains(OCR_LINE), "{text}");
+        assert!(!text.contains(LABEL), "{text}");
+    }
+
     /// OCR reads nothing, so the page gets its native text back, and with it the placed line.
     #[tokio::test]
     #[serial_test::serial]
@@ -760,6 +774,27 @@ async fn a_compound_broken_in_placed_text_keeps_its_hyphen() {
         placed(&label)
     );
     let content = read(&[page], OutputFormat::Plain).await;
+    assert!(
+        content.ends_with("Isokinetic suspended-sediment sampler"),
+        "{content:?}"
+    );
+}
+
+/// The same holds when only the added text of an earlier page prints the compound unbroken.
+#[tokio::test]
+async fn a_compound_that_only_placed_text_prints_unbroken_keeps_its_hyphen() {
+    let first = format!(
+        "{}{}",
+        body(),
+        placed(&line(300.0, 750.0, "The suspended-sediment load"))
+    );
+    let broken = format!(
+        "{}{}",
+        line(300.0, 750.0, "Isokinetic suspended-"),
+        line(300.0, 738.0, "sediment sampler")
+    );
+    let second = format!("{}{}", body(), placed(&broken));
+    let content = read(&[first, second], OutputFormat::Plain).await;
     assert!(
         content.ends_with("Isokinetic suspended-sediment sampler"),
         "{content:?}"

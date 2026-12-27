@@ -857,17 +857,10 @@ async fn attach_assets(
     native_finalize::attach_embedded_files(doc, assets.attachments, config).await;
 
     // The added placed text goes in last, so that no step before reads it. A page whose text is an
-    // OCR read takes none. A page whose blank OCR read gave way to the native text takes it. ~keep
+    // OCR read takes none: the map and the list name every such page. A page whose blank OCR read gave way to the native text takes it. ~keep
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     let read_by_ocr = |page: u32| {
-        routing.results_map.as_ref().is_some_and(|map| map.contains_key(&page))
-            || assets.ocr_text_pages.contains(&page)
-            || (assets.extraction_method == ExtractionMethod::Ocr
-                && routing.page_texts.as_ref().is_none_or(|texts| {
-                    texts
-                        .get(page.saturating_sub(1) as usize)
-                        .is_some_and(|text| !text.trim().is_empty())
-                }))
+        routing.results_map.as_ref().is_some_and(|map| map.contains_key(&page)) || assets.ocr_text_pages.contains(&page)
     };
     #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
     let read_by_ocr = |_: u32| false;
