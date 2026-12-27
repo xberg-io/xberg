@@ -130,4 +130,9 @@ fn should_not_print_bare_numbers_from_a_restarting_footer() {
     let content = extract(&pages, None);
     assert!(content.contains("Orchard committee report Page 1"), "{content}");
     assert_eq!(content.matches("Page ").count(), 1, "{content}");
+    assert_eq!(bare_numbers(&content), Vec::<&str>::new(), "{content}");
+    assert!(
+        !content.lines().any(|line| line.trim().starts_with("Page ")),
+        "no page counter prints on its own: {content}"
+    );
 }
