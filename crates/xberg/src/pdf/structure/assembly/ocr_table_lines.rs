@@ -119,6 +119,37 @@ pub(super) fn without_printed_lines(
     Some(kept_paragraphs)
 }
 
+/// The words, the numbers with their signs and the lone signs of `text`, in order.
+pub(super) fn items_in_order(text: &str) -> Vec<String> {
+    let items = items_of(&[text.to_string()]);
+    items.into_iter().map(|(_, item)| item).collect()
+}
+
+/// The lines that OCR read in the box of `table`, without those that hold a word or a number that OCR read there
+/// more often than the table prints it. A table that dropped a title still prints its words in a longer cell, but
+/// OCR read them once more. ~keep
+pub(super) fn printed_read_lines(table: &Table) -> HashSet<Vec<String>> {
+    let Some(read) = table.ocr_read.0.as_deref() else {
+        return HashSet::new();
+    };
+    let lines: Vec<Vec<String>> = read.inside.iter().map(|line| items_in_order(line)).collect();
+    let strays: Vec<String> = read.strays.iter().flat_map(|word| items_in_order(word)).collect();
+    let in_box = count_both_forms(lines.iter().flatten().chain(&strays));
+    // Each cell alone: in a whole row, a sign at the end of a cell goes to the number of the next one. ~keep
+    let cells: Vec<String> = table
+        .cells
+        .iter()
+        .flatten()
+        .flat_map(|cell| items_in_order(cell))
+        .collect();
+    let in_table = count_both_forms(&cells);
+    let is_printed = |line: &Vec<String>| {
+        let items = count_both_forms(line);
+        !line.is_empty() && items.keys().all(|item| in_table.get(item) >= in_box.get(item))
+    };
+    lines.into_iter().filter(is_printed).collect()
+}
+
 /// The cells of a table that stand for no block of the page yet.
 struct UnusedCells {
     /// The words of each cell as they print, in order of the alphabet, row by row. ~keep

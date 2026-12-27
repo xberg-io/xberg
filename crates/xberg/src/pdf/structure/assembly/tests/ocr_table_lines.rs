@@ -1616,6 +1616,64 @@ fn a_line_that_is_no_whole_line_of_the_cell_stays_beside_a_table_read_with_ocr()
     }
 }
 
+/// The table that OCR read as `inside`, with one cell that holds `line` and more words, and `line` on the page.
+fn page_with_a_part_of_a_cell(line: &str, cell: &str, inside: &[&str], strays: &[&str]) -> String {
+    let rows: &[&[&str]] = &[&["Family name", "Pay"], &["Lindqvist", "21.0"], &[cell, "43.1"]];
+    let mut printed = table(rows, inside, &[NOTE]);
+    let read = Arc::make_mut(printed.ocr_read.0.as_mut().unwrap());
+    read.strays = strays.iter().map(|word| word.to_string()).collect();
+    let mut page = vec![block_in_box(&[line]), block(&[NOTE])];
+    page[1].block_bbox = Some((40.0, 20.0, 560.0, 40.0));
+    text_beside(page, &[printed])
+}
+
+/// OCR read the line in the box, and the table prints each word of the read, so its cell got the words from
+/// this line. ~keep
+#[test]
+fn a_part_of_a_cell_leaves_when_the_table_prints_each_word_that_ocr_read_there() {
+    for (line, cell, rest) in [
+        ("-2", "7635 -2", "7635"),
+        ("bad 3", "3134 bad 3", "3134"),
+        // The next cell of the row starts with a number, and the sign is not the sign of that number. ~keep
+        ("net <", "3646 net <", "3646"),
+        ("(For joint owners)", "Appendix (For joint owners)", "Appendix"),
+    ] {
+        let inside = ["Family name Pay", "Lindqvist 21.0", rest, line, "43.1"];
+        assert_eq!(page_with_a_part_of_a_cell(line, cell, &inside, &[]), NOTE, "{line}");
+    }
+}
+
+/// A line is the only print when the table dropped it, when OCR did not read it in the box, or when its sign is
+/// not the sign that OCR read. ~keep
+#[test]
+fn a_part_of_a_cell_stays_when_the_read_does_not_show_that_the_cell_printed_it() {
+    let rows = ["Family name Pay", "Lindqvist 21.0"];
+    let cases: [(&str, &str, &[&str], &[&str]); 4] = [
+        (
+            "Early crew",
+            "Early crew total",
+            &["Early crew", "Early crew total 43.1"],
+            &[],
+        ),
+        ("Early crew", "Early crew total", &["Early crew total 43.1"], &[]),
+        (
+            "Early crew",
+            "Early crew total",
+            &["Early crew", "total 43.1"],
+            &["crew"],
+        ),
+        ("3.2 net", "-3.2 net pay", &["-3.2 net", "pay 43.1"], &[]),
+    ];
+    for (line, cell, read, strays) in cases {
+        let inside: Vec<&str> = rows.iter().chain(read).copied().collect();
+        assert_eq!(
+            page_with_a_part_of_a_cell(line, cell, &inside, strays),
+            format!("{line} {NOTE}"),
+            "{read:?} {strays:?}"
+        );
+    }
+}
+
 /// The rule for lines of a cell reads only cells of several lines. A line break at the end of a cell does
 /// not make a second line. Other rules compare a line with a whole cell. ~keep
 #[test]

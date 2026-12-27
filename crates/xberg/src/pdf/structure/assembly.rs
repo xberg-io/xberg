@@ -940,9 +940,9 @@ fn paragraph_is_covered_and_carried_by_table(
         })
         && table_carries_every_token(text, &coverage.table)
         // A title or a label can have the words of a longer cell that did not print it. For a table with a
-        // record of its OCR read, `ocr_table_lines` decides line by line what the table printed, so here a
-        // line inside one cell counts only when it is one whole line of a cell that the table holds on
-        // several lines. Beside a table without a record, a part of a cell counts too. ~keep
+        // record of its OCR read, a line inside one cell counts only when it is one whole line of a cell that
+        // the table holds on several lines, or when the record shows that the cell got its words from this
+        // line. Beside a table without a record, a part of a cell counts too. ~keep
         && paragraph_line_texts(paragraph, text, hyphen_witnesses)
             .iter()
             .enumerate()
@@ -953,7 +953,9 @@ fn paragraph_is_covered_and_carried_by_table(
                     &coverage.row_cells,
                     &coverage.row_cell_tokens,
                     paragraph.lines.get(index).is_none_or(line_is_horizontal)
-                        && (table.ocr_read.0.is_none() || is_a_whole_line_of_a_cell(line, table)),
+                        && (table.ocr_read.0.is_none()
+                            || is_a_whole_line_of_a_cell(line, table)
+                            || coverage.read_lines.contains(&ocr_table_lines::items_in_order(line))),
                 )
             })
 }
@@ -970,6 +972,8 @@ struct TableTokenCoverage {
     row_cell_tokens: Vec<Vec<Vec<String>>>,
     /// A closed box formed a cell of the table. ~keep
     closed_box: bool,
+    /// The lines that OCR read in the box and of which the table prints each word. ~keep
+    read_lines: std::collections::HashSet<Vec<String>>,
 }
 
 impl TableTokenCoverage {
@@ -982,6 +986,7 @@ impl TableTokenCoverage {
             row_cells,
             row_cell_tokens,
             closed_box,
+            read_lines: ocr_table_lines::printed_read_lines(table),
         }
     }
 }
