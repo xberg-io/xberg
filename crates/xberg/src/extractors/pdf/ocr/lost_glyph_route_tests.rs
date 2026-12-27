@@ -156,7 +156,7 @@ fn should_keep_a_long_readable_page_with_unreadable_picture_words() {
     let thresholds = OcrQualityThresholds::default();
     let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(80);
     let labels = format!("{}\n{}", "\u{FFFD}".repeat(6), "\u{FFFD}".repeat(6));
-    let text = format!("{prose}{labels}");
+    let text = format!("{prose}\n{labels}");
     let stats = NativeTextStats::compute(&text, &thresholds);
     assert_eq!(stats.whole_word_garbage_char_count, 12);
     assert!(stats.garbage_char_count * 5 < stats.non_whitespace);
@@ -197,10 +197,13 @@ fn should_keep_a_readable_page_with_six_unreadable_bullets_native() {
 fn should_count_punctuated_unreadable_cells_as_whole_word_losses() {
     let thresholds = OcrQualityThresholds::default();
     let row = "Okafor Willow 8:07 15:11 22.1\n";
-    let lost = format!("({})", "\u{FFFD}".repeat(6));
-    let text = format!("Name Post Start Finish Hours\n{}{lost}", row.repeat(15));
+    let lost = format!("({})", "\u{FFFD}".repeat(29));
+    let text = format!(
+        "Name Post Start Finish Hours\n{}Name Post Start Finish {lost}",
+        row.repeat(15)
+    );
     let stats = NativeTextStats::compute(&text, &thresholds);
-    assert_eq!(stats.whole_word_garbage_char_count, 6);
+    assert_eq!(stats.whole_word_garbage_char_count, 29);
     assert_eq!(stats.isolated_garbage_char_count, 0);
     let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
     assert!(decision.fallback, "a punctuated unreadable cell must reach OCR");
@@ -230,6 +233,57 @@ fn should_count_punctuated_single_markers_as_isolated_losses() {
     assert_eq!(stats.whole_word_garbage_char_count, 0);
     let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
     assert!(decision.fallback, "punctuated single markers are lost text");
+}
+
+/// A lost single-digit count at the end of a table row is content when other rows carry values
+/// in that column. ~keep
+#[test]
+fn should_send_a_table_with_lost_count_digits_to_ocr() {
+    let thresholds = OcrQualityThresholds::default();
+    for lost in [6usize, 24] {
+        let mut text = String::from("Item Shelf Team Count\n");
+        for row in 0..24 {
+            let count = if row < lost {
+                "\u{FFFD}".to_string()
+            } else {
+                (row + 1).to_string()
+            };
+            text.push_str(&format!("valves B{} Harbour {count}\n", 10 + row));
+        }
+        let stats = NativeTextStats::compute(&text, &thresholds);
+        assert_eq!(stats.isolated_garbage_char_count, lost);
+        let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+        assert!(decision.fallback, "lost count digits must reach OCR ({lost})");
+    }
+}
+
+/// Dot leaders that lost their Unicode mapping are not missing words on a readable contents page. ~keep
+#[test]
+fn should_keep_a_contents_page_with_unreadable_dot_leaders_native() {
+    let thresholds = OcrQualityThresholds::default();
+    for dotted in [1usize, 3, 45] {
+        let mut text = String::new();
+        for row in 0..45 {
+            let leader = if row < dotted {
+                format!(" {} ", "\u{FFFD}".repeat(12))
+            } else {
+                String::from(" ")
+            };
+            text.push_str(&format!(
+                "Part Il{:05}O-{}l valves B{}O{leader}{}\n",
+                row * 7919 % 10007,
+                row % 9,
+                10 + row,
+                10 + row
+            ));
+        }
+        let stats = NativeTextStats::compute(&text, &thresholds);
+        assert_eq!(stats.whole_word_garbage_char_count, 0);
+        assert_eq!(stats.decorative_garbage_char_count, dotted * 12);
+        assert_eq!(stats.isolated_garbage_char_count, 0);
+        let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+        assert!(!decision.fallback, "unreadable dot leaders stay native ({dotted})");
+    }
 }
 
 /// Lost symbol glyphs outside every page do not replace readable pages whose own text
