@@ -89,6 +89,53 @@ fn form_bbox_cuts_a_line_at_the_box_by_glyph() {
     }
 }
 
+fn cut_line_with_trailing_offset_pdf(bbox: &str, back: u32) -> Vec<u8> {
+    let form = format!("BT /F2 10 Tf 100 50 Td [(The ferry leaves at noon.) {back}] TJ ET");
+    let page = "BT /F2 10 Tf 100 700 Td (Timetable) Tj ET q 1 0 0 1 0 400 cm /Fm0 Do Q";
+    build_pages_pdf(&[("[0 0 600 800]", page)], &[("Fm0", bbox, &form)], "", "")
+}
+
+#[test]
+fn a_trailing_tj_offset_cuts_the_line_without_failing_or_keeping_the_removed_glyph() {
+    let document = PdfDocument::from_bytes(cut_line_with_trailing_offset_pdf("[90 40 200 65]", 20000))
+        .expect("open trailing-offset PDF");
+    let text = document.extract_text(0).expect("extract page text");
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    assert_eq!(lines, vec!["Timetable", "The ferry leaves"]);
+    assert_eq!(line_text_from_spans(&document, 0).trim_end(), "The ferry leaves");
+    assert_eq!(line_text_from_chars(&document, 0).trim_end(), "The ferry leaves");
+}
+
+#[test]
+fn a_trailing_tj_offset_keeps_the_period_at_its_own_width_in_a_cut_line() {
+    let document = PdfDocument::from_bytes(cut_line_with_trailing_offset_pdf("[240 40 300 65]", 20000))
+        .expect("open trailing-offset PDF");
+    let spans = line_spans(&document, 0);
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].text, "n.");
+    assert_eq!(spans[0].char_widths.len(), 2);
+    assert!(spans[0].char_widths.iter().all(|width| (width - 6.0).abs() < 0.01));
+    assert!((spans[0].bbox.width - 12.0).abs() < 0.01);
+    assert_eq!(line_text_from_chars(&document, 0).trim_end(), "n.");
+}
+
+#[test]
+fn a_trailing_tj_offset_keeps_a_line_that_its_box_holds_in_full() {
+    let document = PdfDocument::from_bytes(cut_line_with_trailing_offset_pdf("[90 40 300 65]", 20000))
+        .expect("open trailing-offset PDF");
+    let text = document.extract_text(0).expect("extract page text");
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    assert_eq!(lines, vec!["Timetable", "The ferry leaves at noon."]);
+    assert_eq!(
+        line_text_from_spans(&document, 0).trim_end(),
+        "The ferry leaves at noon."
+    );
+    assert_eq!(
+        line_text_from_chars(&document, 0).trim_end(),
+        "The ferry leaves at noon."
+    );
+}
+
 fn cut_form_pages(first_stream: &str, second_stream: &str, outer_bbox: &str) -> Vec<u8> {
     let paint = format!("BT /F2 10 Tf 100 50 Td ({LINE}) Tj ET");
     let first = format!("q 1 0 0 1 0 400 cm {first_stream} Q");
