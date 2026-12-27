@@ -1,5 +1,18 @@
 # Intended losses of the corpus word check. One line for each lost word: <path><TAB><word><TAB><count in the reference><TAB><count now><TAB><reason>.
 # A line accepts that one loss and no other. A document that left the corpus uses the word `*`, the word total of the reference and 0.
+docbook/docbook-reader.docbook	2	17	16	superscripts and subscripts now join their base, as in the source: H<subscript>2</subscript>O prints H2O
+docbook/docbook-reader.docbook	23	1	0	superscripts and subscripts now join their base, as in the source: H<subscript>23</subscript>O prints H23O
+docbook/docbook-reader.docbook	H	3	0	superscripts and subscripts now join their base, as in the source: H<subscript>2</subscript>O prints H2O
+docbook/docbook-reader.docbook	O	3	0	superscripts and subscripts now join their base, as in the source: H<subscript>2</subscript>O prints H2O
+docbook/docbook-reader.docbook	a	44	41	superscripts and subscripts now join their base, as in the source: a<superscript>bc</superscript>d prints abcd
+docbook/docbook-reader.docbook	bc	1	0	superscripts and subscripts now join their base, as in the source: a<superscript>bc</superscript>d prints abcd
+docbook/docbook-reader.docbook	d	3	2	superscripts and subscripts now join their base, as in the source: a<superscript>bc</superscript>d prints abcd
+docbook/docbook-reader.docbook	hello	2	0	superscripts and subscripts now join their base, as in the source: a<superscript>hello there</superscript> prints ahello there
+docbook/docbook-reader.docbook	many	1	0	superscripts and subscripts now join their base, as in the source: H<subscript>many of them</subscript>O prints Hmany of themO
+docbook/docbook-reader.docbook	them	2	1	superscripts and subscripts now join their base, as in the source: H<subscript>many of them</subscript>O prints Hmany of themO
+epub/edge-cases/encoding/ia_whyiamsocialist441besa_lcp.epub	ached	1	0	OCR misread of the cover picture, which reads "polished", as main now reads
+images/rtl_arabic_300dpi.png	1	3	2	not a list number: the English model misread letters of the Arabic title as 1
+images/rtl_arabic_300dpi.png	2	1	0	not a list number: the English model misread the last word of the third list item as 2
 latex/latex-reader.latex	and	23	22	author markup is read like a heading: \and separates authors with a comma
 latex/latex_document.tex	and	5	4	author markup is read like a heading: \and separates authors with a comma
 latex/math/apssamp_456d02.tex	Five	3	2	a commented-out table row is no longer read as a row
@@ -37,3 +50,9 @@ latex/math/physics_7344b9.tex	texttt	1	0	title markup is read like a heading: \t
 latex/math/physics_7344b9.tex	verb	24	0	a commented-out tabular is no longer read as a table
 latex/math/testmath_232f5d.tex	fn	1	0	title markup is read like a heading: the \fn macro name is no longer literal text
 latex/math/testmath_232f5d.tex	pkg	1	0	title markup is read like a heading: the \pkg macro name is no longer literal text
+odp/with_images.odp	Gmm	1	0	OCR noise from the bars of the infant death chart, not a word of the picture
+odp/with_images.odp	Samss	1	0	OCR noise from the bars of the infant death chart, not a word of the picture
+odp/with_images.odp	el	1	0	OCR noise from the blocks of the HIV map, not a word of the picture
+odp/with_images.odp	lee	1	0	OCR noise from the blocks of the HIV map, not a word of the picture
+odp/with_images.odp	te	1	0	OCR noise from the blocks of the HIV map, not a word of the picture
+odp/with_images.odp	veteran	1	0	OCR noise from the blocks of the HIV map, not a word of the picture
