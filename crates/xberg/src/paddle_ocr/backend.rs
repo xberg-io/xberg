@@ -10,7 +10,7 @@
 use ahash::AHashMap;
 use async_trait::async_trait;
 use std::borrow::Cow;
-#[cfg(feature = "paddle-ocr-ort")]
+#[cfg(feature = "ocr-paddle-ort")]
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::panic::catch_unwind;
@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 // Acceleration/execution-provider hook is ORT-only: the tract backend is CPU-only and
 // never reads this thread-local (see `init_engine_tract`, which ignores acceleration
 // rather than erroring).
-#[cfg(feature = "paddle-ocr-ort")]
+#[cfg(feature = "ocr-paddle-ort")]
 thread_local! {
     static PADDLE_TL_ACCEL: RefCell<Option<crate::core::config::acceleration::AccelerationConfig>> = const { RefCell::new(None) };
     static PADDLE_TL_OPTIONS: RefCell<crate::inference::options::OrtSessionOptions> =
@@ -29,12 +29,12 @@ thread_local! {
 
 /// Carries the option snapshot taken for the engine pool key to every session the
 /// hook builds, so det, cls and rec cannot observe a later change.
-#[cfg(feature = "paddle-ocr-ort")]
+#[cfg(feature = "ocr-paddle-ort")]
 struct PaddleOptionsGuard {
     previous: crate::inference::options::OrtSessionOptions,
 }
 
-#[cfg(feature = "paddle-ocr-ort")]
+#[cfg(feature = "ocr-paddle-ort")]
 impl PaddleOptionsGuard {
     fn set(options: crate::inference::options::OrtSessionOptions) -> Self {
         Self {
@@ -43,20 +43,20 @@ impl PaddleOptionsGuard {
     }
 }
 
-#[cfg(feature = "paddle-ocr-ort")]
+#[cfg(feature = "ocr-paddle-ort")]
 impl Drop for PaddleOptionsGuard {
     fn drop(&mut self) {
         PADDLE_TL_OPTIONS.with(|cell| *cell.borrow_mut() = std::mem::take(&mut self.previous));
     }
 }
 
-#[cfg(feature = "paddle-ocr-ort")]
+#[cfg(feature = "ocr-paddle-ort")]
 type PaddleBuilderHook =
     fn(ort::session::builder::SessionBuilder) -> std::result::Result<ort::session::builder::SessionBuilder, ort::Error>;
 
 /// `None` (ORT's default session recipe) unless an acceleration or a non-default option
 /// set needs the hook.
-#[cfg(feature = "paddle-ocr-ort")]
+#[cfg(feature = "ocr-paddle-ort")]
 fn paddle_builder_hook(
     accel_configured: bool,
     options: &crate::inference::options::OrtSessionOptions,
@@ -64,7 +64,7 @@ fn paddle_builder_hook(
     (accel_configured || !(options.memory_pattern && options.cpu_arena)).then_some(paddle_accel_builder_fn)
 }
 
-#[cfg(feature = "paddle-ocr-ort")]
+#[cfg(feature = "ocr-paddle-ort")]
 fn paddle_accel_builder_fn(
     builder: ort::session::builder::SessionBuilder,
 ) -> std::result::Result<ort::session::builder::SessionBuilder, ort::Error> {
@@ -79,7 +79,7 @@ fn paddle_accel_builder_fn(
 
 /// Apply the process-wide memory options to a PaddleOCR session builder; a default
 /// option set leaves the builder untouched.
-#[cfg(feature = "paddle-ocr-ort")]
+#[cfg(feature = "ocr-paddle-ort")]
 fn apply_paddle_session_options(
     mut builder: ort::session::builder::SessionBuilder,
     options: &crate::inference::options::OrtSessionOptions,
@@ -336,12 +336,12 @@ impl PaddleModelContextCache {
     }
 }
 
-#[cfg(feature = "paddle-ocr-ort")]
+#[cfg(feature = "ocr-paddle-ort")]
 struct PaddleAccelerationGuard {
     previous: Option<crate::core::config::acceleration::AccelerationConfig>,
 }
 
-#[cfg(feature = "paddle-ocr-ort")]
+#[cfg(feature = "ocr-paddle-ort")]
 impl PaddleAccelerationGuard {
     fn set(acceleration: Option<crate::core::config::acceleration::AccelerationConfig>) -> Self {
         let previous = PADDLE_TL_ACCEL.with(|cell| cell.replace(acceleration));
@@ -349,7 +349,7 @@ impl PaddleAccelerationGuard {
     }
 }
 
-#[cfg(feature = "paddle-ocr-ort")]
+#[cfg(feature = "ocr-paddle-ort")]
 impl Drop for PaddleAccelerationGuard {
     fn drop(&mut self) {
         PADDLE_TL_ACCEL.with(|cell| {
@@ -388,7 +388,7 @@ fn engine_pool_key(
     options: &crate::inference::options::OrtSessionOptions,
 ) -> String {
     let accel_key = acceleration_pool_key(accel);
-    // ~keep A build can compile both `paddle-ocr-ort` and `paddle-ocr-tract` together (native
+    // ~keep A build can compile both `ocr-paddle-ort` and `ocr-paddle-tract` together (native
     // parity benchmarks); fold the resolved backend into the key so the pool never hands
     // back an engine constructed on the other engine.
     let (backend_key, options_suffix) = match backend {
@@ -1184,7 +1184,7 @@ impl PaddleOcrBackend {
             let start = || -> Result<Arc<PaddleOcrEngine>> {
                 let shared =
                     Self::get_or_init_shared_paths(model_manager, shared_paths, config, plan.angle_classifier)?;
-                #[cfg(feature = "paddle-ocr-ort")]
+                #[cfg(feature = "ocr-paddle-ort")]
                 let _options_guard = PaddleOptionsGuard::set(options);
                 let (engine, loaded) =
                     Self::initialize_engine(family, tier, plan.models(&shared, &resolved), accel.cloned(), backend)?;
@@ -1207,20 +1207,20 @@ impl PaddleOcrBackend {
     ///
     /// Mirrors `sceptre_ocr`'s `validate_inference_backend` free function in
     /// `crates/xberg/src/sceptre_ocr/mod.rs`: an unset request resolves to the
-    /// compiled default (`ort` when `paddle-ocr-ort` is compiled in, else `tract`,
+    /// compiled default (`ort` when `ocr-paddle-ort` is compiled in, else `tract`,
     /// preserving today's behavior exactly); an explicit choice whose feature is not
     /// compiled in is a clear configuration error rather than a silent fallback.
     fn effective_backend(config: &PaddleOcrConfig) -> Result<PaddleInferenceBackend> {
         let requested = config.inference_backend.unwrap_or_else(Self::default_inference_backend);
         match requested {
-            PaddleInferenceBackend::Ort if cfg!(feature = "paddle-ocr-ort") => Ok(requested),
-            PaddleInferenceBackend::Tract if cfg!(feature = "paddle-ocr-tract") => Ok(requested),
+            PaddleInferenceBackend::Ort if cfg!(feature = "ocr-paddle-ort") => Ok(requested),
+            PaddleInferenceBackend::Tract if cfg!(feature = "ocr-paddle-tract") => Ok(requested),
             PaddleInferenceBackend::Ort => Err(crate::XbergError::Ocr {
-                message: "PaddleOCR ORT inference is unavailable in this build; enable `paddle-ocr-ort`".to_string(),
+                message: "PaddleOCR ORT inference is unavailable in this build; enable `ocr-paddle-ort`".to_string(),
                 source: None,
             }),
             PaddleInferenceBackend::Tract => Err(crate::XbergError::Ocr {
-                message: "PaddleOCR tract inference is unavailable in this build; enable `paddle-ocr-tract`"
+                message: "PaddleOCR tract inference is unavailable in this build; enable `ocr-paddle-tract`"
                     .to_string(),
                 source: None,
             }),
@@ -1228,14 +1228,14 @@ impl PaddleOcrBackend {
     }
 
     /// The compile-time default backend when `config.inference_backend` is unset:
-    /// `ort` when `paddle-ocr-ort` is compiled in (preserving today's behavior
+    /// `ort` when `ocr-paddle-ort` is compiled in (preserving today's behavior
     /// exactly), otherwise `tract`.
     fn default_inference_backend() -> PaddleInferenceBackend {
-        #[cfg(feature = "paddle-ocr-ort")]
+        #[cfg(feature = "ocr-paddle-ort")]
         {
             PaddleInferenceBackend::Ort
         }
-        #[cfg(not(feature = "paddle-ocr-ort"))]
+        #[cfg(not(feature = "ocr-paddle-ort"))]
         {
             PaddleInferenceBackend::Tract
         }
@@ -1280,7 +1280,7 @@ impl PaddleOcrBackend {
         let dict_path = utf8(&dict, "dictionary file")?;
 
         match backend {
-            #[cfg(feature = "paddle-ocr-ort")]
+            #[cfg(feature = "ocr-paddle-ort")]
             PaddleInferenceBackend::Ort => Self::init_engine_ort(
                 &mut ocr_engine,
                 det_model_path,
@@ -1290,7 +1290,7 @@ impl PaddleOcrBackend {
                 accel,
             )
             .map_err(|error| engine_init_error(family, &resolved.model_key, "ort", error))?,
-            #[cfg(feature = "paddle-ocr-tract")]
+            #[cfg(feature = "ocr-paddle-tract")]
             PaddleInferenceBackend::Tract => Self::init_engine_tract(
                 &mut ocr_engine,
                 det_model_path,
@@ -1321,7 +1321,7 @@ impl PaddleOcrBackend {
 
     /// Load models onto the native ONNX Runtime backend, applying the acceleration/EP
     /// hook (see `paddle_accel_builder_fn`) when one is configured.
-    #[cfg(feature = "paddle-ocr-ort")]
+    #[cfg(feature = "ocr-paddle-ort")]
     fn init_engine_ort(
         ocr_engine: &mut PaddleOcrEngine,
         det_model_path: &str,
@@ -1379,7 +1379,7 @@ impl PaddleOcrBackend {
     /// equal to ORT: DBNet's squeeze-and-excitation blocks average over the whole input, so a
     /// padded canvas shifts the probability map across the entire page. `AngleNet`/`CrnnNet`
     /// stay unpinned; their graphs carry no dimension tract cannot resolve.
-    #[cfg(feature = "paddle-ocr-tract")]
+    #[cfg(feature = "ocr-paddle-tract")]
     fn init_engine_tract(
         ocr_engine: &mut PaddleOcrEngine,
         det_model_path: &str,
@@ -1395,7 +1395,7 @@ impl PaddleOcrBackend {
         }
 
         // Selected explicitly: `xberg_paddle_ocr`'s compile-time default engine prefers `ort` whenever
-        // `paddle-ocr-ort` is also compiled in. In a dual-engine build (native cross-engine
+        // `ocr-paddle-ort` is also compiled in. In a dual-engine build (native cross-engine
         // parity) the default would hand this function an `ort` engine, so a caller asking for
         // tract would silently get ORT.
         ocr_engine.init_models_with_optional_classifier_on(
@@ -3029,7 +3029,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "paddle-ocr-ort")]
+    #[cfg(feature = "ocr-paddle-ort")]
     #[test]
     fn builder_hook_is_absent_for_default_options_without_acceleration() {
         use crate::inference::options::OrtSessionOptions;
@@ -3052,7 +3052,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "paddle-ocr-ort")]
+    #[cfg(feature = "ocr-paddle-ort")]
     #[test]
     fn options_guard_restores_previous_snapshot() {
         use crate::inference::options::OrtSessionOptions;
@@ -3072,7 +3072,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "paddle-ocr-ort")]
+    #[cfg(feature = "ocr-paddle-ort")]
     #[test]
     fn session_options_apply_to_a_builder_for_every_combo() {
         use crate::inference::options::OrtSessionOptions;
@@ -3600,7 +3600,7 @@ mod tests {
         assert!(error.contains("no pinned checksum"), "{error}");
     }
 
-    #[cfg(feature = "paddle-ocr-ort")]
+    #[cfg(feature = "ocr-paddle-ort")]
     #[test]
     #[ignore = "requires ONNX Runtime and XBERG_2503_PADDLE_CACHE; fetches an uncached textline classifier"]
     fn the_angle_classifier_is_loaded_only_for_reads_that_run_it() {
@@ -4673,7 +4673,7 @@ mod tests {
         assert_eq!(doc.elements[1].page, Some(1));
     }
 
-    #[cfg(feature = "paddle-ocr-ort")]
+    #[cfg(feature = "ocr-paddle-ort")]
     #[test]
     fn paddle_acceleration_guard_restores_worker_state() {
         use crate::core::config::AccelerationConfig;

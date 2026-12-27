@@ -2,7 +2,7 @@
 #![cfg(all(
     feature = "pdf",
     feature = "ocr",
-    feature = "bundle-tessdata-eng",
+    feature = "ocr-tesseract-bundled-eng",
     feature = "tokio-runtime"
 ))]
 #[path = "ocr_pixel_phase_2711/fixture.rs"]

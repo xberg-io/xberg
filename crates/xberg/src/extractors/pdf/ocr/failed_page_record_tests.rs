@@ -486,7 +486,7 @@ async fn a_failed_page_by_page_pipeline_run_carries_every_page_record() {
     );
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[tokio::test]
 async fn an_aggregate_pipeline_error_preserves_the_native_ink_rejection_count() {
     use super::pipeline::PageOcrHints;

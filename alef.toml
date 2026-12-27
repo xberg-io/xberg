@@ -211,14 +211,14 @@ cwd = "."
 manifest = "crates/xberg/Cargo.toml"
 # Beyond `api`, these three are the features hand-authored snippets actually
 # demonstrate. All are cheap: `keywords-yake` resolves to `stopwords`, which is
-# an empty feature list (Cargo.toml:516,507), and `embedding-presets` is `[]`
+# an empty feature list (Cargo.toml:516,507), and `embeddings-presets` is `[]`
 # outright (:463) -- together they add ZERO crates. `pdf` (:61) pulls only
 # pure-Rust parsers.
-# Do NOT reach for `embeddings` (:466) to fix an embedding snippet: it enables
-# `onnx-runtime` (:452) -> `dep:ort` + `ort-bundled`, which DOWNLOADS ONNX
-# Runtime binaries at build time. `embedding-presets` clears the same
+# Use `embeddings-presets` for snippets that only need preset metadata.
+# `embeddings` enables `ort-models` and needs an ONNX Runtime library.
+# `embeddings-presets` clears the same
 # unresolved-import error for free. ~keep
-rust_features = ["api", "keywords-yake", "embedding-presets", "pdf"]
+rust_features = ["api", "keywords-yake", "embeddings-presets", "pdf"]
 # `async-trait` is not optional garnish here: every plugin trait in the public
 # surface (DocumentExtractor, OcrBackend, PostProcessor, Validator) is declared
 # with `#[async_trait]`, so a snippet that implements one CANNOT be written
@@ -1511,15 +1511,15 @@ features = [
   # the Windows artifacts, which build from the `windows-target` aggregate, nor wasm/android/ios, which cannot dlopen at all. ~keep
   "pdf-pdfium",
   "ocr",
-  "paddle-ocr",
+  "ocr-paddle",
   "layout-detection",
-  "layout-types",
+  "layout-detection-types",
   "embeddings",
-  "embedding-presets",
+  "embeddings-presets",
   "reranker",
   "reranker-presets",
   "sparse-embeddings",
-  "sparse-embedding-presets",
+  "sparse-embeddings-presets",
   "late-interaction",
   "late-interaction-presets",
   "chunking",
@@ -1547,7 +1547,7 @@ features = [
   "classification",
   "captioning",
   "formula-recognition",
-  "ner-onnx",
+  "ner-ort",
   "ner-llm",
   "diff",
   "markdown-footnotes",
@@ -1568,7 +1568,7 @@ wrapper_default_features = [
   "liter-llm",
   "mcp",
   "mcp-http",
-  "ner-onnx",
+  "ner-ort",
   "redaction-rehydrate",
   "sparse-embeddings",
   "tokio-runtime",
@@ -1841,22 +1841,22 @@ features = [
   # under this same feature. The ConversionOptions and WasmPageRange/PageRange
   # objections below do not apply to this field.
   "heuristics",
-  # (#252) layout-types / transcription-types are `[]` in xberg's Cargo.toml --
+  # (#252) layout-detection-types / transcription-types are `[]` in xberg's Cargo.toml --
   # zero-dependency, type-only leaves -- and "html" is already compiled into
   # xberg-wasm unconditionally (html-to-markdown-rs is a direct dependency in
   # crates/xberg-wasm/Cargo.toml), so adding it as a leaf here adds no
   # dependency. Listing all three makes their gated binding
   # fields survive generation without adding meaningful wasm bytes. ~keep
-  "layout-types",
+  "layout-detection-types",
   "transcription-types",
   "html",
   # "hwpx": now enabled on `wasm-target` in crates/xberg/Cargo.toml (unhwp target-gates its
   # `zip` dep to a deflate-only, lzma-free variant for wasm32 — see the comment there). Listed
   # literally because alef matches leaf cfg strings, same reasoning as keywords-yake/rake above.
   "hwpx",
-  # NOT listed yet, pending a one-at-a-time regen: "layout-types",
+  # NOT listed yet, pending a one-at-a-time regen: "layout-detection-types",
   # "transcription-types", "html".
-  # - "layout-types" / "transcription-types": LayoutDetectionConfig, LayoutStrategy,
+  # - "layout-detection-types" / "transcription-types": LayoutDetectionConfig, LayoutStrategy,
   #   TableModel, TranscriptionConfig, WhisperModel are all crate-root exported,
   #   plain scalar/enum fields. No known blocker; untried in isolation.
   # - "html": html_options: Option<html_to_markdown_rs::ConversionOptions> is a
@@ -1878,7 +1878,7 @@ wasm_opt = ["-Oz"]
 custom_rust_modules = ["bridge", "engine"]
 # Keep Sceptre out of the default browser artifact; consumers opt into the
 # byte-fed engine when their deployment can host the models. ~keep
-extra_features = ["sceptre-wasm"]
+extra_features = ["ocr-sceptre-wasm"]
 exclude_types = ["OcrFallbackDecision", "OcrProcessor", "OcrCacheStats", "TessdataManager", "PageLayoutResult"]
 exclude_functions = [
   # Request-scoped extraction uses Tokio task-local state; browser callers can
@@ -1999,7 +1999,7 @@ visitor_callbacks = false
 # `candle-ocr` is discovered from cfg gates elsewhere in the shared OCR surface,
 # but native FFI packages do not ship Candle model backends. Declare the feature
 # without enabling it by default so those artifacts remain lean and portable. ~keep
-extra_features = ["full-no-candle", "pdf-pdfium", "ocr-wasm", "candle-ocr"]
+extra_features = ["full-no-candle", "pdf-pdfium", "ocr-wasm", "ocr-candle"]
 # Feature list for the desktop `cfg(not(any(android,ios,windows)))`
 # core dep. Without this override the FFI crate inherits the global
 # `[[crates]].features`, whose first entry is `full` — that pulls `candle-*` (and,
@@ -2031,16 +2031,16 @@ features = [
   "xml",
   "qr-codes",
   "ocr",
-  "sceptre-ocr",
-  "paddle-ocr",
+  "ocr-sceptre",
+  "ocr-paddle",
   "layout-detection",
-  "layout-types",
+  "layout-detection-types",
   "embeddings",
-  "embedding-presets",
+  "embeddings-presets",
   "reranker",
   "reranker-presets",
   "sparse-embeddings",
-  "sparse-embedding-presets",
+  "sparse-embeddings-presets",
   "late-interaction",
   "late-interaction-presets",
   "chunking",
@@ -2068,7 +2068,7 @@ features = [
   "classification",
   "captioning",
   "formula-recognition",
-  "ner-onnx",
+  "ner-ort",
   "ner-llm",
   "diff",
   "markdown-footnotes",
@@ -2076,17 +2076,17 @@ features = [
   "heuristics",
   "presets",
   "structured",
-  "url-config-types",
+  "url-ingestion-types",
   "url-ingestion",
   # Restored after a second silent drop (the GH#1387 shape recurring): these were in core
   # `full` but absent here, so every C-FFI binding -- Java, Go, C#, Swift, Zig, C -- shipped
   # without them, and Java's summarization e2e got a null `summary()` while node passed the
-  # same fixture. `formats`, `candle-vlm-ocr` and `services` stay out on purpose; the
+  # same fixture. `formats`, `ocr-candle-vlm` and `services` stay out on purpose; the
   # GH#1387 regression test carries the reason for each. ~keep
   "analysis",
   "redaction-ml",
   "redaction-rehydrate",
-  "static-embeddings",
+  "embeddings-static",
   "summarization",
   "summarization-llm",
   "translation",
@@ -2190,16 +2190,16 @@ features = [
   "xml",
   "qr-codes",
   "ocr",
-  "sceptre-ocr",
-  "paddle-ocr",
+  "ocr-sceptre",
+  "ocr-paddle",
   "layout-detection",
-  "layout-types",
+  "layout-detection-types",
   "embeddings",
-  "embedding-presets",
+  "embeddings-presets",
   "reranker",
   "reranker-presets",
   "sparse-embeddings",
-  "sparse-embedding-presets",
+  "sparse-embeddings-presets",
   "late-interaction",
   "late-interaction-presets",
   "chunking",
@@ -2226,7 +2226,7 @@ features = [
   "transcription-types",
   "classification",
   "captioning",
-  "ner-onnx",
+  "ner-ort",
   "ner-llm",
   "diff",
   "markdown-footnotes",
@@ -2234,7 +2234,7 @@ features = [
   "heuristics",
   "presets",
   "structured",
-  "url-config-types",
+  "url-ingestion-types",
   "url-ingestion",
 ]
 exclude_functions = [
@@ -2311,16 +2311,16 @@ features = [
   "xml",
   "qr-codes",
   "ocr",
-  "sceptre-ocr",
-  "paddle-ocr",
+  "ocr-sceptre",
+  "ocr-paddle",
   "layout-detection",
-  "layout-types",
+  "layout-detection-types",
   "embeddings",
-  "embedding-presets",
+  "embeddings-presets",
   "reranker",
   "reranker-presets",
   "sparse-embeddings",
-  "sparse-embedding-presets",
+  "sparse-embeddings-presets",
   "late-interaction",
   "late-interaction-presets",
   "chunking",
@@ -2347,7 +2347,7 @@ features = [
   "transcription-types",
   "classification",
   "captioning",
-  "ner-onnx",
+  "ner-ort",
   "ner-llm",
   "diff",
   "markdown-footnotes",
@@ -2355,7 +2355,7 @@ features = [
   "heuristics",
   "presets",
   "structured",
-  "url-config-types",
+  "url-ingestion-types",
   "url-ingestion",
 ]
 exclude_types = ["OcrBackendType", "ProcessingStage"]
@@ -2405,15 +2405,15 @@ features = [
   "api-types",
   "mcp",
   "ocr",
-  "paddle-ocr",
+  "ocr-paddle",
   "layout-detection",
-  "layout-types",
+  "layout-detection-types",
   "embeddings",
-  "embedding-presets",
+  "embeddings-presets",
   "reranker",
   "reranker-presets",
   "sparse-embeddings",
-  "sparse-embedding-presets",
+  "sparse-embeddings-presets",
   "late-interaction",
   "late-interaction-presets",
   "transcription-types",
@@ -2421,7 +2421,7 @@ features = [
   "liter-llm",
   "tokio-runtime",
   "ner-llm",
-  "ner-onnx",
+  "ner-ort",
   "redaction",
   "summarization",
   "classification",
@@ -2490,20 +2490,20 @@ features = [
   "api-types",
   "mcp",
   "ocr",
-  "paddle-ocr",
+  "ocr-paddle",
   "layout-detection",
   "formula-recognition",
-  "layout-types",
-  "embedding-presets",
+  "layout-detection-types",
+  "embeddings-presets",
   "reranker-presets",
-  "sparse-embedding-presets",
+  "sparse-embeddings-presets",
   "late-interaction-presets",
   "transcription-types",
   "tree-sitter",
   "liter-llm",
   "tokio-runtime",
   "ner-llm",
-  "ner-onnx",
+  "ner-ort",
   "redaction",
   "summarization",
   "classification",
@@ -2553,12 +2553,12 @@ features = [
   "mdx",
   "archives",
   "stopwords",
-  "embedding-presets",
-  "static-embeddings",
+  "embeddings-presets",
+  "embeddings-static",
   "reranker-presets",
-  "sparse-embedding-presets",
+  "sparse-embeddings-presets",
   "late-interaction-presets",
-  "layout-types",
+  "layout-detection-types",
   "auto-rotate-types",
   "ner",
   "presets",
@@ -2572,11 +2572,11 @@ features = [
   "tree-sitter",
   "ocr",
   "ocr-pipeline",
-  "sceptre-ocr-tract",
+  "ocr-sceptre-tract",
   "tract",
   "auto-rotate-tract",
-  "layout-tract",
-  "paddle-ocr-tract",
+  "layout-detection-tract",
+  "ocr-paddle-tract",
   "api",
   "api-types",
   "tower-service",
@@ -2588,7 +2588,7 @@ features = [
   "classification",
   "captioning",
   "ner-llm",
-  "url-config-types",
+  "url-ingestion-types",
   "url-ingestion",
   "tokio-runtime",
 ]
@@ -2674,14 +2674,14 @@ features = [
   "api-types",
   "mcp",
   "ocr",
-  "paddle-ocr",
-  "layout-types",
+  "ocr-paddle",
+  "layout-detection-types",
   "embeddings",
-  "embedding-presets",
+  "embeddings-presets",
   "reranker",
   "reranker-presets",
   "sparse-embeddings",
-  "sparse-embedding-presets",
+  "sparse-embeddings-presets",
   "late-interaction",
   "late-interaction-presets",
   "transcription-types",
@@ -2689,7 +2689,7 @@ features = [
   "liter-llm",
   "tokio-runtime",
   "ner-llm",
-  "ner-onnx",
+  "ner-ort",
   "redaction",
   "summarization",
   "classification",
@@ -2747,7 +2747,7 @@ default_features = false
 
 # The swift-bridge backend injects the xberg-ffi dependency itself. Without these
 # overrides it emits a single unconditional `[dependencies]` entry carrying
-# `ffi_features` (`full-no-candle`), which pulls `sceptre-ocr` -> `sceptre-ocr-ort`.
+# `ffi_features` (`full-no-candle`), which pulls `sceptre-ocr` -> `ocr-sceptre-ort`.
 # Cargo unifies features across every edge to the same resolved package, so that
 # would activate the desktop/server-only ORT path even on targets where the core
 # `xberg` dep above only asks for `android-target`, tripping the `compile_error!`
@@ -2782,16 +2782,16 @@ features = [
   "xml",
   "qr-codes",
   "ocr",
-  "sceptre-ocr",
-  "paddle-ocr",
+  "ocr-sceptre",
+  "ocr-paddle",
   "layout-detection",
-  "layout-types",
+  "layout-detection-types",
   "embeddings",
-  "embedding-presets",
+  "embeddings-presets",
   "reranker",
   "reranker-presets",
   "sparse-embeddings",
-  "sparse-embedding-presets",
+  "sparse-embeddings-presets",
   "late-interaction",
   "late-interaction-presets",
   "chunking",
@@ -2818,7 +2818,7 @@ features = [
   "transcription-types",
   "classification",
   "captioning",
-  "ner-onnx",
+  "ner-ort",
   "ner-llm",
   "diff",
   "markdown-footnotes",
@@ -2826,7 +2826,7 @@ features = [
   "heuristics",
   "presets",
   "structured",
-  "url-config-types",
+  "url-ingestion-types",
   "url-ingestion",
 ]
 exclude_functions = [
@@ -2855,16 +2855,16 @@ features = [
   "xml",
   "qr-codes",
   "ocr",
-  "sceptre-ocr",
-  "paddle-ocr",
+  "ocr-sceptre",
+  "ocr-paddle",
   "layout-detection",
-  "layout-types",
+  "layout-detection-types",
   "embeddings",
-  "embedding-presets",
+  "embeddings-presets",
   "reranker",
   "reranker-presets",
   "sparse-embeddings",
-  "sparse-embedding-presets",
+  "sparse-embeddings-presets",
   "late-interaction",
   "late-interaction-presets",
   "chunking",
@@ -2891,7 +2891,7 @@ features = [
   "transcription-types",
   "classification",
   "captioning",
-  "ner-onnx",
+  "ner-ort",
   "ner-llm",
   "diff",
   "markdown-footnotes",
@@ -2899,7 +2899,7 @@ features = [
   "heuristics",
   "presets",
   "structured",
-  "url-config-types",
+  "url-ingestion-types",
   "url-ingestion",
 ]
 exclude_functions = [

@@ -23,9 +23,9 @@ pub mod embed;
 mod env_test;
 pub mod extract;
 pub mod formats;
-#[cfg(feature = "ner-onnx")]
+#[cfg(feature = "ner-ort")]
 pub mod ner;
-#[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
+#[cfg(any(feature = "captioning-ort", feature = "classification-ort"))]
 pub mod onnx_candidates;
 pub mod overrides;
 #[cfg(any(feature = "api", feature = "mcp"))]
@@ -35,11 +35,11 @@ pub mod tree_sitter;
 #[cfg(any(
     feature = "embeddings",
     feature = "layout-detection",
-    feature = "paddle-ocr",
+    feature = "ocr-paddle",
     feature = "tree-sitter",
-    feature = "ner-onnx",
-    feature = "classification-onnx",
-    feature = "captioning-onnx",
+    feature = "ner-ort",
+    feature = "classification-ort",
+    feature = "captioning-ort",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",
@@ -52,10 +52,10 @@ mod warm_report;
     any(
         feature = "embeddings",
         feature = "layout-detection",
-        feature = "paddle-ocr",
-        feature = "ner-onnx",
-        feature = "classification-onnx",
-        feature = "captioning-onnx",
+        feature = "ocr-paddle",
+        feature = "ner-ort",
+        feature = "classification-ort",
+        feature = "captioning-ort",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
@@ -63,16 +63,16 @@ mod warm_report;
     )
 ))]
 pub use cache::seal_model_store_command;
-#[cfg(all(feature = "paddle-ocr", feature = "sceptre-ocr"))]
+#[cfg(all(feature = "ocr-paddle", feature = "ocr-sceptre"))]
 pub use cache::seed_classic_ocr_command;
 #[cfg(any(
     feature = "embeddings",
     feature = "layout-detection",
-    feature = "paddle-ocr",
+    feature = "ocr-paddle",
     feature = "tree-sitter",
-    feature = "ner-onnx",
-    feature = "classification-onnx",
-    feature = "captioning-onnx",
+    feature = "ner-ort",
+    feature = "classification-ort",
+    feature = "captioning-ort",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",

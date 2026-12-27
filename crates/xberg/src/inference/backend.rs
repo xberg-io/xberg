@@ -89,7 +89,7 @@ pub trait InferenceBackend: Send + Sync {
     /// [`LayoutEngine::from_rtdetr_bytes`](crate::layout::LayoutEngine::from_rtdetr_bytes) and
     /// [`DocOrientationDetector::from_bytes`](crate::doc_orientation::DocOrientationDetector::from_bytes),
     /// both of which call through to this method on the tract backend. Those call sites are
-    /// gated behind the `layout-tract`/`auto-rotate-tract` features (part of `wasm-target`), so
+    /// gated behind the `layout-detection-tract`/`auto-rotate-tract` features (part of `wasm-target`), so
     /// in the default ORT-only feature slice this trait method is still reached only by the
     /// cross-engine parity tests — hence it stays `dead_code`-allowed rather than cfg-gated,
     /// matching [`load_with_thread_budget`](Self::load_with_thread_budget).

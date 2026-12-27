@@ -10,7 +10,7 @@
 //! context, 512-dim) and ONNX Runtime, so it is `#[ignore]`d by default. Run it
 //! explicitly with a downloadable model + working ORT:
 //!
-//!     cargo test -p xberg --features "embeddings" \
+//!     cargo test -p xberg --features "embeddings,ort-bundled" \
 //!         --test embedding_max_sequence_length -- --ignored --nocapture
 //!
 //! With the 512-hardcode still in place both configs would produce identical

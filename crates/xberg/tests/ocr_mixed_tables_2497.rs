@@ -59,7 +59,7 @@ fn in_pinned_child(case: &str) -> bool {
     fs::write(model_path, bytes).unwrap();
     let tessdata = temp.path().join("tessdata");
     fs::create_dir(&tessdata).unwrap();
-    let english = xberg_tesseract::bundled_eng_traineddata().expect("enable bundle-tessdata-eng");
+    let english = xberg_tesseract::bundled_eng_traineddata().expect("enable ocr-tesseract-bundled-eng");
     assert_eq!(
         hex::encode(Sha256::digest(english)),
         "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
@@ -308,7 +308,7 @@ async fn automatic_upright_tables_stay_in_source_drawing_regions() {
     }
 }
 
-#[cfg(all(feature = "pdf-native", feature = "paddle-ocr-ort"))]
+#[cfg(all(feature = "pdf-native", feature = "ocr-paddle-ort"))]
 #[tokio::test]
 #[ignore = "needs the orientation model"]
 async fn detached_mixed_tables_keep_source_words_structure_and_frames() {

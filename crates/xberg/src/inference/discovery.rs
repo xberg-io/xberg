@@ -17,8 +17,8 @@ const XBERG_ORT_EP_ENV_VAR: &str = "XBERG_ORT_EP";
 /// wants to report a misspelled value before the first model loads checks it here.
 ///
 /// Available with any of the features for which the build script sets `ort_session_providers`:
-/// `layout-detection`, `embeddings`, `paddle-ocr-ort`, `auto-rotate`, `reranker`, `onnx-runtime`,
-/// `transcription` or `ner-onnx`.
+/// `layout-detection`, `embeddings`, `ocr-paddle-ort`, `auto-rotate`, `reranker`, `ort-models`,
+/// `transcription` or `ner-ort`.
 #[cfg(any(test, ort_session_providers))]
 #[cfg_attr(alef, alef(skip))]
 pub fn parse_execution_provider_override(
@@ -76,7 +76,7 @@ fn check_execution_provider_override(value: &str) -> Result<(), InvalidProviderO
 
 /// Note how this build obtains ONNX Runtime. A dynamic build loads it in [`ort_environment`],
 /// which every session builder goes through first and which returns the cached load failure.
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 pub(crate) fn ensure_ort_available() {
     #[cfg(all(feature = "ort-bundled", not(feature = "ort-dynamic")))]
     tracing::debug!("ONNX Runtime is linked; skipping system library discovery");
@@ -280,7 +280,7 @@ fn preload_ort_runtime_from(
     test,
     all(
         ort_session_providers,
-        any(target_os = "macos", feature = "cuda", feature = "tensorrt")
+        any(target_os = "macos", feature = "ort-cuda", feature = "ort-tensorrt")
     )
 ))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,7 +304,7 @@ pub(crate) enum GpuEpOutcome {
     test,
     all(
         ort_session_providers,
-        any(target_os = "macos", feature = "cuda", feature = "tensorrt")
+        any(target_os = "macos", feature = "ort-cuda", feature = "ort-tensorrt")
     )
 ))]
 pub(crate) fn decide_gpu_ep_outcome(explicit: bool, is_available: bool) -> GpuEpOutcome {
@@ -324,7 +324,7 @@ pub(crate) fn decide_gpu_ep_outcome(explicit: bool, is_available: bool) -> GpuEp
     test,
     all(
         ort_session_providers,
-        any(target_os = "macos", feature = "cuda", feature = "tensorrt")
+        any(target_os = "macos", feature = "ort-cuda", feature = "ort-tensorrt")
     )
 ))]
 pub(crate) fn unavailable_gpu_ep_error_message(provider_name: &str, suggestion: &str) -> String {
@@ -370,7 +370,7 @@ pub(crate) fn is_explicit_provider_request(
 /// runtime that could not be loaded is therefore carried as [`OrtSessionError::Runtime`] and
 /// must never be converted into an [`ort::Error`]. [`OrtSessionError::Ort`] only ever holds an
 /// error ort produced, which implies the runtime was loaded.
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum OrtSessionError {
     /// The ONNX Runtime library could not be resolved or loaded.
@@ -389,7 +389,7 @@ pub(crate) enum OrtSessionError {
 ///
 /// This is the only way into ort for session builders: it loads the runtime first, so every
 /// later ort call and [`ort::Error`] runs against the resolved library.
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 pub(crate) fn ort_environment() -> Result<&'static ort::environment::Environment, OrtSessionError> {
     static ENVIRONMENT: std::sync::OnceLock<ort::environment::Environment> = std::sync::OnceLock::new();
     static INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -410,7 +410,7 @@ pub(crate) fn ort_environment() -> Result<&'static ort::environment::Environment
     let environment = create_environment()?;
     // Sibling crates adopt it before it is published, so a thread that finds it published never
     // builds one of their sessions ahead of the adoption or its shared-pool flag. ~keep
-    #[cfg(feature = "paddle-ocr-ort")]
+    #[cfg(feature = "ocr-paddle-ort")]
     if !adopt_environment_with(
         &environment,
         xberg_paddle_ocr::adopt_ort_environment,
@@ -418,7 +418,7 @@ pub(crate) fn ort_environment() -> Result<&'static ort::environment::Environment
     ) {
         tracing::warn!("PaddleOCR already holds its own ONNX Runtime environment");
     }
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     if !adopt_environment_with(
         &environment,
         xberg_gliner::adopt_ort_environment,
@@ -430,7 +430,7 @@ pub(crate) fn ort_environment() -> Result<&'static ort::environment::Environment
 }
 
 /// Build the environment with its global thread pool and record the pool's size.
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 fn build_environment() -> Result<ort::environment::Environment, OrtSessionError> {
     let config = shared_thread_pool_config();
     let pool = ort::environment::GlobalThreadPoolOptions::default()
@@ -442,14 +442,14 @@ fn build_environment() -> Result<ort::environment::Environment, OrtSessionError>
     Ok(environment)
 }
 
-#[cfg(all(ort_session_providers, not(feature = "sceptre-ocr-ort")))]
+#[cfg(all(ort_session_providers, not(feature = "ocr-sceptre-ort")))]
 fn create_environment() -> Result<ort::environment::Environment, OrtSessionError> {
     build_environment()
 }
 
 /// Build the environment and hand it to Sceptre. A host that requested Sceptre's environment
 /// first leaves none to build, so xberg takes Sceptre's, which has no shared pool.
-#[cfg(feature = "sceptre-ocr-ort")]
+#[cfg(feature = "ocr-sceptre-ort")]
 fn create_environment() -> Result<ort::environment::Environment, OrtSessionError> {
     match build_environment() {
         Ok(environment) => {
@@ -468,19 +468,19 @@ fn create_environment() -> Result<ort::environment::Environment, OrtSessionError
     }
 }
 
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 /// Intra-op size of the process-wide ONNX Runtime thread pool, or 0 while it is not in use (the
 /// environment is not built yet, or Sceptre built it first).
 static SHARED_POOL_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Size the shared pool takes: `OrtSessionOptions::max_threads` as set when the environment is
 /// built, else the standard thread budget. Floored at 1.
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 fn shared_pool_threads() -> usize {
     crate::inference::options::intra_thread_count(&crate::ort_session_options())
 }
 
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SharedThreadPoolConfig {
     intra_threads: usize,
@@ -488,7 +488,7 @@ struct SharedThreadPoolConfig {
     spin_control: bool,
 }
 
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 fn shared_thread_pool_config() -> SharedThreadPoolConfig {
     SharedThreadPoolConfig {
         intra_threads: shared_pool_threads(),
@@ -509,7 +509,7 @@ pub(crate) fn shared_thread_pool_active() -> bool {
 }
 
 /// Size of the shared pool, or `None` while it is not in use.
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 pub(crate) fn shared_thread_pool_size() -> Option<usize> {
     Some(SHARED_POOL_THREADS.load(std::sync::atomic::Ordering::Acquire)).filter(|n| *n != 0)
 }
@@ -531,13 +531,13 @@ pub(crate) fn session_threads_key(thread_budget: usize) -> usize {
 /// already off pool-wide. Without it (an environment xberg did not configure) the session gets its
 /// own `threads` intra-op threads, one inter-op thread and no spinning.
 #[cfg(ort_session_providers)]
-// GLiNER keeps its own thread settings, so an `ner-onnx`-only build registers providers without
+// GLiNER keeps its own thread settings, so an `ner-ort`-only build registers providers without
 // calling this. ~keep
 #[cfg_attr(
     not(any(
-        feature = "onnx-runtime",
+        feature = "ort-models",
         feature = "layout-detection",
-        feature = "paddle-ocr-ort",
+        feature = "ocr-paddle-ort",
         feature = "auto-rotate",
         feature = "transcription"
     )),
@@ -563,7 +563,7 @@ pub(crate) fn with_session_threads(
 }
 
 /// Hand `environment` to a sibling crate, telling it about the shared thread pool when there is one.
-#[cfg(any(feature = "paddle-ocr-ort", feature = "ner-onnx"))]
+#[cfg(any(feature = "ocr-paddle-ort", feature = "ner-ort"))]
 fn adopt_environment_with(
     environment: &ort::environment::Environment,
     adopt: fn(&ort::environment::Environment) -> bool,
@@ -583,10 +583,10 @@ fn adopt_environment_with(
 /// and panics.
 #[cfg(all(
     test,
-    any(ort_session_providers, feature = "ner-onnx"),
+    any(ort_session_providers, feature = "ner-ort"),
     any(
-        feature = "onnx-runtime",
-        feature = "paddle-ocr-ort",
+        feature = "ort-models",
+        feature = "ocr-paddle-ort",
         feature = "transcription",
         all(inference_ort, any(layout_detection, auto_rotate), model_download, unix)
     )
@@ -639,7 +639,7 @@ fn apply_resolved_execution_provider(
 ) -> Result<ort::session::builder::SessionBuilder, ort::Error> {
     use crate::core::config::acceleration::ExecutionProviderType;
 
-    #[cfg(not(any(feature = "cuda", feature = "tensorrt")))]
+    #[cfg(not(any(feature = "ort-cuda", feature = "ort-tensorrt")))]
     let _ = device_id;
 
     let builder = match provider {
@@ -670,22 +670,22 @@ fn apply_resolved_execution_provider(
                  CoreML is only available on macOS.",
             ));
         }
-        #[cfg(feature = "cuda")]
+        #[cfg(feature = "ort-cuda")]
         ExecutionProviderType::Cuda => register_cuda_strict(builder, device_id)?,
-        #[cfg(not(feature = "cuda"))]
+        #[cfg(not(feature = "ort-cuda"))]
         ExecutionProviderType::Cuda => {
             return Err(ort::Error::new(
                 "CUDA execution provider requested but this build was compiled without CUDA \
-                 support; rebuild with the `cuda` feature.",
+                 support; rebuild with the `ort-cuda` feature.",
             ));
         }
-        #[cfg(feature = "tensorrt")]
+        #[cfg(feature = "ort-tensorrt")]
         ExecutionProviderType::TensorRt => register_tensorrt_strict(builder, device_id)?,
-        #[cfg(not(feature = "tensorrt"))]
+        #[cfg(not(feature = "ort-tensorrt"))]
         ExecutionProviderType::TensorRt => {
             return Err(ort::Error::new(
                 "TensorRT execution provider requested but this build was compiled without \
-                 TensorRT support; rebuild with the `tensorrt` feature.",
+                 TensorRT support; rebuild with the `ort-tensorrt` feature.",
             ));
         }
         ExecutionProviderType::Auto => register_auto_providers(builder)?,
@@ -857,7 +857,7 @@ pub(crate) fn without_spinning(
 }
 
 /// Whether `auto` can register a GPU execution provider in this build: CoreML on macOS, CUDA on
-/// Linux builds with the `cuda` feature. Elsewhere `auto` is the CPU provider alone.
+/// Linux builds with the `ort-cuda` feature. Elsewhere `auto` is the CPU provider alone.
 /// `register_auto_providers` makes the same choice with `cfg` blocks; keep the two in step.
 #[cfg(any(
     all(feature = "pdf", feature = "layout-detection"),
@@ -870,7 +870,7 @@ pub(crate) fn without_spinning(
     )
 ))]
 pub(crate) const fn auto_may_register_gpu() -> bool {
-    cfg!(any(target_os = "macos", all(target_os = "linux", feature = "cuda")))
+    cfg!(any(target_os = "macos", all(target_os = "linux", feature = "ort-cuda")))
 }
 
 /// Whether a session built with `apply_execution_providers(builder, accel)` (or without it, when
@@ -956,7 +956,7 @@ fn register_coreml_strict(
 /// Register CUDA as an explicitly requested provider: unavailable or unloadable is an error,
 /// never a silent CPU fallback. ~keep
 #[cfg(ort_session_providers)]
-#[cfg(feature = "cuda")]
+#[cfg(feature = "ort-cuda")]
 fn register_cuda_strict(
     builder: ort::session::builder::SessionBuilder,
     device_id: u32,
@@ -985,7 +985,7 @@ fn register_cuda_strict(
 /// Register TensorRT as an explicitly requested provider: unavailable or unloadable is an error,
 /// never a silent CPU fallback. ~keep
 #[cfg(ort_session_providers)]
-#[cfg(feature = "tensorrt")]
+#[cfg(feature = "ort-tensorrt")]
 fn register_tensorrt_strict(
     builder: ort::session::builder::SessionBuilder,
     device_id: u32,
@@ -1021,7 +1021,7 @@ fn register_tensorrt_strict(
 fn register_auto_providers(
     builder: ort::session::builder::SessionBuilder,
 ) -> Result<ort::session::builder::SessionBuilder, ort::Error> {
-    #[cfg(any(target_os = "macos", all(target_os = "linux", feature = "cuda")))]
+    #[cfg(any(target_os = "macos", all(target_os = "linux", feature = "ort-cuda")))]
     use ort::ep::ExecutionProvider;
 
     #[cfg(target_os = "macos")]
@@ -1043,7 +1043,7 @@ fn register_auto_providers(
             }
         }
     };
-    #[cfg(all(target_os = "linux", feature = "cuda"))]
+    #[cfg(all(target_os = "linux", feature = "ort-cuda"))]
     let builder = {
         let ep = ort::ep::CUDA::default();
         match decide_gpu_ep_outcome(
@@ -1065,9 +1065,9 @@ fn register_auto_providers(
             }
         }
     };
-    #[cfg(all(target_os = "linux", not(feature = "cuda")))]
+    #[cfg(all(target_os = "linux", not(feature = "ort-cuda")))]
     let builder = {
-        tracing::debug!("ORT session: auto — using CPU. Rebuild with the `cuda` feature for GPU support.");
+        tracing::debug!("ORT session: auto — using CPU. Rebuild with the `ort-cuda` feature for GPU support.");
         builder
     };
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -1194,8 +1194,8 @@ mod tests {
     #[cfg(all(
         ort_session_providers,
         any(
-            feature = "onnx-runtime",
-            feature = "paddle-ocr-ort",
+            feature = "ort-models",
+            feature = "ocr-paddle-ort",
             feature = "transcription",
             all(inference_ort, any(layout_detection, auto_rotate), model_download, unix)
         )
@@ -1296,9 +1296,9 @@ mod resolution_tests;
 #[cfg(all(
     test,
     any(
-        feature = "paddle-ocr-ort",
-        feature = "ner-onnx",
-        all(feature = "sceptre-ocr-ort", feature = "auto-rotate"),
+        feature = "ocr-paddle-ort",
+        feature = "ner-ort",
+        all(feature = "ocr-sceptre-ort", feature = "auto-rotate"),
         all(ort_session_providers, feature = "formula-recognition")
     )
 ))]
@@ -1334,8 +1334,8 @@ mod shared_environment_tests {
     }
 
     #[cfg(any(
-        feature = "onnx-runtime",
-        feature = "paddle-ocr-ort",
+        feature = "ort-models",
+        feature = "ocr-paddle-ort",
         all(inference_ort, any(layout_detection, auto_rotate), model_download, unix)
     ))]
     #[test]
@@ -1393,8 +1393,8 @@ mod shared_environment_tests {
     #[cfg(all(
         ort_session_providers,
         any(
-            feature = "onnx-runtime",
-            feature = "paddle-ocr-ort",
+            feature = "ort-models",
+            feature = "ocr-paddle-ort",
             all(inference_ort, any(layout_detection, auto_rotate), model_download, unix)
         )
     ))]
@@ -1417,11 +1417,11 @@ mod shared_environment_tests {
     }
 
     #[cfg(all(
-        feature = "paddle-ocr-ort",
-        feature = "ner-onnx",
+        feature = "ocr-paddle-ort",
+        feature = "ner-ort",
         any(
-            feature = "onnx-runtime",
-            feature = "paddle-ocr-ort",
+            feature = "ort-models",
+            feature = "ocr-paddle-ort",
             all(inference_ort, any(layout_detection, auto_rotate), model_download, unix)
         )
     ))]
@@ -1436,7 +1436,7 @@ mod shared_environment_tests {
     }
 
     /// Cached sessions are reusable at any budget when they share the pool.
-    #[cfg(all(feature = "layout-detection", feature = "onnx-runtime"))]
+    #[cfg(all(feature = "layout-detection", feature = "ort-models"))]
     #[test]
     fn cached_sessions_are_keyed_by_budget_only_without_the_shared_pool() {
         if super::test_ort_environment("cached_sessions_are_keyed_by_budget_only_without_the_shared_pool").is_none() {
@@ -1490,7 +1490,7 @@ mod shared_environment_tests {
         assert_eq!(providers, ["CPUExecutionProvider"]);
     }
 
-    #[cfg(feature = "paddle-ocr-ort")]
+    #[cfg(feature = "ocr-paddle-ort")]
     #[test]
     fn paddle_loads_under_the_shared_environment() {
         use xberg_paddle_ocr::base_net::BaseNet;
@@ -1504,7 +1504,7 @@ mod shared_environment_tests {
         ));
     }
 
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     #[test]
     fn gliner_loads_under_the_shared_environment() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1533,18 +1533,18 @@ mod shared_environment_tests {
     }
 }
 
-#[cfg(all(test, feature = "sceptre-ocr-ort", feature = "auto-rotate"))]
+#[cfg(all(test, feature = "ocr-sceptre-ort", feature = "auto-rotate"))]
 #[path = "discovery/sceptre_tests.rs"]
 mod sceptre_tests;
 
-#[cfg(all(test, feature = "sceptre-ocr-ort", ort_dynamic_discovery))]
+#[cfg(all(test, feature = "ocr-sceptre-ort", ort_dynamic_discovery))]
 #[path = "discovery/dynamic_sceptre_tests.rs"]
 mod dynamic_sceptre_tests;
 
 #[cfg(all(
     test,
     ort_dynamic_discovery,
-    any(ort_session_providers, feature = "ner-onnx"),
+    any(ort_session_providers, feature = "ner-ort"),
     any(target_os = "linux", target_os = "macos")
 ))]
 #[path = "discovery/unloaded_runtime_tests.rs"]
@@ -1553,7 +1553,7 @@ mod unloaded_runtime_tests;
 #[cfg(all(
     test,
     feature = "ort-dynamic",
-    any(feature = "sceptre-ocr-ort", feature = "auto-rotate")
+    any(feature = "ocr-sceptre-ort", feature = "auto-rotate")
 ))]
 #[path = "discovery/runtime_route_tests.rs"]
 mod runtime_route_tests;

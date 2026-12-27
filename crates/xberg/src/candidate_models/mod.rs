@@ -746,14 +746,14 @@ pub(crate) const fn nli_minilm2_l6_h768_graph() -> Option<&'static str> {
 /// [`crate::classification::local::LocalClassificationConfig::model`]. Logits are ordered
 /// contradiction, entailment, neutral. Fails on an architecture without a quantized graph that fits
 /// the adapter's caps rather than substituting the oversized fp32 graph.
-#[cfg(feature = "classification-onnx")]
+#[cfg(feature = "classification-ort")]
 pub(crate) fn nli_minilm2_l6_h768_classifier() -> Result<crate::classification::local::LocalNliModel, String> {
     nli_classifier(&NLI_MINILM2_L6_H768, CandidatePrecision::Quantized)
 }
 
 /// Builds the descriptor from the inventory pins, so this is the only place the classifier's
 /// SHA-256 and size manifests come from. `files_for` performs the precision and target selection.
-#[cfg(feature = "classification-onnx")]
+#[cfg(feature = "classification-ort")]
 pub(crate) fn nli_classifier(
     model: &CandidateModel,
     precision: CandidatePrecision,
@@ -765,7 +765,7 @@ pub(crate) fn nli_classifier(
 
 /// Test seam: the production builder above always reads the inventory; a test can substitute
 /// fabricated pins and still exercise the same descriptor assembly.
-#[cfg(all(test, feature = "classification-onnx"))]
+#[cfg(all(test, feature = "classification-ort"))]
 pub(crate) fn nli_classifier_with_files(
     model: &CandidateModel,
     graph: &str,
@@ -775,7 +775,7 @@ pub(crate) fn nli_classifier_with_files(
 }
 
 /// Repository-relative path of the one graph a selected file set contains.
-#[cfg(feature = "classification-onnx")]
+#[cfg(feature = "classification-ort")]
 fn selected_graph(model: &CandidateModel, files: &[CandidateFile]) -> Result<String, String> {
     let prefix = format!("{}/", model.id);
     let graph = files
@@ -789,7 +789,7 @@ fn selected_graph(model: &CandidateModel, files: &[CandidateFile]) -> Result<Str
     Ok(graph.path[prefix.len()..].to_owned())
 }
 
-#[cfg(feature = "classification-onnx")]
+#[cfg(feature = "classification-ort")]
 fn nli_descriptor(
     model: &CandidateModel,
     graph: &str,
@@ -821,7 +821,7 @@ fn nli_descriptor(
 
 /// Builds the captioning descriptor for a staged candidate from the inventory selection. Graph
 /// roles come from the export's own file names, so no revision, hash or size is hard-coded here.
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 pub(crate) fn captioning_model(
     model: &CandidateModel,
     precision: CandidatePrecision,
@@ -838,7 +838,7 @@ pub(crate) fn captioning_model(
 
 /// Test seam: assemble the descriptor from fabricated pins so the inventory layout can be exercised
 /// without the real multi-gigabyte graphs.
-#[cfg(all(test, feature = "captioning-onnx"))]
+#[cfg(all(test, feature = "captioning-ort"))]
 pub(crate) fn captioning_model_with_files(
     model: &CandidateModel,
     precision: CandidatePrecision,

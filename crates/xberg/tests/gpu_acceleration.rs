@@ -1,7 +1,7 @@
 //! GPU acceleration integration tests for all ORT-backed subsystems.
 //!
 //! Covers every code path that uses AccelerationConfig → apply_execution_providers:
-//! 1. PaddleOCR (det + cls + rec) — feature: paddle-ocr
+//! 1. PaddleOCR (det + cls + rec) — feature: ocr-paddle
 //! 2. Layout detection (RT-DETR) — feature: layout-detection
 //! 3. Embeddings (ONNX models) — feature: embeddings
 //! 4. Document orientation (auto-rotate via paddle-ocr)
@@ -13,7 +13,7 @@
 //! - Network access (models auto-downloaded from HuggingFace)
 //!
 //! Run all GPU tests:
-//!   cargo test -p xberg --features "full,ort-dynamic,cuda" --test gpu_acceleration -- --ignored
+//!   cargo test -p xberg --features "full,ort-dynamic,ort-cuda" --test gpu_acceleration -- --ignored
 //!
 //! The `ort-dynamic` feature overrides the bundled CPU-only ORT so a
 //! GPU-enabled ONNX Runtime (via `ORT_DYLIB_PATH`) is loaded at runtime. The `cuda`

@@ -58,7 +58,7 @@ fn warming_an_embedding_preset_downloads_and_reuses_it() {
     });
 }
 
-#[cfg(all(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(all(feature = "embeddings", feature = "embeddings-static"))]
 #[test]
 #[ignore = "network: downloads the preset from Hugging Face into an empty cache"]
 fn warming_a_static_embedding_preset_downloads_and_reuses_it() {

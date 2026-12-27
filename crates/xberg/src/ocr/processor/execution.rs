@@ -58,7 +58,7 @@ mod table_region;
 use table_region::{TableRegion, has_semantic_ocr_table_content, table_regions};
 
 mod quantity_retry;
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 use quantity_retry::MIN_SOURCE_QUANTITY_RETRY_CONFIDENCE;
 use quantity_retry::{
     QuantityRetryRegion, quantity_retry_candidate, quantity_retry_column_index, recover_blank_quantity_from_source,
@@ -1443,7 +1443,7 @@ impl OcrRequest<'_> {
     /// Recognize the page and report what the read and its optional script retry produced.
     fn recognize(&self, api: &TesseractAPI, source_dpi: i32) -> Result<Recognition, OcrError> {
         let config = self.config;
-        #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
+        #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", feature = "ocr-tesseract-bundled-eng"))]
         crate::ocr::tesseract_backend::read_counter::record_recognition(config);
         recognize_until_stop(api)
             .map_err(|e| OcrError::ProcessingFailed(format!("Failed to recognize text: {}", e)))?;

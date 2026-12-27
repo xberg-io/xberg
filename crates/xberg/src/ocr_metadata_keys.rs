@@ -78,11 +78,11 @@ pub(crate) const OCR_SOURCE_STRIP_ORIGINAL_FRAME_METADATA_KEY: &str = "ocr_sourc
 /// `ocr_used` and the image dimensions. Dimensions that cannot be read from the header are left out.
 #[cfg(any(
     all(feature = "liter-llm", not(target_arch = "wasm32")),
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        any(feature = "ocr-candle-glm", feature = "ocr-candle-deepseek")
     )
 ))]
 pub(crate) fn ocr_page_metadata(image_bytes: &[u8], table_count: u32) -> crate::types::Metadata {
@@ -108,11 +108,11 @@ pub(crate) fn ocr_page_metadata(image_bytes: &[u8], table_count: u32) -> crate::
     test,
     any(
         all(feature = "liter-llm", not(target_arch = "wasm32")),
-        feature = "candle-trocr",
-        feature = "candle-paddleocr-vl",
+        feature = "ocr-candle-trocr",
+        feature = "ocr-candle-paddleocr-vl",
         all(
             not(target_arch = "wasm32"),
-            any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+            any(feature = "ocr-candle-glm", feature = "ocr-candle-deepseek")
         )
     )
 ))]

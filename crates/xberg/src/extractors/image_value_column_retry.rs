@@ -929,7 +929,7 @@ mod tests {
     /// name the unembedded font Courier, so rendering them depends on the fonts of the host. The
     /// English model is the bundled one, written to a private directory: the host's own data
     /// would change what tesseract reads.
-    #[cfg(all(feature = "ocr", feature = "bundle-tessdata-eng"))]
+    #[cfg(all(feature = "ocr", feature = "ocr-tesseract-bundled-eng"))]
     mod tesseract_pages {
         use super::super::super::{
             SparseRetryPolicy, enable_image_ocr_elements, process_whole_image_ocr_with_sparse_retry,

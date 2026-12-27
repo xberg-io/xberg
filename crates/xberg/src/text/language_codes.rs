@@ -136,11 +136,11 @@ pub(crate) fn find(code: &str) -> Option<(&'static str, &'static str)> {
     test,
     paddle_ocr,
     all(sceptre_ocr, not(target_arch = "wasm32")),
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr", feature = "liter-llm")
+        any(feature = "ocr-candle-glm", feature = "ocr-candle-deepseek", feature = "liter-llm")
     )
 ))]
 pub(crate) fn to_iso639_3(languages: &[String]) -> Vec<String> {

@@ -198,7 +198,7 @@ mod tests {
             ),
             ("/ocr/vlm_fallback", serde_json::json!({"mode": "always"})),
             ("/ocr/backend", serde_json::json!("unregistered-2880")),
-            #[cfg(feature = "layout-types")]
+            #[cfg(feature = "layout-detection-types")]
             ("/layout", serde_json::json!({})),
         ];
         let mut admitted = Vec::new();
@@ -424,7 +424,7 @@ mod tests {
         assert!(!certified_rgb_document(&document, 1, &config, config.ocr.as_ref().unwrap()).unwrap());
     }
 
-    #[cfg(feature = "bundle-tessdata-eng")]
+    #[cfg(feature = "ocr-tesseract-bundled-eng")]
     #[tokio::test]
     async fn two_image_reads_do_not_report_one_page_segmentation_mode() {
         let config = configuration();

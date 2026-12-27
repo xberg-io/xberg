@@ -68,9 +68,9 @@ impl PostProcessor for NerProcessor {
             &ner_config.custom_labels,
             &mut usages,
         );
-        #[cfg(all(feature = "tokio-runtime", any(feature = "ner-onnx", feature = "ner-candle-backend")))]
+        #[cfg(all(feature = "tokio-runtime", any(feature = "ner-ort", feature = "ner-candle-backend")))]
         let detected = crate::text::ner::with_cancel(config.runtime.cancel_token.clone(), detection).await;
-        #[cfg(not(all(feature = "tokio-runtime", any(feature = "ner-onnx", feature = "ner-candle-backend"))))]
+        #[cfg(not(all(feature = "tokio-runtime", any(feature = "ner-ort", feature = "ner-candle-backend"))))]
         let detected = detection.await;
         if !usages.is_empty() {
             result.llm_usage.extend(usages);
@@ -96,7 +96,7 @@ impl PostProcessor for NerProcessor {
 async fn make_backend(config: &NerConfig) -> Result<Arc<dyn NerBackend>> {
     match config.backend {
         NerBackendKind::Onnx => {
-            #[cfg(feature = "ner-onnx")]
+            #[cfg(feature = "ner-ort")]
             {
                 Ok(crate::text::ner::gline::get_or_init_backend(
                     config.model.as_deref(),
@@ -105,10 +105,10 @@ async fn make_backend(config: &NerConfig) -> Result<Arc<dyn NerBackend>> {
                 )
                 .await?)
             }
-            #[cfg(not(feature = "ner-onnx"))]
+            #[cfg(not(feature = "ner-ort"))]
             {
                 Err(crate::XbergError::MissingDependency(
-                    "ner-onnx feature is not enabled — rebuild xberg with --features ner-onnx".to_string(),
+                    "ner-ort feature is not enabled — rebuild xberg with --features ner-ort".to_string(),
                 ))
             }
         }
@@ -150,7 +150,7 @@ mod tests {
         assert_eq!(p.processing_stage(), ProcessingStage::Middle);
     }
 
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     #[tokio::test]
     async fn the_ner_model_is_requested_with_its_cache_dir_and_the_extraction_acceleration() {
         use crate::text::ner::gline::backend_requests;

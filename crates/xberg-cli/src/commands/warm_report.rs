@@ -12,11 +12,11 @@ use crate::{WireFormat, style};
 #[cfg(any(
     feature = "embeddings",
     feature = "layout-detection",
-    feature = "paddle-ocr",
+    feature = "ocr-paddle",
     feature = "tree-sitter",
-    feature = "ner-onnx",
-    feature = "classification-onnx",
-    feature = "captioning-onnx",
+    feature = "ner-ort",
+    feature = "classification-ort",
+    feature = "captioning-ort",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",
@@ -32,7 +32,7 @@ pub(super) fn print_warm_summary(
     hf_cache_label: &Option<String>,
     downloaded: &[String],
     already_cached: &[String],
-    #[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))]
+    #[cfg(any(feature = "classification-ort", feature = "captioning-ort"))]
     candidates: &[super::onnx_candidates::CandidateSummary],
 ) -> Result<()> {
     match format {
@@ -56,7 +56,7 @@ pub(super) fn print_warm_summary(
             if let Some(hf_cache) = hf_cache_label {
                 println!("Hugging Face cache: {}", style::success(hf_cache));
             }
-            #[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))]
+            #[cfg(any(feature = "classification-ort", feature = "captioning-ort"))]
             for candidate in candidates {
                 println!("{}", style::label(&candidate.feature.to_uppercase()));
                 println!("  {}", candidate.headline());
@@ -77,7 +77,7 @@ pub(super) fn print_warm_summary(
                 hf_cache_label,
                 downloaded,
                 already_cached,
-                #[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))]
+                #[cfg(any(feature = "classification-ort", feature = "captioning-ort"))]
                 candidates,
             )?;
             println!(
@@ -91,7 +91,7 @@ pub(super) fn print_warm_summary(
                 hf_cache_label,
                 downloaded,
                 already_cached,
-                #[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))]
+                #[cfg(any(feature = "classification-ort", feature = "captioning-ort"))]
                 candidates,
             )?;
             println!(
@@ -108,11 +108,11 @@ pub(super) fn print_warm_summary(
 #[cfg(any(
     feature = "embeddings",
     feature = "layout-detection",
-    feature = "paddle-ocr",
+    feature = "ocr-paddle",
     feature = "tree-sitter",
-    feature = "ner-onnx",
-    feature = "classification-onnx",
-    feature = "captioning-onnx",
+    feature = "ner-ort",
+    feature = "classification-ort",
+    feature = "captioning-ort",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",
@@ -123,11 +123,11 @@ fn warm_output(
     hf_cache_label: &Option<String>,
     downloaded: &[String],
     already_cached: &[String],
-    #[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))]
+    #[cfg(any(feature = "classification-ort", feature = "captioning-ort"))]
     candidates: &[super::onnx_candidates::CandidateSummary],
 ) -> Result<serde_json::Value> {
     #[cfg_attr(
-        not(any(feature = "classification-onnx", feature = "captioning-onnx")),
+        not(any(feature = "classification-ort", feature = "captioning-ort")),
         expect(unused_mut, reason = "the feature-gated candidates field is the only mutation")
     )]
     let mut output = json!({
@@ -137,7 +137,7 @@ fn warm_output(
         "downloaded": downloaded,
         "already_cached": already_cached,
     });
-    #[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))]
+    #[cfg(any(feature = "classification-ort", feature = "captioning-ort"))]
     if let Some(object) = output.as_object_mut() {
         object.insert(
             "candidates".to_owned(),

@@ -1,4 +1,4 @@
-#[cfg(feature = "embedding-presets")]
+#[cfg(feature = "embeddings-presets")]
 #[test]
 fn embedding_preset_serde_preserves_the_complete_feature_enabled_schema() {
     let preset = xberg::get_embedding_preset("arctic-embed-m-v2.0").expect("embedding preset must exist");

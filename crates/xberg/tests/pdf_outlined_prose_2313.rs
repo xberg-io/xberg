@@ -547,14 +547,14 @@ impl xberg::engine::seams::CacheBackend for DocumentCache {
     }
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 const CACHED_AUTO_OCR_CASE: &str = "cached_auto_ocr_keeps_the_recovered_outline_text";
 
 #[tokio::test]
 async fn cached_auto_ocr_keeps_the_recovered_outline_text() {
     use std::sync::{Arc, atomic::Ordering};
 
-    #[cfg(feature = "bundle-tessdata-eng")]
+    #[cfg(feature = "ocr-tesseract-bundled-eng")]
     if !helpers::is_bundled_english_tessdata_child(CACHED_AUTO_OCR_CASE) {
         helpers::run_with_bundled_english_tessdata_only(CACHED_AUTO_OCR_CASE);
         return;

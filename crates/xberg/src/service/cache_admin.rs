@@ -112,10 +112,10 @@ pub struct WarmOptions {
     ))]
     pub hf_cache_dir: Option<PathBuf>,
     /// GLiNER NER models to fetch into the Hugging Face cache.
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     pub ner_models: Vec<String>,
     /// The Hugging Face cache root of the NER models; `None` is the default.
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     pub ner_cache_dir: Option<PathBuf>,
 }
 
@@ -361,7 +361,7 @@ impl WarmOptions {
             ));
         }
 
-        #[cfg(feature = "ner-onnx")]
+        #[cfg(feature = "ner-ort")]
         if request.ner || request.all_ner_models || request.ner_model.is_some() {
             options.ner_models = if request.all_ner_models {
                 crate::text::ner::known_models().iter().map(|s| s.to_string()).collect()
@@ -372,10 +372,10 @@ impl WarmOptions {
             };
         }
 
-        #[cfg(not(feature = "ner-onnx"))]
+        #[cfg(not(feature = "ner-ort"))]
         if request.ner || request.all_ner_models || request.ner_model.is_some() {
             return Err(crate::XbergError::MissingDependency(
-                "NER model warming requires the 'ner-onnx' feature to be enabled".to_string(),
+                "NER model warming requires the 'ner-ort' feature to be enabled".to_string(),
             ));
         }
 
@@ -488,7 +488,7 @@ pub enum WarmError {
 }
 
 /// The label of a warmed NER model. It names the model, never its Hugging Face cache path.
-#[cfg(any(test, feature = "ner-onnx"))]
+#[cfg(any(test, feature = "ner-ort"))]
 pub(crate) fn ner_warm_label(model: &str) -> String {
     format!("ner gliner ({model}) (Hugging Face cache)")
 }
@@ -545,7 +545,7 @@ trait ModelStore {
         model: crate::core::config::WhisperModel,
         cache_dir: Option<&std::path::Path>,
     ) -> Result<(), crate::transcription::model::WhisperModelError>;
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     fn fetch_ner(&mut self, model: &str, cache_dir: Option<PathBuf>) -> crate::Result<PathBuf>;
 }
 
@@ -641,7 +641,7 @@ impl ModelStore for Installed {
         crate::transcription::model::ensure_whisper_model(model, cache_dir, true, true).map(|_| ())
     }
 
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     fn fetch_ner(&mut self, model: &str, cache_dir: Option<PathBuf>) -> crate::Result<PathBuf> {
         crate::text::ner::download_model(model, cache_dir)
     }
@@ -828,7 +828,7 @@ fn warm_with(options: &WarmOptions, store: &mut impl ModelStore) -> Result<WarmR
         record(&mut models, format!("whisper ({name})"), WarmStatus::Available);
     }
 
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     for model in &options.ner_models {
         let path = store
             .fetch_ner(model, options.ner_cache_dir.clone())
@@ -938,7 +938,7 @@ mod tests {
             Ok(())
         }
 
-        #[cfg(feature = "ner-onnx")]
+        #[cfg(feature = "ner-ort")]
         fn fetch_ner(&mut self, model: &str, cache_dir: Option<PathBuf>) -> crate::Result<PathBuf> {
             self.calls.push(format!("ner {model} {cache_dir:?}"));
             Ok(PathBuf::from("/cache/hub/ner"))
@@ -950,7 +950,7 @@ mod tests {
         feature = "layout-detection",
         feature = "formula-recognition",
         feature = "embeddings",
-        feature = "ner-onnx",
+        feature = "ner-ort",
         all(
             feature = "reranker",
             feature = "sparse-embeddings",
@@ -1154,7 +1154,7 @@ mod tests {
         assert_eq!(calls, ["embedding Some(\"/cache/embeddings\")"]);
     }
 
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     #[test]
     fn ner_models_are_reported_by_name() {
         let options = WarmOptions {
@@ -1174,7 +1174,7 @@ mod tests {
         assert_eq!(calls, ["ner gliner-small None"]);
     }
 
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     #[test]
     fn a_ner_model_is_fetched_into_the_named_cache() {
         let options = WarmOptions {

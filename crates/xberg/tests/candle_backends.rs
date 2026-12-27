@@ -5,7 +5,7 @@
 //! - Unknown backend names return `None` from the registry (via `list()`).
 //! - Network-gated e2e tests (tagged `#[ignore]`) drive real inference through the
 //!   unified `OcrBackend::process_image` interface with device=auto to respect GPU
-//!   acceleration when built with `candle-cuda`.
+//!   acceleration when built with `ocr-candle-cuda`.
 //!
 //! `parse_options` is a private inherent method on each backend, so it cannot be
 //! exercised from this external test crate. Its defaults + non-object JSON
@@ -19,13 +19,13 @@
 //!
 //! Run just the registry tests (no network required):
 //! ```
-//! cargo test -p xberg --features candle-vlm-ocr --test candle_backends
+//! cargo test -p xberg --features ocr-candle-vlm --test candle_backends
 //! ```
 //!
 //! Run e2e tests with local weights (GLM/TrOCR auto-download):
 //! ```
 //! XBERG_REQUIRE_MODELS=1 \
-//! cargo test -p xberg --features candle-vlm-ocr --test candle_backends -- --ignored --nocapture
+//! cargo test -p xberg --features ocr-candle-vlm --test candle_backends -- --ignored --nocapture
 //! ```
 //!
 //! Run e2e tests with local-weight models (supply via environment):
@@ -33,17 +33,17 @@
 //! XBERG_REQUIRE_MODELS=1 \
 //! XBERG_DEEPSEEK_OCR_MODEL_PATH=/models/deepseek \
 //! XBERG_PADDLEOCR_VL_MODEL_PATH=/models/paddleocr-vl \
-//! cargo test -p xberg --features candle-vlm-ocr --test candle_backends -- --ignored --nocapture
+//! cargo test -p xberg --features ocr-candle-vlm --test candle_backends -- --ignored --nocapture
 //! ```
 
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
-#![cfg(feature = "candle-ocr")]
+#![cfg(feature = "ocr-candle")]
 
 #[cfg(any(
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
-    feature = "candle-glm-ocr",
-    feature = "candle-deepseek-ocr"
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
+    feature = "ocr-candle-glm",
+    feature = "ocr-candle-deepseek"
 ))]
 use xberg::core::config::OcrConfig;
 use xberg::plugins::registry::OcrBackendRegistry;
@@ -59,10 +59,10 @@ fn new_registry_names() -> Vec<String> {
 /// missing weights cause a panic, so CI test failures are visible. Otherwise,
 /// missing weights cause a graceful skip for local development without model cache.
 #[cfg(any(
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
-    feature = "candle-glm-ocr",
-    feature = "candle-deepseek-ocr"
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
+    feature = "ocr-candle-glm",
+    feature = "ocr-candle-deepseek"
 ))]
 fn require_models() -> bool {
     matches!(
@@ -79,7 +79,7 @@ fn require_models() -> bool {
 ///
 /// Only the local-weight models call this; gate it so single-model feature
 /// builds (e.g. the per-model GPU matrix) don't see it as dead code.
-#[cfg(any(feature = "candle-deepseek-ocr", feature = "candle-paddleocr-vl"))]
+#[cfg(any(feature = "ocr-candle-deepseek", feature = "ocr-candle-paddleocr-vl"))]
 fn check_local_model_path(env_var: &str, model_name: &str) -> Option<String> {
     match std::env::var(env_var) {
         Ok(p) => Some(p),
@@ -98,7 +98,7 @@ fn check_local_model_path(env_var: &str, model_name: &str) -> Option<String> {
 }
 
 /// The global registry seeds a "candle-glm-ocr" backend when the feature is on.
-#[cfg(feature = "candle-glm-ocr")]
+#[cfg(feature = "ocr-candle-glm")]
 #[test]
 fn registry_resolves_candle_glm_ocr_backend() {
     let names = new_registry_names();
@@ -110,7 +110,7 @@ fn registry_resolves_candle_glm_ocr_backend() {
 }
 
 /// The global registry seeds a "candle-deepseek-ocr" backend when the feature is on.
-#[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
 #[test]
 fn registry_resolves_candle_deepseek_ocr_backend() {
     let names = new_registry_names();
@@ -122,7 +122,7 @@ fn registry_resolves_candle_deepseek_ocr_backend() {
 }
 
 /// The global registry seeds a "candle-paddleocr-vl" backend when the feature is on.
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 #[test]
 fn registry_resolves_candle_paddleocr_vl_backend() {
     let names = new_registry_names();
@@ -149,9 +149,9 @@ fn registry_returns_none_for_unknown_candle_backend() {
 /// End-to-end DeepSeek-OCR extraction through `OcrBackend::process_image`.
 ///
 /// Requires `XBERG_DEEPSEEK_OCR_MODEL_PATH` to point to a local model directory.
-/// Uses device=auto to respect GPU acceleration when built with `candle-cuda`.
+/// Uses device=auto to respect GPU acceleration when built with `ocr-candle-cuda`.
 /// Skip cleanly when the variable is absent (unless XBERG_REQUIRE_MODELS=1).
-#[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
 #[tokio::test]
 #[ignore = "requires XBERG_DEEPSEEK_OCR_MODEL_PATH env var pointing to local model weights"]
 async fn candle_deepseek_ocr_e2e_extraction() {
@@ -200,7 +200,7 @@ async fn candle_deepseek_ocr_e2e_extraction() {
 /// Hand-rolled rather than pulled in via a PDF-writing dependency: object byte offsets are
 /// computed as the buffer is built (never by hand-counting), which is the usual source of a
 /// broken minimal PDF.
-#[cfg(all(feature = "candle-deepseek-ocr", feature = "pdf", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr-candle-deepseek", feature = "pdf", not(target_arch = "wasm32")))]
 fn build_letter_prose_pdf(lines: &[String]) -> Vec<u8> {
     let mut content = String::from("BT\n/F1 11 Tf\n72 720 Td\n14 TL\n");
     for (index, line) in lines.iter().enumerate() {
@@ -249,7 +249,7 @@ fn build_letter_prose_pdf(lines: &[String]) -> Vec<u8> {
 }
 
 /// Greedy word wrap of `text` into lines of at most `max_chars` characters.
-#[cfg(all(feature = "candle-deepseek-ocr", feature = "pdf", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr-candle-deepseek", feature = "pdf", not(target_arch = "wasm32")))]
 fn wrap_words(text: &str, max_chars: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut current = String::new();
@@ -269,7 +269,7 @@ fn wrap_words(text: &str, max_chars: usize) -> Vec<String> {
 }
 
 /// Width and height from a PNG's IHDR chunk (bytes 16..24: signature(8) + length(4) + "IHDR"(4)).
-#[cfg(all(feature = "candle-deepseek-ocr", feature = "pdf", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr-candle-deepseek", feature = "pdf", not(target_arch = "wasm32")))]
 fn png_dimensions(png_bytes: &[u8]) -> (u32, u32) {
     let width = u32::from_be_bytes(png_bytes[16..20].try_into().expect("PNG must have an IHDR width"));
     let height = u32::from_be_bytes(png_bytes[20..24].try_into().expect("PNG must have an IHDR height"));
@@ -281,7 +281,7 @@ fn png_dimensions(png_bytes: &[u8]) -> (u32, u32) {
 /// exactly the 1275x1650 px size that `crop_grid_for_selects_2x3_for_a_letter_page_at_150dpi`
 /// (`deepseek_ocr/engine.rs`) proves selects a (2, 3) local-crop grid. Catches a broken PDF
 /// fixture or a page-size regression without needing the network-gated test above.
-#[cfg(all(feature = "candle-deepseek-ocr", feature = "pdf", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr-candle-deepseek", feature = "pdf", not(target_arch = "wasm32")))]
 #[test]
 fn letter_prose_pdf_fixture_renders_at_the_size_that_selects_a_2x3_crop_grid() {
     use xberg::render_pdf_page_to_png;
@@ -308,7 +308,7 @@ fn letter_prose_pdf_fixture_renders_at_the_size_that_selects_a_2x3_crop_grid() {
 /// `XBERG_CANDLE_DEVICE` / `XBERG_CANDLE_DTYPE` (e.g. `metal` / `f16` on Apple Silicon);
 /// unset defaults to `auto`/`auto` (device auto-detect, dtype derived from the resolved
 /// device).
-#[cfg(all(feature = "candle-deepseek-ocr", feature = "pdf", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr-candle-deepseek", feature = "pdf", not(target_arch = "wasm32")))]
 #[tokio::test]
 #[ignore = "downloads the 6.7 GB DeepSeek-OCR checkpoint from HuggingFace Hub on first run"]
 async fn candle_deepseek_ocr_reads_a_full_letter_page_of_prose() {
@@ -397,9 +397,9 @@ async fn candle_deepseek_ocr_reads_a_full_letter_page_of_prose() {
 /// End-to-end PaddleOCR-VL extraction through `OcrBackend::process_image`.
 ///
 /// Requires `XBERG_PADDLEOCR_VL_MODEL_PATH` to point to a local model directory.
-/// Uses device=auto to respect GPU acceleration when built with `candle-cuda`.
+/// Uses device=auto to respect GPU acceleration when built with `ocr-candle-cuda`.
 /// Skip cleanly when the variable is absent (unless XBERG_REQUIRE_MODELS=1).
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 #[tokio::test]
 #[ignore = "requires XBERG_PADDLEOCR_VL_MODEL_PATH env var pointing to local model weights"]
 async fn candle_paddleocr_vl_e2e_extraction() {
@@ -451,10 +451,10 @@ async fn candle_paddleocr_vl_e2e_extraction() {
 /// End-to-end GLM-OCR extraction through `OcrBackend::process_image`.
 ///
 /// GLM-OCR auto-downloads weights from HuggingFace Hub (~3 GB on first run, cached).
-/// Uses device=auto to respect GPU acceleration when built with `candle-cuda`.
+/// Uses device=auto to respect GPU acceleration when built with `ocr-candle-cuda`.
 /// When XBERG_REQUIRE_MODELS=1: fails if download or inference fails (for CI).
 /// Otherwise: skips gracefully if the download/inference fails (for local dev).
-#[cfg(feature = "candle-glm-ocr")]
+#[cfg(feature = "ocr-candle-glm")]
 #[tokio::test]
 #[ignore = "downloads ~3 GB of GLM-OCR weights from HuggingFace Hub on first run"]
 async fn candle_glm_ocr_e2e_extraction() {
@@ -494,10 +494,10 @@ async fn candle_glm_ocr_e2e_extraction() {
 /// End-to-end TrOCR extraction through `OcrBackend::process_image`.
 ///
 /// TrOCR auto-downloads weights from HuggingFace Hub (~1.5 GB on first run, cached).
-/// Uses device=auto to respect GPU acceleration when built with `candle-cuda`.
+/// Uses device=auto to respect GPU acceleration when built with `ocr-candle-cuda`.
 /// When XBERG_REQUIRE_MODELS=1: fails if download or inference fails (for CI).
 /// Otherwise: skips gracefully if the download/inference fails (for local dev).
-#[cfg(feature = "candle-trocr")]
+#[cfg(feature = "ocr-candle-trocr")]
 #[tokio::test]
 #[ignore = "downloads ~1.5 GB of TrOCR weights from HuggingFace Hub on first run"]
 async fn candle_trocr_e2e_extraction() {

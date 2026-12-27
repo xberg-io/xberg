@@ -21,7 +21,7 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
-#[cfg(any(feature = "ner-onnx", feature = "ner-candle-backend"))]
+#[cfg(any(feature = "ner-ort", feature = "ner-candle-backend"))]
 use std::collections::HashSet;
 
 use crate::types::entity::{Entity, EntityCategory};
@@ -89,7 +89,7 @@ fn token_spans(text: &str) -> Vec<(usize, usize)> {
 }
 
 /// Number of word tokens [`split_into_windows`] counts in `text`.
-#[cfg(any(feature = "ner-onnx", feature = "ner-candle-backend"))]
+#[cfg(any(feature = "ner-ort", feature = "ner-candle-backend"))]
 pub(crate) fn token_count(text: &str) -> usize {
     token_spans(text).len()
 }
@@ -99,7 +99,7 @@ pub(crate) fn token_count(text: &str) -> usize {
 /// `text` is only used for its length: the matched span is the PII this
 /// pipeline exists to hide, so it must never reach an error message, a log
 /// line, or telemetry.
-#[cfg(any(feature = "ner-onnx", feature = "ner-candle-backend", test))]
+#[cfg(any(feature = "ner-ort", feature = "ner-candle-backend", test))]
 pub(crate) fn checked_offset_to_u32(offset: usize, field: &str, text: &str, class: &str) -> crate::Result<u32> {
     u32::try_from(offset).map_err(|error| {
         let span_len = text.len();
@@ -150,7 +150,7 @@ pub fn split_into_windows(text: &str, window_tokens: usize, overlap_tokens: usiz
 }
 
 /// Most characters shared by the two pieces of a word token that is cut because it does not fit.
-#[cfg(any(feature = "ner-onnx", feature = "ner-candle-backend"))]
+#[cfg(any(feature = "ner-ort", feature = "ner-candle-backend"))]
 const SPLIT_TOKEN_OVERLAP_CHARS: usize = 32;
 
 /// Run `infer` over overlapping windows of `text` and merge the results into `text` coordinates.
@@ -158,7 +158,7 @@ const SPLIT_TOKEN_OVERLAP_CHARS: usize = 32;
 /// A window for which `infer` fails with an error `too_long` accepts is split in half and retried,
 /// down to pieces of one word token. A single character that still does not fit returns that error,
 /// which happens when the label prompt alone is over the limit.
-#[cfg(any(feature = "ner-onnx", feature = "ner-candle-backend"))]
+#[cfg(any(feature = "ner-ort", feature = "ner-candle-backend"))]
 pub(crate) fn detect_windowed<E>(
     text: &str,
     window_tokens: usize,
@@ -208,7 +208,7 @@ pub(crate) fn detect_windowed<E>(
 
 /// Two overlapping pieces of `token`, each shorter than it, with their byte offsets in it.
 /// `None` when `token` is a single character.
-#[cfg(any(feature = "ner-onnx", feature = "ner-candle-backend"))]
+#[cfg(any(feature = "ner-ort", feature = "ner-candle-backend"))]
 fn split_token(token: &str) -> Option<[(usize, &str); 2]> {
     let boundaries: Vec<usize> = token
         .char_indices()

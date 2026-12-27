@@ -95,7 +95,7 @@ fn assert_entry_points_fail_cleanly(missing: &Path) {
         assert_names_missing_path("inference backend load_from_memory", &error.to_string(), missing);
     }
 
-    #[cfg(feature = "onnx-runtime")]
+    #[cfg(feature = "ort-models")]
     {
         let error = no_panic("inference::ort::onnx::build_session_with", || {
             crate::inference::ort::onnx::build_session_with(

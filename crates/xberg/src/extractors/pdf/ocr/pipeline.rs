@@ -2507,7 +2507,7 @@ fn resolve_mixed_ocr_routing(
         None
     };
     // The sparse glyph regression cases exercise the single-backend raster path. ~keep
-    #[cfg(all(test, feature = "ocr", feature = "bundle-tessdata-eng"))]
+    #[cfg(all(test, feature = "ocr", feature = "ocr-tesseract-bundled-eng"))]
     let effective_pipeline =
         effective_pipeline.filter(|_| !sparse_glyph_read::test_uses_single_backend(&ocr_config_owned));
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -3406,7 +3406,7 @@ impl MixedOcrContext<'_> {
                 && page_ocr_hints.known_full_page_scan
                 && stored_scan_retry::eligible(config, (idx + 1) as u32);
             let task = crate::engine::seams::inherit_progress(async move {
-                #[cfg(all(test, feature = "bundle-tessdata-eng", paddle_ocr, feature = "ocr"))]
+                #[cfg(all(test, feature = "ocr-tesseract-bundled-eng", paddle_ocr, feature = "ocr"))]
                 sparse_glyph_read::parallel_tests::test_page_started(&config_clone, idx);
                 if config_clone
                     .runtime
@@ -4028,7 +4028,7 @@ impl MixedOcrContext<'_> {
         // are `!Send` on wasm32 (async_trait(?Send), see plugins/extractor/trait.rs) — and
         // wasm32 has no OS threads to run them on regardless. Fall back to the sequential path
         // there even though `tokio-runtime` is active (it's pulled in by
-        // `chunking-tokenizers`/`static-embeddings`, not concurrency support). ~keep
+        // `chunking-tokenizers`/`embeddings-static`, not concurrency support). ~keep
         #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
         self.run_single_backend_pages_async(
             &encoded,
@@ -4277,7 +4277,7 @@ impl MixedOcrContext<'_> {
                     cancel_token.as_ref(),
                 )
                 .await;
-                #[cfg(all(test, feature = "ocr", feature = "bundle-tessdata-eng"))]
+                #[cfg(all(test, feature = "ocr", feature = "ocr-tesseract-bundled-eng"))]
                 let result = sparse_glyph_read::test_attempt(
                     result,
                     &original_config,
@@ -7426,7 +7426,7 @@ async fn try_gray_jpeg_render_recovery(
     feature = "pdf",
     feature = "ocr",
     feature = "tokio-runtime",
-    feature = "bundle-tessdata-eng",
+    feature = "ocr-tesseract-bundled-eng",
     not(paddle_ocr),
     not(target_arch = "wasm32")
 ))]
@@ -11411,7 +11411,7 @@ mod raster_budget_tests;
     feature = "pdf",
     feature = "ocr",
     feature = "tokio-runtime",
-    feature = "bundle-tessdata-eng",
+    feature = "ocr-tesseract-bundled-eng",
     not(target_arch = "wasm32")
 ))]
 #[path = "pipeline/first_pass_route_tests.rs"]

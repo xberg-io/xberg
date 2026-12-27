@@ -121,19 +121,19 @@ pub const fn ocr_support_compiled() -> bool {
 }
 
 #[cfg(all(
-    feature = "sceptre-ocr-ort",
+    feature = "ocr-sceptre-ort",
     any(target_arch = "wasm32", target_os = "android", target_os = "ios")
 ))]
-compile_error!("`sceptre-ocr-ort` supports desktop and server targets only; use `sceptre-ocr-tract` on mobile");
+compile_error!("`ocr-sceptre-ort` supports desktop and server targets only; use `ocr-sceptre-tract` on mobile");
 
 #[cfg(all(
-    feature = "paddle-ocr-ort",
+    feature = "ocr-paddle-ort",
     any(target_arch = "wasm32", target_os = "android", target_os = "ios")
 ))]
-compile_error!("`paddle-ocr-ort` supports desktop and server targets only; use `paddle-ocr-tract` on mobile");
+compile_error!("`ocr-paddle-ort` supports desktop and server targets only; use `ocr-paddle-tract` on mobile");
 
 #[cfg(all(
-    any(feature = "classification-onnx", feature = "captioning-onnx"),
+    any(feature = "classification-ort", feature = "captioning-ort"),
     any(target_arch = "wasm32", target_os = "android", target_os = "ios")
 ))]
 compile_error!("`-onnx` adapters are desktop/server only; use the `-types` features for portable DTOs");
@@ -161,7 +161,7 @@ use opentelemetry_sdk as _;
 #[cfg(feature = "otel")]
 use tracing_opentelemetry as _;
 // `ocr-pipeline` enables strsim for the PDF OCR passes, which only compile with `pdf` too; a
-// build with `ocr-pipeline` and without `pdf` (e.g. `sceptre-ocr-ort`) never names it. ~keep
+// build with `ocr-pipeline` and without `pdf` (e.g. `ocr-sceptre-ort`) never names it. ~keep
 #[cfg(feature = "ocr-pipeline")]
 use strsim as _;
 // `heic` enables nom-exif for HEIC EXIF blocks, but the only consumer is the EXIF module, which
@@ -211,14 +211,14 @@ pub mod diff;
 #[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
 pub mod llm;
 
-#[cfg(feature = "embedding-presets")]
+#[cfg(feature = "embeddings-presets")]
 pub mod embeddings;
 
 #[cfg(any(feature = "reranker-presets", feature = "reranker"))]
 pub mod reranking;
 
 /// Sparse (SPLADE) learned embeddings for hybrid dense+sparse retrieval.
-#[cfg(any(feature = "sparse-embedding-presets", feature = "sparse-embeddings"))]
+#[cfg(any(feature = "sparse-embeddings-presets", feature = "sparse-embeddings"))]
 pub mod sparse_embeddings;
 
 /// ColBERT late-interaction (multi-vector) embeddings for MaxSim retrieval.
@@ -228,7 +228,7 @@ pub mod late_interaction;
 /// The time limit of a retrieval call.
 #[cfg(any(
     feature = "embeddings",
-    feature = "static-embeddings",
+    feature = "embeddings-static",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction"
@@ -243,7 +243,7 @@ mod deadline;
 #[cfg(any(
     feature = "ocr-pipeline",
     feature = "layout-detection",
-    feature = "layout-tract",
+    feature = "layout-detection-tract",
     feature = "auto-rotate",
     feature = "auto-rotate-tract"
 ))]
@@ -312,19 +312,19 @@ pub mod classic_ocr_cache;
 #[cfg(all(sceptre_ocr, not(target_arch = "wasm32")))]
 pub mod sceptre_ocr;
 
-#[cfg(any(sceptre_ocr, feature = "sceptre-wasm"))]
+#[cfg(any(sceptre_ocr, feature = "ocr-sceptre-wasm"))]
 mod sceptre_languages;
 
-#[cfg(feature = "sceptre-wasm")]
+#[cfg(feature = "ocr-sceptre-wasm")]
 pub mod sceptre_wasm;
 
-#[cfg(feature = "candle-ocr")]
+#[cfg(feature = "ocr-candle")]
 pub mod candle_ocr;
 
 #[cfg(feature = "auto-rotate-types")]
 pub mod doc_orientation;
 
-#[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 pub mod layout;
 
 /// LaTeX recognition for rasterized formula regions (RapidLaTeXOCR ONNX).
@@ -348,7 +348,7 @@ pub mod captioning;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod candidate_models;
 
-#[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
+#[cfg(any(feature = "captioning-ort", feature = "classification-ort"))]
 mod local_control;
 
 // No `#[cfg]` here or on `captioning`: alef applies a root module's gate to every item whose path
@@ -431,7 +431,7 @@ pub use core::config::{
     LateInteractionConfig, LateInteractionModelType, SparseEmbeddingConfig, SparseEmbeddingModelType,
 };
 pub use core::config::{TranscriptionConfig, WhisperModel};
-#[cfg(any(feature = "url-ingestion", feature = "url-config-types"))]
+#[cfg(any(feature = "url-ingestion", feature = "url-ingestion-types"))]
 pub use crawlberg::{
     AssetCategory, AuthConfig, BrowserBackend, BrowserConfig, BrowserMode, BrowserWait, ContentConfig, CrawlConfig,
     ProxyConfig, SsrfPolicy,
@@ -454,7 +454,7 @@ pub use text::ner::llm::LlmBackend;
 #[cfg(feature = "ner")]
 pub use text::ner::NerBackend;
 
-#[cfg(feature = "ner-onnx")]
+#[cfg(feature = "ner-ort")]
 pub use text::ner::gline::GlineBackend;
 
 #[cfg(feature = "ner")]
@@ -502,10 +502,10 @@ pub use types::ranking::{
 
 pub use core::config::{LayoutDetectionConfig, LayoutDetectionModel, LayoutStrategy, TableModel};
 
-#[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 pub use layout::types::{BBox, DetectionResult, LayoutClass, LayoutDetection, PageDeformation, Point2D};
 
-#[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 pub use layout::types::RecognizedTable;
 #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
 pub use ocr::types::PSMMode;
@@ -584,26 +584,26 @@ pub use plugins::{
     ProcessingStage, Renderer, RendererCapabilities, RerankerBackend, TokenizerBackend, Validator,
 };
 
-#[cfg(feature = "embedding-presets")]
+#[cfg(feature = "embeddings-presets")]
 pub use embeddings::EmbeddingPreset;
 
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 pub use embeddings::embed_texts;
 
 #[cfg(all(
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings")
+    any(feature = "embeddings", feature = "embeddings-static")
 ))]
 pub use embeddings::embed_texts_async;
 
 #[cfg(all(
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings")
+    any(feature = "embeddings", feature = "embeddings-static")
 ))]
 #[cfg_attr(alef, alef(skip))]
 pub use embeddings::embed_texts_async_with_usage;
 
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 #[cfg_attr(alef, alef(skip))]
 pub use embeddings::embed_texts_with_usage;
 
@@ -636,7 +636,7 @@ pub const fn version() -> &'static str {
 #[cfg_attr(alef, alef(skip))]
 pub fn set_engine_cache_limits(max_resident: Option<std::num::NonZeroUsize>) {
     let _ = max_resident;
-    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
     embeddings::set_engine_cache_limit(max_resident);
     #[cfg(feature = "reranker")]
     reranking::set_engine_cache_limit(max_resident);
@@ -646,18 +646,18 @@ pub fn set_engine_cache_limits(max_resident: Option<std::num::NonZeroUsize>) {
     late_interaction::set_engine_cache_limit(max_resident);
     #[cfg(feature = "chunking-tokenizers")]
     chunking::tokenizer_cache::set_resident_limit(max_resident);
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     text::ner::gline::set_resident_limit(max_resident);
     #[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
     text::ner::candle::set_resident_limit(max_resident);
     #[cfg(feature = "transcription")]
     extractors::transcription::set_resident_limit(max_resident);
     #[cfg(any(
-        feature = "candle-trocr",
-        feature = "candle-paddleocr-vl",
+        feature = "ocr-candle-trocr",
+        feature = "ocr-candle-paddleocr-vl",
         all(
             not(target_arch = "wasm32"),
-            any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+            any(feature = "ocr-candle-glm", feature = "ocr-candle-deepseek")
         )
     ))]
     candle_ocr::set_engine_cache_limit(max_resident);
@@ -689,7 +689,7 @@ pub fn set_engine_cache_limit(max_resident: Option<u32>) {
 /// feature has nothing to drop and returns 0.
 pub fn clear_engine_caches() -> usize {
     let removed = 0;
-    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
     let removed = removed + embeddings::clear_engine_cache();
     #[cfg(feature = "reranker")]
     let removed = removed + reranking::clear_engine_cache();
@@ -704,17 +704,17 @@ pub fn clear_engine_caches() -> usize {
     removed
 }
 
-#[cfg(all(test, feature = "onnx-runtime"))]
+#[cfg(all(test, feature = "ort-models"))]
 static ONNX_ENGINE_CACHE_CLEAR_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Number of times [`clear_onnx_engine_caches`] ran in this test binary.
-#[cfg(all(test, feature = "onnx-runtime"))]
+#[cfg(all(test, feature = "ort-models"))]
 pub(crate) fn onnx_engine_cache_clear_count() -> usize {
     ONNX_ENGINE_CACHE_CLEAR_CALLS.load(std::sync::atomic::Ordering::Acquire)
 }
 
 /// Drop only engines whose sessions use the shared ONNX Runtime session options. ~keep
-#[cfg(feature = "onnx-runtime")]
+#[cfg(feature = "ort-models")]
 pub(crate) fn clear_onnx_engine_caches() -> usize {
     #[cfg(test)]
     ONNX_ENGINE_CACHE_CLEAR_CALLS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
@@ -734,7 +734,7 @@ pub(crate) fn clear_onnx_engine_caches() -> usize {
 ///
 /// Returns `None` if no preset with the given name exists. Returns an owned
 /// clone so the value is safe to pass across FFI boundaries.
-#[cfg(feature = "embedding-presets")]
+#[cfg(feature = "embeddings-presets")]
 #[cfg_attr(alef, alef(skip))]
 pub fn get_embedding_preset(name: &str) -> Option<embeddings::EmbeddingPreset> {
     embeddings::get_preset(name)
@@ -743,7 +743,7 @@ pub fn get_embedding_preset(name: &str) -> Option<embeddings::EmbeddingPreset> {
 /// List the names of all available embedding presets.
 ///
 /// Returns owned `String`s so the values are safe to pass across FFI boundaries.
-#[cfg(feature = "embedding-presets")]
+#[cfg(feature = "embeddings-presets")]
 #[cfg_attr(alef, alef(skip))]
 pub fn list_embedding_presets() -> Vec<String> {
     embeddings::list_presets()
@@ -799,7 +799,7 @@ pub use sparse_embeddings::embed_sparse_async;
 
 /// Get a sparse-embedding preset by name.
 ///
-#[cfg(feature = "sparse-embedding-presets")]
+#[cfg(feature = "sparse-embeddings-presets")]
 #[cfg_attr(alef, alef(skip))]
 pub fn get_sparse_embedding_preset(name: &str) -> Option<sparse_embeddings::SparseEmbeddingPreset> {
     sparse_embeddings::get_preset(name)
@@ -807,7 +807,7 @@ pub fn get_sparse_embedding_preset(name: &str) -> Option<sparse_embeddings::Spar
 
 /// List the names of all available sparse-embedding presets.
 ///
-#[cfg(feature = "sparse-embedding-presets")]
+#[cfg(feature = "sparse-embeddings-presets")]
 #[cfg_attr(alef, alef(skip))]
 pub fn list_sparse_embedding_presets() -> Vec<String> {
     sparse_embeddings::list_presets()
@@ -981,7 +981,7 @@ pub use enrich::CaptioningEnrichmentConfig;
     feature = "pdf",
     feature = "ocr",
     feature = "tokio-runtime",
-    feature = "bundle-tessdata-eng"
+    feature = "ocr-tesseract-bundled-eng"
 ))]
 #[path = "../tests/embedded_psm6_2327/cache.rs"]
 mod embedded_psm6_cache_tests;

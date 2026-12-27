@@ -6,14 +6,14 @@ mod normalize;
 #[cfg(feature = "layout-detection")]
 /// PP-DocLayout-V3 layout detection model. ORT-only: engine-neutral on the seam, but a
 /// tract 0.23.4 `LayerNormalization` op-translation bug leaves it unrunnable under tract
-/// (see `docs-site/src/content/docs/concepts/tract-inference.md`), so it is gated out of `layout-tract` builds.
+/// (see `docs-site/src/content/docs/concepts/tract-inference.md`), so it is gated out of `layout-detection-tract` builds.
 pub mod pp_doclayout_v3;
 #[cfg(feature = "layout-detection")]
 /// PP-DocLayout-V4 layout detection model. ORT-only (same tract limitation as V3).
 /// Predicts quadrilateral regions, reading order and page-level geometric deformation.
 pub mod pp_doclayout_v4;
 /// RT-DETR v2 layout detection model. Engine-neutral (runs on the `crate::inference`
-/// seam) — available under both `layout-detection` (ORT) and `layout-tract` (tract).
+/// seam) — available under both `layout-detection` (ORT) and `layout-detection-tract` (tract).
 pub mod rtdetr;
 #[cfg(all(feature = "layout-detection", feature = "pdf"))]
 /// SLANeXT table structure recognition model. ORT-only (bare `ort::Session`; tract's
@@ -22,7 +22,7 @@ pub mod slanet;
 #[cfg(feature = "pdf")]
 /// Binary classifier for distinguishing wired vs wireless tables. Engine-neutral (runs
 /// on the `crate::inference` seam) — available under both `layout-detection` (ORT) and
-/// `layout-tract` (tract).
+/// `layout-detection-tract` (tract).
 pub mod table_classifier;
 #[cfg(all(
     feature = "layout-detection",

@@ -1,16 +1,16 @@
 //! Layout detection types and (when the layout-detection capability is enabled) inference
 //! via RT-DETR and, on the ORT engine, YOLO/TATR/SLANeXT/PP-DocLayout-V3.
 //!
-//! The `types` submodule is always available under the `layout-types` feature (pure-Rust,
+//! The `types` submodule is always available under the `layout-detection-types` feature (pure-Rust,
 //! no ORT dependency). The inference submodules (`engine`, `models`, etc.) require the
 //! layout-detection capability, available in two variants (mirrors `crate::doc_orientation`):
 //! - `layout-detection` — ONNX Runtime. All models: RT-DETR, YOLO, TATR, SLANeXT,
 //!   PP-DocLayout-V3, table classifier.
-//! - `layout-tract` — pure-Rust `tract` engine (no-ORT targets, e.g. Android x86_64
+//! - `layout-detection-tract` — pure-Rust `tract` engine (no-ORT targets, e.g. Android x86_64
 //!   emulator). Only the engine-neutral models: RT-DETR (detection) and the table
 //!   classifier (wired/wireless). Table STRUCTURE recognition (TATR, SLANeXT) and
 //!   PP-DocLayout-V3 are ORT-only — see `crate::layout::session` and the `models`
-//!   submodule doc comments for why — and simply do not compile under `layout-tract`.
+//!   submodule doc comments for why — and simply do not compile under `layout-detection-tract`.
 //!
 //! The `layout_detection` cfg (set by `build.rs`) is true whenever either variant is
 //! active, so engine-neutral capability sites need not enumerate both. Consumer code
@@ -20,7 +20,7 @@
 //! The ONNX/tract session is cached globally so that repeated extractions (e.g. batch
 //! processing) pay model-load cost only once.
 
-/// Layout detection result types (pure-Rust, available under `layout-types`).
+/// Layout detection result types (pure-Rust, available under `layout-detection-types`).
 pub mod types;
 
 #[cfg(layout_detection)]
@@ -983,7 +983,7 @@ mod availability_tests {
         assert_eq!(**lease, 2);
     }
 
-    #[cfg(any(feature = "onnx-runtime", all(inference_ort, model_download, unix)))]
+    #[cfg(any(feature = "ort-models", all(inference_ort, model_download, unix)))]
     #[test]
     fn configured_model_pool_is_shared_across_thread_budgets() {
         let name = "configured_model_pool_is_shared_across_thread_budgets";

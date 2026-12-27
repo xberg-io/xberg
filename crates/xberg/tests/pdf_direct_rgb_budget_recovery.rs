@@ -5,7 +5,7 @@
     not(target_arch = "wasm32")
 ))]
 
-#[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 use std::sync::Mutex;
 
 use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, extract};
@@ -32,11 +32,11 @@ fn config() -> ExtractionConfig {
     .expect("automatic direct Tesseract with default recognition thresholds")
 }
 
-#[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 static LAYOUT_RUNS: Mutex<()> = Mutex::new(());
 
 fn run(bytes: &[u8], config: &ExtractionConfig) -> xberg::Result<ExtractedDocument> {
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     let _serial = config
         .layout
         .is_some()
@@ -109,7 +109,7 @@ fn explicitly_forced_minimal_direct_ocr_keeps_its_budget_refusal() {
 /// Without layout detection compiled in, OCR renders the page itself and keeps the typed refusal,
 /// since the direct retry is never offered to a layout request.
 #[test]
-#[cfg(all(feature = "layout-types", not(feature = "layout-detection"), not(paddle_ocr)))]
+#[cfg(all(feature = "layout-detection-types", not(feature = "layout-detection"), not(paddle_ocr)))]
 fn layout_request_keeps_the_original_rgb_render_budget_refusal() {
     let mut config = config();
     // Layout detection only produces structure for markdown/json; the default config is plain,

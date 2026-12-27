@@ -10,7 +10,7 @@
 //! The scenarios download the layout, PaddleOCR and Sceptre models, so they are ignored by default:
 //!
 //! ```text
-//! cargo test -p xberg --features "pdf layout-detection paddle-ocr sceptre-ocr auto-rotate" \
+//! cargo test -p xberg --features "pdf layout-detection ocr-paddle ocr-sceptre auto-rotate" \
 //!     --test ort_shared_environment -- --ignored --nocapture
 //! ```
 
@@ -18,7 +18,7 @@
 #![cfg(all(
     feature = "pdf",
     feature = "layout-detection",
-    any(feature = "paddle-ocr-ort", feature = "sceptre-ocr-ort")
+    any(feature = "ocr-paddle-ort", feature = "ocr-sceptre-ort")
 ))]
 
 mod helpers;
@@ -85,7 +85,7 @@ fn assert_no_environment_warning(consumer: &str, warnings: &[ProcessingWarning])
     );
 }
 
-#[cfg(feature = "paddle-ocr-ort")]
+#[cfg(feature = "ocr-paddle-ort")]
 #[test]
 #[ignore = "downloads the layout and PaddleOCR models"]
 fn paddle_ocr_after_layout_detection_reuses_the_environment() {
@@ -113,7 +113,7 @@ fn paddle_ocr_after_layout_detection_reuses_the_environment() {
     });
 }
 
-#[cfg(feature = "sceptre-ocr-ort")]
+#[cfg(feature = "ocr-sceptre-ort")]
 fn extract_with_sceptre_ort(auto_rotate: bool) {
     let config: xberg::core::config::ExtractionConfig = serde_json::from_value(serde_json::json!({
         "use_cache": false,
@@ -131,7 +131,7 @@ fn extract_with_sceptre_ort(auto_rotate: bool) {
     assert_recognized_hello("Sceptre", &document.content);
 }
 
-#[cfg(feature = "sceptre-ocr-ort")]
+#[cfg(feature = "ocr-sceptre-ort")]
 #[test]
 #[ignore = "downloads the layout and Sceptre models"]
 fn sceptre_after_layout_detection_reuses_the_environment() {
@@ -141,7 +141,7 @@ fn sceptre_after_layout_detection_reuses_the_environment() {
     });
 }
 
-#[cfg(all(feature = "sceptre-ocr-ort", feature = "auto-rotate"))]
+#[cfg(all(feature = "ocr-sceptre-ort", feature = "auto-rotate"))]
 #[test]
 #[ignore = "downloads the orientation classifier and Sceptre models"]
 fn sceptre_with_auto_rotate_shares_the_environment() {

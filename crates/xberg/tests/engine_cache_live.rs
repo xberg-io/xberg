@@ -137,7 +137,7 @@ fn evicting_each_preset_drops_its_engine_and_reports_the_resident_set_size() {
     );
 }
 
-#[cfg(feature = "static-embeddings")]
+#[cfg(feature = "embeddings-static")]
 #[test]
 fn evicting_a_static_model_drops_it_and_a_fresh_call_loads_it_again() {
     let _guard = serial();

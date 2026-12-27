@@ -27,7 +27,7 @@ const CANDLE_WINDOW_TOKENS: usize = 256;
 
 /// Cache key: `(model_dir, lora_adapter_dir)`; mirrors `gline::get_or_init_backend`'s
 /// cache-by-source-and-config pattern (not shared with it directly: `gline` is gated by
-/// the independent `ner-onnx` feature, so a `ner-candle`-only build must not depend on
+/// the independent `ner-ort` feature, so a `ner-candle`-only build must not depend on
 /// it) so a given (model, adapter) pair is loaded and LoRA-merged at most once per
 /// process, instead of on every `process()` call.
 #[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]

@@ -3,7 +3,7 @@
 
 GH#1443. `windows-target` is a hand-maintained list that is supposed to carry everything
 `full` does. It had silently lost nine features -- `captioning`, `translation`,
-`summarization-llm`, `ner-llm`, `redaction-ml`, `redaction-rehydrate`, `static-embeddings`,
+`summarization-llm`, `ner-llm`, `redaction-ml`, `redaction-rehydrate`, `embeddings-static`,
 `enrichment` and `otel` -- each of them a `#[cfg(feature = ...)]` gate over shipped code. Every
 Windows wheel, gem and native artifact resolving through `windows-target` shipped without them.
 
@@ -59,11 +59,11 @@ HEIC = frozenset({"heic"})
 # the candle VLM-OCR leaves for that reason. ~keep
 CANDLE = frozenset(
     {
-        "candle-ocr",
-        "candle-trocr",
-        "candle-glm-ocr",
-        "candle-paddleocr-vl",
-        "candle-deepseek-ocr",
+        "ocr-candle",
+        "ocr-candle-trocr",
+        "ocr-candle-glm",
+        "ocr-candle-paddleocr-vl",
+        "ocr-candle-deepseek",
     }
 )
 
@@ -75,12 +75,12 @@ ORT_DEPENDENT = frozenset(
         "embeddings",
         "late-interaction",
         "layout-detection",
-        "ner-onnx",
-        "onnx-runtime",
+        "ner-ort",
+        "ort-models",
         "ort-bundled",
-        "paddle-ocr-ort",
+        "ocr-paddle-ort",
         "reranker",
-        "sceptre-ocr-ort",
+        "ocr-sceptre-ort",
         "sparse-embeddings",
         "transcription",
     }

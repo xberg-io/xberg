@@ -16,8 +16,8 @@
 //! The original fix for that incident hardcoded a single check for `"excel"`, which made the
 //! guard structurally blind to any other omission from the same hand-maintained list. The
 //! defect recurred: eleven more features present in core's `full` feature (`analysis`,
-//! `candle-vlm-ocr`, `formats`, `heic`, `redaction-ml`, `redaction-rehydrate`, `services`,
-//! `static-embeddings`, `summarization`, `summarization-llm`, `translation`) were missing from
+//! `ocr-candle-vlm`, `formats`, `heic`, `redaction-ml`, `redaction-rehydrate`, `services`,
+//! `embeddings-static`, `summarization`, `summarization-llm`, `translation`) were missing from
 //! the same desktop-target list, silently dropping capabilities such as summarization from
 //! every C-FFI-based binding (Java, Go, C#, Swift, Zig, C). This file now asserts the general
 //! invariant instead of one hardcoded feature name: every feature named in core's `full`
@@ -41,7 +41,7 @@
 //!   line — turning the safeguard into a false positive that no longer proved anything.
 //! - Core's `full = [...]` array has `#` comments between some of its entries, and at least one
 //!   of those comments itself contains a quoted string that looks like a feature name (the
-//!   `candle-vlm-ocr` entry's comment discusses the `ocr.backend = "candle-glm-ocr"` config
+//!   `ocr-candle-vlm` entry's comment discusses the `ocr.backend = "candle-glm-ocr"` config
 //!   value). A naive regex over the raw array text would pick that quoted word up as if it were
 //!   a feature, corrupting the extracted set. A real TOML parse ignores comments entirely and
 //!   returns exactly the feature strings.
@@ -122,7 +122,7 @@ const DELIBERATE_FULL_FEATURE_EXCLUSIONS: &[(&str, &str)] = &[
         "aggregate whose members, `heic` included, are all listed individually",
     ),
     (
-        "candle-vlm-ocr",
+        "ocr-candle-vlm",
         "native FFI artifacts deliberately ship without Candle model backends to stay lean and \
          portable; alef.toml declares `candle-ocr` as a declare-only opt-in for the same reason",
     ),
@@ -152,8 +152,8 @@ fn ffi_default_target_features() -> Vec<String> {
 }
 
 /// GH#1387 recurred because the original fix only ever checked for `"excel"`: eleven more
-/// `full` features (`analysis`, `candle-vlm-ocr`, `formats`, `heic`, `redaction-ml`,
-/// `redaction-rehydrate`, `services`, `static-embeddings`, `summarization`,
+/// `full` features (`analysis`, `ocr-candle-vlm`, `formats`, `heic`, `redaction-ml`,
+/// `redaction-rehydrate`, `services`, `embeddings-static`, `summarization`,
 /// `summarization-llm`, `translation`) were separately missing from the same hand-maintained
 /// desktop-target list, silently dropping capabilities such as summarization from every
 /// C-FFI-based binding. Every feature in core's `full` must now be requested by the default

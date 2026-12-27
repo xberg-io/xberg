@@ -910,7 +910,7 @@ fn a_layout_request_whose_models_are_unavailable_still_recovers_the_tall_scan() 
 
 /// Layout detection keeps the strips from running, so the page keeps the read of its downscaled
 /// render and a warning says why.
-#[cfg(all(feature = "layout-detection", feature = "paddle-ocr"))]
+#[cfg(all(feature = "layout-detection", feature = "ocr-paddle"))]
 #[test]
 fn a_tall_scan_read_with_layout_detection_names_why_strips_were_not_used() {
     let config = configured(serde_json::json!({"layout": {}, "output_format": "markdown"}));

@@ -82,11 +82,15 @@ no alias. The features of `xberg-cli` and the binding crates that forward a rena
 Every other name already follows the rule, names an engine (`tract`, the `ort-*` linking modes), is an aggregate, or
 is a build switch that adds no capability (`default`, `tokio-runtime`, `tower-service`, `simd-utf8`, `profiling`).
 
-Features stay non-additive where two engines serve one capability, and the rename keeps that behavior:
+Features stay non-additive where two engines serve one capability:
 
-* `paddle-ocr-ort` and `paddle-ocr-tract` are not to be enabled together, nor `layout-detection` and `layout-tract`,
+* `ocr-paddle-ort` and `ocr-paddle-tract` are not to be enabled together, nor `layout-detection` and `layout-detection-tract`,
   nor `auto-rotate` and `auto-rotate-tract`.
-* `onnx-runtime` enables `ort-bundled`, so it also chooses how ONNX Runtime is linked.
+* When `ocr-sceptre-ort` and `ocr-sceptre-tract` are both enabled, the existing Sceptre dispatch keeps its ORT precedence.
+
+`ort-models` enables model loading independently of ONNX Runtime linking. Choose `ort-bundled` for the downloaded
+prebuilt runtime, `ort-dynamic` for runtime loading, or provide a system runtime through the existing ORT library
+settings. Other ORT features that already select a linking mode retain that behavior.
 
 ### Consequences
 

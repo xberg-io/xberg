@@ -10,13 +10,13 @@ REPO_ROOT="${REPO_ROOT:-$(cd "$SCRIPT_DIR/../../.." && pwd)}"
 cd "$REPO_ROOT"
 
 profile="${1:?Use the warm, paddle or native qualification profile}"
-features="pdf,pdf-native,ocr,ocr-pipeline,tokio-runtime,bundle-tessdata-eng,language-detection,html,image-encode"
+features="pdf,pdf-native,ocr,ocr-pipeline,tokio-runtime,ocr-tesseract-bundled-eng,language-detection,html,image-encode"
 filters=()
 expected_names=()
 case "$profile" in
 warm | paddle)
   features+=",auto-rotate-tract"
-  [ "$profile" = paddle ] && features+=",paddle-ocr-ort"
+  [ "$profile" = paddle ] && features+=",ocr-paddle-ort"
   expected=24
   expected_names=(
     caller_psm1_word_elements_on_an_upside_down_page_carry_no_internal_marker

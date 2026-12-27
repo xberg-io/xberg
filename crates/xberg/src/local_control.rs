@@ -20,7 +20,7 @@ pub(crate) trait ControlOptions: Send + Sync + 'static {
     fn deadline_ms(&self) -> Option<u64>;
 }
 
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 impl ControlOptions for crate::captioning::local::LocalCaptioningOptions {
     const WORKLOAD: &'static str = "captioning";
     const ADAPTER: &'static str = "captioner";
@@ -34,7 +34,7 @@ impl ControlOptions for crate::captioning::local::LocalCaptioningOptions {
     }
 }
 
-#[cfg(feature = "classification-onnx")]
+#[cfg(feature = "classification-ort")]
 impl ControlOptions for crate::classification::local::LocalClassificationOptions {
     const WORKLOAD: &'static str = "classification";
     const ADAPTER: &'static str = "classifier";
@@ -241,7 +241,7 @@ mod tests {
         .to_string()
     }
 
-    #[cfg(feature = "captioning-onnx")]
+    #[cfg(feature = "captioning-ort")]
     #[tokio::test]
     async fn captioning_errors_name_the_captioner() {
         use crate::captioning::local::LocalCaptioningOptions;
@@ -255,7 +255,7 @@ mod tests {
         assert!(panicked.starts_with("Local captioning worker failed: "), "{panicked}");
     }
 
-    #[cfg(feature = "classification-onnx")]
+    #[cfg(feature = "classification-ort")]
     #[tokio::test]
     async fn classification_errors_name_the_classifier() {
         use crate::classification::local::LocalClassificationOptions;

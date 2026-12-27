@@ -173,9 +173,9 @@ impl LayoutEngine {
     /// Create a layout engine from a full config.
     ///
     /// `ModelBackend::RtDetr` and `CustomModelVariant::RtDetr` work on either engine
-    /// (ORT-backed `layout-detection` or pure-Rust `layout-tract`). `PpDocLayoutV3`,
+    /// (ORT-backed `layout-detection` or pure-Rust `layout-detection-tract`). `PpDocLayoutV3`,
     /// `PpDocLayoutV4` and every YOLO-based `CustomModelVariant` require the ORT-backed
-    /// `layout-detection` feature; under `layout-tract` alone they return a
+    /// `layout-detection` feature; under `layout-detection-tract` alone they return a
     /// [`LayoutError::ModelDownload`] explaining why, rather than failing to compile
     /// or panicking.
     ///
@@ -238,7 +238,7 @@ impl LayoutEngine {
             ModelBackend::PpDocLayoutV3 => {
                 return Err(LayoutError::ModelDownload(
                     "PP-DocLayout-V3 requires the ORT-backed `layout-detection` feature \
-                     (unsupported under the pure-Rust `layout-tract` engine — see \
+                     (unsupported under the pure-Rust `layout-detection-tract` engine — see \
                      docs-site/src/content/docs/concepts/tract-inference.md)"
                         .into(),
                 ));
@@ -251,7 +251,7 @@ impl LayoutEngine {
             ModelBackend::PpDocLayoutV4 => {
                 return Err(LayoutError::ModelDownload(
                     "PP-DocLayout-V4 requires the ORT-backed `layout-detection` feature \
-                     (unsupported under the pure-Rust `layout-tract` engine — see \
+                     (unsupported under the pure-Rust `layout-detection-tract` engine — see \
                      docs-site/src/content/docs/concepts/tract-inference.md)"
                         .into(),
                 ));
@@ -573,7 +573,7 @@ fn model_from_custom_variant(
             return Err(LayoutError::ModelDownload(
                 "this custom model variant requires the ORT-backed \
                  `layout-detection` feature (unsupported under the pure-Rust \
-                 `layout-tract` engine)"
+                 `layout-detection-tract` engine)"
                     .into(),
             ));
         }

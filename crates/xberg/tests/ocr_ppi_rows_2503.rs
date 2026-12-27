@@ -1,4 +1,4 @@
-#![cfg(all(feature = "ocr", feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#![cfg(all(feature = "ocr", feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: org logging policy exempts tests
 
 //! #2503: the low-ppi table cases still open after the exact-row claim keep their measured floors.

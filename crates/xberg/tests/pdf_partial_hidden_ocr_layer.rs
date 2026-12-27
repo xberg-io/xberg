@@ -1032,7 +1032,7 @@ async fn known_limit_a_bar_chart_in_another_rendering_is_read_as_letters() {
 }
 
 /// Holds every page render longer than the time limit and its grace.
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 fn slow_render() -> xberg::core::config::RenderAdmissionHook {
     xberg::core::config::RenderAdmissionHook::new(|_| {
         std::thread::sleep(std::time::Duration::from_secs(15));
@@ -1042,7 +1042,7 @@ fn slow_render() -> xberg::core::config::RenderAdmissionHook {
 
 /// A render that runs on past the time limit and its grace leaves both time limits due when it
 /// returns. The text layer must still come back.
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_render_slower_than_the_time_limit_returns_the_text_layer() {
     let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
@@ -1077,7 +1077,7 @@ async fn a_render_slower_than_the_time_limit_returns_the_text_layer() {
 }
 
 /// The batch entry point has its own timer around each input. It must give the same grace.
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_render_slower_than_the_time_limit_returns_the_text_layer_from_a_batch() {
     let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
@@ -1106,7 +1106,7 @@ async fn a_render_slower_than_the_time_limit_returns_the_text_layer_from_a_batch
 }
 
 // ~keep Needs an unoptimized build: an optimized one reads the pages before the shortest limit.
-#[cfg(all(feature = "bundle-tessdata-eng", debug_assertions))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", debug_assertions))]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_time_limit_during_a_symbol_layer_read_returns_a_result_not_an_error() {
     const SCANS: usize = 40;

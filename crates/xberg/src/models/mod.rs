@@ -3,8 +3,8 @@
 
 /// Bounded pool of loaded models.
 #[cfg(any(
-    feature = "classification-onnx",
-    feature = "captioning-onnx",
+    feature = "classification-ort",
+    feature = "captioning-ort",
     all(
         feature = "layout-detection",
         any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
@@ -18,17 +18,17 @@ pub(crate) mod download;
 /// Process-wide caches of loaded model engines.
 #[cfg(any(
     feature = "embeddings",
-    feature = "static-embeddings",
+    feature = "embeddings-static",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
-    feature = "candle-glm-ocr",
-    feature = "candle-deepseek-ocr",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
+    feature = "ocr-candle-glm",
+    feature = "ocr-candle-deepseek",
     feature = "chunking-tokenizers",
     feature = "transcription",
-    feature = "ner-onnx",
+    feature = "ner-ort",
     feature = "ner-candle-backend"
 ))]
 pub(crate) mod engine_cache;

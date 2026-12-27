@@ -43,7 +43,7 @@ export XBERG_CACHE_DIR="$tmp/xberg-cache"
 export XBERG_TESSDATA_SYSTEM_PATHS=0
 unset TESSDATA_PREFIX
 export RUST_MIN_STACK="${RUST_MIN_STACK:-16777216}"
-features="full,formula-recognition,classification-onnx,bundle-tessdata-eng"
+features="full,formula-recognition,classification-ort,ocr-tesseract-bundled-eng"
 
 check_guide() {
   local guide="$1" actual

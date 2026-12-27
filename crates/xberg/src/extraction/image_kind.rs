@@ -144,10 +144,10 @@ fn classify_with_limits(input: ImageClassifyInput<'_>, limits: &SecurityLimits) 
     feature = "image-encode",
     feature = "qr-codes",
     feature = "layout-detection",
-    feature = "layout-tract",
+    feature = "layout-detection-tract",
     feature = "auto-rotate",
     feature = "auto-rotate-tract",
-    feature = "captioning-onnx"
+    feature = "captioning-ort"
 ))]
 fn probe_dimensions(bytes: &[u8], limits: &SecurityLimits) -> Option<(u32, u32)> {
     crate::extraction::image_decode::probe_standard_image_with_security_limits(bytes, limits)
@@ -163,10 +163,10 @@ fn probe_dimensions(bytes: &[u8], limits: &SecurityLimits) -> Option<(u32, u32)>
     feature = "image-encode",
     feature = "qr-codes",
     feature = "layout-detection",
-    feature = "layout-tract",
+    feature = "layout-detection-tract",
     feature = "auto-rotate",
     feature = "auto-rotate-tract",
-    feature = "captioning-onnx"
+    feature = "captioning-ort"
 )))]
 fn probe_dimensions(_bytes: &[u8], _limits: &SecurityLimits) -> Option<(u32, u32)> {
     None

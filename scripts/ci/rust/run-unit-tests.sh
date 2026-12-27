@@ -214,7 +214,7 @@ if ! {
   # ~keep .github/workflows/ci-rust.yaml, which uses the same feature set selected
   # ~keep below (including the aarch64 substitution) so it reuses these artifacts.
   echo "=== cargo test -p xberg --features full ==="
-  # `full` now includes candle-vlm-ocr; candle's gemm-f16 matmul backend carries
+  # `full` now includes ocr-candle-vlm; candle's gemm-f16 matmul backend carries
   # aarch64 inline asm requiring the fullfp16 target feature, which this runner's
   # rustc baseline lacks ("instruction requires: fullfp16"). On Linux aarch64 test
   # `full-no-candle` (== full minus candle) so the crate still covers
@@ -226,10 +226,10 @@ if ! {
   # ~180 MB model download stays `#[ignore]`d. ~keep
   # The optional local NLI tests use pinned toy graphs and require no model downloads. ~keep
   # The public OEM regression fixtures require bundled LSTM-only English tessdata. ~keep
-  xberg_test_features=full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
+  xberg_test_features=full,api-compat,formula-recognition,classification-ort,ocr-tesseract-bundled-eng
   if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "aarch64" ]; then
     echo "Linux aarch64: using full-no-candle (full pulls candle -> gemm-f16 needs fullfp16)"
-    xberg_test_features=full-no-candle,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
+    xberg_test_features=full-no-candle,api-compat,formula-recognition,classification-ort,ocr-tesseract-bundled-eng
   fi
   if has_phase lib || has_phase integration; then
     if [ "$(uname -s)" = "Linux" ] || [ "$(uname -s)" = "Darwin" ]; then

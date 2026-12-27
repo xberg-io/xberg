@@ -1,4 +1,4 @@
-#![cfg(all(feature = "pdf", feature = "paddle-ocr-ort", feature = "tokio-runtime"))]
+#![cfg(all(feature = "pdf", feature = "ocr-paddle-ort", feature = "tokio-runtime"))]
 
 use sha2::{Digest, Sha256};
 use xberg::{ExtractInput, ExtractionConfig};
@@ -79,7 +79,7 @@ async fn paddle_plain_page_retains_exact_rows_of_standalone_table() {
     }
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[tokio::test]
 async fn tesseract_plain_table_keeps_automatic_and_explicit_segmentation() {
     let models = tempfile::tempdir().unwrap();

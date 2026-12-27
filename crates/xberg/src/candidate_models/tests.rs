@@ -461,7 +461,7 @@ fn a_downloaded_set_names_the_first_missing_artifact() {
     );
 }
 
-#[cfg(feature = "classification-onnx")]
+#[cfg(feature = "classification-ort")]
 #[test]
 fn the_classifier_manifests_are_derived_from_the_inventory_pins() {
     let model = nli_minilm2_l6_h768_classifier().unwrap();

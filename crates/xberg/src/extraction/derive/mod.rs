@@ -41,7 +41,7 @@ pub(crate) use ocr_document::is_invalid_public_ocr_document;
     feature = "pdf",
     feature = "ocr",
     feature = "tokio-runtime",
-    feature = "bundle-tessdata-eng",
+    feature = "ocr-tesseract-bundled-eng",
     not(target_arch = "wasm32")
 ))]
 pub(crate) use pages::FINAL_OCR_REPLAY;

@@ -418,9 +418,9 @@ pub(crate) fn hf_client(cache_dir: Option<&Path>) -> Result<hf_hub::HFClientSync
 /// accidentally reuse an engine loaded from a different snapshot cache.
 #[cfg(any(
     onnx_retrieval,
-    all(test, feature = "onnx-runtime"),
-    feature = "static-embeddings",
-    feature = "ner-onnx"
+    all(test, feature = "ort-models"),
+    feature = "embeddings-static",
+    feature = "ner-ort"
 ))]
 pub(crate) fn hf_cache_key(cache_dir: Option<&Path>) -> String {
     cache_dir
@@ -431,7 +431,7 @@ pub(crate) fn hf_cache_key(cache_dir: Option<&Path>) -> String {
 }
 
 /// Resolve an artifact strictly from an existing Hugging Face cache entry.
-#[cfg(any(feature = "transcription", feature = "candle-deepseek-ocr"))]
+#[cfg(any(feature = "transcription", feature = "ocr-candle-deepseek"))]
 pub(crate) fn hf_cached_file(
     repo_id: &str,
     remote_filename: &str,
@@ -673,7 +673,7 @@ pub(crate) fn hf_resolve_file(
 }
 
 /// The download resolver passed into `xberg-candle-ocr`, which cannot depend on this crate.
-#[cfg(any(feature = "candle-trocr", feature = "candle-glm-ocr"))]
+#[cfg(any(feature = "ocr-candle-trocr", feature = "ocr-candle-glm"))]
 pub(crate) fn resolve_candle_artifact(
     cache_dir: &Path,
     request: &xberg_candle_ocr::artifacts::ArtifactRequest<'_>,
@@ -1084,14 +1084,14 @@ pub(crate) fn hf_cached_revision(
 /// Whether every file of `files` is in the model store or the Hugging Face cache. Reads no network.
 #[cfg(any(
     feature = "embeddings",
-    feature = "static-embeddings",
+    feature = "embeddings-static",
     feature = "sparse-embeddings",
     feature = "late-interaction",
-    feature = "ner-onnx",
-    feature = "candle-paddleocr-vl",
-    feature = "candle-deepseek-ocr",
-    feature = "candle-trocr",
-    feature = "candle-glm-ocr",
+    feature = "ner-ort",
+    feature = "ocr-candle-paddleocr-vl",
+    feature = "ocr-candle-deepseek",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-glm",
     feature = "chunking-tokenizers",
     all(auto_rotate, any(feature = "ocr", sceptre_ocr))
 ))]
@@ -1115,7 +1115,7 @@ pub(crate) fn hf_files_cached(
 /// root. Reads no network.
 #[cfg(any(
     feature = "embeddings",
-    feature = "static-embeddings",
+    feature = "embeddings-static",
     feature = "sparse-embeddings",
     feature = "late-interaction"
 ))]
@@ -1258,13 +1258,13 @@ fn hf_cached_in_client(
 /// Shared by every checksum-manifest consumer (GLiNER model checksums, Candle VLM-OCR
 /// weight staging) so the format and validation live in one place.
 // The cfg gate is broader than any single consumer, so a feature combination that enables
-// onnx-runtime without a manifest consumer would otherwise warn on this shared helper. ~keep
+// ort-models without a manifest consumer would otherwise warn on this shared helper. ~keep
 #[cfg(any(
-    feature = "ner-onnx",
-    feature = "candle-paddleocr-vl",
-    feature = "candle-deepseek-ocr",
-    feature = "onnx-runtime",
-    feature = "static-embeddings",
+    feature = "ner-ort",
+    feature = "ocr-candle-paddleocr-vl",
+    feature = "ocr-candle-deepseek",
+    feature = "ort-models",
+    feature = "embeddings-static",
     feature = "transcription"
 ))]
 #[allow(dead_code)]
@@ -1308,11 +1308,11 @@ pub(crate) fn parse_sha256_manifest(content: &str) -> Result<Vec<(String, String
 }
 
 #[cfg(any(
-    feature = "ner-onnx",
-    feature = "candle-paddleocr-vl",
-    feature = "candle-deepseek-ocr",
-    feature = "onnx-runtime",
-    feature = "static-embeddings",
+    feature = "ner-ort",
+    feature = "ocr-candle-paddleocr-vl",
+    feature = "ocr-candle-deepseek",
+    feature = "ort-models",
+    feature = "embeddings-static",
     feature = "transcription"
 ))]
 #[allow(dead_code)]
@@ -2433,8 +2433,8 @@ mod hf_cache_tests {
 
         assert_eq!(resolved, cached_file);
         #[cfg(any(
-            feature = "onnx-runtime",
-            all(feature = "static-embeddings", not(target_arch = "wasm32"))
+            feature = "ort-models",
+            all(feature = "embeddings-static", not(target_arch = "wasm32"))
         ))]
         assert_eq!(hf_cache_key(None), cache.display().to_string());
     }
@@ -2520,7 +2520,7 @@ mod hf_cache_tests {
         verify_cached_artifact(&path, Some(payload.len() as u64), &sha256(payload), "test-model").unwrap();
     }
 
-    #[cfg(any(feature = "candle-trocr", feature = "candle-glm-ocr"))]
+    #[cfg(any(feature = "ocr-candle-trocr", feature = "ocr-candle-glm"))]
     #[test]
     fn the_candle_resolver_returns_the_pinned_file_from_the_given_cache_root() {
         let cache = tempfile::TempDir::new().unwrap();
@@ -2767,20 +2767,20 @@ pub(crate) fn vendored_model_manifests() -> Vec<(&'static str, &'static str)> {
     let mut manifests = Vec::new();
 
     // The `embeddings` module (and therefore its manifest const) is only compiled
-    // under `embedding-presets`; the const itself further requires `embeddings`,
-    // non-wasm `static-embeddings`, or `test`. ~keep
+    // under `embeddings-presets`; the const itself further requires `embeddings`,
+    // non-wasm `embeddings-static`, or `test`. ~keep
     #[cfg(all(
-        feature = "embedding-presets",
+        feature = "embeddings-presets",
         any(
             feature = "embeddings",
-            all(feature = "static-embeddings", not(target_arch = "wasm32")),
+            all(feature = "embeddings-static", not(target_arch = "wasm32")),
             test
         )
     ))]
     manifests.push(("embeddings", crate::embeddings::EMBEDDING_SHA256_MANIFEST));
 
     #[cfg(all(
-        any(feature = "sparse-embedding-presets", feature = "sparse-embeddings"),
+        any(feature = "sparse-embeddings-presets", feature = "sparse-embeddings"),
         any(feature = "sparse-embeddings", test)
     ))]
     manifests.push((
@@ -2803,22 +2803,22 @@ pub(crate) fn vendored_model_manifests() -> Vec<(&'static str, &'static str)> {
     ))]
     manifests.push(("reranking", crate::reranking::RERANKER_SHA256_MANIFEST));
 
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     manifests.push(("gliner", crate::text::ner::gline::GLINER_SHA256_MANIFEST));
 
-    #[cfg(feature = "candle-paddleocr-vl")]
+    #[cfg(feature = "ocr-candle-paddleocr-vl")]
     manifests.push((
         "paddleocr-vl",
         crate::candle_ocr::model_stager::PADDLEOCR_VL_16_SHA256_MANIFEST,
     ));
 
-    #[cfg(feature = "candle-paddleocr-vl")]
+    #[cfg(feature = "ocr-candle-paddleocr-vl")]
     manifests.push((
         "paddleocr-vl-1.8",
         crate::candle_ocr::model_stager::PADDLEOCR_VL_18_SHA256_MANIFEST,
     ));
 
-    #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
     manifests.push((
         "deepseek-ocr",
         crate::candle_ocr::model_stager::DEEPSEEK_OCR_SHA256_MANIFEST,
@@ -2885,15 +2885,15 @@ mod download_deadline_tests {
 #[cfg(all(
     test,
     any(
-        feature = "candle-paddleocr-vl",
-        feature = "candle-deepseek-ocr",
+        feature = "ocr-candle-paddleocr-vl",
+        feature = "ocr-candle-deepseek",
         paddle_ocr,
         auto_rotate,
         layout_detection,
         feature = "transcription",
-        feature = "onnx-runtime",
-        feature = "ner-onnx",
-        feature = "static-embeddings"
+        feature = "ort-models",
+        feature = "ner-ort",
+        feature = "embeddings-static"
     )
 ))]
 mod hf_client_builder_tests {
@@ -3007,7 +3007,7 @@ mod error_tests {
         assert!(matches!(error, ModelDownloadError::Checksum(_)), "{error:?}");
     }
 
-    #[cfg(any(feature = "ner-onnx", feature = "onnx-runtime"))]
+    #[cfg(any(feature = "ner-ort", feature = "ort-models"))]
     #[test]
     fn a_malformed_manifest_line_is_an_invalid_manifest() {
         let error = parse_sha256_manifest("short  model.onnx").unwrap_err();
@@ -3106,11 +3106,11 @@ mod read_timeout_tests {
     }
 }
 
-#[cfg(all(test, any(paddle_ocr, layout_detection, auto_rotate, feature = "ner-onnx")))]
+#[cfg(all(test, any(paddle_ocr, layout_detection, auto_rotate, feature = "ner-ort")))]
 mod tests {
     use super::*;
 
-    #[cfg(any(feature = "ner-onnx", feature = "candle-paddleocr-vl"))]
+    #[cfg(any(feature = "ner-ort", feature = "ocr-candle-paddleocr-vl"))]
     #[test]
     fn parse_sha256_manifest_reads_entries_and_normalizes() {
         let entries = parse_sha256_manifest(
@@ -3124,7 +3124,7 @@ mod tests {
         assert!(parse_sha256_manifest("# only comments\n").unwrap().is_empty());
     }
 
-    #[cfg(any(feature = "ner-onnx", feature = "candle-paddleocr-vl"))]
+    #[cfg(any(feature = "ner-ort", feature = "ocr-candle-paddleocr-vl"))]
     #[test]
     fn parse_sha256_manifest_rejects_malformed_lines() {
         assert!(
@@ -3198,11 +3198,11 @@ mod tests {
 #[cfg(all(
     test,
     any(
-        feature = "ner-onnx",
-        feature = "candle-paddleocr-vl",
-        feature = "candle-deepseek-ocr",
-        feature = "onnx-runtime",
-        feature = "static-embeddings"
+        feature = "ner-ort",
+        feature = "ocr-candle-paddleocr-vl",
+        feature = "ocr-candle-deepseek",
+        feature = "ort-models",
+        feature = "embeddings-static"
     )
 ))]
 mod vendored_manifest_tests {
@@ -3267,11 +3267,11 @@ mod vendored_manifest_registry_tests {
 #[cfg(all(
     test,
     any(
-        feature = "ner-onnx",
-        feature = "candle-paddleocr-vl",
-        feature = "candle-deepseek-ocr",
-        feature = "onnx-runtime",
-        feature = "static-embeddings"
+        feature = "ner-ort",
+        feature = "ocr-candle-paddleocr-vl",
+        feature = "ocr-candle-deepseek",
+        feature = "ort-models",
+        feature = "embeddings-static"
     )
 ))]
 #[path = "download/manifest_validation_tests.rs"]
@@ -3540,7 +3540,7 @@ mod model_store_tests {
     test,
     any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "sparse-embeddings",
         feature = "late-interaction"
     )

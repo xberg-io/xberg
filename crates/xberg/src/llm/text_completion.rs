@@ -283,7 +283,7 @@ mod failure_kind_tests {
         assert_decode(read(empty).await);
     }
 
-    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
     #[tokio::test]
     async fn failure_kind_of_a_provider_embedding() {
         const MODEL: &str = "openai/text-embedding-3-small";

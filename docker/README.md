@@ -101,7 +101,7 @@ written by an image that used another UID needs a one-time `chown -R 10001:10001
 
 ## GPU Support
 
-All published images (Core, Full, CLI) run ONNX Runtime on CPU only — there is no published GPU/CUDA image. GPU acceleration exists in Xberg (the `cuda` Cargo feature) but requires building from source against a CUDA-enabled ONNX Runtime. Core and Full load the pinned, CPU-only `libonnxruntime` at run time; CLI links Alpine's `onnxruntime` package. See the [GPU Acceleration docs](https://docs.xberg.io/getting-started/installation/#gpu-acceleration).
+All published images (Core, Full, CLI) run ONNX Runtime on CPU only — there is no published GPU/CUDA image. GPU acceleration exists in Xberg (the `ort-cuda` Cargo feature) but requires building from source against a CUDA-enabled ONNX Runtime. Core and Full load the pinned, CPU-only `libonnxruntime` at run time; CLI links Alpine's `onnxruntime` package. See the [GPU Acceleration docs](https://docs.xberg.io/getting-started/installation/#gpu-acceleration).
 
 ## Multi-Architecture Support
 

@@ -288,7 +288,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          features="pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types,paddle-ocr-tract"
+          features="pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng,layout-detection-types,ocr-paddle-tract"
           route="extractors::pdf::ocr::tests::tests::per_page_pipeline_routes"
           route+="::implicit_classical_fallback_is_decided_per_page_on_all_pdf_routes"
           cargo test --locked -p xberg --no-default-features --features "$features" --lib \
@@ -304,7 +304,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          features="pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types,paddle-ocr-tract"
+          features="pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng,layout-detection-types,ocr-paddle-tract"
           name="the_mixed_route_keeps_the_layer_tokens_of_its_ocr_page"
           args=(test --locked -p xberg --no-default-features --features "$features" --test ocr_layer_tokens_2952)
           cargo "${args[@]}" -- --exact "$name" --list --color never 2>&1 | tee "$RUNNER_TEMP/layer-token-list.log"
@@ -326,7 +326,7 @@ jobs:
             https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/khm.traineddata
           printf '%s  %s\n' 47f110575341b322052f3becbefee61a3ecf1ef549352b5d4d33d28afe30d099 \
             "$XBERG_2408_KHM_MODEL" | sha256sum --check
-          features="pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types,paddle-ocr-tract"
+          features="pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng,layout-detection-types,ocr-paddle-tract"
           args=(test --locked -p xberg --no-default-features --features "$features" --test pdf_khmer_number_2408)
           for name in recovers_the_painted_zero_once_at_its_source_position \
             provisioned_recognition_still_refuses_false_native_digits \

@@ -101,7 +101,7 @@ fn hub_entry(
     not(target_arch = "wasm32"),
     any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction"
@@ -132,7 +132,7 @@ fn preset_entries(
     not(target_arch = "wasm32"),
     any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction"
@@ -142,7 +142,7 @@ fn retrieval_entries() -> Vec<ModelManifestEntry> {
     #[allow(unused_mut)]
     let mut entries: Vec<ModelManifestEntry> = Vec::new();
 
-    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
     entries.extend(preset_entries(
         ModelFamily::Embedding,
         "xberg-io/embedding-models",
@@ -211,10 +211,10 @@ fn whisper_entries() -> impl Iterator<Item = ModelManifestEntry> {
 #[cfg(all(
     not(target_arch = "wasm32"),
     any(
-        feature = "candle-trocr",
-        feature = "candle-paddleocr-vl",
-        feature = "candle-glm-ocr",
-        feature = "candle-deepseek-ocr"
+        feature = "ocr-candle-trocr",
+        feature = "ocr-candle-paddleocr-vl",
+        feature = "ocr-candle-glm",
+        feature = "ocr-candle-deepseek"
     )
 ))]
 fn candle_entries() -> Vec<ModelManifestEntry> {
@@ -231,21 +231,21 @@ fn candle_entries() -> Vec<ModelManifestEntry> {
     #[allow(unused_mut)]
     let mut entries: Vec<ModelManifestEntry> = Vec::new();
 
-    #[cfg(feature = "candle-trocr")]
+    #[cfg(feature = "ocr-candle-trocr")]
     entries.extend(
         xberg_candle_ocr::models::trocr::pinned_artifacts()
             .iter()
             .map(|file| entry(file.repo_id, file.revision, file.filename, file.sha256)),
     );
 
-    #[cfg(feature = "candle-glm-ocr")]
+    #[cfg(feature = "ocr-candle-glm")]
     entries.extend(
         xberg_candle_ocr::models::glm_ocr::pinned_artifacts()
             .iter()
             .map(|file| entry(file.repo_id, file.revision, file.filename, file.sha256)),
     );
 
-    #[cfg(any(feature = "candle-paddleocr-vl", feature = "candle-deepseek-ocr"))]
+    #[cfg(any(feature = "ocr-candle-paddleocr-vl", feature = "ocr-candle-deepseek"))]
     entries.extend(
         crate::candle_ocr::model_stager::pinned_files()
             .iter()
@@ -258,7 +258,7 @@ fn candle_entries() -> Vec<ModelManifestEntry> {
 /// The files of the staged candidate models of `task`, from the candidate inventory.
 #[cfg(all(
     not(target_arch = "wasm32"),
-    any(feature = "classification-onnx", feature = "captioning-onnx")
+    any(feature = "classification-ort", feature = "captioning-ort")
 ))]
 fn candidate_entries(
     family: ModelFamily,
@@ -298,14 +298,14 @@ pub fn manifest() -> Vec<ModelManifestEntry> {
     #[cfg(feature = "ocr")]
     entries.extend(crate::ocr::TessdataManager::manifest());
 
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     entries.extend(crate::text::ner::manifest());
 
     #[cfg(all(
         not(target_arch = "wasm32"),
         any(
             feature = "embeddings",
-            feature = "static-embeddings",
+            feature = "embeddings-static",
             feature = "reranker",
             feature = "sparse-embeddings",
             feature = "late-interaction"
@@ -319,21 +319,21 @@ pub fn manifest() -> Vec<ModelManifestEntry> {
     #[cfg(all(
         not(target_arch = "wasm32"),
         any(
-            feature = "candle-trocr",
-            feature = "candle-paddleocr-vl",
-            feature = "candle-glm-ocr",
-            feature = "candle-deepseek-ocr"
+            feature = "ocr-candle-trocr",
+            feature = "ocr-candle-paddleocr-vl",
+            feature = "ocr-candle-glm",
+            feature = "ocr-candle-deepseek"
         )
     ))]
     entries.extend(candle_entries());
 
-    #[cfg(all(not(target_arch = "wasm32"), feature = "classification-onnx"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "classification-ort"))]
     entries.extend(candidate_entries(
         ModelFamily::LocalClassification,
         crate::candidate_models::CandidateTask::ZeroShotClassification,
     ));
 
-    #[cfg(all(not(target_arch = "wasm32"), feature = "captioning-onnx"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "captioning-ort"))]
     entries.extend(candidate_entries(
         ModelFamily::LocalCaptioning,
         crate::candidate_models::CandidateTask::ImageCaptioning,
@@ -439,9 +439,9 @@ mod tests {
         expected.push(ModelFamily::FormulaRecognition);
         #[cfg(feature = "ocr")]
         expected.push(ModelFamily::Tessdata);
-        #[cfg(feature = "ner-onnx")]
+        #[cfg(feature = "ner-ort")]
         expected.push(ModelFamily::Gliner);
-        #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+        #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
         expected.push(ModelFamily::Embedding);
         #[cfg(feature = "reranker")]
         expected.push(ModelFamily::Reranker);
@@ -452,15 +452,15 @@ mod tests {
         #[cfg(feature = "transcription")]
         expected.push(ModelFamily::Whisper);
         #[cfg(any(
-            feature = "candle-trocr",
-            feature = "candle-paddleocr-vl",
-            feature = "candle-glm-ocr",
-            feature = "candle-deepseek-ocr"
+            feature = "ocr-candle-trocr",
+            feature = "ocr-candle-paddleocr-vl",
+            feature = "ocr-candle-glm",
+            feature = "ocr-candle-deepseek"
         ))]
         expected.push(ModelFamily::CandleOcr);
-        #[cfg(feature = "classification-onnx")]
+        #[cfg(feature = "classification-ort")]
         expected.push(ModelFamily::LocalClassification);
-        #[cfg(feature = "captioning-onnx")]
+        #[cfg(feature = "captioning-ort")]
         expected.push(ModelFamily::LocalCaptioning);
 
         let mut families: Vec<ModelFamily> = manifest().iter().map(|entry| entry.family).collect();
@@ -590,18 +590,18 @@ mod tests {
     }
 
     #[cfg(any(
-        feature = "candle-trocr",
-        feature = "candle-paddleocr-vl",
-        feature = "candle-glm-ocr",
-        feature = "candle-deepseek-ocr"
+        feature = "ocr-candle-trocr",
+        feature = "ocr-candle-paddleocr-vl",
+        feature = "ocr-candle-glm",
+        feature = "ocr-candle-deepseek"
     ))]
     #[test]
     fn lists_every_compiled_candle_file() {
         let expected = [
-            (cfg!(feature = "candle-trocr"), 11),
-            (cfg!(feature = "candle-glm-ocr"), 3),
-            (cfg!(feature = "candle-paddleocr-vl"), 10),
-            (cfg!(feature = "candle-deepseek-ocr"), 4),
+            (cfg!(feature = "ocr-candle-trocr"), 11),
+            (cfg!(feature = "ocr-candle-glm"), 3),
+            (cfg!(feature = "ocr-candle-paddleocr-vl"), 10),
+            (cfg!(feature = "ocr-candle-deepseek"), 4),
         ];
         let expected: usize = expected.iter().filter(|(on, _)| *on).map(|(_, files)| files).sum();
 
@@ -613,7 +613,7 @@ mod tests {
         assert_eq!(listed, expected);
     }
 
-    #[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))]
+    #[cfg(any(feature = "classification-ort", feature = "captioning-ort"))]
     #[test]
     fn lists_every_candidate_inventory_file() {
         use crate::candidate_models::{CandidateModel, CandidateTask};
@@ -621,10 +621,10 @@ mod tests {
         let entries = manifest();
         let compiled = [
             (
-                cfg!(feature = "classification-onnx"),
+                cfg!(feature = "classification-ort"),
                 CandidateTask::ZeroShotClassification,
             ),
-            (cfg!(feature = "captioning-onnx"), CandidateTask::ImageCaptioning),
+            (cfg!(feature = "captioning-ort"), CandidateTask::ImageCaptioning),
         ];
         for model in compiled
             .into_iter()

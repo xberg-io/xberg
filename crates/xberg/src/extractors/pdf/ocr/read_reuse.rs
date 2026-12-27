@@ -164,7 +164,7 @@ where
         && revision(reuse, &identity).await == Some(key.revision.clone())
     {
         check_cancelled(cancel)?;
-        #[cfg(all(test, feature = "bundle-tessdata-eng"))]
+        #[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
         crate::ocr::tesseract_backend::read_counter::record_probe_reuse(identity.configs.1);
         tracing::trace!(page = identity.page, "reused ink-probe OCR read");
         return Ok(document);
@@ -531,6 +531,6 @@ impl Write for SizeWriter {
 #[path = "read_reuse_tests.rs"]
 mod tests;
 
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 #[path = "stock_tests.rs"]
 mod stock_tests;

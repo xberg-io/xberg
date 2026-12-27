@@ -94,9 +94,9 @@ pub(super) fn backend(
 /// An explicit `backend: "tesseract"` with no other setting cannot be told apart from the
 /// default; `image_paddle_fallback: false` keeps Tesseract's read.
 pub(super) fn eligible(config: &ExtractionConfig, ocr: &OcrConfig, mime_type: &str) -> bool {
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     let layout = config.layout.is_some();
-    #[cfg(not(feature = "layout-types"))]
+    #[cfg(not(feature = "layout-detection-types"))]
     let layout = false;
     ocr.image_paddle_fallback
         && !layout

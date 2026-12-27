@@ -822,7 +822,7 @@ pub(crate) fn resolve_batch_execution_plan(
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "embeddings",
-        feature = "static-embeddings"
+        feature = "embeddings-static"
     )
 ))]
 pub(crate) fn resolve_batch_concurrency(config: Option<&ConcurrencyConfig>, model_threads_active: bool) -> usize {
@@ -917,7 +917,7 @@ impl ActiveLimits<'_> {
         feature = "pdf",
         feature = "quality",
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "ocr"
     )
 ))]
@@ -1012,7 +1012,7 @@ pub(crate) use fork_safe::ForkSafeCollect;
     any(
         feature = "pdf",
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "ocr"
     )
 ))]
@@ -1024,7 +1024,7 @@ pub(crate) use fork_safe::run_parallel;
         feature = "pdf",
         feature = "quality",
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "ocr"
     )
 ))]
@@ -1151,7 +1151,7 @@ pub(crate) fn active_thread_budget_for(config: Option<&ConcurrencyConfig>) -> us
             feature = "pdf",
             feature = "quality",
             feature = "embeddings",
-            feature = "static-embeddings",
+            feature = "embeddings-static",
             feature = "ocr"
         )
     )

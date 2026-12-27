@@ -41,10 +41,10 @@ pub(super) const OPEN_SUBTREES: &[&str] = &[
     "/structured_extraction/schema",
     "/ocr/backend_options",
     "/ocr/pipeline/stages/*/backend_options",
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     "/url/crawl/custom_headers",
     // A tagged credential for the target site, defined by the crawler. ~keep
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     "/url/crawl/auth",
 ];
 
@@ -613,205 +613,205 @@ const FIELDS: &[(&str, FieldClass)] = &[
     ("/url/max_total_urls", TightenOnly),
     ("/url/allow_local_file_inputs", TightenOnly),
     ("/url/allow_file_uris", TightenOnly),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/crawl_strategy", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content_filter", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/bm25_query", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/bm25_threshold", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/soft_http_errors", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/user_agent", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/stay_on_domain", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/allow_subdomains", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/include_paths", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/exclude_paths", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/path_patterns_match_query", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/path_patterns_match_url", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/dedup_include_query", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/strip_tracking_params", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/tracking_params", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/custom_headers", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/subdomain_header_allowlist", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/retry_codes", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/retry_initial_delay_ms", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/retry_max_delay_ms", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/rate_limit_jitter_ratio", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/cookies_enabled", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/auth", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/remove_tags", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/map_search", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/download_assets", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/asset_types", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/user_agents", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/capture_screenshot", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/follow_document_urls", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/download_documents", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/document_mime_types", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/document_content_encoding", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/output_format", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/preprocessing_preset", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/remove_navigation", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/remove_forms", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/strip_tags", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/preserve_tags", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/exclude_selectors", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/skip_images", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/max_depth", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/wrap", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/wrap_width", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/include_document_structure", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/extract_metadata", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/strip_newlines", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/bullets", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/list_indent_width", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/strong_em_symbol", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/compact_tables", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/keep_inline_images_in", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/keep_hidden", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/expand_abbreviations", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/escape_misc", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/escape_asterisks", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/content/include_icon_labels", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/mode", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/backend", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/wait", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/wait_selector", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/extra_wait", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/block_url_patterns", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/robots_user_agent", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/capture_network_events", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/scroll_containers", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/dom_quiet_window", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/dom_quiet_cap", CallerAllowed),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/max_depth", TightenOnly),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/max_pages", TightenOnly),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/max_links_per_page", TightenOnly),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/max_concurrent", TightenOnly),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/max_body_size", TightenOnly),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/max_asset_size", TightenOnly),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/map_limit", TightenOnly),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/document_max_size", TightenOnly),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/document_url_depth", TightenOnly),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/request_timeout", TightenOnly),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/retry_count", TightenOnly),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/rate_limit_ms", TightenOnly),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/respect_robots_txt", TightenOnly),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/timeout", TightenOnly),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/overall_timeout", TightenOnly),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/shutdown_timeout", TightenOnly),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/ssrf", OperatorOwned),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/ssrf_deny_private_explicit", OperatorOwned),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/max_redirects", OperatorOwned),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/danger_accept_invalid_certs", OperatorOwned),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/proxy", OperatorOwned),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/proxy", OperatorOwned),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/endpoint", OperatorOwned),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/chrome_path", OperatorOwned),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/chrome_args", OperatorOwned),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/private_pipe", OperatorOwned),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/eval_script", OperatorOwned),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser/session_affinity", OperatorOwned),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/browser_profile", OperatorOwned),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/save_browser_profile", OperatorOwned),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/document_output_dir", OperatorOwned),
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     ("/url/crawl/warc_output", OperatorOwned),
     ("/tree_sitter/cache_dir", OperatorOwned),
     ("/tree_sitter/enabled", CallerAllowed),

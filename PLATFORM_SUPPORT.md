@@ -50,7 +50,7 @@ Legend: ✅ prebuilt shipped · ❌ not shipped · — not applicable
    x86_64 emulator too, through the pure-Rust `tract` engine (see note 8) instead of ORT. arm64 devices
    get the full ORT-enabled build.
 7. **WASM** is a single `wasm32` artifact, portable across any WASM runtime (browser + Node). It uses
-   the `wasm-target` feature set (`ocr-wasm`, `excel-wasm`, `layout-tract`, `auto-rotate-tract`,
+   the `wasm-target` feature set (`ocr-wasm`, `excel-wasm`, `layout-detection-tract`, `auto-rotate-tract`,
    `ner-candle-wasm`; no native ORT, no tree-sitter). Layout detection and document-orientation run
    through the pure-Rust `tract` engine (see note 8); named-entity recognition runs in the browser
    through the pure-Rust candle GLiNER2 backend (see note 9).
@@ -63,7 +63,7 @@ Legend: ✅ prebuilt shipped · ❌ not shipped · — not applicable
    Android emulator detects page orientation and layout for the first time) and `wasm-target`: the WASM
    build exposes `detectLayout` / `detectOrientation`, which take the `.onnx` weights as streamed bytes
    (the JS host fetches them and hands them to the seam). Classical PaddleOCR (DBNet detection, CRNN
-   recognition, textline-orientation classification) also runs on tract via `paddle-ocr-tract`, enabled
+   recognition, textline-orientation classification) also runs on tract via `ocr-paddle-tract`, enabled
    for `android-target` only so far (not yet `wasm-target`). tract is substantially slower than
    multi-threaded ORT for these models — roughly 11-19x on models measured to date — and PaddleOCR
    detection cost grows steeply with the page size tract renders (bounded by `det_limit_side_len`;

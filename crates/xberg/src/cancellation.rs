@@ -688,7 +688,7 @@ pub(crate) fn check_cancelled(token: Option<&CancellationToken>) -> crate::Resul
     not(any(
         feature = "email",
         feature = "office",
-        feature = "ner-onnx",
+        feature = "ner-ort",
         feature = "ner-candle-backend",
         feature = "transcription"
     )),

@@ -244,7 +244,7 @@ impl BBox {
     /// (`layout-detection` + an OCR backend), the image/PDF formula crop
     /// paths (`formula-recognition`; the PDF one needs `pdf`) and the VLM
     /// region crop (`liter-llm` + `layout-detection` + `pdf`). This module
-    /// also compiles under `layout-tract`, which has no caller.
+    /// also compiles under `layout-detection-tract`, which has no caller.
     #[cfg(any(
         all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")),
         all(feature = "formula-recognition", feature = "pdf"),
@@ -348,7 +348,7 @@ impl fmt::Display for LayoutDetection {
 /// Pre-computed table markdown for a table detection region.
 ///
 /// Produced by the TATR-based table structure recognizer and surfaced as part of
-/// layout-aware OCR results.  The struct lives here (under `layout-types`, pure-Rust)
+/// layout-aware OCR results.  The struct lives here (under `layout-detection-types`, pure-Rust)
 /// so that consumers who do not enable `layout-detection` (ORT) can still reference
 /// the type in their own code.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

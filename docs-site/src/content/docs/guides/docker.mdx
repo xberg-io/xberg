@@ -81,7 +81,7 @@ The Full images (fast and best) also include the Fraktur model (`deu_latf`, also
 To add languages beyond the image set, build the Dockerfile yourself. The best targets take `--build-arg XBERG_TESSDATA_LANGS=deu_latf,frk` (pinned, SHA-256 verified); the default `fast` target takes `--build-arg XBERG_TESSDATA_FAST_LANGS=deu_frak,frk`, which installs the Debian package `tesseract-ocr-<code>` for each code (`_` becomes `-`) and fails the build for a code Debian does not package. Both default to no extra languages beyond Fraktur in the Full images.
 
 :::note[CPU only]
-All published Docker images (Core, Full, and CLI) run ONNX Runtime on CPU. There is no published GPU/CUDA image. GPU acceleration is available, but requires building from source with the `cuda` feature against a CUDA-enabled ONNX Runtime — the prebuilt ORT binaries these images ship with do not include CUDA support. See [GPU Acceleration](/getting-started/installation/#gpu-acceleration).
+All published Docker images (Core, Full, and CLI) run ONNX Runtime on CPU. There is no published GPU/CUDA image. GPU acceleration is available, but requires building from source with the `ort-cuda` feature against a CUDA-enabled ONNX Runtime — the prebuilt ORT binaries these images ship with do not include CUDA support. See [GPU Acceleration](/getting-started/installation/#gpu-acceleration).
 :::
 
 ## Execution Modes

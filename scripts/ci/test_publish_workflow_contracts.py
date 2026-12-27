@@ -1918,8 +1918,8 @@ def test_cli_release_enables_metal_only_for_macos_arm64() -> None:
         block,
     )
     assert macos_arm64 is not None
-    assert "candle-metal" in macos_arm64.group(1).split(",")
-    assert block.count("candle-metal") == 1
+    assert "ocr-candle-metal" in macos_arm64.group(1).split(",")
+    assert block.count("ocr-candle-metal") == 1
 
 
 def test_cli_archives_have_no_suffixed_variant() -> None:
@@ -2172,7 +2172,7 @@ def test_rust_unit_shards_cover_every_phase_and_integration_slice_once_per_os() 
 def test_rust_ci_enables_bundled_oem_regressions_on_every_platform() -> None:
     root = WORKFLOW.parents[2]
     regression = (root / "crates/xberg/tests/tesseract_engine_mode.rs").read_text()
-    assert '#![cfg(all(feature = "ocr", feature = "bundle-tessdata-eng"))]' in regression
+    assert '#![cfg(all(feature = "ocr", feature = "ocr-tesseract-bundled-eng"))]' in regression
     assert len(re.findall(r"#\[tokio::test\]", regression)) == 4
     sources = (
         (RUST_UNIT_SCRIPT.read_text(), "xberg_test_features"),
@@ -2200,7 +2200,7 @@ def test_rust_ci_enables_bundled_oem_regressions_on_every_platform() -> None:
             assert result.returncode == 0, result.stderr
             features = set(result.stdout.splitlines()[-1].split(","))
             base = {"full-no-candle"} if (system, machine) == ("Linux", "aarch64") else {"full"}
-            required = {"api-compat", "formula-recognition", "classification-onnx", "bundle-tessdata-eng"}
+            required = {"api-compat", "formula-recognition", "classification-ort", "ocr-tesseract-bundled-eng"}
             assert features == base | required, (
                 system,
                 machine,

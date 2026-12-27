@@ -16,7 +16,7 @@ use crate::core::config::LlmConfig;
 use crate::engine::seams::{ChatRequest, ChatResponse, LiterLlmClient, LlmClient};
 #[cfg(all(
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings")
+    any(feature = "embeddings", feature = "embeddings-static")
 ))]
 use crate::engine::seams::{EmbedRequest, EmbedResponse};
 #[cfg(feature = "reranker")]
@@ -112,7 +112,7 @@ pub(crate) async fn chat(config: &LlmConfig, request: ChatRequest) -> Result<(Ch
 /// [`chat`] for an embedding request.
 #[cfg(all(
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings")
+    any(feature = "embeddings", feature = "embeddings-static")
 ))]
 pub(crate) async fn embed(config: &LlmConfig, request: EmbedRequest) -> Result<(EmbedResponse, Option<LlmUsage>)> {
     match captured() {

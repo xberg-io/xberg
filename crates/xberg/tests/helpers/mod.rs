@@ -475,7 +475,7 @@ pub fn is_bundled_english_tessdata_child(test: &str) -> bool {
 /// bypasses the outer extraction cache, so a cache assertion is only deterministic with the system
 /// tessdata directories switched off. The caller runs its body when
 /// [`is_bundled_english_tessdata_child`] holds and calls this otherwise.
-#[cfg(all(feature = "ocr", feature = "bundle-tessdata-eng", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", feature = "ocr-tesseract-bundled-eng", not(target_arch = "wasm32")))]
 pub fn run_with_bundled_english_tessdata_only(test: &str) {
     use sha2::{Digest, Sha256};
 

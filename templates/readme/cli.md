@@ -985,7 +985,7 @@ The main opt-ins are:
 - **`mcp`**: Model Context Protocol server (`xberg mcp`); `mcp-http` adds its HTTP transport
 - **`transcription`**: Audio transcription
 
-**`all`** adds to the default features: `api`, `api-compat`, `mcp`, `mcp-http`, `transcription`, NER (`ner-onnx`,
+**`all`** adds to the default features: `api`, `api-compat`, `mcp`, `mcp-http`, `transcription`, NER (`ner-ort`,
 `ner-llm`), summarization (`summarization`, `summarization-llm`), `classification`, `captioning` and the pdfium PDF
 backend (which needs a `libpdfium` at run time).
 

@@ -5,7 +5,7 @@
 pub(super) mod backend;
 
 /// Shared ONNX Runtime model-loading helpers (download, tokenizer, session).
-#[cfg(feature = "onnx-runtime")]
+#[cfg(feature = "ort-models")]
 pub(crate) mod onnx;
 
 #[cfg(all(inference_ort, model_download, unix, any(layout_detection, auto_rotate)))]

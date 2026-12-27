@@ -2793,7 +2793,7 @@ async fn collect_ner_entities(
     crate::cancellation::check_stopped(cancel)?;
     let backend = make_ner_backend(ner_config).await?;
     let detection = backend.detect_with_usage(text, &categories, &ner_config.custom_labels, usages);
-    #[cfg(all(feature = "tokio-runtime", any(feature = "ner-onnx", feature = "ner-candle-backend")))]
+    #[cfg(all(feature = "tokio-runtime", any(feature = "ner-ort", feature = "ner-candle-backend")))]
     let detection = crate::text::ner::with_cancel(cancel.cloned(), detection);
     detection.await
 }
@@ -2806,7 +2806,7 @@ async fn make_ner_backend(
 
     match config.backend {
         NerBackendKind::Onnx => {
-            #[cfg(feature = "ner-onnx")]
+            #[cfg(feature = "ner-ort")]
             {
                 Ok(crate::text::ner::gline::get_or_init_backend(
                     config.model.as_deref(),
@@ -2815,10 +2815,10 @@ async fn make_ner_backend(
                 )
                 .await?)
             }
-            #[cfg(not(feature = "ner-onnx"))]
+            #[cfg(not(feature = "ner-ort"))]
             {
                 Err(crate::XbergError::MissingDependency(
-                    "ner-onnx feature is not enabled — rebuild xberg with --features ner-onnx".to_string(),
+                    "ner-ort feature is not enabled — rebuild xberg with --features ner-ort".to_string(),
                 ))
             }
         }

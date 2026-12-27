@@ -462,7 +462,7 @@ impl Drop for TesseractApiLease {
     }
 }
 
-#[cfg(all(test, unix, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, unix, feature = "ocr-tesseract-bundled-eng"))]
 mod exit_tests;
 
 #[cfg(test)]
@@ -824,7 +824,7 @@ mod tests {
         assert_eq!(pool.counts(), (1, 0), "an abandoned wait must not take a slot");
     }
 
-    #[cfg(feature = "bundle-tessdata-eng")]
+    #[cfg(feature = "ocr-tesseract-bundled-eng")]
     pub(super) fn bundled_tessdata() -> tempfile::TempDir {
         let directory = tempfile::tempdir().expect("temporary native model directory");
         std::fs::write(
@@ -836,7 +836,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "bundle-tessdata-eng")]
+    #[cfg(feature = "ocr-tesseract-bundled-eng")]
     fn should_release_native_capacity_after_unavailable_engine_initialization() {
         let directory = bundled_tessdata();
         let path = directory.path().to_str().expect("UTF-8 native model path");

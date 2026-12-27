@@ -75,27 +75,27 @@ impl Default for OrtSessionOptions {
 
 /// The intra-op threads `options` asks for: `max_threads` raised to at least 1, else the standard
 /// thread budget. It sizes the shared pool, and each session that owns its threads.
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 pub(crate) fn intra_thread_count(options: &OrtSessionOptions) -> usize {
     configured_thread_count(options).unwrap_or_else(|| crate::core::config::concurrency::resolve_thread_budget(None))
 }
 
 /// `options.max_threads` raised to at least 1, or `None` when the caller did not set it, so that a
 /// session with a thread budget of its own keeps that budget.
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 pub(crate) fn configured_thread_count(options: &OrtSessionOptions) -> Option<usize> {
     options.max_threads.map(|n| usize::try_from(n.max(1)).unwrap_or(1))
 }
 
 /// The execution provider and device a session is built with, as a part of an engine cache key.
-#[cfg(any(onnx_retrieval, feature = "transcription", feature = "ner-onnx"))]
+#[cfg(any(onnx_retrieval, feature = "transcription", feature = "ner-ort"))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct OnnxAccelerationCacheKey {
     provider: crate::core::config::acceleration::ExecutionProviderType,
     device_id: u32,
 }
 
-#[cfg(any(onnx_retrieval, feature = "transcription", feature = "ner-onnx"))]
+#[cfg(any(onnx_retrieval, feature = "transcription", feature = "ner-ort"))]
 impl OnnxAccelerationCacheKey {
     pub(crate) fn new(acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>) -> Self {
         let provider = crate::inference::discovery::resolve_execution_provider(acceleration);
@@ -120,11 +120,11 @@ impl OnnxAccelerationCacheKey {
 #[cfg(all(
     ort_session_providers,
     any(
-        feature = "onnx-runtime",
+        feature = "ort-models",
         feature = "layout-detection",
         all(inference_ort, any(layout_detection, auto_rotate)),
         feature = "transcription",
-        feature = "ner-onnx"
+        feature = "ner-ort"
     )
 ))]
 pub(crate) fn apply_memory_options(
@@ -152,11 +152,11 @@ pub(crate) fn apply_memory_options(
     test,
     ort_session_providers,
     any(
-        feature = "onnx-runtime",
+        feature = "ort-models",
         feature = "layout-detection",
         all(inference_ort, any(layout_detection, auto_rotate)),
         feature = "transcription",
-        feature = "ner-onnx"
+        feature = "ner-ort"
     )
 ))]
 thread_local! {
@@ -181,7 +181,7 @@ pub fn set_ort_session_options(options: &OrtSessionOptions) {
         guard.clone_from(options);
         changed
     };
-    #[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+    #[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
     if let Some(pool) = crate::inference::discovery::shared_thread_pool_size() {
         let requested = options
             .max_threads
@@ -195,13 +195,13 @@ pub fn set_ort_session_options(options: &OrtSessionOptions) {
         }
     }
     if changed {
-        #[cfg(feature = "onnx-runtime")]
+        #[cfg(feature = "ort-models")]
         crate::clear_onnx_engine_caches();
-        #[cfg(feature = "paddle-ocr-ort")]
+        #[cfg(feature = "ocr-paddle-ort")]
         crate::paddle_ocr::clear_paddle_engine_caches();
         #[cfg(feature = "transcription")]
         crate::extractors::transcription::clear_engine_cache();
-        #[cfg(feature = "ner-onnx")]
+        #[cfg(feature = "ner-ort")]
         crate::text::ner::gline::clear_engine_cache();
         #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
         crate::doc_orientation::detector::clear_tesseract_detectors();
@@ -244,7 +244,7 @@ pub fn set_ort_sessions_per_model(sessions: i32) {
     let previous = ort_sessions_per_model();
     SESSIONS_PER_MODEL.store(clamped, std::sync::atomic::Ordering::Release);
     if ort_sessions_per_model() != previous {
-        #[cfg(feature = "onnx-runtime")]
+        #[cfg(feature = "ort-models")]
         crate::clear_onnx_engine_caches();
         #[cfg(feature = "transcription")]
         crate::extractors::transcription::clear_engine_cache();
@@ -393,7 +393,7 @@ mod tests {
         assert_eq!(ort_sessions_per_model(), 1);
     }
 
-    #[cfg(feature = "onnx-runtime")]
+    #[cfg(feature = "ort-models")]
     #[test]
     #[serial_test::serial]
     fn setting_sessions_per_model_clears_caches_only_when_the_count_changes() {
@@ -418,17 +418,17 @@ mod tests {
         assert_eq!(ort_sessions_per_model(), 1);
     }
 
-    #[cfg(feature = "onnx-runtime")]
+    #[cfg(feature = "ort-models")]
     struct WarnCapture(std::sync::Arc<std::sync::Mutex<Vec<tracing::Level>>>);
 
-    #[cfg(feature = "onnx-runtime")]
+    #[cfg(feature = "ort-models")]
     impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for WarnCapture {
         fn on_event(&self, event: &tracing::Event<'_>, _ctx: tracing_subscriber::layer::Context<'_, S>) {
             self.0.lock().unwrap().push(*event.metadata().level());
         }
     }
 
-    #[cfg(feature = "onnx-runtime")]
+    #[cfg(feature = "ort-models")]
     #[test]
     #[serial_test::serial]
     fn a_late_max_threads_change_warns_once_the_pool_exists() {
@@ -480,7 +480,7 @@ mod tests {
         assert!(!std::sync::Arc::ptr_eq(&before, &tesseract_detector(None)));
     }
 
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     #[test]
     #[serial_test::serial]
     fn changed_options_clear_the_gliner_cache() {

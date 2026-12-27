@@ -51,12 +51,12 @@ default = [
     "url-ingestion",
     "liter-llm",
     "ocr",
-    "paddle-ocr",
-    "sceptre-ocr",
+    "ocr-paddle",
+    "ocr-sceptre",
     # Candle pure-Rust VLM OCR backends (TrOCR, PaddleOCR-VL, GLM-OCR, DeepSeek-OCR). CPU inference,
     # shipped in the default CLI binary and the `--features all` container so `--ocr-backend
     # candle-glm-ocr` works out of the box. `all` inherits `default`, so this covers both.
-    "candle-vlm-ocr",
+    "ocr-candle-vlm",
     "layout-detection",
     "chunking-tokenizers",
     "tree-sitter",
@@ -122,18 +122,18 @@ mcp-http = ["cli-base", "xberg/mcp-http"]
 # pulls in xberg/api + xberg/otel.
 prometheus = ["cli-base", "xberg/prometheus"]
 embeddings = ["cli-base", "xberg/embeddings"]
-paddle-ocr = ["cli-base", "ocr-surface", "xberg/paddle-ocr"]
-sceptre-ocr = ["cli-base", "ocr-surface", "xberg/sceptre-ocr"]
-candle-ocr = ["cli-base", "ocr-surface", "xberg/candle-ocr"]
-candle-trocr = ["cli-base", "ocr-surface", "xberg/candle-trocr"]
-candle-paddleocr-vl = ["cli-base", "ocr-surface", "xberg/candle-paddleocr-vl"]
-candle-glm-ocr = ["cli-base", "ocr-surface", "layout-detection", "xberg/candle-glm-ocr"]
-candle-deepseek-ocr = ["cli-base", "ocr-surface", "xberg/candle-deepseek-ocr"]
-candle-vlm-ocr = ["cli-base", "ocr-surface", "layout-detection", "xberg/candle-vlm-ocr"]
-candle-cuda = ["cli-base", "xberg/candle-cuda"]
-candle-metal = ["cli-base", "xberg/candle-metal"]
-candle-accelerate = ["cli-base", "xberg/candle-accelerate"]
-candle-mkl = ["cli-base", "xberg/candle-mkl"]
+ocr-paddle = ["cli-base", "ocr-surface", "xberg/ocr-paddle"]
+ocr-sceptre = ["cli-base", "ocr-surface", "xberg/ocr-sceptre"]
+ocr-candle = ["cli-base", "ocr-surface", "xberg/ocr-candle"]
+ocr-candle-trocr = ["cli-base", "ocr-surface", "xberg/ocr-candle-trocr"]
+ocr-candle-paddleocr-vl = ["cli-base", "ocr-surface", "xberg/ocr-candle-paddleocr-vl"]
+ocr-candle-glm = ["cli-base", "ocr-surface", "layout-detection", "xberg/ocr-candle-glm"]
+ocr-candle-deepseek = ["cli-base", "ocr-surface", "xberg/ocr-candle-deepseek"]
+ocr-candle-vlm = ["cli-base", "ocr-surface", "layout-detection", "xberg/ocr-candle-vlm"]
+ocr-candle-cuda = ["cli-base", "xberg/ocr-candle-cuda"]
+ocr-candle-metal = ["cli-base", "xberg/ocr-candle-metal"]
+ocr-candle-accelerate = ["cli-base", "xberg/ocr-candle-accelerate"]
+ocr-candle-mkl = ["cli-base", "xberg/ocr-candle-mkl"]
 layout-detection = ["cli-base", "xberg/layout-detection"]
 chunking-tokenizers = ["cli-base", "xberg/chunking-tokenizers"]
 html = ["cli-base", "xberg/html"]
@@ -149,19 +149,19 @@ liter-llm = ["cli-base", "ocr-surface", "xberg/liter-llm"]
 classification = ["cli-base", "xberg/classification"]
 # Experimental local CPU ONNX adapters. Deliberately absent from `default`/`all`: they link ONNX
 # Runtime and load multi-gigabyte, unqualified candidate artifacts only when explicitly selected.
-classification-onnx = ["classification", "xberg/classification-onnx"]
-captioning-onnx = ["captioning", "xberg/captioning-onnx"]
+classification-ort = ["classification", "xberg/classification-ort"]
+captioning-ort = ["captioning", "xberg/captioning-ort"]
 # VLM image captioning (issue #1382): like classification it rides the already-
 # enabled `liter-llm` HTTP path (no ORT/model deps). It was silently absent from
 # container builds — `all` never enabled it, so the processor was compiled out and
 # a `captioning` config was dropped without warning. Ship it in `--features all`.
 captioning = ["cli-base", "xberg/captioning"]
 tree-sitter = ["cli-base", "xberg/tree-sitter", "dep:tree-sitter-language-pack"]
-ner-onnx = ["cli-base", "xberg/ner-onnx"]
+ner-ort = ["cli-base", "xberg/ner-ort"]
 reranker = ["cli-base", "xberg/reranker"]
 sparse-embeddings = ["cli-base", "xberg/sparse-embeddings"]
 late-interaction = ["cli-base", "xberg/late-interaction"]
-# NER (default backend: GLiNER via `ner-onnx`) and summarization were silently
+# NER (default backend: GLiNER via `ner-ort`) and summarization were silently
 # absent from container builds (#1336): `all` never enabled them, so the
 # processors were compiled out and their config was silently dropped. Ship the
 # default GLiNER/ONNX NER plus the LLM variant, and extractive + LLM
@@ -183,7 +183,7 @@ heic = ["cli-base", "formats", "xberg/heic"]
 # extraction (`formats-no-heic`), analysis, chunking, tree-sitter, URL ingestion,
 # and LLM-http post-processing. Deliberately EXCLUDES everything that needs a
 # shared native library binstall cannot place -- no ONNX (`embeddings`,
-# `layout-detection`, `paddle-ocr`, `ner-onnx`) and no Tesseract `ocr` -- and
+# `layout-detection`, `paddle-ocr`, `ner-ort`) and no Tesseract `ocr` -- and
 # omits `heic` (`heifer`, pure Rust) to keep the static binstall binary slimmer.
 # Built with `--no-default-features --features binstall` on both musl arches.
 # `heic` ships in `default`, `cargo install xberg-cli`, Homebrew, and the bundled tarballs. ~keep
@@ -199,12 +199,12 @@ binstall = [
     "redaction",
 ]
 # `binstall` plus Candle's pure-Rust VLM OCR (TrOCR + PaddleOCR-VL). These two
-# backends run CPU inference with NO ONNX/native deps (unlike `candle-vlm-ocr`,
+# backends run CPU inference with NO ONNX/native deps (unlike `ocr-candle-vlm`,
 # whose GLM/DeepSeek path pulls `layout-detection` -> ort). x86_64-musl only:
 # candle's gemm-f16 matmul carries aarch64 inline asm requiring the fullfp16
 # target feature that the musl aarch64 baseline lacks, so aarch64 ships plain
 # `binstall` (extraction, no Candle OCR). ~keep
-binstall-ocr = ["binstall", "candle-trocr", "candle-paddleocr-vl"]
+binstall-ocr = ["binstall", "ocr-candle-trocr", "ocr-candle-paddleocr-vl"]
 mimalloc = ["dep:mimalloc"]
 all = [
     "default",
@@ -220,7 +220,7 @@ all = [
     "liter-llm",
     "classification",
     "captioning",
-    "ner-onnx",
+    "ner-ort",
     "ner-llm",
     "summarization",
     "summarization-llm",

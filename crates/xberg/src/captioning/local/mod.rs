@@ -40,29 +40,29 @@
 //!
 //! The experimental API may change between releases.
 
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 mod artifacts;
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 mod control {
     pub(super) use crate::local_control::{check_control, run_controlled, run_controlled_with_factory};
     pub(super) type RequestState = crate::local_control::RequestState<super::LocalCaptioningOptions>;
     pub(super) type WorkerControl = crate::local_control::WorkerControl<super::LocalCaptioningOptions>;
 }
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 mod generation;
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 mod inspection;
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 mod policy;
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 mod preprocess;
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 mod runtime;
 mod types;
 
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 pub use inspection::{LocalCaptioningArtifact, LocalCaptioningArtifactReport, LocalCaptioningArtifactState};
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 pub use runtime::LocalImageCaptioner;
 
 pub use types::{
@@ -71,10 +71,10 @@ pub use types::{
     LocalCaptioningOptions, LocalCaptioningPrecision, LocalCaptioningResult,
 };
 
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 pub(crate) use policy::descriptor_from_selection;
 
-#[cfg(all(test, feature = "captioning-onnx"))]
+#[cfg(all(test, feature = "captioning-ort"))]
 mod diagnostics_tests;
-#[cfg(all(test, feature = "captioning-onnx"))]
+#[cfg(all(test, feature = "captioning-ort"))]
 mod tests;

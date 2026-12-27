@@ -799,7 +799,7 @@ fn should_fail_closed_when_the_late_processor_is_disabled() {
     });
 }
 
-#[cfg(all(feature = "ner", not(feature = "ner-onnx")))]
+#[cfg(all(feature = "ner", not(feature = "ner-ort")))]
 #[test]
 fn should_fail_closed_when_configured_findings_share_a_failing_ner_stage() {
     run_extraction_test(async {
@@ -820,7 +820,7 @@ fn should_fail_closed_when_configured_findings_share_a_failing_ner_stage() {
         .expect_err("a redaction backend failure must not return the original content");
 
         assert!(matches!(error, xberg::XbergError::Plugin { .. }));
-        assert!(error.to_string().contains("ner-onnx feature is not enabled"), "{error}");
+        assert!(error.to_string().contains("ner-ort feature is not enabled"), "{error}");
     });
 }
 

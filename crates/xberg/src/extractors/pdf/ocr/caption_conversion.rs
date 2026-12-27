@@ -22,7 +22,7 @@ pub(super) struct CaptionRewrite {
 }
 
 pub(super) fn eligible(config: &ExtractionConfig) -> bool {
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     if config.layout.is_some() {
         return false;
     }

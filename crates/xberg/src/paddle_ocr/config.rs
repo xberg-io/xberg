@@ -147,7 +147,7 @@ pub struct PaddleOcrConfig {
     /// Explicit inference engine choice.
     ///
     /// `None` (the default) resolves to the compiled default: `ort` when the
-    /// `paddle-ocr-ort` feature is compiled in, otherwise `tract`. An explicit choice
+    /// `ocr-paddle-ort` feature is compiled in, otherwise `tract`. An explicit choice
     /// is validated against the compiled features when the OCR engine is constructed
     /// (see `crate::paddle_ocr::backend::effective_backend`); requesting an engine
     /// whose feature is not compiled in is a clear configuration error rather than a
@@ -229,9 +229,9 @@ const LEGACY_CAMEL_CASE_FIELD_ALIASES: &[(&str, &str)] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PaddleInferenceBackend {
-    /// Native ONNX Runtime (requires the `paddle-ocr-ort` feature).
+    /// Native ONNX Runtime (requires the `ocr-paddle-ort` feature).
     Ort,
-    /// Pure-Rust ONNX via `tract` (requires the `paddle-ocr-tract` feature).
+    /// Pure-Rust ONNX via `tract` (requires the `ocr-paddle-tract` feature).
     Tract,
 }
 

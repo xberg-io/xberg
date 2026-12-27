@@ -17,7 +17,7 @@ pub(crate) const MODEL_WAIT_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// The timeout error for a wait on a pooled model or its admission queue that outlasted
 /// [`MODEL_WAIT_TIMEOUT`].
-#[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))]
+#[cfg(any(feature = "classification-ort", feature = "captioning-ort"))]
 pub(crate) fn wait_timeout_error(waited: Duration) -> crate::XbergError {
     crate::XbergError::Timeout {
         elapsed_ms: u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),

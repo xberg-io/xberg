@@ -101,7 +101,7 @@ fn luma_decode_rejects_peak_when_rgba_source_alone_fits() {
     assert!(error.to_string().contains("live image-processing bytes"));
 }
 
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 #[test]
 fn pixel_capped_rgb_decode_admits_a_non_square_image_within_the_pixel_cap() {
     let image = decode_standard_rgb8_within_pixels(&grayscale_png(40, 10), 400).expect("400 pixels fit a 400 cap");
@@ -109,7 +109,7 @@ fn pixel_capped_rgb_decode_admits_a_non_square_image_within_the_pixel_cap() {
     assert_eq!(image.get_pixel(0, 0).0, [127, 127, 127]);
 }
 
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 #[test]
 fn pixel_capped_rgb_decode_refuses_an_image_over_the_pixel_cap() {
     let error = decode_standard_rgb8_within_pixels(&grayscale_png(40, 10), 399).expect_err("400 pixels exceed 399");

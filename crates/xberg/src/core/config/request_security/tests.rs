@@ -178,7 +178,7 @@ const OPERATOR_OWNED_OCR_ENGINE_FIELDS: &[&str] = &[
     "/backend_options/model/accelerator",
 ];
 
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 const FORBIDDEN_CRAWL_FIELDS: &[&str] = &[
     "/danger_accept_invalid_certs",
     "/ssrf",
@@ -1302,7 +1302,7 @@ fn should_allow_null_operator_owned_fields_and_preset_models() {
 }
 
 #[test]
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 fn should_reject_each_operator_owned_crawl_field_without_leaking_its_value() {
     let mut dependency_fields = crawlberg::UNTRUSTED_CALLER_FORBIDDEN_FIELDS.to_vec();
     let mut expected_fields = FORBIDDEN_CRAWL_FIELDS.to_vec();
@@ -1331,7 +1331,7 @@ fn should_reject_each_operator_owned_crawl_field_without_leaking_its_value() {
 }
 
 #[test]
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 fn should_allow_null_operator_owned_crawl_fields_and_caller_owned_fields() {
     for pointer in FORBIDDEN_CRAWL_FIELDS {
         let config = serde_json::json!({
@@ -1353,7 +1353,7 @@ fn should_allow_null_operator_owned_crawl_fields_and_caller_owned_fields() {
 }
 
 #[test]
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 fn should_reject_caller_tls_verification_overrides_for_both_boolean_values() {
     for enabled in [false, true] {
         let config = serde_json::json!({
@@ -1369,7 +1369,7 @@ fn should_reject_caller_tls_verification_overrides_for_both_boolean_values() {
 }
 
 #[test]
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 fn should_preserve_operator_tls_verification_policy_for_both_config_surfaces() {
     for enabled in [false, true] {
         let mut operator = crate::ExtractionConfig::default();
@@ -1511,7 +1511,7 @@ fn vlm_run_setting_overrides() -> Vec<Value> {
         serde_json::json!({"ocr": {"tesseract_config": {"psm": 13}}}),
         serde_json::json!({"ocr": {"backend_options": {"source_region_recovery": true}}}),
     ];
-    if cfg!(feature = "layout-types") {
+    if cfg!(feature = "layout-detection-types") {
         overrides.extend([
             serde_json::json!({"layout": {}}),
             serde_json::json!({"layout": {"vlm_regions": {"table_prompt": "caller prompt"}}}),

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Runs the tests that the broad test cells skip. They enable
-# `full,formula-recognition,classification-onnx,bundle-tessdata-eng`, so a test behind another feature,
+# `full,formula-recognition,classification-ort,ocr-tesseract-bundled-eng`, so a test behind another feature,
 # or behind `not(feature = ...)`, never runs there; nor do `#[ignore]` tests or `xberg-cli`. Each leg names
 # tests that must report `ok`, so a renamed or re-gated test fails the leg instead of dropping out of it. ~keep
 set -euo pipefail
 
-leg="${1:?expected mcp-http, plan-regions, ocr-wasm, tract-parity, no-tokio, no-optional, captioning-onnx, ner-candle, prometheus, no-paddle-pdf, installed-tessdata or cli}"
+leg="${1:?expected mcp-http, plan-regions, ocr-wasm, tract-parity, no-tokio, no-optional, captioning-ort, ner-candle, prometheus, no-paddle-pdf, installed-tessdata or cli}"
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 
 log="$(mktemp)"
@@ -53,7 +53,7 @@ tract-parity)
   )
   # A missing model or page fails the test instead of skipping it. ~keep
   export XBERG_REQUIRE_TRACT_PARITY=1
-  xberg_test --no-default-features --features paddle-ocr-ort,paddle-ocr-tract,ort-bundled --lib -- \
+  xberg_test --no-default-features --features ocr-paddle-ort,ocr-paddle-tract,ort-bundled --lib -- \
     paddle_ocr::tract_parity::
   ;;
 no-tokio)
@@ -85,17 +85,17 @@ no-optional)
     should_keep_lossy_text_and_warning_without_eligible_charset
     should_warn_when_html_source_is_decoded_lossily
   )
-  xberg_test --features layout-types,office,xml --lib -- \
+  xberg_test --features layout-detection-types,office,xml --lib -- \
     doctor::tests:: forced_ocr_without_ocr_support should_warn_when should_decode_non_utf8_markup
-  xberg_test --features layout-types,office,xml \
+  xberg_test --features layout-detection-types,office,xml \
     --test layout_model_non_ort --test html_declared_charset --test issue_171_processing_warnings
   ;;
-captioning-onnx)
+captioning-ort)
   required=(
     staged_captioning_candidates_expose_the_files_the_adapter_loads
     pixel_capped_rgb_decode_refuses_an_image_over_the_pixel_cap
   )
-  xberg_test --features captioning-onnx --lib -- captioning::local:: extraction::image_decode::
+  xberg_test --features captioning-ort,ort-bundled --lib -- captioning::local:: extraction::image_decode::
   ;;
 ner-candle)
   required=(
@@ -118,7 +118,7 @@ no-paddle-pdf)
     discarded_automatic_ocr_preserves_the_native_photo_title_and_its_structure
     a_same_colour_native_title_does_not_replace_discarded_ocr
   )
-  xberg_test --no-default-features --features pdf,ocr,bundle-tessdata-eng --test pdf_discarded_noise_2312
+  xberg_test --no-default-features --features pdf,ocr,ocr-tesseract-bundled-eng --test pdf_discarded_noise_2312
   ;;
 installed-tessdata)
   # The `#[ignore]` tests that need the Khmer and German models installed on the host. ~keep
@@ -130,7 +130,7 @@ installed-tessdata)
     a_tall_german_scan_recovers_every_source_word_from_its_strips
   )
   export XBERG_REQUIRE_TESSDATA=1
-  xberg_test --no-default-features --features pdf,ocr,tokio-runtime,bundle-tessdata-eng \
+  xberg_test --no-default-features --features pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng \
     --test pdf_script_language_route_2536 --test pdf_wrong_script_tounicode_2830 \
     --test pdf_tall_scan_language_2502 -- --ignored
   ;;

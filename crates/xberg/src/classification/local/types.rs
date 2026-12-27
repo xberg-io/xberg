@@ -157,7 +157,7 @@ pub struct LocalClassificationOptions {
     pub cancel_token: Option<crate::cancellation::CancellationToken>,
 }
 
-#[cfg(feature = "classification-onnx")]
+#[cfg(feature = "classification-ort")]
 impl LocalNliModel {
     /// Descriptor for a staged evaluation candidate, selected from the canonical inventory at
     /// `precision`. The artifacts are not a supported preset and are not qualified.

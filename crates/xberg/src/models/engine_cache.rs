@@ -57,7 +57,7 @@ pub(crate) struct EngineCache<K, V> {
 
 impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     /// A cache with no bound on the number of resident engines.
-    #[cfg(any(test, all(not(target_arch = "wasm32"), feature = "candle-deepseek-ocr")))]
+    #[cfg(any(test, all(not(target_arch = "wasm32"), feature = "ocr-candle-deepseek")))]
     pub(crate) fn unbounded() -> Self {
         Self {
             inner: RwLock::new(LruCache::unbounded()),
@@ -142,7 +142,7 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     /// does not carry it as dead code.
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction"
@@ -153,7 +153,7 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
 
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction"
@@ -176,12 +176,12 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     /// Remove every engine. Returns the number removed.
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
         feature = "transcription",
-        feature = "ner-onnx"
+        feature = "ner-ort"
     ))]
     pub(crate) fn clear(&self) -> usize {
         self.clear_for_pid(fork_safety::current_pid())
@@ -189,12 +189,12 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
 
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
         feature = "transcription",
-        feature = "ner-onnx"
+        feature = "ner-ort"
     ))]
     fn clear_for_pid(&self, pid: u32) -> usize {
         let mut cache = self.write();
@@ -255,7 +255,7 @@ mod tests {
     use super::*;
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction"
@@ -328,8 +328,8 @@ mod tests {
         let mut limits = Vec::new();
         #[cfg(feature = "embeddings")]
         limits.push(("embeddings", crate::embeddings::resident_limit()));
-        #[cfg(feature = "static-embeddings")]
-        limits.push(("static-embeddings", crate::embeddings::static_resident_limit()));
+        #[cfg(feature = "embeddings-static")]
+        limits.push(("embeddings-static", crate::embeddings::static_resident_limit()));
         #[cfg(feature = "reranker")]
         limits.push(("reranker", crate::reranking::resident_limit()));
         #[cfg(feature = "sparse-embeddings")]
@@ -338,22 +338,22 @@ mod tests {
         limits.push(("late-interaction", crate::late_interaction::resident_limit()));
         #[cfg(feature = "chunking-tokenizers")]
         limits.push(("tokenizer", crate::chunking::tokenizer_cache::resident_limit()));
-        #[cfg(feature = "ner-onnx")]
+        #[cfg(feature = "ner-ort")]
         limits.push(("gliner", crate::text::ner::gline::resident_limit()));
         #[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
         limits.push(("candle-ner", crate::text::ner::candle::resident_limit()));
         #[cfg(feature = "transcription")]
         limits.push(("whisper", crate::extractors::transcription::resident_limit()));
-        #[cfg(feature = "candle-trocr")]
+        #[cfg(feature = "ocr-candle-trocr")]
         limits.push(("trocr", crate::candle_ocr::trocr_backend::resident_limit()));
-        #[cfg(feature = "candle-paddleocr-vl")]
+        #[cfg(feature = "ocr-candle-paddleocr-vl")]
         limits.push((
             "paddleocr-vl",
             crate::candle_ocr::paddleocr_vl_backend::resident_limit(),
         ));
-        #[cfg(all(feature = "candle-glm-ocr", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ocr-candle-glm", not(target_arch = "wasm32")))]
         limits.push(("glm-ocr", crate::candle_ocr::glm_ocr_backend::resident_limit()));
-        #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
         limits.push((
             "deepseek-ocr",
             crate::candle_ocr::deepseek_ocr_backend::resident_limit(),
@@ -532,7 +532,7 @@ mod tests {
     #[test]
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction"
@@ -552,7 +552,7 @@ mod tests {
     #[test]
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction"
@@ -570,7 +570,7 @@ mod tests {
     #[test]
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
@@ -649,7 +649,7 @@ mod tests {
     #[test]
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction"
@@ -689,7 +689,7 @@ mod tests {
         not(target_arch = "wasm32"),
         any(
             feature = "embeddings",
-            feature = "static-embeddings",
+            feature = "embeddings-static",
             feature = "reranker",
             feature = "sparse-embeddings",
             feature = "late-interaction"

@@ -1,4 +1,4 @@
-#![cfg(all(feature = "pdf", feature = "ocr", feature = "bundle-tessdata-eng"))]
+#![cfg(all(feature = "pdf", feature = "ocr", feature = "ocr-tesseract-bundled-eng"))]
 
 //! An English page whose Type0 `ToUnicode` map sends Latin letters to Arabic or Bengali code points
 //! and has one lost glyph: the script rule must not keep that layer, because the page's ink is

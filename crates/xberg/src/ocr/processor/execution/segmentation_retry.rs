@@ -1877,7 +1877,7 @@ mod tests {
 
     /// The top of an invoice: its heading lies inside the box of the one table, and no cell holds it.
     /// The whole route runs, so the test covers the processor's own call for the table.
-    #[cfg(feature = "bundle-tessdata-eng")]
+    #[cfg(feature = "ocr-tesseract-bundled-eng")]
     #[test]
     fn a_page_read_twice_prints_its_heading_once_beside_its_table() {
         use super::super::{ImageOcrPolicy, process_image_with_cache_and_policy};

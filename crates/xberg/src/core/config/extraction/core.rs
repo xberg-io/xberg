@@ -334,7 +334,7 @@ pub struct ExtractionConfig {
     /// in the markdown pipeline. For images, per-region OCR is performed with
     /// markdown formatting based on detected layout classes.
     /// The field exists in every build. Validation rejects it unless the build has
-    /// `layout-detection`, which runs inference, or the no-ORT `layout-types`.
+    /// `layout-detection`, which runs inference, or the no-ORT `layout-detection-types`.
     #[serde(default)]
     pub layout: Option<super::super::layout::LayoutDetectionConfig>,
 
@@ -1292,7 +1292,7 @@ impl ExtractionConfig {
             (
                 "layout",
                 "`layout-detection`",
-                cfg!(feature = "layout-types"),
+                cfg!(feature = "layout-detection-types"),
                 self.layout.is_some(),
             ),
             (
@@ -1313,7 +1313,7 @@ impl ExtractionConfig {
                 cfg!(any(feature = "keywords-yake", feature = "keywords-rake")),
                 self.keywords.is_some(),
             ),
-            #[cfg(any(feature = "url-ingestion", feature = "url-config-types"))]
+            #[cfg(any(feature = "url-ingestion", feature = "url-ingestion-types"))]
             (
                 "url.crawl.browser.endpoint",
                 "`url-ingestion-browser`",
@@ -1336,7 +1336,7 @@ impl ExtractionConfig {
     ///   `vlm_fallback` quality threshold.
     /// - `chunking`: `max_size` is non-zero and `overlap` is smaller than it.
     ///   `topic_threshold`, when set, is a finite `[0.0, 1.0]` value.
-    ///   `preset`, in a build with `embedding-presets`, names a known preset. The `batch_size` of
+    ///   `preset`, in a build with `embeddings-presets`, names a known preset. The `batch_size` of
     ///   `embedding`, `sparse_embedding` and `late_interaction` is non-zero, and so is
     ///   `embedding.dimensions` when set.
     /// - `max_concurrent_extractions`, when set, is non-zero.
@@ -1466,7 +1466,7 @@ impl ExtractionConfig {
                 validate_timeout_secs("chunking.late_interaction.embed_timeout_secs", late.embed_timeout_secs)?;
             }
 
-            #[cfg(feature = "embedding-presets")]
+            #[cfg(feature = "embeddings-presets")]
             if let Some(preset) = chunking.preset.as_deref()
                 && crate::embeddings::get_preset(preset).is_none()
             {
@@ -1519,14 +1519,14 @@ impl ExtractionConfig {
             validate_confidence(language_detection.min_confidence)?;
         }
 
-        #[cfg(feature = "layout-types")]
+        #[cfg(feature = "layout-detection-types")]
         if let Some(ref layout) = self.layout
             && let Some(confidence_threshold) = layout.confidence_threshold
         {
             validate_unit_interval("layout.confidence_threshold", confidence_threshold)?;
         }
 
-        #[cfg(feature = "layout-types")]
+        #[cfg(feature = "layout-detection-types")]
         if let Some(ref layout) = self.layout {
             layout.validate_backend()?;
         }
@@ -1534,7 +1534,7 @@ impl ExtractionConfig {
         // Layout detection produces headings, lists and table structure, and plaintext rendering
         // discards all of it. Reject the combination up front instead of paying for layout work
         // whose result cannot reach the output.
-        #[cfg(feature = "layout-types")]
+        #[cfg(feature = "layout-detection-types")]
         if self.layout.is_some() && self.output_format == OutputFormat::Plain {
             return Err(crate::XbergError::Validation {
                 message: "layout detection cannot produce plaintext output: plaintext discards the \
@@ -2030,7 +2030,7 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "layout-types", not(feature = "layout-detection")))]
+    #[cfg(all(feature = "layout-detection-types", not(feature = "layout-detection")))]
     #[test]
     fn pp_doclayout_v3_selection_is_rejected_without_the_ort_engine() {
         use crate::core::config::layout::{LayoutDetectionConfig, LayoutDetectionModel};
@@ -2427,7 +2427,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     #[test]
     fn should_reject_invalid_layout_confidence_threshold() {
         for confidence_threshold in [-0.1, 1.1, f32::NAN] {
@@ -2451,7 +2451,7 @@ mod tests {
 
     /// Plaintext rendering cannot carry headings, lists or tables, so a layout run would be
     /// discarded work. The combination is rejected before extraction starts.
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     #[test]
     fn should_reject_layout_with_plaintext_output() {
         let config = ExtractionConfig {
@@ -2467,7 +2467,7 @@ mod tests {
         assert!(error.to_string().contains("layout"), "unexpected message: {error}");
     }
 
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     #[test]
     fn should_accept_layout_with_markdown_output() {
         let config = ExtractionConfig {
@@ -2479,7 +2479,7 @@ mod tests {
         config.validate().expect("markdown keeps the layout structure");
     }
 
-    #[cfg(any(feature = "url-ingestion", feature = "url-config-types"))]
+    #[cfg(any(feature = "url-ingestion", feature = "url-ingestion-types"))]
     #[test]
     fn a_browser_endpoint_is_accepted_only_with_the_browser_feature() {
         let mut config = ExtractionConfig::default();
@@ -2997,7 +2997,7 @@ mod tests {
         );
     }
 
-    #[cfg(not(feature = "layout-types"))]
+    #[cfg(not(feature = "layout-detection-types"))]
     #[test]
     fn should_reject_the_layout_section_without_its_feature() {
         let config: ExtractionConfig =

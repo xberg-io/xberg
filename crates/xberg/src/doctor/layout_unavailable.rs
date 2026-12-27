@@ -4,8 +4,8 @@ use super::DoctorCheck;
 use crate::core::config::ExtractionConfig;
 
 pub(super) fn probe_layout(config: &ExtractionConfig) -> Vec<DoctorCheck> {
-    // Without `layout-types` the config cannot even express layout detection.
-    #[cfg(not(feature = "layout-types"))]
+    // Without `layout-detection-types` the config cannot even express layout detection.
+    #[cfg(not(feature = "layout-detection-types"))]
     {
         let _ = config;
         vec![DoctorCheck::skip(
@@ -13,7 +13,7 @@ pub(super) fn probe_layout(config: &ExtractionConfig) -> Vec<DoctorCheck> {
             "layout detection configuration is not available in this build",
         )]
     }
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     {
         if config.layout.is_none() {
             return vec![DoctorCheck::skip("layout", "layout detection is not configured")];
@@ -21,7 +21,7 @@ pub(super) fn probe_layout(config: &ExtractionConfig) -> Vec<DoctorCheck> {
         #[cfg(target_arch = "wasm32")]
         let reason = "layout inference is not available on wasm32";
         #[cfg(all(not(target_arch = "wasm32"), not(layout_detection)))]
-        let reason = "layout detection is not compiled in (enable `layout-detection` or `layout-tract`)";
+        let reason = "layout detection is not compiled in (enable `layout-detection` or `layout-detection-tract`)";
         vec![DoctorCheck::fail("layout", reason)]
     }
 }

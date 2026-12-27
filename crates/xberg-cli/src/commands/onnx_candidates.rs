@@ -79,7 +79,7 @@ impl CandidateSummary {
 }
 
 /// Parse the only implemented backend. A different value is an explicit error, not a fallback.
-#[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
+#[cfg(any(feature = "captioning-ort", feature = "classification-ort"))]
 pub fn parse_backend(value: Option<&str>, feature: &str) -> Result<&'static str> {
     match value.unwrap_or("onnx_cpu") {
         "onnx_cpu" => Ok("onnx_cpu"),
@@ -90,7 +90,7 @@ pub fn parse_backend(value: Option<&str>, feature: &str) -> Result<&'static str>
     }
 }
 
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 pub fn parse_captioning_precision(value: Option<&str>) -> Result<xberg::captioning::local::LocalCaptioningPrecision> {
     use xberg::captioning::local::LocalCaptioningPrecision;
     match value.unwrap_or("quantized") {
@@ -103,7 +103,7 @@ pub fn parse_captioning_precision(value: Option<&str>) -> Result<xberg::captioni
     }
 }
 
-#[cfg(feature = "classification-onnx")]
+#[cfg(feature = "classification-ort")]
 pub fn parse_classification_precision(
     value: Option<&str>,
 ) -> Result<xberg::classification::local::LocalClassificationPrecision> {
@@ -118,7 +118,7 @@ pub fn parse_classification_precision(
     }
 }
 
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 fn captioning_precision_label(precision: xberg::captioning::local::LocalCaptioningPrecision) -> &'static str {
     use xberg::captioning::local::LocalCaptioningPrecision;
     match precision {
@@ -127,7 +127,7 @@ fn captioning_precision_label(precision: xberg::captioning::local::LocalCaptioni
     }
 }
 
-#[cfg(feature = "classification-onnx")]
+#[cfg(feature = "classification-ort")]
 fn classification_precision_label(
     precision: xberg::classification::local::LocalClassificationPrecision,
 ) -> &'static str {
@@ -138,7 +138,7 @@ fn classification_precision_label(
     }
 }
 
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 fn captioning_format_label(format: xberg::captioning::local::LocalCaptioningFormat) -> &'static str {
     use xberg::captioning::local::LocalCaptioningFormat;
     match format {
@@ -147,7 +147,7 @@ fn captioning_format_label(format: xberg::captioning::local::LocalCaptioningForm
     }
 }
 
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 fn captioning_backend_label(backend: xberg::captioning::local::LocalCaptioningBackend) -> &'static str {
     use xberg::captioning::local::LocalCaptioningBackend;
     match backend {
@@ -155,7 +155,7 @@ fn captioning_backend_label(backend: xberg::captioning::local::LocalCaptioningBa
     }
 }
 
-#[cfg(feature = "classification-onnx")]
+#[cfg(feature = "classification-ort")]
 fn classification_backend_label(backend: xberg::classification::local::LocalClassificationBackend) -> &'static str {
     use xberg::classification::local::LocalClassificationBackend;
     match backend {
@@ -163,7 +163,7 @@ fn classification_backend_label(backend: xberg::classification::local::LocalClas
     }
 }
 
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 fn captioning_state_label(state: xberg::captioning::local::LocalCaptioningArtifactState) -> &'static str {
     use xberg::captioning::local::LocalCaptioningArtifactState;
     match state {
@@ -173,7 +173,7 @@ fn captioning_state_label(state: xberg::captioning::local::LocalCaptioningArtifa
     }
 }
 
-#[cfg(feature = "classification-onnx")]
+#[cfg(feature = "classification-ort")]
 fn classification_state_label(state: xberg::classification::local::LocalClassificationArtifactState) -> &'static str {
     use xberg::classification::local::LocalClassificationArtifactState;
     match state {
@@ -183,7 +183,7 @@ fn classification_state_label(state: xberg::classification::local::LocalClassifi
     }
 }
 
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 fn captioning_artifacts(artifacts: Vec<xberg::captioning::local::LocalCaptioningArtifact>) -> Vec<ArtifactSummary> {
     artifacts
         .into_iter()
@@ -196,7 +196,7 @@ fn captioning_artifacts(artifacts: Vec<xberg::captioning::local::LocalCaptioning
         .collect()
 }
 
-#[cfg(feature = "classification-onnx")]
+#[cfg(feature = "classification-ort")]
 fn classification_artifacts(
     artifacts: Vec<xberg::classification::local::LocalClassificationArtifact>,
 ) -> Vec<ArtifactSummary> {
@@ -212,7 +212,7 @@ fn classification_artifacts(
 }
 
 /// Offline report for one captioning candidate. Never downloads.
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 pub fn captioning_report(
     id: &str,
     precision: xberg::captioning::local::LocalCaptioningPrecision,
@@ -238,7 +238,7 @@ pub fn captioning_report(
 }
 
 /// Offline report for one classification candidate. Never downloads.
-#[cfg(feature = "classification-onnx")]
+#[cfg(feature = "classification-ort")]
 pub fn classification_report(
     id: &str,
     precision: xberg::classification::local::LocalClassificationPrecision,
@@ -313,17 +313,17 @@ pub fn append_doctor_checks(report: &mut xberg::DoctorReport, summaries: &[Candi
 /// Candidate selection for staging and preparation.
 #[derive(Debug, Default)]
 pub struct StageSelection {
-    #[cfg(feature = "captioning-onnx")]
+    #[cfg(feature = "captioning-ort")]
     pub captioning_model: Option<String>,
-    #[cfg(feature = "captioning-onnx")]
+    #[cfg(feature = "captioning-ort")]
     pub captioning_precision: Option<String>,
-    #[cfg(feature = "captioning-onnx")]
+    #[cfg(feature = "captioning-ort")]
     pub captioning_backend: Option<String>,
-    #[cfg(feature = "classification-onnx")]
+    #[cfg(feature = "classification-ort")]
     pub classification_model: Option<String>,
-    #[cfg(feature = "classification-onnx")]
+    #[cfg(feature = "classification-ort")]
     pub classification_precision: Option<String>,
-    #[cfg(feature = "classification-onnx")]
+    #[cfg(feature = "classification-ort")]
     pub classification_backend: Option<String>,
 }
 
@@ -332,11 +332,11 @@ impl StageSelection {
     pub fn is_empty(&self) -> bool {
         #[allow(unused_mut)]
         let mut empty = true;
-        #[cfg(feature = "captioning-onnx")]
+        #[cfg(feature = "captioning-ort")]
         {
             empty &= self.captioning_model.is_none();
         }
-        #[cfg(feature = "classification-onnx")]
+        #[cfg(feature = "classification-ort")]
         {
             empty &= self.classification_model.is_none();
         }
@@ -358,14 +358,14 @@ pub fn stage_and_prepare(
         .context("Failed to build a Tokio runtime for candidate preparation")?;
     runtime.block_on(async {
         let mut summaries = Vec::new();
-        #[cfg(feature = "captioning-onnx")]
+        #[cfg(feature = "captioning-ort")]
         if let Some(id) = selection.captioning_model.as_deref() {
             let backend = parse_backend(selection.captioning_backend.as_deref(), "captioning")?;
             debug_assert_eq!(backend, "onnx_cpu");
             let precision = parse_captioning_precision(selection.captioning_precision.as_deref())?;
             summaries.push(prepare_captioning(id, precision, cache_dir).await?);
         }
-        #[cfg(feature = "classification-onnx")]
+        #[cfg(feature = "classification-ort")]
         if let Some(id) = selection.classification_model.as_deref() {
             let backend = parse_backend(selection.classification_backend.as_deref(), "classification")?;
             debug_assert_eq!(backend, "onnx_cpu");
@@ -376,7 +376,7 @@ pub fn stage_and_prepare(
     })
 }
 
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 async fn prepare_captioning(
     id: &str,
     precision: xberg::captioning::local::LocalCaptioningPrecision,
@@ -426,7 +426,7 @@ async fn prepare_captioning(
     })
 }
 
-#[cfg(feature = "classification-onnx")]
+#[cfg(feature = "classification-ort")]
 async fn prepare_classification(
     id: &str,
     precision: xberg::classification::local::LocalClassificationPrecision,
@@ -478,7 +478,7 @@ async fn prepare_classification(
     })
 }
 
-#[cfg(all(test, any(feature = "captioning-onnx", feature = "classification-onnx")))]
+#[cfg(all(test, any(feature = "captioning-ort", feature = "classification-ort")))]
 mod tests {
     use super::*;
 
@@ -543,7 +543,7 @@ mod tests {
         assert!(!report.is_ok());
     }
 
-    #[cfg(feature = "captioning-onnx")]
+    #[cfg(feature = "captioning-ort")]
     #[test]
     fn captioning_precision_and_backend_are_validated_explicitly() {
         assert_eq!(
@@ -564,7 +564,7 @@ mod tests {
         assert!(error.contains("Only onnx_cpu is implemented"), "{error}");
     }
 
-    #[cfg(feature = "classification-onnx")]
+    #[cfg(feature = "classification-ort")]
     #[test]
     fn classification_precision_defaults_to_the_only_usable_graph_set() {
         assert_eq!(

@@ -6,14 +6,14 @@
 //! produces coherent output.
 //!
 //! Run with:
-//! `cargo test -p xberg --features candle-glm-ocr --test glm_ocr_backend -- --ignored --nocapture`
+//! `cargo test -p xberg --features ocr-candle-glm --test glm_ocr_backend -- --ignored --nocapture`
 //!
 //! `glm_ocr_paired_keeps_hex_identifier_intact` additionally needs the `pdf` feature (it
 //! renders a synthetic PDF page to feed the backend):
-//! `cargo test -p xberg --features candle-glm-ocr,pdf --test glm_ocr_backend -- --ignored --nocapture`
+//! `cargo test -p xberg --features ocr-candle-glm,pdf --test glm_ocr_backend -- --ignored --nocapture`
 
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
-#![cfg(feature = "candle-glm-ocr")]
+#![cfg(feature = "ocr-candle-glm")]
 
 use xberg::candle_ocr::{GlmOcrBackend, glm_ocr_backend::LayoutMode};
 use xberg::core::config::OcrConfig;

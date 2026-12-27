@@ -1934,7 +1934,7 @@ jobs:
             # `windows-gnu-target` dependency. Adding a
             # new xberg-rb feature later means adding it here too whenever `windows-gnu-target`
             # (or its core feature) also carries it. ~keep
-            ruby_cargo_args: --no-default-features --features api,api-types,auto-rotate-types,captioning,chunking,chunking-tokenizers,classification,diff,embedding-presets,heuristics,html,keywords-rake,keywords-yake,late-interaction-presets,layout-types,liter-llm,markdown-footnotes,mcp,ocr,office,pdf,presets,quality,redaction,redaction-rehydrate,reranker-presets,sparse-embedding-presets,static-embeddings,svg,tokio-runtime,transcription-types,tree-sitter,url-config-types,url-ingestion,xml
+            ruby_cargo_args: --no-default-features --features api,api-types,auto-rotate-types,captioning,chunking,chunking-tokenizers,classification,diff,embeddings-presets,heuristics,html,keywords-rake,keywords-yake,late-interaction-presets,layout-detection-types,liter-llm,markdown-footnotes,mcp,ocr,office,pdf,presets,quality,redaction,redaction-rehydrate,reranker-presets,sparse-embeddings-presets,embeddings-static,svg,tokio-runtime,transcription-types,tree-sitter,url-ingestion-types,url-ingestion,xml
     steps:
       - uses: actions/checkout@v7
         with:
@@ -2459,7 +2459,7 @@ jobs:
           - {
               os: macos-26,
               target: aarch64-apple-darwin,
-              extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,api-compat,heic,candle-metal",
+              extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,api-compat,heic,ocr-candle-metal",
               order_file: false,
             }
           - { os: windows-2022, target: x86_64-pc-windows-msvc }

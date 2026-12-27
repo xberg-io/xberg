@@ -4,7 +4,7 @@
 //! - Network access to download models from HuggingFace
 //! - ONNX Runtime installed on the system
 //!
-//! Run with: `cargo test -p xberg --features paddle-ocr --test paddle_ocr_integration -- --ignored`
+//! Run with: `cargo test -p xberg --features ocr-paddle --test paddle_ocr_integration -- --ignored`
 //!
 //! Model-manager-level tests use only the public `ModelManager` surface
 //! (`new`, `ensure_all_models`, `manifest`) plus documented on-disk cache

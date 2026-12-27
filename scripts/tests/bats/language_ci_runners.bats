@@ -136,7 +136,7 @@ bundle install --jobs 4"
 	[ "$(grep -c '^live=1 stack=33554432 backtrace=' "$XBERG_WORK/cargo-env")" -eq 17 ]
 	[ "$(grep -c '^live=1 stack=33554432 backtrace=full$' "$XBERG_WORK/cargo-env")" -eq 5 ]
 	xberg_assert_output_contains 'JPEG recovery model tests expected 9, passed 9'
-	local features='full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng'
+	local features='full,api-compat,formula-recognition,classification-ort,ocr-tesseract-bundled-eng'
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --lib --benches --verbose" "$XBERG_TRACE"
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --test only-case --verbose" "$XBERG_TRACE"
 	refute_trace_pattern '-p xberg --features [^ ]+ --all-targets'
@@ -156,7 +156,7 @@ bundle install --jobs 4"
 	xberg_assert_status 0
 	xberg_assert_output_contains 'integration-test targets: 2 (chunks of 1)'
 	[ "$(grep -c '^cargo test ' "$XBERG_TRACE")" -eq 17 ]
-	local features='full-no-candle,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng'
+	local features='full-no-candle,api-compat,formula-recognition,classification-ort,ocr-tesseract-bundled-eng'
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --lib --benches --verbose" "$XBERG_TRACE"
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --test first-case --verbose" "$XBERG_TRACE"
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --test second_case --verbose" "$XBERG_TRACE"

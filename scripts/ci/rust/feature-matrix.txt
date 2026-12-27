@@ -10,7 +10,7 @@
 pdf
 pdf,ocr-pipeline
 pdf,ocr-pipeline,tokio-runtime name=pdf-ocr-pipeline-tokio
-sceptre-ocr-ort ort
+ocr-sceptre-ort ort
 no-ort-target
 formats-no-heic
 # Lints test targets without Tokio, so a fixture constant gated wider than its callers fails (#2281). ~keep
@@ -24,15 +24,15 @@ server ort system-deps
 mobile system-deps
 office
 office,ocr system-deps
-ocr,static-embeddings system-deps
+ocr,embeddings-static system-deps
 api,tokio-runtime
 tokio-runtime,pdf,layout-detection ort
-classification-onnx ort
-captioning-onnx ort
+classification-ort,ort-bundled ort name=classification-ort
+captioning-ort,ort-bundled ort name=captioning-ort
 transcription ort
 formula-recognition,pdf ort
 ocr,auto-rotate-tract system-deps
-layout-tract
-# The opt-in features that `full` leaves out and that build on the Linux runner. Not here: `candle-accelerate`
-# and `sceptre-ocr-candle-metal` need macOS, `sceptre-ocr-candle-cuda` needs nvcc and `candle-mkl` needs MKL. ~keep
-full,plan-regions,url-ingestion-browser,ner-candle,sceptre-ocr-candle,cuda,tensorrt,tesseract-dynamic,profiling ort system-deps name=full-opt-in
+layout-detection-tract
+# The opt-in features that `full` leaves out and that build on the Linux runner. Not here: `ocr-candle-accelerate`
+# and `ocr-sceptre-candle-metal` need macOS, `ocr-sceptre-candle-cuda` needs nvcc and `ocr-candle-mkl` needs MKL. ~keep
+full,plan-regions,url-ingestion-browser,ner-candle,ocr-sceptre-candle,ort-cuda,ort-tensorrt,ocr-tesseract-dynamic,profiling ort system-deps name=full-opt-in

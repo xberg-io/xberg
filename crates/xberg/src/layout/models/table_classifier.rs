@@ -82,7 +82,7 @@ impl TableClassifier {
     /// The session (with its `GraphOptimizationLevel::All` config, thread budget,
     /// execution-provider selection, and CPU-only fallback) is built by the
     /// [`crate::inference`] seam's default backend, so this works on either engine:
-    /// the ORT-backed `layout-detection` feature or the pure-Rust `layout-tract` variant.
+    /// the ORT-backed `layout-detection` feature or the pure-Rust `layout-detection-tract` variant.
     pub fn from_file(
         path: &str,
         accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
