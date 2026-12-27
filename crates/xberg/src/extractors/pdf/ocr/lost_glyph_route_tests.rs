@@ -540,3 +540,40 @@ fn should_keep_the_native_text_for_lost_symbol_glyphs_outside_the_page_boundarie
         assert!(decision.failing_pages.is_empty(), "{garbage:?}");
     }
 }
+
+/// A lost trailing digit of an amount in a table column routes to OCR whatever the column title is
+/// called and whether it is capitalized: the header makes the rows a table, so the marker after the
+/// decimal digits is content, not a degree sign. ~keep
+#[test]
+fn should_route_lost_amount_tail_digits_under_any_header() {
+    let thresholds = OcrQualityThresholds::default();
+    for title in ["Amount", "amount", "Pieces", "Stock", "Rating", "Anzahl"] {
+        let mut text = format!("Item Shelf Team {title}\n");
+        for row in 0..24 {
+            text.push_str(&format!("valves B{} Harbour 30.7\u{FFFD}\n", 10 + row));
+        }
+        let stats = NativeTextStats::compute(&text, &thresholds);
+        assert_eq!(stats.isolated_garbage_char_count, 24, "{title}");
+        assert!(stats.broken_word_count >= 2, "{title}");
+        let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+        assert!(decision.fallback, "lost amount tail digits must reach OCR ({title})");
+    }
+}
+
+/// A column of single lost digits routes to OCR under a lowercase or non-English header too, since
+/// a table header row identifies the column without matching a list of English words. ~keep
+#[test]
+fn should_route_lost_single_digit_column_under_any_header() {
+    let thresholds = OcrQualityThresholds::default();
+    for title in ["Count", "count", "Pieces", "Stock", "Rating", "Anzahl"] {
+        let mut text = format!("Item Shelf Team {title}\n");
+        for row in 0..24 {
+            text.push_str(&format!("valves B{} Harbour \u{FFFD}\n", 10 + row));
+        }
+        let stats = NativeTextStats::compute(&text, &thresholds);
+        assert_eq!(stats.isolated_garbage_char_count, 24, "{title}");
+        assert_eq!(stats.whole_word_garbage_char_count, 0, "{title}");
+        let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+        assert!(decision.fallback, "lost single digit column must reach OCR ({title})");
+    }
+}
