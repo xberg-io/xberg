@@ -4,6 +4,9 @@ mod placed_read;
 #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
 #[path = "pipeline/sparse_glyph_read.rs"]
 mod sparse_glyph_read;
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[path = "pipeline/textless_pages.rs"]
+mod textless_pages;
 
 #[cfg(all(
     feature = "pdf",
@@ -1211,20 +1214,6 @@ struct MixedOcrPageSelection<'a> {
     hidden_layer_backend: Option<std::sync::Arc<dyn crate::plugins::OcrBackend>>,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     single_native_type0_page: Option<&'a str>,
-}
-
-#[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
-impl MixedOcrPageSelection<'_> {
-    /// Whether the native lines of a page read without its glyphs go back by position. A page kept for its
-    /// native script has its own rule.
-    fn is_joined_by_place(&self, page: u32) -> bool {
-        self.textless.contains(&page) && !self.native_script.contains(&page)
-    }
-
-    fn joined_by_place(&self) -> Vec<u32> {
-        let joined = |page: &u32| self.is_joined_by_place(*page);
-        self.textless.iter().copied().filter(joined).collect()
-    }
 }
 
 #[cfg(all(test, feature = "ocr", feature = "pdf"))]
@@ -6081,33 +6070,6 @@ impl MixedOcrContext<'_> {
         })
     }
 
-    /// The `layer` of a page without the hidden lines that a table of its read prints. The whole layer when a
-    /// text of the page paints.
-    fn lines_no_table_prints<'t>(&self, page_number: u32, layer: &'t str) -> std::borrow::Cow<'t, str> {
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        if let Some(document) = self.structured_ocr_pages.get(&page_number)
-            && !document.tables.is_empty()
-            && super::VisibleRasterProof::paints_no_text(&self.render_doc, page_number.saturating_sub(1) as usize)
-        {
-            let mut printed = super::hidden_layer::printed_by_a_cell(&document.tables);
-            let lines: Vec<&str> = layer.lines().filter(|line| !printed(line)).collect();
-            return lines.join("\n").into();
-        }
-        #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
-        let _ = page_number;
-        layer.into()
-    }
-
-    /// The factors from the raster pixels of this page's paragraphs to page points.
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    fn ocr_scale(&self, page_number: u32) -> Option<(f32, f32)> {
-        let Some(&(width_px, height_px)) = self.ocr_raster_by_page.get(&page_number) else {
-            return Some((1.0, 1.0));
-        };
-        let (width_pt, height_pt) = page_dimensions_pt(&self.render_doc, page_number.saturating_sub(1) as usize);
-        (width_px > 0 && height_px > 0).then(|| (width_pt / width_px as f32, height_pt / height_px as f32))
-    }
-
     /// The MediaBox corner of a page in PDF user space.
     fn page_corner(&self, page_number: u32) -> (f32, f32) {
         PageBoxPt::from_pdf(&self.render_doc, page_number.saturating_sub(1) as usize).corner()
@@ -9675,16 +9637,6 @@ impl<'a> MergeGeometrySession<'a> {
             }
         }
         Ok(super::document::page_line_boxes(&segments, paragraphs, scale))
-    }
-
-    /// The MediaBox of a page and its `/Rotate`, when the document is open.
-    fn page_box(&self, page_number: u32) -> Option<(super::rendering::PageBoxPt, i32)> {
-        let doc = &self.document.as_ref()?.as_ref()?.doc;
-        let index = (page_number as usize).checked_sub(1)?;
-        Some((
-            super::rendering::PageBoxPt::from_pdf(doc, index),
-            doc.get_page_rotation(index).ok()?,
-        ))
     }
 
     /// The segments of the page's text layer in the user space of the page. `None` when they cannot be read,
