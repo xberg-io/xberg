@@ -65,22 +65,39 @@ struct Step {
 /// The words of a slanted line all have the box of the line, which does not tell beside which value a
 /// sign stands. A sign takes a copy in such a box only between the same words. ~keep
 pub(super) fn copies_of(read: &[ReadWord<'_>], layer: &[&LayerWord]) -> Option<Vec<Option<usize>>> {
+    let allowed = vec![true; layer.len()];
+    copies_of_allowed(read, layer, &allowed)
+}
+
+/// [`copies_of`] where only the copies `allowed` prints may be chosen. The whole `layer` is still
+/// seen by the neighbor and box checks, so a word the output leaves out still tells which words
+/// stand beside a sign. ~keep
+pub(super) fn copies_of_allowed(
+    read: &[ReadWord<'_>],
+    layer: &[&LayerWord],
+    allowed: &[bool],
+) -> Option<Vec<Option<usize>>> {
     let by_key = by_key(layer);
     let stand_in_one_line = |one: &ReadWord<'_>, other: &ReadWord<'_>| one.line == other.line;
-    let copies_for = |index: usize| by_key.get(read[index].key).map_or(&[][..], Vec::as_slice);
+    let copies_for = |index: usize| -> Vec<usize> {
+        by_key.get(read[index].key).map_or_else(Vec::new, |copies| {
+            copies.iter().copied().filter(|&copy| allowed[copy]).collect()
+        })
+    };
     let can_take = |index: usize, copy: usize| {
-        is_word(read[index].key)
-            || !shares_its_box(layer, copy)
-            || has_the_same_neighbors(read, layer, index, copy, stand_in_one_line)
+        allowed[copy]
+            && (is_word(read[index].key)
+                || !shares_its_box(layer, copy)
+                || has_the_same_neighbors(read, layer, index, copy, stand_in_one_line))
     };
 
     let mut copies = vec![None; read.len()];
     let mut is_taken = vec![false; layer.len()];
     let nearest_for = |index: usize| {
-        let copies = copies_for(index).iter().copied();
+        let copies = copies_for(index);
         nearest(
             &read[index],
-            copies.filter(|copy| can_take(index, *copy)).collect(),
+            copies.into_iter().filter(|copy| can_take(index, *copy)).collect(),
             layer,
         )
     };
@@ -128,11 +145,11 @@ pub(super) fn copies_of(read: &[ReadWord<'_>], layer: &[&LayerWord]) -> Option<V
                     }
                 })
         };
-        let own = copies_for(index).iter().copied().find(|copy| {
-            !is_taken[*copy]
-                && lies_at(layer[*copy], &word.place)
-                && can_take(index, *copy)
-                && moved_like_the_run_beside_it(*copy)
+        let own = copies_for(index).into_iter().find(|&copy| {
+            !is_taken[copy]
+                && lies_at(layer[copy], &word.place)
+                && can_take(index, copy)
+                && moved_like_the_run_beside_it(copy)
         });
         if let Some(copy) = own {
             copies[index] = own;
@@ -160,15 +177,26 @@ fn pairs(read: &[ReadWord<'_>], by_key: &Copies<'_>) -> Option<usize> {
 /// so it does not tell where one of them stands. A word takes any copy in the box. A sign belongs to the
 /// value beside it, so the words beside its copy must be the words beside it in the read. ~keep
 pub(super) fn copies_in_line_boxes(read: &[ReadWord<'_>], layer: &[&LayerWord]) -> Option<Vec<Option<usize>>> {
+    let allowed = vec![true; layer.len()];
+    copies_in_line_boxes_allowed(read, layer, &allowed)
+}
+
+/// [`copies_in_line_boxes`] where only the copies `allowed` prints may be chosen. ~keep
+pub(super) fn copies_in_line_boxes_allowed(
+    read: &[ReadWord<'_>],
+    layer: &[&LayerWord],
+    allowed: &[bool],
+) -> Option<Vec<Option<usize>>> {
     let by_key = by_key(layer);
     pairs(read, &by_key)?;
     let stand_in_one_line = |one: &ReadWord<'_>, other: &ReadWord<'_>| one.place == other.place;
     let mut is_taken = vec![false; layer.len()];
     let copies = read.iter().enumerate().map(|(index, word)| {
-        let own = by_key.get(word.key).into_iter().flatten().copied().find(|copy| {
-            !is_taken[*copy]
-                && lies_at(layer[*copy], &word.place)
-                && (is_word(word.key) || has_the_same_neighbors(read, layer, index, *copy, stand_in_one_line))
+        let own = by_key.get(word.key).into_iter().flatten().copied().find(|&copy| {
+            allowed[copy]
+                && !is_taken[copy]
+                && lies_at(layer[copy], &word.place)
+                && (is_word(word.key) || has_the_same_neighbors(read, layer, index, copy, stand_in_one_line))
         });
         if let Some(copy) = own {
             is_taken[copy] = true;
