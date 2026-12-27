@@ -316,6 +316,72 @@ folder, also those that it does not need, so the next run has them too.
 It takes a PDF or an image for a scan by its extension (`SCAN_EXT`), because it runs no extraction. A second call
 goes on where the first stopped. It reads a scan again when the file, the rules, the version or the language changed.
 
+#### Documents with private names
+
+`corpus-baseline-private.py` runs the word check on documents whose names and words must not reach a log. It takes the
+commands `run`, `readings` and `merge` with the same arguments. Start it with `python3 -I`.
+
+```bash
+python3 -I scripts/ci/corpus-baseline-private.py run --manifest manifest.json --root documents --exe xberg \
+  --reference reference --require-reference --out out --shard 0/2 --commit "$GITHUB_SHA"
+```
+
+It prints one word and nothing else. Everything that the check prints goes to `private.log` in `--out`.
+
+| word    | exit code | meaning                                         |
+| ------- | --------- | ----------------------------------------------- |
+| `PASS`  | 0         | no finding                                      |
+| `FAIL`  | 1         | at least one finding                            |
+| `ERROR` | 2         | the arguments are wrong, or there is no `--out` |
+| `ERROR` | 3         | any other error                                 |
+
+`summary.json` in `--out` holds no word of a document. After an error the file does not exist.
+
+```json
+{
+  "schema": 1,
+  "shard": "0/2",
+  "commit": "<40 characters>",
+  "documents": 3,
+  "read": 3,
+  "result": "FAIL",
+  "findings": [{ "id": "p1-aaaaaaaaaa", "kind": "LOST", "count": 2 }]
+}
+```
+
+- A document has one entry, also with more than one finding. The first of these kinds that it has stands in it: `LOST`,
+  `REPEATED`, `UNREAD-SCAN`, `GREW`, `STATUS`, `INCOMPLETE`, `CHANGED`, `MISSING`, `STALE`. `count` is the number of lost
+  words for `LOST`, else 1.
+- `GREW` stands only in a private run. The text of the document is more than 30% longer than in the reference, and no
+  independent reading can judge the new text. A DOCX has no such reading, and a scan has none for a page that
+  Tesseract cannot read. The document can print its text twice, or the extractor can now read more of it. A person
+  compares the output with the document. If the new text is right, accept it with a ledger line as for a repeat, or
+  take the lists of the run as the next reference. If text stands there twice, it is a fault of the extractor.
+- `UNREAD`, `EMPTY`, `THIN`, `SHRUNK` and `FORMAT` are findings on the whole run. Their `id` is `null`.
+- `merge` joins the summaries of all shards, `0/N` to `N-1/N`. If a shard is missing, double or of another commit, it
+  ends with an error. Each shard names a document that left the manifest, and the joined summary names it once.
+- A run accepts a loss only from the file of `--ledger`. It does not read the public ledger.
+- A run with no reference compares nothing and passes. `--require-reference` makes that an error.
+- `report` refuses the folder of a private run.
+- Another user can read `--out`: the files have the mode 0644 and the folders 0755. A link, a pipe, a file over 256 MB, or
+  a name with other characters than letters, digits, `.`, `_` and `-` is an error.
+
+`--manifest` names the list of the documents. No git folder and no lock file is needed.
+
+```json
+{
+  "schema": 1,
+  "documents": [
+    { "id": "p1-aaaaaaaaaa", "extension": "pdf", "type": "application/pdf", "size": 1000, "sha256": "<64 characters>" }
+  ]
+}
+```
+
+The file of a document is `<root>/<id>.<extension>`. An id is `p`, a number, `-` and 10 lower-case letters or digits. A
+file that is not there gives `MISSING`, and one of another size or hash gives `CHANGED`. The run does not read it. Two rows
+with the same id or the same hash, or a row with a field that is missing or wrong, end the run with an error that names
+only the number of the row.
+
 #### Numbers
 
 A word has no sign and no separator, so the words of `-5.40`, `5.40` and `5,40` are the same. The run therefore also
@@ -369,7 +435,10 @@ that commit can be older than the run that wrote `since/`.
 
 #### What the check does not see
 
-- The order of the text. A document whose halves change places passes.
+- The order of the text. A document whose halves change places passes, and so does one where two amounts change
+  places.
+- A repeat of up to 30% of the text. A document that prints 5 of its 20 lines twice passes.
+- A repeat in a document with no independent reading, such as a DOCX. Only a private run reports it, as `GREW`.
 - A lost word of a scanned page in a PDF that has a text layer of 10 or more words: the layer is its reading.
 - A fault of Tesseract itself, because the extractor uses it too.
 

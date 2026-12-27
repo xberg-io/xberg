@@ -30,7 +30,7 @@ The step that joins the shards stops when a shard holds fewer rows than its head
 | `numbers/<path>.tsv` | the numbers of the document as they are printed, in the form of `words/`; `unsigned ` stands before one with no sign and no separator, and `open ` before the second entry of one that follows a dash that is no sign |
 | `since/` | the lists of a later run, for the rules that the lists above do not serve; most references have none |
 | `commit.txt` | the commit of the run that wrote the lists |
-| `readings/<path>.json` | what Tesseract read on a scan that lost words or grew. Only the folder of a run has it, not the reference: the next run takes it with `--readings` (`scripts/ci/README.md`, "Stored readings") |
+| `readings/<path>.json` | what Tesseract read on a scan that lost words or grew. Only the folder of a run has it, not the reference: the next run takes it with `--readings` (`scripts/ci/README.md`, "Stored readings")                        |
 
 `mime` is the `mime_type` that the CLI reports for the document, or `-` when the document does not read.
 A manifest of six cells, written before `mime` existed, still loads.
@@ -62,6 +62,7 @@ the text option values that the extractor prints (`scripts/ci/README.md`, "Which
 | `STATUS <path> baseline=ok now=<b>` | yes | the document read `ok` before and ends in `error` or `timeout` now |
 | `STALE <path>` | yes | the reference lists a document that the run does not read any more, for example a path added to `tooling.json` |
 | `MISSING <path>` | yes | a listed file is not on disk |
+| `CHANGED <path> ...`                                                                                        | yes           | only with `--manifest`: the file has another size or hash than the manifest says, so it is not read                                                                                                                                                                                                        |
 | `UNKNOWN <path> ...` | yes | the `--only` file names a document that neither the corpus nor the reference holds |
 | `INCOMPLETE <path>` | yes | the reference lists the document as `ok` and holds no word list for it, or its word list does not add up to the word total of the manifest |
 | `UNREAD only <n> of <m> documents read ok` | yes | the shard holds no document, or fewer than 90% of its documents read `ok` |

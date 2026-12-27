@@ -4,8 +4,8 @@ and the charset-normalizer package (scripts/ci/corpus-baseline/python-requiremen
 
   corpus-baseline.py run --exe E --root TD --out DIR [--reference DIR [--require-reference]] [--shard I/N] [--only F]
                          [--ledger F] [--jobs N] [--timeout S] [--retry-timeout S] [--retry-budget S] [--time-limit S]
-                         [--readings DIR] [--scan-limit S] [--ocr-language L]
-  corpus-baseline.py readings --root TD --out DIR [--only F] [--jobs N] [--ocr-language L]
+                         [--readings DIR] [--scan-limit S] [--ocr-language L] [--manifest F] [--commit SHA]
+  corpus-baseline.py readings --root TD --out DIR [--only F] [--jobs N] [--ocr-language L] [--manifest F]
   corpus-baseline.py merge --out DIR --commit SHA PART...
   corpus-baseline.py since --reference DIR --out DIR --commit SHA PART...
   corpus-baseline.py report --repo O/N --commit SHA --run-url URL [--limit N] [--pause S] [--expect N]
@@ -61,6 +61,9 @@ start, takes a complete one as it is and goes on with one that stops in the midd
 limit the run keeps every other finding. A scan that changed and that nothing confirms, because the time ended or a page
 failed, fails with `UNREAD-SCAN`, so the lists of the run never become the reference. `readings` reads every scan that
 has no other reading.
+
+`--manifest` names a JSON file that lists the documents, in place of the git folder and its lock file. `--private` is
+for `corpus-baseline-private.py`, which keeps the output of this script out of a log.
 """
 
 from __future__ import annotations
@@ -272,6 +275,16 @@ SCAN_EXT = frozenset(
 # public corpus the true repeats are above 0.34, and every other document is under 0.25. ~keep
 REPEAT_LIMIT = 0.3
 FINDINGS = "findings.json"
+# The documents of a private set have an id in place of a name. A finding is on one document or on the whole run; a
+# document has one entry in `summary.json`, of the first of its kinds in this order. ~keep
+SUMMARY = "summary.json"
+PRIVATE_SCHEMA = 1
+DOCUMENT_ID = re.compile(r"p[0-9]+-[a-z0-9]{10}")
+DOCUMENT_EXT = re.compile(r"[A-Za-z0-9]{1,16}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+COMMIT = re.compile(r"[0-9a-f]{40}")
+DOCUMENT_KINDS = ("LOST", "REPEATED", "UNREAD-SCAN", "GREW", "STATUS", "INCOMPLETE", "CHANGED", "MISSING", "STALE")
+WHOLE_RUN_KINDS = ("UNREAD", "EMPTY", "THIN", "SHRUNK", "FORMAT")
 # The reference and the run read the content at one output format: the config file names it, and the manifest of a
 # reference records it. Without it the default of the extractor moves the comparison. ~keep
 OUTPUT_FORMAT_LINE = re.compile(r"# output-format (\S+)")
@@ -1759,6 +1772,98 @@ def universe(root: Path, rules: dict[str, list[str]]) -> list[str]:
     return sorted(p for p in every if not is_tooling(p, rules))
 
 
+class Listed(NamedTuple):
+    """What a manifest says of one document."""
+
+    size: int
+    sha256: str
+
+
+def read_manifest(path: Path) -> dict[str, Listed]:
+    """The documents of a manifest, `<id>.<extension>` each. An error names the row and never what is in it."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        sys.exit("the manifest cannot be read as JSON")
+    rows = data.get("documents") if isinstance(data, dict) and data.get("schema") == PRIVATE_SCHEMA else None
+    if not isinstance(rows, list) or not rows:  # a run over no document would be green ~keep
+        sys.exit(f"the manifest is not of schema {PRIVATE_SCHEMA} with a list of documents")
+    listed: dict[str, Listed] = {}
+    ids: set[str] = set()
+    hashes: set[str] = set()
+    forms = {"id": DOCUMENT_ID, "extension": DOCUMENT_EXT, "sha256": SHA256, "type": re.compile(r".+")}
+    for n, row in enumerate(rows, 1):
+        if not isinstance(row, dict) or type(row.get("size")) is not int or row["size"] < 0:
+            sys.exit(f"row {n} of the manifest is not a document with a size")
+        for field, form in forms.items():
+            if not isinstance(row.get(field), str) or not form.fullmatch(row[field]):
+                sys.exit(f"row {n} of the manifest has no valid {field}")
+        if row["id"] in ids or row["sha256"] in hashes:
+            sys.exit(f"row {n} of the manifest has the id or the hash of an earlier row")
+        ids.add(row["id"])
+        hashes.add(row["sha256"])
+        listed[f"{row['id']}.{row['extension']}"] = Listed(row["size"], row["sha256"])
+    return listed
+
+
+def changed_files(root: Path, files: list[str], listed: dict[str, Listed]) -> list[str]:
+    """The files that are not the ones of the manifest: another size, or the same size and another hash."""
+    return [
+        f for f in files if (root / f).stat().st_size != listed[f].size or file_digest(root / f) != listed[f].sha256
+    ]
+
+
+def summary_entries(found: list[str]) -> list[Record]:
+    """The id, the kind and the count of each finding, with no word. A finding of another form ends the run."""
+    lines: dict[str, dict[str, list[str]]] = {}
+    whole = []
+    for line in found:
+        kind, name = [*line.split(), ""][:2]
+        doc, _, ext = name.partition(".")
+        if kind in WHOLE_RUN_KINDS:
+            whole.append({"id": None, "kind": kind, "count": 1})
+        elif kind in DOCUMENT_KINDS and DOCUMENT_ID.fullmatch(doc) and DOCUMENT_EXT.fullmatch(ext):
+            lines.setdefault(doc, {}).setdefault(kind, []).append(line)
+        else:
+            sys.exit(f"the summary has no form for this finding: {line}")
+    entries = []
+    for doc, kinds in sorted(lines.items()):
+        kind = next(k for k in DOCUMENT_KINDS if k in kinds)
+        lost = sum(int(line.rsplit(" x", 1)[1]) for line in kinds[kind]) if kind == "LOST" else 1
+        entries.append({"id": doc, "kind": kind, "count": lost})
+    return [*entries, *whole]
+
+
+def write_summary(out: Path, head: Record, entries: list[Record]) -> int:
+    """Write `summary.json`; the return value is the exit code, 1 with a finding."""
+    result = "FAIL" if entries else "PASS"
+    data = {"schema": PRIVATE_SCHEMA, **head, "result": result, "findings": entries}
+    (out / SUMMARY).write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    return 1 if entries else 0
+
+
+def joined_entries(entries: list[Record]) -> list[Record]:
+    """One entry for each document. Every shard names a document that left the manifest, and one can name its new file."""
+    named: dict[str, Record] = {}
+    for entry in sorted((e for e in entries if e["id"]), key=lambda e: (e["id"], DOCUMENT_KINDS.index(e["kind"]))):
+        named.setdefault(entry["id"], entry)
+    return [*named.values(), *(e for e in entries if not e["id"])]
+
+
+def merge_summaries(a: argparse.Namespace) -> int:
+    """Join the summaries of all shards of a private run. A shard that is not there ends the merge."""
+    parts = [json.loads((part / SUMMARY).read_text(encoding="utf-8")) for part in a.parts]
+    count = len(parts)
+    shards = sorted(str(p["shard"]) for p in parts)
+    if shards != (["None"] if count == 1 and shards == ["None"] else sorted(f"{n}/{count}" for n in range(count))):
+        sys.exit(f"the parts are not all shards of one run: {shards}")
+    if {p["commit"] for p in parts} != {a.commit}:
+        sys.exit("a part is of another commit")
+    head = {"shard": None, "commit": a.commit}
+    head |= {key: sum(p[key] for p in parts) for key in ("documents", "read")}
+    return write_summary(a.out, head, joined_entries([entry for p in parts for entry in p["findings"]]))
+
+
 def gitlink(root: Path) -> str:
     done = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
     return done.stdout.strip() or "unknown"
@@ -2003,6 +2108,8 @@ def lists_in(folder: Path | None, rel: str) -> Lists | None:
 def shard_of(cost: dict[str, int], files: list[str], spec: str) -> list[str]:
     """Greedy longest-first assignment on the reference's cost column, so every shard holds about equal work."""
     index, count = (int(x) for x in spec.split("/"))
+    if not 0 <= index < count:
+        sys.exit(f"--shard {spec}: the shards of a run are 0/{count} to {count - 1}/{count}")
     load = [0] * count
     mine = []
     for f in sorted(files, key=lambda f: (-cost.get(f, 1), f)):
@@ -2308,6 +2415,7 @@ def grade_document(
     ledger: Ledger,
     read: Callable[[], tuple[str, str]],
     scan: Callable[[], ScanReading] | None,
+    private: bool = False,
 ) -> Grade:
     """Grade one document that reads ok against the reference (`old`) and the lists of the newer rules (`base`).
 
@@ -2315,6 +2423,7 @@ def grade_document(
     so a document that lost nothing and did not grow is not read. A loss that only Tesseract can confirm is a newer
     rule, so it is a loss against `base`, which can hold words that `old` lacks. A scan that Tesseract did not read to
     its end fails while a lost word is not confirmed: a green run would take that loss into the reference.
+    A `private` run also fails on growth that no reading can judge (`GREW`), so that a person looks at it.
     """
     accepted: list[str] = []
     lost = lost_words(f, old.words, now.words, (old.other, now.other), ledger, accepted)
@@ -2367,8 +2476,10 @@ def grade_document(
     elif tokens and not unsure:
         notes.append(f"UNCONFIRMED {f} reading={source}: {tokens} lost tokens, none counted")
     repeat_open = bool(grown and missing)  # a page that is not read can hold the text that stands there twice
+    judged = source != NO_READING and not missing
     if base and grown and source != NO_READING:
         share, was, is_now = repeated_share(base.words, now.words, reading), base.words.total(), now.words.total()
+        judged = judged or share > REPEAT_LIMIT
         if share > REPEAT_LIMIT and (f, "*", was, is_now) in ledger:
             accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
         elif share > REPEAT_LIMIT and missing:  # the page that is not read can hold the second copy itself
@@ -2378,6 +2489,12 @@ def grade_document(
         elif share > REPEAT_LIMIT:
             found.append(f"REPEATED {f} prints {share:.0%} of its text twice: {was} words before, {is_now} now")
             row = {**row, "twice": True} if row else regression_row(f, ref, first, "repeated", {})
+    if private and base and grown and not judged:
+        was, is_now = base.words.total(), now.words.total()
+        if (f, "*", was, is_now) in ledger:
+            accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
+        else:
+            found.append(f"GREW {f} no independent reading of the new text: {was} words before, {is_now} now")
     if repeat_open and row:
         row = {**row, "repeat_open": True}
     return Grade(found, notes, accepted, row, unread=bool(unsure) or repeat_open)
@@ -2483,6 +2600,7 @@ def judge(
             ledger=ledger,
             read=functools.partial(oracle_of, a.root, f, twins, plain=plain),
             scan=functools.partial(readings.text, f) if scanned else None,
+            private=a.private,
         )
         found += grade.found
         notes += grade.notes
@@ -2566,7 +2684,10 @@ def write_findings(
 
 
 def cmd_run(a: argparse.Namespace) -> int:
-    ledger = read_ledger(a.ledger)  # a malformed line ends the run before any document is read
+    if a.private and not a.manifest:
+        sys.exit("--private needs --manifest: only its ids can stand in the summary")
+    # the public ledger names no private document, so a private run without a ledger of its own accepts nothing ~keep
+    ledger = read_ledger(None if a.private and a.ledger == DEFAULT_LEDGER else a.ledger)
     output_format = run_output_format(a.config)
     if a.reference and a.reference.resolve() == a.out.resolve():
         sys.exit(
@@ -2577,7 +2698,8 @@ def cmd_run(a: argparse.Namespace) -> int:
         sys.exit(f"no reference lists in {a.reference}; run the write task first, or restore the folder")
     if ref is not None and (needed := missing_tool(a.reference, a.scan_limit)):
         sys.exit(needed)
-    everyone = universe(a.root, tooling_rules(a.tooling))
+    listed = read_manifest(a.manifest) if a.manifest else None
+    everyone = universe(a.root, tooling_rules(a.tooling)) if listed is None else sorted(listed)
     scope = {ln for ln in a.only.read_text(encoding="utf-8").split("\n") if ln} if a.only else None
     costs = {f: r["cost"] for f, r in (ref or {}).items()}
     # a reference document that left the corpus keeps its place in the split, so its leaving moves no other document
@@ -2588,6 +2710,8 @@ def cmd_run(a: argparse.Namespace) -> int:
     mine = [f for f in slot if f not in left]
     gone = missing_files(a.root, mine)
     mine = [f for f in mine if f not in gone]
+    changed = changed_files(a.root, mine, listed) if listed else []
+    mine = [f for f in mine if f not in changed]
     if a.retry_timeout is None:
         a.retry_timeout = 2 * a.timeout
     readings = Readings(a.root, a.readings, a.out / READINGS_DIR, limit=a.scan_limit, language=a.ocr_language)
@@ -2595,9 +2719,10 @@ def cmd_run(a: argparse.Namespace) -> int:
     passes = max(1, a.noise_passes)
     begun = time.monotonic()
     runs = [run_all(a, mine, ref, begun, passes - n - 1) for n in range(passes)]
-    noisy = write_lists(a.out, mine, runs, gitlink(a.root), len(everyone), output_format=output_format)
+    pin = file_digest(a.manifest) if a.manifest else gitlink(a.root)
+    noisy = write_lists(a.out, mine, runs, pin, len(everyone), output_format=output_format)
     rows: list[Record] = []
-    found = [f"MISSING {f}" for f in gone]
+    found = [f"MISSING {f}" for f in gone] + [f"CHANGED {f} is not the file of the manifest" for f in changed]
     if scope is not None:
         found += [
             f"UNKNOWN {f} is in the --only file, and neither the corpus nor the reference holds it"
@@ -2638,6 +2763,9 @@ def cmd_run(a: argparse.Namespace) -> int:
     ok = sorted(f for f in mine if stable_core(runs, f)[0]["status"] == "ok" and f not in unread)
     write_findings(a, rows, found, ok, words_graded=ref is not None and word_comparability(a)[0])
     print(f"CHECKED {len(mine)} documents, {noisy} noisy, {len(found)} findings, lists in {a.out}")
+    if a.private:
+        head = {"shard": a.shard, "commit": a.commit, "documents": len(mine) + len(gone) + len(changed)}
+        return write_summary(a.out, {**head, "read": reads["ok"]}, summary_entries(found))
     return 1 if found else 0
 
 
@@ -2652,7 +2780,8 @@ def cmd_readings(a: argparse.Namespace) -> int:
             sys.exit(needed)
     if importlib.util.find_spec("charset_normalizer") is None:
         sys.exit(DETECTOR_HELP)
-    everyone = universe(a.root, tooling_rules(a.tooling))
+    listed = read_manifest(a.manifest) if a.manifest else None
+    everyone = universe(a.root, tooling_rules(a.tooling)) if listed is None else sorted(listed)
     chosen = set(everyone)
     if a.only:
         chosen = {ln for ln in a.only.read_text(encoding="utf-8").split("\n") if ln}
@@ -2661,6 +2790,8 @@ def cmd_readings(a: argparse.Namespace) -> int:
     files = [f for f in everyone if f in chosen and f.rsplit(".", 1)[-1].lower() in SCAN_EXT]
     if gone := missing_files(a.root, files):
         sys.exit(f"{len(gone)} scans are not on the disk, first {sorted(gone)[0]}")
+    if listed and (changed := changed_files(a.root, files, listed)):
+        sys.exit(f"{len(changed)} scans are not the files of the manifest, first {changed[0]}")
     twins = twins_of(everyone)
     readings = Readings(a.root, a.out, a.out, language=a.ocr_language)
 
@@ -2731,7 +2862,7 @@ def cmd_merge(a: argparse.Namespace) -> int:
     (a.out / "manifest.tsv").write_text("\n".join([*head, *sorted(rows)]) + "\n", encoding="utf-8")
     (a.out / "commit.txt").write_text(a.commit + "\n")
     print(f"MERGED {len(rows)} documents from {len(a.parts)} parts, commit {a.commit}")
-    return 0
+    return merge_summaries(a) if a.private else 0
 
 
 def cmd_since(a: argparse.Namespace) -> int:
@@ -2753,7 +2884,7 @@ def cmd_since(a: argparse.Namespace) -> int:
     if not whole or {d["reference"]["commit"] for d in data} != {commit}:
         print(f"SKIP the run is not whole, or it compared with another reference than {commit}")
         return 0
-    cmd_merge(argparse.Namespace(out=a.out / SINCE_DIR, commit=a.commit, parts=a.parts))
+    cmd_merge(argparse.Namespace(out=a.out / SINCE_DIR, commit=a.commit, parts=a.parts, private=False))
     shutil.copytree(a.reference, a.out, dirs_exist_ok=True)
     print(f"KEPT the reference of {commit}, with the lists of {a.commit} in {SINCE_DIR}/")
     return 0
@@ -4011,6 +4142,8 @@ def cmd_report(a: argparse.Namespace) -> int:
     are the ones that wrote `findings.json`; a run that lacks a shard, reads nothing or compares with two references
     fails as a whole.
     """
+    if part_files(a.parts, SUMMARY):
+        sys.exit("a private run files no issue")
     on_main = os.environ.get("GITHUB_REF") == "refs/heads/main"
     event = os.environ.get("GITHUB_EVENT_NAME")
     rebaseline = os.environ.get("REBASELINE") == "true"
@@ -4052,6 +4185,12 @@ def cmd_report(a: argparse.Namespace) -> int:
     return 0
 
 
+def commit_sha(text: str) -> str:
+    if not COMMIT.fullmatch(text):
+        raise argparse.ArgumentTypeError("a commit is 40 characters of 0-9 and a-f")
+    return text
+
+
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -4075,16 +4214,21 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--shard", help="I/N: this process reads shard I of N")
     s.add_argument("--noise-passes", type=int, default=2)
     s.add_argument("--only", type=Path, help="a file with one document path on each line: read and compare only these")
+    s.add_argument("--manifest", type=Path, help="a JSON list of the documents, in place of the git folder")
+    s.add_argument("--commit", type=commit_sha, help="the commit of the build, for the summary of a private run")
+    s.add_argument("--private", action="store_true", help="write summary.json; see corpus-baseline-private.py")
     t = sub.add_parser("readings")
     t.add_argument("--root", required=True, type=Path, help="the test_documents folder")
     t.add_argument("--out", required=True, type=Path, help="the folder that keeps the readings")
     t.add_argument("--only", type=Path, help="a file with one document path on each line: read only these")
+    t.add_argument("--manifest", type=Path, help="a JSON list of the documents, in place of the git folder")
     t.add_argument("--tooling", type=Path, default=HERE / "corpus-baseline" / "tooling.json")
     t.add_argument("--jobs", type=int, default=4)
     t.add_argument("--ocr-language", default=OCR_LANGUAGE, help="the languages of Tesseract, for example eng+deu")
     m = sub.add_parser("merge")
     m.add_argument("--out", required=True, type=Path)
     m.add_argument("--commit", required=True)
+    m.add_argument("--private", action="store_true", help="join the summaries of the shards too")
     m.add_argument("parts", nargs="+", type=Path)
     n = sub.add_parser("since")
     n.add_argument("--reference", required=True, type=Path, help="the reference that the run compared with")

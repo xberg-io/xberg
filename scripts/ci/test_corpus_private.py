@@ -1,0 +1,626 @@
+"""The word check on documents whose names and words must not reach a log: the start script and the manifest.
+
+The tests run `corpus-baseline-private.py` with a fake extractor and a fake `tesseract`. A planted name and a planted word
+stand in every place that an error can print. The output of the start script is compared whole, so one more character of
+any kind is red.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+START = HERE / "corpus-baseline-private.py"
+
+
+def load(name: str, file: str) -> Any:
+    spec = importlib.util.spec_from_file_location(name, HERE / file)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+FIXTURE = load("private_fixture", "test_corpus_baseline.py")
+GRADING = load("private_grading", "test_corpus_grading.py")
+CORPUS = FIXTURE.load_script()
+NAME, WORD = "Quillfeather", "zanzibarite"  # invented: the planted name and the planted word
+COMMIT = "c" * 40
+LETTER, SCAN, PICTURE = "p1-aaaaaaaaaa", "p1-bbbbbbbbbb", "p1-cccccccccc"
+REPEAT, OFFICE = "p2-dddddddddd", "p2-eeeeeeeeee"
+LINES = [f"Line {n} of the letter pays {n}25.40 euro to {WORD}{n}." for n in range(11, 23)]
+WHOLE = "\n".join(LINES)
+DOCS = {LETTER: "txt", SCAN: "scan", PICTURE: "png", REPEAT: "txt", OFFICE: "docx"}
+DOCS |= {f"p3-{n:010d}": "txt" for n in range(12)}
+TYPES = {"txt": "text/plain", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+
+
+class Private(unittest.TestCase):
+    """Seventeen generated documents, their manifest, and the lists of a build that read them whole."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="corpus-private-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.root = self.tmp / NAME  # so the planted name is in the path of every document
+        self.root.mkdir()
+        self.runs = 0
+        for doc in DOCS:
+            self.file(doc).write_text(f"{WHOLE}\nend of {doc}\n")
+        for doc in (SCAN, PICTURE):
+            shutil.copy(self.file(doc), f"{self.file(doc)}.ocr")
+        self.tools = self.tmp / "tools"
+        self.tools.mkdir()
+        # the fake extractor reads a `.scan` through OCR as an image; here it does so with a `.png` too
+        fake = FIXTURE.FAKE.replace('path.endswith(".scan")', 'path.endswith((".scan", ".png"))')
+        assert fake != FIXTURE.FAKE
+        for tool, text in (("tesseract", FIXTURE.FAKE_TESSERACT), ("fake-xberg", fake)):
+            head, _, body = text.partition("\n")
+            assert head == "#!/usr/bin/env python3"
+            # a real tool reads no PYTHON variable, so the stand-in does not either ~keep
+            (self.tools / tool).write_text(f"#!{sys.executable} -I\n{body}")
+            (self.tools / tool).chmod(0o700)
+        self.config = self.tmp / "config.json"
+        self.config.write_text(json.dumps({"output_format": "plain"}))
+        self.manifest = self.tmp / "manifest.json"
+        self.rows = [self.row(doc) for doc in DOCS]
+        self.list_documents()
+        done, self.ref = self.run_check()
+        assert (done.returncode, done.stdout) == (0, "PASS\n"), self.log(self.ref)
+
+    def file(self, doc: str) -> Path:
+        return self.root / f"{doc}.{DOCS[doc]}"
+
+    def row(self, doc: str) -> dict[str, Any]:
+        data = self.file(doc).read_bytes()
+        mime = TYPES.get(DOCS[doc], "image/png")
+        sha = hashlib.sha256(data).hexdigest()
+        return {"id": doc, "sha256": sha, "extension": DOCS[doc], "type": mime, "size": len(data)}
+
+    def list_documents(self, **changes: Any) -> None:
+        self.manifest.write_text(json.dumps({"schema": 1, "documents": self.rows, **changes}))
+
+    def reads(self, doc: str, text: str) -> None:
+        """The later build reads the document as `text`; the file keeps its bytes."""
+        Path(f"{self.file(doc)}.out").write_text(text)
+
+    def lose(self, doc: str) -> None:
+        self.reads(doc, "\n".join(LINES[:-1]) + f"\nend of {doc}\n")
+
+    def start(
+        self, *args: str, env: dict[str, str] | None = None, start: Path = START
+    ) -> subprocess.CompletedProcess[str]:
+        """Run the start script as a user whose new files are closed for all others."""
+        path = f"{self.tools}{os.pathsep}{os.environ['PATH']}"
+        return subprocess.run(
+            [sys.executable, "-I", str(start), *args],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PATH": path, **(env or {})},
+            umask=0o077,
+            check=False,
+        )
+
+    def arguments(self, out: Path) -> list[str]:
+        args = ["run", "--exe", str(self.tools / "fake-xberg"), "--root", str(self.root), "--out", str(out)]
+        args += ["--manifest", str(self.manifest), "--config", str(self.config), "--commit", COMMIT]
+        return [*args, "--jobs", "4", "--noise-passes", "1"]
+
+    def run_check(self, *extra: str, **how: Any) -> tuple[subprocess.CompletedProcess[str], Path]:
+        self.runs += 1
+        self.last = self.tmp / f"out-{self.runs}"
+        return self.start(*self.arguments(self.last), *extra, **how), self.last
+
+    def compare(self, *extra: str, **how: Any) -> tuple[subprocess.CompletedProcess[str], Path]:
+        return self.run_check("--reference", str(self.ref), *extra, **how)
+
+    def log(self, out: Path) -> str:
+        return (out / "private.log").read_text()
+
+    def summary(self, out: Path) -> dict[str, Any]:
+        return json.loads((out / "summary.json").read_text())
+
+    def expect(self, done: subprocess.CompletedProcess[str], word: str, code: int) -> None:
+        """One word on stdout and nothing on stderr: no name, word or digit can hide in that."""
+        log = self.last / "private.log"
+        why = log.read_text()[-2000:] if log.exists() else "no private.log"
+        assert (done.stdout, done.stderr, done.returncode) == (f"{word}\n", "", code), (done, why)
+
+    def expect_error(self, done: subprocess.CompletedProcess[str], out: Path, code: int = 3) -> None:
+        self.expect(done, "ERROR", code)
+        assert not (out / "summary.json").exists()
+        self.expect_open(out)
+
+    def expect_open(self, out: Path) -> None:
+        """Another user can read everything in `out`, and it holds only plain files and folders with plain names."""
+        assert stat.S_IMODE(out.stat().st_mode) & 0o055 == 0o055
+        for path in out.rglob("*"):
+            info = path.lstat()
+            assert FILE_NAME.fullmatch(path.name), path
+            if stat.S_ISDIR(info.st_mode):
+                assert stat.S_IMODE(info.st_mode) == 0o755, path
+            else:
+                assert stat.S_ISREG(info.st_mode) and info.st_nlink == 1, path
+                assert stat.S_IMODE(info.st_mode) == 0o644, path
+
+
+class OutputTests(Private):
+    def test_should_print_one_word_and_write_a_summary_when_nothing_is_lost(self) -> None:
+        done, out = self.compare()
+        self.expect(done, "PASS", 0)
+        head = {"schema": 1, "shard": None, "commit": COMMIT, "documents": len(DOCS), "read": len(DOCS)}
+        assert self.summary(out) == {**head, "result": "PASS", "findings": []}
+        assert "CHECKED 17 documents" in self.log(out)
+        self.expect_open(out)
+
+    def test_should_name_a_lost_word_in_the_private_log_only(self) -> None:
+        self.reads(LETTER, "\n".join(LINES[:-2]) + f"\nend of {LETTER}\n")  # two lines, so that a word is lost twice
+        done, out = self.compare()
+        self.expect(done, "FAIL", 1)
+        lost = [ln for ln in self.log(out).splitlines() if ln.startswith("LOST ")]
+        assert any(WORD in ln for ln in lost), self.log(out)
+        (entry,) = self.summary(out)["findings"]
+        assert (entry["id"], entry["kind"]) == (LETTER, "LOST")
+        assert entry["count"] == sum(int(ln.rsplit(" x", 1)[1]) for ln in lost) > len(lost)
+        text = (out / "summary.json").read_text()
+        assert not [w for w in (NAME, WORD, str(self.tmp), "2225") if w in text]
+        self.expect_open(out)
+
+    def test_should_give_one_entry_for_a_document_that_loses_words_and_repeats_its_text(self) -> None:
+        self.reads(LETTER, "\n".join(LINES[:-1] * 2))
+        self.reads(REPEAT, f"{WHOLE}\nend of {REPEAT}\n" * 2)
+        done, out = self.compare()
+        self.expect(done, "FAIL", 1)
+        assert f"REPEATED {LETTER}.txt" in self.log(out)
+        found = self.summary(out)["findings"]
+        assert [(e["id"], e["kind"]) for e in found] == [(LETTER, "LOST"), (REPEAT, "REPEATED")]
+        assert found[1]["count"] == 1
+
+    def test_should_report_growth_that_no_reading_can_judge(self) -> None:
+        whole = f"{WHOLE}\nend of {OFFICE}\n"
+        for more, code in (("", 0), ("\n".join(LINES[:3]), 0), (whole, 1)):
+            with self.subTest(lines=len(more.splitlines())):
+                self.reads(OFFICE, whole + more)
+                done, out = self.compare()
+                self.expect(done, "FAIL" if code else "PASS", code)
+                found = [{"id": OFFICE, "kind": "GREW", "count": 1}] if code else []
+                assert self.summary(out)["findings"] == found, self.log(out)
+        line = next(ln for ln in self.log(out).splitlines() if ln.startswith("GREW "))
+        words = [int(word) for word in line.split() if word.isdigit()]
+        assert "no independent reading" in line
+        assert words[1] == 2 * words[0]
+        assert WORD not in line
+        ledger = self.tmp / "ledger.tsv"
+        ledger.write_text(f"{OFFICE}.docx\t*\t{words[0]}\t{words[1]}\ttest\n")
+        self.expect(self.compare("--ledger", str(ledger))[0], "PASS", 0)
+
+    def test_should_accept_growth_that_the_text_of_the_file_proves(self) -> None:
+        self.reads(LETTER, "\n".join(LINES[:4]))
+        done, self.ref = self.run_check()
+        self.expect(done, "PASS", 0)
+        self.reads(LETTER, f"{WHOLE}\nend of {LETTER}\n")
+        done, out = self.compare()
+        self.expect(done, "PASS", 0)
+        assert f"GAINED {LETTER}.txt" in self.log(out), self.log(out)
+
+    def test_should_report_a_repeat_of_a_scan_with_an_unread_page_as_one_unread_scan(self) -> None:
+        pages, scan = self.tmp / "pages", "p4-ffffffffff"
+        pages.mkdir()
+        (pages / "page-1.pgm.ocr").write_text(WHOLE)
+        (pages / "page-2.pgm.fail").write_text("")
+        pdf = self.root / f"{scan}.pdf"
+        pdf.write_bytes(GRADING.minimal_pdf("a", "b"))  # fewer words than a text layer needs
+        sha = hashlib.sha256(pdf.read_bytes()).hexdigest()
+        size = pdf.stat().st_size
+        self.rows.append({"id": scan, "sha256": sha, "extension": "pdf", "type": "application/pdf", "size": size})
+        self.list_documents()
+        env = {"XBERG_FAKE_OCR": pdf.name, "FAKE_TESSERACT_PAGES": str(pages)}
+        Path(f"{pdf}.out").write_text(WHOLE)
+        done, self.ref = self.run_check(env=env)
+        self.expect(done, "PASS", 0)
+        Path(f"{pdf}.out").write_text(f"{WHOLE}\n" * 2)
+        done, out = self.compare(env=env)
+        self.expect(done, "FAIL", 1)
+        assert self.summary(out)["findings"] == [{"id": scan, "kind": "UNREAD-SCAN", "count": 1}], self.log(out)
+        assert "GREW" not in self.log(out)
+
+    def test_should_report_growth_of_a_scan_that_tesseract_cannot_read(self) -> None:
+        Path(f"{self.file(PICTURE)}.fail").write_text("")
+        for times, code in ((1, 0), (2, 1)):
+            with self.subTest(times=times):
+                self.reads(PICTURE, f"{WHOLE}\nend of {PICTURE}\n" * times)
+                done, out = self.compare()
+                self.expect(done, "FAIL" if code else "PASS", code)
+                found = [{"id": PICTURE, "kind": "GREW", "count": 1}] if code else []
+                assert self.summary(out)["findings"] == found, self.log(out)
+
+    def test_should_name_the_digest_of_the_manifest_as_the_version_of_the_documents(self) -> None:
+        lines = (self.ref / "manifest.tsv").read_text().splitlines()
+        assert f"# test_documents {CORPUS.file_digest(self.manifest)}" in lines, lines[:8]
+
+    def test_should_print_one_word_after_each_error_of_the_check(self) -> None:
+        (self.tmp / "ledger.tsv").write_text(f"{NAME} {WORD}\tnot a number\tx\ty\n")
+        (self.tmp / "bad.json").write_text(f'{{"{NAME}": {WORD}')
+        cases = {
+            "a broken ledger": (["--ledger", str(self.tmp / "ledger.tsv")], 3, "ledger "),
+            "a missing manifest": (["--manifest", str(self.tmp / NAME / "none.json")], 3, "cannot be read as JSON"),
+            "a manifest that is no JSON": (["--manifest", str(self.tmp / "bad.json")], 3, "cannot be read as JSON"),
+            "a config that is no JSON": (["--config", str(self.tmp / "bad.json")], 3, ""),
+            "a missing reference": (["--reference", str(self.root / "none"), "--require-reference"], 3, NAME),
+            "an argument that is not known": ([f"--{NAME}"], 2, NAME),
+            "a commit that is no commit": (["--commit", NAME], 2, "--commit"),
+            "a shard outside the run": (["--shard", "2/2"], 3, "0/2 to 1/2"),
+            "a program that is not there": (["--exe", str(self.root / "none")], 3, NAME),
+        }
+        for case, (extra, code, logged) in cases.items():
+            with self.subTest(case=case):
+                done, out = self.compare(*extra)
+                self.expect_error(done, out, code)
+                assert self.log(out) and logged in self.log(out), self.log(out)
+
+    def test_should_keep_the_error_text_of_the_program_in_the_private_log(self) -> None:
+        env = {"XBERG_FAKE_FAIL": f"{LETTER}.txt", "XBERG_FAKE_STDERR": f"{NAME} {WORD} 4711"}
+        done, out = self.compare(env=env)
+        self.expect(done, "FAIL", 1)
+        assert f"{NAME} {WORD} 4711" in self.log(out)
+        assert self.summary(out)["findings"] == [{"id": LETTER, "kind": "STATUS", "count": 1}]
+        assert self.summary(out)["read"] == len(DOCS) - 1
+
+    def test_should_report_a_finding_on_the_whole_run_with_no_id(self) -> None:
+        done, out = self.compare(env={"XBERG_FAKE_FAIL_ALL": "1"})
+        self.expect(done, "FAIL", 1)
+        assert {"id": None, "kind": "UNREAD", "count": 1} in self.summary(out)["findings"]
+
+    def test_should_print_error_when_the_folder_for_the_output_is_missing_or_cannot_be_written_to(self) -> None:
+        self.expect(self.start(), "ERROR", 2)
+        self.expect(self.start("run", "--exe", NAME), "ERROR", 2)
+        self.expect(self.start("run", "--out"), "ERROR", 2)
+        blocked = self.tmp / f"{NAME}-file"
+        blocked.write_text("")
+        self.expect(self.start(*self.arguments(blocked / "out")), "ERROR", 3)
+        closed = self.tmp / f"{NAME}-closed"
+        closed.mkdir(mode=0o500)
+        if not os.access(closed, os.W_OK):  # root writes to a read-only folder
+            self.expect(self.start(*self.arguments(closed)), "ERROR", 3)
+
+    def test_should_refuse_the_commands_that_write_no_private_folder(self) -> None:
+        out = self.tmp / "x"
+        for command in ("report", "since", NAME):
+            self.expect(self.start(command, "--out", str(out)), "ERROR", 2)
+        assert not out.exists()
+
+
+class ChildTests(Private):
+    """What the child prints before, during and after the check."""
+
+    def with_check(self, text: str) -> Path:
+        """A copy of the start script beside another check."""
+        folder = self.tmp / f"{NAME}-scripts"
+        folder.mkdir(exist_ok=True)
+        shutil.copy(START, folder)
+        (folder / "corpus-baseline.py").write_text(text)
+        return folder / START.name
+
+    def test_should_keep_what_python_prints_before_the_check_starts(self) -> None:
+        for case, text in {
+            "an import that fails": f"import {NAME}_{WORD}\n",
+            "a syntax error": f"{NAME} {WORD} (\n",
+        }.items():
+            with self.subTest(case=case):
+                done, out = self.compare(start=self.with_check(text))
+                self.expect_error(done, out)
+                assert WORD in self.log(out)
+                assert f"{NAME}-scripts" in self.log(out)
+
+    def test_should_ignore_a_bad_python_variable(self) -> None:
+        done, _ = self.compare(env={"PYTHONHASHSEED": NAME, "PYTHONWARNINGS": NAME, "PYTHONPATH": str(self.root)})
+        self.expect(done, "PASS", 0)
+
+    def test_should_end_with_an_error_when_the_child_is_killed(self) -> None:
+        text = f"import os, signal\nprint('{NAME}', flush=True)\nos.kill(os.getpid(), signal.SIGKILL)\n"
+        done, out = self.compare(start=self.with_check(text))
+        self.expect_error(done, out)
+        assert NAME in self.log(out)
+
+    def test_should_end_with_an_error_when_the_child_leaves_no_summary_or_another_result(self) -> None:
+        passed = "import sys, pathlib\nout = pathlib.Path(sys.argv[sys.argv.index('--out') + 1])\n"
+        passed += "(out / 'summary.json').write_text('{\"result\": \"PASS\"}')\n"
+        for case, text in {
+            "an end with 1 and no summary": "raise SystemExit(1)\n",
+            "an end with 0 and no summary": "",
+            "an end with 1 and PASS": f"{passed}raise SystemExit(1)\n",
+            "a crash after the summary": f"{passed}raise SystemExit(70)\n",
+        }.items():
+            with self.subTest(case=case):
+                done, out = self.compare(start=self.with_check(text))
+                self.expect_error(done, out)
+
+    def test_should_end_with_an_error_when_the_readings_stop_in_any_way(self) -> None:
+        self.last = self.tmp / "stopped"
+        for code in (1, 70):
+            with self.subTest(code=code):
+                start = self.with_check(f"raise SystemExit({code})\n")
+                self.expect_error(self.start("readings", "--out", str(self.last), start=start), self.last)
+
+    def test_should_not_take_the_summary_of_an_earlier_run_for_its_own(self) -> None:
+        out = self.tmp / "twice"
+        self.expect(self.start(*self.arguments(out)), "PASS", 0)
+        done = self.start(*self.arguments(out), start=self.with_check("raise SystemExit(0)\n"))
+        self.expect_error(done, out)
+
+    def test_should_refuse_an_output_folder_that_holds_more_than_plain_files(self) -> None:
+        head = "import os, sys, pathlib\nout = pathlib.Path(sys.argv[sys.argv.index('--out') + 1])\n"
+        head += "(out / 'summary.json').write_text('{\"result\": \"PASS\"}')\n"
+        big = CORPUS_LIMIT + 1
+        for case, text in {
+            "a link": f"os.symlink('/etc', out / '{NAME}')\n",
+            "a second hard link": "os.link(out / 'summary.json', out / 'again.json')\n",
+            "a pipe": "os.mkfifo(out / 'pipe')\n",
+            "a name with a space": f"(out / '{NAME} {WORD}').write_text('')\n",
+            "a hidden file": "(out / '.hidden').write_text('')\n",
+            "a long name": "(out / ('a' * 101)).write_text('')\n",
+            "a file over the limit": f"os.truncate(os.open(out / 'big', os.O_CREAT | os.O_WRONLY), {big})\n",
+        }.items():
+            with self.subTest(case=case):
+                done, out = self.compare(start=self.with_check(head + text))
+                self.expect(done, "ERROR", 3)
+                assert not (out / "summary.json").exists()
+                assert "is not a plain file or folder" in self.log(out)
+
+    def test_should_print_nothing_but_the_word_when_it_is_interrupted(self) -> None:
+        mark = self.tmp / "started"
+        text = f"import time, pathlib\npathlib.Path('{mark}').write_text('')\nprint('{NAME}', flush=True)\ntime.sleep(60)\n"
+        start = self.with_check(text)
+        # a job that a shell starts in the background ignores this signal, and a child would inherit that ~keep
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
+        process = subprocess.Popen(
+            [sys.executable, "-I", str(start), *self.arguments(self.tmp / "stopped")],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        deadline = time.monotonic() + 30
+        while not mark.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        os.killpg(process.pid, signal.SIGINT)
+        printed, errors = process.communicate(timeout=30)
+        assert (printed, errors, process.returncode) == ("ERROR\n", "", 3)
+
+
+class ManifestTests(Private):
+    def test_should_find_the_same_as_a_git_folder_with_the_same_files(self) -> None:
+        names = [self.file(doc).name for doc in DOCS]
+        (self.root / "corpus.lock.json").write_text(json.dumps({"objects": {}}))
+        tooling = self.tmp / "tooling.json"
+        tooling.write_text(json.dumps({"dirs": [], "root_globs": [], "globs": []}))
+        subprocess.run(["git", "-C", str(self.root), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "add", *names], check=True)
+        self.lose(LETTER)
+        self.lose(SCAN)
+        self.reads(REPEAT, f"{WHOLE}\nend of {REPEAT}\n" * 2)
+        self.reads(OFFICE, f"{WHOLE}\nend of {OFFICE}\n" * 2)
+        _, out = self.compare()
+        public = self.tmp / "public"
+        args = self.arguments(public)
+        cut = args.index("--manifest")
+        args[cut : cut + 2] = ["--tooling", str(tooling)]
+        env = {"PATH": f"{self.tools}{os.pathsep}{os.environ['PATH']}"}
+        done = FIXTURE.run_full(*args, "--reference", str(self.ref), env=env)
+        assert done.returncode == 1, done.stdout + done.stderr
+        found = [ln for ln in done.stdout.splitlines() if not ln.startswith("CHECKED ")]
+        # only a private run reports growth that no reading can judge ~keep
+        logged = self.log(out).splitlines()
+        assert found == [ln for ln in logged if not ln.startswith(("CHECKED ", "GREW "))]
+        assert sum(ln.startswith("GREW ") for ln in logged) == 1
+        assert len({ln.split()[1] for ln in found if ln.startswith(("LOST ", "REPEATED "))}) == 3
+        ours, theirs = (json.loads((folder / "findings.json").read_text()) for folder in (out, public))
+        assert ours == theirs
+
+    def test_should_report_a_missing_and_a_changed_file_with_the_id(self) -> None:
+        self.file(LETTER).unlink()
+        self.file(REPEAT).write_text(self.file(REPEAT).read_text().replace(WORD, WORD[::-1]))  # the same size
+        with self.file(SCAN).open("a") as file:
+            file.write("more")
+        done, out = self.compare()
+        self.expect(done, "FAIL", 1)
+        found = {(e["id"], e["kind"], e["count"]) for e in self.summary(out)["findings"] if e["id"]}
+        assert found == {(LETTER, "MISSING", 1), (REPEAT, "CHANGED", 1), (SCAN, "CHANGED", 1)}
+        assert (self.summary(out)["documents"], self.summary(out)["read"]) == (len(DOCS), len(DOCS) - 3)
+
+    def test_should_report_a_document_that_left_the_manifest(self) -> None:
+        self.rows = [r for r in self.rows if r["id"] != REPEAT]
+        self.list_documents()
+        done, out = self.compare()
+        self.expect(done, "FAIL", 1)
+        assert self.summary(out)["findings"] == [{"id": REPEAT, "kind": "STALE", "count": 1}]
+
+    def test_should_end_with_an_error_that_names_only_the_row_of_a_bad_manifest(self) -> None:
+        first, second = self.rows[:2]
+        for case, rows in {
+            "an id that is a path": [{**first, "id": f"../{NAME}"}],
+            "an id of another form": [{**first, "id": NAME}],
+            "an id with a line end": [{**first, "id": f"{LETTER}\n"}],
+            "an extension that is a path": [{**first, "extension": f"/{NAME}"}],
+            "a hash in capitals": [{**first, "sha256": "A" * 64}],
+            "a size that is a text": [{**first, "size": NAME}],
+            "a size that is a truth value": [{**first, "size": True}],
+            "a row that is no object": [NAME],
+            "a double id": [first, {**second, "id": first["id"]}],
+            "a double hash": [first, {**second, "sha256": first["sha256"]}],
+            **{f"no {field}": [{k: v for k, v in first.items() if k != field}] for field in first},
+        }.items():
+            with self.subTest(case=case):
+                self.rows = rows
+                self.list_documents()
+                done, out = self.compare()
+                self.expect_error(done, out)
+                log = self.log(out)
+                assert log.startswith(f"row {len(rows)} of the manifest "), log
+                assert NAME not in log
+                assert LETTER not in log
+
+    def test_should_refuse_an_unknown_schema_and_an_empty_list(self) -> None:
+        for case, changes in {
+            "another schema": {"schema": 2},
+            "no document": {"documents": []},
+            "a list that is no list": {"documents": {}},
+        }.items():
+            with self.subTest(case=case):
+                self.list_documents(**changes)
+                done, out = self.compare()
+                self.expect_error(done, out)
+                assert "is not of schema 1 with a list of documents" in self.log(out)
+
+    def test_should_not_accept_a_loss_with_a_line_of_the_public_ledger(self) -> None:
+        tree = self.tmp / "tree"
+        public = tree / "crates/xberg/tests/fixtures/corpus_baseline/intended_losses.tsv"
+        public.parent.mkdir(parents=True)
+        scripts = tree / "scripts/ci"
+        shutil.copytree(HERE / "corpus-baseline", scripts / "corpus-baseline")
+        for script in (START, HERE / "corpus-baseline.py"):
+            shutil.copy(script, scripts)
+        after = f"{WHOLE}\nend of p1\n"
+        self.reads(LETTER, after)
+        held, now = CORPUS.words_of(self.file(LETTER).read_text()), CORPUS.words_of(after)
+        lines = [f"{LETTER}.txt\t{w}\t{n}\t{now[w]}\ttest\n" for w, n in held.items() if now[w] < n]
+        assert lines
+        public.write_text("".join(lines))
+        done, out = self.compare(start=scripts / START.name)
+        self.expect(done, "FAIL", 1)
+        assert "ACCEPTED" not in self.log(out)
+        own = shutil.copy(public, self.tmp / "own.tsv")
+        done, out = self.compare("--ledger", str(own), start=scripts / START.name)
+        self.expect(done, "PASS", 0)
+        assert "ACCEPTED" in self.log(out)
+
+
+class ScanTests(Private):
+    def setUp(self) -> None:
+        super().setUp()
+        self.store = self.tmp / "readings"
+        self.command = ["readings", "--root", str(self.root), "--manifest", str(self.manifest)]
+        self.command += ["--out", str(self.store)]
+
+    def test_should_use_the_stored_reading_of_a_scan_and_read_none_itself(self) -> None:
+        self.expect(self.start(*self.command), "PASS", 0)
+        assert not (self.store / "summary.json").exists()
+        assert (self.store / f"{PICTURE}.png.json").is_file()
+        self.expect_open(self.store)
+        self.lose(PICTURE)
+        calls = self.tmp / "calls"
+        env = {"FAKE_TESSERACT_CALLS": str(calls)}
+        done, out = self.compare("--readings", str(self.store), "--scan-limit", "0", env=env)
+        self.expect(done, "FAIL", 1)
+        assert [(e["id"], e["kind"]) for e in self.summary(out)["findings"]] == [(PICTURE, "LOST")]
+        # with no stored reading, the change is a finding of its own kind
+        done, out = self.compare("--scan-limit", "0", env=env)
+        self.expect(done, "FAIL", 1)
+        assert self.summary(out)["findings"] == [{"id": PICTURE, "kind": "UNREAD-SCAN", "count": 1}]
+        assert not calls.exists()
+
+    def test_should_end_with_an_error_when_a_scan_for_the_readings_is_missing_or_changed(self) -> None:
+        self.file(PICTURE).write_text(f"other {WORD}")
+        self.expect_error(self.start(*self.command), self.store)
+        assert "not the files of the manifest" in self.log(self.store)
+        self.file(PICTURE).unlink()
+        self.expect_error(self.start(*self.command), self.store)
+        assert "not on the disk" in self.log(self.store)
+
+
+class MergeTests(Private):
+    def shards(self, count: int) -> list[Path]:
+        return [self.compare("--shard", f"{n}/{count}")[1] for n in range(count)]
+
+    def merge(self, *parts: Path, commit: str = COMMIT) -> tuple[subprocess.CompletedProcess[str], Path]:
+        self.runs += 1
+        out = self.tmp / f"merged-{self.runs}"
+        return self.start("merge", "--out", str(out), "--commit", commit, *map(str, parts)), out
+
+    def test_should_join_the_findings_of_all_shards_and_serve_as_the_next_reference(self) -> None:
+        self.lose(LETTER)
+        self.lose(REPEAT)
+        _, whole = self.compare()
+        parts = self.shards(3)
+        assert [self.summary(p)["shard"] for p in parts] == ["0/3", "1/3", "2/3"]
+        alone = self.summary(whole)
+        findings = sorted(alone.pop("findings"), key=str)
+        # in both orders, because all findings can be in one shard ~keep
+        for order in (parts, parts[::-1]):
+            done, out = self.merge(*order)
+            self.expect(done, "FAIL", 1)
+            joined = self.summary(out)
+            assert sorted(joined.pop("findings"), key=str) == findings
+            assert joined == alone
+        self.expect_open(out)
+        done, _ = self.run_check("--reference", str(out))
+        self.expect(done, "PASS", 0)
+
+    def test_should_name_a_document_that_left_the_manifest_once(self) -> None:
+        self.rows = [row for row in self.rows if row["id"] != REPEAT]
+        # a document with a new extension: its old file left the manifest, and its new file is not there ~keep
+        next(row for row in self.rows if row["id"] == LETTER)["extension"] = "md"
+        self.list_documents()
+        named = [{"id": LETTER, "kind": "MISSING", "count": 1}, {"id": REPEAT, "kind": "STALE", "count": 1}]
+        _, whole = self.compare()
+        assert [e for e in self.summary(whole)["findings"] if e["id"]] == named, self.log(whole)
+        parts = self.shards(3)
+        for part in parts:
+            assert named[1] in self.summary(part)["findings"], self.log(part)
+        for order in (parts, parts[::-1]):
+            done, out = self.merge(*order)
+            self.expect(done, "FAIL", 1)
+            found = self.summary(out)["findings"]
+            assert [e for e in found if e["id"]] == named
+            # a finding on a whole shard has no id, and each one stays ~keep
+            shrunk = [e for part in order for e in self.summary(part)["findings"] if not e["id"]]
+            assert shrunk
+            assert [e for e in found if not e["id"]] == shrunk
+
+    def test_should_end_with_an_error_when_a_shard_is_missing_double_or_of_another_commit(self) -> None:
+        parts = self.shards(12)
+        self.expect(self.merge(*parts)[0], "PASS", 0)
+        # a shard with one of the sixteen documents is under the ten percent that the lists may lack ~keep
+        small = next(p for p in parts if self.summary(p)["documents"] == 1)
+        done, out = self.merge(*[p for p in parts if p != small])
+        self.expect_error(done, out)
+        assert "not all shards of one run" in self.log(out)
+        self.expect_error(*self.merge(*parts, parts[0]))
+        done, out = self.merge(*parts, commit="d" * 40)
+        self.expect_error(done, out)
+        assert "another commit" in self.log(out)
+
+    def test_should_refuse_to_file_issues_for_a_private_run(self) -> None:
+        self.lose(LETTER)
+        _, out = self.compare()
+        env = {"GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "schedule", "GH_TOKEN": "none"}
+        done = FIXTURE.run_full("report", "--repo", "o/r", "--commit", COMMIT, "--run-url", "u", str(out), env=env)
+        assert (done.returncode, done.stdout, done.stderr) == (1, "", "a private run files no issue\n")
+
+    def test_should_need_a_manifest_for_a_private_run(self) -> None:
+        out = self.tmp / "x"
+        args = self.arguments(out)
+        cut = args.index("--manifest")
+        del args[cut : cut + 2]
+        self.expect_error(self.start(*args), out)
+        assert "--private needs --manifest" in self.log(out)
+
+
+CORPUS_LIMIT = load("private_start", START.name).MAX_BYTES
+
+if __name__ == "__main__":
+    unittest.main()
