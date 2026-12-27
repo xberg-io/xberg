@@ -855,6 +855,35 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             kept = {"both.json": "7", names[1]: "7"}
             assert readings([late], [old], **{fault: "corpus-readings-0"}) == (0, kept)
 
+    def test_a_reading_of_an_older_set_is_kept_when_a_newer_set_lacks_it(self) -> None:
+        text = self.check_step("Download the readings of the scans")["run"]
+        fake = (
+            "#!/bin/sh\n"
+            'case "$1" in\n'
+            '  run) mkdir -p "$7"; case "$3:$5" in\n'
+            '    7:corpus-readings-0) echo 7 > "$7/moved.json"; echo 7 > "$7/a.json" ;;\n'
+            '    8:corpus-readings-0) echo 8 > "$7/a.json" ;;\n'
+            '    8:corpus-readings-1) echo 8 > "$7/b.json" ;;\n'
+            "    *) exit 9 ;; esac ;;\n"
+            '  api) case "$*" in *corpus-readings-0*) cat 0.json ;; *corpus-readings-1*) cat 1.json ;; *) exit 9 ;; esac ;;\n'
+            "esac\n"
+        )
+        old, new = artifact(7, "2026-12-09T03:20:00Z"), artifact(8, "2026-12-10T10:00:00Z")
+        files = {
+            "bin/gh": fake,
+            "output.txt": "",
+            "0.json": json.dumps(
+                [{"artifacts": [{**old, "name": "corpus-readings-0"}, {**new, "name": "corpus-readings-0"}]}]
+            ),
+            "1.json": json.dumps([{"artifacts": [{**new, "name": "corpus-readings-1"}]}]),
+        }
+        done, root = self.run_script(text, files, {"GITHUB_OUTPUT": "output.txt"})
+        self.addCleanup(shutil.rmtree, root)
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert (root / "output.txt").read_text() == "whole=true\n"
+        readings = {f.name: f.read_text().strip() for f in sorted((root / "readings").glob("*.json"))}
+        assert readings == {"a.json": "8", "b.json": "8", "moved.json": "7"}
+
     def test_a_red_run_keeps_the_readings_that_the_next_run_starts_from(self) -> None:
         steps = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())["jobs"]["check"]["steps"]
         names = [s.get("name", "") for s in steps]

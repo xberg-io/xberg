@@ -663,11 +663,31 @@ class Readings:
         """Copy the held reading of each of `files` to `out`, so that a run that does not need it hands it on.
 
         Only the documents of this run: a shard that copied the reading of another one would write an old copy over the
-        pages that the other shard reads now.
+        pages that the other shard reads now. The copy is built in a staging folder and takes its final name only after
+        every file is copied, so a step cancelled during the copy uploads no partial folder over the earlier readings.
         """
-        for rel in files if self.held else []:
-            if reading := stored_reading(self.held / f"{rel}.json", self.root / rel):
-                self.save(rel, reading)
+        if not self.held or not files:
+            return
+        parent = self.out.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=f".{self.out.name}.", dir=parent))
+        try:
+            for rel in files:
+                if reading := stored_reading(self.held / f"{rel}.json", self.root / rel):
+                    file = staging / f"{rel}.json"
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text(json.dumps(reading, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+            if not self.out.exists():
+                staging.replace(self.out)
+                return
+            for file in staging.rglob("*.json"):
+                target = self.out / file.relative_to(staging)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                file.replace(target)
+            shutil.rmtree(staging)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
 
     def text(self, rel: str, *, renew: bool = False) -> ScanReading:
         """The text of a scan, and why a part of it is missing.
