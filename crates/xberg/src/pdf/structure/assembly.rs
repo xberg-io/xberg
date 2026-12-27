@@ -1016,6 +1016,16 @@ fn table_row_cell_tokens(table: &crate::types::Table) -> Vec<Vec<Vec<String>>> {
     }
 }
 
+/// Whether `line` runs in order as a multi-word part of one cell of the row, such as a wrapped
+/// line of a two-line cell. A line that leaves out a word inside the cell is not a part of it,
+/// and a lone word is left to the other coverage checks. ~keep
+fn line_is_inside_a_cell(line: &[String], cells: &[Vec<String>]) -> bool {
+    line.len() >= 2
+        && cells
+            .iter()
+            .any(|cell| cell.windows(line.len()).any(|slice| slice == line))
+}
+
 /// Whether `line` runs in order through contiguous word slices of at least two cells of one row.
 /// A cell may carry extra words around its slice; a line wholly inside one cell that does not
 /// match it, or one that skips words inside a cell, is not carried.
@@ -1100,9 +1110,9 @@ fn line_is_carried_by_rows(
                         !cell.keys().any(|token| line_counts.contains_key(token))
                             || token_counts_within(cell, &line_counts)
                     })
-            }) || row_cell_tokens
-                .get(index)
-                .is_some_and(|cells| line_spans_cells(&line_tokens, cells)))
+            }) || row_cell_tokens.get(index).is_some_and(|cells| {
+                line_is_inside_a_cell(&line_tokens, cells) || line_spans_cells(&line_tokens, cells)
+            }))
     }) || (0..rows.len()).any(|start| {
         let mut joined = TokenCounts::new();
         for row in &rows[start..] {
@@ -9004,6 +9014,25 @@ mod tests {
             &[]
         ));
         assert!(line_is_carried_by_rows("TOTAL NON GOODS", &[row], &cells, &[]));
+    }
+
+    #[test]
+    fn a_wrapped_line_that_is_a_contiguous_part_of_one_cell_is_carried() {
+        let row = token_counts(["The", "bus", "stops", "in", "front", "of", "the", "Ecole", "du", "nord"]);
+        let cells = vec![vec![row.clone()]];
+        let tokens = vec![vec![vec![
+            "the".to_string(),
+            "bus".to_string(),
+            "stops".to_string(),
+            "in".to_string(),
+            "front".to_string(),
+            "of".to_string(),
+            "the".to_string(),
+            "ecole".to_string(),
+            "du".to_string(),
+            "nord".to_string(),
+        ]]];
+        assert!(line_is_carried_by_rows("Ecole du nord", &[row], &cells, &tokens));
     }
 
     /// A line the table splits across two cells is carried when its words run in order through
