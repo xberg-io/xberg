@@ -273,6 +273,7 @@ pub(crate) fn evaluate_native_text_for_ocr(
 }
 /// A single contiguous run of markers is a broken layer only when it covers at least this share
 /// of the page's non-whitespace text; one unreadable picture label over long prose stays native. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 const MIN_ONE_RUN_GARBAGE_PERCENT: usize = 1;
 
 /// Whether the page's lost-glyph markers make the text layer too broken to trust.
