@@ -4901,6 +4901,7 @@ impl FontInfo {
             .is_some_and(|info| info.ordering == "Identity")
             && self.cid_font_type.as_deref() == Some("CIDFontType2")
             && self.embedded_font_data.is_some()
+            && !matches!(self.cid_to_gid_map, Some(CIDToGIDMap::Explicit(_)))
     }
 
     /// Priority 3 onwards for a Type0 font with Identity encoding. Its answer is final.
