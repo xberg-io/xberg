@@ -900,6 +900,11 @@ pdf/pdfa_023.pdf	6https	1	0	a footnote number and its URL are now spaced: 1 http
 pdf/pdfa_023.pdf	7https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
 pdf/pdfa_023.pdf	8https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
 pdf/pdfa_023.pdf	9http	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/pdfa_033.pdf	J	25	3	musical notation glyphs are now joined into one token: œ J is now œJ
+pdf/pdfa_033.pdf	_œ	2	0	musical notation glyphs are now joined into one token: œ J is now œJ
+pdf/pdfa_033.pdf	llœ	1	0	musical notation glyphs are now joined into one token: œ J is now œJ
+pdf/pdfa_033.pdf	œ	77	59	musical notation glyphs are now joined into one token: œ J is now œJ
+pdf/pdfa_033.pdf	œœ	1	0	musical notation glyphs are now joined into one token: œ J is now œJ
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	2B0	4	3	equation (33) is a formula block and writes the subscript as 2B_{0}
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	Q0	13	10	equation (33) is a formula block and writes the subscript as Q_{0}
 pdf/regression_pages/gutenberg-36670-p133.pdf	12b	3	2	a grid of fractions is a formula block and writes 12b_{-}
