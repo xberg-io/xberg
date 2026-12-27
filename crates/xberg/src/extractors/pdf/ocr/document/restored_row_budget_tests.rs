@@ -57,6 +57,21 @@ fn a_restored_row_whose_words_the_ocr_text_holds_writes_nothing() {
     }
 }
 
+/// A typed row with a space before its sign and an OCR row with the sign attached are one row.
+#[test]
+fn a_native_row_and_an_ocr_row_with_attached_signs_are_written_once() {
+    for (row, ocr) in [
+        ("Share 12 % agreed", "Share 12% agreed"),
+        ("Limit < 7 tested", "Limit <7 tested"),
+        ("Yield 64 % stated", "Yield 64% stated"),
+    ] {
+        let first = layer(row);
+        let (flat, _) = restore(ocr, &first);
+        assert_eq!(flat, ocr, "{row}");
+        assert_eq!(restore_flat(ocr, &first), ocr, "{row}");
+    }
+}
+
 #[test]
 fn a_restored_row_with_one_uncovered_word_is_written_whole() {
     let first = layer("Widget 12 Gadget 40 Sprocket");
@@ -117,6 +132,9 @@ fn a_native_number_that_the_ocr_text_holds_with_its_sign_writes_nothing() {
         ("Total \u{2014} 100", "Total - 100"),
         ("Limit < 5", "Limit < 5"),
         ("Share 40 %", "Share 40 %"),
+        ("Share 40 %", "Share 40%"),
+        ("Limit < 5", "Limit <5"),
+        ("Fee $ 100", "Fee $100"),
         ("Fee 100 $", "Fee 100 $"),
         ("Total [500]", "Total [500"),
         ("Fee 100", "Fee ~ 100"),

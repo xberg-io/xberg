@@ -1,7 +1,538 @@
 # Intended losses of the corpus word check. One line for each lost word: <path><TAB><word><TAB><count in the reference><TAB><count now><TAB><reason>.
 # A line accepts that one loss and no other. A document that left the corpus uses the word `*`, the word total of the reference and 0.
+docbook/docbook-reader.docbook	2	17	16	superscripts and subscripts now join their base, as in the source: H<subscript>2</subscript>O prints H2O
+docbook/docbook-reader.docbook	23	1	0	superscripts and subscripts now join their base, as in the source: H<subscript>23</subscript>O prints H23O
+docbook/docbook-reader.docbook	H	3	0	superscripts and subscripts now join their base, as in the source: H<subscript>2</subscript>O prints H2O
+docbook/docbook-reader.docbook	O	3	0	superscripts and subscripts now join their base, as in the source: H<subscript>2</subscript>O prints H2O
+docbook/docbook-reader.docbook	a	44	41	superscripts and subscripts now join their base, as in the source: a<superscript>bc</superscript>d prints abcd
+docbook/docbook-reader.docbook	bc	1	0	superscripts and subscripts now join their base, as in the source: a<superscript>bc</superscript>d prints abcd
+docbook/docbook-reader.docbook	d	3	2	superscripts and subscripts now join their base, as in the source: a<superscript>bc</superscript>d prints abcd
+docbook/docbook-reader.docbook	hello	2	0	superscripts and subscripts now join their base, as in the source: a<superscript>hello there</superscript> prints ahello there
+docbook/docbook-reader.docbook	many	1	0	superscripts and subscripts now join their base, as in the source: H<subscript>many of them</subscript>O prints Hmany of themO
+docbook/docbook-reader.docbook	them	2	1	superscripts and subscripts now join their base, as in the source: H<subscript>many of them</subscript>O prints Hmany of themO
+email/attachment.msg	00	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+email/attachment.msg	116	1	0	the date of the message keeps its fraction of a second and ends in Z: 31.9986382+00:00 is now 31.9986382Z
+email/fake_email.msg	00	3	1	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+email/fake_email.msg	998	1	0	the date of the message keeps its fraction of a second and ends in Z: 31.9986382+00:00 is now 31.9986382Z
+email/msg_with_png_attachment.msg	00	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+email/msg_with_png_attachment.msg	54	1	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+email/simple_msg.msg	00	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+email/simple_msg.msg	54	1	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+email/test_email.msg	00	10	2	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+email/test_email.msg	22	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+email/test_email.msg	102	2	0	the date of the message keeps its fraction of a second and ends in Z: 31.9986382+00:00 is now 31.9986382Z
+email/unicode.msg	00	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+email/unicode.msg	24	3	2	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+epub/edge-cases/encoding/ia_whyiamsocialist441besa_lcp.epub	ached	1	0	OCR misread of the cover picture, which reads "polished", as main now reads
+ground_truth/fictionbook/emphasis.md	_emphasis_	1	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
+ground_truth/fictionbook/emphasis.md	_emphasized	1	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
+ground_truth/fictionbook/emphasis.md	_strong	1	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
+ground_truth/fictionbook/emphasis.md	emphasis_	1	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
+ground_truth/fictionbook/emphasis.md	strong_	1	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
+ground_truth/fictionbook/poem.md	_More_	1	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
+ground_truth/pdf/160428551.md	160428551	2	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	CRAN	3	2	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	Load	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	R	3	2	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	UcovQb04	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	_count	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	_longer	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	_na	2	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	_tally	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	_wider	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	add	3	1	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	after	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	and	26	24	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	as	4	3	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	benchmarks	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	branch	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	codecov	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	cran	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	dplyr	10	8	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	drop	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	elbersb	2	1	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	filter	23	21	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	flights	3	2	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	gather	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	github	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	group_by	11	10	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	html	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	https	3	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	img	2	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	in	17	16	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	io	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	last	2	1	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	master	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	message	2	1	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	or	4	1	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	org	2	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	package	2	1	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	packages	2	1	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	pivot	2	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	png	2	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	project	2	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	r	19	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	replace	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	spread	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	supports	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	the	21	19	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	tidylog	25	21	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	tidyr	9	6	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	vignettes	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	web	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+ground_truth/pdf/160428551.md	xlyrzL9n	1	0	the file is read as Markdown and no longer as HTML: link targets, code languages and code marks are not printed, and the source has no space before its code marks
+html/math/rmarkdown_4b0a34.html	1	40	32	the page title or a layout table was printed twice and is now printed once
+html/math/rmarkdown_4b0a34.html	2	20	16	the page title or a layout table was printed twice and is now printed once
+html/math/rmarkdown_4b0a34.html	3	30	25	the page title or a layout table was printed twice and is now printed once
+html/math/rmarkdown_4b0a34.html	4	22	19	the page title or a layout table was printed twice and is now printed once
+html/math/rmarkdown_4b0a34.html	6	17	15	the page title or a layout table was printed twice and is now printed once
+html/math/rmarkdown_4b0a34.html	A	20	18	the page title or a layout table was printed twice and is now printed once
+html/math/rmarkdown_4b0a34.html	código	40	36	the page title or a layout table was printed twice and is now printed once
+html/math/rmarkdown_4b0a34.html	de	118	110	the page title or a layout table was printed twice and is now printed once
+images/rtl_arabic_300dpi.png	1	3	2	not a list number: the English model misread letters of the Arabic title as 1
+images/rtl_arabic_300dpi.png	2	1	0	not a list number: the English model misread the last word of the third list item as 2
 latex/latex-reader.latex	and	23	22	author markup is read like a heading: \and separates authors with a comma
 latex/latex_document.tex	and	5	4	author markup is read like a heading: \and separates authors with a comma
+latex/math/36640_t_ab6f06.tex	Academies	5	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Algebra	33	20	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Algebraical	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Alligation	4	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Analysis	5	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Angle	4	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Angular	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Arabs	12	9	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Archimedes	7	6	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Arithmetic	9	8	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Arithmetical	7	5	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Astronomy	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Average	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Bachet	6	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Binomial	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Binomials	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Biquadratic	9	5	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Bret	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Cantor	8	6	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Cardan	14	13	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Checks	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Circle	5	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Coefficients	4	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Common	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Complements	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Continued	4	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Cube	4	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Cubic	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Curves	14	8	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	De	5	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	DeMorgan	5	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Decimal	3	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Decimals	4	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Differences	5	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Differential	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Diophantine	4	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Division	7	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Divisor	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Duhring	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Duodecimal	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Dühring	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	E	29	28	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Ecole	13	7	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Economy	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Efflux	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Eleven	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Elimination	4	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Equations	41	21	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Equi	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Errors	4	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	EtSeq	63	59	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Experiments	4	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	FN	7	6	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Falling	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	False	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Ferrari	5	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Ferrous	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Fractional	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Fractions	12	9	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	G	6	5	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Geometers	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Geometrical	3	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Girard	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Grain	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Greeks	11	9	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Imaginary	12	8	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Indeterminates	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	India	6	5	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Ingredients	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Intersections	4	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Inventors	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Irreducible	9	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Italy	10	7	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	J	13	11	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	L	15	13	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Laborers	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Lagrange	26	25	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Life	7	6	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Light	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Limits	6	5	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Logarithms	11	7	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	M	59	56	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Machine	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Mathematics	9	8	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Mean	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Metals	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Minimal	4	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Mixtures	5	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Morgan	5	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Moving	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Multiple	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Multiplication	7	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Méziriac	4	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Napier	7	6	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Negative	4	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Newton	12	10	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Nine	3	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Normale	8	5	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Numeration	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Numerical	11	6	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Observer	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Paciolus	5	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Parabolic	6	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Paul	23	22	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Point	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Polytechnic	4	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Positive	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Powers	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Practice	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Present	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Printing	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Probabilities	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Problems	9	6	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Progressions	5	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Proportion	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Ratios	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Reality	5	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Regula	6	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Remainders	5	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Roots	16	8	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Rule	9	7	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Science	14	12	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Scipio	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	See	9	8	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Seven	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Signs	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Straight	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Substitutions	4	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Subtraction	4	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Sum	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Supposition	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Tables	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Tannery	6	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Temperament	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Theory	15	14	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Undetermined	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Unity	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Unknown	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Variations	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	Vatican	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	a	685	683	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	abridged	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	advantages	8	5	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	algebra	54	51	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	algebraical	9	8	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	alligation	8	7	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	among	18	14	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	an	119	115	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	analysis	26	24	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	and	1079	1073	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	angle	5	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	any	89	88	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	application	14	10	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	arithmetical	33	29	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	astronomy	5	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	average	9	8	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	axis	28	26	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	between	78	77	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	binomials	5	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	biquadratic	9	7	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	bodies	4	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	by	498	494	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	calculating	5	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	calculus	10	9	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	case	57	56	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	circle	23	21	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	common	24	22	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	conditions	16	15	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	constant	13	11	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	constructions	5	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	continued	21	20	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	cradle	4	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	cubic	13	12	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	curve	60	59	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	curves	24	18	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	de	5	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	decimals	15	14	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	definition	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	degree	117	109	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	development	10	9	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	difference	32	30	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	different	48	46	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	divisibility	6	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	division	37	36	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	divisor	49	47	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	duplication	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	eight	10	9	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	employment	10	6	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	equation	290	288	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	equations	119	105	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	error	20	18	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	errors	25	22	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	essence	4	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	even	38	36	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	evolution	5	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	exactness	6	5	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	expedient	9	5	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	expressions	27	24	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	extraction	13	12	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	false	8	7	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	fifth	14	10	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	finding	24	23	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	for	336	327	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	formulæ	14	13	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	fourth	33	27	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	general	51	50	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	generality	11	9	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	generally	8	7	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	geometry	20	19	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	give	68	67	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	graphic	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	greatest	36	33	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	his	59	57	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	history	10	7	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	in	713	703	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	indeterminate	10	9	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	inferior	5	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	inscribed	5	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	insurance	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	intensity	7	6	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	invention	5	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	lacunæ	7	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	law	11	9	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	less	46	45	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	life	14	13	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	limits	35	28	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	m	210	209	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	machine	6	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	mathematics	25	21	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	mean	28	27	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	mechanics	7	5	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	method	91	85	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	mind	9	8	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	mingling	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	minimal	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	mixtures	9	7	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	mth	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	multiplication	22	20	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	name	8	6	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	negative	107	106	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	new	34	33	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	nine	5	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	number	168	166	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	numbers	98	96	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	occur	9	8	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	odd	17	15	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	of	2364	2257	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	office	5	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	operations	8	7	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	origin	8	6	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	physics	6	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	polygon	6	5	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	position	9	7	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	positive	105	103	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	probability	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	problem	67	63	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	problems	24	23	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	progression	35	31	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	property	16	14	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	quantity	129	127	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	reality	29	16	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	remainders	37	36	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	remarks	8	7	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	representation	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	resolution	32	26	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	revealing	9	5	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	rise	10	8	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	roots	220	206	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	rule	37	30	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	second	89	87	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	sections	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	separation	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	series	30	28	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	seven	9	7	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	smallest	23	22	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	solution	52	47	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	solving	13	10	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	space	6	5	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	spaces	7	6	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	square	44	42	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	squaring	5	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	stone	4	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	submitted	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	subtraction	10	9	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	superior	4	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	supplying	7	4	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	symbols	13	11	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	systems	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	tables	15	13	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	test	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	tests	2	1	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	th	17	16	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	the	3738	3692	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	theory	51	42	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	third	74	68	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	three	106	99	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	traversed	4	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	trisection	4	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	two	203	201	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	universal	4	3	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	utility	7	6	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	wings	3	2	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	with	206	205	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	work	77	76	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	writing	9	7	an index entry or a label is not printed inside the sentence
+latex/math/36640_t_ab6f06.tex	École	10	7	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	0	210	208	the argument of a command that sets a length or a counter is not printed as text
+latex/math/41568_t_c5dd66.tex	5in	1	0	the argument of a command that sets a length or a counter is not printed as text
+latex/math/41568_t_c5dd66.tex	5pt	1	0	the argument of a command that sets a length or a counter is not printed as text
+latex/math/41568_t_c5dd66.tex	Absolute	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Abstract	4	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Abstractness	3	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Addition	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Alexander	6	5	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Algebra	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Algebraic	4	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Ampere	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Analytical	4	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Apollonius	7	5	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Approximation	6	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Arabic	7	6	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Archimedes	10	9	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Argument	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Axes	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Axioms	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Ball	4	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Beaconsfield	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Berkeley	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Calculus	11	10	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Cantor	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Circle	5	4	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Circular	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Clerk	6	4	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Compact	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Complex	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Conic	9	7	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Continuous	7	4	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Convergence	6	4	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Convergent	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Coordinate	5	4	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Cosine	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Couples	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Cross	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Curve	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Derived	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Differential	12	10	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Dr	13	12	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Dynamical	6	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Dynamics	8	6	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Electric	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Electricity	4	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Electromagnetism	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Ellipse	4	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Error	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Explanation	4	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Exponential	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	First	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Form	7	4	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Fourier	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Fractions	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Function	10	6	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Functions	15	10	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Fundamental	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Generality	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Geometry	18	15	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Gilbert	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Graphs	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Harmonic	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Harriot	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Hyperbola	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Imaginary	7	6	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Incommensurable	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Increase	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Infinitely	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Infinity	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Integral	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Interval	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Kepler	10	9	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Law	9	7	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Laws	8	5	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Limit	4	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Locus	4	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Motion	6	4	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Nature	8	7	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Negative	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Neighbourhood	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Non	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Normal	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Notation	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Numbers	10	7	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Oersted	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Order	7	4	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Ordered	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Parabola	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Parallelogram	6	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Parameters	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Period	4	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Periodicity	8	7	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Pitt	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Positive	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Projective	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Quantities	4	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Quantity	6	4	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	R	33	32	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Rate	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Ratios	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Real	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Relations	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Scale	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Sections	9	8	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Series	14	10	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Shelley	4	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Similarity	4	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Small	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Specific	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Squaring	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Standard	4	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Steps	4	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Stokes	4	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Surveys	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Taylor	5	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Time	3	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Transportation	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Trigonometry	10	9	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Type	5	3	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Uniform	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Unknown	3	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Variable	9	4	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Variables	6	5	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Vector	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Vinci	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	W	36	34	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	Zero	5	4	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	a	1139	1137	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	between	105	104	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	da	3	2	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	defined	29	26	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	of	3035	3027	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	quotation	2	1	an index entry or a label is not printed inside the sentence
+latex/math/41568_t_c5dd66.tex	s	86	82	an index entry or a label is not printed inside the sentence
 latex/math/apssamp_456d02.tex	Five	3	2	a commented-out table row is no longer read as a row
 latex/math/apssamp_456d02.tex	Four	2	1	a commented-out table row is no longer read as a row
 latex/math/apssamp_456d02.tex	Three	3	2	a commented-out table row is no longer read as a row
@@ -9,6 +540,20 @@ latex/math/apssamp_456d02.tex	colrule	1	0	a table rule is read like \hline: \col
 latex/math/apssamp_456d02.tex	date	1	0	metadata markup is read like a heading: \date's \today carries no literal today text into the date
 latex/math/apssamp_456d02.tex	mbox	6	3	a commented-out table row is no longer read as a row
 latex/math/apssamp_456d02.tex	today	1	0	metadata markup is read like a heading: \date's \today carries no literal today text into the date
+latex/math/apssamp_456d02.tex	4	14	13	an index entry or a label is not printed inside the sentence
+latex/math/apssamp_456d02.tex	PRSTPER	3	2	an index entry or a label is not printed inside the sentence
+latex/math/apssamp_456d02.tex	app	2	1	an index entry or a label is not printed inside the sentence
+latex/math/apssamp_456d02.tex	document	11	10	the argument of a command that prints nothing is not printed as text
+latex/math/apssamp_456d02.tex	epsart	4	3	an index entry or a label is not printed inside the sentence
+latex/math/apssamp_456d02.tex	eq	9	8	an index entry or a label is not printed inside the sentence
+latex/math/apssamp_456d02.tex	fig	7	5	an index entry or a label is not printed inside the sentence
+latex/math/apssamp_456d02.tex	sec	5	2	an index entry or a label is not printed inside the sentence
+latex/math/apssamp_456d02.tex	tab	14	10	an index entry or a label is not printed inside the sentence
+latex/math/apssamp_456d02.tex	table2	3	2	an index entry or a label is not printed inside the sentence
+latex/math/apssamp_456d02.tex	whole	2	1	an index entry or a label is not printed inside the sentence
+latex/math/mathtools_60dab8.tex	1337	1	0	the argument of a command that sets a length or a counter is not printed as text
+latex/math/mathtools_60dab8.tex	42	1	0	the argument of a command that sets a length or a counter is not printed as text
+latex/math/mathtools_60dab8.tex	steplinecnt	3	1	the argument of a command that sets a length or a counter is not printed as text
 latex/math/physics_7344b9.tex	acosecant	1	0	a commented-out tabular is no longer read as a table
 latex/math/physics_7344b9.tex	acosine	1	0	a commented-out tabular is no longer read as a table
 latex/math/physics_7344b9.tex	acotangent	1	0	a commented-out tabular is no longer read as a table
@@ -37,3 +582,427 @@ latex/math/physics_7344b9.tex	texttt	1	0	title markup is read like a heading: \t
 latex/math/physics_7344b9.tex	verb	24	0	a commented-out tabular is no longer read as a table
 latex/math/testmath_232f5d.tex	fn	1	0	title markup is read like a heading: the \fn macro name is no longer literal text
 latex/math/testmath_232f5d.tex	pkg	1	0	title markup is read like a heading: the \pkg macro name is no longer literal text
+latex/math/testmath_232f5d.tex	0pt	7	5	the argument of a command that sets a length or a counter is not printed as text
+latex/math/testmath_232f5d.tex	B	58	57	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	C	30	29	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	SKE	1	0	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	S_Cp1	1	0	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	T_first_the_int	1	0	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	ad	2	1	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	boundab	2	1	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	comp	1	0	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	computation	2	1	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	d	42	40	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	eq	19	15	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	font	2	1	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	fracs	1	0	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	info	5	4	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	lincomp	6	5	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	math	11	9	the name of an environment is not printed as text
+latex/math/testmath_232f5d.tex	mt	2	1	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	over	8	7	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	ow	10	8	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	s	56	52	an index entry or a label is not printed inside the sentence
+latex/math/testmath_232f5d.tex	smallmatrix	7	5	the name of an environment is not printed as text
+latex/math/testmath_232f5d.tex	th	15	14	an index entry or a label is not printed inside the sentence
+odp/with_images.odp	Gmm	1	0	OCR noise from the bars of the infant death chart, not a word of the picture
+odp/with_images.odp	Samss	1	0	OCR noise from the bars of the infant death chart, not a word of the picture
+odp/with_images.odp	el	1	0	OCR noise from the blocks of the HIV map, not a word of the picture
+odp/with_images.odp	lee	1	0	OCR noise from the blocks of the HIV map, not a word of the picture
+odp/with_images.odp	te	1	0	OCR noise from the blocks of the HIV map, not a word of the picture
+odp/with_images.odp	veteran	1	0	OCR noise from the blocks of the HIV map, not a word of the picture
+office/regression/000_000057.html	Beds	2	1	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000057.html	Day	8	4	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000057.html	Fossil	2	1	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000057.html	John	8	4	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000057.html	summeredat	1	0	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000077.html	1997	5	4	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000077.html	Census	11	9	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000077.html	Code	5	3	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000077.html	Economic	5	4	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000077.html	ZIP	14	13	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000079.html	A	2	1	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000079.html	Prairie	2	1	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000207.html	Mechanism	2	1	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000207.html	Salmonella	4	3	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000207.html	a	4	3	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000207.html	against	2	1	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000207.html	antimutagenicity	3	2	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000207.html	aquatic	3	2	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000207.html	assay	2	1	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000207.html	benzo	3	2	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000207.html	extracts	3	2	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000207.html	in	4	3	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000207.html	of	7	5	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000207.html	plant	2	1	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000207.html	pyrene	3	2	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000207.html	the	3	2	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000216.html	Communicators	2	1	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000216.html	Facebook	3	2	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000418.html	2007	20	8	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	Atlantic	8	3	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	Felix	80	60	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	How	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	Hurricane	47	29	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	If	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	Learn	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	NASA	18	15	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	Season	6	2	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	There	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	To	2	1	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	Your	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	a	60	36	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	are	10	9	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	best	2	1	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	browser	15	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	check	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	compatible	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	date	2	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	download	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	enabled	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	ensure	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	experience	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	get	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	gif	4	1	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	is	37	35	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	javascript	70	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	know	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	modules	3	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	not	4	3	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	or	9	7	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	overlay	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	please	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	possible	4	3	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	problem	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	redesign	4	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	s	9	7	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	settings	2	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	should	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	site_error	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	supported	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	templateimages	4	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	that	9	8	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	the	119	118	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	to	33	31	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	up	5	4	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	with	23	22	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	you	2	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000418.html	your	3	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	Felix	20	10	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	How	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	Hurricane	20	10	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	If	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	Learn	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	NASA	8	5	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	There	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	To	2	1	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	Your	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	a	60	12	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	are	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	best	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	browser	17	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	check	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	compatible	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	date	4	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	download	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	enabled	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	ensure	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	experience	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	get	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	gif	2	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	is	2	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	javascript	69	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	know	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	modules	3	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	not	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	or	2	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	overlay	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	please	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	possible	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	problem	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	redesign	5	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	s	2	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	settings	2	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	should	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	site_error	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	supported	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	templateimages	5	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	that	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	the	17	16	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	to	4	2	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	up	1	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	with	7	6	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	you	2	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000420.html	your	3	0	the page is read as HTML and no longer as XML: its title is metadata, and tags, script and noscript text are not printed
+office/regression/000_000426.html	Atmospheric	9	5	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000426.html	Guide	3	2	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000426.html	Internet	4	3	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000426.html	Oceanic	11	6	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000426.html	Sciences	12	7	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000426.html	The	5	4	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000426.html	WINDandSEA	6	5	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000426.html	and	68	39	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000426.html	of	19	13	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000433.html	Felix	18	13	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000433.html	Links	9	6	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000433.html	Rio	29	15	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000433.html	USGS	18	15	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000433.html	for	16	11	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000440.html	Induction	2	1	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000440.html	Nuclear	5	4	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000445.html	STAR	5	4	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000445.html	Staff	2	1	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000445.html	and	57	49	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000445.html	on	7	5	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000447.html	NASA	22	21	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000447.html	Online	4	3	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000447.html	Space	14	12	the page title or a layout table was printed twice and is now printed once
+office/regression/000_000447.html	Team	4	3	the page title or a layout table was printed twice and is now printed once
+org/math/00_introduccion_02ccfe.org	a	7	6	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	acumulación	5	4	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	aleatoria	10	9	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	ambiente	3	2	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	aprendizaje	10	8	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	caracteristicas	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	características	4	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	central	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	con	13	12	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	control	3	2	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	curso	6	5	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	código	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	de	114	103	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	definición	4	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	del	12	10	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	densidad	4	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	distinciones	2	1	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	el	27	26	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	espacio	4	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	estadístico	9	8	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	filosofía	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	función	7	5	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	grandes	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	introducción	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	language	3	2	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	ley	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	los	18	17	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	límite	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	ml	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	muestras	3	2	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	máquina	3	2	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	métodos	3	2	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	notación	5	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	números	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	objetivos	3	2	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	por	16	14	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	predicción	4	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	principios	3	2	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	probabilidad	7	5	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	programming	3	2	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	qué	7	5	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	r	3	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	repaso	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	respecto	4	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	statistical	3	2	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	tareas	3	2	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	teorema	2	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	tidymodels	4	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	tidyverse	5	4	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	tipos	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	utilizamos	6	4	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	variable	8	7	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	versiones	4	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/00_introduccion_02ccfe.org	y	28	27	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	carlo	3	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	cuadratura	5	4	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	dardos	7	6	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	de	120	116	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	ejemplo	12	7	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	error	14	13	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	estimadores	4	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	extensiones	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	helados	7	5	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	importancia	8	6	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	integración	4	2	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	integrar	3	2	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	introducción	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	monte	3	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	muestreo	5	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	más	3	2	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	nota	3	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	numérica	4	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	para	20	19	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	parámetro	4	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	por	22	19	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	propiedades	6	4	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	proporciones	2	1	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	proporción	3	2	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	qué	6	5	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	reglas	2	1	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	sabores	5	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	tarea	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	teorema	2	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	tlc	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/01_montecarlo_c9ecc6.org	un	17	16	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	3	23	22	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	aceptación	6	5	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	asintótico	3	2	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	cadena	6	5	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	cadenas	4	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	comportamiento	4	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	código	6	5	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	de	121	116	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	definición	3	1	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	desentrañando	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	dimensiones	4	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	disclaimer	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	distribución	33	31	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	ejercicio	4	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	el	32	31	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	en	32	31	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	funciona	4	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	generalizando	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	hastings	7	5	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	hemos	4	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	implementación	3	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	introducción	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	invarianza	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	lema	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	markov	2	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	metropolis	7	5	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	muestreo	39	36	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	más	4	3	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	método	7	6	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	por	17	14	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	propiedades	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	propuesta	25	24	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	pseudo	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	qué	8	6	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	rechazo	9	8	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	tarea	1	0	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	una	28	27	the target of a link to a heading is not printed; the text of the link stays
+org/math/02_mcmc_246b17.org	visto	3	2	the target of a link to a heading is not printed; the text of the link stays
+org/math/Org_Mode_885465.org	_underline_	2	1	Org underline marks are not printed as text
+pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	2B0	4	3	equation (33) is a formula block and writes the subscript as 2B_{0}
+pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	Q0	13	10	equation (33) is a formula block and writes the subscript as Q_{0}
+pdf/regression_pages/gutenberg-36670-p133.pdf	12b	3	2	a grid of fractions is a formula block and writes 12b_{-}
+pdf/regression_pages/gutenberg-36670-p133.pdf	4c	11	10	a grid of fractions is a formula block and writes 4c_{+}
+pdf/regression_pages/nist-sp800-22r1a-p34.pdf	2	10	9	a subscript is joined to its symbol: ε 1 is now ε1
+pdf/regression_pages/nist-sp800-22r1a-p49.pdf	Ψ22	1	0	the superscript 2 stands apart from the subscript: Ψ32 is now Ψ3 2
+pdf/regression_pages/nist-sp800-22r1a-p49.pdf	Ψ32	1	0	the superscript 2 stands apart from the subscript: Ψ32 is now Ψ3 2
+pdf/regression_pages/openstax-introductory-business-statistics-1e-p362.pdf	2	7	6	an index is joined to its symbol: Zα 2 is now Zα2
+pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	F	7	0	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
+pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	T	3	0	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
+pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	f	14	10	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
+pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	o	2	1	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
+rst/math/fitting_71d4d8.rst	fit	51	50	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/fitting_71d4d8.rst	methods	13	12	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/fitting_71d4d8.rst	table	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	010	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	0202	2	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	025	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	03410	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	05780	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	0712	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	0881	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	089976603321891864	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	10	13	8	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	1007	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	1017	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	1030037960	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	1162	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	1214	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	1309	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	1311	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	1407	2	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	1505	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	1611	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	18637	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	2007	4	3	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	2388	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	5221	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	6529	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	CBO9780511754098	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	CSAIL	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	LogisticRegression	9	8	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	MIT	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	TR	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	arxiv	7	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	cbcl	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	doi	7	1	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	edu	4	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	github	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	http	2	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	huber_regression	3	1	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	i01	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	io	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	jss	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	linear_model	29	27	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	logreg	2	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	metrics	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	minimize	8	7	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	minka	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	mit	2	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	model_selection	2	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	optimize	2	1	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	papers	5	1	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	pdf	12	2	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	ps	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	publications	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	ransac_regression	7	1	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	s10994	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	scipy	3	1	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	sklearn	25	20	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	ss	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	theil_sen_regression	6	1	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	tminka	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	v033	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/linear_model_1a957c.rst	warm_start	1	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/lombscargle_bedb55.rst	LombScargle	54	51	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/lombscargle_bedb55.rst	astropy	35	22	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/lombscargle_bedb55.rst	timeseries	30	17	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/physical_models_c61dfa.rst	BlackBody	9	7	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/physical_models_c61dfa.rst	NFW	23	22	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/physical_models_c61dfa.rst	astropy	29	19	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/physical_models_c61dfa.rst	cosmology	9	8	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/physical_models_c61dfa.rst	functional_models	2	0	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/physical_models_c61dfa.rst	modeling	17	8	the target of a role, link or label is not printed; the text that the page shows stays
+rst/math/physical_models_c61dfa.rst	physical_models	8	1	the target of a role, link or label is not printed; the text that the page shows stays
+typst/math/manual_4ee3cf.typ	xoffset	6	0	a name keeps the underscore of the source: xoffset is now x_offset
+typst/math/manual_4ee3cf.typ	yoffset	2	0	a name keeps the underscore of the source: yoffset is now y_offset
+typst/undergradmath.typ	muX	1	0	math keeps the source spelling: x0 is now x_0, muX is now mu_X
+typst/undergradmath.typ	sum	7	5	math keeps the source spelling: x0 is now x_0, muX is now mu_X
+typst/undergradmath.typ	x	49	47	math keeps the source spelling: x0 is now x_0, muX is now mu_X
+typst/undergradmath.typ	x0	1	0	math keeps the source spelling: x0 is now x_0, muX is now mu_X
+typst/undergradmath.typ	xi	3	2	math keeps the source spelling: x0 is now x_0, muX is now mu_X
+vendored/docling/md/docling.md	8	8	7	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
+vendored/docling/md/docling.md	_	3	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
+vendored/docling/md/docling.md	_3	1	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
+vendored/docling/md/docling.md	_call	1	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
+vendored/docling/md/docling.md	_index	1	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
+vendored/docling/md/docling.md	llama	1	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
+vendored/docling/pdf/2206.01062.pdf	0DQHXYHULQJ	2	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	5DGLXV	2	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	6WDQGDUG	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	7DEOH	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	7RXFKGRZQ	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	DLUSRUW	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	LUFOLQJ	2	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	LUSRUW	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	LUVSDFH	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	OHYDWLRQ	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	RQH	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	SDQGHG	1	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	SSO	2	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/docling/pdf/2206.01062.pdf	SSURDFK	2	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
+vendored/markitdown/msg/test_outlook_msg.msg	00	3	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+vendored/markitdown/test_outlook_msg.msg	00	3	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+vendored/unstructured/msg/fake-email-attachment.msg	00	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+vendored/unstructured/msg/fake-email-attachment.msg	475	1	0	the date of the message keeps its fraction of a second and ends in Z: 31.9986382+00:00 is now 31.9986382Z
+vendored/unstructured/msg/fake-email-multiple-attachments.msg	00	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+vendored/unstructured/msg/fake-email-multiple-attachments.msg	334	1	0	the date of the message keeps its fraction of a second and ends in Z: 31.9986382+00:00 is now 31.9986382Z
+vendored/unstructured/msg/fake-email-with-cc-and-bcc.msg	00	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+vendored/unstructured/msg/fake-email-with-cc-and-bcc.msg	11	1	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+vendored/unstructured/msg/fake-email.msg	00	3	1	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+vendored/unstructured/msg/fake-email.msg	998	1	0	the date of the message keeps its fraction of a second and ends in Z: 31.9986382+00:00 is now 31.9986382Z
+vendored/unstructured/msg/fake-encrypted.msg	00	3	1	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+vendored/unstructured/msg/fake-encrypted.msg	353	1	0	the date of the message keeps its fraction of a second and ends in Z: 31.9986382+00:00 is now 31.9986382Z

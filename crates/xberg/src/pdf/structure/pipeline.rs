@@ -2830,8 +2830,31 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
             !at_block_pitch[index] && advance > leading + pair_height * PARAGRAPH_SPACING_HEIGHT_FACTOR && recurs();
         let next_pitch = advances.get(index + 1).copied().unwrap_or(0.0);
         let next_size = segments[lines[index + 1].last].font_size.max(1.0);
+        let line_width = right_of(&lines[index]) - left_of(&lines[index]);
+        let next_width = right_of(&lines[index + 1]) - left_of(&lines[index + 1]);
+        let line_words: usize = lines[index]
+            .members
+            .iter()
+            .map(|&member| segments[member].text.split_whitespace().count())
+            .sum();
+        let line_has_letter = lines[index]
+            .members
+            .iter()
+            .any(|&member| segments[member].text.chars().any(char::is_alphabetic));
+        let next_opens_with_letter = segments[lines[index + 1].first]
+            .text
+            .trim_start()
+            .chars()
+            .next()
+            .is_some_and(char::is_alphabetic);
         let apart_short_line = next_pitch > 0.0
             && advance >= next_pitch * super::paragraphs::short_entry::APART_PITCH_FACTOR
+            && line_words >= 2
+            && line_has_letter
+            && next_opens_with_letter
+            && line_width > 0.0
+            && next_width > 0.0
+            && line_width < next_width * super::paragraphs::short_entry::APART_SHORT_LINE_WIDTH_FACTOR
             && left_of(&lines[index]) - left_of(&lines[index + 1])
                 >= next_size * super::paragraphs::short_entry::APART_INDENT_FONT_FACTOR;
         if (gap > gap_threshold

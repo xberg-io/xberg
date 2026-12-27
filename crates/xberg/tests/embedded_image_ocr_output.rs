@@ -225,6 +225,102 @@ fn docx_with_picture(native_text: Option<&str>) -> Vec<u8> {
 }
 
 #[cfg(feature = "office")]
+fn docx_with_emf(text: &str) -> Vec<u8> {
+    fn record(kind: u32, payload: &[u8]) -> Vec<u8> {
+        let mut bytes = kind.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&((payload.len() + 8) as u32).to_le_bytes());
+        bytes.extend_from_slice(payload);
+        bytes
+    }
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let mut payload = vec![0u8; 68];
+    payload[36..40].copy_from_slice(&(wide.len() as u32).to_le_bytes());
+    payload[40..44].copy_from_slice(&76u32.to_le_bytes());
+    payload.extend(wide.iter().flat_map(|value| value.to_le_bytes()));
+    payload.resize(payload.len().next_multiple_of(4), 0);
+    let mut emf = vec![0u8; 88];
+    emf[0..4].copy_from_slice(&1u32.to_le_bytes());
+    emf[4..8].copy_from_slice(&88u32.to_le_bytes());
+    emf[40..44].copy_from_slice(b" EMF");
+    emf[44..48].copy_from_slice(&0x0001_0000u32.to_le_bytes());
+    emf[52..56].copy_from_slice(&3u32.to_le_bytes());
+    emf[56..58].copy_from_slice(&16u16.to_le_bytes());
+    emf.extend(record(84, &payload));
+    emf.extend(record(14, &[0u8; 12]));
+    let size = emf.len() as u32;
+    emf[48..52].copy_from_slice(&size.to_le_bytes());
+
+    let mut bytes = Vec::new();
+    {
+        let mut archive = zip::ZipWriter::new(Cursor::new(&mut bytes));
+        let options = zip::write::SimpleFileOptions::default();
+        archive.start_file("[Content_Types].xml", options).unwrap();
+        archive
+            .write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+ <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+ <Default Extension="xml" ContentType="application/xml"/>
+ <Default Extension="emf" ContentType="image/x-emf"/>
+ <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#,
+            )
+            .unwrap();
+        archive.start_file("_rels/.rels", options).unwrap();
+        archive
+            .write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+ <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#,
+            )
+            .unwrap();
+        let document = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+ xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+ xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+ xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"
+ xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+ <w:body><w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="914400"/>
+ <wp:docPr id="1" name="p"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+ <pic:pic><pic:blipFill><a:blip r:embed="rId5"/></pic:blipFill></pic:pic>
+ </a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body>
+</w:document>"#;
+        archive.start_file("word/document.xml", options).unwrap();
+        archive.write_all(document.as_bytes()).unwrap();
+        archive.start_file("word/_rels/document.xml.rels", options).unwrap();
+        archive
+            .write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+ <Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/p.emf"/>
+</Relationships>"#,
+            )
+            .unwrap();
+        archive.start_file("word/media/p.emf", options).unwrap();
+        archive.write_all(&emf).unwrap();
+        archive.finish().unwrap();
+    }
+    bytes
+}
+
+#[cfg(feature = "office")]
+#[tokio::test]
+async fn metafile_text_does_not_report_ocr() {
+    let text = "SILVER HERON FROM VECTOR RECORDS";
+    let result = extract_bytes_document(
+        &docx_with_emf(text),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        &config("tesseract", OutputFormat::Plain),
+    )
+    .await
+    .expect("DOCX with EMF text extraction must succeed");
+    assert_eq!(result.content.trim(), text);
+    assert!(!result.metadata.ocr_used, "metafile records are native text");
+    assert_eq!(result.extraction_method, Some(xberg::types::ExtractionMethod::Native));
+}
+
+#[cfg(feature = "office")]
 #[tokio::test]
 async fn picture_only_odp_and_docx_report_ocr_used_and_ocr_method() {
     const BACKEND: &str = "office-picture-only-fixed-ocr";

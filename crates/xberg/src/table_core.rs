@@ -2524,13 +2524,13 @@ pub(crate) fn merge_disjoint_numeric_columns(
 /// two-row summary card, which has no separate caption to begin with), the first row's only
 /// non-empty cell in column 0, and the second row populating at least 3 columns.
 #[cfg(feature = "ocr")]
-pub(crate) fn drop_leading_caption_row(table: &mut Vec<Vec<String>>) {
+pub(crate) fn drop_leading_caption_row(table: &mut Vec<Vec<String>>) -> bool {
     if table.len() < 3 {
-        return;
+        return false;
     }
     let column_count = table[0].len();
     if column_count < 3 {
-        return;
+        return false;
     }
     let first_non_empty: Vec<usize> = table[0]
         .iter()
@@ -2541,6 +2541,9 @@ pub(crate) fn drop_leading_caption_row(table: &mut Vec<Vec<String>>) {
     let second_non_empty_count = table[1].iter().filter(|cell| !cell.trim().is_empty()).count();
     if first_non_empty == [0] && second_non_empty_count >= 3 {
         table.remove(0);
+        true
+    } else {
+        false
     }
 }
 
@@ -4179,7 +4182,7 @@ mod tests {
             ],
         ];
 
-        drop_leading_caption_row(&mut table);
+        assert!(drop_leading_caption_row(&mut table));
 
         assert_eq!(table.len(), 2, "the caption row must be dropped");
         assert_eq!(table[0], vec!["DATE", "DESCRIPTION", "BALANCE"]);
@@ -4203,7 +4206,7 @@ mod tests {
             ],
         ];
 
-        drop_leading_caption_row(&mut table);
+        assert!(!drop_leading_caption_row(&mut table));
 
         assert_eq!(table.len(), 2, "a two-row table has no caption to drop");
         assert_eq!(table[0][0], "ACCOUNT TYPE");

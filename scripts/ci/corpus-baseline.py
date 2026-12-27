@@ -663,11 +663,31 @@ class Readings:
         """Copy the held reading of each of `files` to `out`, so that a run that does not need it hands it on.
 
         Only the documents of this run: a shard that copied the reading of another one would write an old copy over the
-        pages that the other shard reads now.
+        pages that the other shard reads now. The copy is built in a staging folder and takes its final name only after
+        every file is copied, so a step cancelled during the copy uploads no partial folder over the earlier readings.
         """
-        for rel in files if self.held else []:
-            if reading := stored_reading(self.held / f"{rel}.json", self.root / rel):
-                self.save(rel, reading)
+        if not self.held or not files:
+            return
+        parent = self.out.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=f".{self.out.name}.", dir=parent))
+        try:
+            for rel in files:
+                if reading := stored_reading(self.held / f"{rel}.json", self.root / rel):
+                    file = staging / f"{rel}.json"
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text(json.dumps(reading, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+            if not self.out.exists():
+                staging.replace(self.out)
+                return
+            for file in staging.rglob("*.json"):
+                target = self.out / file.relative_to(staging)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                file.replace(target)
+            shutil.rmtree(staging)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
 
     def text(self, rel: str, *, renew: bool = False) -> ScanReading:
         """The text of a scan, and why a part of it is missing.
@@ -2270,15 +2290,21 @@ def lost_numbers(
     return lost
 
 
-def repeated_share(want: Counter[str], core: Counter[str], reading: Counter[str]) -> float:
+def repeated_share(want: Counter[str], core: Counter[str], reading: Counter[str], *, partial: bool = False) -> float:
     """The share of a document that is a second copy of its text.
 
-    A copy is extra when neither the reference nor the reading holds it. Only words of the reading count, less the words
-    that neither side has: a document that now reads text that it did not read before has many of those, and a document
-    that prints its text twice has none.
+    A copy is extra when neither the reference nor the reading holds it. When the reading is partial, every word of
+    the document counts, less one copy of each new word that neither side has, so a second copy on a page that the
+    reading did not reach is seen. With a whole reading only words of the reading count, less the new words that
+    neither side has: a document that now reads text that it did not read before has many of those, and a document
+    that prints its text twice has more.
     """
-    copies = sum(max(0, core[w] - max(want[w], n)) for w, n in reading.items())
-    fresh = sum(n for w, n in core.items() if w not in want and w not in reading)
+    if partial:
+        copies = sum(max(0, n - max(want[w], reading[w])) for w, n in core.items())
+        fresh = sum(1 for w in core if w not in want and w not in reading)
+    else:
+        copies = sum(max(0, core[w] - max(want[w], n)) for w, n in reading.items())
+        fresh = sum(n for w, n in core.items() if w not in want and w not in reading)
     return (copies - fresh) / max(want.total(), reading.total(), 1)
 
 
@@ -2368,7 +2394,8 @@ def grade_document(
         notes.append(f"UNCONFIRMED {f} reading={source}: {tokens} lost tokens, none counted")
     repeat_open = bool(grown and missing)  # a page that is not read can hold the text that stands there twice
     if base and grown and source != NO_READING:
-        share, was, is_now = repeated_share(base.words, now.words, reading), base.words.total(), now.words.total()
+        share = repeated_share(base.words, now.words, reading, partial=bool(missing))
+        was, is_now = base.words.total(), now.words.total()
         if share > REPEAT_LIMIT and (f, "*", was, is_now) in ledger:
             accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
         elif share > REPEAT_LIMIT and missing:  # the page that is not read can hold the second copy itself
@@ -3272,17 +3299,29 @@ def group_table(state: Record) -> str:
 def fitted(state: Record) -> Record:
     """The state with the lost-word lists (`back`) of the largest documents left out until it takes at most half the
     budget of a body. A document left out cannot close its group after a rebaseline; a person closes it. The state names
-    the documents that it leaves out (`cut`), so a later run does not write the same body again to add them back.
+    the documents that it leaves out (`cut`), so a later run does not write the same body again to add them back. A
+    group too large for its counts keeps the example words of its top table rows and names the run artifacts for all.
     """
     if "back" not in state:
         return state
     full = state["back"]
     order = sorted(sorted(full, reverse=True), key=lambda p: len(full[p]))  # the largest last
 
+    def trim_examples(candidate: Record) -> Record:
+        counts = candidate.get("counts")
+        if not counts:
+            return candidate
+        totals = sorted(counts, key=lambda p: (-((counts[p] or [0])[0]), p))
+        shown = set(totals[:TABLE_ROWS])
+        return {
+            **candidate,
+            "counts": {p: (c if p in shown or not c or len(c) < 2 else [c[0], [], *c[2:]]) for p, c in counts.items()},
+        }
+
     def with_first(n: int) -> Record:
         back = {p: full[p] for p in order[:n]}
         cut = sorted(({*state.get("cut", []), *full} & state["docs"].keys()) - back.keys())
-        return {**state, "back": back, "cut": cut}
+        return trim_examples({**state, "back": back, "cut": cut})
 
     # a search by halves: one try for each list took a minute for 300 lists of 1,000 words ~keep
     sizes = range(len(order) + 1)
@@ -3314,10 +3353,16 @@ def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: R
     tail = f"\n<!-- corpus-regression: {mime} {red} -->\n<!-- corpus-regression-state: {encode_state(state)} -->\n"
     for limit in range(len(listed), -1, -25):
         shown = listed[:limit]
-        if docs > limit:
+        cut_list = docs > limit
+        if cut_list:
             shown.append(f"- and {docs - limit} more documents")
         details = f"{DETAILS_OPEN}{chr(10).join(shown)}{DETAILS_CLOSE}\n\n" if shown else ""
-        body = f"{start}{details}{repro}"
+        artifacts = (
+            f"The full document list and word lists are in the run's `corpus-findings-part-*` artifacts: {a.run_url}.\n\n"
+            if cut_list
+            else ""
+        )
+        body = f"{start}{details}{artifacts}{repro}"
         if len(body) + len(tail) < BODY_BUDGET:
             return body + tail
     sys.exit("a group does not fit one issue body")
@@ -3921,6 +3966,37 @@ class Reporter:
         self.comment(issue, " ".join(parts))
         self.call("PATCH", f"issues/{issue['number']}", {"body": body})
 
+    def closed_since(self, ref: str) -> dict[tuple[str, str], int]:
+        """The documents of each group that closed after the checked commit was made: path and row digest to the issue.
+
+        A run can take hours. A fix that merges in that time closes the issue, and this run still finds the loss,
+        because its commit is older than the fix. GitHub closes the issue a few seconds after it makes the merge commit,
+        so the time alone does not say that the commit lacks the fix. When main had no newer commit than the checked one
+        at the closing, this run holds everything that could have closed the issue, and the loss is filed.
+        """
+        try:
+            made = self.call("GET", f"commits/{self.a.commit}")["commit"]["committer"]["date"]
+        except GhError as err:
+            print(f"WARN the date of {self.a.commit[:7]} is unknown, so the report files each loss: {err}")
+            return {}
+        found: dict[tuple[str, str], int] = {}
+        for issue in self.open_issues("bug,testing", f"closed&since={made}"):
+            # GitHub lists by the last update, so an issue that closed before the commit can be in the list ~keep
+            if "<!-- corpus-regression: " not in issue["body"] or issue["closed_at"] <= made:
+                continue
+            state = decode_state(issue["body"])
+            if state.get("ref") != ref:
+                continue
+            try:
+                newest = self.call("GET", f"commits?sha=main&until={issue['closed_at']}&per_page=1")[0]["sha"]
+            except GhError as err:
+                at = f"the commit at the closing of #{issue['number']}"
+                print(f"WARN {at} is unknown, so the report files its losses: {err}")
+                continue
+            if newest != self.a.commit:
+                found |= dict.fromkeys(state.get("rows", {}).items(), issue["number"])
+        return found
+
     def sync(self, failures: list[str], ref: str) -> None:
         listing = self.open_issues("bug,testing")
         groups = [i for i in listing if "<!-- corpus-regression: " in i["body"]]
@@ -3962,8 +4038,12 @@ class Reporter:
             self.update_group(issue, state, owner, applied)
         taken = owner.keys() | {p for s in held for p in s["docs"]}
         fresh: dict[str, list[Record]] = {}
-        for r in self.rows:
-            if r["path"] not in taken:
+        new = [r for r in self.rows if r["path"] not in taken]
+        closed = self.closed_since(ref) if new else {}
+        for r in new:
+            if number := closed.get((r["path"], row_digest(r))):
+                print(f"SKIP {r['path']}: #{number} held the same loss and closed after {self.a.commit[:7]} was made")
+            else:
                 fresh.setdefault(r["mime"] or NO_MIME, []).append(r)
         self.refresh_epic(fresh, self.open_groups(fresh, ref), applied if self.partial else self.a.commit)
         self.refresh_nights()

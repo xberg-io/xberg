@@ -26,7 +26,7 @@ fn formula_pdf(plus_x: f32, in_form: bool) -> Vec<u8> {
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << {page_resources} >> /Contents 5 0 R >>"
     ));
     let mut pdf = b"%PDF-1.4\n".to_vec();
-    let mut offsets = vec![0usize; 7];
+    let mut offsets = [0usize; 7];
     for (number, body) in objects.iter().enumerate().skip(1) {
         if let Some(body) = body {
             offsets[number] = pdf.len();
@@ -34,7 +34,7 @@ fn formula_pdf(plus_x: f32, in_form: bool) -> Vec<u8> {
         }
     }
     let xref = pdf.len();
-    pdf.extend_from_slice(format!("xref\n0 7\n0000000000 65535 f \n").as_bytes());
+    pdf.extend_from_slice(b"xref\n0 7\n0000000000 65535 f \n");
     for offset in offsets.iter().skip(1) {
         let marker = if *offset == 0 { "f" } else { "n" };
         pdf.extend_from_slice(format!("{offset:010} 00000 {marker} \n").as_bytes());
