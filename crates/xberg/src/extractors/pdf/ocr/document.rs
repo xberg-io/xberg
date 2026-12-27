@@ -371,7 +371,7 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<BandPage<'_>
             band.is_none()
                 && keys[row]
                     .split_once(' ')
-                    .is_some_and(|(leading, _)| markers.contains(leading))
+                    .is_some_and(|(leading, _)| markers.contains_key(leading))
         },
         |row, at| list_marker_covers(&keys[row], &ocr[at], &markers),
     );
@@ -1706,6 +1706,16 @@ pub(super) fn line_key(line: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+/// How a leading token was recognized as a list marker. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LeadingMarkerKind {
+    /// A bullet glyph, which OCR may omit or misread.
+    Glyph,
+    /// A repeated lowercase letter that stands for a symbol-font bullet, which must keep an OCR
+    /// leading token so an omitted real letter stays content. ~keep
+    RepeatedLetter,
+}
 /// Whether a single character is a bullet glyph a source row may open with. A value sign or a
 /// currency sign before a number is content, not a list marker. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -1738,17 +1748,36 @@ fn is_bullet_marker_char(ch: char) -> bool {
             | '*'
     )
 }
+/// The first character of the row before line-key case folding strips its case. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn raw_leading_char(row: &str) -> Option<char> {
+    row.replace("\\|", " ")
+        .split(|c: char| c.is_whitespace() || c == '|')
+        .find(|word| !word.is_empty())
+        .and_then(|word| word.chars().next())
+}
+/// Whether a dash-like leading token is followed by a number, which makes the dash a minus sign
+/// rather than a list bullet. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn dash_precedes_number(ch: char, rest: &str) -> bool {
+    matches!(ch, '-' | '–' | '—')
+        && rest
+            .chars()
+            .next()
+            .is_some_and(|next| next.is_numeric() || matches!(next, '+' | '-' | '$' | '€' | '£' | '¥'))
+}
 /// Leading tokens that open source rows as list markers: a lone bullet glyph, or a lowercase
 /// single character repeated before consecutive rows whose text opens capitalized (a bullet glyph
-/// mapped to a letter, such as `r` in a symbol font). A repeated ordinary word is no marker. ~keep
+/// mapped to a letter, such as `r` in a symbol font). A repeated ordinary word, an uppercase
+/// letter and a minus sign before a number are no marker. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn list_marker_tokens(rows: &[&str]) -> ahash::AHashSet<String> {
+fn list_marker_tokens(rows: &[&str]) -> ahash::AHashMap<String, LeadingMarkerKind> {
     const MIN_REPEATED_MARKER_ROWS: usize = 3;
-    let mut markers = ahash::AHashSet::new();
+    let mut markers = ahash::AHashMap::new();
     let mut repeated: Option<(String, usize)> = None;
     for row in rows {
         let key = line_key(row);
-        let Some((leading, _)) = key.split_once(' ') else {
+        let Some((leading, rest)) = key.split_once(' ') else {
             repeated = None;
             continue;
         };
@@ -1757,15 +1786,18 @@ fn list_marker_tokens(rows: &[&str]) -> ahash::AHashSet<String> {
             repeated = None;
             continue;
         };
-        if is_bullet_marker_char(ch) {
-            markers.insert(leading.to_string());
+        if is_bullet_marker_char(ch) && !dash_precedes_number(ch, rest) {
+            markers.insert(leading.to_string(), LeadingMarkerKind::Glyph);
             repeated = None;
-        } else if ch.is_ascii_lowercase() && rest_opens_capitalized(row) {
+        } else if ch.is_ascii_lowercase()
+            && raw_leading_char(row).is_some_and(|raw| raw.is_ascii_lowercase())
+            && rest_opens_capitalized(row)
+        {
             match &mut repeated {
                 Some((previous, count)) if previous == leading => {
                     *count += 1;
                     if *count >= MIN_REPEATED_MARKER_ROWS {
-                        markers.insert(leading.to_string());
+                        markers.insert(leading.to_string(), LeadingMarkerKind::RepeatedLetter);
                     }
                 }
                 _ => repeated = Some((leading.to_string(), 1)),
@@ -1785,21 +1817,25 @@ fn rest_opens_capitalized(row: &str) -> bool {
         .is_some_and(char::is_uppercase)
 }
 /// Whether the OCR row holds the source row after a list marker as one whole row, allowing only an
-/// optional leading OCR token in place of the marker. ~keep
+/// optional leading OCR token in place of the marker. A repeated lowercase letter keeps a leading
+/// OCR token when it is a marker; when OCR omits that letter, the native row is content. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn list_marker_covers(source: &str, read: &str, markers: &ahash::AHashSet<String>) -> bool {
+fn list_marker_covers(source: &str, read: &str, markers: &ahash::AHashMap<String, LeadingMarkerKind>) -> bool {
     let Some((leading, rest)) = source.split_once(' ') else {
         return false;
     };
-    if !markers.contains(leading) {
+    let Some(kind) = markers.get(leading).copied() else {
         return false;
-    }
+    };
     let words: Vec<&str> = rest.split_whitespace().collect();
     let read: Vec<&str> = read.split_whitespace().collect();
     if words.is_empty() {
         return false;
     }
-    read == words || (read.len() == words.len() + 1 && read[1..] == words)
+    match kind {
+        LeadingMarkerKind::Glyph => read == words || (read.len() == words.len() + 1 && read[1..] == words),
+        LeadingMarkerKind::RepeatedLetter => read.len() == words.len() + 1 && read[1..] == words,
+    }
 }
 /// The box of one line on its page. Both sides of a merge give their boxes in one coordinate
 /// space, with `top` below `bottom` on the axis of reading order; the unit does not matter. ~keep
@@ -2095,7 +2131,7 @@ fn layer_lines_missing_and_owned<'a>(
         line.contains(super::super::unmapped_glyphs::is_lost_glyph)
             || key
                 .split_once(' ')
-                .is_some_and(|(leading, _)| markers.contains(leading))
+                .is_some_and(|(leading, _)| markers.contains_key(leading))
     });
     let mut pool = candidates.pool(&ocr_used);
     for (row, line) in unmarked.into_iter().chain(marked) {
@@ -2104,13 +2140,11 @@ fn layer_lines_missing_and_owned<'a>(
             candidates.release(&mut pool, at);
             continue;
         }
-        let marker_at = key
-            .split_once(' ')
-            .filter(|(leading, _)| markers.contains(*leading))
-            .and_then(|(_, rest)| {
-                let words: Vec<&str> = rest.split_whitespace().collect();
-                read.take_whole_row(&words)
-            });
+        let marker_at = key.split_once(' ').and_then(|(leading, rest)| {
+            let kind = *markers.get(leading)?;
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            read.take_marker_row(&words, kind)
+        });
         if let Some(at) = marker_at {
             candidates.release(&mut pool, at);
             continue;
@@ -2140,14 +2174,21 @@ impl<'a> OcrRowSpans<'a> {
         let taken = rows.iter().map(|row| vec![false; row.len()]).collect();
         Self { rows, taken }
     }
-    /// Take a whole unused OCR row that is `words`, or `words` after one leading token. ~keep
-    fn take_whole_row(&mut self, words: &[&str]) -> Option<usize> {
+    /// Take a whole unused OCR row that holds `words` after a marker: a glyph marker may be omitted
+    /// by OCR, while a repeated-letter marker needs its own leading OCR token. ~keep
+    fn take_marker_row(&mut self, words: &[&str], kind: LeadingMarkerKind) -> Option<usize> {
         if words.is_empty() {
             return None;
         }
         let at = (0..self.rows.len()).find(|&at| {
-            self.taken[at].iter().all(|taken| !taken)
-                && (self.rows[at] == words || (self.rows[at].len() == words.len() + 1 && self.rows[at][1..] == *words))
+            if !self.taken[at].iter().all(|taken| !taken) {
+                return false;
+            }
+            let row: &[&str] = &self.rows[at];
+            match kind {
+                LeadingMarkerKind::Glyph => row == words || (row.len() == words.len() + 1 && row[1..] == *words),
+                LeadingMarkerKind::RepeatedLetter => row.len() == words.len() + 1 && row[1..] == *words,
+            }
         })?;
         self.taken[at].fill(true);
         Some(at)

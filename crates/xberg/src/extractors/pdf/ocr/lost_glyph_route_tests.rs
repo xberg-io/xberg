@@ -235,6 +235,23 @@ fn should_count_punctuated_single_markers_as_isolated_losses() {
     assert!(decision.fallback, "punctuated single markers are lost text");
 }
 
+/// A table column of short unreadable names before counts is lost content, not a contents dot
+/// leader. ~keep
+#[test]
+fn should_send_a_table_with_lost_name_cells_before_counts_to_ocr() {
+    let thresholds = OcrQualityThresholds::default();
+    let mut text = String::from("Item Shelf Team Count\n");
+    for row in 0..24 {
+        let name = "\u{FFFD}".repeat(6 + row % 2);
+        text.push_str(&format!("valves B{} {name} {}\n", 10 + row, 10 + row));
+    }
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.decorative_garbage_char_count, 0);
+    assert!(stats.whole_word_garbage_char_count >= 6 * 24);
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(decision.fallback, "lost table names must reach OCR");
+}
+
 /// A lost single-digit count at the end of a table row is content when other rows carry values
 /// in that column. ~keep
 #[test]

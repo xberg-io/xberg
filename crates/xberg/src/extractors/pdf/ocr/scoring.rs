@@ -304,6 +304,19 @@ impl<'a> EdgeColumns<'a> {
 /// symbol glyph, or one on a marker-only row is a lost glyph in the text. A punctuated token with
 /// no readable letters or digits is a whole word. A bare whole-token marker run between a word and
 /// a final page number is a contents dot leader, decoration rather than a lost word. ~keep
+/// Whether a bare marker run between a readable word and the row's final number is a contents dot
+/// leader rather than a lost table cell. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn is_contents_dot_leader(words: &[&str], index: usize, line_readable: bool, markers: usize) -> bool {
+    line_readable
+        && index > 0
+        && index + 2 == words.len()
+        && markers >= MIN_DOT_LEADER_MARKERS
+        && words[index - 1].chars().any(char::is_alphanumeric)
+        && is_digit_token(words[index + 1])
+        && words[index].chars().all(super::super::unmapped_glyphs::is_lost_glyph)
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn word_garbage_counts(text: &str) -> (usize, usize, usize, usize, usize) {
     let lines: Vec<Vec<&str>> = text.lines().map(|line| line.split_whitespace().collect()).collect();
@@ -327,16 +340,7 @@ fn word_garbage_counts(text: &str) -> (usize, usize, usize, usize, usize) {
                     broken_words += 1;
                 }
             } else if markers >= 2 {
-                let after_word = words
-                    .get(index.wrapping_sub(1))
-                    .is_some_and(|word| word.chars().any(char::is_alphanumeric));
-                let dot_leader = line_readable
-                    && index > 0
-                    && index + 2 == shape
-                    && after_word
-                    && is_digit_token(words[index + 1])
-                    && word.chars().all(super::super::unmapped_glyphs::is_lost_glyph);
-                if dot_leader {
+                if is_contents_dot_leader(words, index, line_readable, markers) {
                     decorative += markers;
                     decorative_runs += runs;
                 } else {
@@ -522,6 +526,9 @@ const MIN_BROKEN_WORD_PERCENT: usize = 1;
 /// needs at least two so a marker run outside the page boundaries does not trip it. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 const MIN_BROKEN_WORD_COUNT: usize = 2;
+/// A contents dot leader is a long run of missing dots, not a short table cell whose word is lost. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+const MIN_DOT_LEADER_MARKERS: usize = 8;
 
 /// Whether the page's lost-glyph markers make the text layer too broken to trust.
 ///
