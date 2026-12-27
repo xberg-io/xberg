@@ -339,6 +339,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### PDF
 
+- **ocr:** a two-table page scanned upside down now passes the half-turn frame check and restores unread primary words in the page frame, so both tables print instead of noise (#5219).
 - **pdf:** a line below a table whose words occur in one cell but not as the whole cell (`TOTAL GooDS` against `TOTAL NON GOODS`) no longer disappears when it overlaps the table, and OCR tables keep their per-page `table_id` on every route (#5188).
 - **pdf:** a table that runs over a page break keeps one `tables[]` entry per page, and on pages read from the text layer those entries now share one `table_id` (not in a plain-text extraction that builds no page structure). They are linked only when position, columns, the page flow and the header or cell types show one table, so `table_id` is no longer unique per entry (#5138).
 - **pdf:** `xberg::pdf::render::render_pdf_page_to_png_with_limits` renders one page inside explicit input, native raster working-set and encoded-PNG byte limits, and the Rust-only `BoundedPdfRenderSession` adds a physical page census plus canvas edge and pixel bounds before allocation. Empty or oversized input, non-positive DPI and out-of-range page indices are rejected before rasterization; existing renderer functions keep their behavior. The caller owns the isolated, killable worker process and its memory and wall-clock limits, as documented on both entry points (#4423).
