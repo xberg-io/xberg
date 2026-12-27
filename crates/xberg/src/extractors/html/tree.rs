@@ -74,7 +74,6 @@ pub(super) fn tree_options(options: &ConversionOptions) -> ConversionOptions {
     options.list_indent_width = 4;
     options.code_language = String::new();
     options.url_escape_style = UrlEscapeStyle::Angle;
-    options.extract_metadata = false;
     // The page passed the size limit under the caller's options; the marks must not push it over. ~keep
     options.max_input_size = None;
     options
