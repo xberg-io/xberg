@@ -1386,13 +1386,21 @@ class ReferenceTests(Base):
         self.ok(part([], ok=[path], ref=NEWER_REF, _words={path: {"alpha": 3}}), commit=H3)
         assert (self.issue(n)["state"], self.issue(n)["state_reason"]) == ("closed", "completed")
 
-    def test_should_keep_a_group_that_recorded_no_lost_words_open_after_a_rebaseline(self) -> None:
-        many = row("books/many.epub", words=tuple((f"word{k:02d}", 1) for k in range(CORPUS.WORDS_PER_ROW + 1)))
-        self.ok(part([many]))
+    def test_should_close_a_group_with_more_lost_words_than_it_prints_only_when_each_is_back(self) -> None:
+        path, words = "books/many.epub", {f"word{k:02d}": 1 for k in range(CORPUS.WORDS_PER_ROW + 1)}
+        self.ok(part([row(path, words=tuple(words.items()))]))
         n = self.group_of()
-        assert CORPUS.decode_state(self.issue(n)["body"])["back"] == {}, "the row lists 50 of its 51 words"
-        everything = {"books/many.epub": {f"word{k:02d}": 1 for k in range(CORPUS.WORDS_PER_ROW + 1)}}
-        self.ok(part([], ok=["books/many.epub"], ref=NEWER_REF, _words=everything), commit=H2)
+        assert " and 1 more" in self.issue(n)["body"], "the control: the text prints 50 of the 51 words"
+        for back, commit, state in (({**words, "word50": 0}, H2, "open"), (words, H3, "closed")):
+            self.ok(part([], ok=[path], ref=NEWER_REF, _words={path: back}), commit=commit)
+            assert self.issue(n)["state"] == state
+
+    def test_should_keep_a_group_that_recorded_no_lost_words_open_after_a_rebaseline(self) -> None:
+        words = {hashlib.sha256(str(k).encode()).hexdigest()[:12]: 1 for k in range(4000)}
+        self.ok(part([row("books/many.epub", words=tuple(words.items()))]))
+        n = self.group_of()
+        assert CORPUS.decode_state(self.issue(n)["body"])["back"] == {}, "the list does not fit in the issue"
+        self.ok(part([], ok=["books/many.epub"], ref=NEWER_REF, _words={"books/many.epub": words}), commit=H2)
         assert self.issue(n)["state"] == "open"
         assert "1 document cannot be graded" in self.issue(n)["comment_list"][-1]
 

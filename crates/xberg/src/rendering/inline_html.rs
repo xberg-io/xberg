@@ -73,7 +73,7 @@ pub(super) fn decode_standard_inline_html<'a>(root: &'a AstNode<'a>, arena: &'a 
     }
 }
 
-#[cfg(any(feature = "redaction", feature = "html"))]
+#[cfg(feature = "redaction")]
 fn original_tag_range(node: &AstNode<'_>, text: &str, lines: &[usize]) -> Option<std::ops::Range<usize>> {
     let data = node.data.borrow();
     let NodeValue::HtmlInline(tag) = &data.value else {

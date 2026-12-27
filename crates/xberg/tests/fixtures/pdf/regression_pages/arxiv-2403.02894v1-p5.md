@@ -1,4 +1,4 @@
-# (a) (b) (c)
+(a) (b) (c)
 
 **Fig. 6.** Suppression results in Sentinel-1; (a) Interfered image, *ME*=3.40; (b) Notch filtering image, *ME*=2.34; (c) DIFNet filtering image,
 
@@ -6,7 +6,7 @@
 
 - [5] B. Zhao, et al., "Performance Improvement of Deception Jamming Against SAR Based on Minimum Condition Number," Ieee Journal of
 
-# From the above experimental results, it can be seen that in
+From the above experimental results, it can be seen that in
 
 Selected Topics in Applied Earth Observations and Remote Sensing, the cross-sensor experiment, the image inpainting network Article vol. 10, no. 3, pp. 1039-1055, Mar 2017. does not even work, but our method can still achieve excellent [6] M. Tao, et al., "Mitigation of Radio Frequency Interference in Synthetic Aperture Radar Data: Current Status and Future Trends," Remote Sensing, results. The above results demonstrate that our method holds Review vol. 11, no. 20, Oct 2019, Art. no. 2438. good generalization.
 
@@ -18,7 +18,7 @@ Sensing Letters, Article vol. 4, no. 1, pp. 75-79, Jan 2007.
 
 - [8] H. Yang, et al., "BSF: Block Subspace Filter for Removing Narrowband
 
-# SAR is widely deployed as a high-resolution imaging radar,
+SAR is widely deployed as a high-resolution imaging radar,
 
 and Wideband Radio Interference Artifacts in Single-Look Complex SAR but it is susceptible to intentional and unintentional RFIs. For Images," Ieee Transactions on Geoscience and Remote Sensing, Article image inpainting networks, although they have achieved vol. 60, 2022.
 
@@ -32,13 +32,13 @@ features between different sensors, and propose a SAR RFI General Assembly and S
 
 International-Union-of-Radio-Science (URSI), Rome, ITALY, 2020,
 
-# Compared to traditional notch filtering methods, the proposed
+Compared to traditional notch filtering methods, the proposed
 
 2020\. method achieves better interference suppression effect.
 
 - [11] S. Chen, et al., "Suppressive Interference Suppression for Airborne SAR Using BSS for Singular Value and Eigenvalue Decomposition Based on
 
-# Furthermore, in the cross-sensor experiment, the training data
+Furthermore, in the cross-sensor experiment, the training data
 
 Information Entropy," Ieee Transactions on Geoscience and Remote and the testing dataset comes from different radars with Sensing, Article vol. 61, 2023 2023, Art. no. 5205611. different resolutions, and the image inpainting networks does
 
@@ -60,11 +60,11 @@ Recognition (CVPR), New Orleans, LA, 2022, pp. 17662-17672, 2022.
 
 - [15] Z. Liu et al., "Swin Transformer: Hierarchical Vision Transformer using
 
-# Thank you to the School of Electronic Science, National
+Thank you to the School of Electronic Science, National
 
 Shifted Windows," in 18th IEEE/CVF International Conference on
 
-# University of Defense Technology for your support of this
+University of Defense Technology for your support of this
 
 Computer Vision (ICCV), Electr Network, 2021, pp. 9992-10002, 2021. project.
 

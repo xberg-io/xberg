@@ -181,7 +181,7 @@ const SAME_LINE_REORDER_MAX_GAP_FACTOR: f32 = 3.0;
 
 pub(crate) use crate::cache::BoundedEntryCache;
 
-type ExtractorFonts = HashMap<String, Arc<crate::fonts::FontInfo>>;
+pub(crate) type ExtractorFonts = HashMap<String, Arc<crate::fonts::FontInfo>>;
 
 /// Whether a form holds the `/PlacedPDF` tag, and the XObjects that it names. ~keep
 pub(crate) type PlacedTagSearch = (bool, Arc<[ObjectRef]>);
@@ -202,6 +202,8 @@ pub(crate) struct CachedFormSpans {
     pub(crate) descendants: FormDescendantPlacements,
     /// Weak references retain allocation identity without retaining font data.
     fonts: Vec<(String, Weak<crate::fonts::FontInfo>)>,
+    /// Fonts the form loaded into its own resource scope, for later span merging. ~keep
+    form_fonts: Vec<(String, Weak<crate::fonts::FontInfo>)>,
     local_scope: bool,
 }
 
@@ -228,6 +230,11 @@ impl CachedFormSpans {
         if local_scope {
             fonts.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
         }
+        let mut form_fonts: Vec<_> = active
+            .iter()
+            .map(|(name, font)| (name.clone(), Arc::downgrade(font)))
+            .collect();
+        form_fonts.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
         for span in spans.iter_mut().flatten() {
             span.sequence -= sequence.start;
         }
@@ -239,7 +246,17 @@ impl CachedFormSpans {
             sequence_len: sequence.len(),
             descendants,
             fonts,
+            form_fonts,
             local_scope,
+        }
+    }
+
+    /// Put back the form's fonts so spans cached from it resolve their metrics during merging. ~keep
+    pub(crate) fn install_fonts(&self, into: &mut ExtractorFonts) {
+        for (name, weak) in &self.form_fonts {
+            if let Some(font) = weak.upgrade() {
+                into.entry(name.clone()).or_insert(font);
+            }
         }
     }
 

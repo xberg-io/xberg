@@ -215,9 +215,24 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
         assert_tables(&structured, &expected, (612.48, 792.));
         assert_detached_upright_structure(&structured);
     }
-    for rotated in [
-        include_bytes!("fixtures/ocr/multitable_orientation_2497/two-tables-90.pdf").as_slice(),
-        include_bytes!("fixtures/ocr/multitable_orientation_2497/two-tables-270.pdf").as_slice(),
+    // A half turn leaves the topmost table of the supplied page first in the recovered array. ~keep
+    let upside_down: Vec<Vec<Vec<String>>> = expected.iter().rev().cloned().collect();
+    for (rotated, frame, expected) in [
+        (
+            include_bytes!("fixtures/ocr/multitable_orientation_2497/two-tables-90.pdf").as_slice(),
+            (792., 612.48),
+            &expected,
+        ),
+        (
+            include_bytes!("fixtures/ocr/multitable_orientation_2497/two-tables-270.pdf").as_slice(),
+            (792., 612.48),
+            &expected,
+        ),
+        (
+            include_bytes!("fixtures/ocr/multitable_orientation_2497/two-tables-180.pdf").as_slice(),
+            (612.48, 792.),
+            &upside_down,
+        ),
     ] {
         let forced = extract(
             rotated,
@@ -227,7 +242,7 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
             }),
         )
         .await;
-        assert_tables(&forced, &expected, (792., 612.48));
+        assert_tables(&forced, expected, frame);
         let disabled = extract(
             rotated,
             Some(OcrConfig {
@@ -246,7 +261,7 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
                 .any(|warning| warning.message.contains("recognition noise"))
         );
         let implicit = extract(rotated, None).await;
-        assert_tables(&implicit, &expected, (792., 612.48));
+        assert_tables(&implicit, expected, frame);
         for (actual, control) in implicit.tables.iter().zip(&forced.tables) {
             assert_eq!(actual.bounding_box, control.bounding_box);
         }
@@ -266,7 +281,7 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
         }),
     )
     .await;
-    assert_tables(&forced, &both_readings, (792., 612.48));
+    assert_tables(&forced, &expected, (792., 612.48));
     let implicit = extract(rotated, None).await;
     assert_tables(&implicit, &expected, (792., 612.48));
     for (actual, control) in implicit.tables.iter().zip(forced.tables) {

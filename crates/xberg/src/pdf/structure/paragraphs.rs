@@ -5,7 +5,7 @@ use super::types::PdfParagraph;
 mod accent;
 mod display_rows;
 mod legend_rows;
-mod short_entry;
+pub(super) mod short_entry;
 use accent::accent_letter_over_formula_line;
 pub(super) use accent::accent_letter_over_formula_start;
 pub(super) use legend_rows::reattach_chart_legend_markers;

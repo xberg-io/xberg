@@ -344,6 +344,7 @@ impl<'doc> TextExtractor<'doc> {
                         && cached.matches_descendant_placements(caller_ctm_bits, &self.processed_xobjects)
                 })
                 .map(|cached| {
+                    cached.install_fonts(&mut self.fonts);
                     // A flattened hit must reserve the placements its cold walk would visit,
                     // including descendants whose text was clipped by the parent. ~keep
                     self.processed_xobjects
@@ -730,7 +731,11 @@ impl<'doc> TextExtractor<'doc> {
                 self.placed_paint.leave_isolated(paint_frame);
                 self.placed_paint.track = tracked;
                 self.forget_drawn_end();
-                if let Some(fonts) = saved_fonts {
+                if let Some(mut fonts) = saved_fonts {
+                    // Keep the form's fonts available for span merging after the page scope is back. ~keep
+                    for (name, font) in &self.fonts {
+                        fonts.entry(name.clone()).or_insert_with(|| std::sync::Arc::clone(font));
+                    }
                     self.fonts = fonts;
                 }
                 self.restore_cached_current_font();

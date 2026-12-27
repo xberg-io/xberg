@@ -6,6 +6,7 @@ use super::policy::OCR_MERGE_POLICY;
 use super::reconcile::token_multiset;
 use crate::types::internal::{ElementKind, ElementSource, InternalElement, RelationshipTarget};
 use crate::types::{BoundingBox, Table};
+use std::ops::Range;
 
 /// Share of a read line's box that must lie in a table's box for the line to be a line of the table.
 const MIN_LINE_AREA_IN_TABLE: f64 = 0.8;
@@ -20,9 +21,11 @@ const MIN_PLACED_LINE_TOKEN_SHARE: f64 = 0.5;
 /// read's lines of it were, and those lines go. A line is the table's when it lies in the table's box, the
 /// cells hold at least half of its words and each other word is close to a cell word that no line holds
 /// as it is; a line with no box needs all of its words in the cells. A line with a word that no cell accounts
-/// for stays beside its table, so that no word is lost. A table is left out, and keeps its lines, only when
-/// the text that stays holds every word of it: a table that the read holds in part prints, even if some of
-/// its rows then print twice. Where a table of the read covers a native one, only the read's table prints. ~keep
+/// for stays beside its table, so that no word is lost. A paragraph that holds a table's words beside other
+/// text loses the span of those words while the rest of the paragraph stays; a paragraph inside the table's
+/// box goes whole when its words are mostly the table's. A table is left out, and keeps its text, only when
+/// the text that stays holds every word of it. Where a table of the read covers a native one, only the read's
+/// table prints. ~keep
 ///
 /// Returns the tables of read pages that got no element, because the read prints their text. ~keep
 pub(super) fn print_tables_of_read_pages(
@@ -61,21 +64,43 @@ pub(super) fn print_tables_of_read_pages(
     let (claimed, claims) = claim_lines(&missing, &doc.elements);
 
     let mut inserted = Vec::with_capacity(missing.len());
+    let mut partials: Vec<PartialEdit> = Vec::new();
     for ((table_index, table), claim) in missing.into_iter().zip(claims) {
         let Some(claim) = claim else {
             continue;
         };
-        let at = match claim.lines.first() {
-            Some(&first) => first,
-            None => position_on_page(table, &doc.elements),
-        };
         let mut element = InternalElement::text(ElementKind::Table { table_index }, "", 0).with_page(table.page_number);
         element.bbox = table.bounding_box;
         element.source = Some(ElementSource::Native);
-        inserted.push((at, element));
+        if let Some(&first) = claim.lines.first() {
+            inserted.push((first, element.clone()));
+            for span in &claim.spans {
+                partials.push(PartialEdit {
+                    element: span.element,
+                    range: span.start..span.end,
+                    table: None,
+                });
+            }
+        } else if let Some((first, rest)) = claim.spans.split_first() {
+            partials.push(PartialEdit {
+                element: first.element,
+                range: first.start..first.end,
+                table: Some(element),
+            });
+            for span in rest {
+                partials.push(PartialEdit {
+                    element: span.element,
+                    range: span.start..span.end,
+                    table: None,
+                });
+            }
+        } else {
+            let at = position_on_page(table, &doc.elements);
+            inserted.push((at, element));
+        }
         withheld.remove(&table_index);
     }
-    rewrite_elements(doc, &claimed, inserted);
+    rewrite_elements(doc, &claimed, inserted, partials);
     withheld
 }
 
@@ -85,7 +110,7 @@ fn claim_lines(missing: &[(u32, &Table)], elements: &[InternalElement]) -> (Vec<
     let mut claimed = vec![false; elements.len()];
     let mut claims: Vec<Option<Claim>> = missing
         .iter()
-        .map(|(_, table)| Some(claim_lines_of(table, elements, &mut claimed)))
+        .map(|(_, table)| claim_lines_of(table, elements, &mut claimed))
         .collect();
     // The words that already back a left-out table of a page, so that they back no second one. ~keep
     let mut spent = ahash::AHashMap::<u32, ahash::AHashMap<String, usize>>::new();
@@ -95,7 +120,8 @@ fn claim_lines(missing: &[(u32, &Table)], elements: &[InternalElement]) -> (Vec<
             continue;
         };
         let words = token_multiset(table.cells.iter().flatten().map(String::as_str));
-        let may_be_left_out = rows_stay_in_the_read(table, found, elements, &claimed)
+        let rows_stay = rows_stay_in_the_read(table, found, elements, &claimed);
+        let may_be_left_out = rows_stay
             || (found.lines.is_empty()
                 && words.values().sum::<usize>() >= OCR_MERGE_POLICY.min_table_tokens_for_containment);
         if may_be_left_out
@@ -146,8 +172,25 @@ fn text_that_stays_holds(
 struct Claim {
     /// Indices of the elements, in reading order.
     lines: Vec<usize>,
+    /// Byte ranges of read paragraphs that hold the table beside other text.
+    spans: Vec<SpanClaim>,
     /// The cell words that none of those lines holds.
     uncovered: ahash::AHashMap<String, usize>,
+}
+
+/// A byte range of one read element that holds text of the table.
+#[derive(Clone, Copy)]
+struct SpanClaim {
+    element: usize,
+    start: usize,
+    end: usize,
+}
+
+/// A paragraph range a printing table removes, with the table element when it goes in that place.
+struct PartialEdit {
+    element: usize,
+    range: Range<usize>,
+    table: Option<InternalElement>,
 }
 
 /// Whether `element` is text that a read found on `page`.
@@ -159,7 +202,7 @@ fn is_read_text(element: &InternalElement, page: u32) -> bool {
 
 /// Claims the read elements that are lines of `table`. A line that holds a word that is no misread of a cell
 /// word left over is not claimed, as that word would go with the line.
-fn claim_lines_of(table: &Table, elements: &[InternalElement], claimed: &mut [bool]) -> Claim {
+fn claim_lines_of(table: &Table, elements: &[InternalElement], claimed: &mut [bool]) -> Option<Claim> {
     // The other lines are matched again without such a line, so that the cell words it took go back to them. ~keep
     let mut kept = ahash::AHashSet::new();
     loop {
@@ -168,7 +211,7 @@ fn claim_lines_of(table: &Table, elements: &[InternalElement], claimed: &mut [bo
             for &line in &claim.lines {
                 claimed[line] = true;
             }
-            return claim;
+            return Some(claim);
         }
         kept.extend(unaccounted);
     }
@@ -185,6 +228,7 @@ fn match_lines(
     let mut words = token_multiset(table.cells.iter().flatten().map(String::as_str));
     let words_in_table: usize = words.values().sum();
     let mut lines = Vec::new();
+    let mut spans = Vec::new();
     let mut misread = Vec::new();
     for (index, (element, claimed)) in elements.iter().zip(claimed.iter()).enumerate() {
         if *claimed || kept.contains(&index) || !is_read_text(element, table.page_number) {
@@ -239,16 +283,218 @@ fn match_lines(
             None => unaccounted.push(index),
         }
     }
+    if unaccounted.is_empty() {
+        let sequence: Vec<String> = table
+            .cells
+            .iter()
+            .flatten()
+            .flat_map(|cell| alignment_tokens(cell))
+            .collect();
+        for (index, (element, claimed)) in elements.iter().zip(claimed.iter()).enumerate() {
+            if *claimed || lines.contains(&index) || !is_read_text(element, table.page_number) {
+                continue;
+            }
+            let overlap = match (element.bbox, table.bounding_box) {
+                (Some(line), Some(own)) => share_inside(&line, &own),
+                _ => 0.0,
+            };
+            if overlap < 0.5 {
+                continue;
+            }
+            let tokens = tokens_with_ranges(&element.text);
+            let Some(pairs) = align_table_to_text(&sequence, &tokens) else {
+                continue;
+            };
+            let (Some(first), Some(last)) = (pairs.first(), pairs.last()) else {
+                continue;
+            };
+            let mut table_counts = ahash::AHashMap::<String, usize>::new();
+            for token in &sequence {
+                *table_counts.entry(token.clone()).or_default() += 1;
+            }
+            let start = extend_prefix(&tokens, first.1, &table_counts);
+            let end = extend_suffix(&tokens, last.1 + 1, &table_counts).saturating_sub(1);
+            let contained = match (element.bbox, table.bounding_box) {
+                (Some(line), Some(own)) => box_within_table(&line, &own),
+                _ => false,
+            };
+            if contained
+                && sequence.len() < OCR_MERGE_POLICY.min_table_tokens_for_containment
+                && tokens[..start]
+                    .iter()
+                    .chain(&tokens[end + 1..])
+                    .any(|token| is_number(&token.token))
+            {
+                continue;
+            }
+            let span_tokens = end + 1 - start;
+            let required = 4.min(sequence.len());
+            if pairs.len() < required
+                || pairs.len().saturating_mul(2) < span_tokens
+                || span_tokens > sequence.len().saturating_mul(2)
+            {
+                continue;
+            }
+            for (table_index, _) in &pairs {
+                if let Some(count) = words.get_mut(&sequence[*table_index]) {
+                    *count = count.saturating_sub(1);
+                }
+            }
+            words.retain(|_, count| *count > 0);
+            if contained {
+                lines.push(index);
+            } else {
+                spans.push(SpanClaim {
+                    element: index,
+                    start: tokens[start].range.start,
+                    end: tokens[end].range.end,
+                });
+            }
+        }
+    }
+    lines.sort_unstable();
+    lines.dedup();
     let claim = Claim {
         lines,
+        spans,
         uncovered: words,
     };
     (claim, unaccounted)
 }
 
+/// A token of read text with its byte range in the element.
+struct TextToken {
+    token: String,
+    range: Range<usize>,
+}
+
+/// The non-empty normalized tokens of `text`, each with the byte range it came from.
+fn tokens_with_ranges(text: &str) -> Vec<TextToken> {
+    let mut tokens = Vec::new();
+    let mut offset = 0;
+    for word in text.split_whitespace() {
+        let Some(relative) = text[offset..].find(word) else {
+            continue;
+        };
+        let start = offset + relative;
+        let end = start + word.len();
+        offset = end;
+        let range = start..end;
+        for token in alignment_tokens(word) {
+            tokens.push(TextToken {
+                token,
+                range: range.clone(),
+            });
+        }
+    }
+    tokens
+}
+
+/// Normalized tokens of a table cell or read word, splitting at the dashes separating a label from its text.
+fn alignment_tokens(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .flat_map(|word| word.split(['-', '–', '—', '−']))
+        .flat_map(super::normalized_pdf_tokens)
+        .collect()
+}
+
+/// Pairs of indices into `table` and `element` of the densest in-order token alignment.
+fn align_table_to_text(table: &[String], element: &[TextToken]) -> Option<Vec<(usize, usize)>> {
+    let (n, m) = (table.len(), element.len());
+    if n == 0 || m == 0 {
+        return None;
+    }
+    let mut scores = vec![vec![0i32; m + 1]; n + 1];
+    let mut best = (0i32, 0usize, 0usize);
+    for i in 1..=n {
+        for j in 1..=m {
+            let mut value = (scores[i - 1][j] - 1).max(scores[i][j - 1] - 1).max(0);
+            if table[i - 1] == element[j - 1].token {
+                value = value.max(scores[i - 1][j - 1] + 2);
+            }
+            scores[i][j] = value;
+            if value > best.0 {
+                best = (value, i, j);
+            }
+        }
+    }
+    let mut pairs = Vec::new();
+    let (mut i, mut j) = (best.1, best.2);
+    while i > 0 && j > 0 && scores[i][j] > 0 {
+        let current = scores[i][j];
+        if table[i - 1] == element[j - 1].token && scores[i - 1][j - 1] + 2 == current {
+            pairs.push((i - 1, j - 1));
+            i -= 1;
+            j -= 1;
+        } else if scores[i - 1][j] - 1 == current {
+            i -= 1;
+        } else if scores[i][j - 1] - 1 == current {
+            j -= 1;
+        } else {
+            break;
+        }
+    }
+    pairs.reverse();
+    (!pairs.is_empty()).then_some(pairs)
+}
+
+/// Earliest token before `end` such that the tokens from there to `end` are mostly in the table.
+fn extend_prefix(tokens: &[TextToken], end: usize, table: &ahash::AHashMap<String, usize>) -> usize {
+    let mut counts = table.clone();
+    let mut matched = 0usize;
+    let mut length = 0usize;
+    let mut best = end;
+    for token in tokens[..end].iter().rev() {
+        length += 1;
+        if let Some(remaining) = counts.get_mut(&token.token)
+            && *remaining > 0
+        {
+            *remaining -= 1;
+            matched += 1;
+        }
+        if matched * 4 >= length * 3 {
+            best = end - length;
+        }
+    }
+    best
+}
+
+/// One past the latest token after `start` such that the tokens from `start` to there are mostly in the table.
+fn extend_suffix(tokens: &[TextToken], start: usize, table: &ahash::AHashMap<String, usize>) -> usize {
+    let mut counts = table.clone();
+    let mut matched = 0usize;
+    let mut length = 0usize;
+    let mut best = start;
+    for token in &tokens[start..] {
+        length += 1;
+        if let Some(remaining) = counts.get_mut(&token.token)
+            && *remaining > 0
+        {
+            *remaining -= 1;
+            matched += 1;
+        }
+        if matched * 4 >= length * 3 {
+            best = start + length;
+        }
+    }
+    best
+}
+
+/// Whether `token` reads as a number, with the decimal separators a number may carry.
+fn is_number(token: &str) -> bool {
+    token.chars().any(char::is_numeric)
+        && token
+            .chars()
+            .all(|character| character.is_numeric() || matches!(character, '.' | ','))
+}
+
 /// The edit distance of `read` from `word` when it is small enough for `read` to be a misread of `word`:
-/// one edit, or a quarter of the longer word, and never all of it.
+/// one edit, or a quarter of the longer word, and never all of it. A number in the line stays beside the
+/// table, because the right number of a line can be the one the table misreads.
 fn misread_distance(read: &str, word: &str) -> Option<usize> {
+    if is_number(read) {
+        return None;
+    }
     let longest = read.chars().count().max(word.chars().count());
     let distance = strsim::levenshtein(read, word);
     (distance <= (longest / 4).max(1) && distance < longest).then_some(distance)
@@ -257,20 +503,41 @@ fn misread_distance(read: &str, word: &str) -> Option<usize> {
 /// Whether unclaimed text of the read holds most of the cell words that the claimed lines lack. Text wholly
 /// outside the table's box is not counted: words there are prose, not rows of the table. ~keep
 fn rows_stay_in_the_read(table: &Table, claim: &Claim, elements: &[InternalElement], claimed: &[bool]) -> bool {
-    let left = elements.iter().zip(claimed).filter(|(element, claimed)| {
+    let mut left = ahash::AHashMap::<String, usize>::new();
+    for (index, element) in elements.iter().enumerate() {
         let outside = match (element.bbox, table.bounding_box) {
             (Some(line), Some(own)) => share_inside(&line, &own) <= 0.0,
             _ => false,
         };
-        !**claimed && is_read_text(element, table.page_number) && !outside
-    });
-    let left = token_multiset(left.map(|(element, _)| element.text.as_str()));
+        if claimed[index] || !is_read_text(element, table.page_number) || outside {
+            continue;
+        }
+        let ranges: Vec<Range<usize>> = claim
+            .spans
+            .iter()
+            .filter(|span| span.element == index)
+            .map(|span| span.start..span.end)
+            .collect();
+        let text = text_outside_ranges(&element.text, &ranges);
+        for (token, count) in token_multiset([text.as_str()]) {
+            *left.entry(token).or_default() += count;
+        }
+    }
     let held: usize = claim
         .uncovered
         .iter()
         .map(|(word, count)| (*count).min(left.get(word).copied().unwrap_or_default()))
         .sum();
     held * 2 > claim.uncovered.values().sum::<usize>()
+}
+
+/// Whether `line` lies inside `table`, allowing a small slack at the edges for pixel rounding.
+fn box_within_table(line: &BoundingBox, table: &BoundingBox) -> bool {
+    let slack = ((table.x1 - table.x0).min(table.y1 - table.y0) * 0.02).max(2.0);
+    line.x0 >= table.x0 - slack
+        && line.x1 <= table.x1 + slack
+        && line.y0 >= table.y0 - slack
+        && line.y1 <= table.y1 + slack
 }
 
 /// The share of the area of `line` that lies in `table`.
@@ -302,18 +569,96 @@ fn position_on_page(table: &Table, elements: &[InternalElement]) -> usize {
         .unwrap_or(elements.len())
 }
 
-/// Drops the `removed` elements, puts each element of `inserted` before the element at its index, and
-/// moves the relationships along. A relationship of a dropped element goes with it.
-fn rewrite_elements(doc: &mut InternalDocument, removed: &[bool], mut inserted: Vec<(usize, InternalElement)>) {
+/// `text` without the bytes in `ranges`.
+fn text_outside_ranges(text: &str, ranges: &[Range<usize>]) -> String {
+    let mut kept = String::new();
+    let mut cursor = 0;
+    let mut sorted = ranges.to_vec();
+    sorted.sort_by_key(|range| range.start);
+    for range in sorted {
+        if range.start > cursor && range.start <= text.len() {
+            kept.push_str(&text[cursor..range.start]);
+        }
+        cursor = cursor.max(range.end.min(text.len()));
+    }
+    if cursor < text.len() {
+        kept.push_str(&text[cursor..]);
+    }
+    kept
+}
+
+/// Drops the `removed` elements, puts each element of `inserted` before the element at its index,
+/// trims the paragraph `partials` and puts their tables in place, and moves the relationships along.
+/// A relationship of a dropped element goes with it.
+fn rewrite_elements(
+    doc: &mut InternalDocument,
+    removed: &[bool],
+    mut inserted: Vec<(usize, InternalElement)>,
+    mut partials: Vec<PartialEdit>,
+) {
     inserted.sort_by_key(|(at, _)| *at);
+    partials.sort_by_key(|edit| (edit.element, edit.range.start));
     let mut inserted = inserted.into_iter().peekable();
+    let mut partials = partials.into_iter().peekable();
     let old = std::mem::take(&mut doc.elements);
     let mut moved = vec![None; old.len()];
     for (index, element) in old.into_iter().enumerate() {
         while let Some((_, table)) = inserted.next_if(|(at, _)| *at <= index) {
             doc.elements.push(table);
         }
-        if !removed[index] {
+        let mut edits = Vec::new();
+        while let Some(edit) = partials.next_if(|edit| edit.element == index) {
+            edits.push(edit);
+        }
+        if !removed[index] && !edits.is_empty() {
+            let has_table = edits.iter().any(|edit| edit.table.is_some());
+            if has_table {
+                let mut cursor = 0usize;
+                let mut first_emitted = None;
+                for edit in edits {
+                    let start = edit.range.start.min(element.text.len());
+                    let end = edit.range.end.min(element.text.len());
+                    if start > cursor {
+                        let piece = element.text[cursor..start].trim();
+                        if !piece.is_empty() {
+                            let mut fragment = element.clone();
+                            fragment.text = piece.to_string();
+                            if first_emitted.is_none() {
+                                first_emitted = Some(doc.elements.len() as u32);
+                            }
+                            doc.elements.push(fragment);
+                        }
+                    }
+                    if let Some(table) = edit.table {
+                        if first_emitted.is_none() {
+                            first_emitted = Some(doc.elements.len() as u32);
+                        }
+                        doc.elements.push(table);
+                    }
+                    cursor = cursor.max(end);
+                }
+                let piece = element.text[cursor.min(element.text.len())..].trim();
+                if !piece.is_empty() {
+                    let mut fragment = element.clone();
+                    fragment.text = piece.to_string();
+                    if first_emitted.is_none() {
+                        first_emitted = Some(doc.elements.len() as u32);
+                    }
+                    doc.elements.push(fragment);
+                }
+                moved[index] = first_emitted;
+            } else {
+                let ranges: Vec<Range<usize>> = edits.iter().map(|edit| edit.range.clone()).collect();
+                let text = text_outside_ranges(&element.text, &ranges);
+                let kept = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !kept.is_empty() {
+                    let mut fragment = element;
+                    fragment.text = kept;
+                    moved[index] = Some(doc.elements.len() as u32);
+                    doc.elements.push(fragment);
+                }
+            }
+        } else if !removed[index] {
             moved[index] = Some(doc.elements.len() as u32);
             doc.elements.push(element);
         }
@@ -640,6 +985,40 @@ mod tests {
     }
 
     #[test]
+    fn output_without_table_structure_keeps_the_table_and_the_line_with_an_unaccounted_word() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("8.45 .7170 2.367983", 435.0, 450.0));
+        doc.push_element(line("8.46 .7115 coat", 420.0, 435.0));
+        doc.tables = vec![placed_table(400.0, 450.0, "8.45 .7170 2.367983 8.46 .7115 2.368166")];
+
+        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+
+        assert_eq!(printed(&doc), ["table 0 on 1", "8.46 .7115 coat"]);
+    }
+
+    #[test]
+    fn a_line_with_a_right_number_stays_beside_a_table_that_misreads_it() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("8.55 3397 491", 420.0, 435.0));
+        doc.tables = vec![placed_table(400.0, 450.0, "8.55 .3307 491")];
+
+        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+
+        assert_eq!(printed(&doc), ["8.55 3397 491", "table 0 on 1"]);
+    }
+
+    #[test]
+    fn a_line_with_a_number_that_differs_from_a_numeric_cell_stays_beside_the_table() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("349.8 491", 420.0, 435.0));
+        doc.tables = vec![placed_table(400.0, 450.0, "340.8 491")];
+
+        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+
+        assert_eq!(printed(&doc), ["349.8 491", "table 0 on 1"]);
+    }
+
+    #[test]
     fn a_line_with_an_unaccounted_word_stays_beside_a_table_that_the_read_holds_only_in_part() {
         let mut doc = InternalDocument::new("pdf");
         doc.push_element(line("8.45 .7170 2.367983", 435.0, 450.0));
@@ -662,6 +1041,25 @@ mod tests {
         print_tables_of_read_pages(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), [prose, "table 1 on 1".to_owned()]);
+    }
+
+    #[test]
+    fn a_long_read_paragraph_loses_only_the_table_span() {
+        let mut doc = InternalDocument::new("pdf");
+        let mut paragraph =
+            InternalElement::text(ElementKind::Paragraph, format!("Lead words {ROWS} tail words"), 0).with_page(1);
+        paragraph.bbox = Some(BoundingBox {
+            x0: 50.0,
+            y0: 395.0,
+            x1: 550.0,
+            y1: 455.0,
+        });
+        doc.push_element(paragraph);
+        doc.tables = vec![placed_table(400.0, 450.0, &format!("{ROWS} missed"))];
+
+        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+
+        assert_eq!(printed(&doc), ["Lead words", "table 0 on 1", "tail words"]);
     }
 
     /// The later injection appends the tables of a document that prints none.

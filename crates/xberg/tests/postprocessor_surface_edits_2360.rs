@@ -337,6 +337,12 @@ async fn formatted_only_html_to_docx_preserves_added_text_with_redaction() {
 
 #[tokio::test]
 #[serial_test::serial]
+async fn formatted_only_html_to_pdf_preserves_added_text_with_redaction() {
+    route_case(Edit::FormattedOnly, OutputFormat::Custom("pdf".to_string()), false).await;
+}
+
+#[tokio::test]
+#[serial_test::serial]
 async fn formatted_only_docx_to_pdf_preserves_added_text_with_redaction() {
     route_case(Edit::FormattedOnly, OutputFormat::Custom("pdf".to_string()), true).await;
 }

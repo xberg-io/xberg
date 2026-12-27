@@ -116,14 +116,20 @@ pub(crate) fn normalize_document_date(raw: &str) -> Option<String> {
     }
 }
 
-/// A Windows `FILETIME` as an RFC 3339 UTC timestamp with whole seconds.
+/// A Windows `FILETIME` as an RFC 3339 UTC timestamp with its fractional seconds.
 ///
 /// `None` for zero (unset), for a time before the Unix epoch and for a year past 9999.
 #[allow(dead_code)]
 pub(crate) fn filetime_to_rfc3339(filetime: u64) -> Option<String> {
-    let seconds = filetime.checked_sub(FILETIME_UNIX_EPOCH)? / 10_000_000;
+    let since_epoch = filetime.checked_sub(FILETIME_UNIX_EPOCH)?;
+    let seconds = since_epoch / 10_000_000;
     let (year, month, day) = civil_from_days(seconds / 86_400);
     let time = (seconds % 86_400) as u32;
+    let remainder = since_epoch % 10_000_000;
+    let mut fraction = format!("{remainder:07}");
+    while fraction.ends_with('0') {
+        fraction.pop();
+    }
     DateTime {
         year: u32::try_from(year).ok()?,
         month,
@@ -131,6 +137,7 @@ pub(crate) fn filetime_to_rfc3339(filetime: u64) -> Option<String> {
         hour: time / 3600,
         minute: time % 3600 / 60,
         second: time % 60,
+        fraction: &fraction,
         ..Default::default()
     }
     .to_rfc3339()
@@ -452,14 +459,18 @@ mod tests {
     }
 
     #[test]
-    fn should_convert_filetime_to_whole_second_utc() {
+    fn should_convert_filetime_to_utc_with_fractional_seconds() {
         assert_eq!(
             filetime_to_rfc3339(133_642_875_584_630_000).as_deref(),
-            Some("2024-07-01T06:05:58Z")
+            Some("2024-07-01T06:05:58.463Z")
         );
         assert_eq!(
             filetime_to_rfc3339(FILETIME_UNIX_EPOCH).as_deref(),
             Some("1970-01-01T00:00:00Z")
+        );
+        assert_eq!(
+            filetime_to_rfc3339(FILETIME_UNIX_EPOCH + 9_980_000).as_deref(),
+            Some("1970-01-01T00:00:00.998Z")
         );
     }
 
