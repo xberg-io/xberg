@@ -247,6 +247,7 @@ class LossTests(Office):
             ("body", page, comment, "copperledger[cmt:4]dockyard"),
             ("body", symbol, page, "copper\ufffdledgerdockyard"),
             ("body", letter, column, "copper\u00e9ledger\ndockyard"),
+            ("body without comments", letter, comment, "copper\u00e9ledgerdockyard"),
             ("text box", page, comment, "copper\nledgerdockyard"),
             ("text box", comment, page, "copperledger\ndockyard"),
             ("text box", page, symbol, "copper\nledgerdockyard"),
@@ -367,6 +368,35 @@ class PartTests(unittest.TestCase):
         ):
             with self.subTest(body=body):
                 assert self.read(body) == dict.fromkeys(f"{whole} {pieces}".split(), 1)
+
+    def test_should_hold_each_printed_word_with_two_marks(self) -> None:
+        """Each pair of marks, in the body with comments on and off and in a text box, as the product prints it."""
+        elements = {
+            "soft hyphen": "<a:softHyphen/>",
+            "hyphen": "<a:noBreakHyphen/>",
+            "page break": '<a:br a:type="page"/>',
+            "column break": '<a:br a:type="column"/>',
+            "letter": '<a:sym a:font="Arial" a:char="00E9"/>',
+            "bad code": '<a:sym a:font="Arial" a:char="-5"/>',
+            "comment": '<a:commentReference a:id="4"/>',
+        }
+        body = dict(zip(elements, ("", "-", "", "\n", "\u00e9", "\ufffd", "[cmt:4]"), strict=True))
+        places = {
+            "body": body,
+            "body without comments": body | {"comment": ""},
+            "text box": dict.fromkeys(elements, "") | {"page break": "\n", "column break": "\n"},
+        }
+        for first, second in itertools.product(elements, repeat=2):
+            held = self.read(f"copper{elements[first]}ledger{elements[second]}dockyard")
+            for place, marks in places.items():
+                with self.subTest(place=place, first=first, second=second):
+                    printed = CORPUS.words_of(f"copper{marks[first]}ledger{marks[second]}dockyard")
+                    assert held is not None
+                    assert [w for w in printed if w not in ("cmt", "4") and not held.get(w)] == [], held
+
+    def test_should_read_a_part_that_holds_a_symbol_with_a_negative_code(self) -> None:
+        body = 'copper<a:sym a:font="Arial" a:char="-5"/>ledger'
+        assert self.read(body) == {"copper": 1, "ledger": 1, "copperledger": 1}
 
     def test_should_read_opendocument_spans_spaces_and_breaks(self) -> None:
         body = (

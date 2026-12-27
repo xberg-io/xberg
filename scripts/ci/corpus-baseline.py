@@ -277,7 +277,9 @@ OFFICE_PICTURE = re.compile(r"(?:(?:word|ppt)/media/|Pictures/)[^/]+\.(?:png|jpe
 OFFICE_TEXT = re.compile(r"(?:(?:word|ppt)/.+|(?:.+?/)?content|styles)\.xml", re.IGNORECASE)
 # the elements that end a word, however its runs are split ~keep
 OFFICE_BREAKS = frozenset({"p", "h", "tab", "ptab", "br", "cr", "line-break"})
-OFFICE_SIGNS = {"noBreakHyphen": "-", "commentReference": "\n"}
+# Stands for a comment mark, which the config can turn off. XML cannot hold this character. ~keep
+OFFICE_COMMENT = "\0"
+OFFICE_SIGNS = {"noBreakHyphen": "-", "commentReference": OFFICE_COMMENT}
 # Text inside a note or an annotation is read apart, never as part of the word it sits in or next to. ~keep
 OFFICE_NOTES = frozenset({"note", "annotation"})
 # MathML atoms are separate formula words. ~keep
@@ -636,7 +638,7 @@ def office_symbol(attrs: dict[str, str]) -> str:
         code = int(digits, 16)
     except ValueError:
         return "\ufffd"
-    if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
+    if not 0 <= code <= 0x10FFFF or 0xD800 <= code <= 0xDFFF:
         return "\ufffd"
     return chr(code)
 
@@ -647,9 +649,10 @@ def office_words(path: Path) -> Counter[str] | None:
     Three readings, one for each way in which the product prints a word, and the largest count of each word. Two join
     the runs of a word, which a change of format splits: `joined` is the body, where a page break does not end a word,
     and `bare` is a text box, where a page break does and no hyphen, symbol or comment mark is printed. `apart` ends a
-    word at every element, as in a formula. A fourth, `noted`, holds the notes and comments of an OpenDocument file,
-    apart from the word they sit in. They hold more than the document shows (deleted text, a second form of a text box),
-    so they can only confirm a loss.
+    word at every element, as in a formula. The body counts in two forms, because a config can turn comments off: a
+    comment mark ends a word, or it is not there. A fourth, `noted`, holds the notes and comments of an OpenDocument
+    file, apart from the word they sit in. They hold more than the document shows (deleted text, a second form of a text
+    box), so they can only confirm a loss.
     None when a part cannot be read, because the words of that part would look like words of a picture.
     """
     joined: list[str] = []
@@ -719,7 +722,10 @@ def office_words(path: Path) -> Counter[str] | None:
                 bare.append("\n")
     except (*ZIP_ERRORS, expat.ExpatError, LookupError, ValueError):
         return None
-    return words_of("".join(joined)) | words_of("".join(bare)) | words_of("".join(apart)) | words_of("".join(noted))
+    body = "".join(joined)
+    texts = [body.replace(OFFICE_COMMENT, mark) for mark in ("\n", "")]
+    texts += ["".join(reading) for reading in (bare, apart, noted)]
+    return functools.reduce(Counter.__or__, map(words_of, texts))
 
 
 def page_count(path: Path) -> int:
