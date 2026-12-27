@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use super::super::classify::{SHORT_TITLE_MAX_SEGMENT_GAP_EM, margin_candidate_band, paragraph_plain_text};
 use super::super::margin_figures::{figures_follow_pages, margin_line};
 use super::super::page_number::{PageNumberConvention, classify_page_number_text};
-use super::super::types::{PdfLine, PdfParagraph};
+use super::super::types::{LayoutHintClass, PdfLine, PdfParagraph};
 use super::PageBandFrame;
 use crate::pdf::bookmarks::PdfOutlineEntry;
 use crate::pdf::hierarchy::SegmentData;
@@ -14,12 +14,107 @@ use crate::pdf::hierarchy::SegmentData;
 /// The share of a font size within which two segments stand on one baseline.
 const SAME_BASELINE_EM: f32 = 0.5;
 
+/// The paragraph fields that the running-line passes and the furniture trial set. Kept for the
+/// undo of a trial and of a failed split, without copying paragraph text or segments. ~keep
+#[derive(Clone, Copy)]
+struct ParagraphMarks {
+    is_page_furniture: bool,
+    heading_level: Option<u8>,
+    layout_class: Option<LayoutHintClass>,
+}
+
+impl ParagraphMarks {
+    fn of(paragraph: &PdfParagraph) -> Self {
+        Self {
+            is_page_furniture: paragraph.is_page_furniture,
+            heading_level: paragraph.heading_level,
+            layout_class: paragraph.layout_class,
+        }
+    }
+
+    fn apply(self, paragraph: &mut PdfParagraph) {
+        paragraph.is_page_furniture = self.is_page_furniture;
+        paragraph.heading_level = self.heading_level;
+        paragraph.layout_class = self.layout_class;
+    }
+}
+
+fn snapshot_marks(pages: &[Vec<PdfParagraph>]) -> Vec<Vec<ParagraphMarks>> {
+    pages
+        .iter()
+        .map(|page| page.iter().map(ParagraphMarks::of).collect())
+        .collect()
+}
+
+fn restore_marks(pages: &mut [Vec<PdfParagraph>], marks: &[Vec<ParagraphMarks>]) {
+    for (page, page_marks) in pages.iter_mut().zip(marks) {
+        debug_assert_eq!(page.len(), page_marks.len());
+        for (paragraph, mark) in page.iter_mut().zip(page_marks) {
+            mark.apply(paragraph);
+        }
+    }
+}
+
+/// Paragraphs a furniture trial moved out of the pages, so the trial can be undone without
+/// holding a second copy of the document. ~keep
+pub(super) struct TrialRemovals {
+    batches: Vec<(usize, Vec<(usize, PdfParagraph)>)>,
+}
+
+impl TrialRemovals {
+    fn new() -> Self {
+        Self { batches: Vec::new() }
+    }
+
+    /// Keep the paragraphs `keep` accepts and hold each removed one at its index for `restore`. ~keep
+    pub(super) fn retain(
+        &mut self,
+        page_index: usize,
+        page: &mut Vec<PdfParagraph>,
+        mut keep: impl FnMut(&PdfParagraph) -> bool,
+    ) {
+        let mut kept = Vec::with_capacity(page.len());
+        let mut removed = Vec::new();
+        for (index, paragraph) in std::mem::take(page).into_iter().enumerate() {
+            if keep(&paragraph) {
+                kept.push(paragraph);
+            } else {
+                removed.push((index, paragraph));
+            }
+        }
+        *page = kept;
+        if !removed.is_empty() {
+            self.batches.push((page_index, removed));
+        }
+    }
+
+    fn restore(self, pages: &mut [Vec<PdfParagraph>]) {
+        for (page_index, removed) in self.batches.into_iter().rev() {
+            let Some(page) = pages.get_mut(page_index) else {
+                continue;
+            };
+            for (index, paragraph) in removed {
+                let index = index.min(page.len());
+                page.insert(index, paragraph);
+            }
+        }
+    }
+}
+
 /// A margin line split at its wide gaps into the page numbers at its ends and the rest.
 struct FolioSplit {
+    /// Where the line stands in the page before it is split. ~keep
     index: usize,
+    /// Where its pieces start in the split page. ~keep
+    start: usize,
     /// Where the rest stands in `pieces`.
     rest: usize,
+    /// The unsplit line with its marks before any running-line pass. ~keep
+    original: PdfParagraph,
+    /// The pieces with their marks as split, before any running-line pass. ~keep
     pieces: Vec<PdfParagraph>,
+    /// The rest piece after the count without numbers. ~keep
+    rest_marked: Option<PdfParagraph>,
 }
 
 /// Splits each margin line that holds a page number a wide gap away from a running line, and says
@@ -28,17 +123,18 @@ struct FolioSplit {
 /// The marks of `mark_running_lines` here are the final ones, because a second count over the
 /// result could decide differently. Lines are counted without the number pieces, so that a number
 /// adds nothing to the count of another paragraph. The number pieces take their marks from a count
-/// that holds them. `remove_furniture` runs on a copy and shows which running pieces leave the
-/// page. Where a piece stays, its line is joined again, so it prints as it did, and the removal is
-/// asked again about the joined pages. With no line left split, the pages stay as they came and
-/// the caller marks them. A line whose numbers are data, or whose numbering starts again, is not
-/// split. ~keep
+/// that holds them. `remove_furniture` runs in place on the pages and shows which running pieces
+/// leave; the paragraphs it removes and the marks it changes are put back, so the pages keep only
+/// the split lines, their marks and the per-line source paragraph. Where a piece stays, its line
+/// is joined again, so it prints as it did, and the removal is asked again about the joined pages.
+/// With no line left split, the pages stay as they came and the caller marks them. A line whose
+/// numbers are data, or whose numbering starts again, is not split. ~keep
 pub(super) fn split_margin_folios(
     all_pages: &mut [Vec<PdfParagraph>],
     page_frames: &[PageBandFrame],
     outline_entries: &[PdfOutlineEntry],
     mark_running_lines: impl Fn(&mut [Vec<PdfParagraph>]),
-    remove_furniture: impl Fn(&mut [Vec<PdfParagraph>]),
+    remove_furniture: impl Fn(&mut [Vec<PdfParagraph>], &mut TrialRemovals),
 ) -> bool {
     let mut splits = collect_splits(all_pages, page_frames, outline_entries);
     if splits.iter().all(Vec::is_empty) {
@@ -55,39 +151,88 @@ pub(super) fn split_margin_folios(
         return false;
     }
 
-    let mut marked = all_pages.to_vec();
-    mark_without_numbers(&mut marked, &splits, &mark_running_lines);
+    let initial_marks = snapshot_marks(all_pages);
+    mark_without_numbers(all_pages, &mut splits, &initial_marks, &mark_running_lines);
     // A line that is joined again changes what the removal counts, so each round judges the pages
     // as they would come out, until the running part of every split line is removed. ~keep
     let mut stays: Vec<Vec<bool>> = splits.iter().map(|page| vec![false; page.len()]).collect();
-    let pages = loop {
-        let pages = join_lines(all_pages, &marked, &splits, &stays);
-        let mut kept = pages.clone();
-        remove_furniture(&mut kept);
-        let mut joins_more = false;
-        for ((page_splits, page_stays), kept) in splits.iter().zip(&mut stays).zip(&kept) {
-            for (split, stays) in page_splits.iter().zip(page_stays) {
-                let survives = split
-                    .pieces
-                    .get(split.rest)
-                    .is_none_or(|rest| kept.iter().any(|paragraph| starts_where(paragraph, rest)));
-                if survives && !*stays {
-                    *stays = true;
-                    joins_more = true;
-                }
-            }
+    loop {
+        let newly = trial_joins(all_pages, &splits, &mut stays, &remove_furniture);
+        if !newly.iter().flatten().any(|&new| new) {
+            break;
         }
-        if !joins_more {
-            break pages;
+        for (page, (page_splits, page_new)) in all_pages.iter_mut().zip(splits.iter_mut().zip(&newly)) {
+            join_newly_stays(page, page_splits, page_new);
         }
-    };
+    }
     if stays.iter().flatten().all(|&stays| stays) {
+        restore_marks(all_pages, &initial_marks);
         return false;
     }
-    for (page, joined) in all_pages.iter_mut().zip(pages) {
-        *page = joined;
-    }
     true
+}
+
+/// Runs one furniture trial in place, restores the pages, and says which split lines have a rest
+/// piece that survives the trial. ~keep
+fn trial_joins(
+    all_pages: &mut [Vec<PdfParagraph>],
+    splits: &[Vec<FolioSplit>],
+    stays: &mut [Vec<bool>],
+    remove_furniture: &impl Fn(&mut [Vec<PdfParagraph>], &mut TrialRemovals),
+) -> Vec<Vec<bool>> {
+    let trial_marks = snapshot_marks(all_pages);
+    let mut removals = TrialRemovals::new();
+    remove_furniture(all_pages, &mut removals);
+    let mut newly: Vec<Vec<bool>> = splits.iter().map(|page| vec![false; page.len()]).collect();
+    for (page, (page_splits, (page_stays, page_new))) in all_pages
+        .iter()
+        .zip(splits.iter().zip(stays.iter_mut().zip(&mut newly)))
+    {
+        claim_survivors(page, page_splits, page_stays, page_new);
+    }
+    removals.restore(all_pages);
+    restore_marks(all_pages, &trial_marks);
+    newly
+}
+
+fn claim_survivors(page: &[PdfParagraph], splits: &[FolioSplit], stays: &mut [bool], newly: &mut [bool]) {
+    for ((split, stays), new) in splits.iter().zip(stays).zip(newly) {
+        if *stays {
+            continue;
+        }
+        let survives = split
+            .pieces
+            .get(split.rest)
+            .is_none_or(|rest| page.iter().any(|paragraph| starts_where(paragraph, rest)));
+        if survives {
+            *stays = true;
+            *new = true;
+        }
+    }
+}
+
+/// Joins each newly staying split line back into one paragraph, keeping the marks it had. ~keep
+fn join_newly_stays(page: &mut Vec<PdfParagraph>, page_splits: &mut [FolioSplit], newly: &[bool]) {
+    for position in (0..page_splits.len()).rev() {
+        if !newly[position] {
+            continue;
+        }
+        let start = page_splits[position].start;
+        let count = page_splits[position].pieces.len();
+        let mut line = page_splits[position].original.clone();
+        if let Some(rest) = page.get(start + page_splits[position].rest) {
+            // The fields that the running-line passes set. ~keep
+            line.is_page_furniture = rest.is_page_furniture;
+            line.heading_level = rest.heading_level;
+            line.layout_class = rest.layout_class;
+        }
+        page.splice(start..start + count, [line]);
+        for other in page_splits.iter_mut() {
+            if other.start > start {
+                other.start = other.start + 1 - count;
+            }
+        }
+    }
 }
 
 /// The margin lines that split into folios, without lines whose running piece matches any
@@ -207,34 +352,6 @@ fn line_key_and_figures(paragraph: &PdfParagraph) -> (String, Vec<u128>) {
     (line.key, figures)
 }
 
-/// The marked pages, with each line that stays as one paragraph again.
-fn join_lines(
-    originals: &[Vec<PdfParagraph>],
-    marked: &[Vec<PdfParagraph>],
-    splits: &[Vec<FolioSplit>],
-    stays: &[Vec<bool>],
-) -> Vec<Vec<PdfParagraph>> {
-    let mut pages = marked.to_vec();
-    for (((original_page, page), page_splits), page_stays) in originals.iter().zip(&mut pages).zip(splits).zip(stays) {
-        let starts = piece_starts(page_splits);
-        for ((split, &stays), start) in page_splits.iter().zip(page_stays).zip(starts).rev() {
-            if !stays {
-                continue;
-            }
-            let (Some(original), Some(rest)) = (original_page.get(split.index), page.get(start + split.rest)) else {
-                continue;
-            };
-            // The fields that the running-line passes set. ~keep
-            let mut line = original.clone();
-            line.is_page_furniture = rest.is_page_furniture;
-            line.heading_level = rest.heading_level;
-            line.layout_class = rest.layout_class;
-            page.splice(start..start + split.pieces.len(), [line]);
-        }
-    }
-    pages
-}
-
 fn line_text(paragraph: &PdfParagraph) -> String {
     paragraph_plain_text(paragraph).trim().to_lowercase()
 }
@@ -269,55 +386,77 @@ fn starts_again(figures: &BTreeMap<usize, Vec<u128>>) -> bool {
         .any(|(earlier, later)| later.contains(&1) && !earlier.contains(&1) && earlier.iter().any(|&figure| figure > 1))
 }
 
-/// Puts every split into `pages` and marks them: the lines from a count without the number
-/// pieces, the number pieces from a count with them.
+/// Splits the pages in place and marks them: the lines are counted without the number pieces,
+/// the number pieces from a count with them. Only the split lines and their marks are held beside
+/// the pages. ~keep
 fn mark_without_numbers(
     pages: &mut [Vec<PdfParagraph>],
-    splits: &[Vec<FolioSplit>],
+    splits: &mut [Vec<FolioSplit>],
+    initial_marks: &[Vec<ParagraphMarks>],
     mark_running_lines: &impl Fn(&mut [Vec<PdfParagraph>]),
 ) {
-    let mut numbered = pages.to_vec();
-    for ((page, numbered_page), page_splits) in pages.iter_mut().zip(&mut numbered).zip(splits) {
-        // Back to front, so that an earlier index still names its paragraph.
+    for (page, page_splits) in pages.iter_mut().zip(splits.iter_mut()) {
         for split in page_splits.iter().rev() {
-            if let (Some(paragraph), Some(rest)) = (page.get_mut(split.index), split.pieces.get(split.rest)) {
-                *paragraph = rest.clone();
+            if let Some(paragraph) = page.get_mut(split.index) {
+                *paragraph = split.pieces[split.rest].clone();
             }
-            numbered_page.splice(split.index..=split.index, split.pieces.iter().cloned());
         }
     }
     mark_running_lines(pages);
-    mark_running_lines(&mut numbered);
+    for (page, page_splits) in pages.iter().zip(splits.iter_mut()) {
+        for split in page_splits {
+            split.rest_marked = page.get(split.index).cloned();
+        }
+    }
+    let run1_marks = snapshot_marks(pages);
 
-    for ((page, numbered_page), page_splits) in pages.iter_mut().zip(numbered).zip(splits) {
-        let starts = piece_starts(page_splits);
-        for (split, start) in page_splits.iter().zip(starts).rev() {
-            let (Some(line), Some(pieces)) = (
-                page.get(split.index).cloned(),
-                numbered_page.get(start..start + split.pieces.len()),
-            ) else {
-                continue;
-            };
-            let mut pieces = pieces.to_vec();
-            if let Some(rest) = pieces.get_mut(split.rest) {
-                *rest = line;
-            }
+    for (page, page_splits) in pages.iter_mut().zip(splits.iter_mut()) {
+        for split in page_splits.iter().rev() {
+            let pieces = split.pieces.clone();
             page.splice(split.index..=split.index, pieces);
+        }
+    }
+    for page_splits in splits.iter_mut() {
+        let mut added = 0;
+        for split in page_splits.iter_mut() {
+            split.start = split.index + added;
+            added += split.pieces.len() - 1;
+        }
+    }
+    for ((page, page_splits), marks) in pages.iter_mut().zip(splits.iter()).zip(initial_marks) {
+        restore_non_split_marks(page, page_splits, marks);
+    }
+    mark_running_lines(pages);
+    for ((page, page_splits), run1) in pages.iter_mut().zip(splits.iter_mut()).zip(&run1_marks) {
+        restore_non_split_marks(page, page_splits, run1);
+        for split in page_splits {
+            if let Some(rest) = split.rest_marked.take()
+                && let Some(paragraph) = page.get_mut(split.start + split.rest)
+            {
+                *paragraph = rest;
+            }
         }
     }
 }
 
-/// Where the pieces of each split line start, once every split of its page is in place.
-fn piece_starts(page_splits: &[FolioSplit]) -> Vec<usize> {
-    let mut added = 0;
-    page_splits
-        .iter()
-        .map(|split| {
-            let start = split.index + added;
-            added += split.pieces.len() - 1;
-            start
-        })
-        .collect()
+/// Put back the marks of the lines that were not split, mapped from the unsplit page layout to
+/// the split one. ~keep
+fn restore_non_split_marks(page: &mut [PdfParagraph], splits: &[FolioSplit], marks: &[ParagraphMarks]) {
+    let mut split_at = splits.iter().peekable();
+    let mut extra = 0usize;
+    for (original_index, mark) in marks.iter().enumerate() {
+        match split_at.peek() {
+            Some(split) if split.index == original_index => {
+                extra += split.pieces.len() - 1;
+                split_at.next();
+            }
+            _ => {
+                if let Some(paragraph) = page.get_mut(original_index + extra) {
+                    mark.apply(paragraph);
+                }
+            }
+        }
+    }
 }
 
 fn split_line(index: usize, paragraph: &PdfParagraph) -> Option<FolioSplit> {
@@ -393,8 +532,11 @@ fn split_line(index: usize, paragraph: &PdfParagraph) -> Option<FolioSplit> {
     }
     Some(FolioSplit {
         index,
+        start: index,
         rest: rest_position,
+        original: paragraph.clone(),
         pieces,
+        rest_marked: None,
     })
 }
 
@@ -516,7 +658,11 @@ mod tests {
             &frames,
             &[],
             |_| {},
-            |removed| removed.iter_mut().for_each(Vec::clear),
+            |pages, removals| {
+                for (page_index, page) in pages.iter_mut().enumerate() {
+                    removals.retain(page_index, page, |_| false);
+                }
+            },
         )
     }
 
@@ -529,7 +675,11 @@ mod tests {
             &frames(),
             &outline,
             |_| {},
-            |removed| removed.iter_mut().for_each(Vec::clear),
+            |pages, removals| {
+                for (page_index, page) in pages.iter_mut().enumerate() {
+                    removals.retain(page_index, page, |_| false);
+                }
+            },
         ));
     }
 
@@ -550,7 +700,11 @@ mod tests {
             &frames,
             &[],
             |_| {},
-            |removed| removed.iter_mut().for_each(Vec::clear),
+            |pages, removals| {
+                for (page_index, page) in pages.iter_mut().enumerate() {
+                    removals.retain(page_index, page, |_| false);
+                }
+            },
         ));
     }
 
@@ -617,7 +771,7 @@ mod tests {
     fn should_leave_a_body_line_alone() {
         let mut pages = vec![vec![folio_line(400.0)]];
         let calls = Cell::new(0);
-        let split = split_margin_folios(&mut pages, &frames(), &[], |_| calls.set(calls.get() + 1), |_| {});
+        let split = split_margin_folios(&mut pages, &frames(), &[], |_| calls.set(calls.get() + 1), |_, _| {});
         assert!(!split);
         assert_eq!(calls.get(), 0);
     }
@@ -640,9 +794,11 @@ mod tests {
                     piece.layout_class = Some(LayoutHintClass::PageFooter);
                 }
             },
-            |removed| {
-                for page in removed {
-                    page.retain(|piece| !(piece.is_page_furniture && piece.lines[0].segments[0].baseline_y == 15.0));
+            |pages, removals| {
+                for (page_index, page) in pages.iter_mut().enumerate() {
+                    removals.retain(page_index, page, |piece| {
+                        !(piece.is_page_furniture && piece.lines[0].segments[0].baseline_y == 15.0)
+                    });
                 }
             },
         );
@@ -680,7 +836,11 @@ mod tests {
                     }
                 }
             },
-            |removed| removed.iter_mut().for_each(Vec::clear),
+            |pages, removals| {
+                for (page_index, page) in pages.iter_mut().enumerate() {
+                    removals.retain(page_index, page, |_| false);
+                }
+            },
         );
         assert!(split);
         let counted: Vec<Option<u8>> = pages[0].iter().map(|piece| piece.heading_level).collect();
@@ -762,20 +922,23 @@ mod tests {
                 paragraph.is_page_furniture |= text(paragraph).starts_with("running");
             }
         };
-        let remove = |pages: &mut [Vec<PdfParagraph>]| {
-            for page in pages {
+        let remove = |pages: &mut [Vec<PdfParagraph>], removals: &mut TrialRemovals| {
+            for (page_index, page) in pages.iter_mut().enumerate() {
                 for paragraph in page.iter_mut() {
                     paragraph.is_page_furniture |=
                         confirmed && text(paragraph).bytes().all(|byte| byte.is_ascii_digit());
                 }
-                super::super::retain_page_furniture_safely(page);
+                super::super::retain_page_furniture_safely_with(page, |page, keep| {
+                    removals.retain(page_index, page, keep);
+                });
             }
         };
         let mut pages = vec![page];
         if !split_margin_folios(&mut pages, &frames(), &[], mark, remove) {
             mark(&mut pages);
         }
-        remove(&mut pages);
+        let mut removals = TrialRemovals::new();
+        remove(&mut pages, &mut removals);
         pages
             .iter()
             .flatten()

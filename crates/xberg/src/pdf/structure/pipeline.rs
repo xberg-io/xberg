@@ -7015,12 +7015,12 @@ fn build_document_structure_with_native(
             &page_band_frames,
             outline_entries,
             mark_running_lines,
-            |pages| {
+            |pages, removals| {
                 mark_validated_page_numbers(pages, &page_heights, include_headers, include_footers);
-                for page in pages {
-                    retain_page_furniture_safely(page);
+                for (page_index, page) in pages.iter_mut().enumerate() {
+                    retain_page_furniture_safely_with(page, |page, keep| removals.retain(page_index, page, keep));
                     // A header or footer layer that the caller did not ask for is not printed. ~keep
-                    page.retain(|paragraph| match paragraph.layout_class {
+                    removals.retain(page_index, page, |paragraph| match paragraph.layout_class {
                         Some(LayoutHintClass::PageHeader) => include_headers,
                         Some(LayoutHintClass::PageFooter) => include_footers,
                         _ => true,
@@ -8348,6 +8348,15 @@ fn label_furniture_by_page_half(pages: &mut [Vec<PdfParagraph>], frames: &[PageB
 /// misclassifying body text as page furniture on non-standard document types
 /// (e.g., legal transcripts, cover pages).
 fn retain_page_furniture_safely(paragraphs: &mut Vec<PdfParagraph>) {
+    retain_page_furniture_safely_with(paragraphs, |paragraphs, keep| paragraphs.retain(keep));
+}
+
+/// As [`retain_page_furniture_safely`], with the removal handed to `retain` so a trial can keep
+/// the paragraphs it removes for its undo. ~keep
+fn retain_page_furniture_safely_with(
+    paragraphs: &mut Vec<PdfParagraph>,
+    mut retain: impl FnMut(&mut Vec<PdfParagraph>, &mut dyn FnMut(&PdfParagraph) -> bool),
+) {
     let total = paragraphs.len();
     let furniture_count = paragraphs.iter().filter(|p| p.is_page_furniture).count();
 
@@ -8375,12 +8384,13 @@ fn retain_page_furniture_safely(paragraphs: &mut Vec<PdfParagraph>) {
         return;
     }
 
-    paragraphs.retain(|p| {
+    let mut keep = |p: &PdfParagraph| {
         if !p.is_page_furniture {
             return true;
         }
         paragraph_alphanum_len(p) > MIN_SUBSTANTIVE_CHARS
-    });
+    };
+    retain(paragraphs, &mut keep);
 }
 
 fn page_furniture_exceeds_budget(
