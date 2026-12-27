@@ -8,7 +8,7 @@
 # 1.0.0 maps bytes::Bytes across bindings (alef#1178) and emits Python to_json for eligible classes.
 # 1.0.1 emits Python to_json for ExtractedDocument/ExtractionResult with serde-skipped,
 # binding-excluded private fields (alef#1219, xberg#4358). ~keep
-alef_version = "1.2.0"
+alef_version = "1.3.1"
 # Alef 0.115.5 emits a redundant PathBuf conversion closure in the Dart bridge. ~keep
 # Alef 1.0.0 emits `b"...\0".as_ptr() as *const c_char` in napi carried-state
 # descriptors and `Clone::clone` for a copied bool in the Dart bridge, which current
@@ -3629,7 +3629,8 @@ from_json_module = "xberg._xberg"
 
 [crates.e2e.calls.classify_chunks_owned]
 function = "classify_chunks_owned"
-module = "xberg"
+# ~keep Alef validates the base Rust export path before applying language overrides.
+module = "xberg::classification::llm"
 async = true
 returns_result = true
 result_fields = ["content", "chunks"]
@@ -3640,18 +3641,36 @@ args = [
 ]
 
 [crates.e2e.calls.classify_chunks_owned.overrides.zig]
+module = "xberg"
 result_is_json_struct = true
 
 [crates.e2e.calls.classify_chunks_owned.overrides.swift]
 unnamed_arg_indices = [0, 1]
 
 [crates.e2e.calls.classify_chunks_owned.overrides.node]
+module = "xberg"
 options_type = "ChunkClassificationConfig"
 
 [crates.e2e.calls.classify_chunks_owned.overrides.python]
+module = "xberg"
 options_type = "ChunkClassificationConfig"
 options_via = "from_json"
 from_json_module = "xberg._xberg"
+
+[crates.e2e.calls.classify_chunks_owned.overrides.rust]
+module = "xberg::classification::llm"
+
+[crates.e2e.calls.classify_chunks_owned.overrides.ruby]
+module = "xberg"
+
+[crates.e2e.calls.classify_chunks_owned.overrides.elixir]
+module = "xberg"
+
+[crates.e2e.calls.classify_chunks_owned.overrides.wasm]
+module = "xberg"
+
+[crates.e2e.calls.classify_chunks_owned.overrides.kotlin_android]
+module = "xberg"
 
 [crates.e2e.calls.redact_external]
 function = "redact_external"
@@ -3767,7 +3786,10 @@ unnamed_arg_indices = [0, 1]
 
 [crates.e2e.calls.append_polygon_annotation]
 function = "append_polygon_annotation"
-module = "xberg"
+# ~keep Alef validates the base module; the Rust override also controls emitted imports.
+module = "xberg::extraction::plan_geometry::write"
+# ~keep C returns bytes through output parameters that the snippet generator cannot render.
+skip_languages = ["c"]
 async = false
 returns_result = true
 result_is_simple = true
@@ -3782,12 +3804,34 @@ args = [
 result_is_pointer = false
 
 [crates.e2e.calls.append_polygon_annotation.overrides.rust]
-# ~keep Not re-exported at the crate root.
 module = "xberg::extraction::plan_geometry::write"
+
+[crates.e2e.calls.append_polygon_annotation.overrides.python]
+module = "xberg"
+
+[crates.e2e.calls.append_polygon_annotation.overrides.node]
+module = "xberg"
+
+[crates.e2e.calls.append_polygon_annotation.overrides.ruby]
+module = "xberg"
+
+[crates.e2e.calls.append_polygon_annotation.overrides.elixir]
+module = "xberg"
+
+[crates.e2e.calls.append_polygon_annotation.overrides.wasm]
+module = "xberg"
+
+[crates.e2e.calls.append_polygon_annotation.overrides.zig]
+module = "xberg"
+
+[crates.e2e.calls.append_polygon_annotation.overrides.kotlin_android]
+module = "xberg"
 
 [crates.e2e.calls.append_polygon_annotations]
 function = "append_polygon_annotations"
-module = "xberg"
+module = "xberg::extraction::plan_geometry::write"
+# ~keep C returns bytes through output parameters that the snippet generator cannot render.
+skip_languages = ["c"]
 async = false
 returns_result = true
 result_is_simple = true
@@ -3802,6 +3846,27 @@ result_is_pointer = false
 
 [crates.e2e.calls.append_polygon_annotations.overrides.rust]
 module = "xberg::extraction::plan_geometry::write"
+
+[crates.e2e.calls.append_polygon_annotations.overrides.python]
+module = "xberg"
+
+[crates.e2e.calls.append_polygon_annotations.overrides.node]
+module = "xberg"
+
+[crates.e2e.calls.append_polygon_annotations.overrides.ruby]
+module = "xberg"
+
+[crates.e2e.calls.append_polygon_annotations.overrides.elixir]
+module = "xberg"
+
+[crates.e2e.calls.append_polygon_annotations.overrides.wasm]
+module = "xberg"
+
+[crates.e2e.calls.append_polygon_annotations.overrides.zig]
+module = "xberg"
+
+[crates.e2e.calls.append_polygon_annotations.overrides.kotlin_android]
+module = "xberg"
 
 [crates.e2e.calls.extract_with_layout_pages]
 function = "extract_with_layout_pages"
@@ -5603,6 +5668,7 @@ output = "test_apps"
 github_repo = "https://github.com/xberg-io/xberg"
 
 [crates.scaffold]
+publish = false
 description = "High-performance document intelligence library"
 license = "MIT"
 repository = "https://github.com/xberg-io/xberg"

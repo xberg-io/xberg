@@ -3199,6 +3199,17 @@
             "null"
           ]
         },
+        "stable_exports": {
+          "default": null,
+          "description": "The C functions consumers may rely on, by symbol name. When set, every other export the\ngenerator writes is declared with `{PREFIX}_INTERNAL` in the header, and generation fails\nif a listed function does not exist. The macro expands to nothing unless the including\nprogram defines it first.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "target_dep_overrides": {
           "default": [],
           "description": "Per-target overrides for the core-crate dependency emitted into the\ngenerated FFI Cargo.toml. Used when some `cfg(...)` target requires a\nreduced feature set (e.g. the `x86_64-linux-android` emulator cannot\nlink ONNX Runtime, so sample_core ships an `android-target` feature\nflag that drops every ORT-dependent extractor). ~keep\n\nWhen this list is non-empty the scaffold emits\n`[target.'cfg(not(<any-cfg>))'.dependencies]` for the default branch\nplus one `[target.'cfg(<cfg>)'.dependencies]` block per override,\ninstead of the unconditional `[dependencies]` block.",
@@ -7139,6 +7150,14 @@
             "null"
           ]
         },
+        "publish": {
+          "default": null,
+          "description": "Set to `false` to write `publish = false` into every generated binding crate's\n`Cargo.toml`, so `cargo publish` cannot upload a binding crate by mistake.\nAbsent or `true` leaves the key out.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "repository": {
           "type": [
             "string",
@@ -8951,7 +8970,7 @@
       "type": "object"
     }
   },
-  "$id": "https://github.com/xberg-io/alef/releases/download/v1.2.0/alef.schema.json",
+  "$id": "https://github.com/xberg-io/alef/releases/download/v1.3.1/alef.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "JSON Schema for the JSON representation of alef.toml.",
@@ -9086,6 +9105,6 @@
   ],
   "title": "Alef configuration",
   "type": "object",
-  "version": "1.2.0",
-  "x-alef-version": "1.2.0"
+  "version": "1.3.1",
+  "x-alef-version": "1.3.1"
 }
