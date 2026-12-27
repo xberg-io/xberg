@@ -467,6 +467,7 @@ class NumberTests(BlindSpots):
             ledger=set(),
             read=lambda: ("source", old),
             scan=None,
+            office=None,
         )
         assert grade.found == [f"LOST {TEXT} {word} x1" for word in ("-5.40", "40", "5")]
 

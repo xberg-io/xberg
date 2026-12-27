@@ -215,6 +215,22 @@ The reading is the first of these that exists:
    holds only the words that Tesseract gives a confidence of 90 or more, and no single letter. A page where fewer than
    half of the words reach 90 has no reading. The run makes this reading only for a scan that lost something or grew.
 
+A Word or PowerPoint file with pictures and no ground truth has two readings (`office`). The product reads its pictures by
+OCR, so a lost word can be a misread one:
+
+- A lost word counts when an XML part of the file holds it, or when Tesseract is sure of it on a picture (rule 6).
+  Any other lost word is `UNCONFIRMED`. Every lost copy of a word of the XML parts counts, also a copy that stood on a
+  picture.
+- A lost word with a digit and a lost number always count.
+- The loss of a word that stands only on a picture stays green when Tesseract reads it with a confidence below 90, or
+  not at all.
+  In a formula, the loss of a LaTeX command, of a sign and of a name such as `a_n` stays green.
+- Tesseract reads the pictures only for a lost word that no XML part holds. `--scan-limit`, the stored
+  readings and `UNREAD-SCAN` apply as for a scan, with a picture in place of a page.
+- A file that embeds another document, a file with a part that cannot be read, and a file with an EMF, a WMF or any
+  other picture that Tesseract cannot read have no reading, so each lost word counts. A PNG beside the EMF does not
+  change that. The same holds for the other Office formats.
+
 Where a reading exists, it decides. A word that the reading lacks does not count, so a short ground truth hides it.
 A word is a run of Unicode letters, digits and underscores in NFC. There is no case folding, no word list and no length floor.
 A hyphen or soft hyphen at the end of a line joins the word to the first letter of the next non-blank line, unless that
@@ -246,7 +262,7 @@ as UTF-16 in a page of single bytes.
 A document with no reading counts all its lost words, unless OCR read it in the reference or in the new build. An OCR
 document with no reading counts none. When a document lost words and none of them counts, the run prints
 `UNCONFIRMED <path> reading=<source>: <n> lost tokens, none counted` and goes on. The source is `ground-truth`,
-`text-layer`, `source`, `tesseract` or `none`. An `UNCONFIRMED` document never fails the run and files no issue.
+`text-layer`, `source`, `tesseract`, `office` or `none`. An `UNCONFIRMED` document never fails the run and files no issue.
 
 A reading that cannot be made is no reading. If `pdftotext` times out, exits with an error or finds no PDF, the
 document has no reading, and the two rules above apply. For a failure of `tesseract` see "The time for scans". A text format that writes a character as an escape (`html`,
@@ -315,7 +331,8 @@ folder, also those that it does not need, so the next run has them too.
   version. `pages` is 0 for a PDF that poppler cannot open, and the tries to count its pages stand under `0`.
 - With `--scan-limit 0` the run reads no scan itself and uses the stored readings alone.
 
-`corpus-baseline.py readings --root <corpus> --out <folder>` reads every scan that has no other reading.
+`corpus-baseline.py readings --root <corpus> --out <folder>` reads every scan, and the pictures of every
+Word or PowerPoint file, that have no other reading.
 It takes a PDF or an image for a scan by its extension (`SCAN_EXT`), because it runs no extraction. A second call
 goes on where the first stopped. It reads a scan again when the file, the rules, the version or the language changed.
 
