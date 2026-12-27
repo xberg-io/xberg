@@ -753,6 +753,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **ocr:** a restored native row whose value sign touches its number in the OCR text but stands apart in the text layer matches the OCR row once, so the row no longer prints twice (#5281).
 - **ocr:** forced OCR keeps a native table on a page whose text layer already has one, so its printed values do not depend on whether the OCR engine reads a competing table on that machine (#5276).
 - **pdf:** an opening bracket stays attached to the following word when the producer sets them as separate spans, so `(Continued)` prints without a gap (#5262).
+- **html:** one conversion now builds the element tree, metadata and inline images, and pictures are matched from the source DOM when the structure keeps them, restoring the faster extraction path (#5225).
 - **typst:** escaped signs in inline Typst math keep their backslash instead of turning into another formula (#5277).
 - **ocr:** a line above a scanned table that the grid reads as a caption row stays in the document instead of being dropped as a copy of a row below, and the table box no longer covers that caption (#5250).
 - **ocr:** a scanned page whose list markers the sparse first read drops or splits off reads the page a second time and prints each marker in front of its item, so `a.`, `1.` and `(a)` stay beside the item text and no word of the first read is lost (#5233).
