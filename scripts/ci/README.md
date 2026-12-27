@@ -361,8 +361,15 @@ word does, and a ledger line accepts it in the same way. `numbers/` holds the nu
 A document that prints much of its text twice prints `REPEATED <path>` and fails. The run counts the copies of each word
 of the reading that neither the reference nor the reading holds, less the words that are new to both. The document fails
 when that is more than 30% of its text. Between two builds of the public corpus, every true repeat was above 34% and
-every other document was under 25%. A document with no reading is not graded. To accept a repeat, write a ledger line
-with the word `*`, the word total of the reference and the word total now.
+every other document was under 25%. To accept a repeat, write a ledger line with the word `*`, the word total of the
+reference and the word total now.
+
+A document with no reading prints `GREW <path>` and fails when its text is more than 30% longer than in the reference.
+Examples are a DOCX with no ground truth and a scan that Tesseract cannot read. The text can stand there twice, or the
+extractor can now read more of the document. Compare the output with the document. If the new text is right, accept it
+with the same ledger line as a repeat. If the text stands there twice, it is a fault of the extractor. A `GREW` line
+files no issue. Between two builds of the public corpus that are 536 commits apart, 2 of 3,716 documents had such a
+line. A text that now has fewer than 10 words is not graded, because one to three more words can be over 30% there.
 
 The issue of a document that prints its text twice says so, also when the document loses words. After a rebaseline
 no run can show that the repeat is gone, so the issue stays open until a person closes it. A run that cannot
@@ -390,6 +397,8 @@ that commit can be older than the run that wrote `since/`.
 #### What the check does not see
 
 - The order of the text. A document whose halves change places passes.
+- A repeat of up to 30% of the text.
+- A repeat in a document with no reading that now has fewer than 10 words.
 - A lost word of a scanned page in a PDF that has a text layer of 10 or more words: the layer is its reading.
 - A fault of Tesseract itself, because the extractor uses it too.
 

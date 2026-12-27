@@ -51,7 +51,8 @@ has no such reading counts all its lost words when no build read it through OCR,
 
 Three newer rules see what a count of words does not. Tesseract alone is the reading of an image or a PDF that OCR read
 and that has no other reading. A number is compared as it is printed, with its sign and its separators (`numbers/`). A
-document that prints much of its text twice fails (`REPEATED`). A reference from before these rules has no lists for
+document that prints much of its text twice fails (`REPEATED`), and so does one that grew as much and has no reading
+(`GREW`). A reference from before these rules has no lists for
 them: `run` then grades the words as before and prints `NOTGRADED`. `since` adds the lists of a red run to such a
 reference, so the rules grade from the next run on, and no difference from before them becomes an issue.
 
@@ -283,6 +284,8 @@ ZIP_ERRORS = (OSError, zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError,
 # The extra copies in a document, as a share of its text, above which it prints its text twice. Between two builds of the
 # public corpus the true repeats are above 0.34, and every other document is under 0.25. ~keep
 REPEAT_LIMIT = 0.3
+# A shorter text is not graded for growth: there, one to three more words can be over the limit. ~keep
+MIN_GROWN_WORDS = 10
 FINDINGS = "findings.json"
 # The reference and the run read the content at one output format: the config file names it, and the manifest of a
 # reference records it. Without it the default of the extractor moves the comparison. ~keep
@@ -2511,6 +2514,8 @@ def grade_document(
 ) -> Grade:
     """Grade one document that reads ok against the reference (`old`) and the lists of the newer rules (`base`).
 
+    Growth that no reading can judge fails (`GREW`), because the text can stand there twice: a person compares it.
+
     `read` makes the independent reading and `scan` the one of Tesseract, for a scan that has no other. Both cost time,
     so a document that lost nothing and did not grow is not read. A loss that only Tesseract can confirm is a newer
     rule, so it is a loss against `base`, which can hold words that `old` lacks. A scan that Tesseract did not read to
@@ -2587,6 +2592,18 @@ def grade_document(
         elif share > REPEAT_LIMIT:
             found.append(f"REPEATED {f} prints {share:.0%} of its text twice: {was} words before, {is_now} now")
             row = {**row, "twice": True} if row else regression_row(f, ref, first, "repeated", {})
+        elif grown and missing:
+            if (f, "*", was, is_now) in ledger:
+                accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
+            else:
+                found += [] if unsure else [unread_scan(f, 0, missing)]
+    # No reading can judge this text. `grown` is not enough: a text of the same length with other words has it too. ~keep
+    elif base and now.words.total() - base.words.total() > REPEAT_LIMIT * base.words.total():
+        was, is_now = base.words.total(), now.words.total()
+        if (f, "*", was, is_now) in ledger:
+            accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
+        elif is_now >= MIN_GROWN_WORDS:
+            found.append(f"GREW {f} no independent reading of the new text: {was} words before, {is_now} now")
     if repeat_open and row:
         row = {**row, "repeat_open": True}
     return Grade(found, notes, accepted, row, unread=bool(unsure) or repeat_open)
