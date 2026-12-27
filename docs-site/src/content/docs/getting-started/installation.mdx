@@ -227,6 +227,12 @@ macOS builds target Apple Silicon (arm64) only. No Intel (x86_64) macOS package,
   composer require xberg-io/xberg
   ```
 
+  On glibc Linux, download the PHP archive from the matching [Xberg release](https://github.com/xberg-io/xberg/releases). Choose the archive for your PHP minor version and CPU architecture. The published Linux builds require non-thread-safe (NTS) PHP.
+
+  1. Extract the archive and place both `xberg.so` and `libonnxruntime.so.1` in the directory reported by `php-config --extension-dir`. The extension loads the runtime from the same directory. PIE copies only the extension binary.
+  2. Add `extension=xberg.so` to the INI configuration for the PHP environment that will run Xberg. Use `php --ini` to locate the CLI configuration.
+  3. Run `php --ri xberg` to verify the CLI can load the extension.
+
   The Apple Silicon (macOS 15 and later) PHP extension is one self-contained
   file: PIE installs only the extension binary. HEIC, HEIF and AVIF are decoded
   inside it by the pure-Rust heifer crate, so no Homebrew library is needed.
