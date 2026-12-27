@@ -555,6 +555,28 @@ class StoredTests(Scans):
             readings.save(SCANS[0], {"pages": 1})
         assert self.file.read_text() == before
 
+    def test_should_not_leave_a_reading_folder_when_the_copy_is_stopped(self) -> None:
+        held = self.tmp / "held-copy"
+        held.mkdir()
+        good = json.loads(self.file.read_text())
+        for rel in SCANS[:2]:
+            reading = {**good, "sha256": hashlib.sha256((self.root / rel).read_bytes()).hexdigest()}
+            (held / f"{rel}.json").parent.mkdir(parents=True, exist_ok=True)
+            (held / f"{rel}.json").write_text(json.dumps(reading))
+        out = self.tmp / "cancelled-copy"
+        readings = CORPUS.Readings(self.root, held, out)
+        original, writes = CORPUS.Path.write_text, []
+
+        def stop_after_one(file: Path, data: str, *args: Any, **kwargs: Any) -> int:
+            if writes:
+                raise KeyboardInterrupt
+            writes.append(file)
+            return original(file, data, *args, **kwargs)
+
+        with mock.patch.object(CORPUS.Path, "write_text", stop_after_one), contextlib.suppress(KeyboardInterrupt):
+            readings.keep(SCANS[:2])
+        assert (len(writes), out.exists(), list(out.parent.glob(f".{out.name}.*"))) == (1, False, [])
+
     def test_should_say_who_read_the_scan(self) -> None:
         good = json.loads(self.file.read_text())
         held = {k: v for k, v in good.items() if k not in ("sha256", "texts")}

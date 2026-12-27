@@ -583,6 +583,60 @@ class RepeatTests(BlindSpots):
         assert (code, f"ACCEPTED {TEXT} * " in text) == (0, True), text
 
 
+REPEAT_SHORT = LINES[:2]
+REPEAT_LONG = [f"second{n} page{n}" for n in range(60)]
+REPEAT_BOTH = REPEAT_SHORT + REPEAT_LONG
+
+
+class ScanRepeatTests(ScanTests):
+    """A repeat on a scanned page that Tesseract cannot read yet, run over several nights."""
+
+    def prepare(self, reference: list[str], page1: list[str], page2: list[str]) -> None:
+        self.env = self.scanned_pdf()
+        second = Path(self.env["FAKE_TESSERACT_PAGES"]) / "page-2.pgm.ocr"
+        second.with_name("page-1.pgm.ocr").write_text("\n".join(page1))
+        second.write_text("\n".join(page2))
+        self.reads("b/two.pdf", reference)
+        assert self.cli(self.ref, "--noise-passes", "1", env=self.env)[0] == 0
+
+    def play(self, nights: list[tuple[list[str], bool]]) -> list[tuple[int, str]]:
+        second = Path(self.env["FAKE_TESSERACT_PAGES"]) / "page-2.pgm.ocr"
+        failing = second.with_name("page-2.pgm.fail")
+        lists = self.ref
+        done = []
+        for night, (text, reads) in enumerate(nights, 1):
+            second.unlink(missing_ok=True)
+            failing.unlink(missing_ok=True)
+            if reads:
+                second.write_text("\n".join(REPEAT_LONG))
+            else:
+                failing.write_text("")
+            self.reads("b/two.pdf", text)
+            out = self.tmp / f"repeat-night-{night}"
+            code, log = self.cli(out, "--reference", str(lists), "--noise-passes", "1", env=self.env)
+            lists = out if code == 0 else lists
+            done.append((code, log))
+        return done
+
+    def test_should_report_a_repeat_on_a_page_that_failed_before_it_read(self) -> None:
+        self.prepare(REPEAT_BOTH, REPEAT_SHORT, REPEAT_LONG)
+        nights = self.play([(REPEAT_BOTH + REPEAT_LONG, False), (REPEAT_BOTH + REPEAT_LONG, True)])
+        assert nights[0][0] == 1 and "UNREAD-SCAN b/two.pdf" in nights[0][1], nights[0][1]
+        assert nights[1][0] == 1 and "REPEATED b/two.pdf" in nights[1][1], nights[1][1]
+
+    def test_should_report_a_repeat_of_new_text_after_the_page_reads(self) -> None:
+        self.prepare(REPEAT_SHORT, REPEAT_SHORT, REPEAT_LONG)
+        nights = self.play([(REPEAT_BOTH + REPEAT_LONG, False), (REPEAT_BOTH + REPEAT_LONG, True)])
+        assert nights[0][0] == 1 and "UNREAD-SCAN b/two.pdf" in nights[0][1], nights[0][1]
+        assert nights[1][0] == 1 and "REPEATED b/two.pdf" in nights[1][1], nights[1][1]
+
+    def test_should_keep_new_words_of_a_read_page_through_a_failed_page(self) -> None:
+        self.prepare(REPEAT_SHORT, REPEAT_BOTH, REPEAT_SHORT)
+        nights = self.play([(REPEAT_BOTH, False), (REPEAT_SHORT, False)])
+        assert nights[0][0] == 0, nights[0][1]
+        assert nights[1][0] == 1 and "LOST b/two.pdf page0 x1" in nights[1][1], nights[1][1]
+
+
 class GrowthTests(BlindSpots):
     """A document that no independent reading can judge: a DOCX, and a scan that Tesseract cannot read."""
 
@@ -605,6 +659,14 @@ class GrowthTests(BlindSpots):
         for lines, found in ((LINES, []), (LINES + LINES[9:], []), (LINES + LINES, [line])):
             with self.subTest(lines=len(lines)):
                 assert self.grown(self.LETTER, lines)[:2] == (int(bool(found)), found)
+
+    def test_should_report_growth_only_above_thirty_percent(self) -> None:
+        before = "copper" + " harbour" * 99
+        self.stage({self.LETTER: (before, before, None)})
+        grew = f"GREW {self.LETTER} no independent reading of the new text: 100 words before, 131 now"
+        for now, lines in ((130, []), (131, [grew])):
+            with self.subTest(now=now):  # the lost word brings the document to the rule at 130 words too
+                assert self.grown(self.LETTER, ["harbour " * now])[1] == lines
 
     def test_should_report_growth_by_new_words_too(self) -> None:
         more = [f"Account {w}x closed the {w}y month at {w}z euro." for w in NAMES]
@@ -874,6 +936,19 @@ class FirstNightTests(BlindSpots):
                 code, text, data = self.night(commit=FLOW.H2)
                 assert (code, sorted(self.rows(data))) == (1, sorted(["b/lossy.txt", rel])), text
                 self.reads(rel, before)
+
+    def test_should_compare_growth_with_the_lists_of_the_first_night(self) -> None:
+        rel, words = "b/letter.docx", " ".join(NAMES)
+        lossy = (words, " ".join(NAMES[1:]), words)
+        self.stage({"b/lossy.txt": lossy, rel: ("copper" + " harbour" * 99, "copper" + " harbour" * 139, None)})
+        self.old_reference()
+        self.second_night()
+        grew = f"GREW {rel} no independent reading of the new text: 140 words before, 190 now"
+        for now, lines in ((150, []), (190, [grew])):
+            with self.subTest(now=now):
+                self.reads(rel, ["harbour " * now])  # a lost word brings the document to the rules at 150 words too
+                _, text, _ = self.night(commit=FLOW.H2)
+                assert [ln for ln in text.splitlines() if ln.startswith("GREW ")] == lines, text
 
     def test_should_count_only_the_new_loss_of_a_scan_that_lost_words_before_the_rules(self) -> None:
         self.second_night()

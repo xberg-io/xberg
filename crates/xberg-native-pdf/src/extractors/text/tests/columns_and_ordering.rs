@@ -675,6 +675,19 @@ fn test_should_insert_space_strong_geometric() {
 }
 
 #[test]
+fn test_should_not_insert_space_after_opening_bracket() {
+    let config = SpanMergingConfig::default();
+    let fonts = HashMap::new();
+    for (before, after) in [("(", "Continued)"), ("[", "note]"), ("{", "value}")] {
+        let decision = should_insert_space(
+            before, after, 10.0, 12.0, "F1", &fonts, true, &config, None, None, 12.0, 12.0, false,
+        );
+        assert!(!decision.insert_space, "{before}{after}");
+        assert_eq!(decision.source, SpaceSource::NoSpace);
+    }
+}
+
+#[test]
 fn test_should_insert_space_consensus_tj_and_geometric() {
     let config = SpanMergingConfig::default();
     let fonts = HashMap::new();

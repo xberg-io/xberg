@@ -352,7 +352,7 @@ Examples are a DOCX with no ground truth and a scan that Tesseract cannot read. 
 extractor can now read more of the document. Compare the output with the document. If the new text is right, accept it
 with the same ledger line as a repeat. If the text stands there twice, it is a fault of the extractor. A `GREW` line
 files no issue. Between two builds of the public corpus that are 536 commits apart, 2 of 3,716 documents had such a
-line. A text that now has fewer than 10 words is not graded, because one or two more words are over 30% there.
+line. A text that now has fewer than 10 words is not graded, because one to three more words can be over 30% there.
 
 The issue of a document that prints its text twice says so, also when the document loses words. After a rebaseline
 no run can show that the repeat is gone, so the issue stays open until a person closes it. A run that cannot
