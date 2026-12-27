@@ -637,16 +637,19 @@ class ScanRepeatTests(ScanTests):
         assert nights[0][0] == 0, nights[0][1]
         assert nights[1][0] == 1 and "LOST b/two.pdf page0 x1" in nights[1][1], nights[1][1]
 
-    def grow(self, held: int, new: int, *, read: int = 0, lost: int = 0) -> tuple[int, list[str], dict]:
+    def grow(
+        self, held: int, new: int, *, read: int = 0, copies: int = 1, lost: int = 0
+    ) -> tuple[int, list[str], dict]:
         """A night in which a scan of `held` words has `new` more, and Tesseract fails on its second page.
 
-        The first page holds half of the old words and `read` of the new ones, and the text has lost `lost` old words.
+        The first page holds half of the old words and `read` of the new ones, each of these `copies` times, and the
+        text has lost `lost` old words.
         """
         old, more = [f"harbour{n}" for n in range(held)], [f"copper{n}" for n in range(new)]
         if not hasattr(self, "env"):
             self.env = self.scanned_pdf()
         pages = Path(self.env["FAKE_TESSERACT_PAGES"])
-        (pages / "page-1.pgm.ocr").write_text(" ".join([*old[: held // 2], *more[:read]]))
+        (pages / "page-1.pgm.ocr").write_text(" ".join([*old[: held // 2], *more[:read] * copies]))
         (pages / "page-2.pgm.fail").write_text("")
         self.reads("b/two.pdf", [" ".join(old)])
         assert self.cli(self.ref, "--noise-passes", "1", env=self.env)[0] == 0
@@ -672,6 +675,15 @@ class ScanRepeatTests(ScanTests):
                     assert line.startswith("UNREAD-SCAN b/two.pdf new text not confirmed: "), line
                     grew = f"{held} words before, {held + new} now"
                     assert f"{grew}, and the pages that were read do not hold all of the new text" in line, line
+
+    def test_should_count_a_new_word_of_a_read_page_only_as_often_as_the_text_prints_it(self) -> None:
+        for new, red in ((31, 0), (32, 1)):
+            with self.subTest(new=new):
+                code, found, _ = self.grow(100, new, read=1, copies=40)
+                assert (code, [ln.split(" not confirmed")[0] for ln in found]) == (
+                    red,
+                    ["UNREAD-SCAN b/two.pdf new text"] * red,
+                ), found
 
     def test_should_accept_growth_of_a_partly_read_scan_that_a_ledger_line_names(self) -> None:
         for now, code in ((131, 0), (132, 1)):

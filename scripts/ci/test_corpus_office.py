@@ -224,15 +224,20 @@ class LossTests(Office):
                 assert (code, [w for w in words if f"LOST {DOCX} {w} x1" in text]) == (1, words), text
 
     def test_should_count_a_lost_word_that_holds_two_marks(self) -> None:
-        """The body and a text box print each mark in another way, so a reading that mixes them holds no such word."""
+        """The body and a text box print each mark in another way, so a reading that mixes them holds no such word.
+
+        A column break ends a word in both.
+        """
         page, comment = '<a:br a:type="page"/>', '<a:commentReference a:id="4"/>'
         soft, hyphen, symbol = "<a:softHyphen/>", "<a:noBreakHyphen/>", '<a:sym a:font="Arial" a:char="zz"/>'
+        letter, column = '<a:sym a:font="Arial" a:char="00E9"/>', '<a:br a:type="column"/>'
         for place, first, second, printed in (
             ("body", soft, hyphen, "copperledger-dockyard"),
             ("body", hyphen, soft, "copper-ledgerdockyard"),
             ("body", page, hyphen, "copperledger-dockyard"),
             ("body", page, comment, "copperledger[cmt:4]dockyard"),
             ("body", symbol, page, "copper\ufffdledgerdockyard"),
+            ("body", letter, column, "copper\u00e9ledger\ndockyard"),
             ("text box", page, comment, "copper\nledgerdockyard"),
             ("text box", comment, page, "copperledger\ndockyard"),
             ("text box", page, symbol, "copper\nledgerdockyard"),
