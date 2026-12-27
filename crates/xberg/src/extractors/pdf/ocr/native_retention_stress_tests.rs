@@ -816,7 +816,8 @@ fn marked_cases() -> Vec<(&'static str, Vec<String>, Vec<String>)> {
             )
         }),
         ("a whole word", |_, row| {
-            (row.replacen("approved", &"\u{FFFD}".repeat(8), 1), row.to_string())
+            // Ten marked rows out of forty need more than eight markers each to pass the 5% share. ~keep
+            (row.replacen("approved", &"\u{FFFD}".repeat(16), 1), row.to_string())
         }),
     ];
     cases
@@ -1126,6 +1127,40 @@ fn repeated_uppercase_i_is_not_a_bullet_marker() {
     let read = "I approve the annual budget\nI support the library plans\nrecommend the revised schedule";
     let merged = merged_page(layer, read, None);
     assert!(merged.contains("I recommend the revised schedule"), "{merged}");
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_minus_sign_before_a_number_is_content_not_a_list_marker() {
+    let prose = "The harbour team checks the valves before the granite meeting in spring. ".repeat(4);
+    let layer = format!("{prose}\n- 12.50\n- 18.75\n- 40.00");
+    let read = format!("{prose}\n12.50\n18.75\n40.00");
+    let merged = merged_page(&layer, &read, None);
+    for row in ["- 12.50", "- 18.75", "- 40.00"] {
+        assert!(merged.contains(row), "{row} in {merged}");
+    }
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn repeated_lowercase_letters_before_capitalized_words_are_content_not_markers() {
+    let layer = "Notes\nx Invoice received\nx Goods inspected\nx Payment approved";
+    let read = "Notes\nInvoice received\nGoods inspected\nPayment approved";
+    let merged = merged_page(layer, read, None);
+    for row in ["x Invoice received", "x Goods inspected", "x Payment approved"] {
+        assert!(merged.contains(row), "{row} in {merged}");
+    }
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn repeated_uppercase_letters_before_names_are_content_not_markers() {
+    let layer = "Names\nI Smith\nI Jones\nI Brown\nA Smith\nA Jones\nA Brown";
+    let read = "Names\n| Smith\n| Jones\n| Brown\n/ Smith\n/ Jones\n/ Brown";
+    let merged = merged_page(layer, read, None);
+    for row in ["I Smith", "I Jones", "I Brown", "A Smith", "A Jones", "A Brown"] {
+        assert!(merged.contains(row), "{row} in {merged}");
+    }
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]

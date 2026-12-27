@@ -1606,6 +1606,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf,ocr:** a lost single-digit count at a table row edge still routes to OCR when other rows hold a value there, contents dot leaders stay native, and whole lost words need a 5% share (#5354, #5355).
 - **pdf,ocr:** a bullet or degree sign that touches a word or number is decoration, not a damaged word, so a readable page keeps its native text (#5361).
 - **pdf,ocr:** a lost letter at the edge of a lowercase word still counts as a damaged word and routes to OCR, a loss run at the exact configured minimum still routes to OCR, and only a touching bullet before a capitalized word or a degree sign after a number is decoration (#5107, #5361).
+- **pdf,ocr:** a table column of lost short names still routes to OCR instead of being treated as a contents dot leader (#5366).
+- **pdf,ocr:** a minus sign before a number and repeated single letters before capitalized words stay content instead of being treated as list markers (#5371).
 - **pdf:** removing a running header or footer no longer leaves its page number printed alone when the numbering restarts or an outline names the running title (#5343).
 - **pdf:** splitting a page number off a running line now keeps only the split lines and their marks for undo instead of copying every page, so peak memory on a long PDF returns near its level before #5144 (#5346).
 - **pdf,ocr:** a page with lost glyphs inside a noticeable share of its words routes to OCR even when the letters are not isolated or the whole word is gone (#5344).
