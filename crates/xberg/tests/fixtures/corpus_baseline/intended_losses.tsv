@@ -60,3 +60,10 @@ pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	2B0	4	3	equation (33) is a formul
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	Q0	13	10	equation (33) is a formula block and writes the subscript as Q_{0}
 pdf/regression_pages/gutenberg-36670-p133.pdf	12b	3	2	a grid of fractions is a formula block and writes 12b_{-}
 pdf/regression_pages/gutenberg-36670-p133.pdf	4c	11	10	a grid of fractions is a formula block and writes 4c_{+}
+typst/math/manual_4ee3cf.typ	xoffset	6	0	a name keeps the underscore of the source: xoffset is now x_offset
+typst/math/manual_4ee3cf.typ	yoffset	2	0	a name keeps the underscore of the source: yoffset is now y_offset
+typst/undergradmath.typ	muX	1	0	math keeps the source spelling: x0 is now x_0, muX is now mu_X
+typst/undergradmath.typ	sum	7	5	math keeps the source spelling: x0 is now x_0, muX is now mu_X
+typst/undergradmath.typ	x	49	47	math keeps the source spelling: x0 is now x_0, muX is now mu_X
+typst/undergradmath.typ	x0	1	0	math keeps the source spelling: x0 is now x_0, muX is now mu_X
+typst/undergradmath.typ	xi	3	2	math keeps the source spelling: x0 is now x_0, muX is now mu_X
