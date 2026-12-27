@@ -160,6 +160,20 @@ fn a_point_drawn_on_the_room_a_step_left_leaves_no_space() {
     assert_eq!(text.trim(), "0.0017");
 }
 
+/// A point stands where a step left room after a colon. No number is near, so the space stays.
+#[test]
+fn a_point_after_a_word_keeps_the_step_s_space() {
+    let text = extract(b"BT /F1 10 Tf 1 0 0 1 100 500 Tm [(Mail:) -250 (jo)] TJ 1 0 0 1 121.67 500 Tm (.) Tj ET");
+    assert_eq!(text.trim(), "Mail: .jo");
+}
+
+/// The point opens the number that follows it, so it does not join the sign before the step.
+#[test]
+fn a_point_that_opens_a_number_keeps_the_step_s_space() {
+    let text = extract(b"BT /F1 10 Tf 1 0 0 1 100 500 Tm [(p =) -250 (05)] TJ 1 0 0 1 113.14 500 Tm (.) Tj ET");
+    assert_eq!(text.trim(), "p = .05");
+}
+
 /// A known limit: a space read from a positioning step is dropped only for text drawn after it, so a
 /// point drawn before its digits keeps the space on one side.
 #[test]
@@ -221,7 +235,7 @@ fn marks_drawn_in_the_spacing_of_other_marks_do_not_cut_them() {
 
 /// `count` cells, each with "12" in character spacing. A point for each cell is drawn after the last
 /// pair of digits, so that no point joins its digits in drawing order.
-fn cells_with_a_late_point(count: usize) -> String {
+fn cells_with_a_late_point(count: usize, after: &str) -> String {
     let place = |cell: usize| (10 + 20 * (cell % 25), 20 + 7 * (cell / 25));
     let digits: String = (0..count)
         .map(|cell| {
@@ -235,13 +249,29 @@ fn cells_with_a_late_point(count: usize) -> String {
             format!("1 0 0 1 {}.6 {y} Tm (.) Tj ", x + 2)
         })
         .collect();
-    extract(format!("BT /F1 5 Tf 1.5 Tc {digits}0 Tc {points}ET").as_bytes())
+    extract(format!("BT /F1 5 Tf 1.5 Tc {digits}0 Tc {points}{after}ET").as_bytes())
 }
 
 #[test]
 fn a_page_with_too_many_strings_to_cut_reads_as_without_the_cut() {
-    let under = cells_with_a_late_point(1000);
+    let under = cells_with_a_late_point(1000, "");
     assert!(under.contains("1.2"), "{:?}", &under[..40]);
-    let over = cells_with_a_late_point(1000 + 1);
+    let over = cells_with_a_late_point(1000 + 1, "");
     assert!(over.contains("12") && !over.contains("1.2"), "{:?}", &over[..40]);
+}
+
+/// A number written with a positioning step, and its point drawn later in that step. The string has
+/// no character spacing, so it is not one of the strings to cut.
+const STEPPED: &str = "/F1 10 Tf 1 0 0 1 100 500 Tm [(0) -250 (0044)] TJ 1 0 0 1 105 500 Tm (.) Tj ";
+
+#[test]
+fn a_page_with_too_many_strings_to_cut_keeps_the_space_a_late_point_fills() {
+    let under = cells_with_a_late_point(1000, STEPPED);
+    assert!(under.contains("0.0044"), "{:?}", under.lines().next());
+    let over = cells_with_a_late_point(1000 + 1, STEPPED);
+    assert!(
+        over.contains("0 .0044") && !over.contains("0.0044"),
+        "{:?}",
+        over.lines().next()
+    );
 }

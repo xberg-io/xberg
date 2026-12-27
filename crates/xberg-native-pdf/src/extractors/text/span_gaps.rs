@@ -131,6 +131,8 @@ struct Ink {
     sequence: usize,
     /// The first visible character, which says whether the ink is a decimal point or a number.
     first: char,
+    /// The last visible character, which says whether a number ends here.
+    last: char,
 }
 
 /// Whether one of two neighbours is a decimal point and the other a digit.
@@ -208,6 +210,7 @@ fn inks_of(spans: &[TextSpan]) -> Vec<Ink> {
                 baseline: span.bbox.y,
                 sequence: span.sequence,
                 first: span.text.chars().find(|ch| !ch.is_whitespace())?,
+                last: span.text.chars().rfind(|ch| !ch.is_whitespace())?,
             })
         })
         .collect();
@@ -222,9 +225,10 @@ fn line_of(inks: &[Ink], y: f32) -> &[Ink] {
     inks.get(from..to).unwrap_or_default()
 }
 
-/// Drop each inferred space that a point of its baseline fills later: ink drawn after the space,
-/// that starts where the space does and ends before the next ink starts. Longer ink, such as a line
-/// of underscores under two words, runs through the gap and does not fill it. A pen that steps back
+/// Drop each inferred space between a number and a point of its baseline that fills the space later:
+/// ink drawn after the space, that starts where the space does and ends before the next ink starts.
+/// A point after anything else, such as a white point after a colon, leaves the space. Longer ink,
+/// such as a line of underscores under two words, runs through the gap and does not fill it. A pen that steps back
 /// over ink already drawn leaves its space too, and so does a line with right-to-left letters, whose
 /// spaces the reading order needs. ~keep
 fn drop_filled_spaces(spans: &mut Vec<TextSpan>) {
@@ -254,12 +258,18 @@ fn drop_filled_spaces(spans: &mut Vec<TextSpan>) {
             .map(|ink| ink.left)
             .filter(|&left| left > space.bbox.x + fit)
             .fold(f32::INFINITY, f32::min);
-        let filled = line.iter().any(|ink| {
-            ink.first == '.'
-                && (ink.left - space.bbox.x).abs() <= fit
-                && ink.sequence > space.sequence
-                && ink.right - fit <= next_start
-        });
+        let after_digit = line
+            .iter()
+            .filter(|ink| ink.left < space.bbox.x - fit)
+            .max_by(|a, b| a.left.total_cmp(&b.left))
+            .is_some_and(|ink| ink.last.is_ascii_digit());
+        let filled = after_digit
+            && line.iter().any(|ink| {
+                ink.first == '.'
+                    && (ink.left - space.bbox.x).abs() <= fit
+                    && ink.sequence > space.sequence
+                    && ink.right - fit <= next_start
+            });
         !filled
     });
 }
@@ -685,6 +695,12 @@ mod tests {
         cut_around_spaced(spans, 40.0)
     }
 
+    /// The cut of `spans` behind a number that ends before them, so that their spaces can be filled.
+    fn cut_behind_number(mut spans: Vec<TextSpan>) -> Vec<TextSpan> {
+        spans.insert(0, filler(-5.0, 5.0));
+        cut_around(spans)
+    }
+
     #[test]
     fn cut_around_ink_leaves_ink_inside_a_glyphs_own_advance() {
         let spans = cut_around_spaced(vec![points(".."), filler(2.5, 20.0)], 1.0);
@@ -736,39 +752,42 @@ mod tests {
     #[test]
     fn cut_around_ink_keeps_the_inferred_space_a_letter_or_digit_lands_on() {
         assert_eq!(
-            texts(&cut_around(vec![inferred_space(2.5), filler(2.5, 20.0)])),
-            [" ", "1"]
+            texts(&cut_behind_number(vec![inferred_space(2.5), filler(2.5, 20.0)])),
+            ["1", " ", "1"]
         );
     }
 
     #[test]
     fn cut_around_ink_keeps_the_inferred_space_before_a_point() {
-        assert_eq!(texts(&cut_around(vec![inferred_space(2.5), point(10.0)])), [" ", "."]);
+        let spans = cut_behind_number(vec![inferred_space(2.5), point(10.0)]);
+        assert_eq!(texts(&spans), ["1", " ", "."]);
     }
 
     #[test]
     fn cut_around_ink_keeps_the_inferred_space_a_point_does_not_start_at() {
-        assert_eq!(texts(&cut_around(vec![inferred_space(2.5), point(-10.0)])), [" ", "."]);
+        let spans = cut_behind_number(vec![inferred_space(2.5), point(-10.0)]);
+        assert_eq!(texts(&spans), ["1", " ", "."]);
         // A point of no width cannot be the next ink that starts inside itself. ~keep
         let mut thin = point(10.0);
         thin.bbox.width = 0.0;
-        assert_eq!(texts(&cut_around(vec![inferred_space(2.5), thin])), [" ", "."]);
+        let spans = cut_behind_number(vec![inferred_space(2.5), thin]);
+        assert_eq!(texts(&spans), ["1", " ", "."]);
     }
 
     #[test]
     fn cut_around_ink_keeps_the_inferred_space_a_dot_leader_runs_through() {
         let mut leader = point(2.5);
         leader.bbox.width = 30.0;
-        let spans = cut_around(vec![inferred_space(2.5), leader, filler(10.0, 5.0)]);
-        assert_eq!(texts(&spans), [" ", ".", "1"]);
+        let spans = cut_behind_number(vec![inferred_space(2.5), leader, filler(10.0, 5.0)]);
+        assert_eq!(texts(&spans), ["1", " ", ".", "1"]);
     }
 
     #[test]
     fn cut_around_ink_takes_no_blank_span_for_the_next_ink() {
         let mut blank = filler(3.5, 5.0);
         blank.text = " ".to_string();
-        let spans = cut_around(vec![inferred_space(2.5), point(2.5), blank]);
-        assert_eq!(texts(&spans), [".", " "]);
+        let spans = cut_behind_number(vec![inferred_space(2.5), point(2.5), blank]);
+        assert_eq!(texts(&spans), ["1", ".", " "]);
     }
 
     #[test]
@@ -787,17 +806,15 @@ mod tests {
     fn cut_around_ink_keeps_a_space_drawn_after_the_ink_on_it() {
         let mut space = inferred_space(2.5);
         space.sequence = 2;
-        assert_eq!(texts(&cut_around(vec![point(2.5), space])), [".", " "]);
+        assert_eq!(texts(&cut_behind_number(vec![point(2.5), space])), ["1", ".", " "]);
     }
 
     #[test]
     fn cut_around_ink_keeps_the_inferred_space_of_a_right_to_left_line() {
         let mut letters = filler(60.0, 5.0);
         letters.text = "\u{5d0}".to_string();
-        assert_eq!(
-            texts(&cut_around(vec![inferred_space(2.5), point(2.5), letters])),
-            [" ", ".", "\u{5d0}"]
-        );
+        let spans = cut_behind_number(vec![inferred_space(2.5), point(2.5), letters]);
+        assert_eq!(texts(&spans), ["1", " ", ".", "\u{5d0}"]);
     }
 
     #[test]
