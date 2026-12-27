@@ -337,6 +337,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### PDF
 
+- **md:** an ordered Markdown list that starts at a number other than one keeps its literal list number in Plain and structured output (#5207).
 - **pdf:** fonts a Form XObject loads stay available for span merging, so text inside the form keeps the same word spacing as the page, including the space after `+` before a number (#5187).
 - **pdf:** an Identity-ordered embedded CIDFontType2 without a glyph map no longer turns glyph IDs into unrelated printable characters, so a typed text-layer row with a sign is restored beside its OCR read instead of dropped (#5185).
 - **pdf:** prose above a table stays a paragraph instead of becoming its first row, and subscripted column labels such as X1 keep the header row instead of rendering an empty header (#5226).
