@@ -189,6 +189,7 @@ class LossTests(Office):
             "a broken part": office_file(DOCX, "<a:p>"),
             "no picture": office_file(DOCX, **{"word/media/image1.png": b""}).replace(b"image1.png", b"image1.emf"),
             "an EMF beside a PNG": office_file(DOCX, **{"word/media/image2.emf": b"x"}),
+            "a case-varied embeddings folder": office_file(DOCX, **{"word/Embeddings/sheet.xlsx": b"x"}),
             "an SVG beside a PNG": office_file(DOCX, **{"word/media/image2.svg": b"x"}),
             "a picture in another folder": office_file(DOCX, **{"media/image2.png": b"x"}),
         }
@@ -196,6 +197,12 @@ class LossTests(Office):
             with self.subTest(name):
                 code, text, _ = self.lose(DOCX, [*TYPED, NOISE], TYPED, content=content)
                 assert (code, f"LOST {DOCX} {NOISE} x1" in text) == (1, True), text
+
+    def test_should_count_every_lost_word_when_an_excluded_office_file_reports_ocr(self) -> None:
+        self.env["XBERG_FAKE_OCR"] = Path(DOCX).name
+        content = office_file(DOCX, **{"word/media/image2.emf": b"x"})
+        code, text, _ = self.lose(DOCX, [*TYPED, NOISE], TYPED, content=content)
+        assert (code, f"LOST {DOCX} {NOISE} x1" in text) == (1, True), text
 
     def test_should_finish_the_run_when_a_part_has_an_unusual_encoding_or_is_damaged(self) -> None:
         def header(name: str, content: bytes) -> bytes:
@@ -279,7 +286,18 @@ class PartTests(unittest.TestCase):
             (f"<a:p>{one}<a:box><a:p>{two}</a:p></a:box>{three}</a:p>", "one two three", "o ne t wo th ree"),
             (f"{one}<a:noBreakHyphen/>{two}", "one two", "o ne t wo"),
             ("<a:v>Sales</a:v><a:v>Costs</a:v>", "SalesCosts", "Sales Costs"),
-            ('<a:docPr id="1" name="Picture 1" descr="A cartoon duck"/>', "A cartoon duck", ""),
+            (
+                '<a:docPr id="1" name="Picture 1" descr="A cartoon duck"/>',
+                "A cartoon duck",
+                "",
+            ),
+            (f"{one}<a:ptab/>{two}", "one two", "o ne t wo"),
+            (f"{one}<a:ptab></a:ptab>{two}", "one two", "o ne t wo"),
+            (
+                '<a:r><a:t>caf</a:t><a:sym a:font="Arial" a:char="00E9"/><a:t> au lait</a:t></a:r>',
+                "café au lait",
+                "caf au lait",
+            ),
         ):
             with self.subTest(body=body):
                 assert self.read(body) == dict.fromkeys(f"{whole} {pieces}".split(), 1)

@@ -274,7 +274,7 @@ OFFICE = "office"
 OFFICE_EXT = frozenset("docx docm dotx dotm pptx pptm ppsx ppsm potx potm".split())
 OFFICE_PICTURE = re.compile(r"(?:word|ppt)/media/[^/]+\.(?:png|jpe?g|tiff?|bmp|gif|webp)", re.IGNORECASE)
 OFFICE_TEXT = re.compile(r"(?:word|ppt)/.+\.xml", re.IGNORECASE)
-OFFICE_BREAKS = frozenset({"p", "tab", "br", "cr"})  # the elements that end a word, however its runs are split
+OFFICE_BREAKS = frozenset({"p", "tab", "ptab", "br", "cr"})  # the elements that end a word, however its runs are split
 OFFICE_SIGNS = {"noBreakHyphen": "-", "softHyphen": "\u00ad"}
 OFFICE_LIMIT = 256 * 2**20  # bytes, unpacked: of all text parts, and of one picture
 # What the zipfile module raises for a file that it cannot read; RuntimeError holds NotImplementedError, and a damaged
@@ -583,7 +583,7 @@ def office_pictures(path: Path) -> list[str]:
             names = sorted(set(book.namelist()))
     except ZIP_ERRORS:
         return []
-    if any("/embeddings/" in name for name in names):
+    if any("/embeddings/" in f"/{name.lower()}" for name in names):
         return []
     media = [name for name in names if "/media/" in f"/{name.lower()}" and not name.endswith("/")]
     return media if all(OFFICE_PICTURE.fullmatch(name) for name in media) else []
@@ -614,6 +614,21 @@ def xml_part(raw: bytes) -> bytes | str:
     return raw.decode(named) if named else raw
 
 
+def office_symbol(attrs: dict[str, str]) -> str:
+    """The character a `w:sym` element names in its `w:char` attribute, or no character when it cannot be decoded."""
+    raw = next((value for key, value in attrs.items() if key.rpartition(":")[2] == "char"), None)
+    if raw is None:
+        return ""
+    digits = raw.strip().removeprefix("0x").removeprefix("0X")
+    try:
+        code = int(digits, 16)
+    except ValueError:
+        return ""
+    if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
+        return ""
+    return chr(code)
+
+
 def office_words(path: Path) -> Counter[str] | None:
     """The words of every XML part of a Word or PowerPoint file, and of the text that describes a picture.
 
@@ -629,6 +644,8 @@ def office_words(path: Path) -> Counter[str] | None:
         local = name.rpartition(":")[2]
         apart.append(" ")
         joined.append("\n" if local in OFFICE_BREAKS else OFFICE_SIGNS.get(local, ""))
+        if local == "sym":
+            joined.append(office_symbol(attrs))
         joined.extend(f"\n{attrs[key]}\n" for key in ("descr", "title") if key in attrs)
 
     def end(name: str) -> None:
@@ -2492,7 +2509,9 @@ def grade_document(
                 source, reading, lost, want = TESSERACT, seen, newly, base
                 accepted += [line for line in again if line not in accepted]
     witness = source
-    ocr = bool(first["ocr"] or ref[f]["ocr"]) and not office  # a lost number of an Office file always counts
+    ocr = bool(first["ocr"] or ref[f]["ocr"]) and not is_office(
+        Path(f)
+    )  # a lost number of an Office file always counts
     if source == NO_READING and office:
         witness = OFFICE
         counted, unsure, missing = office_loss(lost, now.words, office)
