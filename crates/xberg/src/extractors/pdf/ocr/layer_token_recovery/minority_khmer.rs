@@ -131,14 +131,11 @@ fn inline_run_edits(
             }
         }
     }
-    if !edits.is_empty() && !read.ocr_elements.is_empty() {
-        let mut elements = read.ocr_elements.clone();
-        edits.sort_by_key(|edit| std::cmp::Reverse(edit.word_index));
-        for edit in edits {
-            elements.splice(edit.word_index..=edit.word_index, edit.words);
-        }
-        changes.push(SpanEdit::Words(elements));
-    }
+    edits.sort_by_key(|edit| std::cmp::Reverse(edit.word_index));
+    changes.extend(edits.into_iter().map(|edit| SpanEdit::WordRange {
+        range: edit.word_index..edit.word_index + 1,
+        replacement: edit.words,
+    }));
     changes
 }
 
