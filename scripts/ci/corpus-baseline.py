@@ -276,7 +276,7 @@ OFFICE_EXT = frozenset("docx docm dotx dotm pptx pptm ppsx ppsm potx potm".split
 OFFICE_PICTURE = re.compile(r"(?:word|ppt)/media/[^/]+\.(?:png|jpe?g|tiff?|bmp|gif|webp)", re.IGNORECASE)
 OFFICE_TEXT = re.compile(r"(?:word|ppt)/.+\.xml", re.IGNORECASE)
 OFFICE_BREAKS = frozenset({"p", "tab", "ptab", "br", "cr"})  # the elements that end a word, however its runs are split
-OFFICE_SIGNS = {"noBreakHyphen": "-", "softHyphen": "\u00ad"}
+OFFICE_SIGNS = {"noBreakHyphen": "-", "commentReference": "\n"}
 OFFICE_LIMIT = 256 * 2**20  # bytes, unpacked: of all text parts, and of one picture
 # What the zipfile module raises for a file that it cannot read; RuntimeError holds NotImplementedError, and a damaged
 # name of a member is a UnicodeError. ~keep
@@ -618,47 +618,54 @@ def xml_part(raw: bytes) -> bytes | str:
 
 
 def office_symbol(attrs: dict[str, str]) -> str:
-    """The character a `w:sym` element names in its `w:char` attribute, or no character when it cannot be decoded."""
+    """The character a `w:sym` element names in its `w:char` attribute, or U+FFFD, as the product prints it."""
     raw = next((value for key, value in attrs.items() if key.rpartition(":")[2] == "char"), None)
     if raw is None:
-        return ""
+        return "\ufffd"
     digits = raw.strip().removeprefix("0x").removeprefix("0X")
     try:
         code = int(digits, 16)
     except ValueError:
-        return ""
+        return "\ufffd"
     if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
-        return ""
+        return "\ufffd"
     return chr(code)
 
 
 def office_words(path: Path) -> Counter[str] | None:
     """The words of every XML part of a Word or PowerPoint file, and of the text that describes a picture.
 
-    Two readings, and the larger count of each word. One joins the runs of a word, which a change of format splits. The
-    other ends a word at every element, as the product does in a formula and at a symbol. They hold more than the
-    document shows (deleted text, a second form of a text box), so they can only confirm a loss.
+    Three readings, one for each way in which the product prints a word, and the largest count of each word. Two join
+    the runs of a word, which a change of format splits: `joined` is the body, where a page break does not end a word,
+    and `bare` is a text box, where a page break does and no hyphen, symbol or comment mark is printed. `apart` ends a
+    word at every element, as in a formula. They hold more than the document shows (deleted text, a second form of a
+    text box), so they can only confirm a loss.
     None when a part cannot be read, because the words of that part would look like words of a picture.
     """
     joined: list[str] = []
+    bare: list[str] = []
     apart: list[str] = []
 
     def start(name: str, attrs: dict[str, str]) -> None:
         local = name.rpartition(":")[2]
         apart.append(" ")
-        joined.append("\n" if local in OFFICE_BREAKS else OFFICE_SIGNS.get(local, ""))
+        page = any(key.rpartition(":")[2] == "type" and value == "page" for key, value in attrs.items())
+        joined.append("\n" if local in OFFICE_BREAKS and not page else OFFICE_SIGNS.get(local, ""))
+        bare.append("\n" if local in OFFICE_BREAKS else "")
         if local == "sym":
             joined.append(office_symbol(attrs))
-        joined.extend(f"\n{attrs[key]}\n" for key in ("descr", "title") if key in attrs)
+        for reading in (joined, bare):
+            reading.extend(f"\n{attrs[key]}\n" for key in ("descr", "title") if key in attrs)
 
     def end(name: str) -> None:
         apart.append(" ")
-        if name.rpartition(":")[2] in OFFICE_BREAKS:
+        if name.rpartition(":")[2] == "p":
             joined.append("\n")
+            bare.append("\n")
 
     def characters(text: str) -> None:
-        apart.append(text)
-        joined.append(text)
+        for reading in (joined, bare, apart):
+            reading.append(text)
 
     try:
         with zipfile.ZipFile(path) as book:
@@ -671,9 +678,10 @@ def office_words(path: Path) -> Counter[str] | None:
                 parser.CharacterDataHandler = characters
                 parser.Parse(xml_part(book.read(part)), True)
                 joined.append("\n")
+                bare.append("\n")
     except (*ZIP_ERRORS, expat.ExpatError, LookupError, ValueError):
         return None
-    return words_of("".join(joined)) | words_of("".join(apart))
+    return words_of("".join(joined)) | words_of("".join(bare)) | words_of("".join(apart))
 
 
 def page_count(path: Path) -> int:
