@@ -1267,10 +1267,18 @@ def rst_normalize(name: str) -> str:
     return " ".join(name.split()).lower()
 
 
+def rst_role_text(match: re.Match[str]) -> str:
+    """The text a role prints: its content without an explicit `<target>` title."""
+    role, content = match.group(1).lower(), match.group(2)
+    if role != "math":
+        content = re.sub(r"\s*<[^<>]*>\s*$", "", content)
+    return content
+
+
 def rst_inline(text: str, targets: set[str], substitutions: dict[str, str]) -> str:
     """The text of an RST paragraph with its inline markup removed, keeping the words a reader sees."""
-    # A role name is markup; its content is text (an equation for `:math:`).
-    text = re.sub(r":([A-Za-z][A-Za-z0-9_+:.-]*):`([^`]*)`", r"\2", text)
+    # A role name is markup; its content is text (an equation for `:math:`), without a trailing target title.
+    text = re.sub(r":([A-Za-z][A-Za-z0-9_+:.-]*):`([^`]*)`", rst_role_text, text)
     # An explicit link shows its text, not the address in angle brackets.
     text = re.sub(r"`([^`<]*?)\s*<[^<>]*>`_{0,2}", r"\1", text)
     # A named link or interpreted text shows only its content.
