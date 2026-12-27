@@ -56,3 +56,7 @@ odp/with_images.odp	el	1	0	OCR noise from the blocks of the HIV map, not a word 
 odp/with_images.odp	lee	1	0	OCR noise from the blocks of the HIV map, not a word of the picture
 odp/with_images.odp	te	1	0	OCR noise from the blocks of the HIV map, not a word of the picture
 odp/with_images.odp	veteran	1	0	OCR noise from the blocks of the HIV map, not a word of the picture
+pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	2B0	4	3	equation (33) is a formula block and writes the subscript as 2B_{0}
+pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	Q0	13	10	equation (33) is a formula block and writes the subscript as Q_{0}
+pdf/regression_pages/gutenberg-36670-p133.pdf	12b	3	2	a grid of fractions is a formula block and writes 12b_{-}
+pdf/regression_pages/gutenberg-36670-p133.pdf	4c	11	10	a grid of fractions is a formula block and writes 4c_{+}
