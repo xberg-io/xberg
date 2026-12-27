@@ -64,6 +64,7 @@ struct Step {
 ///
 /// The words of a slanted line all have the box of the line, which does not tell beside which value a
 /// sign stands. A sign takes a copy in such a box only between the same words. ~keep
+#[cfg(test)]
 pub(super) fn copies_of(read: &[ReadWord<'_>], layer: &[&LayerWord]) -> Option<Vec<Option<usize>>> {
     let allowed = vec![true; layer.len()];
     copies_of_allowed(read, layer, &allowed)
@@ -176,6 +177,7 @@ fn pairs(read: &[ReadWord<'_>], by_key: &Copies<'_>) -> Option<usize> {
 /// The same for a read whose engine gives one box for a whole line. All words of the line have that box,
 /// so it does not tell where one of them stands. A word takes any copy in the box. A sign belongs to the
 /// value beside it, so the words beside its copy must be the words beside it in the read. ~keep
+#[cfg(test)]
 pub(super) fn copies_in_line_boxes(read: &[ReadWord<'_>], layer: &[&LayerWord]) -> Option<Vec<Option<usize>>> {
     let allowed = vec![true; layer.len()];
     copies_in_line_boxes_allowed(read, layer, &allowed)
