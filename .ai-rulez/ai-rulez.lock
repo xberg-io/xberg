@@ -4,7 +4,7 @@
 version = 1
 ai_rulez_version = '5.20.0'
 scope = 'all'
-tree = 'sha256:2bc73550897fec8ad88605814197dafe9d35b68e3aeda6d2e1518c5b01e4b785'
+tree = 'sha256:4b8e66883c892ef66afeccad0087de6e5b53174ee8049ec310f6ebfdb2294aa8'
 
 [[include]]
 name = 'xberg-bindings'
@@ -143,7 +143,7 @@ digest = 'sha256:ab529dd0b7133c43697f12c9285b314f7098ec1f9f9db4c8ef1d9c86b272955
 name = 'chunking-embeddings'
 source = '.ai-rulez/skills/chunking-embeddings/SKILL.md'
 commit = ''
-digest = 'sha256:f54e6834198746962cd60338bd47cb2c17c4cdfcbc77064fcfc9624e16ce79f4'
+digest = 'sha256:50082e9be2a79bb9d400b48453448b8e92eeebb6ead674bb6f7eb293f2cb21bd'
 
 [[served]]
 name = 'code-quality-standards'
@@ -688,7 +688,7 @@ digest = 'sha256:cffbee23cab369d77d5e30fba0899386679bda05272487129b5d11c5e2ea4c3
 kind = 'skill'
 id = 'chunking-embeddings'
 path = 'skills/chunking-embeddings'
-digest = 'sha256:4186b6677df13e53f77be8297f425ec78928471c347987be81602cbf704e0c9f'
+digest = 'sha256:aec35480b6fa01bb3a35fcb51c9adbbbcde4563c5c7d55b4e55f229e8e930b77'
 
 [[item]]
 kind = 'skill'

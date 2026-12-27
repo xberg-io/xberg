@@ -96,8 +96,11 @@ at the model's own `model_max_length`).
 embeddings = ["ort-models", "dep:ndarray", "chunking", "tokio-runtime", "embeddings-presets"]
 ```
 
-`ort-bundled` (the default ORT linkage) **downloads** ONNX Runtime at build time — no system
-install, no `ORT_DYLIB_PATH`. That variable matters only under `ort-dynamic`.
+Select an ONNX Runtime link mode explicitly for `embeddings`. Use
+`--features embeddings,ort-bundled` to download ONNX Runtime at build time,
+`--features embeddings,ort-system` to link an installed runtime, or
+`--features embeddings,ort-dynamic` to load a runtime at execution time.
+`ORT_DYLIB_PATH` can point to the library for `ort-dynamic`.
 
 `embeddings-static` is the pure-Rust model2vec path and the only dense embedder available on
 `no-ort-target` (WASM/Android). `embeddings-presets` carries preset metadata alone and is
