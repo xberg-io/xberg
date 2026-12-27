@@ -267,33 +267,39 @@ struct PrometheusPaths;
 #[cfg_attr(alef, alef(skip))]
 struct CompatPaths;
 
-/// Name of the bearer security scheme.
 #[cfg(feature = "api")]
 const BEARER_SCHEME: &str = "bearerAuth";
-
-/// Declare bearer authentication and the responses it can cause.
-///
-/// The API token is optional per deployment, so the requirement list also allows none. `/health`
-/// and `/ready` are never protected. The `/admin` operations always require the admin token and
-/// answer `403` to any other credential.
-///
-/// Runs on the merged document: a `utoipa::Modify` on [`ApiDoc`] would miss the paths merged in
-/// after it.
 #[cfg(feature = "api")]
-fn add_bearer_auth(document: &mut utoipa::openapi::OpenApi) {
+const API_KEY_SCHEME: &str = "apiKeyAuth";
+
+/// Declare the supported authentication headers and their error responses.
+///
+/// Ordinary API routes allow unauthenticated requests when no API token is configured.
+/// The /admin operations require the admin token in either supported header.
+///
+/// Runs on the merged document so it covers paths added after `ApiDoc::openapi()`.
+#[cfg(feature = "api")]
+fn add_auth(document: &mut utoipa::openapi::OpenApi) {
     use utoipa::openapi::{
         Content, Ref, Response,
-        security::{Http, HttpAuthScheme, SecurityRequirement, SecurityScheme},
+        security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityRequirement, SecurityScheme},
     };
 
-    document
-        .components
-        .get_or_insert_with(Default::default)
-        .add_security_scheme(BEARER_SCHEME, SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)));
-    document.security = Some(vec![
-        SecurityRequirement::default(),
+    let components = document.components.get_or_insert_with(Default::default);
+    components.add_security_scheme(BEARER_SCHEME, SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)));
+    components.add_security_scheme(
+        API_KEY_SCHEME,
+        SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::new("X-Api-Key"))),
+    );
+    let alternatives = [
         SecurityRequirement::new(BEARER_SCHEME, Vec::<String>::new()),
-    ]);
+        SecurityRequirement::new(API_KEY_SCHEME, Vec::<String>::new()),
+    ];
+    document.security = Some(
+        std::iter::once(SecurityRequirement::default())
+            .chain(alternatives.iter().cloned())
+            .collect(),
+    );
 
     let error_response = |description: &str| {
         let mut response = Response::new(description);
@@ -319,7 +325,7 @@ fn add_bearer_auth(document: &mut utoipa::openapi::OpenApi) {
         let admin = path.starts_with("/admin/");
         for operation in operations.into_iter().flatten() {
             if admin {
-                operation.security = Some(vec![SecurityRequirement::new(BEARER_SCHEME, Vec::<String>::new())]);
+                operation.security = Some(alternatives.to_vec());
                 operation
                     .responses
                     .responses
@@ -358,7 +364,7 @@ pub fn openapi_json() -> String {
     document.merge(CompatPaths::openapi());
     #[cfg(feature = "prometheus")]
     document.merge(PrometheusPaths::openapi());
-    add_bearer_auth(&mut document);
+    add_auth(&mut document);
 
     document.to_pretty_json().unwrap_or_else(|_| "{}".to_string())
 }
@@ -823,7 +829,7 @@ mod tests {
 
     #[test]
     #[cfg(feature = "api")]
-    fn should_declare_optional_bearer_auth_and_a_401_on_protected_operations() {
+    fn should_declare_alternative_auth_headers_and_auth_error_responses() {
         let schema = openapi_json();
         let document: serde_json::Value = serde_json::from_str(&schema).expect("OpenAPI document must be valid JSON");
 
@@ -831,7 +837,14 @@ mod tests {
             document["components"]["securitySchemes"]["bearerAuth"],
             serde_json::json!({"type": "http", "scheme": "bearer"})
         );
-        assert_eq!(document["security"], serde_json::json!([{}, {"bearerAuth": []}]));
+        assert_eq!(
+            document["components"]["securitySchemes"]["apiKeyAuth"],
+            serde_json::json!({"type": "apiKey", "in": "header", "name": "X-Api-Key"})
+        );
+        assert_eq!(
+            document["security"],
+            serde_json::json!([{}, {"bearerAuth": []}, {"apiKeyAuth": []}])
+        );
         let mut refs = Vec::new();
         collect_refs(&document["paths"]["/v2/extract"]["post"]["responses"]["401"], &mut refs);
         assert_eq!(refs, vec!["#/components/schemas/ErrorResponse"]);
@@ -841,7 +854,10 @@ mod tests {
             assert!(operation["responses"]["401"].is_null(), "{path} is never protected");
         }
         let admin = &document["paths"]["/admin/cache/stats"]["get"];
-        assert_eq!(admin["security"], serde_json::json!([{"bearerAuth": []}]));
+        assert_eq!(
+            admin["security"],
+            serde_json::json!([{"bearerAuth": []}, {"apiKeyAuth": []}])
+        );
         let mut refs = Vec::new();
         collect_refs(&admin["responses"]["403"], &mut refs);
         assert_eq!(refs, vec!["#/components/schemas/ErrorResponse"]);
