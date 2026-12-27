@@ -240,10 +240,10 @@ impl<'doc> TextExtractor<'doc> {
                 let run_start = buffer.unicode.len();
                 let two_letter_show = text.len() == 2 && text.is_ascii();
                 for (byte_index, &byte) in text.iter().enumerate() {
-                    let len_before = buffer.unicode.len();
                     let c = char_table[byte as usize];
                     let current_is_text = c != '\0' && !c.is_whitespace();
                     buffer.split_before_tracking_word_gap(char_space, font_size, current_is_text);
+                    let len_before = buffer.unicode.len();
                     if c != '\0' {
                         buffer.unicode.push(c);
                     } else {
@@ -499,7 +499,6 @@ impl<'doc> TextExtractor<'doc> {
                 let run_start = buffer.unicode.len();
                 let two_letter_show = text.len() == 2 && text.is_ascii();
                 for (byte_index, &byte) in text.iter().enumerate() {
-                    let len_before = buffer.unicode.len();
                     let c = char_table[byte as usize];
                     if c == ' ' {
                         let mut space_w = width_table[byte as usize] * fs_factor * hs_factor + cs_hs;
@@ -513,6 +512,7 @@ impl<'doc> TextExtractor<'doc> {
                     }
                     let current_is_text = c != '\0' && !c.is_whitespace();
                     buffer.split_before_tracking_word_gap(char_space, font_size, current_is_text);
+                    let len_before = buffer.unicode.len();
                     buffer.pullback = 0.0;
                     if c != '\0' {
                         buffer.unicode.push(c);
