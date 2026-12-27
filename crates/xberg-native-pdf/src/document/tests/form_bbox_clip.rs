@@ -165,6 +165,56 @@ fn a_trailing_tj_offset_keeps_a_line_that_its_box_holds_in_full() {
     );
 }
 
+fn vertical_form_pdf(turn: &str, whole: bool) -> Vec<u8> {
+    let place = match turn {
+        "0" => "1 0 0 1 100 300",
+        "90" => "0 1 -1 0 400 100",
+        "180" => "-1 0 0 -1 500 500",
+        _ => "0 -1 1 0 100 500",
+    };
+    let bbox = if whole { "94 39 106 101" } else { "94 60 106 101" };
+    let form = "BT /F2 10 Tf 100 100 Td <004100420043004400450046> Tj ET";
+    let page = format!("BT /F1 10 Tf 100 700 Td (Timetable) Tj ET q {place} cm /Fm0 Do Q");
+    let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <0000> <FFFF> \
+        endcodespacerange 1 beginbfrange <0041> <0046> <0041> endbfrange endcmap end end";
+    let stream = |head: &str, body: &str| format!("<< {head} /Length {} >>\nstream\n{body}\nendstream", body.len());
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> /XObject << /Fm0 9 0 R >> >> >>"
+            .to_string(),
+        stream("", &page),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>".to_string(),
+        "<< /Type /Font /Subtype /Type0 /BaseFont /Courier /Encoding /Identity-V \
+         /DescendantFonts [7 0 R] /ToUnicode 8 0 R >>"
+            .to_string(),
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Courier /DW 1000 \
+         /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>"
+            .to_string(),
+        stream("", cmap),
+        stream(
+            &format!("/Type /XObject /Subtype /Form /BBox [{bbox}] /Resources << /Font << /F2 6 0 R >> >>"),
+            form,
+        ),
+    ];
+    pdf_from_objects(&objects)
+}
+
+#[test]
+fn vertical_lines_in_turned_forms_keep_the_boxed_letters() {
+    for turn in ["0", "90", "180", "270"] {
+        for (whole, expected) in [(true, "ABCDEF"), (false, "ABCD")] {
+            let document = PdfDocument::from_bytes(vertical_form_pdf(turn, whole)).expect("open vertical form PDF");
+            let text = document.extract_text(0).expect("extract page text");
+            assert!(
+                text.contains(expected),
+                "turn {turn}, whole {whole}: expected {expected}, got {text:?}"
+            );
+        }
+    }
+}
+
 fn cut_form_pages(first_stream: &str, second_stream: &str, outer_bbox: &str) -> Vec<u8> {
     let paint = format!("BT /F2 10 Tf 100 50 Td ({LINE}) Tj ET");
     let first = format!("q 1 0 0 1 0 400 cm {first_stream} Q");

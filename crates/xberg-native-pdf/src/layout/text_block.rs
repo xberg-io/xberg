@@ -373,6 +373,7 @@ impl TextStyles {
 pub struct InkExtent {
     start: f32,
     end: f32,
+    has_range: bool,
     bbox_x: f32,
     bbox_width: f32,
     /// Width of each drawn glyph along the run without `Tc`, `Tw` or `TJ` offsets.
@@ -387,6 +388,7 @@ impl InkExtent {
         (start.is_finite() && end.is_finite() && start <= end).then_some(Self {
             start,
             end,
+            has_range: true,
             bbox_x: bbox.x,
             bbox_width: bbox.width,
             glyph_widths: None,
@@ -394,21 +396,35 @@ impl InkExtent {
     }
 
     fn measured_with_glyphs(range: Option<(f32, f32)>, bbox: &Rect, glyph_widths: Vec<f32>) -> Option<Self> {
-        let mut extent = Self::measured(range, bbox)?;
-        let glyph_widths: Vec<f32> = glyph_widths.into_iter().map(|width| width.abs()).collect();
-        if !glyph_widths.is_empty() && glyph_widths.iter().all(|width| width.is_finite()) {
-            extent.glyph_widths = Some(glyph_widths.into());
+        let range = range.filter(|&(start, end)| start.is_finite() && end.is_finite() && start <= end);
+        let glyph_widths: Option<std::sync::Arc<[f32]>> = {
+            let glyphs: Vec<f32> = glyph_widths.into_iter().map(|width| width.abs()).collect();
+            (!glyphs.is_empty() && glyphs.iter().all(|width| width.is_finite())).then(|| glyphs.into())
+        };
+        if range.is_none() && glyph_widths.is_none() {
+            return None;
         }
-        Some(extent)
+        let (start, end) = range.unwrap_or((0.0, 0.0));
+        Some(Self {
+            start,
+            end,
+            has_range: range.is_some(),
+            bbox_x: bbox.x,
+            bbox_width: bbox.width,
+            glyph_widths,
+        })
+    }
+
+    fn bbox_matches(&self, bbox: &Rect) -> bool {
+        self.bbox_x.to_bits() == bbox.x.to_bits() && self.bbox_width.to_bits() == bbox.width.to_bits()
     }
 
     fn range_for(&self, bbox: &Rect) -> Option<(f32, f32)> {
-        (self.bbox_x.to_bits() == bbox.x.to_bits() && self.bbox_width.to_bits() == bbox.width.to_bits())
-            .then_some((self.start, self.end))
+        (self.has_range && self.bbox_matches(bbox)).then_some((self.start, self.end))
     }
 
     fn glyph_widths_for(&self, bbox: &Rect) -> Option<&[f32]> {
-        (self.bbox_x.to_bits() == bbox.x.to_bits() && self.bbox_width.to_bits() == bbox.width.to_bits())
+        self.bbox_matches(bbox)
             .then_some(self.glyph_widths.as_deref())
             .flatten()
     }
