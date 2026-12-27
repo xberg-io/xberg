@@ -3502,6 +3502,21 @@ fn a_symbol_dot_leader_row_the_table_holds_is_printed_once() {
         use_cache: false,
         ..Default::default()
     };
+    let is_symbol_row = |line: &str| {
+        let cells: Vec<_> = line
+            .split('|')
+            .map(str::trim)
+            .filter(|cell| !cell.is_empty() && !cell.chars().all(|character| character == '.'))
+            .collect();
+        match cells.as_slice() {
+            [label, "$640", "2.7%", "-9"] => label.trim_end_matches('.').trim_end() == "Field lights",
+            ["Field", label, "$640", "2.7%", "-9"] => label.trim_end_matches('.').trim_end() == "lights",
+            _ => false,
+        }
+    };
+    assert!(!is_symbol_row("| Field | lights | -9 | $640 | 2.7% |"));
+    assert!(!is_symbol_row("| Field lights | $640 2.7% -9 |"));
+
     let row_in_document = |policy| {
         let result = process_image_with_cache_and_policy(
             image,
@@ -3514,15 +3529,7 @@ fn a_symbol_dot_leader_row_the_table_holds_is_printed_once() {
         .unwrap();
         assert_eq!(result.tables.len(), 1, "the table holds the rows");
         let markdown = &result.tables[0].markdown;
-        let symbol_rows = markdown
-            .lines()
-            .filter(|line| {
-                let row = line.replace('|', " ");
-                let words: Vec<_> = row.split_whitespace().collect();
-                words.join(" ").contains("Field lights")
-                    && ["$640", "2.7%", "-9"].iter().all(|value| words.contains(value))
-            })
-            .count();
+        let symbol_rows = markdown.lines().filter(|line| is_symbol_row(line)).count();
         assert_eq!(symbol_rows, 1, "the table holds the whole symbol row: {markdown}");
         result
             .internal_document
