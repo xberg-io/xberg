@@ -4119,7 +4119,7 @@ fn short_tables_are_injected_even_when_their_tokens_appear_in_the_text() {
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[test]
-fn ocr_tables_replace_native_tables_and_are_sorted() {
+fn ocr_tables_keep_native_page_tables_and_are_sorted() {
     let table = |label: &str, page_number| crate::types::Table {
         cells: vec![vec![label.to_string()]],
         page_number,
@@ -4131,7 +4131,7 @@ fn ocr_tables_replace_native_tables_and_are_sorted() {
     replace_tables_with_ocr_output(&mut tables, vec![table("ocr-page-2", 2), table("ocr-page-1", 1)]);
 
     assert_eq!(tables.len(), 2);
-    assert_eq!(test_table_label(&tables[0]), "ocr-page-1");
+    assert_eq!(test_table_label(&tables[0]), "native");
     assert_eq!(test_table_label(&tables[1]), "ocr-page-2");
 }
 
