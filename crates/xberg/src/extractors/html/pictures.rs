@@ -111,10 +111,12 @@ pub(super) fn read_pictures(
     }
 }
 
+type MarkedPictures = (String, Vec<Option<Rc<LinkTarget>>>, Vec<SourcePicture>);
+
 /// `html` with a mark as the `alt` of each `<img>`, the link around each picture in the order
 /// of the marks, and the source picture details in the same DOM order. `None` when no picture
 /// stands in a link or a table: the marks could tell nothing.
-fn mark_pictures(html: &str) -> Option<(String, Vec<Option<Rc<LinkTarget>>>, Vec<SourcePicture>)> {
+fn mark_pictures(html: &str) -> Option<MarkedPictures> {
     use html_to_markdown_rs::dom::Node;
 
     let dom = html_to_markdown_rs::dom::parse(html, html_to_markdown_rs::dom::ParserOptions::new()).ok()?;
