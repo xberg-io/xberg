@@ -140,17 +140,19 @@ pub(crate) fn evaluate_ocr_skip_gate(
         OcrGateOutcome::UseNative
     }
 }
-/// Count the single-marker runs in one word and whether every character is a lost glyph. ~keep
+/// Count the single-marker runs, lost-glyph markers and readable letters or digits in one word. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn single_marker_runs(word: &str) -> (usize, bool) {
+fn word_marker_stats(word: &str) -> (usize, usize, bool) {
     let mut run = 0usize;
     let mut singles = 0usize;
-    let mut pure_markers = true;
+    let mut markers = 0usize;
+    let mut readable = false;
     for ch in word.chars() {
         if super::super::unmapped_glyphs::is_lost_glyph(ch) {
             run += 1;
+            markers += 1;
         } else {
-            pure_markers = false;
+            readable |= ch.is_alphanumeric();
             if run == 1 {
                 singles += 1;
             }
@@ -160,27 +162,32 @@ fn single_marker_runs(word: &str) -> (usize, bool) {
     if run == 1 {
         singles += 1;
     }
-    (singles, pure_markers)
+    (singles, markers, readable)
 }
 
 /// Count lost-glyph markers that isolate a readable word and those that fill a whole word.
 ///
-/// A standalone type-0 marker at the edge of a line is an unreadable bullet or tick; one between
-/// words of a line, or a lost symbol glyph, is a lost glyph in the text. ~keep
+/// A standalone type-0 marker at the edge of a line with readable text is an unreadable bullet or
+/// tick; one between words of such a line, a lost symbol glyph, or one on a marker-only row is a
+/// lost glyph in the text. A punctuated token with no readable letters or digits is a whole word. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn word_garbage_counts(text: &str) -> (usize, usize) {
     let mut isolated = 0usize;
     let mut whole_word = 0usize;
     for line in text.lines() {
+        let line_readable = line.chars().any(char::is_alphanumeric);
         let words: Vec<&str> = line.split_whitespace().collect();
         for (index, word) in words.iter().enumerate() {
-            let length = word.chars().count();
-            let (singles, pure_markers) = single_marker_runs(word);
-            if pure_markers && length >= 2 {
-                whole_word += length;
-            } else if !pure_markers {
+            let (singles, markers, readable) = word_marker_stats(word);
+            if markers == 0 {
+                continue;
+            }
+            if readable {
                 isolated += singles;
-            } else if index > 0 && index + 1 < words.len()
+            } else if markers >= 2 {
+                whole_word += markers;
+            } else if !line_readable
+                || (index > 0 && index + 1 < words.len())
                 || word
                     .chars()
                     .all(|c| c == super::super::unmapped_glyphs::LOST_SYMBOL_GLYPH_MARKER)
@@ -346,7 +353,7 @@ fn has_excessive_garbage(
 ) -> bool {
     let min_garbage = thresholds.min_garbage_chars;
     let isolated_losses = stats.garbage_char_count > 0
-        && stats.isolated_garbage_char_count >= min_garbage
+        && stats.isolated_garbage_char_count > min_garbage
         && stats.isolated_garbage_char_count.saturating_mul(2) >= stats.garbage_char_count;
     let one_run = stats.garbage_run_count == 1
         && stats.garbage_char_count > min_garbage

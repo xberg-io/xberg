@@ -192,6 +192,33 @@ fn should_keep_a_readable_page_with_six_unreadable_bullets_native() {
     );
 }
 
+/// A punctuated token that lost all its letters and digits is still a lost whole word. ~keep
+#[test]
+fn should_count_punctuated_unreadable_cells_as_whole_word_losses() {
+    let thresholds = OcrQualityThresholds::default();
+    let row = "Okafor Willow 8:07 15:11 22.1\n";
+    let lost = format!("({})", "\u{FFFD}".repeat(6));
+    let text = format!("Name Post Start Finish Hours\n{}{lost}", row.repeat(15));
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.whole_word_garbage_char_count, 6);
+    assert_eq!(stats.isolated_garbage_char_count, 0);
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(decision.fallback, "a punctuated unreadable cell must reach OCR");
+}
+
+/// A row holding only lost glyphs has lost readable text, not a bullet. ~keep
+#[test]
+fn should_send_a_page_with_marker_only_rows_to_ocr() {
+    let thresholds = OcrQualityThresholds::default();
+    let row = "Okafor Willow 8:07 15:11 22.1\n";
+    let text = format!("{}{}", row.repeat(15), "\u{FFFD} \u{FFFD}\n".repeat(3));
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.isolated_garbage_char_count, 6);
+    assert_eq!(stats.whole_word_garbage_char_count, 0);
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(decision.fallback, "marker-only rows are unreadable text");
+}
+
 /// Lost symbol glyphs outside every page do not replace readable pages whose own text
 /// is clean and long enough to weigh the markers against it. ~keep
 #[test]
