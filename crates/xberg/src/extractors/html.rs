@@ -645,6 +645,14 @@ impl SyncExtractor for HtmlExtractor {
     }
 }
 
+type HtmlElementTree = (
+    InternalDocument,
+    Option<Vec<String>>,
+    Option<HtmlMetadata>,
+    Vec<html_to_markdown_rs::ProcessingWarning>,
+    Vec<html_to_markdown_rs::InlineImage>,
+);
+
 /// The elements of `html`, and the LaTeX of its MathML equations when they stand in the text.
 fn element_tree(
     html: &str,
@@ -653,13 +661,7 @@ fn element_tree(
     inject_placeholders: bool,
     extract_images: bool,
     budget: &mut SecurityBudget,
-) -> Result<(
-    InternalDocument,
-    Option<Vec<String>>,
-    Option<HtmlMetadata>,
-    Vec<html_to_markdown_rs::ProcessingWarning>,
-    Vec<html_to_markdown_rs::InlineImage>,
-)> {
+) -> Result<HtmlElementTree> {
     // Only Markdown output writes MathML as LaTeX; a failed conversion of an equation keeps
     // its flattened text. ~keep
     #[cfg(feature = "office")]

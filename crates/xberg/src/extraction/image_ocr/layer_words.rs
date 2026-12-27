@@ -697,7 +697,10 @@ fn box_line_numbers(placed: &[(Extent, Vec<String>)]) -> Vec<Option<usize>> {
     let mut anchor_height: f64 = 0.0;
     for index in order {
         let distance = (center(index) - anchor).abs();
-        if row == 0 || !(distance <= anchor_height.max(height(index)) * 0.5) {
+        let close = distance
+            .partial_cmp(&(anchor_height.max(height(index)) * 0.5))
+            .is_none_or(|order| order.is_le());
+        if row == 0 || !close {
             row += 1;
             anchor = center(index);
             anchor_height = height(index);

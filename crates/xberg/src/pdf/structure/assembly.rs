@@ -9070,7 +9070,12 @@ mod tests {
         let row = token_counts(["Early crew total"]);
         let cells = vec![vec![token_counts(["Early crew total"])]];
         let tokens = vec![vec![vec!["early".to_string(), "crew".to_string(), "total".to_string()]]];
-        assert!(line_is_carried_by_rows("Early crew", &[row.clone()], &cells, &tokens));
+        assert!(line_is_carried_by_rows(
+            "Early crew",
+            std::slice::from_ref(&row),
+            &cells,
+            &tokens
+        ));
         assert!(!line_is_carried_by_rows_oriented(
             "Early crew",
             &[row],
