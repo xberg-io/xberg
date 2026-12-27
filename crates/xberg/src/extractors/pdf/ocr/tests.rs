@@ -271,6 +271,8 @@ pub(super) mod tests {
         in_flight: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         peak: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        /// Reads wait until this many are in flight, with a time limit, unless zero.
+        hold_until: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
     }
 
     #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
@@ -306,7 +308,19 @@ pub(super) mod tests {
             let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
             self.peak.fetch_max(now, Ordering::SeqCst);
             let width = image::load_from_memory(image_bytes).map_or(0, |image| image.width());
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let target = self
+                .hold_until
+                .as_ref()
+                .map(|target| target.load(Ordering::SeqCst))
+                .unwrap_or(0);
+            if target == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            } else {
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+                while self.in_flight.load(Ordering::SeqCst) < target && tokio::time::Instant::now() < deadline {
+                    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+                }
+            }
             self.in_flight.fetch_sub(1, Ordering::SeqCst);
             Ok(crate::types::ExtractedDocument {
                 // Long enough to bypass the short-text raster probe, which drops a short read.
