@@ -1,7 +1,9 @@
 //! The vertically separated groups of table words that each become one table.
 
 use crate::ocr::table::{TableWords, shading_mark_keep_mask};
-use crate::table_core::{HocrWord, cluster_word_indices_into_table_regions, median_word_height};
+use crate::table_core::{
+    HocrWord, cluster_word_indices_into_table_regions, detect_rows, find_row_index, median_word_height,
+};
 use crate::types::OcrTableBoundingBox;
 
 /// The words of one table region, each with the box Tesseract read for it at the same index.
@@ -25,6 +27,32 @@ impl TableRegion {
     pub(super) fn push(&mut self, word: HocrWord) {
         self.read_boxes.push(word.clone());
         self.words.push(word);
+    }
+
+    /// Drop the top row of words after its caption cells left the grid, so the table's box no
+    /// longer covers the caption line above it. ~keep
+    pub(super) fn drop_leading_row(&mut self, row_threshold_ratio: f64) {
+        let rows = detect_rows(&self.words, row_threshold_ratio);
+        let keep: Vec<bool> = self
+            .words
+            .iter()
+            .map(|word| find_row_index(&rows, word) != Some(0))
+            .collect();
+        if keep.iter().all(|keep| *keep) {
+            return;
+        }
+        self.words = std::mem::take(&mut self.words)
+            .into_iter()
+            .zip(&keep)
+            .filter(|(_, keep)| **keep)
+            .map(|(word, _)| word)
+            .collect();
+        self.read_boxes = std::mem::take(&mut self.read_boxes)
+            .into_iter()
+            .zip(&keep)
+            .filter(|(_, keep)| **keep)
+            .map(|(word, _)| word)
+            .collect();
     }
 
     /// Drop the shading marks Tesseract read as words, from `words` and `read_boxes` together,
@@ -143,4 +171,78 @@ pub(super) fn table_regions(table_words: &TableWords) -> Vec<TableRegion> {
             read_boxes: indices.iter().map(|&i| table_words.read_boxes[i].clone()).collect(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn word(text: &str, left: u32, top: u32, width: u32, height: u32) -> HocrWord {
+        HocrWord {
+            text: text.to_string(),
+            left,
+            top,
+            width,
+            height,
+            confidence: 95.0,
+        }
+    }
+
+    #[test]
+    fn should_drop_the_leading_caption_row_from_the_cells_and_its_words_from_the_region() {
+        let mut words = Vec::new();
+        for text in ["Family", "time"] {
+            words.push(word(text, 100, 100, 45, 10));
+        }
+        for text in ["Family", "Start", "Room"] {
+            let left = 100
+                + 100
+                    * ["Family", "Start", "Room"]
+                        .iter()
+                        .position(|name| *name == text)
+                        .unwrap() as u32;
+            words.push(word(text, left, 130, 45, 10));
+        }
+        for text in ["Smith", "09:00", "12"] {
+            let left = 100 + 100 * ["Smith", "09:00", "12"].iter().position(|name| *name == text).unwrap() as u32;
+            words.push(word(text, left, 160, 45, 10));
+        }
+        let config = crate::ocr::types::TesseractConfig::default();
+        let (table, _, caption_dropped) = super::super::reconstruct_cleaned_table_with_caption(&words, &config);
+        assert!(caption_dropped);
+        assert_eq!(table.len(), 2, "header and data row stay: {table:?}");
+        assert_eq!(table[0][0], "Family");
+
+        let mut region = TableRegion {
+            words: words.clone(),
+            read_boxes: words,
+        };
+        region.drop_leading_row(config.table_row_threshold_ratio);
+        assert!(region.words.iter().all(|word| word.top >= 130));
+        assert_eq!(region.bounding_box().top, 130);
+    }
+
+    #[test]
+    fn should_drop_the_leading_row_from_the_box_and_read_boxes() {
+        let mut region = TableRegion {
+            words: Vec::new(),
+            read_boxes: Vec::new(),
+        };
+        for text in ["Family", "time"] {
+            region.push(word(text, 100, 100, 45, 10));
+        }
+        for text in ["Family", "name", "Start", "time", "Room"] {
+            region.push(word(text, 100, 130, 45, 10));
+        }
+        for word in region.words.clone() {
+            region.read_boxes.push(word);
+        }
+
+        region.drop_leading_row(0.5);
+
+        assert_eq!(region.words.len(), 5);
+        assert_eq!(region.read_boxes.len(), 5);
+        assert!(region.words.iter().all(|word| word.top == 130));
+        assert_eq!(region.bounding_box().top, 130);
+    }
 }
