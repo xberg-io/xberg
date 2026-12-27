@@ -436,6 +436,30 @@ fn test_type0_identity_without_embedded_font_keeps_cid_as_unicode() {
     assert_eq!(font.char_to_unicode(0x0041), Some("A".to_string()));
 }
 
+/// With an explicit `/CIDToGIDMap` stream, character codes are CIDs that the stream
+/// maps to glyph IDs, not glyph IDs themselves: without a usable cmap or `/ToUnicode`
+/// they keep the CID-as-Unicode fallback, as the page's codes are Unicode values.
+#[test]
+fn test_type0_identity_embedded_cidfonttype2_with_explicit_cid_to_gid_map_keeps_cid_as_unicode() {
+    let csi = CIDSystemInfo {
+        registry: "Adobe".to_string(),
+        ordering: "Identity".to_string(),
+        supplement: 0,
+    };
+    let mut font = make_type0_font(None, "Identity-H", Some(csi));
+    font.cid_font_type = Some("CIDFontType2".to_string());
+    font.embedded_font_data = Some(std::sync::Arc::new(vec![0; 64]));
+    font.cid_to_gid_map = Some(CIDToGIDMap::Explicit(vec![0; 0x80]));
+
+    for code in [0x0021, 0x0041, 0x00E9] {
+        assert_eq!(
+            font.char_to_unicode(code),
+            Some(char::from_u32(code).unwrap().to_string()),
+            "CID 0x{code:04X} must decode as its code point"
+        );
+    }
+}
+
 /// For an Identity-ordered font with a present-but-incomplete `/ToUnicode`, an
 /// uncovered CID decodes to U+FFFD (honest gap) rather than the CID-as-Unicode guess —
 /// except whitespace (0x20 → space), which is retained so word boundaries survive.
