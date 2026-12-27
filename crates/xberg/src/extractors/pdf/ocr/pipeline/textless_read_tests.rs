@@ -135,20 +135,25 @@ impl OcrBackend for Read {
 struct Page {
     /// The lower left corner of its MediaBox.
     corner: (i32, i32),
-    /// Its `/Rotate` is 90.
-    turned: bool,
+    /// Its `/Rotate`. The page shows the same whatever the turn.
+    rotate: i32,
+    /// The native line does not paint.
+    hidden: bool,
 }
 
 /// `page` with `NATIVE` as native text in its middle and a filled block, the picture, at its foot.
 fn pdf(page: Page) -> bytes::Bytes {
     let (x, y) = page.corner;
-    let (width, height, rotate, matrix) = if page.turned {
-        (100, 200, 90, format!("0 1 -1 0 {} {y}", x + 100))
-    } else {
-        (200, 100, 0, format!("1 0 0 1 {x} {y}"))
+    let rotate = page.rotate;
+    let (width, height, matrix) = match rotate {
+        90 => (100, 200, format!("0 1 -1 0 {} {y}", x + 100)),
+        180 => (200, 100, format!("-1 0 0 -1 {} {}", x + 200, y + 100)),
+        270 => (100, 200, format!("0 -1 1 0 {x} {}", y + 200)),
+        _ => (200, 100, format!("1 0 0 1 {x} {y}")),
     };
+    let mode = if page.hidden { 3 } else { 0 };
     let media_box = format!("{x} {y} {} {}", x + width, y + height);
-    let content = format!("{matrix} cm BT /F1 12 Tf 20 48 Td ({NATIVE}) Tj ET 20 6 120 14 re f");
+    let content = format!("{matrix} cm BT {mode} Tr /F1 12 Tf 20 48 Td ({NATIVE}) Tj ET 20 6 120 14 re f");
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
@@ -356,29 +361,71 @@ async fn a_page_whose_native_script_the_read_keeps_takes_no_native_line() {
     }
 }
 
-/// A line stands at the same place of the read whatever the corner of the page and its turn.
+/// The pages that show the same as the page with its corner at zero and no turn.
+fn turned_pages(hidden: bool) -> Vec<Page> {
+    let mut pages = Vec::new();
+    for corner in [(0, 0), (30, -60)] {
+        pages.extend([0, 90, 180, 270].map(|rotate| Page { corner, rotate, hidden }));
+    }
+    pages
+}
+
+async fn text_of(page: Page, read: Read) -> String {
+    let (text, _) = read_page_with(
+        page,
+        read,
+        LISTS[0],
+        &[],
+        #[cfg(feature = "layout-detection")]
+        MixedLayoutInputs::Resolve(None),
+    )
+    .await;
+    text
+}
+
+/// The second line of the read moves past the native line in small steps. At each step a page with a corner and
+/// a turn gives the text of the page without them.
 #[tokio::test]
 async fn a_native_line_goes_to_its_place_on_a_page_with_a_corner_and_a_turn() {
-    const LINES: Read = Read::Placed(&[("Notice of the library", 2.0), ("The committee met on Tuesday.", 75.0)]);
-    const TABLES: Read = Read::Tables(&[("Notice", 2.0), ("committee", 75.0)]);
+    const BELOW: Read = Read::Placed(&[("Notice of the library", 2.0), ("The committee met on Tuesday.", 75.0)]);
+    const READS: [Read; 9] = [
+        BELOW,
+        Read::Placed(&[("Notice of the library", 2.0), ("The committee met on Tuesday.", 46.0)]),
+        Read::Placed(&[("Notice of the library", 2.0), ("The committee met on Tuesday.", 43.0)]),
+        Read::Placed(&[("Notice of the library", 2.0), ("The committee met on Tuesday.", 36.0)]),
+        Read::Placed(&[(NATIVE, 45.0), ("The committee met on Tuesday.", 75.0)]),
+        Read::Placed(&[(NATIVE, 55.0), ("The committee met on Tuesday.", 75.0)]),
+        Read::Tables(&[("Notice", 2.0), ("committee", 75.0)]),
+        Read::Tables(&[("Notice", 2.0), ("committee", 49.0)]),
+        Read::Tables(&[("Notice", 2.0), ("committee", 43.0)]),
+    ];
+    let between = text_of(Page::default(), BELOW).await;
+    let places = ["Notice", NATIVE, "committee"].map(|part| between.find(part));
+    assert!(!places.contains(&None) && places.is_sorted(), "{between:?}");
+
     let mut faults = Vec::new();
-    for corner in [(0, 0), (30, -60)] {
-        for turned in [false, true] {
-            for (kind, read) in [("lines", LINES), ("tables", TABLES)] {
-                let page = Page { corner, turned };
-                let (text, _) = read_page_with(
-                    page,
-                    read,
-                    LISTS[0],
-                    &[],
-                    #[cfg(feature = "layout-detection")]
-                    MixedLayoutInputs::Resolve(None),
-                )
-                .await;
-                let places = ["Notice", NATIVE, "committee"].map(|part| text.find(part));
-                if places.contains(&None) || !places.is_sorted() || text.matches(NATIVE).count() != 1 {
-                    faults.push(format!("{kind} {page:?}: {text:?}"));
-                }
+    for (step, read) in READS.into_iter().enumerate() {
+        let expected = text_of(Page::default(), read).await;
+        for page in turned_pages(false) {
+            let text = text_of(page, read).await;
+            if text != expected {
+                faults.push(format!("read {step} {page:?}: {text:?}, not {expected:?}"));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// A native line that does not paint goes when a cell of the read prints it, and a painted one stays.
+#[tokio::test]
+async fn a_hidden_line_in_a_table_goes_on_a_page_with_a_corner_and_a_turn() {
+    const TABLES: Read = Read::Tables(&[("Notice", 2.0), (NATIVE, 75.0)]);
+    let mut faults = Vec::new();
+    for (hidden, count) in [(false, 2), (true, 1)] {
+        for page in turned_pages(hidden) {
+            let text = text_of(page, TABLES).await;
+            if text.matches(NATIVE).count() != count {
+                faults.push(format!("{page:?}: {text:?}"));
             }
         }
     }

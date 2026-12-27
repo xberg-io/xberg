@@ -4,11 +4,12 @@ use super::super::document::{LineAt, LineBox, PageLineBoxes, insert_elements, kn
 use super::super::hidden_layer::{
     drop_hidden_lines_in_tables, lines_not_read_in_place, missing_native_lines, place_lines,
 };
-use super::super::native_word_coverage::native_box;
-use super::super::rendering::PageBoxPt;
 use super::MergeGeometrySession;
+use crate::pdf::hierarchy::{SegmentData, upright_rect_to_page};
 use crate::pdf::structure::types::PdfParagraph;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use xberg_native_pdf::PdfDocument;
+use xberg_native_pdf::geometry::Rect;
 
 /// What a page lends to its join: the read's line boxes come from its paragraphs, and the page
 /// document takes the same lines as the text.
@@ -47,23 +48,44 @@ pub(super) fn join(
     Some(joined)
 }
 
-/// The line boxes of the page as it is shown. The read has them so; the native lines stand on the page
-/// before its `/Rotate` turns it.
+/// The line boxes of the page as it is shown, for the comparison and the order alone. Both sides come from the
+/// page before its `/Rotate` turns it: a read is turned back to that page, and the native lines stand on it.
 fn shown_boxes(page: &PlacedPage<'_>, geometry: &mut MergeGeometrySession<'_>) -> Option<PageLineBoxes> {
     let segments = geometry.native_segments(page.number).ok().flatten()?;
     let paragraphs = page.paragraphs.get(&page.number).map_or(&[][..], Vec::as_slice);
-    let mut boxes = known_line_boxes(&segments, &with_a_place(paragraphs), page.scale?);
+    let (doc, index) = native_page(page.number, geometry)?;
+    let (x, y) = geometry.page_box(page.number)?.0.corner();
+    let mut boxes = PageLineBoxes {
+        layer: native_lines(&segments),
+        ocr: known_line_boxes(&[], &with_a_place(paragraphs), page.scale?).ocr,
+    };
+    for line in &mut boxes.layer {
+        line.bbox = as_shown(doc, index, line.bbox);
+    }
+    // The lines of a read are measured from the corner of the page.
+    for line in &mut boxes.ocr {
+        let LineBox {
+            left,
+            top,
+            right,
+            bottom,
+        } = line.bbox;
+        let on_page = LineBox {
+            left: left + x,
+            top: top + y,
+            right: right + x,
+            bottom: bottom + y,
+        };
+        line.bbox = as_shown(doc, index, on_page);
+    }
     if boxes.ocr.is_empty() {
-        let (page_box, _) = geometry.page_box(page.number)?;
         let document = page.documents.get(&page.number);
-        boxes.ocr = document.map_or_else(Vec::new, |document| table_tops(document, page_box.corner()));
+        boxes.ocr = document.map_or_else(Vec::new, |document| {
+            table_tops(document, |place| as_shown(doc, index, place))
+        });
     }
     if boxes.layer.is_empty() || boxes.ocr.is_empty() {
         return None;
-    }
-    let turn = page_turn(page.number, geometry)?;
-    for line in &mut boxes.layer {
-        line.bbox = turn(line.bbox);
     }
     Some(boxes)
 }
@@ -75,47 +97,113 @@ fn with_a_place(paragraphs: &[PdfParagraph]) -> Vec<PdfParagraph> {
     paragraphs.iter().filter(placed).cloned().collect()
 }
 
-/// The boxes of the text that paints, on the page as it is shown.
-fn painted_boxes(page_number: u32, geometry: &MergeGeometrySession<'_>) -> Option<Vec<LineBox>> {
-    let doc = &geometry.document.as_ref()?.as_ref()?.doc;
-    let spans = doc
-        .extract_painting_spans((page_number as usize).checked_sub(1)?)
-        .ok()?;
-    let turn = page_turn(page_number, geometry)?;
-    Some(
-        spans
+/// The native lines with their boxes in the user space of the page. The width of a turned segment runs along its
+/// text, so its lines are made where the text is upright.
+fn native_lines(segments: &[SegmentData]) -> Vec<LineAt> {
+    let mut lines = Vec::new();
+    for run in segments.chunk_by(SegmentData::has_same_rotation) {
+        let upright: Vec<SegmentData> = run
             .iter()
-            .filter(|span| !span.text.trim().is_empty())
-            .map(|span| turn(native_box(span.bbox)))
+            .map(|segment| {
+                let (x, y) = segment.upright_origin();
+                let baseline_y = segment.upright_baseline();
+                SegmentData {
+                    x,
+                    y,
+                    baseline_y,
+                    ..segment.clone()
+                }
+            })
+            .collect();
+        let rotation = run[0].rotation_degrees;
+        let layer = known_line_boxes(&upright, &[], (1.0, 1.0)).layer;
+        lines.extend(layer.into_iter().map(|line| LineAt {
+            bbox: on_the_page(line.bbox, rotation),
+            ..line
+        }));
+    }
+    lines
+}
+
+/// The box on the page of a box in the frame where text turned by `rotation` degrees is upright.
+fn on_the_page(upright: LineBox, rotation: f32) -> LineBox {
+    let (left, top, right, bottom) =
+        upright_rect_to_page((upright.left, upright.top, upright.right, upright.bottom), rotation);
+    LineBox {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
+/// The boxes of the text that paints, on the page as it is shown. The read of the spans has turned some of them
+/// with the page already, and says so on each span.
+fn painted_boxes(page_number: u32, geometry: &MergeGeometrySession<'_>) -> Option<Vec<LineBox>> {
+    let (doc, index) = native_page(page_number, geometry)?;
+    let spans = doc.extract_painting_spans(index).ok()?;
+    let painted = spans.iter().filter(|span| !span.text.trim().is_empty());
+    Some(
+        painted
+            .map(|span| {
+                let place = line_box(span.page_bbox());
+                if span.page_rotation_applied == 0 {
+                    as_shown(doc, index, place)
+                } else {
+                    place
+                }
+            })
             .collect(),
     )
 }
 
-/// The turn from the user space of the page to the page as it is shown, measured from its corner.
-fn page_turn(page_number: u32, geometry: &MergeGeometrySession<'_>) -> Option<impl Fn(LineBox) -> LineBox + use<>> {
-    let (page_box, rotation) = geometry.page_box(page_number)?;
-    Some(move |line| turned(line, rotation, page_box))
+/// The open native document and the index of the page in it.
+fn native_page<'g>(page_number: u32, geometry: &'g MergeGeometrySession<'_>) -> Option<(&'g PdfDocument, usize)> {
+    let document = geometry.document.as_ref()?.as_ref()?;
+    Some((&document.doc, (page_number as usize).checked_sub(1)?))
 }
 
-/// The first row of each table, at the top edge of the table: the places of a read that holds tables alone.
-/// A box without height owns no line. The tables lie in the user space of the page, whose corner is at
-/// `(x, y)`; the places are measured from that corner, as the lines of a read are.
-fn table_tops(document: &InternalDocument, (x, y): (f32, f32)) -> Vec<LineAt> {
+/// The place on the page as it is shown of a box in the user space of the page. A page without a box is not
+/// turned: the read of the spans leaves it as it is too.
+fn as_shown(doc: &PdfDocument, index: usize, place: LineBox) -> LineBox {
+    let rect = Rect::new(
+        place.left,
+        place.top,
+        place.right - place.left,
+        place.bottom - place.top,
+    );
+    line_box(doc.rect_as_displayed(index, rect).unwrap_or(rect))
+}
+
+fn line_box(rect: Rect) -> LineBox {
+    LineBox {
+        left: rect.x,
+        top: rect.y,
+        right: rect.x + rect.width,
+        bottom: rect.y + rect.height,
+    }
+}
+
+/// The first row of each table, at the top edge that the table shows: the places of a read that holds tables
+/// alone. A box without height owns no line. The tables lie in the user space of the page.
+fn table_tops(document: &InternalDocument, as_shown: impl Fn(LineBox) -> LineBox) -> Vec<LineAt> {
     document
         .tables
         .iter()
         .filter_map(|table| {
             let bbox = table.bounding_box?;
-            let top = bbox.y1 as f32 - y;
-            let edge = LineBox {
-                left: bbox.x0 as f32 - x,
-                top,
-                right: bbox.x1 as f32 - x,
-                bottom: top,
-            };
+            let place = as_shown(LineBox {
+                left: bbox.x0 as f32,
+                top: bbox.y0 as f32,
+                right: bbox.x1 as f32,
+                bottom: bbox.y1 as f32,
+            });
             Some(LineAt {
                 key: first_row_key(table)?,
-                bbox: edge,
+                bbox: LineBox {
+                    top: place.bottom,
+                    ..place
+                },
             })
         })
         .collect()
@@ -125,41 +213,6 @@ fn table_tops(document: &InternalDocument, (x, y): (f32, f32)) -> Vec<LineAt> {
 fn first_row_key(table: &crate::types::Table) -> Option<String> {
     let markdown = crate::rendering::common::render_table_markdown(&table.cells);
     markdown.lines().next().map(line_key)
-}
-
-/// The place of `line` from the corner of its page after a clockwise turn of the page by `rotation` degrees.
-/// The vertical axis points up before and after the turn. A read has the width and the height of the page
-/// before the turn, so a quarter turn stretches the place to them.
-fn turned(line: LineBox, rotation: i32, page: PageBoxPt) -> LineBox {
-    let (left, bottom) = page.corner();
-    let (right, top) = (left + page.width(), bottom + page.height());
-    let (from_left, from_right) = (
-        (line.left - left, line.right - left),
-        (right - line.right, right - line.left),
-    );
-    let (from_bottom, from_top) = (
-        (line.top - bottom, line.bottom - bottom),
-        (top - line.bottom, top - line.top),
-    );
-    let stretch = page.width() / page.height();
-    let quarter = |across: (f32, f32), up: (f32, f32)| {
-        (
-            (across.0 * stretch, across.1 * stretch),
-            (up.0 / stretch, up.1 / stretch),
-        )
-    };
-    let (across, up) = match rotation {
-        90 => quarter(from_bottom, from_right),
-        180 => (from_right, from_top),
-        270 => quarter(from_top, from_left),
-        _ => (from_left, from_bottom),
-    };
-    LineBox {
-        left: across.0,
-        right: across.1,
-        top: up.0,
-        bottom: up.1,
-    }
 }
 
 /// Insert each line before the element that holds the read line it precedes, or after that element
@@ -245,44 +298,6 @@ mod tests {
     fn element(text: &str) -> InternalElement {
         let level = crate::types::ocr_elements::OcrElementLevel::Block;
         InternalElement::text(ElementKind::OcrText { level }, text, 0)
-    }
-
-    #[test]
-    fn a_line_turns_with_its_page() {
-        let at = |left, top, right, bottom| LineBox {
-            left,
-            top,
-            right,
-            bottom,
-        };
-        // A line near the top left corner of a page of 400 by 800 whose own corner is at (10, 20). ~keep
-        let line = at(60.0, 780.0, 160.0, 790.0);
-        let page = PageBoxPt {
-            llx: 10.0,
-            lly: 20.0,
-            urx: 410.0,
-            ury: 820.0,
-        };
-        assert_eq!(
-            turned(line, 0, page),
-            at(50.0, 760.0, 150.0, 770.0),
-            "measured from the corner"
-        );
-        assert_eq!(
-            turned(line, 90, page),
-            at(380.0, 500.0, 385.0, 700.0),
-            "the top right corner"
-        );
-        assert_eq!(
-            turned(line, 180, page),
-            at(250.0, 30.0, 350.0, 40.0),
-            "the bottom right corner"
-        );
-        assert_eq!(
-            turned(line, 270, page),
-            at(15.0, 100.0, 20.0, 300.0),
-            "the bottom left corner"
-        );
     }
 
     #[test]
