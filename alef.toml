@@ -1614,10 +1614,6 @@ extra_init_imports = { ".progress" = ["ProgressEvent", "ProgressCallback", "extr
 exclude_functions = [
   "calculate_quality_score",
   "count_tokens",
-  "extract_sync",
-  "extract_bytes",
-  "extract_bytes_sync",
-  "extract_file",
   "register_document_extractor",
   "register_renderer",
   "unregister_document_extractor",
@@ -1664,16 +1660,7 @@ package_name = "@xberg-io/xberg"
 # so the target is excluded rather than leaving a declared-but-unbuilt sub-package. ~keep
 exclude_platforms = ["darwin-x64", "win32-arm64-msvc"]
 exclude_types = ["StreamReader"]
-exclude_functions = [
-  "calculate_quality_score",
-  "count_tokens",
-  "extract_sync",
-  "extract_bytes",
-  "extract_bytes_sync",
-  "extract_file",
-  "embed_sparse",
-  "embed_sparse_async",
-]
+exclude_functions = ["calculate_quality_score", "count_tokens", "embed_sparse", "embed_sparse_async"]
 
 [[crates.node.target_dep_overrides]]
 cfg = 'target_os = "windows"'
@@ -1682,16 +1669,7 @@ default_features = false
 
 [crates.ruby]
 gem_name = "xberg"
-exclude_functions = [
-  "calculate_quality_score",
-  "count_tokens",
-  "extract_sync",
-  "extract_bytes",
-  "extract_bytes_sync",
-  "extract_file",
-  "embed_sparse",
-  "embed_sparse_async",
-]
+exclude_functions = ["calculate_quality_score", "count_tokens", "embed_sparse", "embed_sparse_async"]
 
 [crates.ruby.stubs]
 output = "packages/ruby/sig/"
@@ -1721,16 +1699,7 @@ exclude_types = [
   "NodeContent",
   "OcrBoundingGeometry",
 ]
-exclude_functions = [
-  "calculate_quality_score",
-  "count_tokens",
-  "extract_sync",
-  "extract_bytes",
-  "extract_bytes_sync",
-  "extract_file",
-  "embed_sparse",
-  "embed_sparse_async",
-]
+exclude_functions = ["calculate_quality_score", "count_tokens", "embed_sparse", "embed_sparse_async"]
 
 # Tokio's `full` feature enables `parking_lot`, whose global wait queue survives `fork()` naming
 # the parent's threads and can hang a forked child on Linux (GH#3849). Declare the runtime
@@ -1768,10 +1737,6 @@ nif_targets = [
 exclude_functions = [
   "calculate_quality_score",
   "count_tokens",
-  "extract_sync",
-  "extract_bytes",
-  "extract_bytes_sync",
-  "extract_file",
   "register_document_extractor",
   "register_renderer",
   "unregister_document_extractor",
@@ -1881,6 +1846,8 @@ custom_rust_modules = ["bridge", "engine"]
 extra_features = ["sceptre-wasm"]
 exclude_types = ["OcrFallbackDecision", "OcrProcessor", "OcrCacheStats", "TessdataManager", "PageLayoutResult"]
 exclude_functions = [
+  "calculate_quality_score",
+  "count_tokens",
   # Request-scoped extraction uses Tokio task-local state; browser callers can
   # apply owned findings with `redact_external` instead. ~keep
   "extract_with_external_redaction",
@@ -1906,7 +1873,6 @@ exclude_functions = [
   "extract_ooxml_embedded_objects",
   "extract_and_process_embedded_files",
   "cells_to_text",
-  "calculate_quality_score",
   "reconstruct_table",
   "build_cell_grid",
   "post_process_table",
@@ -1915,11 +1881,6 @@ exclude_functions = [
   "start_mcp_server_http",
   "start_mcp_server_http_with_config",
   "chunk_texts_batch",
-  "count_tokens",
-  "extract_sync",
-  "extract_bytes",
-  "extract_bytes_sync",
-  "extract_file",
   "embed_sparse",
   "embed_sparse_async",
   "max_sim_rank",
@@ -2096,58 +2057,9 @@ exclude_types = []
 exclude_functions = [
   "calculate_quality_score",
   "count_tokens",
-  "find_all",
-  "scan_text",
-  "scan_text_in",
-  "apply_strategy",
-  "boundaries_from_extraction_result",
-  "caption_image",
-  "caption_image_file",
-  "caption_images",
-  "choose_call_mode",
-  "classify_document",
-  "classify_one",
-  "classify_pages",
-  "classify_text",
-  "chunk_for_rag",
-  "compare",
-  "default_model_name",
-  "detect_boundaries",
-  "detect_entities",
-  "detect_mime_type",
-  "detect_mime_type_from_bytes",
-  "detect_qr_codes",
-  "download_model",
-  "enrich",
-  "extract_keywords",
-  "extract_region_with_vlm",
-  "extract_region_with_vlm_usage",
   "extract_structured",
-  "extract_sync",
-  "extract_bytes",
-  "extract_bytes_sync",
-  "extract_file",
-  "fingerprint",
-  "get_embedding_preset",
-  "get_extensions_for_mime",
-  "get_reranker_preset",
-  "known_models",
-  "list_embedding_presets",
-  "list_reranker_presets",
-  "parse_citations",
-  "parse_footnote_definitions",
-  "redact",
   "register_document_extractor",
-  "register_builtin",
-  "render_pdf_page_to_png",
   "register_renderer",
-  "resolve",
-  "score_confidence",
-  "split_and_extract",
-  "summarize",
-  "summarize_with_llm",
-  "token_count",
-  "translate_result",
   "unregister_document_extractor",
   "unregister_renderer",
 ]
@@ -2226,6 +2138,7 @@ features = [
   "transcription-types",
   "classification",
   "captioning",
+  "formula-recognition",
   "ner-onnx",
   "ner-llm",
   "diff",
@@ -2236,57 +2149,18 @@ features = [
   "structured",
   "url-config-types",
   "url-ingestion",
+  "analysis",
+  "redaction-ml",
+  "redaction-rehydrate",
+  "static-embeddings",
+  "summarization",
+  "summarization-llm",
+  "translation",
 ]
 exclude_functions = [
   "calculate_quality_score",
   "count_tokens",
-  "apply_strategy",
-  "boundaries_from_extraction_result",
-  "caption_image",
-  "caption_image_file",
-  "caption_images",
-  "choose_call_mode",
-  "classify_document",
-  "classify_one",
-  "classify_pages",
-  "classify_text",
-  "chunk_for_rag",
-  "compare",
-  "default_model_name",
-  "detect_boundaries",
-  "detect_entities",
-  "detect_mime_type",
-  "detect_mime_type_from_bytes",
-  "detect_qr_codes",
-  "download_model",
-  "enrich",
-  "extract_keywords",
-  "extract_region_with_vlm",
-  "extract_region_with_vlm_usage",
   "extract_structured",
-  "extract_sync",
-  "extract_bytes",
-  "extract_bytes_sync",
-  "extract_file",
-  "fingerprint",
-  "get_embedding_preset",
-  "get_extensions_for_mime",
-  "get_reranker_preset",
-  "known_models",
-  "list_embedding_presets",
-  "list_reranker_presets",
-  "parse_citations",
-  "parse_footnote_definitions",
-  "redact",
-  "register_builtin",
-  "render_pdf_page_to_png",
-  "resolve",
-  "score_confidence",
-  "split_and_extract",
-  "summarize",
-  "summarize_with_llm",
-  "token_count",
-  "translate_result",
   "register_document_extractor",
   "unregister_document_extractor",
   "register_renderer",
@@ -2347,6 +2221,7 @@ features = [
   "transcription-types",
   "classification",
   "captioning",
+  "formula-recognition",
   "ner-onnx",
   "ner-llm",
   "diff",
@@ -2357,18 +2232,16 @@ features = [
   "structured",
   "url-config-types",
   "url-ingestion",
+  "analysis",
+  "redaction-ml",
+  "redaction-rehydrate",
+  "static-embeddings",
+  "summarization",
+  "summarization-llm",
+  "translation",
 ]
 exclude_types = ["OcrBackendType", "ProcessingStage"]
-exclude_functions = [
-  "calculate_quality_score",
-  "count_tokens",
-  "extract_sync",
-  "extract_bytes",
-  "extract_bytes_sync",
-  "extract_file",
-  "embed_sparse",
-  "embed_sparse_async",
-]
+exclude_functions = ["calculate_quality_score", "count_tokens", "embed_sparse", "embed_sparse_async"]
 
 [crates.dart]
 constructor_defaults = true
@@ -2432,13 +2305,9 @@ features = [
   "stopwords",
 ]
 exclude_functions = [
-  "extract_with_layout_pages",
   "calculate_quality_score",
   "count_tokens",
-  "extract_sync",
-  "extract_bytes",
-  "extract_bytes_sync",
-  "extract_file",
+  "extract_with_layout_pages",
   "embed_sparse",
   "embed_sparse_async",
   # Their features are off by default here and absent on mobile, so the bridge has no such functions. ~keep
@@ -2596,10 +2465,6 @@ exclude_types = []
 exclude_functions = [
   "calculate_quality_score",
   "count_tokens",
-  "extract_sync",
-  "extract_bytes",
-  "extract_bytes_sync",
-  "extract_file",
   "embed_sparse",
   "embed_sparse_async",
   # Android targets are built without their features. ~keep
@@ -2700,26 +2565,18 @@ features = [
 ]
 exclude_types = ["PolygonAnnotationInput", "PolygonAnnotationPlacement"]
 exclude_functions = [
+  "calculate_quality_score",
+  "count_tokens",
   # swift-bridge emits no binding for a `Result<Vec<u8>>` function, so the high-level wrapper
   # referenced a missing `RustBridge` member and the package did not compile. Drop it from
   # Swift until #3642 fixes the generator; every other language still exposes it. ~keep
   "append_polygon_annotation",
   "append_polygon_annotations",
 
-  "calculate_quality_score",
-  "count_tokens",
-  "find_all",
-  "scan_text",
-  "scan_text_in",
-  "download_model",
   "register_document_extractor",
   "unregister_document_extractor",
   "register_renderer",
   "unregister_renderer",
-  "extract_sync",
-  "extract_bytes",
-  "extract_bytes_sync",
-  "extract_file",
   "embed_sparse",
   "embed_sparse_async",
   # Their features are off by default here and absent on mobile, and swift-bridge ignores a `cfg` on an
@@ -2818,6 +2675,7 @@ features = [
   "transcription-types",
   "classification",
   "captioning",
+  "formula-recognition",
   "ner-onnx",
   "ner-llm",
   "diff",
@@ -2828,17 +2686,15 @@ features = [
   "structured",
   "url-config-types",
   "url-ingestion",
+  "analysis",
+  "redaction-ml",
+  "redaction-rehydrate",
+  "static-embeddings",
+  "summarization",
+  "summarization-llm",
+  "translation",
 ]
-exclude_functions = [
-  "calculate_quality_score",
-  "count_tokens",
-  "extract_sync",
-  "extract_bytes",
-  "extract_bytes_sync",
-  "extract_file",
-  "embed_sparse",
-  "embed_sparse_async",
-]
+exclude_functions = ["calculate_quality_score", "count_tokens", "embed_sparse", "embed_sparse_async"]
 
 [crates.zig]
 module_name = "xberg"
@@ -2891,6 +2747,7 @@ features = [
   "transcription-types",
   "classification",
   "captioning",
+  "formula-recognition",
   "ner-onnx",
   "ner-llm",
   "diff",
@@ -2901,17 +2758,15 @@ features = [
   "structured",
   "url-config-types",
   "url-ingestion",
+  "analysis",
+  "redaction-ml",
+  "redaction-rehydrate",
+  "static-embeddings",
+  "summarization",
+  "summarization-llm",
+  "translation",
 ]
-exclude_functions = [
-  "calculate_quality_score",
-  "count_tokens",
-  "extract_sync",
-  "extract_bytes",
-  "extract_bytes_sync",
-  "extract_file",
-  "embed_sparse",
-  "embed_sparse_async",
-]
+exclude_functions = ["calculate_quality_score", "count_tokens", "embed_sparse", "embed_sparse_async"]
 
 [crates.output]
 python = "crates/xberg-py/src/"
@@ -3008,6 +2863,11 @@ types = [
 methods = ["LayoutDetection.class", "LayoutRegion.class", "MultipartApi.from_request", "TokenCounter.next_token"]
 
 functions = [
+  # These functions are excluded from every generated binding. ~keep
+  "extract_bytes",
+  "extract_bytes_sync",
+  "extract_file",
+  "extract_sync",
   # Gated by #[cfg(feature = "prometheus")] on the `mod`/`pub use` in
   # telemetry/mod.rs, not on the fn itself, so alef parses it as ungated and emits
   # an FFI wrapper the ffi crate's feature set cannot satisfy. A prometheus
