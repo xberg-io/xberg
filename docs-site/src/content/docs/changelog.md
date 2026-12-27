@@ -749,6 +749,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** an Identity-ordered embedded TrueType CID font that reaches its glyphs through a `/CIDToGIDMap` stream keeps decoding its character codes when it has no character table or `/ToUnicode`, while glyph-ID fonts still report replacement characters (#5258).
 - **pdf:** a turned label beside a table whose words also stand inside a table cell stays in the output (#5295).
 - **pdf:** a short-line paragraph break now requires the line to be clearly narrower than the line below it, so a normal line before a subscript or fraction stays in its sentence (#5261).
+- **ocr:** unreadable characters send a page to OCR only when they are at least half of its non-whitespace characters, so a few lost-glyph markers on a readable page keep the native text instead of replacing the page and losing its words (#5284, #4827).
 - **typst:** escaped signs in inline Typst math keep their backslash instead of turning into another formula (#5277).
 - **ocr:** a line above a scanned table that the grid reads as a caption row stays in the document instead of being dropped as a copy of a row below, and the table box no longer covers that caption (#5250).
 - **ocr:** a scanned page whose list markers the sparse first read drops or splits off reads the page a second time and prints each marker in front of its item, so `a.`, `1.` and `(a)` stay beside the item text and no word of the first read is lost (#5233).
