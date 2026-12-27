@@ -1165,14 +1165,17 @@ impl PageRenderer {
             _ => None,
         };
 
+        let (mut compared, mut changed) = (0, 0);
         let dest = pixmap.data_mut();
         for px in snapshot.pixels() {
+            compared += 1;
             let off = px * 4;
             let before = snapshot.pixel(px);
             let cov = coverage[px];
             if cov == 0 {
                 continue;
             }
+            changed += 1;
             // Effective alpha for this pixel — §11.3.3's α'. ~keep
             let c_alpha = ((cov as f32 / 255.0) * alpha_g).clamp(0.0, 1.0);
             if let Some(ink) = spot_ink {
@@ -1235,6 +1238,7 @@ impl PageRenderer {
             plane[off + 2] = (my.clamp(0.0, 1.0) * 255.0).round() as u8;
             plane[off + 3] = (mk.clamp(0.0, 1.0) * 255.0).round() as u8;
         }
+        self.charge_overprint(pixmap, compared, changed);
     }
 
     /// The spot simulation factor still showing at pixel `px`, whose pre-paint RGBA is `current`:
@@ -2131,9 +2135,11 @@ impl PageRenderer {
 
         let spot_ink = self.spot_overprint_ink(source, gs, doc, fill_side);
         let spot_part = self.spot_part_ink(source, gs, doc, fill_side);
+        let (mut compared, mut changed) = (0, 0);
         let dest = pixmap.data_mut();
 
         for px in snapshot.pixels() {
+            compared += 1;
             let off = px * 4;
             let before = snapshot.pixel(px);
 
@@ -2144,6 +2150,7 @@ impl PageRenderer {
             if !painted {
                 continue;
             }
+            changed += 1;
 
             let snap_r = before[0] as f32 / 255.0;
             let snap_g = before[1] as f32 / 255.0;
@@ -2249,5 +2256,6 @@ impl PageRenderer {
                 plane[off + 3] = (mk.clamp(0.0, 1.0) * 255.0).round() as u8;
             }
         }
+        self.charge_overprint(pixmap, compared, changed);
     }
 }

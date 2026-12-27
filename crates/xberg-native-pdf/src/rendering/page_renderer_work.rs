@@ -8,6 +8,8 @@ use super::*;
 const STREAM: u64 = 20_000;
 const OPERATOR: u64 = 400;
 const PAINT: u64 = 6_000;
+/// What a text show costs more than another paint: its font and its state.
+const SHOW: u64 = 16_000;
 const FILLED_PIXEL: u64 = 5;
 /// A filled pixel under a soft mask or a non-separable blend mode.
 const BLENDED_PIXEL: u64 = 50;
@@ -18,20 +20,41 @@ const EDGE_SORT: f64 = 1.5;
 /// A stroke of a segment or a dash has this many edges.
 const STROKE_EDGES: f64 = 4.0;
 const MAX_DASHES: f64 = 1_000_000.0;
+/// A glyph beside its edges and pixels: its place and its outline.
+const GLYPH: u64 = 1_000;
 /// A pixel of a canvas of its own: a group, a pattern cell or a soft mask.
 const CANVAS_PIXEL: u64 = 25;
 const KNOCKOUT_PIXEL: u64 = 50;
+/// A pixel of a surface that a knockout group keeps, mixes or compares for one of its paints.
+const SURFACE_PIXEL: u64 = 12;
 /// A pixel of the colour plane of a page with spot or overprint colour.
 const PLANE_PIXEL: u64 = 10;
+/// A pixel that a paint under overprint changes: its inks are mixed again.
+const OVERPRINT_PIXEL: u64 = 85;
+/// A pixel that is compared with its colour before the paint.
+const COMPARED_PIXEL: u64 = 5;
+/// One copy of a pattern cell.
+const TILE: u64 = 2_000;
+const TILE_PIXEL: u64 = 25;
 /// A pixel of a shading.
-const SHADED_PIXEL: u64 = 65;
+const SHADED_PIXEL: u64 = 90;
 const PICTURE: u64 = 50_000;
 const PICTURE_PIXEL: u64 = 30;
+/// What a sample costs more than its codec: in four inks, in another ICC space, and behind a predictor.
+const INK_SAMPLE: u64 = 30;
+const PROFILE_SAMPLE: u64 = 10;
+const PREDICTED_SAMPLE: u64 = 10;
+/// A mask is scaled to its picture.
+const MASK_SAMPLE: u64 = 15;
 /// A painted pixel of a picture that is drawn larger than its samples.
-const ENLARGED_PIXEL: u64 = 430;
+const ENLARGED_PIXEL: u64 = 180;
 
 fn pixels(pixmap: &Pixmap) -> u64 {
     u64::from(pixmap.width()) * u64::from(pixmap.height())
+}
+
+fn canvas_size(pixmap: &Pixmap) -> (f32, f32) {
+    (pixmap.width() as f32, pixmap.height() as f32)
 }
 
 impl PageRenderer {
@@ -78,8 +101,17 @@ impl PageRenderer {
         self.charge_work(STREAM);
     }
 
+    /// Charges `op`, and the surfaces that the operators before it went through in knockout groups.
     pub(super) fn charge_operator(&mut self, op: &Operator) -> bool {
-        self.charge_work(OPERATOR + if is_paint_operator(op) { PAINT } else { 0 })
+        let surfaces = self.knockout_resources.take_surface_work();
+        let paint = if is_text_show_operator(op) {
+            PAINT + SHOW
+        } else if is_paint_operator(op) {
+            PAINT
+        } else {
+            0
+        };
+        self.charge_work(surfaces.saturating_mul(SURFACE_PIXEL).saturating_add(OPERATOR + paint))
     }
 
     pub(super) fn charge_path_paint(
@@ -94,31 +126,41 @@ impl PageRenderer {
             return;
         }
         let page = pixels(pixmap);
-        let outline = Outline::of(pixmap, path, transform);
+        let outline = Outline::of(canvas_size(pixmap), path, transform);
         let (mut area, mut edges) = (0, 0.0);
         if !matches!(op, Operator::Stroke | Operator::CloseStroke) {
             area += knockout::path_pixels(pixmap, path, transform, 1.0) as u64;
             edges += outline.fill_work();
         }
         if !matches!(op, Operator::Fill | Operator::FillEvenOdd) {
-            let scale = f64::from(transform.sx.hypot(transform.ky).max(transform.kx.hypot(transform.sy)));
-            let width = (f64::from(gs.line_width.abs()) * scale).max(1.0);
-            let period: f64 = gs.dash_pattern.0.iter().map(|&dash| f64::from(dash) * scale).sum();
-            let dashes = if period > 0.0 {
-                (outline.length / period).min(MAX_DASHES)
-            } else {
-                0.0
-            };
+            let (width, period) = stroke_size(gs, transform);
             area += ((outline.length * width) as u64).min(page);
-            edges += outline.stroke_work(width, dashes);
+            edges += outline.stroke_work(width, outline.dashes(period));
         }
-        let blended = gs.smask.is_some() || crate::rendering::pdf_blend_mode_is_nonseparable(&gs.blend_mode).is_some();
-        let painted = if blended {
+        let painted = if is_blended(gs) {
             page + area * BLENDED_PIXEL
         } else {
             area * FILLED_PIXEL
         };
         self.charge_work(painted.saturating_add(edges as u64));
+    }
+
+    /// Lets the glyphs of a text run draw from the work that is left, until `charge_glyphs`. Returns the count of
+    /// the run around it: a pattern that fills text can hold text.
+    pub(super) fn start_glyphs(&self, pixmap: &Pixmap, gs: &GraphicsState, transform: Transform) -> Option<GlyphWork> {
+        let work = self.work_left.map(|left| GlyphWork::of(left, pixmap, gs, transform));
+        self.text_rasterizer.set_glyph_work(work)
+    }
+
+    /// Charges the glyphs that were drawn since `start_glyphs`, and the blend of the pixels around them.
+    pub(super) fn charge_glyphs(&mut self, pixmap: &Pixmap, blended: bool, outer: Option<GlyphWork>) {
+        let Some(work) = self.text_rasterizer.set_glyph_work(outer) else {
+            return;
+        };
+        self.charge_work(work.used);
+        if blended {
+            self.charge_work(pixels(pixmap) + work.bounds.map_or(0, rect_pixels) * BLENDED_PIXEL);
+        }
     }
 
     /// A clip makes a mask of the page and fills its path into it.
@@ -128,7 +170,7 @@ impl PageRenderer {
         {
             let transform = combine_transforms(base_transform, &st.gs_stack.current().ctm);
             self.charge_box_clip(pixmap);
-            self.charge_work(Outline::of(pixmap, path, transform).fill_work() as u64);
+            self.charge_work(Outline::of(canvas_size(pixmap), path, transform).fill_work() as u64);
         }
     }
 
@@ -144,6 +186,18 @@ impl PageRenderer {
 
     pub(super) fn charge_plane(&mut self, pixmap: &Pixmap) -> bool {
         self.charge_work(pixels(pixmap) * PLANE_PIXEL)
+    }
+
+    /// The mix of a paint under overprint, which looked at `compared` pixels and changed `changed` of them. The
+    /// coverage of the paint takes the whole page.
+    pub(super) fn charge_overprint(&mut self, pixmap: &Pixmap, compared: usize, changed: usize) {
+        self.charge_work(pixels(pixmap) + compared as u64 * COMPARED_PIXEL + changed as u64 * OVERPRINT_PIXEL);
+    }
+
+    /// The copies of a painted pattern cell, of which `visible` pixels reach the page, and the mask they go through.
+    pub(super) fn charge_tiles(&mut self, pixmap: &Pixmap, tiles: u64, visible: u64) {
+        self.charge_box_clip(pixmap);
+        self.charge_work(tiles.saturating_mul(TILE + visible * TILE_PIXEL));
     }
 
     pub(super) fn charge_shading(&mut self, pixmap: &Pixmap) -> bool {
@@ -169,7 +223,10 @@ impl PageRenderer {
             .flatten()
             .map(|image| declared_samples(doc, image));
         let ((width, height), mut samples) = pictures.next().unwrap_or_default();
-        samples = pictures.fold(samples, |sum, (_, mask)| sum.saturating_add(mask));
+        samples = pictures.fold(samples, |sum, ((width, height), mask)| {
+            let scaled = width.saturating_mul(height).saturating_mul(MASK_SAMPLE);
+            sum.saturating_add(mask).saturating_add(scaled)
+        });
         let (across, up) = transform.get_scale();
         let pixel = if across >= width as f32 || up >= height as f32 {
             ENLARGED_PIXEL
@@ -178,6 +235,72 @@ impl PageRenderer {
         };
         self.charge_work(samples.saturating_add(PICTURE + painted * pixel))
     }
+}
+
+/// The work of the glyphs of one text run, counted where they are drawn: at most `limit`.
+pub(in crate::rendering) struct GlyphWork {
+    limit: u64,
+    used: u64,
+    size: (f32, f32),
+    fills: bool,
+    /// The width and the dash period of a stroke, in pixels.
+    stroke: Option<(f64, f64)>,
+    bounds: Option<tiny_skia::Rect>,
+}
+
+impl GlyphWork {
+    fn of(limit: u64, pixmap: &Pixmap, gs: &GraphicsState, transform: Transform) -> Self {
+        Self {
+            limit,
+            used: 0,
+            size: (pixmap.width() as f32, pixmap.height() as f32),
+            fills: gs.render_mode != 1 && gs.render_mode != 5,
+            stroke: matches!(gs.render_mode, 1 | 2 | 5 | 6).then(|| stroke_size(gs, transform)),
+            bounds: None,
+        }
+    }
+
+    /// Takes the work of one glyph. Returns false when it does not fit: the glyph is then not drawn.
+    pub(in crate::rendering) fn take(&mut self, path: &tiny_skia::Path, transform: Transform) -> bool {
+        let outline = Outline::of(self.size, path, transform);
+        let mut edges = if self.fills { outline.fill_work() } else { 0.0 };
+        if let Some((width, period)) = self.stroke {
+            edges += outline.stroke_work(width, outline.dashes(period));
+        }
+        let page = tiny_skia::Rect::from_xywh(0.0, 0.0, self.size.0, self.size.1);
+        let painted = path
+            .bounds()
+            .transform(transform)
+            .and_then(|bounds| bounds.intersect(&page?));
+        if let Some(painted) = painted {
+            self.bounds = Some(self.bounds.map_or(painted, |bounds| joined(bounds, painted)));
+        }
+        let area = painted.map_or(0, rect_pixels);
+        self.used = self.used.saturating_add(GLYPH + area * FILLED_PIXEL + edges as u64);
+        self.used <= self.limit
+    }
+}
+
+fn rect_pixels(rect: tiny_skia::Rect) -> u64 {
+    (f64::from(rect.width()) * f64::from(rect.height())) as u64
+}
+
+fn joined(a: tiny_skia::Rect, b: tiny_skia::Rect) -> tiny_skia::Rect {
+    let (left, top) = (a.left().min(b.left()), a.top().min(b.top()));
+    let (right, bottom) = (a.right().max(b.right()), a.bottom().max(b.bottom()));
+    tiny_skia::Rect::from_ltrb(left, top, right, bottom).unwrap_or(a)
+}
+
+/// The width of a stroke and the length of its dash pattern, in pixels.
+fn stroke_size(gs: &GraphicsState, transform: Transform) -> (f64, f64) {
+    let scale = f64::from(transform.sx.hypot(transform.ky).max(transform.kx.hypot(transform.sy)));
+    let width = (f64::from(gs.line_width.abs()) * scale).max(1.0);
+    let period = gs.dash_pattern.0.iter().map(|&dash| f64::from(dash) * scale).sum();
+    (width, period)
+}
+
+pub(super) fn is_blended(gs: &GraphicsState) -> bool {
+    gs.smask.is_some() || crate::rendering::pdf_blend_mode_is_nonseparable(&gs.blend_mode).is_some()
 }
 
 /// The size of a path on the canvas, in pixels. A curve counts as the lines through its control points.
@@ -190,8 +313,7 @@ struct Outline {
 }
 
 impl Outline {
-    fn of(pixmap: &Pixmap, path: &tiny_skia::Path, transform: Transform) -> Self {
-        let (width, height) = (pixmap.width() as f32, pixmap.height() as f32);
+    fn of((width, height): (f32, f32), path: &tiny_skia::Path, transform: Transform) -> Self {
         let mut points = path.points().iter().map(|point| {
             let mut point = *point;
             transform.map_point(&mut point);
@@ -212,6 +334,14 @@ impl Outline {
             length,
             rise,
             height: f64::from(bottom - top),
+        }
+    }
+
+    fn dashes(&self, period: f64) -> f64 {
+        if period > 0.0 {
+            (self.length / period).min(MAX_DASHES)
+        } else {
+            0.0
         }
     }
 
@@ -249,12 +379,45 @@ fn declared_samples(doc: &PdfDocument, image: &Object) -> ((u64, u64), u64) {
         Some(filter) => filter.as_name(),
         None => None,
     };
-    let sample = match codec {
+    let stencil = matches!(value("ImageMask"), Some(Object::Boolean(true)));
+    let codec = match codec {
         Some("JPXDecode") => 100,
-        Some("DCTDecode") => 10,
-        Some("CCITTFaxDecode" | "JBIG2Decode") => 5,
+        Some("DCTDecode" | "JBIG2Decode") => 10,
+        _ if stencil => 10,
         _ => 5,
     };
+    let parameters = match value("DecodeParms") {
+        Some(Object::Array(all)) => all.last().and_then(|last| doc.resolve_object(last).ok()),
+        parameters => parameters,
+    };
+    let predicted = parameters
+        .as_ref()
+        .and_then(|parameters| parameters.as_dict()?.get("Predictor")?.as_integer())
+        .is_some_and(|predictor| predictor > 1);
+    let space = value("ColorSpace").map_or(0, |space| space_work(doc, &space));
+    let sample = codec + space + if predicted { PREDICTED_SAMPLE } else { 0 };
     let (width, height) = (number("Width"), number("Height"));
     ((width, height), width.saturating_mul(height).saturating_mul(sample))
+}
+
+/// What the colour space of a picture adds to each sample.
+fn space_work(doc: &PdfDocument, space: &Object) -> u64 {
+    if space.as_name() == Some("DeviceCMYK") {
+        return INK_SAMPLE;
+    }
+    let Some([family, profile, ..]) = space.as_array().map(Vec::as_slice) else {
+        return 0;
+    };
+    if family.as_name() != Some("ICCBased") {
+        return 0;
+    }
+    let components = doc
+        .resolve_object(profile)
+        .ok()
+        .and_then(|profile| profile.as_dict()?.get("N")?.as_integer());
+    if components == Some(4) {
+        INK_SAMPLE
+    } else {
+        PROFILE_SAMPLE
+    }
 }

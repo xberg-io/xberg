@@ -76,6 +76,7 @@ mod page_renderer_type3;
 #[path = "page_renderer_work.rs"]
 mod page_renderer_work;
 use knockout::{KnockoutGroup, KnockoutShape, PatternShape};
+pub(super) use page_renderer_work::GlyphWork;
 #[path = "group_compositing.rs"]
 mod group_compositing;
 use group_compositing::{FormInvocation, GroupReplay, GroupSidecar};
@@ -3342,7 +3343,7 @@ impl PageRenderer {
             return Ok(true);
         }
 
-        self.charge_work(tile_work);
+        self.charge_tiles(pixmap, tile_count as u64, visible);
         // Build the fill-region mask (path coverage ∩ active clip) once and
         // blit the cell into every lattice position under it. ~keep
         let mut mask = match tiny_skia::Mask::new(pixmap.width(), pixmap.height()) {

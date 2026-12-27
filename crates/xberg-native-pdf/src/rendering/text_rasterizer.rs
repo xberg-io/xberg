@@ -11,6 +11,7 @@
 //! - Renders text using harfrust for shaping and tiny-skia for drawing glyph paths
 
 use super::page_renderer::FontSource;
+use super::page_renderer::GlyphWork;
 use super::{create_fill_paint, create_stroke_paint, guarded_fill_path, guarded_stroke_path};
 use crate::content::GraphicsState;
 use crate::content::operators::TextElement;
@@ -720,6 +721,8 @@ pub struct TextRasterizer {
     /// per text run. Holding the bytes' `Arc` keeps its address from being
     /// reused by another font while the entry lives (#505).
     type1_programs: std::sync::Mutex<Vec<(Arc<Vec<u8>>, Option<skrifa::Font>)>>,
+    /// What the glyphs of the current text run may use. `None` outside a run, and without a limit.
+    glyph_work: std::sync::Mutex<Option<GlyphWork>>,
 }
 
 pub(crate) struct GlyphPaint {
@@ -857,6 +860,7 @@ impl TextRasterizer {
             warned_fonts: Default::default(),
             type0_ink_loss: Default::default(),
             type1_programs: Default::default(),
+            glyph_work: Default::default(),
         }
     }
 
@@ -870,6 +874,7 @@ impl TextRasterizer {
             warned_fonts: Default::default(),
             type0_ink_loss: Default::default(),
             type1_programs: Default::default(),
+            glyph_work: Default::default(),
         }
     }
 
@@ -884,6 +889,22 @@ impl TextRasterizer {
         }
         if let Ok(mut programs) = self.type1_programs.lock() {
             programs.clear();
+        }
+    }
+
+    /// Puts `work` in place for the glyphs that follow, and returns the one before it.
+    pub(super) fn set_glyph_work(&self, work: Option<GlyphWork>) -> Option<GlyphWork> {
+        std::mem::replace(&mut *self.glyph_work.lock().ok()?, work)
+    }
+
+    /// Draws or visits one glyph, unless the work of the run is used up.
+    fn place_glyph(&self, target: &mut GlyphTarget<'_>, path: &tiny_skia::Path, glyph: Transform, user: Transform) {
+        let fits = self
+            .glyph_work
+            .lock()
+            .is_ok_and(|mut work| work.as_mut().is_none_or(|work| work.take(path, glyph)));
+        if fits {
+            target.glyph(path, glyph, user);
         }
     }
 
@@ -1902,7 +1923,7 @@ impl TextRasterizer {
                     let py = y_cursor + y_offset + paint_origin_dy + rise_y;
                     let glyph_transform = combined_base.pre_translate(px, py).pre_scale(scale * h_scale, scale);
 
-                    target.glyph(&path, glyph_transform, base_transform);
+                    self.place_glyph(target, &path, glyph_transform, base_transform);
                 }
             } else {
                 // FALLBACK PATH: If primary font fails, use the cluster offset to find the original character
@@ -1955,7 +1976,7 @@ impl TextRasterizer {
                                     let cjk_transform = combined_base
                                         .pre_translate(px, py)
                                         .pre_scale(cjk_scale * h_scale, cjk_scale);
-                                    target.glyph(&cjk_path, cjk_transform, base_transform);
+                                    self.place_glyph(target, &cjk_path, cjk_transform, base_transform);
                                     has_outline = true;
 
                                     if let Some(adv) = cjk_face.glyph_hor_advance(cjk_glyph_id)
@@ -1980,7 +2001,7 @@ impl TextRasterizer {
                             let px = (x_cursor + x_offset + paint_origin_dx) * h_scale + rise_x;
                             let py = y_cursor + y_offset + paint_origin_dy + rise_y;
                             let transform = combined_base.pre_translate(px, py).pre_scale(scale * h_scale, scale);
-                            target.glyph(&path, transform, base_transform);
+                            self.place_glyph(target, &path, transform, base_transform);
                         }
                     }
                     let reason = if glyph_id == 0 {
@@ -2173,7 +2194,7 @@ impl TextRasterizer {
                         let px = (x_cursor + paint_origin_dx) * h_scale + rise_x;
                         let py = y_cursor + paint_origin_dy + rise_y;
                         let glyph_transform = combined_base.pre_translate(px, py).pre_scale(scale * h_scale, scale);
-                        target.glyph(&path, glyph_transform, base_transform);
+                        self.place_glyph(target, &path, glyph_transform, base_transform);
                     }
                 }
             }
@@ -2341,7 +2362,7 @@ impl TextRasterizer {
                         let px = (x_cursor + paint_origin_dx) * h_scale + rise_x;
                         let py = y_cursor + paint_origin_dy + rise_y;
                         let glyph_transform = combined_base.pre_translate(px, py).pre_scale(scale * h_scale, scale);
-                        target.glyph(&path, glyph_transform, base_transform);
+                        self.place_glyph(target, &path, glyph_transform, base_transform);
                         glyphs_painted += 1;
                     }
                 }
@@ -2432,7 +2453,7 @@ impl TextRasterizer {
                 if let Some(rect) = tiny_skia::Rect::from_xywh(x_cursor, 0.0, char_width * 0.8, font_size * 0.8) {
                     pb.push_rect(rect);
                     if let Some(path) = pb.finish() {
-                        target.glyph(&path, transform, base_transform);
+                        self.place_glyph(target, &path, transform, base_transform);
                     }
                 }
             }

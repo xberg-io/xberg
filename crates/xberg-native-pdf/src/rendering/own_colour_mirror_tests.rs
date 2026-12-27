@@ -138,5 +138,5 @@ fn a_render_over_its_work_limit_is_refused() {
 
     let refused = render(19 * PLANE).err().expect("twenty paints walk twenty planes");
     assert!(refused.to_string().contains("render_work"), "{refused}");
-    assert_eq!(render(22 * PLANE).expect("within the limit").width, 139);
+    assert_eq!(render(40 * PLANE).expect("within the limit").width, 139);
 }

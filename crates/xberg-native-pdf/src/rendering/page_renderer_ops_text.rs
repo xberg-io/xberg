@@ -1,5 +1,6 @@
 //! Text operator arms (`BT`, `ET`, `Td`, `TD`, `T*`, `Tf`, `Tj`, `'`, `TJ`, `"`) of the operator loop.
 
+use super::page_renderer_work::is_blended;
 use super::*;
 use crate::content::operators::TextElement;
 
@@ -13,6 +14,7 @@ impl PageRenderer {
         // outline) is treated as degenerate and leaves the clip
         // unchanged rather than collapsing it to empty. ~keep
         if let Some(scratch) = st.text_clip_accum.take() {
+            self.charge_canvas(scratch.width(), scratch.height(), false);
             let has_coverage = scratch.data().as_chunks::<4>().0.iter().any(|px| px[3] != 0);
             if has_coverage {
                 let text_mask = tiny_skia::Mask::from_pixmap(scratch.as_ref(), tiny_skia::MaskType::Alpha);
@@ -116,7 +118,12 @@ impl PageRenderer {
             return Ok(());
         }
         let advance = if st.excluded_layer_depth == 0 {
-            self.paint_text_run(pixmap, st, env, run, trace_label, contrast_literal)?
+            let gs = st.gs_stack.current();
+            let blended = is_blended(gs);
+            let outer = self.start_glyphs(pixmap, gs, combine_transforms(env.base_transform, &gs.ctm));
+            let advance = self.paint_text_run(pixmap, st, env, run, trace_label, contrast_literal);
+            self.charge_glyphs(pixmap, blended, outer);
+            advance?
         } else {
             self.measure_text_run(run, st.gs_stack.current())
         };
@@ -205,6 +212,7 @@ impl PageRenderer {
                 .then(|| self.text_paint_bounds(pixmap, run, coverage_paint))
                 .flatten();
             let soft_mask = self.paint_mask_snapshots(pixmap, gs, bounds)?;
+            self.charge_canvas(pixmap.width(), pixmap.height(), false);
             let mut scratch = Pixmap::new(pixmap.width(), pixmap.height());
             let advance = match scratch.as_mut() {
                 Some(scratch) => Some(self.draw_text(scratch, run, coverage_paint, None)?),
