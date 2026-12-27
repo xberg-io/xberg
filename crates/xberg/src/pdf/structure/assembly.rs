@@ -930,7 +930,16 @@ fn paragraph_is_covered_and_carried_by_table(
         && table_carries_every_token(text, &coverage.table)
         && paragraph_line_texts(paragraph, text, hyphen_witnesses)
             .iter()
-            .all(|line| line_is_carried_by_rows(line, &coverage.rows, &coverage.row_cells, &coverage.row_cell_tokens))
+            .enumerate()
+            .all(|(index, line)| {
+                line_is_carried_by_rows_oriented(
+                    line,
+                    &coverage.rows,
+                    &coverage.row_cells,
+                    &coverage.row_cell_tokens,
+                    paragraph.lines.get(index).is_none_or(line_is_horizontal),
+                )
+            })
 }
 
 type TokenCounts = std::collections::HashMap<String, usize>;
@@ -1091,11 +1100,32 @@ fn token_counts_within(inner: &TokenCounts, outer: &TokenCounts) -> bool {
 /// flattened onto one line). A line with no token is carried. A cell spanning rows printed
 /// level with another row is not carried and its line is kept: a duplicated line is harmless
 /// where a line suppressed on another row's cell can be lost. ~keep
+#[cfg(test)]
 fn line_is_carried_by_rows(
     line: &str,
     rows: &[TokenCounts],
     row_cells: &[Vec<TokenCounts>],
     row_cell_tokens: &[Vec<Vec<String>>],
+) -> bool {
+    line_is_carried_by_rows_oriented(line, rows, row_cells, row_cell_tokens, true)
+}
+
+/// Whether a line's segments run horizontally in the page frame, as table rows do. A turned
+/// label beside the grid whose words stand inside a cell is not part of that cell. ~keep
+fn line_is_horizontal(line: &PdfLine) -> bool {
+    !line.segments.is_empty()
+        && line.segments.iter().all(|segment| {
+            let angle = segment.rotation_degrees.rem_euclid(180.0);
+            angle.is_finite() && (angle <= 1.0 || angle >= 179.0)
+        })
+}
+
+fn line_is_carried_by_rows_oriented(
+    line: &str,
+    rows: &[TokenCounts],
+    row_cells: &[Vec<TokenCounts>],
+    row_cell_tokens: &[Vec<Vec<String>>],
+    horizontal: bool,
 ) -> bool {
     let line_tokens = table_coverage_tokens(line);
     let line_counts = token_counts([line]);
@@ -1111,7 +1141,7 @@ fn line_is_carried_by_rows(
                             || token_counts_within(cell, &line_counts)
                     })
             }) || row_cell_tokens.get(index).is_some_and(|cells| {
-                line_is_inside_a_cell(&line_tokens, cells) || line_spans_cells(&line_tokens, cells)
+                (horizontal && line_is_inside_a_cell(&line_tokens, cells)) || line_spans_cells(&line_tokens, cells)
             }))
     }) || (0..rows.len()).any(|start| {
         let mut joined = TokenCounts::new();
@@ -9033,6 +9063,21 @@ mod tests {
             "nord".to_string(),
         ]]];
         assert!(line_is_carried_by_rows("Ecole du nord", &[row], &cells, &tokens));
+    }
+
+    #[test]
+    fn a_turned_label_whose_words_stand_in_one_cell_is_not_carried_by_the_row() {
+        let row = token_counts(["Early crew total"]);
+        let cells = vec![vec![token_counts(["Early crew total"])]];
+        let tokens = vec![vec![vec!["early".to_string(), "crew".to_string(), "total".to_string()]]];
+        assert!(line_is_carried_by_rows("Early crew", &[row.clone()], &cells, &tokens));
+        assert!(!line_is_carried_by_rows_oriented(
+            "Early crew",
+            &[row],
+            &cells,
+            &tokens,
+            false
+        ));
     }
 
     /// A line the table splits across two cells is carried when its words run in order through
