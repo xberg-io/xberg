@@ -300,6 +300,33 @@ fn should_send_a_table_with_variable_width_rows_to_ocr() {
     assert!(decision.fallback, "variable-width count rows must reach OCR");
 }
 
+/// A bullet or degree sign touching a word is a sign at the word edge, not a damaged word. ~keep
+#[test]
+fn should_keep_touching_signs_native() {
+    let thresholds = OcrQualityThresholds::default();
+    for count in [5usize, 6] {
+        let mut bullet = String::new();
+        let mut degree = String::new();
+        for row in 0..45 {
+            let row_text = format!("Part Il{:05}O-{}l valves B{}O", row * 7919 % 10007, row % 9, 10 + row);
+            if row < count {
+                bullet.push_str(&format!("\u{FFFD}{row_text}\n"));
+                degree.push_str(&format!("{row_text} 10\u{FFFD}\n"));
+            } else {
+                bullet.push_str(&format!("{row_text}\n"));
+                degree.push_str(&format!("{row_text} 10\n"));
+            }
+        }
+        for (kind, text) in [("bullet", bullet), ("degree", degree)] {
+            let stats = NativeTextStats::compute(&text, &thresholds);
+            assert_eq!(stats.isolated_garbage_char_count, 0, "{kind} {count}");
+            assert_eq!(stats.broken_word_count, 0, "{kind} {count}");
+            let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+            assert!(!decision.fallback, "touching {kind} signs stay native for {count} rows");
+        }
+    }
+}
+
 /// A punctuated unreadable cell is a lost word, even when a number follows it at line end. ~keep
 #[test]
 fn should_send_a_page_with_a_punctuated_cell_before_a_number_to_ocr() {

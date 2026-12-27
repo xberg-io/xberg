@@ -147,16 +147,19 @@ pub(crate) fn evaluate_ocr_skip_gate(
         OcrGateOutcome::UseNative
     }
 }
-/// Count the single-marker runs, lost-glyph markers, marker runs and readable letters or digits
-/// in one word. ~keep
+/// Count the single-marker runs, lost-glyph markers, marker runs, readable letters or digits,
+/// interior single-marker runs and whether a marker run lies inside the word. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn word_marker_stats(word: &str) -> (usize, usize, usize, bool) {
+fn word_marker_stats(word: &str) -> (usize, usize, usize, bool, usize, bool) {
+    let chars: Vec<char> = word.chars().collect();
     let mut run = 0usize;
     let mut singles = 0usize;
     let mut markers = 0usize;
     let mut runs = 0usize;
     let mut readable = false;
-    for ch in word.chars() {
+    let mut interior_singles = 0usize;
+    let mut interior_markers = false;
+    for (at, &ch) in chars.iter().enumerate() {
         if super::super::unmapped_glyphs::is_lost_glyph(ch) {
             if run == 0 {
                 runs += 1;
@@ -165,6 +168,12 @@ fn word_marker_stats(word: &str) -> (usize, usize, usize, bool) {
             markers += 1;
         } else {
             readable |= ch.is_alphanumeric();
+            if run > 0 && at > run {
+                interior_markers = true;
+                if run == 1 {
+                    interior_singles += 1;
+                }
+            }
             if run == 1 {
                 singles += 1;
             }
@@ -174,7 +183,7 @@ fn word_marker_stats(word: &str) -> (usize, usize, usize, bool) {
     if run == 1 {
         singles += 1;
     }
-    (singles, markers, runs, readable)
+    (singles, markers, runs, readable, interior_singles, interior_markers)
 }
 
 /// Whether a token is a whole number such as a table count or page number. ~keep
@@ -296,13 +305,15 @@ fn word_garbage_counts(text: &str) -> (usize, usize, usize, usize, usize) {
         let line_readable = words.iter().any(|word| word.chars().any(char::is_alphanumeric));
         let shape = words.len();
         for (index, word) in words.iter().enumerate() {
-            let (singles, markers, runs, readable) = word_marker_stats(word);
+            let (_singles, markers, runs, readable, interior_singles, interior_markers) = word_marker_stats(word);
             if markers == 0 {
                 continue;
             }
             if readable {
-                isolated += singles;
-                broken_words += 1;
+                if interior_markers {
+                    isolated += interior_singles;
+                    broken_words += 1;
+                }
             } else if markers >= 2 {
                 let after_word = words
                     .get(index.wrapping_sub(1))
