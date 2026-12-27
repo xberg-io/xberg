@@ -60,22 +60,20 @@ pub fn heading_context(
             .find(|&start| start > byte_start && line_end.is_some_and(|end| start < end))
             .or_else(|| page_start_for_offset(byte_start, p))
     });
+    let mut cursor = entries.partition_point(|e| e.0 <= byte_start).checked_sub(1);
     let mut stack: Vec<HeadingLevel> = Vec::new();
-    for (offset, level, text, end) in entries {
-        if *offset > byte_start {
-            break;
-        }
+    while let Some(index) = cursor {
+        let (offset, level, text, end) = &entries[index];
         if page_start.is_some_and(|start| *offset < start && *end <= start) {
-            continue;
-        }
-        while stack.last().is_some_and(|h| h.level >= *level) {
-            stack.pop();
+            break;
         }
         stack.push(HeadingLevel {
             level: *level,
             text: text.clone(),
         });
+        cursor = entries[..index].iter().rposition(|e| e.1 < *level);
     }
+    stack.reverse();
     (!stack.is_empty()).then_some(HeadingContext { headings: stack })
 }
 
