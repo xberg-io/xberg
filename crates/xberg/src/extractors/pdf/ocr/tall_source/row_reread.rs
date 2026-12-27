@@ -1,5 +1,6 @@
 use super::{
-    ExtractedDocument, MAX_SOURCE_PIXELS, MIN_LIGHT_SAMPLE, OcrBackend, OcrConfig, Range, Source, certified_strip_lines,
+    ExtractedDocument, MAX_SOURCE_PIXELS, MIN_LIGHT_SAMPLE, OcrBackend, OcrConfig, Range, Source,
+    certified_strip_lines_in_frame,
 };
 use crate::ocr_receipt::OcrReadReceipt;
 use crate::types::{OcrBoundingGeometry, OcrElementLevel};
@@ -213,7 +214,7 @@ pub(super) async fn reread(
         if !read_config.admit_optional_read() {
             return Ok(None);
         }
-        let read = backend.process_image_owned(bytes::Bytes::from(png), read_config).await;
+        let read = backend.process_page(bytes::Bytes::from(png), read_config).await;
         if cancelled() || matches!(read, Err(crate::XbergError::Cancelled)) {
             return Err(crate::XbergError::Cancelled);
         }
@@ -224,7 +225,9 @@ pub(super) async fn reread(
                 return Ok(None);
             }
         };
-        if !certified_strip_lines(&read, source.width, &rows, ink) {
+        let size = read.processed_size;
+        let read = read.document;
+        if !certified_strip_lines_in_frame(&read, size, source.width, &rows, ink) {
             return Ok(None);
         }
         if index < 2
@@ -295,6 +298,26 @@ fn joined_line(first: &str, second: &str, combined: &str, inserted_letters: usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strip_certification_uses_the_typed_frame() {
+        let mut read = crate::plugins::OcrPageRead::from(report(22, &[("line", 1, 20, 8)]));
+        read.document.metadata.additional.clear();
+        assert!(certified_strip_lines_in_frame(
+            &read.document,
+            read.processed_size,
+            32,
+            &(0..22),
+            &[8..14],
+        ));
+        assert!(!certified_strip_lines_in_frame(
+            &read.document,
+            Some((32, 38)),
+            32,
+            &(0..22),
+            &[8..14],
+        ));
+    }
 
     struct LayoutBackend(Arc<std::sync::Mutex<Vec<i32>>>);
 

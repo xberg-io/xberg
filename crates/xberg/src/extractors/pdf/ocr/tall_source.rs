@@ -645,10 +645,26 @@ async fn recover(
 }
 
 fn certified_strip_lines(result: &ExtractedDocument, width: u32, strip: &Range<u32>, ink: &[Range<u32>]) -> bool {
+    certified_strip_lines_in_frame(
+        result,
+        OcrReadReceipt::from_metadata(&result.metadata).processed_size,
+        width,
+        strip,
+        ink,
+    )
+}
+
+fn certified_strip_lines_in_frame(
+    result: &ExtractedDocument,
+    processed_size: Option<(u32, u32)>,
+    width: u32,
+    strip: &Range<u32>,
+    ink: &[Range<u32>],
+) -> bool {
     use crate::types::{OcrBoundingGeometry, OcrElementLevel};
 
     let height = strip.end - strip.start;
-    if OcrReadReceipt::from_metadata(&result.metadata).processed_size != Some((width, height)) {
+    if processed_size != Some((width, height)) {
         return false;
     }
     let elements = &result.ocr_elements;
