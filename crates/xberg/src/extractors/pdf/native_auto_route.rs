@@ -630,7 +630,7 @@ async fn read_whole_document(
         path,
         PageOcrLayoutContext {
             pages: layout_pages,
-            #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+            #[cfg(feature = "layout-detection")]
             rendered_layout_pages: std::mem::take(route.layout.rendered_pages),
             hints,
         },
@@ -664,7 +664,7 @@ fn whole_read_hints(route: &OcrRouteInputs<'_>, gate: &AutoGate, native_text: &s
         hints.native_page_layers =
             ocr::layers_without_refused(hints.native_page_layers.take(), &gate.refused_layer_pages);
         // Set only for a one-page document, so a refused page is that page. ~keep
-        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         {
             hints.single_native_type0_page = None;
         }
@@ -1553,7 +1553,6 @@ mod outlined_pages_tests {
 
 #[cfg(all(
     test,
-    feature = "pdf",
     feature = "ocr",
     feature = "tokio-runtime",
     not(target_arch = "wasm32")

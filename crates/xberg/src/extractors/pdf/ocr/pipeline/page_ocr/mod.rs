@@ -23,11 +23,9 @@ use super::super::column_retry;
 // Each import carries the gate its module declaration has in `extractors/pdf/ocr/mod.rs`:
 // `page_ocr` also compiles on the `ocr-pipeline`-only legs, where the `ocr`-gated helpers are
 // absent, so a single gate here would name modules that do not exist there. ~keep
-#[cfg(feature = "pdf")]
 use super::super::half_turn;
 #[cfg(all(
     feature = "ocr",
-    feature = "pdf",
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
 ))]
@@ -37,7 +35,7 @@ use super::super::{caption_conversion, layer_token_recovery, number_recovery, sy
 use super::super::{document, rendering, strip_embedded_gfm_tables, symbol_noise_lines};
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 use super::super::{hidden_layer, native_word_coverage, orientation_retry, read_reuse};
-#[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+#[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
 use super::stored_scan_retry;
 use super::{DetachedOcrPage, OcrPageNoiseVerdict, OcrReadEvidence, OcrRunResult, PageOcrHints, RunPageParagraphs};
 
@@ -76,7 +74,7 @@ pub(super) struct PageOcrContext<'a> {
     page_index_offset: usize,
     detached_page: Option<DetachedOcrPage<'a>>,
     xobject_document: Option<&'a xberg_native_pdf::PdfDocument>,
-    #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+    #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
     stored_scan: Option<&'a stored_scan_retry::StoredScan>,
     has_stored_scan: bool,
     has_layout_detections: bool,
@@ -95,51 +93,41 @@ pub(super) struct PageOcrContext<'a> {
     backend_confidence_semantics: crate::plugins::ConfidenceSemantics,
     backend_name: String,
     backend_confidence_scale: Option<f64>,
-    #[cfg(feature = "pdf")]
     orientation_handling: crate::plugins::PageOrientationHandling,
-    #[cfg(feature = "pdf")]
     page_margins: crate::pdf::native::text::PageMarginFractions,
     #[cfg(all(
         feature = "ocr",
-        feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
     tall_source_unsupported: Option<&'static str>,
     #[cfg(all(
         feature = "ocr",
-        feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
     try_tall_source: bool,
     #[cfg(all(
         feature = "ocr",
-        feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
     tall_ordered_primary: Option<tall_source::augmentation::PrimaryProof>,
     preprocessing_render_dpi: Option<i32>,
     capture_rasters: bool,
-    #[cfg(feature = "pdf")]
     lazy_pdf_render_state: Option<rendering::FullPdfRenderState>,
     lazy_pdf_page_count: usize,
     batch_size: usize,
     total_pages: usize,
     progress_total_pages: usize,
-    #[cfg(feature = "pdf")]
     external_image_page_geometry: Option<rendering::PreRenderedPageGeometry>,
-    #[cfg(feature = "pdf")]
     fallback_pdf_state: Option<Option<xberg_native_pdf::PdfDocument>>,
     /// How every open of the source bytes that backs `fallback_pdf_state` and the rendered-page
     /// geometry authenticates; derived once so no site can drop the configured passwords.
-    #[cfg(feature = "pdf")]
     page_reopen: crate::pdf::native::PdfReopen,
 
     // Per-page OCR output and the evidence that decides whether to keep it.
     #[cfg(all(
-        feature = "pdf",
         feature = "ocr",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -156,7 +144,6 @@ pub(super) struct PageOcrContext<'a> {
     paint_work: hidden_layer::PreviewWorkBudget,
     rejected_pages: Vec<bool>,
     #[cfg(all(
-        feature = "pdf",
         feature = "ocr",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -179,11 +166,9 @@ pub(super) struct PageOcrContext<'a> {
     ordered_layout_pages: Vec<bool>,
     page_ocr_scales: Vec<Option<(f32, f32)>>,
     detached_page_scales: Vec<Option<(f32, f32)>>,
-    #[cfg(feature = "pdf")]
     paragraph_rasters: Vec<Option<(u32, u32)>>,
     /// Per page, the turn in degrees (0, 90, 180 or 270) that brings the text of its raster upright
     /// (see `half_turn::read_turn`).
-    #[cfg(feature = "pdf")]
     page_turns: Vec<u16>,
     public_ocr_pages: ahash::AHashMap<u32, crate::types::internal::InternalDocument>,
     ocr_page_heights: Vec<f32>,
@@ -193,7 +178,7 @@ pub(super) struct PageOcrContext<'a> {
     caption: Option<caption_conversion::CaptionRewrite>,
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     capture_caption: bool,
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     detached_table_pair: bool,
     #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
     collected_table_grids: Vec<crate::types::internal::table_grid::TableGridSidecar>,
@@ -201,42 +186,37 @@ pub(super) struct PageOcrContext<'a> {
     orientation_retry: Option<std::sync::Arc<orientation_retry::OrientationRetry>>,
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     matched_layer_occurrences: Option<document::MatchedLayerOccurrences>,
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     complete_native_words: bool,
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     native_ink_owned: bool,
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     native_placed_words: std::collections::HashSet<String>,
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     hidden_layer_alignment: Option<f64>,
-    #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     tall_source_used: bool,
-    #[cfg(feature = "pdf")]
     retained_hocr_read: Option<crate::types::formats::RetainedHocrRead>,
     #[cfg(all(
         test,
-        feature = "pdf",
         feature = "ocr",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
     region_replay_raster: Option<(u32, u32, usize)>,
     #[cfg(all(
-        feature = "pdf",
         feature = "ocr",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
     number_recovered_pages: Vec<bool>,
     #[cfg(all(
-        feature = "pdf",
         feature = "ocr",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
     number_recovery: std::sync::Arc<number_recovery::Run>,
     #[cfg(all(
-        feature = "pdf",
         feature = "ocr",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -255,9 +235,7 @@ pub(super) struct PageOcrContext<'a> {
     ocr_confidence_by_page: ahash::AHashMap<u32, crate::types::page::PageOcrConfidence>,
     captured_rasters: Vec<crate::types::ExtractedImage>,
     preprocessing_by_page: ahash::AHashMap<u32, crate::types::ImagePreprocessingMetadata>,
-    #[cfg(feature = "pdf")]
     image_fallback_warnings: Vec<crate::types::ProcessingWarning>,
-    #[cfg(feature = "pdf")]
     xobject_recovery_budget: crate::extractors::security::SecurityBudget,
     page_backend_errors: Vec<crate::XbergError>,
     page_failure_warnings: Vec<crate::types::ProcessingWarning>,
@@ -265,11 +243,8 @@ pub(super) struct PageOcrContext<'a> {
     page_failures: Vec<crate::types::OcrPageFailure>,
     pages_with_empty_xobject_retry: Vec<u32>,
     pages_with_recovered_xobject_payload: Vec<bool>,
-    #[cfg(feature = "pdf")]
     margin_filter_warnings: Vec<crate::types::ProcessingWarning>,
-    #[cfg(feature = "pdf")]
     render_warnings: Vec<crate::types::ProcessingWarning>,
-    #[cfg(feature = "pdf")]
     raster_dpis: rendering::PageRasterDpis,
     backend_page_warnings: Vec<crate::types::ProcessingWarning>,
     recognition_noise_warnings: Vec<crate::types::ProcessingWarning>,
@@ -314,7 +289,7 @@ pub(super) async fn run<'a>(
         setup::PageOcrStart::Pages(context) => {
             // Held until the pages are assembled: a time limit that passes in between must still
             // find the loop, or the pages already read are dropped. ~keep
-            #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
             let _page_loop = super::document_page_loop_token(config, content, detached_page.is_some())
                 .map(crate::cancellation::CancellationToken::enter_page_loop);
             let (context, band_redrawn_rows) = context.run_batches().await?;
@@ -329,7 +304,7 @@ pub(super) struct RenderedBatch<'a> {
     pub(super) slice: Option<std::borrow::Cow<'a, [image::DynamicImage]>>,
     pub(super) encoded: Vec<super::super::rendering::EncodedPage>,
     /// Admits the rasters this batch rendered, until the batch is dropped.
-    #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     pub(super) _page_permits: crate::extractors::pdf::ocr::page_permits::PageHold,
 }
 
@@ -344,7 +319,7 @@ pub(super) struct BatchReads {
     /// Run positions of the pages whose read found no text and whose embedded images the time limit
     /// left unread.
     #[cfg_attr(
-        not(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32"))),
+        not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))),
         allow(dead_code)
     )]
     pub(super) unrecovered_at_limit: Vec<usize>,
@@ -356,14 +331,12 @@ pub(super) struct BatchReads {
     ))]
     pub(super) column_orders: Vec<Option<column_retry::LineOrder>>,
     #[cfg(all(
-        feature = "pdf",
         feature = "ocr",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
     pub(super) detached_frames: Vec<bool>,
     #[cfg(all(
-        feature = "pdf",
         feature = "ocr",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")

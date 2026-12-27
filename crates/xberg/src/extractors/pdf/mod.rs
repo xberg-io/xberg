@@ -12,17 +12,16 @@ mod extraction;
 mod ink_probe;
 #[cfg(feature = "layout-detection")]
 mod layout_hints;
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 mod layout_runner;
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod loses_whole_read_tests;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 mod mixed_tables;
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 mod native_auto_route;
-#[cfg(feature = "pdf")]
 mod native_finalize;
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 mod native_routing;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 mod picture_layer;
@@ -30,7 +29,6 @@ mod picture_layer;
 mod read_page_tables;
 #[cfg(all(
     test,
-    feature = "pdf",
     feature = "layout-detection",
     feature = "tokio-runtime",
     any(feature = "ocr", feature = "ocr-pipeline")
@@ -42,18 +40,18 @@ mod reopen_password_tests;
 mod unreadable_script;
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod whole_document_hints_tests;
-#[cfg(all(test, feature = "pdf", feature = "layout-detection", feature = "tokio-runtime"))]
+#[cfg(all(test, feature = "layout-detection", feature = "tokio-runtime"))]
 pub(crate) use layout_runner::inherit_test_selected_page_detections;
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use native_auto_route::layer_holds_no_text;
 pub(crate) mod ocr;
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 mod outline_ocr;
 mod page_model;
 mod pages;
-#[cfg(all(feature = "pdf", feature = "pdf-pdfium", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "pdf-pdfium", not(target_arch = "wasm32")))]
 mod pdfium_engine;
-#[cfg(all(feature = "pdf", feature = "pdf-pdfium", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "pdf-pdfium", not(target_arch = "wasm32")))]
 pub(crate) use pdfium_engine::probe_binding as probe_pdfium_binding;
 mod policy;
 #[cfg(feature = "layout-detection")]
@@ -61,7 +59,6 @@ pub(crate) mod reading_order;
 mod reconcile;
 #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
 mod region_vlm;
-#[cfg(feature = "pdf")]
 pub(crate) mod rotation;
 mod unmapped_glyphs;
 
@@ -82,7 +79,6 @@ use extraction::extract_all_from_native_document;
 use mixed_tables::merge_mixed_ocr_tables;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use page_model::WholePageOcr;
-#[cfg(feature = "pdf")]
 use page_model::{MarkdownLayout, NativeExtraction};
 use policy::OCR_MERGE_POLICY;
 #[cfg(all(test, feature = "liter-llm", feature = "layout-detection"))]
@@ -270,7 +266,7 @@ pub(crate) fn accepted_mixed_ocr_coordinate_frames(
 }
 
 /// [`enforce_page_limit_with`], taking the `xberg_native_pdf` count itself.
-#[cfg(all(feature = "pdf", any(test, all(feature = "pdf-pdfium", not(target_arch = "wasm32")))))]
+#[cfg(any(test, all(feature = "pdf-pdfium", not(target_arch = "wasm32"))))]
 fn enforce_page_limit(content: &PdfSource<'_>, config: &ExtractionConfig) -> Result<()> {
     enforce_page_limit_with(content, config, || native_page_count(content, config))
 }
@@ -298,7 +294,6 @@ fn enforce_page_limit(content: &PdfSource<'_>, config: &ExtractionConfig) -> Res
 ///
 /// `native_count` is supplied by the caller, so one that has already opened the document does
 /// not open it a second time to count it.
-#[cfg(feature = "pdf")]
 fn enforce_page_limit_with(
     content: &[u8],
     config: &ExtractionConfig,
@@ -347,13 +342,11 @@ use crate::plugins::registry::automatic_ocr_backend_is_registered;
 
 /// Whether the colour and font of each text run are read. The annotations live on the document
 /// structure, so nothing is read without it and a flat extraction stays as it is.
-#[cfg(feature = "pdf")]
 fn extracts_text_style(config: &ExtractionConfig) -> bool {
     config.include_document_structure
 }
 
 /// Whether `pdf_options.keep_white_text` keeps white text that sits on no painted content.
-#[cfg(feature = "pdf")]
 fn keeps_white_text(config: &ExtractionConfig) -> bool {
     config
         .pdf_options
@@ -363,7 +356,7 @@ fn keeps_white_text(config: &ExtractionConfig) -> bool {
 
 /// Page count via `xberg_native_pdf`. `None` when it cannot open or count the document,
 /// in which case the caller falls back to [`lopdf_page_count`].
-#[cfg(all(feature = "pdf", any(test, all(feature = "pdf-pdfium", not(target_arch = "wasm32")))))]
+#[cfg(any(test, all(feature = "pdf-pdfium", not(target_arch = "wasm32"))))]
 fn native_page_count(content: &PdfSource<'_>, config: &ExtractionConfig) -> Option<usize> {
     crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords_counting(
         content.to_shared(),
@@ -374,7 +367,6 @@ fn native_page_count(content: &PdfSource<'_>, config: &ExtractionConfig) -> Opti
 }
 
 /// The passwords `pdf_options.passwords` configures, in order.
-#[cfg(feature = "pdf")]
 pub(crate) fn configured_passwords(config: &ExtractionConfig) -> &[String] {
     config
         .pdf_options
@@ -385,14 +377,12 @@ pub(crate) fn configured_passwords(config: &ExtractionConfig) -> &[String] {
 
 /// The native document of one extraction, parsed before the layout pass so the page-limit gate,
 /// that pass and the native read share one parse. It is shared only while the layout pass runs.
-#[cfg(feature = "pdf")]
 struct PreopenedNativeDocument {
     result: Result<(std::sync::Arc<xberg_native_pdf::PdfDocument>, Option<TruncatedPages>)>,
 }
 
 /// Open the document, apply the page limit of the extraction and also return the page count the
 /// file had before it.
-#[cfg(feature = "pdf")]
 fn open_limited_native_document(
     content: bytes::Bytes,
     config: &ExtractionConfig,
@@ -414,7 +404,6 @@ fn open_limited_native_document(
 
 /// Open the document, count it with the configured passwords and enforce `max_pages`, returning
 /// the count before the page limit and the opened document for the main extraction to consume.
-#[cfg(feature = "pdf")]
 fn open_native_document_with_page_limit(
     content: bytes::Bytes,
     config: &ExtractionConfig,
@@ -430,7 +419,6 @@ fn open_native_document_with_page_limit(
 
 /// Page count via `lopdf`, for documents `xberg_native_pdf` could not open or count. Each stream
 /// lopdf decodes while loading is bounded as the native engine's are.
-#[cfg(feature = "pdf")]
 fn lopdf_page_count(content: &[u8], config: &ExtractionConfig) -> Option<usize> {
     let limits = crate::pdf::native::limits::config_native_limits(config);
     let options = lopdf::LoadOptions::with_max_decompressed_size(limits.max_decompressed_size);
@@ -440,7 +428,6 @@ fn lopdf_page_count(content: &[u8], config: &ExtractionConfig) -> Option<usize> 
     Some(document.get_pages().len()).filter(|&count| count > 0)
 }
 
-#[cfg(feature = "pdf")]
 struct OutlineAndRevisionData {
     outline_entries: Vec<crate::pdf::bookmarks::PdfOutlineEntry>,
     bookmark_uris: Vec<crate::types::ExtractedUri>,
@@ -453,7 +440,6 @@ struct OutlineAndRevisionData {
 /// It runs on every document rather than behind a raw-byte scan for `/Outlines` or `/Prev`:
 /// both reads stop at the catalog and the trailer chain, while the scan read every byte of a
 /// mapped file and so kept all of it resident. ~keep
-#[cfg(feature = "pdf")]
 fn extract_outline_and_revision_data(
     document: &xberg_native_pdf::PdfDocument,
     page_limit: Option<usize>,
@@ -472,13 +458,11 @@ fn extract_outline_and_revision_data(
 /// A cancelled extraction fails inside the native engine and the stages above it with their own
 /// errors, or those stages fall back and succeed without the content they could not read. Either
 /// way, report the cancellation.
-#[cfg(feature = "pdf")]
 fn report_cancellation<T>(result: Result<T>, config: &ExtractionConfig) -> Result<T> {
     ensure_pdf_not_cancelled(config)?;
     result
 }
 
-#[cfg(feature = "pdf")]
 fn pdf_page_limit(config: &ExtractionConfig) -> Option<usize> {
     config
         .runtime
@@ -488,10 +472,7 @@ fn pdf_page_limit(config: &ExtractionConfig) -> Option<usize> {
 }
 
 /// The passwords and page limit every reopen of the source bytes applies.
-#[cfg(all(
-    feature = "pdf",
-    any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
-))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
 fn pdf_reopen(config: &ExtractionConfig) -> crate::pdf::native::PdfReopen {
     crate::pdf::native::PdfReopen {
         passwords: config
@@ -509,10 +490,7 @@ fn pdf_reopen(config: &ExtractionConfig) -> crate::pdf::native::PdfReopen {
 ///
 /// `None` without a document, and under settings that change what a page reads as: the probes and
 /// renderers read a document with neither, so each of them keeps a parse of its own.
-#[cfg(all(
-    feature = "pdf",
-    any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
-))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
 fn config_with_shared_document(
     config: &ExtractionConfig,
     document: Option<&std::sync::Arc<xberg_native_pdf::PdfDocument>>,
@@ -523,14 +501,12 @@ fn config_with_shared_document(
     Some(shared)
 }
 
-#[cfg(feature = "pdf")]
 #[derive(Clone, Copy)]
 struct TruncatedPages {
     limit: usize,
     total: usize,
 }
 
-#[cfg(feature = "pdf")]
 fn limit_native_pages(doc: &mut xberg_native_pdf::PdfDocument, limit: Option<usize>) -> Result<Option<TruncatedPages>> {
     match limit {
         Some(limit) => doc
@@ -541,7 +517,6 @@ fn limit_native_pages(doc: &mut xberg_native_pdf::PdfDocument, limit: Option<usi
     }
 }
 
-#[cfg(feature = "pdf")]
 fn prefix_warning(limit: usize, total: usize) -> crate::types::ProcessingWarning {
     let first_skipped = limit + 1;
     let skipped = if first_skipped == total {
@@ -555,21 +530,16 @@ fn prefix_warning(limit: usize, total: usize) -> crate::types::ProcessingWarning
     }
 }
 
-#[cfg(feature = "pdf")]
 struct NativeBlockingOutput {
     source: bytes::Bytes,
     /// The parsed document, for the reopens that follow the native read.
-    #[cfg(all(
-        feature = "pdf",
-        any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
-    ))]
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
     shared_document: Option<std::sync::Arc<xberg_native_pdf::PdfDocument>>,
     truncated_pages: Option<TruncatedPages>,
     #[cfg(feature = "tokio-runtime")]
     attachments: crate::pdf::embedded_files::AttachmentSources,
     extraction: NativeExtraction,
     #[cfg(all(
-        feature = "pdf",
         feature = "ocr",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -591,7 +561,7 @@ struct NativeBlockingOutput {
 /// The pages it did read are the result. The pages after it are unread, not pages without a text
 /// layer, so no OCR route may take them for scans: with the stop in force it would read none of
 /// them and fail the call, losing the pages already read.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn native_text_stopped_by_time_limit(config: &ExtractionConfig) -> bool {
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     {
@@ -608,12 +578,11 @@ fn native_text_stopped_by_time_limit(config: &ExtractionConfig) -> bool {
     }
 }
 
-#[cfg(feature = "pdf")]
 fn ensure_pdf_not_cancelled(config: &ExtractionConfig) -> Result<()> {
     crate::cancellation::check_cancelled(config.runtime.cancel_token.as_ref())
 }
 
-#[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 async fn spawn_pdf_blocking<F, T>(work: F) -> Result<T>
 where
     F: FnOnce() -> Result<T> + Send + 'static,
@@ -624,7 +593,7 @@ where
         .map_err(crate::core::runtime::join_error)?
 }
 
-#[cfg(all(feature = "pdf", any(not(feature = "tokio-runtime"), target_arch = "wasm32")))]
+#[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
 async fn spawn_pdf_blocking<F, T>(work: F) -> Result<T>
 where
     F: FnOnce() -> Result<T>,
@@ -632,7 +601,6 @@ where
     work()
 }
 
-#[cfg(feature = "pdf")]
 #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
 pub(crate) fn check_pdf_blocking_stop(token: Option<&crate::cancellation::CancellationToken>) -> Result<()> {
     let Some(token) = token else {
@@ -650,11 +618,11 @@ pub(crate) fn check_pdf_blocking_stop(token: Option<&crate::cancellation::Cancel
     Ok(())
 }
 
-#[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
 const BLOCKING_STOP_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 
-#[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
 enum BlockingThreadOutcome<T> {
     Completed(Result<T>),
@@ -669,7 +637,7 @@ enum BlockingThreadOutcome<T> {
 /// own named thread rather than Tokio's blocking pool: an uncooperative hook or renderer cannot
 /// be cancelled in Rust, and a detached thread must not hold up runtime teardown after the caller
 /// has already returned. The thread detaches; its result is dropped if the caller stopped waiting.
-#[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
 pub(crate) async fn spawn_pdf_blocking_until_stopped<F, T>(
     token: Option<&crate::cancellation::CancellationToken>,
@@ -721,7 +689,7 @@ where
     }
 }
 
-#[cfg(all(feature = "pdf", any(not(feature = "tokio-runtime"), target_arch = "wasm32")))]
+#[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
 #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
 pub(crate) async fn spawn_pdf_blocking_until_stopped<F, T>(
     token: Option<&crate::cancellation::CancellationToken>,
@@ -757,7 +725,6 @@ impl std::ops::Deref for PdfSource<'_> {
     }
 }
 
-#[cfg(feature = "pdf")]
 impl<'a> PdfSource<'a> {
     /// A shared handle on the bytes, copying only a source that has no shared buffer yet.
     fn to_shared(&self) -> bytes::Bytes {
@@ -792,7 +759,7 @@ impl<'a> From<&'a [u8]> for PdfSource<'a> {
 async fn load_pdf_source(path: &Path) -> Result<bytes::Bytes> {
     let open = |path: &Path| -> Result<bytes::Bytes> {
         let file = crate::core::io::open_file_bytes(path)?;
-        #[cfg(all(test, feature = "pdf"))]
+        #[cfg(test)]
         source_mapping_tests::record_loaded(&file);
         Ok(file.into_bytes())
     };
@@ -838,7 +805,7 @@ fn detach_from_source(document: &mut InternalDocument, source: &std::ops::Range<
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "tokio-runtime"))]
+#[cfg(feature = "tokio-runtime")]
 fn may_have_embedded_files(document: &xberg_native_pdf::PdfDocument) -> bool {
     if document.is_encrypted() || !document.has_unrecovered_catalog() {
         return true;
@@ -861,7 +828,6 @@ fn may_have_embedded_files(document: &xberg_native_pdf::PdfDocument) -> bool {
         .unwrap_or(true)
 }
 
-#[cfg(feature = "pdf")]
 struct NativeBlockingInput {
     content: bytes::Bytes,
     config: ExtractionConfig,
@@ -878,7 +844,6 @@ struct NativeBlockingInput {
     preopened_native: Option<PreopenedNativeDocument>,
 }
 
-#[cfg(feature = "pdf")]
 fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingOutput> {
     let NativeBlockingInput {
         content,
@@ -936,7 +901,6 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
         Vec::new()
     };
     #[cfg(all(
-        feature = "pdf",
         feature = "ocr",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -949,7 +913,6 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
         &outline_entries,
         truncated_pages.is_some(),
         #[cfg(all(
-            feature = "pdf",
             feature = "ocr",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
@@ -971,10 +934,7 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
 
     Ok(NativeBlockingOutput {
         source: native_document.doc.source_bytes().clone(),
-        #[cfg(all(
-            feature = "pdf",
-            any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
-        ))]
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
         shared_document: (!keeps_white_text(&config) && !extracts_text_style(&config))
             .then(|| std::sync::Arc::new(native_document.doc)),
         truncated_pages,
@@ -982,7 +942,6 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
         attachments,
         extraction,
         #[cfg(all(
-            feature = "pdf",
             feature = "ocr",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
@@ -1002,7 +961,6 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
 
 /// Opens the document ahead of the layout pass and the native read, so `max_pages` is checked
 /// before any per-page work.
-#[cfg(feature = "pdf")]
 async fn preopen_native_document(
     content: &PdfSource<'_>,
     config: &ExtractionConfig,
@@ -1013,7 +971,6 @@ async fn preopen_native_document(
 }
 
 /// Runs the layout pass over the Markdown rasters and then the native read, which consumes its hints.
-#[cfg(feature = "pdf")]
 async fn run_native_pass(
     content: &PdfSource<'_>,
     config: &ExtractionConfig,
@@ -1022,12 +979,12 @@ async fn run_native_pass(
     >,
     preopened_native: PreopenedNativeDocument,
 ) -> Result<(NativeBlockingOutput, MarkdownLayout)> {
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(feature = "layout-detection")]
     let layout_pass_config = config_with_shared_document(
         config,
         preopened_native.result.as_ref().ok().map(|(document, _)| document),
     );
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(feature = "layout-detection")]
     #[allow(unused_mut, unused_variables)]
     let (
         mut markdown_layout_images,
@@ -1047,7 +1004,7 @@ async fn run_native_pass(
     )
     .await;
     // The native read takes the document back, so no other handle on it may remain.
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(feature = "layout-detection")]
     drop(layout_pass_config);
 
     let blocking_content = content.to_shared();
@@ -1179,7 +1136,6 @@ fn append_flat_pdf_paragraphs(doc: &mut InternalDocument, text: &str, page: Opti
     }
 }
 
-#[cfg(feature = "pdf")]
 fn apply_extracted_pdf_metadata(
     metadata: &mut Metadata,
     extracted: crate::pdf::metadata::PdfExtractionMetadata,
@@ -1678,7 +1634,6 @@ type OcrLayoutGateDecisions = (Option<Vec<u32>>, Option<Vec<String>>);
 /// has an effective `/Rotate`; otherwise OCR reruns layout with normalized
 /// rasters. ~keep
 #[cfg(all(
-    feature = "pdf",
     feature = "layout-detection",
     any(feature = "ocr", feature = "ocr-pipeline")
 ))]
@@ -1698,7 +1653,6 @@ fn markdown_layout_reusable_for_ocr(
 /// displayed frame too (`displayed_page_dimensions`), so region VLM would match a region against
 /// native text in the unrotated one.
 #[cfg(all(
-    feature = "pdf",
     feature = "layout-detection",
     any(feature = "ocr", feature = "ocr-pipeline")
 ))]
@@ -1707,7 +1661,7 @@ fn markdown_layout_page_usable_for_native(rotation: u32) -> bool {
 }
 
 /// Convert gate decisions into the metadata representation.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn layout_gate_metadata(decisions: Option<&[crate::pdf::layout_gate::PageGateDecision]>) -> OcrLayoutGateDecisions {
     let Some(decisions) = decisions else {
         return (None, None);
@@ -1762,7 +1716,7 @@ async fn run_ocr_with_layout(
         PageOcrLayoutContext {
             pages: None,
             hints: page_ocr_hints,
-            #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+            #[cfg(feature = "layout-detection")]
             rendered_layout_pages: Vec::new(),
         },
         #[cfg(feature = "layout-detection")]
@@ -1779,14 +1733,13 @@ async fn run_ocr_with_layout(
 struct PageOcrLayoutContext<'a> {
     pages: Option<&'a crate::core::layout_pages::LayoutPageSelection>,
     hints: Option<ocr::PageOcrHints>,
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(feature = "layout-detection")]
     rendered_layout_pages: Vec<bool>,
 }
 
 /// What the layout pass ahead of OCR found. A field that is `None` leaves the caller's value as it
 /// was.
 #[cfg(all(
-    feature = "pdf",
     feature = "layout-detection",
     any(feature = "ocr", feature = "ocr-pipeline")
 ))]
@@ -1808,7 +1761,6 @@ struct OcrLayoutPass {
 
 /// Run layout detection for OCR. A failure is logged and reported as a warning.
 #[cfg(all(
-    feature = "pdf",
     feature = "layout-detection",
     any(feature = "ocr", feature = "ocr-pipeline")
 ))]
@@ -2061,23 +2013,23 @@ async fn run_ocr_with_layout_pages(
     let PageOcrLayoutContext {
         pages: layout_pages,
         hints: page_ocr_hints,
-        #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+        #[cfg(feature = "layout-detection")]
         mut rendered_layout_pages,
     } = context;
-    #[cfg(not(all(feature = "pdf", feature = "layout-detection")))]
+    #[cfg(not(feature = "layout-detection"))]
     let layout_warning = None;
 
-    #[cfg(not(all(feature = "pdf", feature = "layout-detection")))]
+    #[cfg(not(feature = "layout-detection"))]
     let layout_glyph_drop_warnings: Vec<crate::types::ProcessingWarning> = Vec::new();
 
-    #[cfg(not(all(feature = "pdf", feature = "layout-detection")))]
+    #[cfg(not(feature = "layout-detection"))]
     let ocr_layout_gate_decisions: OcrLayoutGateDecisions = (None, None);
 
     let _ = &layout_pages;
     #[cfg(feature = "layout-detection")]
     let mut layout_acceleration_override = precomputed_layout_acceleration_override;
 
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(feature = "layout-detection")]
     let layout_pass = if (precomputed_layout_detections.is_none() || precomputed_layout_images.is_none())
         && let Some(layout_config) = config.resolved_layout_config()
     {
@@ -2085,7 +2037,7 @@ async fn run_ocr_with_layout_pages(
     } else {
         OcrLayoutPass::default()
     };
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(feature = "layout-detection")]
     let OcrLayoutPass {
         layout: owned_layout,
         acceleration_override,
@@ -2095,14 +2047,14 @@ async fn run_ocr_with_layout_pages(
         glyph_drop_warnings,
         gate_decisions: ocr_layout_gate_decisions,
     } = layout_pass;
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(feature = "layout-detection")]
     #[cfg_attr(not(feature = "formula-recognition"), allow(unused_mut))]
     let mut layout_glyph_drop_warnings = glyph_drop_warnings;
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(feature = "layout-detection")]
     if let Some(replacement) = acceleration_override {
         layout_acceleration_override = replacement;
     }
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(feature = "layout-detection")]
     if let Some(pages) = rendered_pages {
         rendered_layout_pages = pages;
     }
@@ -2132,7 +2084,7 @@ async fn run_ocr_with_layout_pages(
     #[cfg(feature = "layout-detection")]
     let config = effective_config.as_ref();
 
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(feature = "layout-detection")]
     let page_ocr_hints = {
         let mut hints = page_ocr_hints;
         if prepared_layout_inputs.is_some() {
@@ -2152,7 +2104,6 @@ async fn run_ocr_with_layout_pages(
     #[cfg(all(
         paddle_ocr,
         feature = "ocr",
-        feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
@@ -2167,7 +2118,6 @@ async fn run_ocr_with_layout_pages(
     #[cfg(all(
         paddle_ocr,
         feature = "ocr",
-        feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
@@ -2175,7 +2125,6 @@ async fn run_ocr_with_layout_pages(
     #[cfg(all(
         paddle_ocr,
         feature = "ocr",
-        feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
@@ -2198,18 +2147,11 @@ async fn run_ocr_with_layout_pages(
     #[cfg(all(
         paddle_ocr,
         feature = "ocr",
-        feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
     let has_accepted_first_pass = accepted_first_pass.is_some();
-    #[cfg(not(all(
-        paddle_ocr,
-        feature = "ocr",
-        feature = "pdf",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    )))]
+    #[cfg(not(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
     let has_accepted_first_pass = false;
 
     if let Some(pipeline) = ocr_config.effective_pipeline()
@@ -2248,18 +2190,11 @@ async fn run_ocr_with_layout_pages(
         #[cfg(all(
             paddle_ocr,
             feature = "ocr",
-            feature = "pdf",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
         let first_pass = accepted_first_pass;
-        #[cfg(not(all(
-            paddle_ocr,
-            feature = "ocr",
-            feature = "pdf",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        )))]
+        #[cfg(not(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
         let first_pass: Option<_> = None;
         match first_pass {
             Some(output) => output,
@@ -2349,7 +2284,6 @@ fn formula_regions_in_reading_order(
 
 #[cfg(all(
     test,
-    feature = "pdf",
     feature = "layout-detection",
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
@@ -2358,7 +2292,6 @@ mod layout_page_selection_tests;
 
 #[cfg(all(
     test,
-    feature = "pdf",
     feature = "layout-detection",
     feature = "ocr",
     feature = "tokio-runtime",
@@ -3627,7 +3560,6 @@ fn insert_formula_document_element(doc: &mut InternalDocument, at: usize, mut el
 
 #[cfg(all(
     test,
-    feature = "pdf",
     feature = "layout-detection",
     feature = "ocr",
     feature = "formula-recognition",
@@ -3677,12 +3609,10 @@ fn hold_page_frame(config: &ExtractionConfig) -> Result<std::borrow::Cow<'_, Ext
 /// selected (see `plugins::registry::RendererRegistry`), so matching the
 /// renderer name here is the same test `derive_extraction_result` uses to
 /// decide which renderer runs — not a looser proxy for it.
-#[cfg(feature = "pdf")]
 fn wants_dot_output(config: &ExtractionConfig) -> bool {
     matches!(&config.output_format, crate::core::config::OutputFormat::Custom(name) if name == "dot")
 }
 
-#[cfg(feature = "pdf")]
 fn inline_image_ocr_enabled(config: &ExtractionConfig) -> bool {
     !config.effective_disable_ocr()
         && config
@@ -4244,7 +4174,7 @@ impl InternalDocumentExtractor for PdfExtractor {
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl crate::core::layout_pages::LayoutPagesExtractor for PdfExtractor {
@@ -4360,7 +4290,7 @@ impl PdfExtractor {
     /// `extract_core_native`: silently reusing `xberg_native_pdf` output under a caller's
     /// `PdfBackend::Pdfium` selection would produce a document the caller believes
     /// came from pdfium, which is worse than an error.
-    #[cfg(all(feature = "pdf", not(all(feature = "pdf-pdfium", not(target_arch = "wasm32")))))]
+    #[cfg(not(all(feature = "pdf-pdfium", not(target_arch = "wasm32"))))]
     async fn extract_core_pdfium(
         &self,
         _content: &[u8],
@@ -4390,7 +4320,7 @@ impl PdfExtractor {
     /// runtime concern -- see `pdfium_engine::bind_once` -- so this can still fail
     /// with an actionable `XbergError::MissingDependency` even though the feature
     /// compiled cleanly.
-    #[cfg(all(feature = "pdf", feature = "pdf-pdfium", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "pdf-pdfium", not(target_arch = "wasm32")))]
     async fn extract_core_pdfium(
         &self,
         content: &PdfSource<'_>,
@@ -4422,7 +4352,6 @@ impl PdfExtractor {
     }
 
     /// `preopened_native` is the document of a caller that had to open it first.
-    #[cfg(feature = "pdf")]
     async fn extract_core_native_with_layout_pages(
         &self,
         content: PdfSource<'_>,
@@ -4499,16 +4428,15 @@ impl PdfExtractor {
 
 #[cfg(all(
     test,
-    feature = "pdf",
     feature = "ocr",
     feature = "ocr-pipeline",
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
 ))]
 mod inline_background_tests;
-#[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
+#[cfg(all(test, feature = "tokio-runtime"))]
 mod source_mapping_tests;
-#[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
+#[cfg(all(test, feature = "tokio-runtime"))]
 mod style_reading_tests;
 #[cfg(test)]
 mod tests;
@@ -4517,7 +4445,6 @@ mod thin_layer_scan_tests;
 
 #[cfg(all(
     test,
-    feature = "pdf",
     any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
 ))]
 #[test]
@@ -4542,7 +4469,7 @@ fn a_reopen_of_the_source_keeps_the_limits_of_the_extraction() {
     assert!(limits.interrupt.expect("a token installs an interrupt")());
 }
 
-#[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
+#[cfg(all(test, feature = "tokio-runtime"))]
 #[test]
 fn recovered_catalog_without_names_keeps_attachment_compatibility() {
     use xberg_native_pdf::PdfDocument;
@@ -4570,7 +4497,7 @@ fn recovered_catalog_without_names_keeps_attachment_compatibility() {
     assert!(may_have_embedded_files(&recovered));
 }
 
-#[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
+#[cfg(all(test, feature = "tokio-runtime"))]
 #[test]
 fn name_tree_without_embedded_files_skips_attachment_parsing() {
     use lopdf::{Object, dictionary};
@@ -4600,7 +4527,7 @@ fn name_tree_without_embedded_files_skips_attachment_parsing() {
 
 /// One page of text whose catalog carries `/Outlines`, which sends it through the outline
 /// pass, and optionally a `/Names` → `/EmbeddedFiles` tree holding `attachment`.
-#[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
+#[cfg(all(test, feature = "tokio-runtime"))]
 fn outlined_pdf_with_attachment(attachment: Option<&[u8]>) -> Vec<u8> {
     use lopdf::{Object, Stream, dictionary};
 
@@ -4643,7 +4570,7 @@ fn outlined_pdf_with_attachment(attachment: Option<&[u8]>) -> Vec<u8> {
     bytes
 }
 
-#[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
+#[cfg(all(test, feature = "tokio-runtime"))]
 #[test]
 fn outlined_pdf_reports_whether_an_attachment_tree_exists() {
     let without = outlined_pdf_with_attachment(None);
@@ -4654,7 +4581,7 @@ fn outlined_pdf_reports_whether_an_attachment_tree_exists() {
     assert!(may_have_embedded_files(&open(with)));
 }
 
-#[cfg(all(test, feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[tokio::test]
 async fn outlined_pdf_keeps_its_attachment_after_the_outline_pass() {
     let config = ExtractionConfig {
@@ -4687,7 +4614,7 @@ async fn outlined_pdf_keeps_its_attachment_after_the_outline_pass() {
 
 /// A catalog without `/Outlines` whose only incremental update links back through `/Prev`:
 /// the case the removed raw `/Prev` scan existed for, so its revision must still be reported.
-#[cfg(all(test, feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[tokio::test]
 async fn incremental_update_without_outline_still_reports_its_revision() {
     use lopdf::{Object, Stream, dictionary};

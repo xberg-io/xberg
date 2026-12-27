@@ -1460,14 +1460,14 @@ pub(crate) fn is_ocr_recognition_noise(text: &str, thresholds: &OcrQualityThresh
     stats.fragmented_word_ratio >= thresholds.max_ocr_output_fragmented_word_ratio
 }
 /// Whether the text has too few words for [`is_ocr_recognition_noise`] to judge it.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn is_below_noise_check_minimum(text: &str, thresholds: &OcrQualityThresholds) -> bool {
     ocr_output_stats(text, thresholds).word_count < thresholds.min_words_for_ocr_output_check
 }
 
 /// The pool already met the minimum sample size. Compare a member's own fragmentation
 /// without the sample size guard, so a short clean read need not share the pool's verdict.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn small_read_has_fragmented_words(text: &str, thresholds: &OcrQualityThresholds) -> bool {
     let input = scoring_input(text.trim());
     let (words, short) = input

@@ -48,7 +48,7 @@ fn undo_auto_rotate_point_180_arm_is_unaffected_by_the_90_270_fix() {
 ///
 /// Against unfixed code the formula assertion below fails with the untouched input
 /// box (10, 20, 30, 40) instead of the corrected one.
-#[cfg(all(feature = "ocr", feature = "pdf"))]
+#[cfg(feature = "ocr")]
 #[test]
 fn undo_upright_raster_correction_maps_a_formula_bbox_like_its_table_twin() {
     let region = crate::types::extraction::BoundingBox {
@@ -103,7 +103,7 @@ fn undo_upright_raster_correction_maps_a_formula_bbox_like_its_table_twin() {
 /// `undo_upright_raster_correction`, so the rectangle stays `{left: 10, top: 20, width: 15,
 /// height: 10}` and the quadrilateral stays `[(0,0), (50,0), (50,20), (0,20)]` — identical
 /// to the untouched input asserted against below.
-#[cfg(all(feature = "ocr", feature = "pdf"))]
+#[cfg(feature = "ocr")]
 #[test]
 fn undo_upright_raster_correction_maps_ocr_element_geometry() {
     use crate::types::ocr_elements::{OcrBoundingGeometry, OcrElement};
@@ -290,7 +290,7 @@ fn recognized_table_to_public_table_assigns_id_columns_and_bounding_box() {
     assert_eq!(bbox.y1, 220.0);
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[test]
 fn should_filter_positioned_ocr_paragraphs_by_pdf_page_margins() {
     let mut header = ocr_paragraph("header");
@@ -315,7 +315,7 @@ fn should_filter_positioned_ocr_paragraphs_by_pdf_page_margins() {
     assert_eq!(ocr_paragraphs_plain_text(&paragraphs), "body");
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[test]
 fn should_preserve_unpositioned_ocr_text_and_report_missing_geometry() {
     let mut paragraphs = vec![ocr_paragraph("text-only backend output")];
@@ -334,7 +334,7 @@ fn should_preserve_unpositioned_ocr_text_and_report_missing_geometry() {
     assert_eq!(ocr_paragraphs_plain_text(&paragraphs), "text-only backend output");
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[test]
 fn should_treat_all_positioned_ocr_paragraphs_removed_as_complete_filtering() {
     let mut header = ocr_paragraph("header only");
@@ -352,7 +352,7 @@ fn should_treat_all_positioned_ocr_paragraphs_removed_as_complete_filtering() {
     assert!(paragraphs.is_empty());
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[test]
 fn should_report_missing_geometry_when_structured_ocr_paragraphs_are_empty() {
     let mut paragraphs = Vec::new();

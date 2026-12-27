@@ -20,7 +20,7 @@
 ///
 /// Each chunk requires:  chunk_size × 3 × 640 × 640 × 4 bytes ≈ 4.9 MB × chunk_size
 /// for the batch tensor.  8 pages ≈ 39 MB vs 214 pages ≈ 1.05 GB without chunking.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 const LAYOUT_BATCH_CHUNK_SIZE: usize = 8;
 
 /// Small white raster used when one page cannot be rendered.
@@ -28,10 +28,10 @@ const LAYOUT_BATCH_CHUNK_SIZE: usize = 8;
 /// Keeping a page-aligned placeholder lets downstream OCR reuse every other
 /// rendered page without retrying the entire document. The matching detection
 /// result is empty and uses these same dimensions.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 pub(super) const FAILED_RENDER_PLACEHOLDER_SIDE: u32 = 64;
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 use crate::{
     Result, XbergError,
     core::config::{
@@ -50,7 +50,7 @@ use crate::{
 /// skips rendering entirely. The OCR path reuses the layout pass's rasters as
 /// OCR input images, so gated pages must still render; only inference is
 /// skipped there.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum GatedPageHandling {
     /// Skip both the raster render and model inference for gated pages.
@@ -81,7 +81,7 @@ pub(super) enum GatedPageHandling {
 ///   render-failed, gate-skipped, and no-detection pages).
 /// - `detections_per_page[i]` preserves pixel-space detections for OCR layout
 ///   assembly (empty for render-failed and gate-skipped pages).
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 type LayoutForMarkdownOutput = (
     Vec<std::sync::Arc<image::RgbImage>>,
     Vec<PageLayoutResult>,
@@ -95,7 +95,7 @@ type LayoutForMarkdownOutput = (
 /// exactly as if layout were off). `gate_decisions` is `None` under strategy
 /// `Always` and always present under `Auto`, including the all-gated case, so
 /// gate behavior stays auditable from extraction metadata.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 pub(super) struct LayoutRunOutput {
     pub data: Option<LayoutForMarkdownOutput>,
     pub gate_decisions: Option<Vec<PageGateDecision>>,
@@ -106,7 +106,7 @@ pub(super) struct LayoutRunOutput {
     pub degraded_pages: Vec<usize>,
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 struct RenderedLayoutPage {
     page_index: usize,
     page_width_pts: f32,
@@ -130,10 +130,10 @@ struct RenderedLayoutPage {
 }
 
 /// A raster rectangle `(x, y, width, height)` in pixels, y down.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 type PixelRect = (u32, u32, u32, u32);
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 struct AssembledLayoutPage {
     image: image::RgbImage,
     render_failed: bool,
@@ -142,13 +142,13 @@ struct AssembledLayoutPage {
     detection: crate::layout::DetectionResult,
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 const LAYOUT_INFERENCE_RUN_ERROR_PREFIX: &str =
     "layout runner: batch detection failed: inference error: inference run failed:";
 
 /// A successful layout pass and the effective execution provider used for
 /// downstream layout-aware models.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 #[derive(Debug)]
 pub(super) struct LayoutAttempt<T> {
     pub(super) output: T,
@@ -156,7 +156,7 @@ pub(super) struct LayoutAttempt<T> {
     pub(super) warning: Option<crate::types::ProcessingWarning>,
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn run_layout_with_auto_cpu_retry<T>(
     layout_config: &LayoutDetectionConfig,
     execution_provider_overridden: bool,
@@ -203,7 +203,7 @@ fn run_layout_with_auto_cpu_retry<T>(
     }
 }
 
-#[cfg(all(test, target_os = "macos", feature = "pdf", feature = "layout-detection"))]
+#[cfg(all(test, target_os = "macos", feature = "layout-detection"))]
 fn rtdetr_acceleration_override(
     layout_config: &LayoutDetectionConfig,
     execution_provider_overridden: bool,
@@ -217,7 +217,7 @@ fn rtdetr_acceleration_override(
 
 /// Whether RT-DETR runs on CPU for an unset or automatic provider, as it does on macOS. A test sets
 /// `STUB_RTDETR_CPU_FOR_AUTO` to stand in for macOS. ~keep
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn rtdetr_runs_on_cpu_for_auto() -> bool {
     #[cfg(test)]
     if let Ok(stubbed) = STUB_RTDETR_CPU_FOR_AUTO.try_with(|stubbed| *stubbed) {
@@ -232,7 +232,7 @@ fn rtdetr_runs_on_cpu_for_auto() -> bool {
 /// The whole-document OCR routes (default pipeline, explicit pipeline, single backend) do not call this.
 /// They read their formulas on the override of the layout run they use, their own or one the native route
 /// hands in, as it stands. So on macOS with an automatic provider their formulas read on CPU. ~keep
-#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "formula-recognition"))]
+#[cfg(all(feature = "layout-detection", feature = "formula-recognition"))]
 pub(super) fn formula_acceleration_override(
     config: &crate::core::config::ExtractionConfig,
     acceleration_override: Option<AccelerationConfig>,
@@ -247,7 +247,7 @@ pub(super) fn formula_acceleration_override(
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn rtdetr_acceleration_override_on(
     layout_config: &LayoutDetectionConfig,
     execution_provider_overridden: bool,
@@ -270,7 +270,7 @@ fn rtdetr_acceleration_override_on(
 /// together (an automatic-provider retry that also hit unrenderable pages),
 /// so their messages are concatenated rather than one silently discarding
 /// the other.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn combine_layout_warnings(
     outer: Option<crate::types::ProcessingWarning>,
     inner: Option<crate::types::ProcessingWarning>,
@@ -285,7 +285,7 @@ fn combine_layout_warnings(
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn merge_render_warning(
     attempt: LayoutAttempt<(LayoutRunOutput, Option<crate::types::ProcessingWarning>)>,
 ) -> LayoutAttempt<LayoutRunOutput> {
@@ -303,7 +303,7 @@ fn merge_render_warning(
 
 /// Runs the layout pass and returns it paired with the warnings of its page
 /// renders, for the caller to add to the document's `processing_warnings`.
-#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+#[cfg(all(test, feature = "layout-detection"))]
 async fn run_layout_for_pdf_pages_async(
     content: &[u8],
     layout_config: &LayoutDetectionConfig,
@@ -332,7 +332,7 @@ async fn run_layout_for_pdf_pages_async(
     .await
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 #[allow(clippy::too_many_arguments)]
 async fn run_layout_for_pdf_pages_async_with_pages(
     content: bytes::Bytes,
@@ -400,12 +400,12 @@ async fn run_layout_for_pdf_pages_async_with_pages(
     }
 }
 
-#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+#[cfg(all(test, feature = "layout-detection"))]
 tokio::task_local! {
     pub(super) static TEST_SELECTED_PAGE_DETECTIONS: crate::layout::DetectionResult;
 }
 
-#[cfg(all(test, feature = "pdf", feature = "layout-detection", feature = "tokio-runtime"))]
+#[cfg(all(test, feature = "layout-detection", feature = "tokio-runtime"))]
 pub(crate) fn inherit_test_selected_page_detections<F: std::future::Future>(
     future: F,
 ) -> impl std::future::Future<Output = F::Output> {
@@ -422,18 +422,18 @@ pub(crate) fn inherit_test_selected_page_detections<F: std::future::Future>(
 // the task awaits calls it instead of the model, with the config of that attempt. A double that fails on the
 // first provider and succeeds on CPU forces the layout stage through its real CPU retry. The run reads it
 // before it enters the blocking worker, so no other task sees it. ~keep
-#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+#[cfg(all(test, feature = "layout-detection"))]
 tokio::task_local! {
     pub(super) static STUB_LAYOUT_RUN: StubLayoutRun;
 }
 
 // A test double for the platform: `true` makes RT-DETR run on CPU for an automatic provider, as on macOS. ~keep
-#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+#[cfg(all(test, feature = "layout-detection"))]
 tokio::task_local! {
     pub(super) static STUB_RTDETR_CPU_FOR_AUTO: bool;
 }
 
-#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+#[cfg(all(test, feature = "layout-detection"))]
 pub(super) type StubLayoutRun = std::sync::Arc<
     dyn Fn(&LayoutDetectionConfig) -> Result<(LayoutRunOutput, Option<crate::types::ProcessingWarning>)> + Send + Sync,
 >;
@@ -442,7 +442,6 @@ pub(super) type StubLayoutRun = std::sync::Arc<
 #[cfg(all(
     test,
     paddle_ocr,
-    feature = "pdf",
     feature = "layout-detection",
     feature = "ocr",
     feature = "formula-recognition"
@@ -452,7 +451,7 @@ pub(super) fn stub_inference_run_error() -> XbergError {
 }
 
 /// The output of a layout run that found one `detection` on each page, in order, with the `image` it shows. ~keep
-#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+#[cfg(all(test, feature = "layout-detection"))]
 #[allow(dead_code)]
 pub(super) fn stub_layout_output(pages: Vec<(image::RgbImage, crate::layout::DetectionResult)>) -> LayoutRunOutput {
     let (mut images, mut results, mut hints, mut detections) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -486,7 +485,7 @@ pub(super) fn stub_layout_output(pages: Vec<(image::RgbImage, crate::layout::Det
     }
 }
 
-#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+#[cfg(all(test, feature = "layout-detection"))]
 fn test_selected_page_layout(
     selection: &crate::core::layout_pages::LayoutPageSelection,
     detection: crate::layout::DetectionResult,
@@ -529,7 +528,7 @@ fn test_selected_page_layout(
     )
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn validate_batch_cardinality(expected: usize, actual: usize) -> Result<()> {
     if actual == expected {
         return Ok(());
@@ -540,7 +539,7 @@ fn validate_batch_cardinality(expected: usize, actual: usize) -> Result<()> {
     )))
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 pub(super) fn render_failure_placeholder() -> image::RgbImage {
     image::RgbImage::from_pixel(
         FAILED_RENDER_PLACEHOLDER_SIDE,
@@ -549,7 +548,7 @@ pub(super) fn render_failure_placeholder() -> image::RgbImage {
     )
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn displayed_page_dimensions(width: f32, height: f32, rotation_degrees: u32) -> (f32, f32) {
     match rotation_degrees % 360 {
         90 | 270 => (height, width),
@@ -558,7 +557,7 @@ fn displayed_page_dimensions(width: f32, height: f32, rotation_degrees: u32) -> 
 }
 
 /// Run the `Auto` gate over every page, or `None` under strategy `Always`.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn auto_gate_decisions(
     doc: &xberg_native_pdf::PdfDocument,
     layout_config: &LayoutDetectionConfig,
@@ -580,7 +579,7 @@ fn auto_gate_decisions(
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn explicit_page_decisions(
     selection: &crate::core::layout_pages::LayoutPageSelection,
     page_count: usize,
@@ -605,7 +604,7 @@ fn explicit_page_decisions(
 /// `None` gate decisions (strategy `Always`) select every page; a page index
 /// beyond the decision vector also runs, so a gate bug can only ever cost
 /// speed, never coverage.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn gate_selects_page(gate_decisions: Option<&[PageGateDecision]>, page_index: usize) -> bool {
     gate_decisions.is_none_or(|decisions| decisions.get(page_index).is_none_or(|decision| decision.run_layout))
 }
@@ -616,7 +615,7 @@ fn gate_selects_page(gate_decisions: Option<&[PageGateDecision]>, page_index: us
 /// passing one without the other is never correct -- a caller that clamps dimensions must also
 /// honour the configured DPI, or the clamp is computed against a resolution nothing renders at.
 /// The layout runner passes the pair through to the renderer. ~keep
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 #[derive(Clone, Copy)]
 struct RenderBudget<'a> {
     security_limits: &'a crate::extractors::security::SecurityLimits,
@@ -625,7 +624,7 @@ struct RenderBudget<'a> {
     render_warnings: Option<&'a crate::core::diagnostics::RenderWarnings>,
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 impl RenderBudget<'_> {
     fn report(&self, warnings: Vec<crate::types::ProcessingWarning>) {
         if let Some(sink) = self.render_warnings {
@@ -634,7 +633,7 @@ impl RenderBudget<'_> {
     }
 }
 
-#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+#[cfg(all(test, feature = "layout-detection"))]
 fn render_layout_chunk(
     doc: &xberg_native_pdf::PdfDocument,
     page_rotations: &[u32],
@@ -662,7 +661,7 @@ fn render_layout_chunk(
     pages
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn render_layout_slot(
     doc: &xberg_native_pdf::PdfDocument,
     page_rotations: &[u32],
@@ -729,7 +728,7 @@ fn render_layout_slot(
 
 /// The bytes a chunk charges in [`detect_layout_chunk`]: every raster it holds, plus the largest
 /// inference crop among the pages that enter the model.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 #[derive(Clone, Copy, Default)]
 struct ChunkFootprint {
     raster_bytes: u64,
@@ -737,7 +736,7 @@ struct ChunkFootprint {
     infers: bool,
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 impl ChunkFootprint {
     fn of_page(page: &RenderedLayoutPage) -> Result<Self> {
         let raster_bytes = match page.image.as_ref() {
@@ -783,7 +782,7 @@ impl ChunkFootprint {
 }
 
 /// Page-aligned output of every chunk the layout pass has detected and assembled.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 struct ChunkedLayout {
     images: Vec<std::sync::Arc<image::RgbImage>>,
     layout_results: Vec<PageLayoutResult>,
@@ -801,7 +800,7 @@ struct ChunkedLayout {
 
 /// The one raster every pruned page shares. Pruning is recognised by this allocation, never by
 /// pixel size: a small real page can render at exactly the placeholder's dimensions.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 pub(super) fn pruned_raster() -> std::sync::Arc<image::RgbImage> {
     static PRUNED: std::sync::OnceLock<std::sync::Arc<image::RgbImage>> = std::sync::OnceLock::new();
     std::sync::Arc::clone(PRUNED.get_or_init(|| std::sync::Arc::new(render_failure_placeholder())))
@@ -809,7 +808,7 @@ pub(super) fn pruned_raster() -> std::sync::Arc<image::RgbImage> {
 
 /// Whether any page's raster was replaced by the placeholder after detection: OCR cannot reuse
 /// such a page's raster or detections.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
 pub(super) fn layout_rasters_pruned(images: &[std::sync::Arc<image::RgbImage>]) -> bool {
     let pruned = pruned_raster();
@@ -817,7 +816,7 @@ pub(super) fn layout_rasters_pruned(images: &[std::sync::Arc<image::RgbImage>]) 
 }
 
 /// What the layout pass kept of its page rasters, against what it rendered.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct RasterRetention {
     rendered_bytes: usize,
@@ -830,7 +829,7 @@ struct RasterRetention {
 /// table model read table and picture regions, VLM regions read tables, pictures and complex
 /// layouts, and formula recognition reads formula regions. A page with none of them is read by
 /// nothing on the native path.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn raster_has_native_reader(hints: &[LayoutHint]) -> bool {
     use crate::pdf::structure::types::LayoutHintClass;
 
@@ -842,7 +841,7 @@ fn raster_has_native_reader(hints: &[LayoutHint]) -> bool {
     })
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 impl ChunkedLayout {
     fn with_capacity(page_count: usize, prune_unread_rasters: bool) -> Self {
         Self {
@@ -916,7 +915,7 @@ impl ChunkedLayout {
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 impl GatedPageHandling {
     fn prunes_unread_rasters(self) -> bool {
         self == Self::SkipRender
@@ -925,7 +924,7 @@ impl GatedPageHandling {
 
 /// Render, detect and assemble every page, in chunks of at most [`LAYOUT_BATCH_CHUNK_SIZE`] pages
 /// that [`ChunkFootprint::fits`] admits. See [`for_each_layout_chunk`] for how chunks form.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 #[allow(clippy::too_many_arguments)]
 fn detect_layout_pages(
     engine: &mut crate::layout::LayoutEngine,
@@ -961,7 +960,7 @@ fn detect_layout_pages(
 }
 
 /// The document and per-page render inputs of one layout pass.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 #[derive(Clone, Copy)]
 struct LayoutPages<'a> {
     doc: &'a xberg_native_pdf::PdfDocument,
@@ -972,7 +971,7 @@ struct LayoutPages<'a> {
     budget: RenderBudget<'a>,
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 impl LayoutPages<'_> {
     fn render(&self, page_index: usize, warnings: &mut Vec<crate::types::ProcessingWarning>) -> RenderedLayoutPage {
         render_layout_slot(
@@ -1024,7 +1023,7 @@ impl LayoutPages<'_> {
 }
 
 /// Pages rendered ahead of the chunk loop in [`for_each_layout_chunk`], in page order.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 struct RenderedAhead {
     pages: std::collections::VecDeque<RenderedLayoutPage>,
     /// Most pages one window renders; 1 renders one page at a time on the calling thread.
@@ -1034,7 +1033,7 @@ struct RenderedAhead {
     largest_page: Option<ChunkFootprint>,
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 impl RenderedAhead {
     /// `page_index`, from the pages already rendered or by rendering a new window that starts at it.
     /// The window covers the pages predicted to join the open chunk, so it never renders past the
@@ -1116,7 +1115,7 @@ impl RenderedAhead {
 /// chunk, and pages left over when a chunk closes early are dropped before it detects, so the
 /// detect phase holds the same rasters as a serial pass. Each render is still bounded by
 /// `max_content_size` on its own, but up to `render_ahead` of them now run at once.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn for_each_layout_chunk(
     pages: LayoutPages<'_>,
     render_ahead: usize,
@@ -1181,7 +1180,7 @@ fn for_each_layout_chunk(
 
 /// The CropBox of an unrotated page in raster pixels, when it trims the rendered MediaBox, so the
 /// model does not see bleed and printer's marks around a shrunken page.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn visible_crop_px(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
@@ -1191,7 +1190,7 @@ fn visible_crop_px(
     visible_crop_rect(info.media_box, info.crop_box?, image.dimensions())
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn visible_crop_rect(
     media: xberg_native_pdf::geometry::Rect,
     crop: xberg_native_pdf::geometry::Rect,
@@ -1219,7 +1218,7 @@ fn visible_crop_rect(
     (w > 0 && h > 0).then_some((x, y, w, h))
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn inference_crop_image(page: &RenderedLayoutPage) -> Option<image::RgbImage> {
     let (x, y, w, h) = page.inference_crop?;
     let image = page.image.as_ref()?;
@@ -1227,7 +1226,7 @@ fn inference_crop_image(page: &RenderedLayoutPage) -> Option<image::RgbImage> {
 }
 
 /// Decoded bytes of the inference crops `inference_crop_image` would copy for these pages.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn inference_crop_bytes(pages: &[RenderedLayoutPage], positions: &[usize]) -> Result<u64> {
     positions.iter().try_fold(0_u64, |total, &position| {
         let page = &pages[position];
@@ -1242,7 +1241,7 @@ fn inference_crop_bytes(pages: &[RenderedLayoutPage], positions: &[usize]) -> Re
 /// The engine's memory-derived batch capacity, lowered until a batch that size fits with every
 /// page charged the chunk's largest inference crop. Only one batch's crops are live at a time, so
 /// charging the whole chunk's crops at once refuses chunks that split into valid batches.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn inference_memory_capacity(
     pages: &[RenderedLayoutPage],
     rendered_positions: &[usize],
@@ -1279,7 +1278,7 @@ fn inference_memory_capacity(
 
 /// [`inference_memory_capacity`] lowered to the engine's throughput cap for its model and
 /// execution provider.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn inference_batch_capacity(
     pages: &[RenderedLayoutPage],
     rendered_positions: &[usize],
@@ -1298,13 +1297,13 @@ fn inference_batch_capacity(
     Ok(memory.min(max_batch).max(1))
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn checked_add_live(a: u64, b: u64, width: u32, height: u32) -> Result<u64> {
     a.checked_add(b)
         .ok_or_else(|| crate::extraction::image_decode::image_dimension_error(width, height, u64::MAX, u64::MAX))
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn shift_into_page_frame(page: &RenderedLayoutPage, detection: &mut crate::layout::DetectionResult) {
     let (Some((x, y, _, _)), Some(image)) = (page.inference_crop, page.image.as_ref()) else {
         return;
@@ -1324,7 +1323,7 @@ fn shift_into_page_frame(page: &RenderedLayoutPage, detection: &mut crate::layou
     (detection.page_width, detection.page_height) = image.dimensions();
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 #[allow(clippy::too_many_arguments)]
 fn render_layout_page(
     doc: &xberg_native_pdf::PdfDocument,
@@ -1419,12 +1418,12 @@ fn render_layout_page(
 /// Whether a page joins the ONNX batch: it must both be gate-selected and
 /// have a real raster. Render-failed and gate-skipped pages stay out and end
 /// up with empty detections.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn enters_inference_batch(page: &RenderedLayoutPage) -> bool {
     page.run_inference && page.image.is_some()
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn detect_layout_chunk(
     engine: &mut crate::layout::LayoutEngine,
     pages: &[RenderedLayoutPage],
@@ -1500,7 +1499,7 @@ fn detect_layout_chunk(
     Ok(detections)
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn assemble_layout_chunk(
     pages: Vec<RenderedLayoutPage>,
     detections: Vec<Option<crate::layout::DetectionResult>>,
@@ -1513,7 +1512,7 @@ fn assemble_layout_chunk(
         .collect())
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn assemble_layout_page(
     page: RenderedLayoutPage,
     detection: Option<crate::layout::DetectionResult>,
@@ -1562,7 +1561,7 @@ fn assemble_layout_page(
 
 /// The `ProcessingWarning` for pages whose layout raster omits page images that exceeded the render
 /// budget, so detections there rest on the page without them.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn degraded_render_warning(pages: &[String]) -> crate::types::ProcessingWarning {
     crate::types::ProcessingWarning {
         source: std::borrow::Cow::Borrowed("layout"),
@@ -1580,7 +1579,7 @@ fn degraded_render_warning(pages: &[String]) -> crate::types::ProcessingWarning 
 /// Without this, a page that failed silently substitutes a blank placeholder
 /// and an empty `DetectionResult`, indistinguishable from a page the model
 /// actually examined and found empty.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn page_render_failure_warning(failures: &[String]) -> crate::types::ProcessingWarning {
     crate::types::ProcessingWarning {
         source: std::borrow::Cow::Borrowed("layout"),
@@ -1609,7 +1608,7 @@ pub(super) fn run_layout_for_pdf_pages(
     )
 }
 
-#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+#[cfg(all(test, feature = "layout-detection"))]
 fn run_layout_for_pdf_pages_with_security_limits(
     content: &[u8],
     layout_config: &LayoutDetectionConfig,
@@ -1634,7 +1633,7 @@ fn run_layout_for_pdf_pages_with_security_limits(
     )
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 #[allow(clippy::too_many_arguments)]
 fn run_layout_for_pdf_pages_with_security_limits_and_pages(
     content: bytes::Bytes,
@@ -1768,7 +1767,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
 /// `ProcessingWarning` when the caller merges it via `push_warning_deduped`.
 /// The ninth value records which page rasters rendered successfully; the tenth, whether any of them
 /// omitted an image that exceeded the image budget.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 type LayoutForMarkdownOptional = (
     Option<Vec<std::sync::Arc<image::RgbImage>>>,
     Option<Vec<PageLayoutResult>>,
@@ -1796,7 +1795,7 @@ pub(super) fn layout_failure_warning(error: &crate::XbergError) -> crate::types:
 
 /// The markdown layout pass runs before OCR routing, so it cannot tell which pages OCR will
 /// take; it keeps every raster unless OCR is off.
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn markdown_gated_handling(config: &ExtractionConfig) -> GatedPageHandling {
     if cfg!(any(feature = "ocr", feature = "ocr-pipeline")) && !config.effective_disable_ocr() {
         GatedPageHandling::SkipRenderKeepRasters
@@ -1805,7 +1804,7 @@ fn markdown_gated_handling(config: &ExtractionConfig) -> GatedPageHandling {
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 pub(super) async fn maybe_run_layout_for_markdown_with_pages(
     content: bytes::Bytes,
     config: &ExtractionConfig,
@@ -1986,7 +1985,6 @@ pub(super) fn ocr_layout_run_count() -> usize {
 /// warnings captured while this pass rendered its pages (#353); the caller must
 /// merge them into the document's `processing_warnings`.
 #[cfg(all(
-    feature = "pdf",
     feature = "layout-detection",
     any(feature = "ocr", feature = "ocr-pipeline")
 ))]
@@ -2024,7 +2022,7 @@ pub(super) async fn run_layout_for_ocr_with_pages(
     .await
 }
 
-#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+#[cfg(all(test, feature = "layout-detection"))]
 mod tests {
     #[cfg(target_os = "macos")]
     use super::rtdetr_acceleration_override;
@@ -4427,6 +4425,6 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+#[cfg(all(test, feature = "layout-detection"))]
 #[path = "layout_pages_inference_tests.rs"]
 mod layout_pages_inference_tests;

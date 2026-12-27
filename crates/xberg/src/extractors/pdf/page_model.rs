@@ -1,7 +1,6 @@
 //! The page content handed between the phases of PDF extraction.
 
 /// What the native engine read from a document.
-#[cfg(feature = "pdf")]
 pub(crate) struct NativeExtraction {
     pub(crate) metadata: crate::pdf::metadata::PdfExtractionMetadata,
     pub(crate) text: String,
@@ -22,7 +21,6 @@ pub(crate) struct NativeExtraction {
 }
 
 /// What the layout pass over the Markdown rasters leaves for the steps after the native read.
-#[cfg(feature = "pdf")]
 #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
 pub(crate) struct MarkdownLayout {
     #[cfg(feature = "layout-detection")]
@@ -74,7 +72,7 @@ pub(crate) struct WholePageOcr {
 }
 
 /// The native text of a document with the OCR reads of its selected pages applied.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[cfg_attr(test, derive(Debug))]
 pub(crate) struct MixedOcrPages {
     pub(crate) text: String,

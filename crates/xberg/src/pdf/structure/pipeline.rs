@@ -6038,7 +6038,7 @@ fn table_page_workers(page_count: usize, session_thread_budget: usize, pool_capa
 }
 
 /// Sessions a table-model page pool may retain for `table_model`.
-#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[cfg(feature = "layout-detection")]
 fn table_model_pool_capacity(table_model: crate::core::config::layout::TableModel) -> usize {
     use crate::core::config::layout::TableModel;
 

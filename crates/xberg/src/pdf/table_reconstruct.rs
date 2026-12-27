@@ -55,22 +55,17 @@ const FOOTER_MIN_ALPHA_PERCENT: usize = 70;
 /// `normalize_data_cell`'s dash/exponent rewriting (xberg-io/xberg#1582).
 const NUMERIC_COLUMN_MIN_NUMERIC_PERCENT: usize = 60;
 
-#[cfg(feature = "pdf")]
 use super::hierarchy::{SegmentData, has_oblique_overlay};
-#[cfg(feature = "pdf")]
 use super::structure::lines::{leading_opener_touches, segments_are_touching, trailing_marker_touches};
 
 /// Confidence given to a word read from the text layer. Native text carries no recognition score.
-#[cfg(feature = "pdf")]
 const NATIVE_WORD_CONFIDENCE: f64 = 95.0;
 
 /// Largest coordinate or extent a word made from a segment takes. It is far beyond any page, and
 /// low enough that adding two of them cannot overflow a `u32`. ~keep
-#[cfg(feature = "pdf")]
 const MAX_WORD_COORD: u32 = u32::MAX / 4;
 
 /// Round a page measurement to a word coordinate within `0..=MAX_WORD_COORD`.
-#[cfg(feature = "pdf")]
 fn word_coord(value: f32) -> u32 {
     (value.round().max(0.0) as u32).min(MAX_WORD_COORD)
 }
@@ -107,7 +102,6 @@ fn word_coord(value: f32) -> u32 {
 /// the run's relative geometry instead of destroying it. Unrotated content
 /// and any rotation whose minimum is already non-negative gets `(0.0, 0.0)`
 /// here, leaving this identical to the unlifted computation.
-#[cfg(feature = "pdf")]
 fn segment_to_hocr_word_lifted(seg: &SegmentData, page_height: f32, advance_offset: f32, top_offset: f32) -> HocrWord {
     let (advance, cross) = seg.upright_origin();
     let top_image = word_coord(page_height - (cross + seg.height) + top_offset);
@@ -133,14 +127,12 @@ fn segment_to_hocr_word_lifted(seg: &SegmentData, page_height: f32, advance_offs
 ///
 /// See [`segment_to_hocr_word_lifted`] for why a standalone call always lifts by
 /// `(0.0, 0.0)`.
-#[cfg(feature = "pdf")]
 pub(crate) fn split_segment_to_words(seg: &SegmentData, page_height: f32) -> Vec<HocrWord> {
     split_segment_to_words_lifted(seg, page_height, 0.0, 0.0)
 }
 
 /// Like [`split_segment_to_words`], with the same `advance_offset`/
 /// `top_offset` lift documented on [`segment_to_hocr_word_lifted`].
-#[cfg(feature = "pdf")]
 fn split_segment_to_words_lifted(
     seg: &SegmentData,
     page_height: f32,
@@ -299,7 +291,6 @@ pub(crate) fn looks_like_fortran_number(text: &str) -> bool {
 /// frame" fix: computing the minimum over the *run* first (rather than
 /// clamping each word independently) preserves relative spacing between
 /// words instead of collapsing every negative value onto the same floor.
-#[cfg(feature = "pdf")]
 struct RotationLift {
     rotation_degrees: f32,
     advance_offset: f32,
@@ -317,7 +308,6 @@ struct RotationLift {
 /// `+90` case is non-negative on both axes for real page content) gets
 /// `(0.0, 0.0)` here and this function is a no-op for it — unchanged
 /// behavior from before this fix.
-#[cfg(feature = "pdf")]
 fn rotation_lifts_for_page(segments: &[SegmentData], page_height: f32) -> Vec<RotationLift> {
     let mut lifts: Vec<RotationLift> = Vec::new();
     let overlay = has_oblique_overlay(segments);
@@ -349,7 +339,6 @@ fn rotation_lifts_for_page(segments: &[SegmentData], page_height: f32) -> Vec<Ro
     lifts
 }
 
-#[cfg(feature = "pdf")]
 fn lift_for_rotation(lifts: &[RotationLift], rotation_degrees: f32) -> (f32, f32) {
     lifts
         .iter()
@@ -372,7 +361,6 @@ fn lift_for_rotation(lifts: &[RotationLift], rotation_degrees: f32) -> (f32, f32
 /// coordinate system at all — which would then be compared against real
 /// `SegmentData::x`/`y` by `filter_segments_by_table_bboxes` and could delete
 /// unrelated prose it spuriously overlaps. See GH#1358.
-#[cfg(feature = "pdf")]
 pub(crate) fn page_has_lifted_rotation_frame(segments: &[SegmentData], page_height: f32) -> bool {
     rotation_lifts_for_page(segments, page_height)
         .iter()
@@ -384,7 +372,6 @@ pub(crate) fn page_has_lifted_rotation_frame(segments: &[SegmentData], page_heig
 /// `frame` is the box as computed from the words, which lie in the turned run's lifted upright
 /// frame rather than on the page. Returns `None` when unrotated words make up most of what `frame`
 /// holds, or no single rotation does: the caller's own box then stands.
-#[cfg(feature = "pdf")]
 pub(crate) fn turned_table_page_box(
     segments: &[SegmentData],
     page_height: f32,
@@ -432,12 +419,10 @@ pub(crate) fn turned_table_page_box(
 /// lift (see [`rotation_lifts_for_page`]) so a rotated table's columns/rows
 /// survive into `HocrWord`'s unsigned fields instead of collapsing onto a
 /// shared clamp floor.
-#[cfg(feature = "pdf")]
 pub(crate) fn segments_to_words(segments: &[SegmentData], page_height: f32) -> Vec<HocrWord> {
     project_segment_words(segments, page_height, None)
 }
 
-#[cfg(feature = "pdf")]
 pub(crate) fn project_segment_words(
     segments: &[SegmentData],
     page_height: f32,
@@ -470,7 +455,6 @@ pub(crate) fn project_segment_words(
 /// Only the last word of one segment's group and the first word of the next segment's group
 /// can ever be a split-word boundary, since a single segment's own words were already produced
 /// by whitespace-splitting its own text.
-#[cfg(feature = "pdf")]
 fn merge_touching_segment_boundaries(
     segments: &[SegmentData],
     mut per_segment_words: Vec<Vec<HocrWord>>,
@@ -521,7 +505,6 @@ fn merge_touching_segment_boundaries(
 
 /// Combines two `HocrWord`s that are one split word into a single word: text concatenated
 /// with no separator, bounding box the union of both, confidence the lower of the two.
-#[cfg(feature = "pdf")]
 fn merge_hocr_words(prev: HocrWord, next: HocrWord) -> HocrWord {
     let left = prev.left.min(next.left);
     let top = prev.top.min(next.top);
@@ -4330,14 +4313,12 @@ fn is_ascii_digits(text: &str) -> bool {
 mod tests {
     use super::*;
 
-    #[cfg(feature = "pdf")]
     fn string_grid(rows: &[&[&str]]) -> Vec<Vec<String>> {
         rows.iter()
             .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
             .collect()
     }
 
-    #[cfg(feature = "pdf")]
     fn make_seg(text: &str, x: f32, y: f32, width: f32, height: f32) -> SegmentData {
         SegmentData {
             vertical_writing: false,
@@ -4361,7 +4342,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "pdf")]
     #[test]
     fn word_geometry_from_a_segment_is_capped_at_the_coordinate_limit() {
         let seg = make_seg("Hello", 1.0e12, -1.0e12, 1.0e12, 1.0e12);
@@ -4379,7 +4359,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "pdf")]
     #[test]
     fn test_split_single_word() {
         let seg = make_seg("Hello", 100.0, 500.0, 50.0, 12.0);
@@ -4389,7 +4368,6 @@ mod tests {
         assert_eq!(words[0].left, 100);
     }
 
-    #[cfg(feature = "pdf")]
     #[test]
     fn test_split_two_words() {
         let seg = make_seg("Col A", 100.0, 500.0, 100.0, 12.0);
@@ -4400,7 +4378,6 @@ mod tests {
         assert_eq!(words[1].left, 180);
     }
 
-    #[cfg(feature = "pdf")]
     #[test]
     fn test_split_empty_segment() {
         let seg = make_seg("   ", 100.0, 500.0, 50.0, 12.0);
@@ -4408,7 +4385,6 @@ mod tests {
         assert!(words.is_empty());
     }
 
-    #[cfg(feature = "pdf")]
     #[test]
     fn test_split_many_words() {
         let seg = make_seg("a b c d", 0.0, 0.0, 700.0, 12.0);
@@ -4423,7 +4399,6 @@ mod tests {
         assert!(words[3].left > words[2].left);
     }
 
-    #[cfg(feature = "pdf")]
     #[test]
     fn test_split_y_coordinate_conversion() {
         let seg = make_seg("word", 100.0, 500.0, 50.0, 12.0);
@@ -4433,7 +4408,6 @@ mod tests {
     }
 
     /// The geometric and layout table paths read their words through `segments_to_words`.
-    #[cfg(feature = "pdf")]
     #[test]
     fn a_diagonal_watermark_gives_no_table_words_and_lifts_no_frame() {
         let body = make_seg("Upright ledger body text", 100.0, 700.0, 140.0, 10.0);
@@ -4450,7 +4424,6 @@ mod tests {
     }
 
     /// A watermark whose upright origin is negative would lift the page's frame; the overlay must not.
-    #[cfg(feature = "pdf")]
     #[test]
     fn a_watermark_with_a_negative_origin_lifts_no_frame_only_while_the_body_outweighs_it() {
         let body = make_seg("Upright ledger body text", 100.0, 700.0, 140.0, 10.0);
@@ -4474,7 +4447,6 @@ mod tests {
         assert!(page_has_lifted_rotation_frame(&[body, heavy], 800.0));
     }
 
-    #[cfg(feature = "pdf")]
     #[test]
     fn a_diagonal_watermark_does_not_move_the_box_of_a_turned_table() {
         let mut cell = make_seg("alpha beta", 100.0, 300.0, 60.0, 10.0);
@@ -4512,7 +4484,6 @@ mod tests {
         assert_eq!(turned_table_page_box(&segments, 800.0, &frame), Some(alone));
     }
 
-    #[cfg(feature = "pdf")]
     #[test]
     fn test_segments_to_words_multiple() {
         let segs = vec![
@@ -4525,7 +4496,6 @@ mod tests {
         assert_eq!(words[1].text, "World");
     }
 
-    #[cfg(feature = "pdf")]
     #[test]
     fn issue_1566_touching_table_segments_merge_into_one_word() {
         let seg_a = make_seg("2 per ketel, pri", 287.864, 331.641, 46.631, 8.999996);
@@ -4543,7 +4513,6 @@ mod tests {
     /// analytic threshold is `font_size * TOUCHING_SPAN_GAP_EM_RATIO` = `9.0 * 0.025` =
     /// 0.225pt (confirmed in f32 arithmetic separately). This test pins that boundary
     /// empirically through the real `segments_to_words` path, not just the predicate.
-    #[cfg(feature = "pdf")]
     #[test]
     fn digit_column_fusion_boundary_for_9pt_font() {
         let font_size = 9.0_f32;
@@ -4579,7 +4548,6 @@ mod tests {
     /// still physically real gutter (1.5pt: a 0.5pt rule plus 0.5pt padding on each
     /// side) between two adjacent numeric-column segments and asserts they do NOT
     /// fuse — guarding the currently-unmodified behavior rather than a hypothetical.
-    #[cfg(feature = "pdf")]
     #[test]
     fn ruled_table_realistic_gutter_does_not_fuse_adjacent_numeric_columns() {
         let seg_a = make_seg("100", 287.864, 331.641, 15.0, 9.0);
@@ -4592,7 +4560,6 @@ mod tests {
     /// A BlackRock schedule of investments prints `01/15/38(c)` with the footnote marker in a
     /// 4.66pt run raised over the 8pt date, and `SE,` with the comma as its own run. Both reached
     /// the cell as two words and rendered `01/15/38 (c)` and `SE ,`.
-    #[cfg(feature = "pdf")]
     #[test]
     fn a_touching_trailing_marker_joins_the_word_before_it() {
         let date = make_seg("5.53%, 01/15/38", 340.0, 500.0, 72.65, 8.0);
@@ -4610,7 +4577,6 @@ mod tests {
 
     /// The marker join must not reach digits: a touching `(1,234)` or a word-spaced `(c)` stays
     /// its own word.
-    #[cfg(feature = "pdf")]
     #[test]
     fn a_digit_run_or_a_spaced_marker_is_not_joined_as_a_trailing_marker() {
         let label = make_seg("Total", 100.0, 500.0, 20.0, 8.0);
@@ -4629,7 +4595,6 @@ mod tests {
     /// embedded_images_tables.pdf prints the header `resistance (Ω)` with `Ω` from a symbol
     /// font: `(` ends 0.026pt before `Ω` starts and `)` starts 0.006pt after it ends. Both
     /// brackets touch the symbol, so the cell is `(Ω)`; a spaced `(` stays apart.
-    #[cfg(feature = "pdf")]
     #[test]
     fn brackets_touching_a_symbol_from_another_font_join_it() {
         let label = make_seg("resistance (", 309.43, 500.0, 36.43, 6.5);
@@ -9123,7 +9088,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "pdf"))]
+#[cfg(test)]
 mod fixed_width_fortran_tests {
     use super::*;
 

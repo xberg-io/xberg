@@ -1,6 +1,6 @@
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use super::pipeline::filter_public_ocr_elements;
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use super::rendering::{PageBoxPt, page_dimensions_pt};
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use super::scoring::{MIN_OCR_NATIVE_ALNUM_RETENTION_RATIO, NativeTextStats, evaluate_native_text_for_ocr};
@@ -11,7 +11,7 @@ use crate::core::config::OcrConfig;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use crate::core::config::OcrQualityThresholds;
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn normalize_mixed_ocr_document_page(doc: &mut crate::types::internal::InternalDocument, page_number: u32) {
     for element in &mut doc.elements {
         if !matches!(element.kind, crate::types::internal::ElementKind::PageBreak) {
@@ -33,7 +33,7 @@ pub(super) fn normalize_mixed_ocr_document_page(doc: &mut crate::types::internal
 /// ratio is not a finite positive number -- mirrors `ocr_points_per_pixel`'s same
 /// guard, for the same reason: leave the pixel value unconverted rather than
 /// fabricate a scale or divide by zero.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn mixed_route_geometry_points_per_pixel(page_height_pt: f32, image_height_px: u32) -> f32 {
     const NO_OP_POINTS_PER_PIXEL: f32 = 1.0;
     if image_height_px == 0 {
@@ -52,7 +52,7 @@ pub(super) fn mixed_route_geometry_points_per_pixel(page_height_pt: f32, image_h
 /// once (see that function's own comments, and `extract_with_ocr_for_page`'s doc comment
 /// on `skip_document_global_heuristic` for why a single page can't run this heuristic
 /// itself).
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn assemble_mixed_ocr_page_document(
     mut doc: crate::types::internal::InternalDocument,
     preserve_structure: bool,
@@ -169,7 +169,7 @@ pub(crate) fn clean_native_page_layers(
 }
 
 /// Marker-bearing source is only an ink-proof candidate, never an ordinary clean layer. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) fn marker_native_ink_layers(
     native_text: &str,
     boundaries: &[crate::types::PageBoundary],
@@ -217,7 +217,7 @@ pub(super) fn marker_native_ink_layers(
     layers
 }
 
-#[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "marker_native_ink_layers_tests.rs"]
 mod marker_native_ink_layers_tests;
 
@@ -917,7 +917,7 @@ pub(crate) fn ocr_holds_layer_letters(layer: &str, ocr_text: &str) -> bool {
     let read = lettered.iter().filter(|word| ocr_words.contains(*word)).count();
     read as f64 >= MIN_LAYER_WORD_SHARE_READ_BY_OCR * lettered.len() as f64
 }
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn unique_literal_embedding(native: &str, read: &str) -> bool {
     let native: Vec<_> = native.split_whitespace().collect();
     let read: Vec<_> = read.split_whitespace().collect();
@@ -947,7 +947,7 @@ pub(super) fn unique_literal_embedding(native: &str, read: &str) -> bool {
     true
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn literal_rows(text: &str) -> Vec<String> {
     text.lines()
         .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -955,12 +955,12 @@ fn literal_rows(text: &str) -> Vec<String> {
         .collect()
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn rows_follow_box_inventory(rows: &[String], boxes: &[LineAt]) -> bool {
     rows.len() == boxes.len() && rows.iter().zip(boxes).all(|(text, row)| line_key(text) == row.key)
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn every_ocr_row_has_one_native_owner(native: &[String], read: &[String], boxes: &PageLineBoxes) -> bool {
     let index = OcrRowIndex::new(&boxes.layer);
     let mut used = vec![false; boxes.layer.len()];
@@ -981,7 +981,7 @@ fn every_ocr_row_has_one_native_owner(native: &[String], read: &[String], boxes:
 
 /// A layer with no garbage or undecodable character that passes the garble clauses of the
 /// native-text gate: the glyph-to-Unicode mapping shows no sign of being broken. ~keep
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn native_layer_decodes_cleanly(layer: &str, thresholds: &OcrQualityThresholds) -> bool {
     let stats = NativeTextStats::compute(layer, thresholds);
     stats.garbage_char_count == 0
@@ -991,7 +991,7 @@ pub(super) fn native_layer_decodes_cleanly(layer: &str, thresholds: &OcrQualityT
 
 /// A native page can replace OCR only when every literal occurrence has a unique ordered
 /// source match and every OCR row belongs to that same native row geometrically. ~keep
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn native_page_covers_ocr(
     layer: &str,
     read: &str,
@@ -1014,12 +1014,12 @@ pub(super) fn native_page_covers_ocr(
         && every_ocr_row_has_one_native_owner(&native, &read, boxes)
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn no_ocr_rich_assets(doc: &crate::types::internal::InternalDocument) -> bool {
     doc.tables.is_empty() && !doc.ocr_text_claimed_by_tables && no_ocr_rich_assets_besides_tables(doc)
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn no_ocr_rich_assets_besides_tables(doc: &crate::types::internal::InternalDocument) -> bool {
     doc.images.is_empty()
         && doc.diagrams.is_empty()
@@ -1045,7 +1045,7 @@ fn holds_plain_ocr_rows(element: &crate::types::internal::InternalElement) -> bo
     unannotated_ocr_text(element)
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn unannotated_ocr_text(element: &crate::types::internal::InternalElement) -> bool {
     use crate::types::internal::ElementKind;
     matches!(element.kind, ElementKind::Paragraph | ElementKind::OcrText { .. })
@@ -1061,7 +1061,7 @@ fn unannotated_ocr_text(element: &crate::types::internal::InternalElement) -> bo
 /// An element that only segments the read text into blocks: a paragraph, a heading or a list
 /// item with no inline markup. Which block a line becomes is derived from the read's geometry, so
 /// a page whose every word a native layer already owns takes its blocks from that layer. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn segmenting_ocr_text(element: &crate::types::internal::InternalElement) -> bool {
     use crate::types::internal::ElementKind;
     matches!(
@@ -1076,7 +1076,7 @@ fn segmenting_ocr_text(element: &crate::types::internal::InternalElement) -> boo
 
 /// Whether a page's structure is only OCR text blocks and tables, whatever words they hold: no
 /// image, link, formula, markup or metadata beside them.
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) fn ocr_page_holds_only_text_and_tables_with(
     doc: &crate::types::internal::InternalDocument,
     is_private_metadata: impl Fn(&str, &serde_json::Value) -> bool,
@@ -1099,7 +1099,7 @@ pub(super) fn ocr_page_holds_only_text_and_tables_with(
 
 /// Whether a page's structure holds nothing but its read text cut into blocks: the same words,
 /// each once, in blocks that carry no table, image, link, formula or markup. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) fn ocr_page_only_segments_text_with(
     doc: &crate::types::internal::InternalDocument,
     read: &str,
@@ -1137,7 +1137,7 @@ pub(super) fn ocr_page_only_segments_text_with(
 /// Whether a page's structure holds only text cut into blocks, lists and tables, with no image,
 /// link, formula or markup. Its words are not compared with the read: block building rewrites
 /// them, and the caller keeps a native layer it already compared with that read. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) fn ocr_page_only_structures_text_with(
     doc: &crate::types::internal::InternalDocument,
     is_private_metadata: impl Fn(&str, &serde_json::Value) -> bool,
@@ -1167,7 +1167,7 @@ pub(super) fn ocr_page_only_structures_text_with(
 /// Whether a page's structure holds nothing but its read text cut into blocks and tables: the
 /// same words, each once, with no image, link, formula or markup. Tables reorder the words into
 /// cells and add rulings, so the words are compared by their letters and digits alone. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) fn ocr_page_only_segments_text_and_tables_with(
     doc: &crate::types::internal::InternalDocument,
     read: &str,
@@ -1179,7 +1179,7 @@ pub(super) fn ocr_page_only_segments_text_and_tables_with(
 /// A nonempty structure may omit any certified read words, including body text or table rows.
 /// The complete clean native page carries those words; retained occurrences and rich payload
 /// must still be accounted for. The caller must establish that native-page ink ownership. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) fn ocr_page_uses_only_read_text_and_tables_with(
     doc: &crate::types::internal::InternalDocument,
     read: &str,
@@ -1188,7 +1188,7 @@ pub(super) fn ocr_page_uses_only_read_text_and_tables_with(
     ocr_page_matches_read_text_and_tables(doc, read, is_private_metadata, false)
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn sorted_ocr_table_words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = text
         .split_whitespace()
@@ -1199,7 +1199,7 @@ fn sorted_ocr_table_words(text: &str) -> Vec<String> {
     words
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn ocr_page_matches_read_text_and_tables(
     doc: &crate::types::internal::InternalDocument,
     read: &str,
@@ -1251,12 +1251,12 @@ fn ocr_page_matches_read_text_and_tables(
 
 /// The final structure must independently retain exactly the raw OCR text. Word geometry is
 /// internal here: the caller excludes explicit OCR-element/raster requests before using this. ~keep
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn plain_ocr_page_can_yield_to_native(doc: &crate::types::internal::InternalDocument, read: &str) -> bool {
     ocr_page_has_only_plain_payload(doc) && ocr_elements_follow_text(doc, read)
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn ocr_elements_follow_text(doc: &crate::types::internal::InternalDocument, read: &str) -> bool {
     doc.elements
         .iter()
@@ -1264,12 +1264,12 @@ pub(super) fn ocr_elements_follow_text(doc: &crate::types::internal::InternalDoc
         .eq(read.split_whitespace())
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn ocr_page_has_only_plain_payload(doc: &crate::types::internal::InternalDocument) -> bool {
     ocr_page_has_only_plain_payload_with(doc, |_, _| false)
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn ocr_page_has_only_plain_payload_with(
     doc: &crate::types::internal::InternalDocument,
     is_private_metadata: impl Fn(&str, &serde_json::Value) -> bool,
@@ -1284,7 +1284,7 @@ pub(super) fn ocr_page_has_only_plain_payload_with(
         && doc.elements.iter().all(unannotated_ocr_text)
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(in crate::extractors::pdf) fn native_preservation_is_automatic(config: &ExtractionConfig, page: u32) -> bool {
     config
         .ocr
@@ -1297,7 +1297,6 @@ pub(in crate::extractors::pdf) fn native_preservation_is_automatic(config: &Extr
 /// section counts only while the automatic backend is registered, matching the automatic fallback
 /// gate that selected the page for OCR. ~keep
 #[cfg(all(
-    feature = "pdf",
     feature = "ocr",
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
@@ -1312,7 +1311,7 @@ pub(in crate::extractors::pdf) fn budget_recovery_preserves_native(config: &Extr
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) fn automatic_tesseract_page(config: &ExtractionConfig, page: u32) -> bool {
     config
         .ocr
@@ -1320,7 +1319,7 @@ pub(super) fn automatic_tesseract_page(config: &ExtractionConfig, page: u32) -> 
         .is_some_and(|ocr| automatic_tesseract_page_settings(config, ocr, page))
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn automatic_tesseract_page_settings(config: &ExtractionConfig, ocr: &OcrConfig, page: u32) -> bool {
     #[cfg(feature = "layout-types")]
     if config.layout.is_some() {
@@ -1343,7 +1342,7 @@ fn automatic_tesseract_page_settings(config: &ExtractionConfig, ocr: &OcrConfig,
 /// Only a page the run keeps native automatically qualifies (not forced, no configured pipeline, no
 /// hidden-layer probe), and only when the same page's ink corroborates its native text: the
 /// markers alone prove a loss, not that what remains is right. ~keep
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn marked_page_is_judged_on_readable_text(
     config: &ExtractionConfig,
     page: u32,
@@ -1357,12 +1356,12 @@ pub(super) fn marked_page_is_judged_on_readable_text(
 /// native layer counts as the page's visible content. It sits below the share the legitimate
 /// Type0 pages of `pdf_cid_glyph_raster_2309` reach and above none, which a covered layer beside
 /// a short visible line shares. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) const MIN_READ_WORD_SHARE_SPELLED_BY_NATIVE: f64 = 0.25;
 
 /// Scripts written without spaces: a line of them is one "word" to `whole_words`, so they are
 /// compared by character bigrams instead. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn is_unspaced_script(c: char) -> bool {
     matches!(u32::from(c),
         0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FA1F
@@ -1374,7 +1373,7 @@ fn is_unspaced_script(c: char) -> bool {
 
 /// How many distinct bigrams of unspaced-script characters a read must share with the native text.
 /// A bigram is a weaker witness than a word, so this floor sits above the word floor. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) const MIN_SHARED_UNSPACED_BIGRAMS: usize = 6;
 
 /// How a read's distinct meaningful words meet the native layer: how many the native text also
@@ -1382,7 +1381,7 @@ pub(super) const MIN_SHARED_UNSPACED_BIGRAMS: usize = 6;
 /// the read has, and whether any shared word is alphabetic. Lost-glyph markers are removed from the
 /// native text first so a word the render dropped a letter from still matches its read. Words in
 /// unspaced scripts are left to `read_bigrams_in_native`. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct ReadWordsInNative {
     pub(super) shared: usize,
@@ -1393,7 +1392,7 @@ pub(super) struct ReadWordsInNative {
 
 /// See [`ReadWordsInNative`]. `placed_words` holds the read's words that a word box shows at a
 /// native word's own place; only those the native text also spells are counted. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) fn read_words_in_native(
     native: &str,
     read: &str,
@@ -1419,7 +1418,7 @@ pub(super) fn read_words_in_native(
 }
 
 /// The distinct character bigrams of the unspaced-script runs of a text. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn unspaced_bigrams(text: &str) -> std::collections::HashSet<(char, char)> {
     let mut bigrams = std::collections::HashSet::new();
     for word in whole_words(text) {
@@ -1440,7 +1439,7 @@ fn unspaced_bigrams(text: &str) -> std::collections::HashSet<(char, char)> {
 
 /// The distinct unspaced-script bigrams of a read and how many the native text also holds, with
 /// lost-glyph markers removed from the native text as for words. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) fn read_bigrams_in_native(native: &str, read: &str) -> (usize, usize) {
     use super::super::unmapped_glyphs::is_lost_glyph;
 
@@ -1461,7 +1460,7 @@ pub(super) fn read_bigrams_in_native(native: &str, read: &str) -> (usize, usize)
 /// them elsewhere on the page. Unspaced scripts (Han, kana, Hangul, Thai, Khmer) need the minimum
 /// share of the read's distinct bigrams and at least `MIN_SHARED_UNSPACED_BIGRAMS` of them; they
 /// have no whole words to place, so the share alone decides. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) fn native_spells_read(
     native: &str,
     read: &str,
@@ -1484,7 +1483,7 @@ pub(super) fn native_spells_read(
 /// What the page's geometry says about a Type0 native layer and its read: whether the layer owns
 /// the read ink, whether the read covers its words, and the read's words shown at a native word's
 /// own place. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) struct Type0ReadEvidence<'a> {
     pub(super) ink_owned: bool,
     pub(super) words_covered: bool,
@@ -1496,7 +1495,7 @@ pub(super) struct Type0ReadEvidence<'a> {
 /// A native layer that lost Type0 ink survives only when the page also shows it is visible
 /// content: it owns the read ink, its words are covered by the read, or it spells the read. The
 /// one rule serves both the mixed-page and the single-page retention. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) fn type0_native_is_corroborated(
     native: &str,
     read: &str,
@@ -1514,7 +1513,7 @@ pub(super) fn type0_native_is_corroborated(
 /// layer's words only as a second, noisy copy, however large its share of them. Noise matches a few broken words
 /// by chance, so half must be repaired (see [`read_repairs_word`]). A lost glyph beside a digit can be a sign or a
 /// decimal point, so such a layer is left to the share rule. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) fn native_survives_noisy_type0_read(native: &str, read: &str, thresholds: &OcrQualityThresholds) -> bool {
     use super::super::unmapped_glyphs::{is_lost_glyph, strip_native_fragment};
 
@@ -1548,7 +1547,7 @@ pub(super) fn native_survives_noisy_type0_read(native: &str, read: &str, thresho
 
 /// Whether `seen` reads the word `broken`: each lost glyph stands for one to three letters or digits, as a
 /// ligature does, and every other character matches. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn read_repairs_word(broken: &[char], seen: &[char]) -> bool {
     use super::super::unmapped_glyphs::is_lost_glyph;
 
@@ -1579,7 +1578,7 @@ fn read_repairs_word(broken: &[char], seen: &[char]) -> bool {
 }
 
 /// Whether a lost glyph of `native` touches a digit.
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn lost_glyph_marks_a_number(native: &str) -> bool {
     use super::super::unmapped_glyphs::is_lost_glyph;
 
@@ -1590,7 +1589,7 @@ fn lost_glyph_marks_a_number(native: &str) -> bool {
 }
 
 /// Compare recoverable native word occurrences only after the same page render lost Type0 ink. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) fn native_survives_type0_ink_loss(native: &str, read: &str, thresholds: &OcrQualityThresholds) -> bool {
     use super::super::unmapped_glyphs::{is_lost_glyph, strip_native_fragment};
 
@@ -1627,7 +1626,7 @@ pub(super) fn native_survives_type0_ink_loss(native: &str, read: &str, threshold
 /// currency sign more often than the layer. A lost glyph beside a digit can be a sign or a decimal point, so it
 /// always fails this. A render that keeps the width of the lost glyph lets OCR read the same broken words, so a high
 /// share of native words does not show that OCR saw the glyph. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn read_brings_nothing_to_broken_words(native: &str, cleaned: &str, read: &str) -> bool {
     use super::super::unmapped_glyphs::is_lost_glyph;
 
@@ -2556,7 +2555,6 @@ impl KeyCounts {
 }
 
 #[cfg(all(
-    feature = "pdf",
     feature = "ocr",
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
@@ -2564,7 +2562,6 @@ impl KeyCounts {
 pub(super) use matched_layer_occurrences::MatchedLayerOccurrences;
 
 #[cfg(all(
-    feature = "pdf",
     feature = "ocr",
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
@@ -2935,7 +2932,7 @@ fn remove_misread_rows_from_document(
     }
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn finish_mixed_layer_prepend(
     text: &mut String,
     structured: Option<&mut crate::types::internal::InternalDocument>,
@@ -3208,7 +3205,7 @@ pub(super) fn put_layers_first_in_run_with_recovered_rows(
 ///
 /// The mixed route used to discard both (#60): only `ocr_internal_document` was kept,
 /// so tables recognised on an OCR'd page and every word-level bounding box were lost.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn attach_page_ocr_payload(
     doc: &mut crate::types::internal::InternalDocument,
     tables: Vec<crate::types::Table>,
@@ -3296,7 +3293,6 @@ pub(crate) fn merge_source_strip_frames(
 }
 
 #[cfg(all(
-    feature = "pdf",
     feature = "ocr",
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
@@ -3327,7 +3323,7 @@ pub(super) fn certified_scan_html_rows<'a>(
         .then_some(element.text.as_str())
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn certify_scan_html_paragraph(doc: &mut crate::types::internal::InternalDocument, rows: &str) {
     use crate::types::internal::{ElementKind, MARKDOWN_ROW_LINES_ATTRIBUTE};
 
@@ -3354,7 +3350,7 @@ pub(super) fn certify_scan_html_paragraph(doc: &mut crate::types::internal::Inte
 /// Certify `rebuilt` again when `previous`, the page document it replaces, held a certified
 /// paragraph. The mixed route rebuilds each page from its paragraphs for structured output,
 /// which drops the certificate the page read earned. ~keep
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn recertify_scan_html_paragraph(
     previous: &crate::types::internal::InternalDocument,
     rebuilt: &mut crate::types::internal::InternalDocument,
@@ -3380,7 +3376,7 @@ pub(super) fn recertify_scan_html_paragraph(
 /// built. Missing the frame here silently drops it from every non-`Plain` mixed-route output
 /// while every other unit test stays green, because the heuristic only runs when structured
 /// output is requested (GH#1645).
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn carry_page_ocr_payload_forward(
     existing: &crate::types::internal::InternalDocument,
     new_page_doc: &mut crate::types::internal::InternalDocument,
@@ -3420,7 +3416,7 @@ pub(super) fn carry_page_ocr_payload_forward(
 /// is applied to them anywhere else in the pipeline), so this function performs the
 /// full pixel-to-point conversion *and* the y-flip for those directly, matching the
 /// bottom-left/points contract documented on [`crate::types::Table::bounding_box`].
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 pub(super) fn rescale_ocr_bboxes_to_page_points(
     doc: Option<&mut crate::types::internal::InternalDocument>,
     tables: &mut [crate::types::Table],
@@ -3449,7 +3445,7 @@ pub(super) fn rescale_ocr_bboxes_to_page_points(
 /// Document element bboxes stay in the relative page extent here; their callers apply the
 /// top-left to bottom-left flip with the page extent. Passing the padding/origin-free extent
 /// keeps that existing contract unchanged.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn rescale_ocr_bboxes_to_page_box(
     doc: Option<&mut crate::types::internal::InternalDocument>,
     tables: &mut [crate::types::Table],
@@ -3483,14 +3479,14 @@ pub(super) fn rescale_ocr_bboxes_to_page_box(
 /// ~keep Coordinate contract of the consumer of a public OCR contribution.
 /// Detached PDF stages use the same bottom-left raster frame as assembled hOCR;
 /// their page owner subsequently scales that canonical frame to PDF points.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) enum PublicOcrOutputFrame {
     ImagePixels,
     PdfRaster { processed: (u32, u32), raster: (u32, u32) },
     PdfPage { raster: (u32, u32), page_box: PageBoxPt },
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn place_public_ocr_bboxes(doc: &mut crate::types::internal::InternalDocument, frame: PublicOcrOutputFrame) {
     let height = match frame {
         PublicOcrOutputFrame::ImagePixels => return,
@@ -3525,7 +3521,7 @@ pub(super) fn place_public_ocr_bboxes(doc: &mut crate::types::internal::Internal
 /// Scale the elements a whole-document OCR run assembled from raster-pixel paragraphs into page
 /// points (#4347). `page_scale` returns `None` for a page whose boxes are already in points.
 /// Table elements are skipped: their boxes come from the page's tables, placed in points earlier.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn scale_assembled_ocr_bboxes(
     doc: &mut crate::types::internal::InternalDocument,
     page_scale: impl Fn(u32) -> Option<(f64, f64)>,
@@ -3550,7 +3546,7 @@ pub(super) fn scale_assembled_ocr_bboxes(
 /// points (`in_points`), a page outside the run, one with no recorded raster, one with an empty
 /// raster or one whose page size in points is unknown. `page_size_pt` returns the width and
 /// height in points of the zero-based page index, or `None` when no page frame is available.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn assembled_page_scale(
     page: u32,
     in_points: bool,
@@ -3576,7 +3572,7 @@ pub(super) fn assembled_page_scale(
     ))
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn flip_document_bboxes_to_bottom_left(doc: &mut crate::types::internal::InternalDocument, height: f64) {
     for element in &mut doc.elements {
         if let Some(bbox) = element.bbox.as_mut() {
@@ -3588,7 +3584,7 @@ fn flip_document_bboxes_to_bottom_left(doc: &mut crate::types::internal::Interna
     });
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn rescale_document_bboxes(
     doc: &mut crate::types::internal::InternalDocument,
     scale_x: f64,
@@ -3607,7 +3603,7 @@ fn rescale_document_bboxes(
     crate::types::internal::table_grid::transform_retained_grid_bboxes(doc, tables, scale);
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn flip_bbox_to_bottom_left(bbox: &mut crate::types::BoundingBox, height: f64) {
     let top = bbox.y0;
     bbox.y0 = height - bbox.y1;
@@ -3619,7 +3615,7 @@ fn flip_bbox_to_bottom_left(bbox: &mut crate::types::BoundingBox, height: f64) {
 ///
 /// `processed_width`/`processed_height` are the dimensions of the space `(x, y)`
 /// is currently in (i.e. the auto-rotated image the backend ran detection on).
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn undo_auto_rotate_point(
     x: f64,
     y: f64,
@@ -3658,7 +3654,7 @@ pub(super) fn undo_auto_rotate_point(
 /// A no-op when the backend didn't auto-rotate (the metadata key is absent),
 /// which covers every backend and the overwhelmingly common `auto_rotate: false`
 /// default.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn undo_auto_rotate_document_bboxes(
     doc: &mut crate::types::internal::InternalDocument,
     metadata: &crate::types::Metadata,
@@ -3712,7 +3708,7 @@ pub(super) fn undo_auto_rotate_document_bboxes(
 /// Returns the assembled document alongside the bare, unclassified paragraphs
 /// [`assemble_mixed_ocr_page_document`] built it from -- see that function's doc
 /// comment.
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 #[expect(
     clippy::too_many_arguments,
     reason = "six of the eight are one page's geometry (pixel size, page box, margins); grouping \
@@ -3743,7 +3739,7 @@ pub(super) fn build_mixed_ocr_page_document(
     )
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn build_mixed_ocr_page_document_in_page_box(
     result: &mut crate::types::ExtractedDocument,
     public_ocr_config: &crate::core::config::OcrConfig,
@@ -3859,7 +3855,7 @@ pub(super) fn build_mixed_ocr_page_document_in_page_box(
 /// Backends can rescale the page image before OCR; when the result metadata
 /// carries the processed dimensions, those describe the bbox's pixel space
 /// and take precedence over the rendered dimensions.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn formula_bbox_to_page_points(
     formula: &mut crate::types::Formula,
     doc: &xberg_native_pdf::PdfDocument,
@@ -3885,7 +3881,7 @@ pub(super) fn formula_bbox_to_page_points(
 /// flipped (in pixel space) by `ocr_doc_to_paragraphs`. Once
 /// [`rescale_ocr_bboxes_to_page_points`] has put both in points, only the table elements
 /// still need the flip the single-backend route gives them before assembly.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn flip_table_element_bboxes_to_bottom_left(
     doc: &mut crate::types::internal::InternalDocument,
     tables: &[crate::types::Table],
@@ -3919,7 +3915,7 @@ pub(super) fn flip_table_element_bboxes_to_bottom_left(
 ///
 /// `raster_size_px` is the rendered page image this route OCR'd; `page_size_pt` is the
 /// page's own MediaBox size in points.
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 pub(super) fn build_pipeline_ocr_page_document(
     doc: Option<crate::types::internal::InternalDocument>,
     tables: Vec<crate::types::Table>,
@@ -3940,7 +3936,7 @@ pub(super) fn build_pipeline_ocr_page_document(
     )
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn build_pipeline_ocr_page_document_in_page_box(
     doc: Option<crate::types::internal::InternalDocument>,
     mut tables: Vec<crate::types::Table>,
@@ -4004,7 +4000,6 @@ pub(super) fn build_pipeline_ocr_page_document_in_page_box(
 /// byte-identical.
 #[cfg(all(
     any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "pdf",
     feature = "layout-detection"
 ))]
 pub(super) fn single_stage_pipeline_for_layout(
@@ -4044,7 +4039,6 @@ pub(super) fn single_stage_pipeline_for_layout(
 /// the right one.
 #[cfg(all(
     any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "pdf",
     feature = "layout-detection"
 ))]
 pub(super) fn detection_for_mixed_route_page(
@@ -4784,11 +4778,7 @@ pub(super) fn analyze_container_markers(
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 use crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY;
 
-#[cfg(any(
-    feature = "ocr",
-    feature = "ocr-wasm",
-    all(feature = "ocr-pipeline", feature = "pdf")
-))]
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(super) fn valid_ocr_layout_dimension(value: &serde_json::Value) -> Option<u32> {
     let value = value.as_f64()?;
     if !value.is_finite() || value <= 0.0 || value > u32::MAX as f64 || value.fract() != 0.0 {
@@ -4797,11 +4787,7 @@ pub(super) fn valid_ocr_layout_dimension(value: &serde_json::Value) -> Option<u3
     Some(value as u32)
 }
 
-#[cfg(any(
-    feature = "ocr",
-    feature = "ocr-wasm",
-    all(feature = "ocr-pipeline", feature = "pdf")
-))]
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(super) fn processed_ocr_layout_dimensions(metadata: &crate::types::Metadata) -> Option<(u32, u32)> {
     let (width, height) = crate::ocr_receipt::processed_size_values(metadata);
     width
@@ -4816,7 +4802,7 @@ pub(super) fn processed_ocr_layout_dimensions(metadata: &crate::types::Metadata)
 //   * that same function's `not(layout-detection)` branch, which rides only on its own
 //     `any(ocr, ocr-pipeline)` gate;
 //   * the element-geometry call sites -- `build_mixed_ocr_page_document` here and the
-//     `#[cfg(feature = "pdf")]` public-element block in `extract_with_ocr_for_page` --
+//     `` public-element block in `extract_with_ocr_for_page` --
 //     which need `pdf` and no OCR frontend at all.
 // A plain `any(ocr, ocr-wasm)` left the `liter-llm` build (ocr-pipeline, no ocr, no
 // layout-detection) calling a function that did not exist -- undetected since 2026-07-29
@@ -4824,15 +4810,7 @@ pub(super) fn processed_ocr_layout_dimensions(metadata: &crate::types::Metadata)
 // executing. Omitting the `pdf` arm broke `formula-recognition,pdf` (layout-detection +
 // ocr-pipeline, no OCR backend) exactly the same way: the two element-geometry call sites
 // stayed in while the definition compiled out. ~keep
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    any(
-        feature = "ocr",
-        feature = "ocr-wasm",
-        feature = "pdf",
-        not(feature = "layout-detection")
-    )
-))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn resolved_ocr_layout_dimensions(
     metadata: &crate::types::Metadata,
     render_width: u32,
@@ -4871,7 +4849,7 @@ pub(super) fn scale_detection_to_dimensions(
 }
 #[cfg(any(
     all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    any(feature = "ocr", feature = "ocr-pipeline"),
 ))]
 pub(super) fn resolved_ocr_correction_degrees(metadata: &crate::types::Metadata) -> Option<u16> {
     use crate::ocr_metadata_keys::{
@@ -5148,7 +5126,7 @@ pub(super) fn transform_ocr_elements_to_render_space(
     allow(dead_code)
 )]
 pub(super) fn ocr_points_per_pixel(
-    #[cfg(feature = "pdf")] lazy_pdf_render_state: Option<&super::rendering::FullPdfRenderState>,
+     lazy_pdf_render_state: Option<&super::rendering::FullPdfRenderState>,
     page_idx: usize,
     page_height_px: u32,
 ) -> f32 {
@@ -5226,13 +5204,13 @@ pub(super) fn assemble_ocr_page_paragraphs(
 
     crate::pdf::structure::adapters::ocr_doc_to_paragraphs(doc, page_height, font_size_scale)
 }
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct OcrMarginFilterOutcome {
     pub(super) removed: bool,
     pub(super) missing_geometry: bool,
 }
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn filter_structured_ocr_page_by_page_margins(
     doc: &mut crate::types::internal::InternalDocument,
     page_height: f32,
@@ -5266,7 +5244,7 @@ pub(super) fn filter_structured_ocr_page_by_page_margins(
     remap_relationships(&mut doc.relationships, &map, &doc.elements);
     outcome
 }
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn filter_ocr_paragraphs_by_page_margins(
     paragraphs: &mut Vec<crate::pdf::structure::types::PdfParagraph>,
     page_height: f32,
@@ -5291,7 +5269,7 @@ pub(super) fn filter_ocr_paragraphs_by_page_margins(
         missing_geometry,
     }
 }
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn filter_ocr_elements_by_page_margins(
     elements: &mut Vec<crate::types::OcrElement>,
     page_height: u32,
@@ -5339,7 +5317,7 @@ pub(super) fn filter_ocr_elements_by_page_margins(
         missing_geometry,
     }
 }
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn public_ocr_elements_for_pdf_page(
     elements: &mut [crate::types::OcrElement],
     config: &crate::core::config::ocr::OcrConfig,
@@ -5357,7 +5335,7 @@ pub(super) fn public_ocr_elements_for_pdf_page(
     }
     (public_elements, outcome)
 }
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn should_use_document_processing(
     supports_document_processing: bool,
     path_available: bool,
@@ -5365,7 +5343,7 @@ pub(super) fn should_use_document_processing(
 ) -> bool {
     supports_document_processing && path_available && margins.top == 0.0 && margins.bottom == 0.0
 }
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn ocr_paragraphs_plain_text(paragraphs: &[crate::pdf::structure::types::PdfParagraph]) -> String {
     paragraphs
         .iter()
@@ -5390,7 +5368,7 @@ pub(super) fn ocr_paragraphs_plain_text(paragraphs: &[crate::pdf::structure::typ
         .collect::<Vec<_>>()
         .join("\n\n")
 }
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn ocr_margin_filter_capability_warning() -> crate::types::ProcessingWarning {
     crate::types::ProcessingWarning {
         source: std::borrow::Cow::Borrowed("ocr"),
@@ -6063,7 +6041,7 @@ fn restructured_text_with_furniture(doc: &crate::types::internal::InternalDocume
 /// the split (e.g. the heuristic dropped an empty page) has no entry in the returned map,
 /// mirroring the `None`-means-"nothing structured" contract the caller's pre-existing
 /// per-page builders already use.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn split_document_global_ocr_structure_by_page(
     doc: crate::types::internal::InternalDocument,
     ocr_page_numbers: &[u32],
@@ -6155,7 +6133,7 @@ pub(super) fn recognized_table_to_public_table(
     }
 }
 
-#[cfg(all(test, feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod public_ocr_handoff_tests {
     use super::*;
     use crate::extraction::derive::{adopt_public_ocr_document, derive_extraction_result};
@@ -6593,7 +6571,6 @@ mod tests {
     }
 
     #[cfg(all(
-        feature = "pdf",
         feature = "ocr",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -6644,7 +6621,7 @@ mod tests {
         assert_eq!(certified_scan_html_rows(&html, 1, true, &marked), None);
     }
 
-    #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     #[test]
     fn rebuilt_page_keeps_the_certificate_of_the_page_it_replaces() {
         use crate::types::internal::MARKDOWN_ROW_LINES_ATTRIBUTE;
@@ -6905,7 +6882,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "pdf", feature = "ocr"))]
+#[cfg(all(test, feature = "ocr"))]
 #[path = "document/table_grid_geometry_tests.rs"]
 mod table_grid_geometry_tests;
 
@@ -6917,7 +6894,7 @@ mod source_strip_frame_tests;
 #[path = "document/band_lines_tests.rs"]
 mod band_lines_tests;
 
-#[cfg(all(test, feature = "pdf", feature = "liter-llm"))]
+#[cfg(all(test, feature = "liter-llm"))]
 mod vlm_markdown_page_tests {
     use super::*;
 

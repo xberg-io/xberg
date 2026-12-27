@@ -270,7 +270,6 @@ mod tests;
 
 #[cfg(all(
     test,
-    feature = "pdf",
     feature = "ocr",
     feature = "tokio-runtime",
     not(target_arch = "wasm32")

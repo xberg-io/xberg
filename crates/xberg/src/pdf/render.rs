@@ -99,7 +99,6 @@ fn render_page_reporting_warnings<T>(
 /// `processing_warnings` vary run to run on identical input (xberg-io/xberg#1851). rayon's
 /// indexed `collect` preserves `page_indices`' order, so merging afterwards needs no sort. ~keep
 #[cfg(all(
-    feature = "pdf",
     any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"),
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
@@ -131,7 +130,6 @@ pub(crate) fn par_render_pages_collecting_warnings<T: Send>(
 /// [`par_render_pages_collecting_warnings`] for a caller that keeps the pages that rendered when
 /// others fail; the warnings of the failed pages are returned too.
 #[cfg(all(
-    feature = "pdf",
     any(feature = "ocr", feature = "ocr-pipeline"),
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
@@ -827,7 +825,7 @@ pub(crate) fn render_pdf_ocr_page_with_budget_evidence(
 
 /// [`render_pdf_ocr_page_with_budget_evidence`] as the straight RGB8 pixels its PNG decodes to,
 /// without the PNG encode and decode.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) fn render_pdf_ocr_rgb8_page_with_budget_evidence(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
@@ -1523,7 +1521,7 @@ pub fn pdf_page_proven_source_dpi(pdf_bytes: &[u8], page_index: usize, password:
 /// with complex paths may exercise additional failure modes in the rasterizer.
 /// This is a known limitation of the in-memory test; a real repro PDF from #1078
 /// was used during manual verification.
-#[cfg(all(test, feature = "pdf"))]
+#[cfg(test)]
 pub(crate) fn build_minimal_pdf_with_mediabox(w: f32, h: f32) -> Vec<u8> {
     let mut buf = Vec::<u8>::new();
     buf.extend_from_slice(b"%PDF-1.4\n");
@@ -1563,7 +1561,6 @@ pub(crate) fn build_minimal_pdf_with_mediabox(w: f32, h: f32) -> Vec<u8> {
 // feature sets, so `all(test, pdf)` left it unused on a `pdf`-only test build. ~keep
 #[cfg(all(
     test,
-    feature = "pdf",
     any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
 ))]
 pub(crate) fn build_full_page_raster_pdf(
@@ -1649,7 +1646,7 @@ pub(crate) fn build_full_page_raster_pdf(
 ///
 /// Each glyph is drawn with its own `Td`, so ink positions are independent of
 /// advance widths. Poppler renders every cell of this exact layout.
-#[cfg(all(test, feature = "pdf"))]
+#[cfg(test)]
 pub(crate) fn build_dotsection_cff_pdf() -> Vec<u8> {
     const CFF: &[u8] = include_bytes!("testdata/dotsection_test_font.cff");
     const DIFFERENCES: &str = "[ 33 /exclam 44 /comma 46 /period 58 /colon 59 /semicolon \
@@ -1717,14 +1714,14 @@ pub(crate) fn build_dotsection_cff_pdf() -> Vec<u8> {
 
 /// Char codes of the dotsection-carrying glyphs in [`build_dotsection_cff_pdf`]:
 /// i, j, period, colon, semicolon, exclam, question.
-#[cfg(all(test, feature = "pdf"))]
+#[cfg(test)]
 pub(crate) const DOTSECTION_ROW: &[u8] = &[105, 106, 46, 58, 59, 33, 63];
 
 /// Char codes of the control glyphs (no dotsection): l, n, comma.
-#[cfg(all(test, feature = "pdf"))]
+#[cfg(test)]
 pub(crate) const CONTROL_ROW: &[u8] = &[108, 110, 44];
 
-#[cfg(all(test, feature = "pdf"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

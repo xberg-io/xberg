@@ -11,30 +11,30 @@ impl PageOcrContext<'_> {
     pub(super) async fn run_batches(self) -> OcrRunResult<(Self, ahash::AHashMap<u32, ahash::AHashSet<String>>)> {
         let total_pages = self.total_pages;
         let batch_size = self.batch_size;
-        #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let stop_token = document_page_loop_token(self.config, self.content, self.detached_page.is_some());
-        #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let limit_reached = || stop_token.is_some_and(crate::cancellation::CancellationToken::time_limit_reached);
-        #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let mut unread: Vec<usize> = Vec::new();
         let mut this = self;
         let mut band_redrawn_rows = ahash::AHashMap::new();
         for batch_start in (0..total_pages).step_by(batch_size) {
-            #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
             if limit_reached() {
                 unread.extend(batch_start..total_pages);
                 break;
             }
             let (next, rendered) = this.render_batch(batch_start).await?;
             // A render the time limit interrupted yields no page. ~keep
-            #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
             if rendered.encoded.is_empty() && limit_reached() {
                 this = next;
                 unread.extend(batch_start..total_pages);
                 break;
             }
             let (next, mut reads) = next.read_batch(batch_start, &rendered).await?;
-            #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
             unread.extend(
                 reads
                     .results
@@ -44,7 +44,7 @@ impl PageOcrContext<'_> {
                     .map(|(offset, _)| batch_start + offset),
             );
             this = next.process_batch(batch_start, &rendered, &mut reads).await?;
-            #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
             unread.append(&mut reads.unrecovered_at_limit);
             band_redrawn_rows.extend(std::mem::take(&mut reads.band_redrawn_rows));
         }
@@ -52,7 +52,7 @@ impl PageOcrContext<'_> {
         if let Some(model) = this.tatr_model.take() {
             crate::layout::return_tatr(model);
         }
-        #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
         if let Some(token) = stop_token
             && !unread.is_empty()
         {
@@ -83,7 +83,7 @@ impl PageOcrContext<'_> {
     }
 
     /// Record the pages at these 0-based positions of the run as unread, and warn about them.
-    #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     fn record_unread_pages(&mut self, token: &crate::cancellation::CancellationToken, unread: &[usize]) {
         let page_index_offset = self.page_index_offset;
         mark_pages_unread(
@@ -113,7 +113,6 @@ impl PageOcrContext<'_> {
 #[cfg(all(
     test,
     feature = "ocr",
-    feature = "pdf",
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
 ))]

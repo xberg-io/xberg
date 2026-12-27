@@ -139,7 +139,6 @@ struct DocumentTail<'a> {
     #[cfg_attr(not(all(feature = "liter-llm", feature = "layout-detection")), allow(dead_code))]
     ocr_text_pages: &'a [u32],
     #[cfg(all(
-        feature = "pdf",
         feature = "ocr",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -164,7 +163,6 @@ pub(super) async fn build_document(
         attachments,
         extraction: native,
         #[cfg(all(
-            feature = "pdf",
             feature = "ocr",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
@@ -244,9 +242,9 @@ pub(super) async fn build_document(
             ocr_fallback_warnings: &mut state.routing.fallback_warnings,
             #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
             ocr_page_failures: &mut state.routing.page_failures,
-            #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+            #[cfg(feature = "layout-detection")]
             markdown_layout_warning: state.layout.warning.take(),
-            #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+            #[cfg(feature = "layout-detection")]
             markdown_layout_glyph_drop_warnings: std::mem::take(&mut state.layout.glyph_drop_warnings),
         },
         native_finalize::DocumentMetadataInputs {
@@ -327,7 +325,6 @@ pub(super) async fn build_document(
             #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
             ocr_text_pages: &ocr_text_pages,
             #[cfg(all(
-                feature = "pdf",
                 feature = "ocr",
                 feature = "tokio-runtime",
                 not(target_arch = "wasm32")
@@ -394,7 +391,6 @@ async fn finish_document(
     }
 
     #[cfg(all(
-        feature = "pdf",
         feature = "ocr",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -466,7 +462,6 @@ fn strip_lost_glyphs_and_select_tables(
     native_finalize::strip_native_lost_glyphs(&mut state.page_contents, &mut state.tables, &mut state.native_document);
 
     #[cfg(all(
-        feature = "pdf",
         feature = "layout-detection",
         any(feature = "ocr", feature = "ocr-pipeline"),
         any(feature = "formula-recognition", feature = "liter-llm")
@@ -905,7 +900,6 @@ async fn attach_assets(
 
     native_finalize::push_link_annotation_uris(doc);
 
-    #[cfg(feature = "pdf")]
     {
         for uri in assets.bookmark_uris {
             doc.push_uri(uri);
@@ -913,7 +907,7 @@ async fn attach_assets(
         doc.revisions = assets.revisions;
     }
 
-    #[cfg(all(feature = "pdf", feature = "tokio-runtime"))]
+    #[cfg(feature = "tokio-runtime")]
     native_finalize::attach_embedded_files(doc, assets.attachments, config).await;
 
     native_finalize::attach_prebuilt_pages(
