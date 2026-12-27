@@ -744,6 +744,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **html:** a line break at the end of a link whose text is its address stays, and bold, italic or struck-through text that touches a letter or punctuation no longer prints its Markdown marks in plain text (#5202).
 - **ci:** the nightly and pushed word checks download the tree-sitter grammars before reading files offline, so source files in the corpus read again (#5201).
 - **epub:** a self-closing `<pre/>` no longer opens a code block that swallows the rest of the chapter (#5190).
 
