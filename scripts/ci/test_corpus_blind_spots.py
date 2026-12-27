@@ -581,6 +581,60 @@ class RepeatTests(BlindSpots):
         assert (code, f"ACCEPTED {TEXT} * " in text) == (0, True), text
 
 
+REPEAT_SHORT = LINES[:2]
+REPEAT_LONG = [f"second{n} page{n}" for n in range(60)]
+REPEAT_BOTH = REPEAT_SHORT + REPEAT_LONG
+
+
+class ScanRepeatTests(ScanTests):
+    """A repeat on a scanned page that Tesseract cannot read yet, run over several nights."""
+
+    def prepare(self, reference: list[str], page1: list[str], page2: list[str]) -> None:
+        self.env = self.scanned_pdf()
+        second = Path(self.env["FAKE_TESSERACT_PAGES"]) / "page-2.pgm.ocr"
+        second.with_name("page-1.pgm.ocr").write_text("\n".join(page1))
+        second.write_text("\n".join(page2))
+        self.reads("b/two.pdf", reference)
+        assert self.cli(self.ref, "--noise-passes", "1", env=self.env)[0] == 0
+
+    def play(self, nights: list[tuple[list[str], bool]]) -> list[tuple[int, str]]:
+        second = Path(self.env["FAKE_TESSERACT_PAGES"]) / "page-2.pgm.ocr"
+        failing = second.with_name("page-2.pgm.fail")
+        lists = self.ref
+        done = []
+        for night, (text, reads) in enumerate(nights, 1):
+            second.unlink(missing_ok=True)
+            failing.unlink(missing_ok=True)
+            if reads:
+                second.write_text("\n".join(REPEAT_LONG))
+            else:
+                failing.write_text("")
+            self.reads("b/two.pdf", text)
+            out = self.tmp / f"repeat-night-{night}"
+            code, log = self.cli(out, "--reference", str(lists), "--noise-passes", "1", env=self.env)
+            lists = out if code == 0 else lists
+            done.append((code, log))
+        return done
+
+    def test_should_report_a_repeat_on_a_page_that_failed_before_it_read(self) -> None:
+        self.prepare(REPEAT_BOTH, REPEAT_SHORT, REPEAT_LONG)
+        nights = self.play([(REPEAT_BOTH + REPEAT_LONG, False), (REPEAT_BOTH + REPEAT_LONG, True)])
+        assert nights[0][0] == 1 and "UNREAD-SCAN b/two.pdf" in nights[0][1], nights[0][1]
+        assert nights[1][0] == 1 and "REPEATED b/two.pdf" in nights[1][1], nights[1][1]
+
+    def test_should_report_a_repeat_of_new_text_after_the_page_reads(self) -> None:
+        self.prepare(REPEAT_SHORT, REPEAT_SHORT, REPEAT_LONG)
+        nights = self.play([(REPEAT_BOTH + REPEAT_LONG, False), (REPEAT_BOTH + REPEAT_LONG, True)])
+        assert nights[0][0] == 1 and "UNREAD-SCAN b/two.pdf" in nights[0][1], nights[0][1]
+        assert nights[1][0] == 1 and "REPEATED b/two.pdf" in nights[1][1], nights[1][1]
+
+    def test_should_keep_new_words_of_a_read_page_through_a_failed_page(self) -> None:
+        self.prepare(REPEAT_SHORT, REPEAT_BOTH, REPEAT_SHORT)
+        nights = self.play([(REPEAT_BOTH, False), (REPEAT_SHORT, False)])
+        assert nights[0][0] == 0, nights[0][1]
+        assert nights[1][0] == 1 and "LOST b/two.pdf page0 x1" in nights[1][1], nights[1][1]
+
+
 class RepeatIssueTests(FLOW.Base):
     """The issue and the comment of a group in which one document prints its text twice: it was read, not lost."""
 

@@ -84,7 +84,7 @@ wbi<sub>sm</sub>
 
 $c n n =1$
 
-⎛ ⎞ (4) ⎛ *J*<sub>2</sub> <sub>*m*</sub> β<sub>*n*</sub> sin π *f t* + 2π *mf t* ⎞
+(4) ⎛ ⎛ *J*<sub>2</sub> <sub>*m*</sub> β<sub>*n*</sub> sin π *f t* + 2π *mf t* ⎞⎞
 
 ( ) (2 )
 

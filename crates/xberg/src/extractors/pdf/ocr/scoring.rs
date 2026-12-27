@@ -265,8 +265,11 @@ fn native_text_definitively_failed(
     let has_undecodable_text_layer = stats.non_whitespace >= thresholds.min_total_non_whitespace
         && stats.undecodable_ratio >= thresholds.min_undecodable_ratio;
 
-    let has_excessive_garbage =
-        apply_absolute_garbage_threshold && stats.garbage_char_count >= thresholds.min_garbage_chars;
+    // A stray marker or two on readable text is not a broken layer: the absolute count only
+    // fails a page when unreadable characters are at least half of its non-whitespace text. ~keep
+    let has_excessive_garbage = apply_absolute_garbage_threshold
+        && stats.garbage_char_count >= thresholds.min_garbage_chars
+        && stats.garbage_char_count.saturating_mul(2) >= stats.non_whitespace;
 
     stats.non_whitespace == 0
         || stats.alnum == 0

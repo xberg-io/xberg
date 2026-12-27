@@ -895,14 +895,28 @@ fn test_definitive_failure_all_zeros() {
 
 #[cfg(feature = "ocr")]
 #[test]
-fn test_definitive_failure_garbage_at_threshold() {
+fn test_garbage_at_threshold_in_readable_text_keeps_native_text() {
     let thresholds = t();
     let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars);
     let text = format!("Some normal text with garbage {garbage} embedded here");
     let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
     assert!(
+        !decision.fallback,
+        "a few unreadable characters in readable text must not replace the page"
+    );
+}
+
+#[cfg(feature = "ocr")]
+#[test]
+fn test_mostly_unreadable_text_still_triggers_fallback() {
+    let thresholds = t();
+    let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars * 4);
+    let text = format!("Some normal text {garbage}");
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(decision.stats.garbage_char_count >= thresholds.min_garbage_chars);
+    assert!(
         decision.fallback,
-        "Text with garbage chars at threshold should trigger fallback"
+        "unreadable characters that dominate the page must trigger fallback"
     );
 }
 

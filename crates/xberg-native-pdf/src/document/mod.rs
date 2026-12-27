@@ -183,6 +183,10 @@ pub(crate) use crate::cache::BoundedEntryCache;
 
 pub(crate) type ExtractorFonts = HashMap<String, Arc<crate::fonts::FontInfo>>;
 
+/// Key prefix for a form-local font, so spans of two forms that reuse one
+/// resource name keep their own font after the form scope closes. ~keep
+pub(crate) const FORM_FONT_KEY_PREFIX: &str = "\u{1}form:";
+
 pub(crate) type XObjectPlacement = (ObjectRef, [i64; 6], bool);
 
 pub(crate) struct CachedFormSpans {
@@ -199,8 +203,9 @@ pub(crate) struct CachedFormSpans {
     pub(crate) descendants: FormDescendantPlacements,
     /// Weak references retain allocation identity without retaining font data.
     fonts: Vec<(String, Weak<crate::fonts::FontInfo>)>,
-    /// Fonts the form loaded into its own resource scope, for later span merging. ~keep
-    form_fonts: Vec<(String, Weak<crate::fonts::FontInfo>)>,
+    /// Fonts the form loaded into its own resource scope, keyed for its spans, so a replay
+    /// resolves their metrics and provenance without another scope's font. ~keep
+    form_fonts: Vec<(String, Arc<crate::fonts::FontInfo>)>,
     local_scope: bool,
 }
 
@@ -229,7 +234,8 @@ impl CachedFormSpans {
         }
         let mut form_fonts: Vec<_> = active
             .iter()
-            .map(|(name, font)| (name.clone(), Arc::downgrade(font)))
+            .filter(|(name, _)| name.starts_with(FORM_FONT_KEY_PREFIX))
+            .map(|(name, font)| (name.clone(), Arc::clone(font)))
             .collect();
         form_fonts.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
         for span in spans.iter_mut().flatten() {
@@ -248,12 +254,10 @@ impl CachedFormSpans {
         }
     }
 
-    /// Put back the form's fonts so spans cached from it resolve their metrics during merging. ~keep
+    /// Put back the form's own fonts so spans cached from it resolve their metrics during merging. ~keep
     pub(crate) fn install_fonts(&self, into: &mut ExtractorFonts) {
-        for (name, weak) in &self.form_fonts {
-            if let Some(font) = weak.upgrade() {
-                into.entry(name.clone()).or_insert(font);
-            }
+        for (name, font) in &self.form_fonts {
+            into.insert(name.clone(), Arc::clone(font));
         }
     }
 

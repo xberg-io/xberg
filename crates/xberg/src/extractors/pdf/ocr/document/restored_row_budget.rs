@@ -53,6 +53,10 @@ const TRAILING_SIGNS: &str = "%‰°$€£¥";
 /// the other signs. ~keep
 const DECIDING_SIGNS: &str = "+-<>≤≥";
 
+/// Value signs that stay a mark when they touch a number on its left. A plus or minus attached to
+/// the number stays part of its word, so `-100` and `100` remain different words. ~keep
+const ATTACHED_LEADING_SIGNS: &str = "<>≤≥±≈~=×÷#$€£¥";
+
 pub(crate) type Budget = ahash::AHashMap<String, usize>;
 type Places = ahash::AHashMap<String, Vec<usize>>;
 
@@ -484,6 +488,13 @@ fn word(token: &str) -> Option<String> {
 /// The token without clause punctuation, with its case. A single decimal separator before a digit
 /// is part of the number. ~keep
 fn exact_word(token: &str) -> Option<String> {
+    exact_word_parts(token).map(|(word, _, _)| word)
+}
+
+/// `exact_word` with the value signs that touch the number peeled off as marks, so a sign written
+/// beside its number matches the same sign written apart from it. A word with no letter or digit
+/// has no word. ~keep
+fn exact_word_parts(token: &str) -> Option<(String, Option<char>, Option<char>)> {
     let end = token.trim_end_matches(CLAUSE_PUNCTUATION);
     let rest = end.trim_start_matches(CLAUSE_PUNCTUATION);
     let lead = &end[..end.len() - rest.len()];
@@ -492,7 +503,29 @@ fn exact_word(token: &str) -> Option<String> {
             .strip_suffix(['.', ','])
             .is_some_and(|before| !before.ends_with(['.', ',']));
     let trimmed = &end[end.len() - rest.len() - usize::from(separator)..];
-    trimmed.chars().any(char::is_alphanumeric).then(|| trimmed.to_string())
+    if !trimmed.chars().any(char::is_alphanumeric) {
+        return None;
+    }
+    let mut word = trimmed.to_string();
+    let mut after = None;
+    while let Some(last) = word.chars().next_back() {
+        let prefix = &word[..word.len() - last.len_utf8()];
+        if !TRAILING_SIGNS.contains(last) || !prefix.chars().any(char::is_numeric) {
+            break;
+        }
+        after = Some(last);
+        word.truncate(prefix.len());
+    }
+    let mut before = None;
+    while let Some(first) = word.chars().next() {
+        let rest = &word[first.len_utf8()..];
+        if !ATTACHED_LEADING_SIGNS.contains(first) || !rest.starts_with(char::is_numeric) {
+            break;
+        }
+        before = Some(first);
+        word = rest.to_string();
+    }
+    Some((word, before, after))
 }
 
 /// The words of one line as `exact_word` gives them, with the marks of each number. A plus or minus
@@ -505,7 +538,7 @@ fn signed_words(line: &str) -> Vec<(String, Marks)> {
     let mut sign = None;
     let mut bracket = None;
     for token in line.split_whitespace() {
-        let Some(word) = exact_word(token) else {
+        let Some((word, attached_before, attached_after)) = exact_word_parts(token) else {
             let previous = words.last_mut().filter(|_| !opens && sign.is_none());
             match (lone_sign(token), token) {
                 (Some(own), _) => {
@@ -541,10 +574,11 @@ fn signed_words(line: &str) -> Vec<(String, Marks)> {
             words.push((word, Marks::default()));
             continue;
         }
+        let before = before.or(attached_before);
         let part_of_word = before.filter(|own| opens && held.is_none() && matches!(own, '+' | '-'));
         let marks = Marks {
             before: before.filter(|_| part_of_word.is_none()),
-            after: None,
+            after: attached_after,
             bracket: held
                 .or(token.chars().next().filter(|first| matches!(first, '(' | '[')))
                 .or_else(|| opening_bracket(token.trim_end_matches(['.', ',', ';', ':']))),
