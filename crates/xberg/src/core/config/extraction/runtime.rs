@@ -48,6 +48,10 @@ pub struct ExtractionRuntime {
     /// Where the page renders of one document report what they could not draw, installed by the
     /// PDF extractor, which adds the warnings to the document it returns.
     pub(crate) render_warnings: Option<Arc<RenderWarnings>>,
+    /// The render work that OCR may spend on the pages with much more drawn than typed text, installed by
+    /// the PDF extractor. Without it no such page is added.
+    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    pub(crate) added_page_work: Option<Arc<crate::pdf::native::added_page_work::AddedPageWork>>,
     /// The PDF the native read parsed, installed by the PDF extractor for the probes and renderers
     /// that would otherwise parse the same buffer again.
     #[cfg(all(

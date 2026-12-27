@@ -3,6 +3,8 @@
 //! Provides extraction of text, metadata, tables, and images from PDF documents
 //! using xberg_native_pdf (pure Rust). Supports both native text extraction and OCR fallback.
 
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+mod added_page_work_tests;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 mod automatic_fallback;
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
@@ -4269,6 +4271,11 @@ impl crate::core::layout_pages::LayoutPagesExtractor for PdfExtractor {
         }
         let mut held = hold_page_frame(config)?;
         held.to_mut().runtime.render_warnings = Some(Default::default());
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        {
+            held.to_mut().runtime.added_page_work =
+                Some(crate::pdf::native::added_page_work::AddedPageWork::of_document());
+        }
         held.to_mut().install_ocr_call_budget();
         let config: &ExtractionConfig = &held;
         let content = PdfSource::Borrowed(content).into_copied();
@@ -4329,6 +4336,11 @@ impl PdfExtractor {
         tracing::debug!(format = "pdf", size_bytes = content.len(), "extraction starting");
         let mut held = hold_page_frame(config)?;
         held.to_mut().runtime.render_warnings = Some(Default::default());
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        {
+            held.to_mut().runtime.added_page_work =
+                Some(crate::pdf::native::added_page_work::AddedPageWork::of_document());
+        }
         held.to_mut().install_ocr_call_budget();
         let config: &ExtractionConfig = &held;
         #[cfg(feature = "pdf")]

@@ -746,35 +746,15 @@ pub fn render_page_without_glyphs(
     render_luminance(doc, page_num, dpi, max_working_bytes, (false, true, true), None)
 }
 
-/// [`render_page_without_glyphs`] under a limit on work, so that the result does not depend on the
-/// load of the machine. The paints, pictures and canvases of the page, and of the forms, patterns, masks
-/// and glyphs that it draws, are one sum; a page over `max_work` of it is refused. Without `images`, no
-/// picture is painted either.
-pub fn render_page_without_glyphs_within(
+/// Internal Core bridge: [`render_page_without_glyphs`] with every picture left unpainted too.
+#[doc(hidden)]
+pub fn render_page_without_glyphs_and_images(
     doc: &crate::document::PdfDocument,
     page_num: usize,
     dpi: u32,
     max_working_bytes: usize,
-    max_work: u64,
-    images: bool,
 ) -> Result<(u32, u32, Vec<u8>)> {
-    let budget = page_renderer::PngRenderBudget {
-        max_working_bytes,
-        minimum_dpi: dpi,
-    };
-    let _scope = crate::extractors::recovery_tally::RecoveryScope::enter(doc.recovery_counts());
-    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(dpi).as_raw()).without_text_ink();
-    if !images {
-        renderer = renderer.without_images();
-    }
-    renderer.work_left = Some(max_work);
-    let raster = luminance_from_renderer(doc, page_num, &mut renderer, budget)?;
-    if renderer.over_work_limit {
-        return Err(crate::Error::InvalidOperation(
-            "the page needs more render work than the limit allows".to_string(),
-        ));
-    }
-    Ok(raster)
+    render_luminance(doc, page_num, dpi, max_working_bytes, (false, false, true), None)
 }
 
 /// One raw render of a page reduced to luminance; `(glyphs, images)` says which of the two to paint.

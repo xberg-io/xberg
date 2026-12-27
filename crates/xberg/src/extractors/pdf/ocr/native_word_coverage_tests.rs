@@ -681,6 +681,18 @@ mod ink_ownership {
         assert!(owns(&pdf, Some(&["rnov", "eax.", "ebx", "ca11", "puts"])));
     }
 
+    /// A render of the proof that needs more work than the page may use proves nothing.
+    #[test]
+    fn should_not_own_a_read_when_the_page_has_too_little_work_left() {
+        use crate::pdf::native::added_page_work::testing::document_within;
+        let bytes = page_bytes("", "", &[]);
+        let (pdf, used) = document_within(&bytes, u64::MAX);
+        assert!(owns(&pdf, None));
+        assert!(used() > 0, "the proof draws the page");
+        assert!(owns(&document_within(&bytes, used()).0, None));
+        assert!(!owns(&document_within(&bytes, used() - 1).0, None));
+    }
+
     /// The read of `pdf` with its widest native word read as two words at its two ends, `apart`
     /// or touching in the middle of the word.
     fn read_splitting_widest_word(pdf: &PdfDocument, apart: bool) -> ExtractedDocument {

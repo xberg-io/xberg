@@ -759,14 +759,29 @@ impl PageRenderer {
         let _warnings = doc.warning_scope();
         let _page = crate::extractors::warnings::page_scope(page_num);
         self.smask_cache_refused = false;
-        let (result, diagnostics) = crate::diagnostics::collect(|| {
-            // The document caches these reads, so a retry would not raise their warnings again and
-            // those of a refused attempt are discarded. An error is left to the attempt. ~keep
-            let _ = doc.get_page_resources_shared(page_num);
-            let _ = doc.get_page_content_shared(page_num);
-            self.render_page_with_workspace_retries(page_num, doc, png_budget, raster_budget::MAX_WORKSPACE_DPI_RETRIES)
+        let limited = self.take_work_left(page_num, doc);
+        // The diagnostics of a render that the work limit ends go with its raster. ~keep
+        let ((result, diagnostics), attempt) = crate::diagnostics::attempt(|| {
+            crate::diagnostics::collect(|| {
+                // The document caches these reads, so a retry would not raise their warnings again and
+                // those of a refused attempt are discarded. An error is left to the attempt. ~keep
+                let _ = doc.get_page_resources_shared(page_num);
+                let _ = doc.get_page_content_shared(page_num);
+                self.render_page_with_workspace_retries(
+                    page_num,
+                    doc,
+                    png_budget,
+                    raster_budget::MAX_WORKSPACE_DPI_RETRIES,
+                )
+            })
         });
-        let result = result.map(|(image, dpi)| (RenderedImage { diagnostics, ..image }, dpi));
+        let result = match self.report_work(page_num, doc, limited) {
+            Ok(()) => {
+                attempt.keep();
+                result.map(|(image, dpi)| (RenderedImage { diagnostics, ..image }, dpi))
+            }
+            Err(over) => Err(over),
+        };
         self.smask_alpha_cache = None;
         self.knockout_resources.release_plane();
         result

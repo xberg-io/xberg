@@ -130,9 +130,13 @@ fn a_render_over_its_work_limit_is_refused() {
         .map(|i| format!("/GS0 gs 0 0 0 1 k {i} 10 1 1 re f\n"))
         .collect();
     let doc = output_intent_page("/ExtGState << /GS0 << /OP true /op true >> >>", &content);
-    let render = |limit| crate::rendering::render_page_without_glyphs_within(&doc, 0, 100, 64 << 20, limit, true);
+    let render = |limit| {
+        let mut renderer = PageRenderer::new(RenderOptions::with_dpi(100).as_raw()).without_text_ink();
+        renderer.work_left = Some(limit);
+        renderer.render_page(&doc, 0)
+    };
 
-    let refused = render(19 * PLANE).expect_err("twenty paints walk twenty planes");
-    assert!(refused.to_string().contains("render work"), "{refused}");
-    assert_eq!(render(22 * PLANE).expect("within the limit").0, 139);
+    let refused = render(19 * PLANE).err().expect("twenty paints walk twenty planes");
+    assert!(refused.to_string().contains("render_work"), "{refused}");
+    assert_eq!(render(22 * PLANE).expect("within the limit").width, 139);
 }

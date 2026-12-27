@@ -140,9 +140,65 @@ fn shadings_resolve_at_most_their_sampled_stops() {
 fn work_run(doc: &PdfDocument, limit: u64) -> (u64, usize, bool) {
     let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw()).without_text_ink();
     renderer.work_left = Some(limit);
-    renderer.render_page(doc, 0).expect("render succeeds");
+    let refused = renderer.render_page(doc, 0).is_err();
+    assert_eq!(refused, renderer.over_work_limit, "only the limit refuses the page");
     let left = renderer.work_left.expect("the limit stays");
     (limit - left, renderer.paint_operator_calls, renderer.over_work_limit)
+}
+
+/// The work that the renders of page 0 may do, and what each of them used.
+struct Shared {
+    limit: u64,
+    used: std::sync::Mutex<Vec<u64>>,
+}
+
+impl crate::limits::RenderWork for Shared {
+    fn left(&self, page: usize) -> Option<u64> {
+        let used: u64 = self.used.lock().unwrap().iter().sum();
+        (page == 0).then(|| self.limit - used)
+    }
+
+    fn spend(&self, page: usize, units: u64) {
+        assert_eq!(page, 0);
+        self.used.lock().unwrap().push(units);
+    }
+}
+
+/// Two renders of a page take their work from one limit. The one that needs more than the rest fails with no
+/// diagnostic, and each later render fails too.
+#[test]
+fn the_renders_of_a_page_share_the_work_that_the_document_leaves_it() {
+    let bytes = document("/XObject << /F 9 0 R >>", &"0 0 9 9 re f /F Do ".repeat(50), &[]);
+    let (alone, _, _) = work_run(&bytes, u64::MAX);
+    let shared = std::sync::Arc::new(Shared {
+        limit: alone + alone / 2,
+        used: Default::default(),
+    });
+    let limits = crate::ResourceLimits::default().with_render_work(shared.clone());
+    let doc = PdfDocument::from_bytes_with_limits(bytes.source_bytes().to_vec(), limits).expect("the PDF opens");
+    let render = || {
+        crate::diagnostics::collect(|| {
+            crate::rendering::render_page_without_glyphs(&doc, 0, 72, 64 << 20).map(|(width, ..)| width)
+        })
+    };
+
+    let (first, _) = render();
+    assert_eq!(first.expect("the first render fits"), 100);
+    for _ in 0..2 {
+        let (refused, diagnostics) = render();
+        assert!(
+            matches!(
+                refused,
+                Err(crate::Error::LimitExceeded {
+                    limit: "render_work",
+                    ..
+                })
+            ),
+            "{refused:?}"
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    }
+    assert_eq!(*shared.used.lock().unwrap(), [alone, alone / 2, 0]);
 }
 
 /// The work of one more draw of an empty form, pattern cell or glyph, and of a picture.

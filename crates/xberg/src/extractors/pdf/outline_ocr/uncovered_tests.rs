@@ -1,4 +1,5 @@
 use super::*;
+use crate::pdf::native::added_page_work::MAX_PAGE_WORK;
 
 fn page_with_content(content: &str) -> PdfDocument {
     page_with_media_box("0 0 612 792", content)
@@ -179,8 +180,7 @@ fn scanned_page_edited(edit: impl FnOnce(String) -> String, extra: &str) -> PdfD
 fn pages_of(doc: &PdfDocument, text: &str) -> OutlinedPages {
     let config = ExtractionConfig {
         output_format: crate::core::config::OutputFormat::Plain,
-        ocr: Some(Default::default()),
-        ..Default::default()
+        ..ocr_config()
     };
     let boundaries = [PageBoundary {
         byte_start: 0,
@@ -303,7 +303,7 @@ fn a_table_grid_dotted_leaders_and_filled_squares_are_not_text() {
 
 /// The ink that the check finds on the page of `content`.
 fn ink_of(content: &str) -> uncovered::Uncovered {
-    uncovered::measure(&page_with_content(content), 0, usize::MAX, u64::MAX, true).expect("the page renders")
+    uncovered::measure(&page_with_content(content), 0, usize::MAX, true).expect("the page renders")
 }
 
 /// Rows of stroked boxes, `width` by `height` points, with a gap of 4 points.
@@ -541,9 +541,14 @@ fn candidates_of_pages(contents: &[String], config: &ExtractionConfig) -> Outlin
     candidates(&document_of_pages(contents), config, &text, &boundaries)
 }
 
-fn ocr_config() -> ExtractionConfig {
+/// OCR with the work limit that the extractor installs.
+pub(super) fn ocr_config() -> ExtractionConfig {
     ExtractionConfig {
         ocr: Some(Default::default()),
+        runtime: crate::core::config::ExtractionRuntime {
+            added_page_work: Some(Default::default()),
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
@@ -1075,6 +1080,12 @@ fn page_of_marks_and(resources: &str, ops: &str, others: &[String]) -> PdfDocume
     pdf_of_objects(&page_and_objects(&page, &content, others))
 }
 
+/// Whether the first page of `doc` is measured when its renders may do `limit` units of work.
+fn measures_within(doc: &PdfDocument, limit: u64) -> bool {
+    let (doc, _) = crate::pdf::native::added_page_work::testing::document_within(doc.source_bytes(), limit);
+    uncovered::measure(&doc, 0, usize::MAX, true).is_some()
+}
+
 /// The limit of work counts what the page draws itself and what a form, a pattern or a glyph draws. The limit here
 /// is a small part of the true one.
 #[test]
@@ -1106,26 +1117,25 @@ fn the_limit_of_work_counts_forms_patterns_and_glyphs() {
     .into_iter()
     .filter(|(_, ops, others, measured)| {
         let doc = page_of_marks_and(entries, ops, others);
-        uncovered::measure(&doc, 0, usize::MAX, MAX_CHECK_WORK / 400, true).is_some() != *measured
+        measures_within(&doc, MAX_PAGE_WORK / 400) != *measured
     })
     .map(|(case, ..)| case)
     .collect();
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
-/// The picture declares 40 million samples, five units each, so 100 draws of it are the whole limit.
+/// The picture declares 40 million samples, five units each, so 85 draws of it are the whole limit.
 #[test]
 fn a_page_just_under_the_limit_of_work_is_measured_and_one_over_it_is_not() {
     let size = "/Type /XObject /Subtype /Image /Width 5000 /Height 8000 /BitsPerComponent 8 /ColorSpace /DeviceGray";
     let picture = stream(size, "");
-    for (draws, measured) in [(99, true), (100, false)] {
+    for (draws, measured) in [(84, true), (85, false)] {
         let doc = page_of_marks_and(
             "/XObject << /A 5 0 R >>",
             &"/A Do ".repeat(draws),
             std::slice::from_ref(&picture),
         );
-        let ink = uncovered::measure(&doc, 0, usize::MAX, MAX_CHECK_WORK, true);
-        assert_eq!(ink.is_some(), measured, "{draws} draws");
+        assert_eq!(measures_within(&doc, MAX_PAGE_WORK), measured, "{draws} draws");
     }
 }
 
@@ -1250,42 +1260,26 @@ fn press_page(paints: usize) -> PdfDocument {
     ])
 }
 
-/// The colour plane counts for each path paint. The limit here is a twentieth of the true one: 106 paints.
+/// The colour plane counts for each path paint. The limit here is a twentieth of the true one: 90 paints.
 #[test]
 fn a_page_of_spot_colour_that_needs_too_much_work_is_not_measured() {
-    let measured = |paints| uncovered::measure(&press_page(paints), 0, usize::MAX, MAX_CHECK_WORK / 20, true).is_some();
-    assert!(measured(95));
-    assert!(!measured(110));
+    let measured = |paints| measures_within(&press_page(paints), MAX_PAGE_WORK / 20);
+    assert!(measured(80));
+    assert!(!measured(95));
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+/// One page of the file may use 17 billion units and each page of the file adds 2 billion, so the checks of this file
+/// share 19.5 billion. A white fill of the page costs 5.2 million units, and each page has 1,600 under its rows.
 #[test]
-fn the_checks_of_a_document_take_half_a_second_of_a_limit_of_five_seconds() {
-    let token = crate::cancellation::CancellationToken::new();
-    token.set_used_deadline(Duration::ZERO, Duration::from_secs(5));
-    let limited = ExtractionConfig {
-        runtime: crate::core::config::ExtractionRuntime::with_token(token),
-        ..Default::default()
-    };
-    assert_eq!(check_budget(&limited), Some(Duration::from_millis(500)));
-    assert_eq!(check_budget(&ExtractionConfig::default()), None, "no limit, no bound");
-}
-
-/// The clock moves one hour at each reading, so the time that the renders really take does not count. A page
-/// takes four readings, and its check spans one of them: ten checks use the tenth of the limit after forty
-/// hours, before half of the limit.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-#[test]
-fn the_checks_of_a_document_stop_at_a_tenth_of_its_time_limit() {
-    const PAGES: usize = 20;
-    const HEADER: &str = "Running header";
-    const HOUR: Duration = Duration::from_secs(3600);
-    let content = format!("{}{}", text_at(750, HEADER), short_rows());
+fn the_checks_of_a_document_stop_at_half_of_its_work() {
+    const PAGES: usize = 11;
+    let fills = format!("q 1 g {}Q\n", "0 0 612 792 re f\n".repeat(1_600));
+    let content = fills + &text_at(600, BODY_LINE) + &short_rows();
     let kids: String = (0..PAGES).map(|page| format!("{} 0 R ", 5 + page)).collect();
     let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         format!("<< /Type /Pages /Kids [{kids}] /Count {PAGES} >>"),
-        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        stream("", &content),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
     ];
     objects.extend((0..PAGES).map(|_| {
@@ -1293,28 +1287,25 @@ fn the_checks_of_a_document_stop_at_a_tenth_of_its_time_limit() {
          /Resources << /Font << /F1 4 0 R >> >> >>"
             .to_string()
     }));
-    let document = pdf_of_objects(&objects);
-    let text = [HEADER; PAGES].join("\n");
+    let config = ocr_config();
+    let limits = crate::pdf::native::limits::config_native_limits(&config);
+    let document = PdfDocument::from_bytes_with_limits(bytes_of_objects(&objects), limits).unwrap();
+    let text = [BODY_LINE; PAGES].join("\n");
     let boundaries: Vec<PageBoundary> = (0..PAGES)
         .map(|page| PageBoundary {
-            byte_start: page * (HEADER.len() + 1),
-            byte_end: page * (HEADER.len() + 1) + HEADER.len(),
+            byte_start: page * (BODY_LINE.len() + 1),
+            byte_end: page * (BODY_LINE.len() + 1) + BODY_LINE.len(),
             page_number: page as u32 + 1,
         })
         .collect();
-    let token = crate::cancellation::CancellationToken::new();
-    token.set_used_deadline(Duration::ZERO, 100 * HOUR);
-    let config = ExtractionConfig {
-        ocr: Some(Default::default()),
-        runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
-        ..Default::default()
-    };
 
-    let pages = crate::core::clock::stepping::by(HOUR, || candidates(&document, &config, &text, &boundaries));
+    let pages = candidates(&document, &config, &text, &boundaries);
 
-    assert_eq!(pages.uncovered, (1..=10).collect::<Vec<u32>>());
-    assert_eq!(pages.unchecked, 10);
-    assert!(token.result_is_partial());
+    assert_eq!(pages.uncovered, [1, 2]);
+    assert_eq!(
+        pages.unchecked, 0,
+        "a page over the work limit is no page past the time limit"
+    );
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]

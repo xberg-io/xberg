@@ -35,6 +35,34 @@ fn pixels(pixmap: &Pixmap) -> u64 {
 }
 
 impl PageRenderer {
+    /// Starts a render of the page with the work that the document leaves it, and returns that work.
+    pub(super) fn take_work_left(&mut self, page: usize, doc: &PdfDocument) -> Option<u64> {
+        if let Some(work) = &doc.limits().render_work {
+            self.work_left = work.left(page);
+            self.over_work_limit = false;
+        }
+        self.work_left
+    }
+
+    /// Reports the work of all attempts of the render that started with `limit`. Fails when they needed more.
+    pub(super) fn report_work(&self, page: usize, doc: &PdfDocument, limit: Option<u64>) -> Result<()> {
+        let (Some(limit), Some(left)) = (limit, self.work_left) else {
+            return Ok(());
+        };
+        if let Some(work) = &doc.limits().render_work {
+            work.spend(page, limit - left);
+        }
+        if self.over_work_limit {
+            return Err(Error::LimitExceeded {
+                limit: "render_work",
+                value: limit.saturating_add(1),
+                max: limit,
+                filter: None,
+            });
+        }
+        Ok(())
+    }
+
     /// Takes `units` from the work that is left. Returns false when they do not fit: the render then
     /// ends at the next operator, and its raster is incomplete.
     pub(super) fn charge_work(&mut self, units: u64) -> bool {

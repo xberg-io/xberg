@@ -1850,6 +1850,10 @@ pub(super) fn admit_render_pages<'a>(
         .collect()
 }
 
+/// The render warnings of each page, by page index.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+pub(super) type PageWarnings = Vec<(usize, Vec<crate::types::ProcessingWarning>)>;
+
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn render_selected_pages_with_image_config<'a>(
     doc: &xberg_native_pdf::PdfDocument,
@@ -1858,14 +1862,14 @@ pub(super) fn render_selected_pages_with_image_config<'a>(
     security_limits: &crate::extractors::security::SecurityLimits,
     look: impl Fn(usize) -> PageLook<'a> + Sync,
     preprocessing_dpi: Option<i32>,
-    warnings: &mut Vec<crate::types::ProcessingWarning>,
+    warnings: &mut PageWarnings,
 ) -> (RenderedPages, PageRenderFailures, PageRasterDpis) {
     // rayon's work-stealing pool needs OS threads; wasm32 has none, so this falls back to a
     // sequential iterator there, matching the same gate used for the PNG-encode parallel path
     // in `pipeline.rs`. ~keep
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     {
-        let (outcomes, page_warnings) =
+        let rendered =
             crate::pdf::render::par_render_pages_collecting_results(page_indices.to_vec(), |idx, page_warnings| {
                 render_one_page(
                     doc,
@@ -1877,7 +1881,11 @@ pub(super) fn render_selected_pages_with_image_config<'a>(
                     page_warnings,
                 )
             });
-        crate::core::diagnostics::dedup_extend_warnings(warnings, page_warnings);
+        let mut outcomes = Vec::with_capacity(rendered.len());
+        for (idx, outcome, page_warnings) in rendered {
+            outcomes.push((idx, outcome));
+            warnings.push((idx, page_warnings));
+        }
         partition_page_render_outcomes(outcomes)
     }
     #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
@@ -1885,18 +1893,18 @@ pub(super) fn render_selected_pages_with_image_config<'a>(
         let outcomes = page_indices
             .iter()
             .map(|&idx| {
-                (
+                let mut page_warnings = Vec::new();
+                let outcome = render_one_page(
+                    doc,
+                    page_rotations.get(idx).copied().unwrap_or(0),
                     idx,
-                    render_one_page(
-                        doc,
-                        page_rotations.get(idx).copied().unwrap_or(0),
-                        idx,
-                        security_limits,
-                        look(idx),
-                        preprocessing_dpi,
-                        warnings,
-                    ),
-                )
+                    security_limits,
+                    look(idx),
+                    preprocessing_dpi,
+                    &mut page_warnings,
+                );
+                warnings.push((idx, page_warnings));
+                (idx, outcome)
             })
             .collect();
         partition_page_render_outcomes(outcomes)

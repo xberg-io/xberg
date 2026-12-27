@@ -33,7 +33,12 @@ pub(crate) fn native_limits(security: Option<&SecurityLimits>, cancel: Option<&C
 
 /// [`native_limits`] for the extraction `config` describes.
 pub(crate) fn config_native_limits(config: &ExtractionConfig) -> ResourceLimits {
-    native_limits(config.security_limits.as_ref(), config.runtime.cancel_token.as_ref())
+    let limits = native_limits(config.security_limits.as_ref(), config.runtime.cancel_token.as_ref());
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    if let Some(work) = config.runtime.added_page_work.clone() {
+        return limits.with_render_work(work);
+    }
+    limits
 }
 
 #[cfg(test)]

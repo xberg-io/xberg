@@ -47,6 +47,9 @@ pub(crate) struct OutlinedPages {
     /// probe judges each of them before the band rule.
     #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(dead_code))]
     pub(crate) hidden_layer: Vec<u32>,
+    /// The added pages that the read left out, because they need more render work than the limit allows.
+    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+    pub(crate) stopped: Vec<u32>,
 }
 
 #[cfg(feature = "pdf")]
@@ -55,6 +58,22 @@ impl OutlinedPages {
     #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
     pub(crate) fn has_pages(&self) -> bool {
         !(self.sparse_body.is_empty() && self.margin_only.is_empty())
+    }
+
+    /// Takes `pages` out of every list, so that each later step sees them as pages never added.
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    pub(crate) fn leave_out(&mut self, pages: &[u32]) {
+        for list in [
+            &mut self.uncovered,
+            &mut self.textless,
+            &mut self.sparse_body,
+            &mut self.margin_only,
+            &mut self.band_kept,
+            &mut self.hidden_layer,
+        ] {
+            list.retain(|page| !pages.contains(page));
+        }
+        self.stopped.extend(pages);
     }
 }
 

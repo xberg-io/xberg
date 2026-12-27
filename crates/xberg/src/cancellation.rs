@@ -458,18 +458,6 @@ impl CancellationToken {
         own.into_iter().chain(self.pacing.job.get().copied()).min()
     }
 
-    /// The whole time limit, from the moment it was armed to its deadline.
-    #[cfg(all(
-        feature = "ocr",
-        feature = "pdf",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
-    pub(crate) fn time_limit(&self) -> Option<std::time::Duration> {
-        self.nearest_limit()
-            .map(|(end, start)| end.saturating_duration_since(start))
-    }
-
     /// A time limit that started `used` ago and ends `left` from now.
     #[cfg(all(
         test,
@@ -1242,19 +1230,12 @@ mod tests {
         use std::time::Duration;
 
         let token = CancellationToken::new();
-        assert_eq!(token.time_limit(), None);
         assert!(!token.past_half_of_time_limit());
 
         token.set_job_limit(Duration::from_secs(600));
-        assert_eq!(token.time_limit(), Some(Duration::from_secs(600)));
         assert!(!token.past_half_of_time_limit());
 
         token.set_used_deadline(Duration::from_secs(20), Duration::from_secs(20));
-        assert_eq!(
-            token.time_limit(),
-            Some(Duration::from_secs(40)),
-            "the limit that ends first"
-        );
         assert!(token.past_half_of_time_limit());
 
         let late = CancellationToken::new();

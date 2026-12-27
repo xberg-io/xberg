@@ -129,7 +129,7 @@ pub(crate) fn par_render_pages_collecting_warnings<T: Send>(
 }
 
 /// [`par_render_pages_collecting_warnings`] for a caller that keeps the pages that rendered when
-/// others fail; the warnings of the failed pages are returned too.
+/// others fail; each page comes with its own warnings.
 #[cfg(all(
     feature = "pdf",
     any(feature = "ocr", feature = "ocr-pipeline"),
@@ -139,27 +139,19 @@ pub(crate) fn par_render_pages_collecting_warnings<T: Send>(
 pub(crate) fn par_render_pages_collecting_results<T: Send>(
     page_indices: Vec<usize>,
     render: impl Fn(usize, &mut Vec<ProcessingWarning>) -> crate::Result<T> + Sync + Send,
-) -> (Vec<(usize, crate::Result<T>)>, Vec<ProcessingWarning>) {
+) -> Vec<(usize, crate::Result<T>, Vec<ProcessingWarning>)> {
     use rayon::prelude::*;
 
     use crate::core::config::concurrency::ForkSafeCollect as _;
 
-    let rendered: Vec<(usize, crate::Result<T>, Vec<ProcessingWarning>)> = page_indices
+    page_indices
         .into_par_iter()
         .map(|page_index| {
             let mut page_warnings = Vec::new();
             let result = render(page_index, &mut page_warnings);
             (page_index, result, page_warnings)
         })
-        .fork_safe_collect();
-
-    let mut outcomes = Vec::with_capacity(rendered.len());
-    let mut warnings = Vec::new();
-    for (page_index, result, page_warnings) in rendered {
-        outcomes.push((page_index, result));
-        dedup_extend_warnings(&mut warnings, page_warnings);
-    }
-    (outcomes, warnings)
+        .fork_safe_collect()
 }
 
 /// Reasonable max pixel dimension (on either axis) for a rendered page before we

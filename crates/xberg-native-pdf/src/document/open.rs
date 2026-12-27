@@ -83,6 +83,13 @@ impl PdfDocument {
         &self.limits
     }
 
+    /// Whether [`RenderWork`](crate::limits::RenderWork) limits a render of the page of index `page` now.
+    #[doc(hidden)]
+    pub fn limits_render_work(&self, page: usize) -> bool {
+        let work = self.limits.render_work.as_ref();
+        work.is_some_and(|work| work.left(page).is_some())
+    }
+
     /// Decode a stream object under this document's [`ResourceLimits`].
     ///
     /// The bytes are decoded as they are held: nothing is decrypted here, since a stream loaded

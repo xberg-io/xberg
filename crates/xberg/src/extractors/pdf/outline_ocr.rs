@@ -1,9 +1,7 @@
 use super::extraction::OutlinedPages;
-use crate::core::clock::now;
 use crate::core::config::ExtractionConfig;
 use crate::pdf::structure::constants::RUNNING_MARGIN_BAND_FRACTION;
 use crate::types::PageBoundary;
-use std::time::Duration;
 use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::elements::{PathContent, PathOperation};
 use xberg_native_pdf::geometry::Rect;
@@ -18,12 +16,6 @@ const MIN_UNCOVERED_ROWS: usize = 3;
 /// The least weight of marks that is a text, whatever the native layer holds: three rows of 16.
 const MIN_UNCOVERED_MARKS: usize = 48;
 const MIN_MARKS_PER_NATIVE_CHARACTER: usize = 2;
-/// The work that the check render of one page may take, in the units of the renderer. A page that needs more
-/// stays native. The most that one of 449 public pages needs is 390 million.
-const MAX_CHECK_WORK: u64 = 20_000_000_000;
-/// The check renders of one document take at most this part of the time limit: the reads the result
-/// needs come after them.
-const CHECK_SHARE_OF_TIME_LIMIT: u32 = 10;
 
 // An outlined 12 pt serif row costs about 1600 operators and 55 KiB; the budget holds a dense page of rows.
 // At about 35 bytes an operator, the million operators of the limit below are about 35 MB: the byte
@@ -68,8 +60,10 @@ pub(super) fn candidates(
     let mut admission = super::ocr::PageAdmission::new(config);
     let mut pages = OutlinedPages::default();
     let mut unchecked = 0;
-    let budget = check_budget(config);
-    let mut spent = Duration::ZERO;
+    let work = config.runtime.added_page_work.as_deref();
+    if let Some(work) = work {
+        work.open(doc.page_count().unwrap_or(boundaries.len()));
+    }
     for (page, margin_only, hidden, added) in boundaries
         .iter()
         .take_while(|_| {
@@ -109,13 +103,14 @@ pub(super) fn candidates(
             }
             // The pages below are those the checks above leave: the measure of uncovered marks only adds, so it
             // is the part that gives way to the time limit. ~keep
-            if budget.is_some_and(|budget| spent >= budget) || limit_is_close(config) {
+            if limit_is_close(config) {
                 unchecked += 1;
                 return None;
             }
-            let start = now();
-            let added = admission.admits(doc, index) && added_page(doc, index, max_bytes, allowance, page_wide_only);
-            spent += now().saturating_duration_since(start);
+            let added = work.is_some_and(|work| {
+                admission.admits(doc, index)
+                    && work.check(index, || added_page(doc, index, max_bytes, allowance, page_wide_only))
+            });
             added.then(|| {
                 let hidden = super::ocr::VisibleRasterProof::paints_no_text(doc, index);
                 (page, margin_only || hidden, hidden, true)
@@ -155,9 +150,7 @@ fn only_page_wide_pictures_count(config: &ExtractionConfig) -> bool {
 /// Whether the measure of uncovered marks finds a text on the page that the native layer does not
 /// stand for. When `page_wide_only`, a picture counts only when it covers the page.
 fn added_page(doc: &PdfDocument, index: usize, max_bytes: usize, allowance: usize, page_wide_only: bool) -> bool {
-    let found = |pictures| {
-        uncovered::measure(doc, index, max_bytes, MAX_CHECK_WORK, pictures).is_some_and(|ink| sends(ink, allowance))
-    };
+    let found = |pictures| uncovered::measure(doc, index, max_bytes, pictures).is_some_and(|ink| sends(ink, allowance));
     if page_wide_only {
         found(false) || (has_page_wide_picture(doc, index) && found(true))
     } else {
@@ -182,20 +175,6 @@ fn has_page_wide_picture(doc: &PdfDocument, index: usize) -> bool {
 #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
 fn has_page_wide_picture(_: &PdfDocument, _: usize) -> bool {
     false
-}
-
-/// The time that the check renders of one document may take. `None` without a time limit.
-fn check_budget(config: &ExtractionConfig) -> Option<Duration> {
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    {
-        let limit = config.runtime.cancel_token.as_ref()?.time_limit()?;
-        Some(limit / CHECK_SHARE_OF_TIME_LIMIT)
-    }
-    #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
-    {
-        let _ = config;
-        None
-    }
 }
 
 /// Whether an optional check must stop, so that it does not take the time that the result needs.
@@ -503,6 +482,7 @@ mod uncovered_tests;
 
 #[cfg(test)]
 mod tests {
+    use super::uncovered_tests::ocr_config;
     use super::*;
 
     fn page_with_content(content: &str) -> PdfDocument {
@@ -855,8 +835,7 @@ mod tests {
     fn pages_of(doc: &PdfDocument, text: &str) -> OutlinedPages {
         let config = ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Plain,
-            ocr: Some(Default::default()),
-            ..Default::default()
+            ..ocr_config()
         };
         let boundaries = [PageBoundary {
             byte_start: 0,
@@ -914,8 +893,7 @@ mod tests {
             .collect();
         let config = ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Plain,
-            ocr: Some(Default::default()),
-            ..Default::default()
+            ..ocr_config()
         };
         let pages = candidates(&doc, &config, &text, &boundaries);
         assert_eq!(pages.margin_only, vec![1, 2, 3, 4, 5], "{:?}", pages.sparse_body);
@@ -1275,13 +1253,6 @@ mod tests {
         candidates(&document_of_pages(contents), config, &text, &boundaries)
     }
 
-    fn ocr_config() -> ExtractionConfig {
-        ExtractionConfig {
-            ocr: Some(Default::default()),
-            ..Default::default()
-        }
-    }
-
     /// Body text above three outlined rows: the page of outlined prose that the check finds.
     fn outlined_page() -> String {
         text_at(600, BODY_LINE) + &outlined_rows_ops()
@@ -1592,11 +1563,7 @@ mod tests {
                 page_number: page as u32 + 1,
             })
             .collect();
-        let config = ExtractionConfig {
-            ocr: Some(Default::default()),
-            ..Default::default()
-        };
-        let pages = candidates(&doc, &config, &text, &boundaries);
+        let pages = candidates(&doc, &ocr_config(), &text, &boundaries);
         assert_eq!(pages.margin_only, vec![1, 2, 3, 4, 5]);
         assert_eq!(
             pages.uncovered,
