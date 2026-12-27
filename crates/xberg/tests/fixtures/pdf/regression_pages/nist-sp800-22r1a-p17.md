@@ -26,5 +26,3 @@ The following assumptions are made with respect to random binary sequences to be
 | € | occurring (e.g., 5 %) when the null hypothesis of randomness is true. |
 | Cumulative Distribution | A function giving the probability that the random variable X is less than or |
 | Function (CDF) F(x) | equal to x, for every value x. That is, F(x) = P(X ≤ x). |
-
-*x X x*

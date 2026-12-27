@@ -32,8 +32,6 @@ and $\epsilon_{t}$ represents the error tolerance threshold. This threshold rema
 | TDCCS-TE-2 | 0.722 | 0.2297 | 1.244 | 0.3959 | 1.612 | 0.5131 | 2.044 |  | 0.6506 |
 | TDCCS-TE-3 | 0.722 | 0.2297 | 1.244 | 0.3959 | 1.618 | 0.5152 | 1.919 |  | 0.6110 |
 
-The shortest well-resolved wave and resolving efficiency with tolerance error
-
 5. Low-pass spatial filter
 
 With high-order finite difference schemes, it is necessary to artificially mitigate all spurious waves while preserving the accuracy and resolution of the computed solution. This can be performed by regularizing the computed solution via a high-order low-pass spatial filter (LPSF) [10]. A tridiagonal filter of high order can
