@@ -187,7 +187,7 @@ fn pages_of(doc: &PdfDocument, text: &str) -> OutlinedPages {
         byte_end: text.len(),
         page_number: 1,
     }];
-    candidates(doc, &config, text, &boundaries)
+    candidates(doc, &config, text, &boundaries, &[])
 }
 
 fn listed(pages: &OutlinedPages) -> Vec<u32> {
@@ -478,7 +478,7 @@ fn every_scan_of_a_long_document_is_sent() {
             page_number: page as u32 + 1,
         })
         .collect();
-    let pages = candidates(&doc, &ocr_config(), &text, &boundaries);
+    let pages = candidates(&doc, &ocr_config(), &text, &boundaries, &[]);
     assert_eq!(listed(&pages), (1..=12).collect::<Vec<u32>>());
 }
 
@@ -538,7 +538,7 @@ fn candidates_of_pages(contents: &[String], config: &ExtractionConfig) -> Outlin
             page_number: page as u32 + 1,
         })
         .collect();
-    candidates(&document_of_pages(contents), config, &text, &boundaries)
+    candidates(&document_of_pages(contents), config, &text, &boundaries, &[])
 }
 
 /// OCR with the work limit that the extractor installs.
@@ -660,7 +660,7 @@ fn uncovered_scan_pages(pdf: &[u8], page_count: usize, max_iterations: usize) ->
             page_number: page as u32 + 1,
         })
         .collect();
-    candidates(&doc, &config_with_iterations(max_iterations), &text, &boundaries).uncovered
+    candidates(&doc, &config_with_iterations(max_iterations), &text, &boundaries, &[]).uncovered
 }
 
 fn config_with_iterations(max_iterations: usize) -> ExtractionConfig {
@@ -699,8 +699,16 @@ fn the_pages_before_a_measured_page_spend_the_work_limit_first() {
         byte_end: BODY_LINE.len(),
         page_number: 7,
     }];
-    let added =
-        |max_iterations| candidates(&doc, &config_with_iterations(max_iterations), BODY_LINE, &boundaries).uncovered;
+    let added = |max_iterations| {
+        candidates(
+            &doc,
+            &config_with_iterations(max_iterations),
+            BODY_LINE,
+            &boundaries,
+            &[],
+        )
+        .uncovered
+    };
     assert_eq!(added(1_875_000), Vec::<u32>::new());
     assert_eq!(added(10_000_000), vec![7]);
 }
@@ -796,7 +804,7 @@ fn a_page_with_a_ccitt_picture_that_is_not_in_the_list_is_not_measured() {
         let mut measured = places.to_vec();
         measured.retain(|place| {
             let doc = page_with_picture_in(place, filter, samples);
-            candidates(&doc, &ocr_config(), BODY_LINE, &boundaries).uncovered == [1]
+            candidates(&doc, &ocr_config(), BODY_LINE, &boundaries, &[]).uncovered == [1]
         });
         measured
     };
@@ -1299,7 +1307,7 @@ fn the_checks_of_a_document_stop_at_half_of_its_work() {
         })
         .collect();
 
-    let pages = candidates(&document, &config, &text, &boundaries);
+    let pages = candidates(&document, &config, &text, &boundaries, &[]);
 
     assert_eq!(pages.uncovered, [1, 2]);
     assert_eq!(
@@ -1324,7 +1332,13 @@ fn the_check_render_gives_way_to_a_close_time_limit() {
         byte_end: "Running header".len(),
         page_number: 1,
     }];
-    let pages = candidates(&page_with_content(&content), &config, "Running header", &boundaries);
+    let pages = candidates(
+        &page_with_content(&content),
+        &config,
+        "Running header",
+        &boundaries,
+        &[],
+    );
     assert!(pages.uncovered.is_empty());
     assert_eq!(pages.unchecked, 1);
     assert!(token.result_is_partial());

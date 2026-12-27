@@ -1,7 +1,7 @@
 use super::extraction::OutlinedPages;
 use crate::core::config::ExtractionConfig;
 use crate::pdf::structure::constants::RUNNING_MARGIN_BAND_FRACTION;
-use crate::types::PageBoundary;
+use crate::types::{PageBoundary, Table};
 use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::elements::{PathContent, PathOperation};
 use xberg_native_pdf::geometry::Rect;
@@ -50,6 +50,7 @@ pub(super) fn candidates(
     config: &ExtractionConfig,
     text: &str,
     boundaries: &[PageBoundary],
+    tables: &[Table],
 ) -> OutlinedPages {
     if !requested(config) {
         return OutlinedPages::default();
@@ -100,6 +101,11 @@ pub(super) fn candidates(
             let hidden = scan && super::ocr::VisibleRasterProof::paints_no_text(doc, index);
             if outlined || stroked || scan {
                 return Some((page, margin_only || hidden, hidden, false));
+            }
+            // The picture of an added page can hold the rows of a table that its text layer holds too. Such a page
+            // keeps its text layer, so no table prints twice. ~keep
+            if tables.iter().any(|table| table.page_number == page) {
+                return None;
             }
             // The pages below are those the checks above leave: the measure of uncovered marks only adds, so it
             // is the part that gives way to the time limit. ~keep
@@ -842,7 +848,7 @@ mod tests {
             byte_end: text.len(),
             page_number: 1,
         }];
-        candidates(doc, &config, text, &boundaries)
+        candidates(doc, &config, text, &boundaries, &[])
     }
 
     /// `outlined` copies of the picture page, each with the three outlined rows drawn after its margin
@@ -895,7 +901,7 @@ mod tests {
             output_format: crate::core::config::OutputFormat::Plain,
             ..ocr_config()
         };
-        let pages = candidates(&doc, &config, &text, &boundaries);
+        let pages = candidates(&doc, &config, &text, &boundaries, &[]);
         assert_eq!(pages.margin_only, vec![1, 2, 3, 4, 5], "{:?}", pages.sparse_body);
         assert!(pages.sparse_body.is_empty());
     }
@@ -1250,7 +1256,7 @@ mod tests {
                 page_number: page as u32 + 1,
             })
             .collect();
-        candidates(&document_of_pages(contents), config, &text, &boundaries)
+        candidates(&document_of_pages(contents), config, &text, &boundaries, &[])
     }
 
     /// Body text above three outlined rows: the page of outlined prose that the check finds.
@@ -1563,7 +1569,7 @@ mod tests {
                 page_number: page as u32 + 1,
             })
             .collect();
-        let pages = candidates(&doc, &ocr_config(), &text, &boundaries);
+        let pages = candidates(&doc, &ocr_config(), &text, &boundaries, &[]);
         assert_eq!(pages.margin_only, vec![1, 2, 3, 4, 5]);
         assert_eq!(
             pages.uncovered,

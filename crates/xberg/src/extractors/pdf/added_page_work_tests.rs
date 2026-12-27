@@ -125,6 +125,14 @@ async fn a_scan_between_typed_lines_cut_in_any_render_keeps_the_native_text() {
     .await;
 }
 
+#[tokio::test]
+async fn a_typed_table_without_rules_cut_in_any_render_keeps_the_native_text() {
+    cut_each_render(include_bytes!(
+        "../../../tests/fixtures/ocr/typed_table_over_scan_4836/typed_table_without_rules.pdf"
+    ))
+    .await;
+}
+
 /// `two_lines.pdf` with one page for each of `added`: the content that the page paints before its own.
 fn pages_of_drawn_letters(added: &[&str]) -> Vec<u8> {
     use lopdf::{Object, Stream, dictionary};

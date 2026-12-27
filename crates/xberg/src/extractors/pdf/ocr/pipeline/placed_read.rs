@@ -43,6 +43,7 @@ pub(super) fn join(
     }
     let (joined, placed) = place_lines(read, &missing, boxes.as_ref());
     if let Some(document) = page.documents.get_mut(&page.number) {
+        add_table_elements(document, page.number);
         insert_lines(document, read, &placed);
     }
     Some(joined)
@@ -215,6 +216,18 @@ fn first_row_key(table: &crate::types::Table) -> Option<String> {
     markdown.lines().next().map(line_key)
 }
 
+/// Give each table of a read of tables alone an element. Without one a table would follow every line, and Plain would
+/// not print it as text.
+fn add_table_elements(document: &mut InternalDocument, page_number: u32) {
+    if !document.elements.is_empty() {
+        return;
+    }
+    for table_index in 0..document.tables.len() as u32 {
+        let element = InternalElement::text(ElementKind::Table { table_index }, "", 0);
+        document.push_element(element.with_page(page_number));
+    }
+}
+
 /// Insert each line before the element that holds the read line it precedes, or after that element
 /// when it also holds the read line above.
 fn insert_lines(document: &mut InternalDocument, read: &str, placed: &[(usize, &str)]) {
@@ -291,7 +304,6 @@ fn holders(document: &InternalDocument, read: &str) -> Vec<Option<usize>> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::document::attach_page_ocr_payload;
     use super::*;
     use crate::types::internal::{Relationship, RelationshipKind, RelationshipTarget};
 
@@ -322,7 +334,9 @@ mod tests {
             ..Default::default()
         };
         let mut document = InternalDocument::new("ocr");
-        attach_page_ocr_payload(&mut document, vec![table("Year"), table("Month")], Vec::new(), 2);
+        document.tables = vec![table("Year"), table("Month")];
+        add_table_elements(&mut document, 2);
+        assert!(document.elements.iter().all(|element| element.page == Some(2)));
         // The first table is printed as plain text, the second one as Markdown. ~keep
         let read = "Year South\n1 137\n\n| Month | South |\n| --- | --- |\n| 1 | 137 |";
         insert_lines(&mut document, read, &[(0, "Above"), (3, "Between"), (6, "Below")]);
@@ -335,6 +349,15 @@ mod tests {
             })
             .collect();
         assert_eq!(order, ["Above", "table 0", "Between", "table 1", "Below"]);
+    }
+
+    #[test]
+    fn a_read_with_prose_keeps_its_elements_as_they_are() {
+        let mut document = InternalDocument::new("ocr");
+        document.tables = vec![crate::types::Table::default()];
+        document.push_element(element("Prose"));
+        add_table_elements(&mut document, 2);
+        assert_eq!(document.elements.len(), 1);
     }
 
     #[test]
