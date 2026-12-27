@@ -486,7 +486,18 @@ fn the_q_and_clip_of_a_form_stay_in_the_form() {
         placed(&target_at(100))
     );
     let open_clip = format!("{}/Fm Do\n{}", body(), placed(&target_at(100)));
-    for (stream, form, count) in [(&extra, "Q\n", 0), (&open_clip, "q 400 400 10 10 re W n q\n", 1)] {
+    let after_page_q = format!(
+        "{}q 400 400 10 10 re W n\n/Fm Do\nQ\n{}",
+        body(),
+        placed(&target_at(100))
+    );
+    // The second `Q` of a form must not reach the `q` of the page, and no frame of a form stays for a later `Q`. ~keep
+    for (stream, form, count) in [
+        (&extra, "Q\n", 0),
+        (&extra, "Q\nQ\n", 0),
+        (&open_clip, "q 400 400 10 10 re W n q\n", 1),
+        (&after_page_q, "q\n", 1),
+    ] {
         let forms = [("Fm", "[0 0 600 800]", form)];
         let pdf = build_pages_pdf(&[("[0 0 600 800]", stream)], &forms, "", "");
         assert_count(&text_of(pdf), HIDDEN, count);
