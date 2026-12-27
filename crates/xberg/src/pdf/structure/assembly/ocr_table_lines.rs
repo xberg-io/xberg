@@ -2,11 +2,15 @@
 //!
 //! The check of a whole paragraph keeps a block that joins the lines of a table with other text, so
 //! the table and its lines both print. Here each line of such a block is asked alone. A line in
-//! doubt stays: a repeated line is harmless where a lost one is not. ~keep
+//! doubt stays: a repeated line is harmless where a lost one is not.
+//!
+//! That check asks a line for whole cells, so it also keeps a block whose lines each hold a part of a
+//! cell: the two lines of the title `Start time`. Here such a block leaves as a whole. ~keep
 
 use super::{
-    LineEnd, PdfParagraph, TableTokenCoverage, TokenCounts, paragraph_effective_text, paragraph_line_texts,
-    positioned_line_rect, table_carries_tokens, table_word_tokens,
+    LineEnd, PdfParagraph, TableTokenCoverage, TokenCounts, paragraph_effective_text, paragraph_is_covered_by_box,
+    paragraph_line_texts, paragraph_lines_are_covered_by_box, positioned_line_rect, table_carries_tokens,
+    table_word_tokens,
 };
 use crate::extraction::value_signs::{sign_of, value_signs};
 use crate::pdf::structure::pipeline::{HyphenWitnesses, is_wrap_hyphen};
@@ -35,12 +39,39 @@ pub(super) fn without_printed_lines(
     // A caption prints below the paragraph it belongs to, so both keep their lines. A paragraph with a
     // line that ends hard prints as several elements, and the lines left are in them already. ~keep
     let captioned: HashSet<usize> = paragraphs.iter().filter_map(|p| p.caption_for).collect();
-    let mut open: Vec<PageLine> = Vec::new();
-    for (index, paragraph) in paragraphs.iter().enumerate().filter(|(index, _)| !gone.contains(index)) {
-        let fixed = paragraph.caption_for.is_some()
+    let is_fixed = |index: usize| {
+        let paragraph = &paragraphs[index];
+        paragraph.caption_for.is_some()
             || captioned.contains(&index)
             || paragraph.lines.is_empty()
-            || paragraph.lines.iter().any(|line| line.end == LineEnd::Hard);
+            || paragraph.lines.iter().any(|line| line.end == LineEnd::Hard)
+    };
+    let gone_before = gone.len();
+    for (table, _) in tables {
+        let Some(bbox) = table.bounding_box.filter(|_| table.ocr_read.0.is_some()) else {
+            continue;
+        };
+        // A block with one line outside the box stays, and a block that the other check took pays first. ~keep
+        let is_inside = |index: usize| {
+            paragraph_is_covered_by_box(&paragraphs[index], bbox)
+                && paragraph_lines_are_covered_by_box(&paragraphs[index], bbox)
+        };
+        let mut cells = UnusedCells::new(table);
+        for (index, paragraph) in paragraphs.iter().enumerate() {
+            if gone.contains(&index) && paragraph_is_covered_by_box(paragraph, bbox) {
+                cells.pay_for(&texts[index]);
+            }
+        }
+        for (index, lines) in texts.iter().enumerate() {
+            if !gone.contains(&index) && !is_fixed(index) && is_inside(index) && cells.take(lines) {
+                gone.insert(index);
+            }
+        }
+    }
+    let blocks_left = gone.len() > gone_before;
+    let mut open: Vec<PageLine> = Vec::new();
+    for index in (0..paragraphs.len()).filter(|index| !gone.contains(index)) {
+        let fixed = is_fixed(index);
         open.extend(texts[index].iter().enumerate().map(|(line, text)| {
             PageLine {
                 paragraph: index,
@@ -71,7 +102,7 @@ pub(super) fn without_printed_lines(
         open.retain(|line| !taken.contains(&(line.paragraph, line.line)));
         printed.extend(taken);
     }
-    if printed.is_empty() {
+    if printed.is_empty() && !blocks_left {
         return None;
     }
     let mut kept_paragraphs = paragraphs.to_vec();
@@ -86,6 +117,111 @@ pub(super) fn without_printed_lines(
         }
     }
     Some(kept_paragraphs)
+}
+
+/// The cells of a table that stand for no block of the page yet.
+struct UnusedCells {
+    /// The words of each cell as they print, in order of the alphabet, row by row. ~keep
+    rows: Vec<Vec<Vec<String>>>,
+    /// The rows that print a word, so that a line asks only these. ~keep
+    rows_with: HashMap<String, Vec<usize>>,
+    /// The cells that hold a word, with or without signs. ~keep
+    cells_with: HashMap<String, Vec<(usize, usize)>>,
+    /// The most words of one row. ~keep
+    longest: usize,
+    used: HashSet<(usize, usize)>,
+}
+
+impl UnusedCells {
+    fn new(table: &Table) -> Self {
+        let mut rows = Vec::with_capacity(table.cells.len());
+        let mut rows_with: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut cells_with: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+        for (row, cells) in table.cells.iter().enumerate() {
+            let mut cells: Vec<&String> = cells.iter().collect();
+            // A cell that holds the words of another one is asked first. ~keep
+            cells.sort_by_key(|cell| std::cmp::Reverse(cell.split_whitespace().count()));
+            for (at, cell) in cells.iter().enumerate() {
+                for word in table_word_tokens(cell) {
+                    cells_with.entry(word).or_default().push((row, at));
+                }
+            }
+            let cells: Vec<Vec<String>> = cells.into_iter().map(|cell| words_as_printed(&[cell])).collect();
+            for word in cells.iter().flatten().collect::<HashSet<_>>() {
+                rows_with.entry(word.clone()).or_default().push(row);
+            }
+            rows.push(cells);
+        }
+        Self {
+            longest: rows.iter().map(|row| row.iter().map(Vec::len).sum()).max().unwrap_or(0),
+            rows,
+            rows_with,
+            cells_with,
+            used: HashSet::new(),
+        }
+    }
+
+    /// Whether the lines are whole cells: each line, or a few lines that follow each other, is all words of one
+    /// or more cells of one row and nothing else. Only then the cells are used. A word counts as it prints, with
+    /// its signs, so `6:00` is no part of `14:00`. Each word that leaves has its own print in the table, and a
+    /// title that is a part of a cell stays.
+    fn take(&mut self, lines: &[String]) -> bool {
+        let mut taken = HashSet::new();
+        let mut from = 0;
+        while from < lines.len() {
+            let ends = from + 1..=lines.len();
+            let groups = ends.map(|end| (end, words_as_printed(&lines[from..end])));
+            let mut fitting = groups.take_while(|(_, words)| !words.is_empty() && words.len() <= self.longest);
+            let Some((end, cells)) = fitting.find_map(|(end, words)| Some((end, self.whole_cells(&words, &taken)?)))
+            else {
+                return false;
+            };
+            taken.extend(cells);
+            from = end;
+        }
+        self.used.extend(taken);
+        true
+    }
+
+    /// The cells of one row that hold `words` and nothing else.
+    fn whole_cells(&self, words: &[String], taken: &HashSet<(usize, usize)>) -> Option<Vec<(usize, usize)>> {
+        self.rows_with.get(words.first()?)?.iter().find_map(|&row| {
+            let mut open = count(words.iter().cloned());
+            let mut cells = Vec::new();
+            for (at, cell) in self.rows[row].iter().enumerate() {
+                let place = (row, at);
+                if cell.is_empty() || self.used.contains(&place) || taken.contains(&place) {
+                    continue;
+                }
+                let needs = count(cell.iter().cloned());
+                if needs.iter().all(|(word, count)| open.get(word) >= Some(count)) {
+                    for (word, count) in needs {
+                        *open.entry(word).or_insert(0) -= count;
+                    }
+                    cells.push(place);
+                }
+            }
+            open.values().all(|&count| count == 0).then_some(cells)
+        })
+    }
+
+    /// The check of a whole paragraph took the block `lines`. When it is not whole cells, no cell that shares a
+    /// word with it stands for another block.
+    fn pay_for(&mut self, lines: &[String]) {
+        if !self.take(lines) {
+            let words = lines.iter().flat_map(|line| table_word_tokens(line));
+            let shared = words.filter_map(|word| self.cells_with.get(&word)).flatten();
+            self.used.extend(shared);
+        }
+    }
+}
+
+/// The words of `texts` as they print, in order of the alphabet.
+fn words_as_printed(texts: &[impl AsRef<str>]) -> Vec<String> {
+    let words = texts.iter().flat_map(|text| text.as_ref().split_whitespace());
+    let mut words: Vec<String> = words.map(str::to_string).collect();
+    words.sort_unstable();
+    words
 }
 
 /// One line that the page still prints as text.

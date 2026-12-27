@@ -1479,3 +1479,123 @@ fn a_line_of_the_read_in_another_block_is_not_beside_a_line() {
     let page = vec![block(&["33.2", "Ben Haddad 34.3"]), block(&["El Fontaine", NOTE])];
     assert_eq!(text_beside(page, &[printed]), format!("33.2 El Fontaine {NOTE}"));
 }
+
+/// A block whose lines stand in the box of `table`, 10 points apart.
+fn block_in_box(lines: &[&str]) -> PdfParagraph {
+    let mut paragraph = block(lines);
+    for (index, line) in paragraph.lines.iter_mut().enumerate() {
+        let y = 780.0 - 5.0 * index as f32;
+        line.baseline_y = Some(y);
+        let segment = &mut line.segments[0];
+        (segment.y, segment.baseline_y, segment.height) = (y, y, 5.0);
+    }
+    paragraph.block_bbox = Some((40.0, 780.0 - 5.0 * (lines.len() - 1) as f32, 560.0, 785.0));
+    paragraph
+}
+
+const CREW: &[&[&str]] = &[
+    &["Family\nname", "Start\ntime", "Finish\ntime", "Pay"],
+    &["Lindqvist", "6:00", "14:00", "< 21.0"],
+    &["Okafor", "8:07", "15:11", "22.1"],
+    &["Early crew total", "", "", "43.1"],
+];
+
+/// The page of these blocks and a note below the table, as the result prints it. The check of the whole
+/// paragraph runs first, then the lines that a table prints leave. ~keep
+fn crew_page(blocks: &[&[&str]]) -> String {
+    let mut page: Vec<PdfParagraph> = blocks.iter().map(|lines| block_in_box(lines)).collect();
+    page.push(block(&[NOTE]));
+    page[blocks.len()].block_bbox = Some((40.0, 20.0, 560.0, 40.0));
+    text_beside(page, &[table(CREW, &[], &[NOTE])])
+}
+
+#[test]
+fn a_block_of_whole_cells_leaves_when_its_lines_hold_parts_of_a_cell() {
+    let columns: &[&[&str]] = &[
+        &["Family", "name", "Lindqvist", "Okafor"],
+        &["Start", "time"],
+        &["Finish", "time"],
+        &["6:00", "8:07"],
+        &["14:00", "15:11"],
+    ];
+    assert_eq!(crew_page(columns), NOTE);
+    // The lines of the titles can hold a part of several cells. ~keep
+    assert_eq!(crew_page(&[&["Family Start Finish", "name time time"]]), NOTE);
+}
+
+/// The titles of the page stay, and a label whose words stand in two rows stays, with both checks. ~keep
+#[test]
+fn a_title_and_a_label_that_the_table_does_not_print_stay_on_the_page() {
+    for label in ["Early crew", "Lindqvist Okafor"] {
+        assert_eq!(crew_page(&[&[label], &["Start", "time"]]), format!("{label} {NOTE}"));
+    }
+}
+
+#[test]
+fn a_block_that_is_no_whole_cells_of_one_row_stays() {
+    let blocks: &[&[&str]] = &[
+        // A title that the table has only inside a longer cell. ~keep
+        &["Early crew"],
+        // One word of the cell is missing between the two. ~keep
+        &["Early total"],
+        // The words stand in two rows, and in parts of two cells of one row. ~keep
+        &["Lindqvist Okafor"],
+        &["Start 15:11"],
+        &["Family time"],
+        // No sign, another separator, and the numbers of `6:00` and `14:00` in one word. ~keep
+        &["21.0"],
+        &["6.00"],
+        &["6:14"],
+    ];
+    for lines in blocks {
+        let (kept, gone) = checked(&[block_in_box(lines)], &[table(CREW, &[], &[NOTE])], HashSet::new());
+        assert!(kept.is_none() && gone.is_empty(), "{lines:?}");
+    }
+}
+
+#[test]
+fn each_cell_stands_for_one_block() {
+    let title: &[&str] = &["Start", "time"];
+    assert_eq!(crew_page(&[title, title]), format!("Start time {NOTE}"));
+    // The check of a whole paragraph took a block that is no whole cells: its words pay as well. ~keep
+    let page = [block_in_box(&["Start, time"]), block_in_box(title)];
+    let printed = [table(CREW, &[], &[NOTE])];
+    let (kept, gone) = checked(&page, &printed, HashSet::from([0]));
+    assert!(kept.is_none() && gone == HashSet::from([0]));
+    let (kept, gone) = checked(&page, &printed, HashSet::new());
+    assert!(kept.is_some() && gone == HashSet::from([1]));
+}
+
+#[test]
+fn a_block_of_whole_cells_stays_outside_the_box_and_beside_a_table_without_a_read() {
+    let title = block_in_box(&["Start", "time"]);
+    let mut below = title.clone();
+    below.lines[1].segments[0].y = 700.0;
+    let mut captioned = title.clone();
+    captioned.caption_for = Some(0);
+    let read = table(CREW, &[], &[NOTE]);
+    let unread = Table {
+        ocr_read: TableOcrRead(None),
+        ..read.clone()
+    };
+    let no_box = Table {
+        bounding_box: None,
+        ..read.clone()
+    };
+    // Another table of the page is read with OCR, so the page is asked in each case. ~keep
+    let other = table(&[&["Zinc", "7"]], &[], &[]);
+    for (page, printed, leaves) in [
+        (&title, &read, true),
+        (&below, &read, false),
+        (&captioned, &read, false),
+        (&title, &unread, false),
+        (&title, &no_box, false),
+    ] {
+        let (kept, gone) = checked(
+            std::slice::from_ref(page),
+            &[printed.clone(), other.clone()],
+            HashSet::new(),
+        );
+        assert_eq!((kept.is_some(), gone.contains(&0)), (leaves, leaves));
+    }
+}
