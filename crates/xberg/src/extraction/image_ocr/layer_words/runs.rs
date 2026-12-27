@@ -326,12 +326,12 @@ fn share_a_row(one: &LayerWord, other: &LayerWord) -> bool {
 ///
 /// The engine can give a sign a box that reaches over the next row, so boxes that only touch are no
 /// evidence. The copy must hold the middle of the read across its row. A box that spans two rows has
-/// its middle in neither of them, so its word stays. Along the row, the middle of either box may lie
-/// in the other, because an engine can report one box for a whole line. The layer gives the direction
-/// of the row: an engine can read a raster whose rows run down and report no turn. ~keep
+/// its middle in neither of them, so its word stays. Along the row, the boxes have only to overlap: a
+/// layer can give a word narrower than its print, and an engine can report one box for a whole line.
+/// The layer gives the direction of the row: an engine can read a raster whose rows run down and
+/// report no turn. ~keep
 fn lies_at(copy: &LayerWord, read: &Extent) -> bool {
-    let (layer, along) = (&copy.place, copy.along);
-    holds_middle(layer, read, 1 - along) && (holds_middle(layer, read, along) || holds_middle(read, layer, along))
+    holds_middle(&copy.place, read, 1 - copy.along) && overlaps(&copy.place, read)
 }
 
 fn holds_middle(one: &Extent, other: &Extent, axis: usize) -> bool {

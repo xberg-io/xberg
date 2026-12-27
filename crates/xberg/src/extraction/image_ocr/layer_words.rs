@@ -1282,6 +1282,43 @@ mod tests {
         }
     }
 
+    /// What `text` adds to a layer that holds `line`, whose one word spans `copy` along the row, when
+    /// the words of `text` span `read`, all in thousandths of the raster.
+    fn new_at(text: &str, line: &str, copy: (u32, u32), read: &[(u32, u32)]) -> String {
+        let (mut layer, printed) = layer(&[line]);
+        layer.under_picture[0].place[0] = f64::from(copy.0) / 1000.0;
+        layer.under_picture[0].place[2] = f64::from(copy.1) / 1000.0;
+        let mut elements = boxes(text);
+        for (element, (left, right)) in elements.iter_mut().zip(read) {
+            element.geometry = OcrBoundingGeometry::Rectangle {
+                left: *left,
+                top: 20,
+                width: right - left,
+                height: 60,
+            };
+        }
+        new_text(text, &elements, &layer, &printed)
+    }
+
+    /// The layer can give a word narrower than the print, so that neither box holds the middle of the
+    /// other.
+    #[test]
+    fn a_read_whose_box_overlaps_its_copy_is_that_copy() {
+        assert_eq!(new_at("B(I);", "B(I)", (366, 391), &[(381, 420)]), "");
+        assert_eq!(new_at("B(I);", "B(I)", (381, 420), &[(366, 391)]), "");
+    }
+
+    #[test]
+    fn a_word_beside_its_copy_does_not_take_its_place() {
+        // The boxes only touch.
+        assert_eq!(new_at("40", "40", (366, 391), &[(391, 416)]), "40");
+        assert_eq!(new_at("40", "40", (391, 416), &[(366, 391)]), "40");
+        // The layer holds one of two equal words that stand close together.
+        assert_eq!(new_at("40 40", "40", (366, 391), &[(366, 391), (391, 416)]), "40");
+        assert_eq!(new_at("40 40", "40", (366, 391), &[(366, 391), (390, 415)]), "40");
+        assert_eq!(new_at("40 40", "40", (390, 415), &[(366, 391), (390, 415)]), "40");
+    }
+
     /// Every word of a turned line of the layer has the box of the whole line, so one copy can overlap
     /// more than one word of the read.
     #[test]
