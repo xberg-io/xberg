@@ -1379,6 +1379,13 @@ mod tests {
         assert_eq!(new_at("40", "40", (400, 500), &[(324, 424)]), "40");
     }
 
+    /// A box with no width shares no part of the row with another box.
+    #[test]
+    fn a_box_with_no_width_is_no_copy() {
+        assert_eq!(new_at("40", "40", (380, 380), &[(366, 391)]), "40");
+        assert_eq!(new_at("40", "40", (366, 391), &[(380, 380)]), "40");
+    }
+
     /// The boxes of `B(I)` as measured on a public page: they share little more than a quarter of
     /// the narrower one.
     #[test]
