@@ -4640,7 +4640,7 @@ impl FontInfo {
                         return Some(unicode_char.to_string());
                     }
                     // CID lookup failed — fall through to Priority 2b and beyond ~keep
-                } else {
+                } else if !self.identity_gid_font() || char_code == 0x20 {
                     if let Some(unicode_char) = char::from_u32(char_code)
                         && (!unicode_char.is_control() || unicode_char == ' ')
                     {
@@ -4893,6 +4893,17 @@ impl FontInfo {
         None
     }
 
+    /// Whether this Identity-ordered CIDFontType2's character codes are glyph IDs from an embedded
+    /// program rather than Unicode code points. Without a usable cmap or glyph names, treating them
+    /// as code points would print unrelated characters.
+    fn identity_gid_font(&self) -> bool {
+        self.cid_system_info
+            .as_ref()
+            .is_some_and(|info| info.ordering == "Identity")
+            && self.cid_font_type.as_deref() == Some("CIDFontType2")
+            && self.embedded_font_data.is_some()
+    }
+
     /// Priority 3 onwards for a Type0 font with Identity encoding. Its answer is final.
     fn identity_type0_mapping(&self, char_code: u32) -> Option<String> {
         // Type0 fonts: character codes are CID (glyph indices), NOT Unicode
@@ -5068,7 +5079,8 @@ impl FontInfo {
         // trust (e.g. a ligature subset slot), so it decodes to U+FFFD instead of a
         // plausible-but-wrong, per-file-varying guess. ~keep
         let identity_whitespace = is_identity_ordered && char_code == 0x20;
-        if (!has_usable_tounicode || identity_whitespace)
+        let identity_gid_font = is_identity_ordered && self.identity_gid_font();
+        if ((!has_usable_tounicode && !identity_gid_font) || identity_whitespace)
             && let Some(unicode_char) = char::from_u32(char_code)
             && (!unicode_char.is_control() || unicode_char == ' ')
         {

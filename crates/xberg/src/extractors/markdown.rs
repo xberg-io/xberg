@@ -181,7 +181,8 @@ impl MarkdownExtractor {
         let mut current_cell = String::new();
         let mut current_cell_annotations: Vec<TextAnnotation> = Vec::new();
         let mut in_table_cell = false;
-        let mut list_stack: Vec<bool> = Vec::new();
+        let mut list_stack: Vec<(bool, Option<u64>)> = Vec::new();
+        let mut list_item_labels: Vec<Option<String>> = Vec::new();
         let mut list_item_text = String::new();
         let mut list_item_annotations: Vec<TextAnnotation> = Vec::new();
         // Depth counter, not a bool: a sublist nested inside a list item closes its own
@@ -239,7 +240,7 @@ impl MarkdownExtractor {
             () => {
                 if in_list_item > 0 {
                     let trimmed = list_item_text.trim();
-                    if let Some(ordered) = list_stack.last().copied()
+                    if let Some((ordered, _)) = list_stack.last().copied()
                         && (!trimmed.is_empty() || inline_images.contains(FootnoteRefHolder::ListItem(in_list_item)))
                     {
                         let annotations = adjust_annotations_for_trim(
@@ -250,7 +251,11 @@ impl MarkdownExtractor {
                         let idx = if item_holds_block.last() == Some(&true) {
                             b.push_paragraph(trimmed, annotations, None, None)
                         } else {
-                            b.push_list_item(trimmed, ordered, annotations, None, None)
+                            let idx = b.push_list_item(trimmed, ordered, annotations, None, None);
+                            if let Some(Some(label)) = list_item_labels.last() {
+                                b.set_list_item_source_label(idx, label.clone());
+                            }
+                            idx
                         };
                         inline_images.flush(
                             &mut b,
@@ -640,7 +645,7 @@ impl MarkdownExtractor {
                     flush_list_item_text!();
                     let ordered = start.is_some();
                     b.push_list(ordered);
-                    list_stack.push(ordered);
+                    list_stack.push((ordered, start.filter(|&start| start != 1)));
                 }
                 Event::End(TagEnd::List(_)) if list_stack.pop().is_some() => {
                     b.end_list();
@@ -650,13 +655,19 @@ impl MarkdownExtractor {
                     list_item_annotations.clear();
                     annotation_starts.clear();
                     in_list_item += 1;
+                    let number = list_stack.last_mut().and_then(|(_, next)| {
+                        let number = *next;
+                        *next = number.map(|number| number + 1);
+                        number
+                    });
+                    list_item_labels.push(number.map(|number| format!("{number}.")));
                     item_holds_block.push(false);
                 }
                 Event::End(TagEnd::Item) => {
                     let item_depth = in_list_item;
                     in_list_item = in_list_item.saturating_sub(1);
                     let trimmed = list_item_text.trim();
-                    if let Some(ordered) = list_stack.last().copied()
+                    if let Some((ordered, _)) = list_stack.last().copied()
                         && (!trimmed.is_empty() || inline_images.contains(FootnoteRefHolder::ListItem(item_depth)))
                     {
                         let annotations = adjust_annotations_for_trim(
@@ -667,12 +678,17 @@ impl MarkdownExtractor {
                         let idx = if item_holds_block.last() == Some(&true) {
                             b.push_paragraph(trimmed, annotations, None, None)
                         } else {
-                            b.push_list_item(trimmed, ordered, annotations, None, None)
+                            let idx = b.push_list_item(trimmed, ordered, annotations, None, None);
+                            if let Some(Some(label)) = list_item_labels.last() {
+                                b.set_list_item_source_label(idx, label.clone());
+                            }
+                            idx
                         };
                         inline_images.flush(&mut b, FootnoteRefHolder::ListItem(item_depth), idx, &list_item_text);
                     }
                     pending_footnote_refs.flush(&mut b, FootnoteRefHolder::ListItem(item_depth));
                     item_holds_block.pop();
+                    list_item_labels.pop();
                     list_item_text.clear();
                     list_item_annotations.clear();
                 }
@@ -1871,6 +1887,31 @@ nested:
             .map(|annotation| &items[0].text[annotation.start as usize..annotation.end as usize])
             .collect();
         assert_eq!(spans, ["café first", "second paragraph"]);
+    }
+
+    #[tokio::test]
+    async fn ordered_list_not_starting_at_one_keeps_its_literal_number() {
+        let md = b"## 3. Questions\n\n4. Request for the house\n\n## 5. End\n";
+        for format in [
+            crate::core::config::OutputFormat::Plain,
+            crate::core::config::OutputFormat::Markdown,
+            crate::core::config::OutputFormat::Djot,
+        ] {
+            let config = ExtractionConfig {
+                output_format: format.clone(),
+                ..Default::default()
+            };
+            let doc = MarkdownExtractor::new()
+                .extract_content(md, "text/markdown", &config)
+                .await
+                .expect("extraction should succeed");
+            let derived = crate::extraction::derive::derive_extraction_result(doc, true, format.clone());
+            assert!(
+                derived.content.contains("4. Request for the house"),
+                "{format:?}: {}",
+                derived.content
+            );
+        }
     }
 
     fn block_sequence(doc: &crate::types::internal::InternalDocument) -> Vec<String> {
