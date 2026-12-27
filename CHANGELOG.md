@@ -337,6 +337,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### PDF
 
+- **ocr:** a picture-only ODP, DOCX or other container whose text comes from OCR now reports `ocr_used: true` and `extraction_method: ocr`, or `mixed` when native text is beside it (#5234).
 - **typ:** inline Typst math decodes `\u{...}` escapes to their characters while keeping other source spelling (#5210).
 - **msg:** Windows FILETIME metadata keeps fractional seconds instead of truncating to whole seconds, so MSG and HWP timestamps keep the subsecond part of the document time (#5203).
 - **md:** an ordered Markdown list that starts at a number other than one keeps its literal list number in Plain and structured output (#5207).
