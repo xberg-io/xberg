@@ -628,6 +628,11 @@ impl<'k> MisreadCandidates<'k> {
     fn misreads(&self, native: &NativeRow, at: usize) -> bool {
         native.misread_score(self.keys[at], &self.shapes[at]).is_some()
     }
+    /// Take OCR row `at` out of `pool` after another pass claimed it. ~keep
+    fn release(&self, pool: &mut MisreadPool, at: usize) {
+        pool.by_length.remove(&(self.shapes[at].length, at));
+        pool.by_place.remove(&at);
+    }
     /// The OCR rows that `used` leaves free, for the native rows that look for their misread. ~keep
     fn pool(&self, used: &[bool]) -> MisreadPool {
         let by_place: std::collections::BTreeSet<usize> = (0..self.shapes.len())
@@ -2085,27 +2090,34 @@ fn layer_lines_missing_and_owned<'a>(
     // its box owns) comes from OCR when one OCR row holds it whole, in words no other row took.
     // Rows without markers take their words first, so a marked row never takes the read of an
     // equal one. ~keep
-    let (marked, unmarked): (Vec<_>, Vec<_>) = unplaced
-        .into_iter()
-        .partition(|(_, line)| line.contains(super::super::unmapped_glyphs::is_lost_glyph));
+    let (marked, unmarked): (Vec<_>, Vec<_>) = unplaced.into_iter().partition(|(_, line)| {
+        let key = line_key(line);
+        line.contains(super::super::unmapped_glyphs::is_lost_glyph)
+            || key
+                .split_once(' ')
+                .is_some_and(|(leading, _)| markers.contains(leading))
+    });
     let mut pool = candidates.pool(&ocr_used);
     for (row, line) in unmarked.into_iter().chain(marked) {
         let key = line_key(line);
-        if read.take_whole(&key) {
+        if let Some(at) = read.take_whole(&key) {
+            candidates.release(&mut pool, at);
             continue;
         }
-        let marker_covers = key
+        let marker_at = key
             .split_once(' ')
             .filter(|(leading, _)| markers.contains(*leading))
-            .is_some_and(|(_, rest)| {
+            .and_then(|(_, rest)| {
                 let words: Vec<&str> = rest.split_whitespace().collect();
                 read.take_whole_row(&words)
             });
-        if marker_covers {
+        if let Some(at) = marker_at {
+            candidates.release(&mut pool, at);
             continue;
         }
         missing.push((row, line));
         if let Some(at) = candidates.take_best(&mut pool, &NativeRow::new(&key, false), row) {
+            read.take_row(at);
             misread.push(misread_at(at, key));
         }
     }
@@ -2129,18 +2141,22 @@ impl<'a> OcrRowSpans<'a> {
         Self { rows, taken }
     }
     /// Take a whole unused OCR row that is `words`, or `words` after one leading token. ~keep
-    fn take_whole_row(&mut self, words: &[&str]) -> bool {
+    fn take_whole_row(&mut self, words: &[&str]) -> Option<usize> {
         if words.is_empty() {
-            return false;
+            return None;
         }
-        let Some(at) = (0..self.rows.len()).find(|&at| {
+        let at = (0..self.rows.len()).find(|&at| {
             self.taken[at].iter().all(|taken| !taken)
                 && (self.rows[at] == words || (self.rows[at].len() == words.len() + 1 && self.rows[at][1..] == *words))
-        }) else {
-            return false;
-        };
+        })?;
         self.taken[at].fill(true);
-        true
+        Some(at)
+    }
+    /// Mark every word span of OCR row `at` taken, so no other row claims its content. ~keep
+    fn take_row(&mut self, at: usize) {
+        if let Some(taken) = self.taken.get_mut(at) {
+            taken.fill(true);
+        }
     }
     /// The first untaken run of the words of `key` in OCR row `at`, marked taken. A row with
     /// lost-glyph markers takes the untaken words its pattern matches. ~keep
@@ -2192,12 +2208,12 @@ impl<'a> OcrRowSpans<'a> {
     }
     /// Whether one OCR row holds `key` whole in untaken words, read marker-aware. The pattern of a
     /// marked key and the words of a plain key are read once for all rows. ~keep
-    fn take_whole(&mut self, key: &str) -> bool {
+    fn take_whole(&mut self, key: &str) -> Option<usize> {
         if let Some(pattern) = marked_row_pattern(key, false) {
-            return (0..self.rows.len()).any(|at| self.take_marked(at, &pattern));
+            return (0..self.rows.len()).find(|&at| self.take_marked(at, &pattern));
         }
         let words: Vec<&str> = key.split_whitespace().collect();
-        (0..self.rows.len()).any(|at| self.take_words(at, &words))
+        (0..self.rows.len()).find(|&at| self.take_words(at, &words))
     }
 }
 /// Restore unproved native rows after the OCR stage has been chosen. Without geometry, only

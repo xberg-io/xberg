@@ -1066,6 +1066,38 @@ fn rows_with_a_repeated_letter_bullet_and_another_marker_keep_the_ocr_row() {
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[test]
+fn a_misread_prose_row_does_not_let_a_bullet_claim_the_same_ocr_row() {
+    let bullet = "• Comprehensive annual planning committee report was published";
+    let prose = "A comprehensive annual planning committee report was published.";
+    let read = "A comprehensive annual planning committee report was published";
+    let boxes = super::super::document::PageLineBoxes {
+        layer: Vec::new(),
+        ocr: vec![super::super::document::LineAt::new(
+            read,
+            super::super::document::LineBox {
+                left: 0.0,
+                top: 0.0,
+                right: 500.0,
+                bottom: 10.0,
+            },
+        )],
+    };
+    for (first, second) in [(bullet, prose), (prose, bullet)] {
+        let layer = format!("{first}\n{second}");
+        let merged = merged_page(&layer, read, Some(&boxes));
+        assert_eq!(
+            merged.to_lowercase().matches("comprehensive annual planning").count(),
+            2,
+            "{merged}"
+        );
+        assert!(merged.contains(bullet), "{merged}");
+        assert!(merged.contains(prose), "{merged}");
+        assert_eq!(merged.lines().filter(|line| !line.is_empty()).count(), 2, "{merged}");
+    }
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
 fn a_value_sign_before_a_number_is_not_a_list_marker() {
     let layer = "≤ 100 units of stock remain in the warehouse today";
     let read = "100 units of stock remain in the warehouse today";
