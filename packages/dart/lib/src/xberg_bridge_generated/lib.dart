@@ -8895,7 +8895,7 @@ class ExtractionConfig {
   /// in the markdown pipeline. For images, per-region OCR is performed with
   /// markdown formatting based on detected layout classes.
   /// The field exists in every build. Validation rejects it unless the build has
-  /// `layout-detection`, which runs inference, or the no-ORT `layout-types`.
+  /// `layout-detection`, which runs inference, or the no-ORT `layout-detection-types`.
   final LayoutDetectionConfig? layout;
 
   /// Transcription (speech-to-text) configuration for audio/video files.
@@ -16146,10 +16146,10 @@ sealed class OutputFormat with _$OutputFormat {
 /// dictionary metadata); `Tract` is the pure-Rust, CPU-only path used on targets
 /// where `ort` cannot link (Android x86_64 emulator, WASM once wired).
 enum PaddleInferenceBackend {
-  /// Native ONNX Runtime (requires the `paddle-ocr-ort` feature).
+  /// Native ONNX Runtime (requires the `ocr-paddle-ort` feature).
   ort,
 
-  /// Pure-Rust ONNX via `tract` (requires the `paddle-ocr-tract` feature).
+  /// Pure-Rust ONNX via `tract` (requires the `ocr-paddle-tract` feature).
   tract,
 }
 
@@ -16327,7 +16327,7 @@ class PaddleOcrConfig {
   /// Explicit inference engine choice.
   ///
   /// `None` (the default) resolves to the compiled default: `ort` when the
-  /// `paddle-ocr-ort` feature is compiled in, otherwise `tract`. An explicit choice
+  /// `ocr-paddle-ort` feature is compiled in, otherwise `tract`. An explicit choice
   /// is validated against the compiled features when the OCR engine is constructed
   /// (see `crate::paddle_ocr::backend::effective_backend`); requesting an engine
   /// whose feature is not compiled in is a clear configuration error rather than a
@@ -18818,7 +18818,7 @@ class RakeParams {
 /// Pre-computed table markdown for a table detection region.
 ///
 /// Produced by the TATR-based table structure recognizer and surfaced as part of
-/// layout-aware OCR results.  The struct lives here (under `layout-types`, pure-Rust)
+/// layout-aware OCR results.  The struct lives here (under `layout-detection-types`, pure-Rust)
 /// so that consumers who do not enable `layout-detection` (ORT) can still reference
 /// the type in their own code.
 class RecognizedTable {

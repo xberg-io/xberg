@@ -334,7 +334,7 @@ PaddleOCR is bundled via the native Rust bindings and works out of the box since
 :::
 
 The ONNX Runtime PaddleOCR backend does not build for `wasm32`, Android or iOS. On those targets, enable `ocr-paddle-tract` instead of
-`ocr-paddle-ort` (or the `paddle-ocr` alias) to run PaddleOCR through the pure-Rust `tract` engine, with no ONNX Runtime in
+`ocr-paddle-ort` (or the `ocr-paddle` alias) to run PaddleOCR through the pure-Rust `tract` engine, with no ONNX Runtime in
 the dependency graph. It runs the same DBNet detector, CRNN recognizer, and PP-LCNet text-line orientation classifier.
 `ocr-paddle-tract` is included in `android-target`. See [Pure-Rust Inference (tract)](/concepts/tract-inference/#paddleocr)
 for how the engine handles PaddleOCR's shape requirements.
@@ -392,7 +392,7 @@ on your own documents.
 
 Sceptre is included in published native desktop/server packages and the CLI. These builds use ONNX Runtime and
 download checksum-pinned models to the Hugging Face cache on first use. For a custom desktop/server Rust build,
-enable `sceptre-ocr`; add `auto-rotate` if you also need automatic orientation correction.
+enable `ocr-sceptre`; add `auto-rotate` if you also need automatic orientation correction.
 
 ```toml title="Cargo.toml"
 [dependencies]
@@ -1589,7 +1589,7 @@ Set `pipeline` (`OcrPipelineConfig`) to try several backends in priority order (
 
 When `pipeline` is set, configure each stage directly: the top-level `backend` is ignored, and top-level `backend_options` accepts only `source_dpi` and `source_region_max_calls` (any other key is a validation error). Page OCR also ignores `vlm_fallback`, so add a `vlm` stage instead; with layout detection on, `vlm_fallback` still selects PDF layout regions for `vlm_config`.
 
-:::note[Automatic paddle-ocr pipeline]
+:::note[Automatic PaddleOCR pipeline]
 When the `ocr-paddle` feature is compiled in and `backend` is the default (`tesseract`), xberg auto-constructs a `[tesseract @ 100, paddleocr @ 50]` pipeline. An explicitly chosen non-default backend is honored as-is with no silent fallback.
 :::
 
