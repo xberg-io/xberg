@@ -5,6 +5,8 @@
 //! This crate is vendored from [paddle-ocr-rs](https://github.com/mg-chao/paddle-ocr-rs)
 //! by mg-chao, with modifications for Xberg integration.
 //!
+//! Implementation detail of `xberg`: no stability guarantee outside the items `xberg` uses.
+//!
 //! ## ONNX Runtime Requirement
 //!
 //! Requires **ONNX Runtime 1.24+** at runtime.
@@ -27,6 +29,10 @@ compile_error!(
      Runtime) or `tract` (pure-Rust ONNX, for wasm32 / the Android x86_64 emulator)."
 );
 
+/// Hash of this crate's sources, which `xberg` mixes into its extraction cache keys.
+#[doc(hidden)]
+pub const SOURCE_HASH: &str = env!("XBERG_SOURCE_HASH");
+
 pub mod angle_net;
 pub mod base_net;
 pub(crate) mod constants;
@@ -48,11 +54,12 @@ pub mod scale_param;
 /// `ort` feature is on and so makes `tract` unreachable in a dual-engine build.
 pub use inference::Backend as InferenceBackend;
 #[cfg(feature = "ort")]
+#[doc(hidden)]
 pub use inference::ort_backend::{
     adopt_environment as adopt_ort_environment, adopt_environment_with_shared_thread_pool, shared_thread_pool_active,
 };
 pub use ocr_error::OcrError;
-pub use ocr_lite::PaddleOcrEngine;
+pub use ocr_lite::{DetectOptions, PaddleOcrEngine};
 pub use ocr_result::{
     Angle, DetailedOcrResult, DetailedTextBlock, DetailedTextLine, OcrResult, Point, RecognizedWord, TextBlock,
     TextBox, TextLine, WordBlock,

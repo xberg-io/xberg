@@ -526,7 +526,7 @@ impl PdfDocument {
                     spans = ordered.into_iter().map(|o| o.span).collect();
                 }
                 Err(_) => {
-                    tracing::warn!(target: LOG_TARGET,
+                    crate::diagnostics::diag_warn!(target: LOG_TARGET,
                         page_index,
                         error_code = "reading_order_error",
                         "XY-cut reading order failed; falling back to row-aware sort"

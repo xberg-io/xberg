@@ -19,8 +19,8 @@ mod docx;
 mod dot;
 mod html;
 #[cfg(feature = "html")]
-pub mod html_styled;
-#[cfg(any(feature = "office", feature = "pdf", feature = "redaction", feature = "html"))]
+pub(crate) mod html_styled;
+#[cfg(any(feature = "office", feature = "pdf", feature = "redaction"))]
 mod inline_html;
 mod json;
 mod markdown;
@@ -30,11 +30,14 @@ mod pdf;
 mod plain;
 #[cfg(feature = "redaction")]
 mod redaction_projection;
+mod style;
+#[cfg(test)]
+mod style_tests;
 pub(crate) mod table_math;
 pub(crate) mod table_scripts;
 
-#[cfg(feature = "office")]
-pub(crate) use comrak_bridge::{escaped_math_text, inline_math_closes};
+#[cfg(any(feature = "office", feature = "html"))]
+pub(crate) use comrak_bridge::inline_math_closes;
 pub(crate) use djot::{has_djot_plain_body, render_djot, render_djot_paged};
 pub(crate) use doctags::render_doctags;
 #[cfg(feature = "office")]
@@ -42,9 +45,7 @@ pub(crate) use docx::render_docx;
 pub(crate) use dot::render_dot;
 pub(crate) use html::{render_html, render_html_checked, render_html_paged};
 #[cfg(feature = "html")]
-pub use html_styled::StyledHtmlRenderer;
-#[cfg(feature = "html")]
-pub(crate) use inline_html::split_script_tags;
+pub(crate) use html_styled::StyledHtmlRenderer;
 #[cfg(feature = "redaction")]
 pub(crate) use inline_html::standard_inline_html_ranges;
 #[cfg(feature = "redaction")]

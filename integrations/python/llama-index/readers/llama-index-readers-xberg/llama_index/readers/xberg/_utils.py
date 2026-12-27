@@ -1,7 +1,7 @@
 """Utility functions for XbergReader metadata and document construction.
 
 xberg returns attribute-based objects (``ExtractedDocument``, ``Element``,
-``ExtractedImage``, ``Metadata``, ``Table``). LlamaIndex ``Document.metadata``
+``ExtractedImage``, ``Metadata``). LlamaIndex ``Document.metadata``
 must be JSON-serialisable, so the helpers here flatten those objects into plain
 dicts and lists.
 """
@@ -20,8 +20,6 @@ from llama_index.readers.xberg._types import (
     SerializedElement,
 )
 
-from xberg import table_to_markdown
-
 if TYPE_CHECKING:
     from xberg import (
         Chunk,
@@ -29,7 +27,6 @@ if TYPE_CHECKING:
         ExtractedDocument,
         ExtractedImage,
         Metadata,
-        Table,
     )
 
 # Scalar / list ``Metadata`` attributes copied verbatim into document metadata. ~keep
@@ -239,14 +236,3 @@ def excluded_keys(meta: DocumentMetadata) -> list[str]:
     if "images" in meta:
         keys.append("images")
     return keys
-
-
-def append_tables(content: str, tables: "list[Table]") -> str:
-    """Append table markdown to content when tables are not already included."""
-    if not tables:
-        return content
-    for table in tables:
-        table_md = table_to_markdown(table).strip()
-        if table_md and table_md.strip() not in content:
-            content = content.rstrip() + "\n\n" + table_md
-    return content

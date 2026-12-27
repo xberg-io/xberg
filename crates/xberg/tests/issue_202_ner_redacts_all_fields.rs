@@ -73,14 +73,14 @@ fn page(content: &str) -> PageContent {
         image_preprocessing: None,
         hierarchy: None,
         is_blank: None,
-        layout_regions: None,
+        layout_regions: Vec::new(),
         speaker_notes: Some(format!("Notes about {SUBJECT}")),
         section_name: None,
         sheet_name: None,
         ocr_confidence: None,
         native_content: None,
         geometry: None,
-        viewports: None,
+        viewports: Vec::new(),
     }
 }
 
@@ -93,8 +93,8 @@ fn redacted_document() -> ExtractedDocument {
         bounding_box: None,
         ..Default::default()
     })];
-    document.chunks = Some(vec![chunk(&format!("Chunk mentions {SUBJECT}."))]);
-    document.pages = Some(vec![page(&format!("Page mentions {EMPLOYER}."))]);
+    document.chunks = vec![chunk(&format!("Chunk mentions {SUBJECT}."))];
+    document.pages = vec![page(&format!("Page mentions {EMPLOYER}."))];
     document.form_fields = vec![PdfFormField {
         name: "employee".to_string(),
         full_name: "form.employee".to_string(),
@@ -148,21 +148,21 @@ fn should_redact_ner_person_in_table_cells_and_markdown() {
 #[test]
 fn should_redact_ner_organization_in_page_content() {
     let document = redacted_document();
-    let pages = document.pages.expect("pages present");
+    let pages = document.pages;
     assert_eq!(pages[0].content, "Page mentions [REDACTED].");
 }
 
 #[test]
 fn should_redact_ner_person_in_page_speaker_notes() {
     let document = redacted_document();
-    let pages = document.pages.expect("pages present");
+    let pages = document.pages;
     assert_eq!(pages[0].speaker_notes.as_deref(), Some("Notes about [REDACTED]"));
 }
 
 #[test]
 fn should_redact_ner_person_in_chunk_content_and_heading_path() {
     let document = redacted_document();
-    let chunks = document.chunks.expect("chunks present");
+    let chunks = document.chunks;
     assert_eq!(chunks[0].content, "Chunk mentions [REDACTED].");
     assert_eq!(chunks[0].metadata.heading_path, vec![MASK.to_string()]);
 }

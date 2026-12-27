@@ -5,8 +5,8 @@ name: xberg-extracting-tables
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:ef182100351901239921d994b8c25e3e734333b3e8cfb0437fdeb9fba56e96ea
-Source-Hash: blake3:b92770c541d93508be81f4e504ec549be3c875f8c5604bf9c16d6572566131a2
+Content-Hash: blake3:fb84d7885b913b3eb37a407ce8e54499790dc89c7800773affa224c3a69dcb71
+Source-Hash: blake3:9130668e69ea2e55d7beac650df7bb82662cf4a556ecf448b459bec5a0a779f0
 Schema-Version: v1
 -->
 
@@ -55,14 +55,14 @@ xberg extract financials.pdf --layout --format json \
 
 `--layout-table-model` picks the reconstruction backend:
 
-| Model              | Best for                                              | Notes                                       |
-| ------------------ | ----------------------------------------------------- | ------------------------------------------- |
-| `tatr`             | dense complex tables (academic, financial)            | **Default.** Heaviest, highest accuracy.    |
-| `slanet_auto`      | dispatches per-table to wired/wireless                | Good when table styles are mixed.           |
-| `slanet_wired`     | tables with visible borders                           | Faster than tatr.                           |
-| `slanet_wireless`  | tables without borders (whitespace-separated)         | For invoices, simple grids.                 |
-| `slanet_plus`      | hybrid wired / wireless                               | Lighter than `slanet_auto`.                 |
-| `disabled`         | layout detection only, no table structure             | Use to skip table model cost.               |
+| Model             | Best for                                      | Notes                                    |
+| ----------------- | --------------------------------------------- | ---------------------------------------- |
+| `tatr`            | dense complex tables (academic, financial)    | **Default.** Heaviest, highest accuracy. |
+| `slanet_auto`     | dispatches per-table to wired/wireless        | Good when table styles are mixed.        |
+| `slanet_wired`    | tables with visible borders                   | Faster than tatr.                        |
+| `slanet_wireless` | tables without borders (whitespace-separated) | For invoices, simple grids.              |
+| `slanet_plus`     | hybrid wired / wireless                       | Lighter than `slanet_auto`.              |
+| `disabled`        | layout detection only, no table structure     | Use to skip table model cost.            |
 
 ```bash
 xberg extract bank-statement.pdf \
@@ -87,7 +87,7 @@ xberg extract workbook.xlsx --content-format markdown
 xberg extract data.csv --format json
 ```
 
-Pass `--no-cache=true` only when iterating on the same file with different
+Pass `--no-cache` only when iterating on the same file with different
 configs.
 
 ## Config file alternative
@@ -132,15 +132,15 @@ See `references/python-api.md` and `references/nodejs-api.md` for full type sign
 
 - **Merged cells** — reconstructed as repeated values across the spanned
   region; the merge is not preserved as metadata.
-- **Rotated tables** — enable `--ocr-auto-rotate true` for image-based
+- **Rotated tables** — enable `--ocr-auto-rotate` for image-based
   PDFs before extraction.
 - **Nested tables** — flattened. Detection succeeds; structural nesting is
   lost.
 - **Multi-page tables** — each page yields a separate `tables[]` entry.
   Stitch by matching column headers if needed.
-- **ONNX Runtime required** — layout and table models are unavailable in
-  WASM builds and on the Android x86_64 emulator; native targets ship
-  full support.
+- **ONNX Runtime required for some models** — TATR, SLANeXT and PP-DocLayout
+  are not available on WASM, iOS, Android or the Ruby Windows gem. WASM (through
+  `detectLayout`), iOS and Android run RT-DETR layout detection through tract.
 
 ## Common failure modes
 

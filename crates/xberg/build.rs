@@ -1,3 +1,9 @@
+mod source_hash;
+
+/// What decides the extraction output of this crate: its sources, the word lists they embed, its
+/// dependency requirements and this build script.
+const SOURCE_INPUTS: &[&str] = &["src", "stopwords", "Cargo.toml", "build.rs", "source_hash.rs"];
+
 /// Selects the statically linked pdfium engine when `PDFIUM_STATIC_LIB_PATH` is set, and links
 /// what libpdfium.a needs. pdfium itself is linked by `pdfium-render`, whose `static` feature the
 /// consumer enables; without it the engine does not compile.
@@ -82,17 +88,37 @@ fn main() {
     }
 
     // See `build_id`'s doc comment for what this feeds: `cache::version::cache_version_tag`
-    // (crates/xberg/src/cache/version.rs) folds it in alongside the crate version, the cache
-    // schema version, and the debug/release profile bit.
+    // (crates/xberg/src/cache/version.rs) folds it in alongside the crate version, the source
+    // hash, and the debug/release profile bit.
+    // Unset only where a test runs this script outside Cargo; a library build without the hash
+    // fails on its `env!`. ~keep
     if let Ok(manifest_dir) = std::env::var("CARGO_MANIFEST_DIR") {
         emit_rerun_directives(&manifest_dir);
+        let source_hash = source_hash::source_hash(std::path::Path::new(&manifest_dir), SOURCE_INPUTS);
+        println!("cargo::rustc-env=XBERG_SOURCE_HASH={source_hash}");
     }
     println!("cargo::rustc-env=XBERG_BUILD_ID={}", build_id());
+    println!("cargo::rustc-env=XBERG_FEATURE_HASH={}", feature_hash());
+}
+
+/// 8 hex characters over the sorted names of the enabled cargo features, for the cache version
+/// tag: a build with more features can produce output that another build of one commit cannot.
+fn feature_hash() -> String {
+    use std::hash::{Hash, Hasher};
+    let mut features: Vec<String> = std::env::vars_os()
+        .filter_map(|(name, _)| name.into_string().ok())
+        .filter(|name| name.starts_with("CARGO_FEATURE_"))
+        .collect();
+    features.sort();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    features.hash(&mut hasher);
+    format!("{:08x}", hasher.finish() & 0xffff_ffff)
 }
 
 fn has_direct_model_download_feature() -> bool {
     [
         "NER_ONNX",
+        "CANDLE_OCR",
         "CANDLE_PADDLEOCR_VL",
         "CANDLE_DEEPSEEK_OCR",
         "TRANSCRIPTION",
@@ -114,6 +140,7 @@ fn configure_ort_discovery() {
         "RERANKER",
         "ONNX_RUNTIME",
         "TRANSCRIPTION",
+        "NER_ONNX",
     ]
     .iter()
     .any(|feature| std::env::var_os(format!("CARGO_FEATURE_{feature}")).is_some());
@@ -125,9 +152,7 @@ fn configure_ort_discovery() {
     // Several consumers enable ort-bundled transitively. ort/load-dynamic enables
     // ort-sys/disable-linking, which takes precedence over download-binaries. ~keep
     if std::env::var_os("CARGO_FEATURE_ORT_DYNAMIC").is_some()
-        && (ort_session_providers
-            || std::env::var_os("CARGO_FEATURE_NER_ONNX").is_some()
-            || std::env::var_os("CARGO_FEATURE_SCEPTRE_OCR_ORT").is_some())
+        && (ort_session_providers || std::env::var_os("CARGO_FEATURE_SCEPTRE_OCR_ORT").is_some())
     {
         println!("cargo::rustc-cfg=ort_dynamic_discovery");
     }
@@ -211,7 +236,7 @@ fn stage_ios_compiler_runtime(sdk: &str, archive: &std::path::Path, arch: &str) 
 
 /// Best-effort identifier for *this* build, embedded at compile time via `env!("XBERG_BUILD_ID")`.
 ///
-/// Exists so two separately built binaries at the same crate version and cache schema version
+/// Exists so two separately built binaries at the same crate version and source hash
 /// get different on-disk cache entries instead of silently serving each other's results (a real
 /// defect: see the module doc on `cache::version`). Resolved in this order:
 ///
@@ -235,7 +260,8 @@ fn stage_ios_compiler_runtime(sdk: &str, archive: &std::path::Path, arch: &str) 
 ///    always was before `XBERG_BUILD_ID` existed. For a build from a published crates.io/docs.rs
 ///    tarball this is not a gap, it is correct: crates.io tarballs are immutable per version, so
 ///    two such builds of the same version share identical source and there is no "build" left
-///    for an id to distinguish.
+///    for an id to distinguish. Changes to the sources themselves are covered by
+///    `XBERG_SOURCE_HASH` in every case, with or without git.
 ///
 /// Cargo does NOT track environment variables for a build script unless the script says so, and
 /// emitting no `rerun-if-*` at all only gets the default "rerun when a file in the package
@@ -250,14 +276,20 @@ fn stage_ios_compiler_runtime(sdk: &str, archive: &std::path::Path, arch: &str) 
 /// Declare everything `build_id` reads, because emitting any `rerun-if-*` instruction turns off
 /// Cargo's default "any file in the package changed" heuristic.
 ///
-/// `src` and `Cargo.toml` restore that default. `XBERG_BUILD_ID` is the override. `.git/HEAD` and
-/// `.git/index` cover committing, switching branch and staging; an unstaged edit is already
-/// covered because it changes a file under `src`.
+/// `SOURCE_INPUTS` restores that default and reruns the source hash. `XBERG_BUILD_ID` is the
+/// override; with it set, git is not read and not watched. `.git/HEAD` and its reflog cover
+/// committing and switching branch; an uncommitted edit is already covered because it changes a file
+/// under `src`. The index is watched only without a reflog: `git status` and the `git diff` of
+/// `build_id` itself rewrite it, which made the next `cargo` call compile the crate again.
 fn emit_rerun_directives(manifest_dir: &str) {
     println!("cargo::rerun-if-env-changed=XBERG_BUILD_ID");
-    println!("cargo::rerun-if-changed={manifest_dir}/src");
-    println!("cargo::rerun-if-changed={manifest_dir}/Cargo.toml");
+    for input in SOURCE_INPUTS {
+        println!("cargo::rerun-if-changed={manifest_dir}/{input}");
+    }
 
+    if std::env::var("XBERG_BUILD_ID").is_ok_and(|id| !id.is_empty()) {
+        return;
+    }
     let Some(git_dir) = git_stdout(manifest_dir, &["rev-parse", "--git-dir"]) else {
         return;
     };
@@ -271,7 +303,12 @@ fn emit_rerun_directives(manifest_dir: &str) {
         format!("{manifest_dir}/{git_dir}")
     };
     println!("cargo::rerun-if-changed={base}/HEAD");
-    println!("cargo::rerun-if-changed={base}/index");
+    let reflog = format!("{base}/logs/HEAD");
+    if std::path::Path::new(&reflog).is_file() {
+        println!("cargo::rerun-if-changed={reflog}");
+    } else {
+        println!("cargo::rerun-if-changed={base}/index");
+    }
 }
 
 fn build_id() -> String {

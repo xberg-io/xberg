@@ -20,7 +20,7 @@ use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
-use crate::types::metadata::Metadata;
+use crate::types::metadata::{DxfMetadata, FormatMetadata, Metadata, finite_numbers};
 use async_trait::async_trait;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -887,20 +887,27 @@ fn build_document(summary: &DxfSummary) -> InternalDocument {
         builder.push_table_from_cells(&rows, None, None);
     }
 
-    let dxf_summary = serde_json::json!({
-        "version": summary.version,
-        "code_page": summary.code_page,
-        "units": summary.units,
-        "bounds": summary.bounds,
-        "entity_count": entity_count,
-        "entity_types": summary.entity_types,
-        "layers": summary.layers,
-        "block_references": summary.inserts,
-        "text_entity_count": summary.text_total,
+    let counts = |counts: &BTreeMap<String, usize>| {
+        counts
+            .iter()
+            .map(|(name, count)| (name.clone(), *count as u64))
+            .collect()
+    };
+    let dxf_metadata = DxfMetadata {
+        version: summary.version.clone(),
+        code_page: summary.code_page.clone(),
+        units: summary.units,
+        bounds: summary.bounds.and_then(finite_numbers),
+        entity_count: entity_count as u64,
+        entity_types: counts(&summary.entity_types),
+        layers: counts(&summary.layers),
+        block_references: counts(&summary.inserts),
+        text_entity_count: summary.text_total as u64,
+    };
+    builder.set_metadata(Metadata {
+        format: Some(FormatMetadata::Dxf(dxf_metadata)),
+        ..Default::default()
     });
-    let mut metadata = Metadata::default();
-    metadata.additional.insert(Cow::Borrowed("dxf_summary"), dxf_summary);
-    builder.set_metadata(metadata);
     for message in &summary.warnings {
         builder.add_warning(warn(message.clone()));
     }
@@ -939,14 +946,6 @@ impl Plugin for DxfExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts text, layers, block references and header metadata from ASCII and binary DXF drawings"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -964,6 +963,10 @@ impl InternalDocumentExtractor for DxfExtractor {
         let mut doc = build_document(&summary);
         doc.mime_type = mime_type.to_string();
         Ok(doc)
+    }
+
+    fn is_cpu_bound(&self) -> bool {
+        true
     }
 
     fn supported_mime_types(&self) -> &[&str] {

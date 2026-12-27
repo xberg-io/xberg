@@ -281,6 +281,7 @@ async fn preset_and_custom_are_equivalent_for_same_repo() {
                 additional_files: preset.additional_files.clone(),
                 max_length: Some(preset.max_length as i64),
                 head: xberg::core::config::reranker::RerankerHead::CrossEncoder,
+                revision: None,
             },
             cache_dir: cache_dir(),
             batch_size: 8,

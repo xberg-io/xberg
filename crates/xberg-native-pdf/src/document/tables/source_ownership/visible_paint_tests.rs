@@ -6,7 +6,7 @@ fn page_with_fill(fill: &str) -> Vec<u8> {
 }
 
 fn audited(fill: &str) -> bool {
-    audit_operators(&page_with_fill(fill), |font| font == "F1")
+    audit_operators(&page_with_fill(fill), &ResourceLimits::default(), |font| font == "F1")
 }
 
 #[test]
@@ -29,7 +29,7 @@ fn rules(count: usize) -> String {
 const TEXT: &str = "BT /F1 10 Tf (x) Tj ET\n";
 
 fn audit(content: &str) -> bool {
-    audit_operators(content.as_bytes(), |font| font == "F1")
+    audit_operators(content.as_bytes(), &ResourceLimits::default(), |font| font == "F1")
 }
 
 #[test]
@@ -45,6 +45,16 @@ fn restore_without_save_is_declined() {
 #[test]
 fn unclosed_save_is_declined() {
     assert!(!audit(&format!("q\n{}{TEXT}", rules(MIN_RULES))));
+}
+
+#[test]
+fn saves_nested_past_the_stack_cap_are_declined() {
+    let nested = |depth: usize| {
+        let (save, restore) = ("q\n".repeat(depth), "Q\n".repeat(depth));
+        audit(&format!("{save}{restore}{}{TEXT}", rules(MIN_RULES)))
+    };
+    assert!(nested(MAX_STACK_DEPTH));
+    assert!(!nested(MAX_STACK_DEPTH + 1));
 }
 
 #[test]
@@ -130,6 +140,7 @@ mod page {
         font_subtype: &'static str,
         content: Vec<u8>,
         flate: bool,
+        max_operators: usize,
     }
 
     impl Page {
@@ -142,6 +153,7 @@ mod page {
                 font_subtype: "Type1",
                 content: format!("{}BT /F1 10 Tf (x) Tj ET\n", super::rules(super::MIN_RULES)).into_bytes(),
                 flate: false,
+                max_operators: 0,
             }
         }
 
@@ -196,9 +208,19 @@ mod page {
                 )
                 .as_bytes(),
             );
-            let doc = PdfDocument::from_bytes(pdf).unwrap();
+            let limits = crate::ResourceLimits::default().with_max_operators(self.max_operators);
+            let doc = PdfDocument::from_bytes_with_limits(pdf, limits).unwrap();
             plain_page_bounds(&doc, 0)
         }
+    }
+
+    #[test]
+    fn page_past_the_document_operator_limit_is_declined() {
+        let page = Page {
+            max_operators: 10,
+            ..Page::new()
+        };
+        assert_eq!(page.bounds(), None);
     }
 
     #[test]

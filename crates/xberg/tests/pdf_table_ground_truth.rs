@@ -181,11 +181,10 @@ fn test_markdown_quality_vs_ground_truth_simple() {
         return;
     }
 
-    let gt_path = get_test_file_path("ground_truth/pdf/pdf_tables.txt");
-    if !gt_path.exists() {
-        println!("Skipping: ground truth file not found");
+    if skip_if_missing("ground_truth/pdf/pdf_tables.txt") {
         return;
     }
+    let gt_path = get_test_file_path("ground_truth/pdf/pdf_tables.txt");
 
     let ground_truth = std::fs::read_to_string(&gt_path).expect("should read ground truth");
     let result = extract_markdown("pdf/table_document.pdf").expect("extraction should succeed");
@@ -202,7 +201,7 @@ fn test_markdown_quality_vs_ground_truth_simple() {
 
 #[cfg(feature = "ocr")]
 #[test]
-#[ignore]
+#[ignore = "forced-OCR diagnostic dump; run with --ignored when investigating table OCR"]
 fn test_ocr_path_table_document() {
     use xberg::core::config::OcrConfig;
 
@@ -237,10 +236,9 @@ fn test_ocr_path_table_document() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "on-demand table detection snapshot over the whole PDF set; run with --ignored"]
 fn test_comprehensive_table_detection_baseline() {
     if !test_documents_available() {
-        println!("Skipping: test_documents not available");
         return;
     }
 

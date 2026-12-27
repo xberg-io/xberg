@@ -134,7 +134,7 @@ fn auto_ocr_keeps_all_twelve_tinted_dot_leader_scan_rows_together() {
         );
     };
     assert_eq!(table.cells.len(), 13);
-    let [page] = result.pages.as_deref().unwrap() else {
+    let [page] = result.pages.as_slice() else {
         panic!("expected one source page");
     };
     for (name, content) in [("document", &result.content), ("page", &page.content)] {
@@ -180,7 +180,7 @@ fn explicit_psm6_scan_publishes_each_owned_leader_row_once() {
         panic!("expected one owned table, found {}", result.tables.len());
     };
     assert_eq!(table.cells.len(), 13);
-    let [page] = result.pages.as_deref().unwrap() else {
+    let [page] = result.pages.as_slice() else {
         panic!("one scan page");
     };
     for content in [&result.content, &page.content] {
@@ -219,7 +219,7 @@ fn plain_200_dpi_psm6_keeps_source_leader_occurrences_in_order() {
         "362b728c7dd8e4eabc61f0070f29a006fd43540d70116453cba66f7396b263db"
     );
     let result = extract_with_psm(&bytes, Some(6));
-    let [page] = result.pages.as_deref().unwrap() else {
+    let [page] = result.pages.as_slice() else {
         panic!("one scan page");
     };
     let [table] = result.tables.as_slice() else {
@@ -291,7 +291,7 @@ fn psm6_html_preserves_scan_rows_only_with_owned_columns() {
             html.tables.is_empty(),
             "the proof uses the stock lines without rebuilding a table"
         );
-        let [page] = html.pages.as_deref().unwrap() else {
+        let [page] = html.pages.as_slice() else {
             panic!("one source page");
         };
         assert_eq!(html.content.trim(), expected);
@@ -315,7 +315,7 @@ fn psm6_markdown_keeps_scan_rows_flattened() {
     let markdown = extract_as(&original, Some(6), OutputFormat::Markdown);
     assert!(markdown.metadata.ocr_used);
     assert!(markdown.tables.is_empty());
-    let [page] = markdown.pages.as_deref().unwrap() else {
+    let [page] = markdown.pages.as_slice() else {
         panic!("one source page");
     };
     assert_eq!(markdown.content.trim(), flattened);
@@ -369,7 +369,7 @@ fn psm6_html_leaves_each_page_of_a_two_page_scan_flattened() {
     let html = extract_as(&scan_with_sibling_page(&original, false), Some(6), OutputFormat::Html);
     assert!(html.metadata.ocr_used);
     assert!(html.tables.is_empty());
-    let [first, second] = html.pages.as_deref().unwrap() else {
+    let [first, second] = html.pages.as_slice() else {
         panic!("two source pages");
     };
     for (page, number) in [(first, 1), (second, 2)] {
@@ -393,7 +393,7 @@ fn psm6_html_keeps_document_structure_flattened() {
     assert!(html.metadata.ocr_used);
     assert!(html.tables.is_empty());
     assert_eq!(html.content.trim(), flattened);
-    let [page] = html.pages.as_deref().unwrap() else {
+    let [page] = html.pages.as_slice() else {
         panic!("one source page");
     };
     assert_eq!(page.content.trim(), flattened);
@@ -423,11 +423,11 @@ fn psm6_html_keeps_element_output_flattened() {
     assert!(html.metadata.ocr_used);
     assert!(html.tables.is_empty());
     assert_eq!(html.content.trim(), flattened);
-    let [page] = html.pages.as_deref().unwrap() else {
+    let [page] = html.pages.as_slice() else {
         panic!("one source page");
     };
     assert_eq!(page.content.trim(), flattened);
-    assert!(html.elements.as_ref().is_some_and(|elements| !elements.is_empty()));
+    assert!(!html.elements.is_empty());
 }
 
 #[test]
@@ -446,6 +446,7 @@ fn psm6_html_keeps_a_detached_scan_flattened_beside_native_text() {
             backend: "tesseract".into(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: ocr.tesseract_config.clone(),
             paddle_ocr_settings: None,
             vlm_config: None,
@@ -460,7 +461,7 @@ fn psm6_html_keeps_a_detached_scan_flattened_beside_native_text() {
     assert_eq!(html.extraction_method, Some(ExtractionMethod::Mixed));
     assert!(html.metadata.ocr_used);
     assert!(html.tables.is_empty());
-    let [first, second] = html.pages.as_deref().unwrap() else {
+    let [first, second] = html.pages.as_slice() else {
         panic!("one native page and one scan");
     };
     assert_eq!((first.page_number, second.page_number), (1, 2));

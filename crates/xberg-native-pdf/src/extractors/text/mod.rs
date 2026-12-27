@@ -10,10 +10,9 @@ use crate::color::cmyk_to_rgb;
 use crate::config::ExtractionProfile;
 use crate::content::graphics_state::{GraphicsStateStack, Matrix};
 use crate::content::operators::{Operator, TextElement};
-use crate::content::parse_and_execute_text_only;
-use crate::content::parse_content_stream;
 use crate::content::parser::parse_and_execute_text_only_with_fonts;
-use crate::error::Result;
+use crate::content::parser::parse_operators;
+use crate::error::{Error, Result};
 use crate::extract_log_debug;
 use crate::fonts::FontInfo;
 #[cfg(test)]
@@ -25,6 +24,7 @@ use crate::fonts::unicode_decode::{
 use crate::geometry::Rect;
 use crate::layout::font_name::intern_font_name;
 use crate::layout::{Color, FontName, FontWeight, TextChar, TextSpan};
+use crate::limits::{Interrupt, check_interrupt_at};
 use crate::object::{Object, ObjectRef};
 use crate::pipeline::config::WordBoundaryMode;
 use crate::text::{BoundaryContext, CharacterInfo, DocumentScript, WordBoundaryDetector};
@@ -443,7 +443,7 @@ impl TextExtractionConfig {
     ///
     /// ```
     /// use xberg_native_pdf::extractors::TextExtractionConfig;
-    /// use xberg_native_pdf::config::ExtractionProfile;
+    /// use xberg_native_pdf::ExtractionProfile;
     ///
     /// // Use ACADEMIC profile for research papers
     /// let config = TextExtractionConfig::new()
@@ -1198,30 +1198,6 @@ pub(crate) fn strip_prime_decimal_boundary_spaces(text: &str) -> String {
     out
 }
 
-/// True when a *full intervening glyph* occupies the horizontal gap between
-/// `left` and `right` — e.g. a subscript drawn between a variable and the next
-/// symbol (`λᵢr…`), which inflates the `λ`→`r` gap though both share a
-/// baseline. It requires an ink box to
-/// cover a substantial fraction (>= 35%) of the gap width, so a mere
-/// descender/ascender edge of an adjacent glyph clipping the gap band does NOT
-/// count. Used by the narrow-word-gap rescue to suppress splitting a math
-/// sub/superscript from its base while still recovering ordinary prose word
-/// gaps (whose gaps are empty of intervening ink).
-fn gap_has_intervening_glyph(ink_boxes: &[Rect], left: &Rect, right: &Rect) -> bool {
-    let gap_start = left.x + left.width;
-    let gap_end = right.x;
-    let gap_w = gap_end - gap_start;
-    if gap_w <= 0.5 {
-        return false;
-    }
-    let band_bottom = left.y.min(right.y);
-    let band_top = (left.y + left.height).max(right.y + right.height);
-    ink_boxes.iter().any(|b| {
-        let overlap = (b.x + b.width).min(gap_end) - b.x.max(gap_start);
-        overlap > gap_w * 0.35 && b.y < band_top && b.y + b.height > band_bottom
-    })
-}
-
 fn should_insert_space(
     preceding_text: &str,
     following_text: &str,
@@ -1253,6 +1229,20 @@ fn should_insert_space(
         && following_text.chars().next().is_some_and(char::is_alphabetic)
     {
         return SpaceDecision::insert(SpaceSource::GeometricGap, 0.85);
+    }
+
+    // An opening bracket's side bearing is not a word gap: `(Continued)` is one token even when
+    // the producer positions `(` and `Continued` as separate spans. ~keep
+    if preceding_text
+        .chars()
+        .next_back()
+        .is_some_and(|ch| matches!(ch, '(' | '[' | '{'))
+        && following_text
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_alphanumeric() || ch == '\u{FFFD}')
+    {
+        return SpaceDecision::no_space(SpaceSource::NoSpace, 0.95);
     }
 
     if config.detect_email_patterns && is_email_context(preceding_text, following_text) {
@@ -2154,6 +2144,12 @@ impl TjBuffer {
         }
     }
 
+    /// The scale of the glyphs along the baseline over their scale across it, where it is above 1.
+    fn stretch(&self) -> Option<f32> {
+        let stretch = self.user_across.0.hypot(self.user_across.1) / self.effective_font_size.abs();
+        (stretch.is_finite() && stretch > 1.0).then_some(stretch)
+    }
+
     /// User-space scale along the active writing axis: the x axis for horizontal text, the y axis for
     /// vertical writing. ~keep
     fn advance_scale(&self) -> f32 {
@@ -2639,8 +2635,10 @@ pub struct TextExtractor<'doc> {
     xobject_depth: u32,
     /// Required nesting below this scope; None means a descendant hit the depth limit.
     xobject_subtree_depth: Option<u32>,
-    /// Number of XObjects decoded on this page (for budget limiting)
-    xobject_decode_count: u32,
+    /// Form content bytes charged against [`crate::ResourceLimits::max_form_content_bytes`].
+    form_content_bytes: usize,
+    /// Set once a Form did not fit that budget; no further Form is walked.
+    form_content_spent: bool,
     /// Configuration for text extraction heuristics
     config: TextExtractionConfig,
     /// Configuration for span merging behavior
@@ -2666,6 +2664,9 @@ pub struct TextExtractor<'doc> {
     /// Tracks nested marked content tags to enable artifact filtering.
     /// When content is marked as `/Artifact`, it should be excluded from text extraction.
     marked_content_stack: Vec<MarkedContentContext>,
+    /// Entries of `marked_content_stack` below this belong to an enclosing content stream, so
+    /// `EMC` does not pop them. ~keep
+    marked_content_floor: usize,
     /// True once a `/ReversedChars` marked-content sequence (ISO 32000-1
     /// §14.8.2.3.3) has been seen on this page. Such producers draw RTL glyphs
     /// individually with explicit positioning and mark real word boundaries with
@@ -2756,6 +2757,9 @@ pub struct TextExtractor<'doc> {
     /// Sequence numbers of the `Tj` spans drawn under a positive word spacing. Their `word_spacing`
     /// field stays zero, which reading order relies on. ~keep
     word_spaced_spans: std::collections::HashSet<usize>,
+    /// How much wider than high the glyphs of a span are drawn, by sequence number, where `Tz` or the
+    /// text rendering matrix stretches them. The font size does not show it. ~keep
+    stretched_spans: std::collections::HashMap<usize, f32>,
     /// The seam the last operator left, if it was a `TJ` array or a `Td` right after one.
     pen_seam: Option<PenSeam>,
     /// The spans that start where the previous `TJ` array left the pen. The merge reads their gap
@@ -2981,12 +2985,25 @@ impl<'doc> TextExtractor<'doc> {
     // Debug/profiling helpers — exposed for examples/debug_katalog.rs
     // ======================================================================== ~keep
 
-    /// Maximum XObject recursion depth. Text content in PDFs is rarely nested
-    /// more than 2-3 levels. Deep nesting typically indicates complex vector
-    /// graphics (charts, plots) with no text content.
-    const MAX_XOBJECT_DEPTH: u32 = 10;
+    /// The interrupt of the document being read.
+    fn interrupt(&self) -> Option<&'doc Interrupt> {
+        self.document.and_then(|document| document.limits().interrupt())
+    }
 
-    const MAX_XOBJECT_DECODES: u32 = 500;
+    /// The operator cap of the document being read, or the default without one.
+    fn max_operators(&self) -> usize {
+        self.document.map_or(crate::limits::DEFAULT_MAX_OPERATORS, |document| {
+            document.limits().max_operators
+        })
+    }
+
+    /// The Form nesting depth of the document being read, or the default without one.
+    fn max_form_depth(&self) -> u32 {
+        self.document.map_or_else(
+            || crate::limits::ResourceLimits::default().max_form_depth,
+            |document| document.limits().max_form_depth,
+        )
+    }
 }
 
 impl<'doc> Default for TextExtractor<'doc> {

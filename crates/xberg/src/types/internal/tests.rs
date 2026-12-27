@@ -281,7 +281,7 @@ fn should_preserve_ocr_page_failures_across_public_internal_conversion() {
     let public = crate::types::ExtractedDocument {
         content: "partial text".to_string(),
         mime_type: "application/pdf".into(),
-        ocr_page_failures: Some(vec![expected.clone()]),
+        ocr_page_failures: vec![expected.clone()],
         ..Default::default()
     };
 
@@ -290,7 +290,7 @@ fn should_preserve_ocr_page_failures_across_public_internal_conversion() {
 
     let round_tripped = crate::types::ExtractedDocument::from(internal);
     assert!(!round_tripped.metadata.additional.contains_key("ocr_page_failures"));
-    assert_eq!(round_tripped.ocr_page_failures, Some(vec![expected]));
+    assert_eq!(round_tripped.ocr_page_failures, vec![expected]);
 }
 
 #[test]
@@ -473,17 +473,17 @@ fn a_plugin_result_marks_its_ocr_pages_from_the_extraction_method_or_a_page_conf
         image_preprocessing: None,
         hierarchy: None,
         is_blank: None,
-        layout_regions: None,
+        layout_regions: Vec::new(),
         speaker_notes: None,
         section_name: None,
         sheet_name: None,
         native_content: None,
         geometry: None,
-        viewports: None,
+        viewports: Vec::new(),
     };
     let native = crate::types::ExtractedDocument {
         mime_type: "application/pdf".into(),
-        pages: Some(vec![page(1, false), page(2, true)]),
+        pages: vec![page(1, false), page(2, true)],
         ..Default::default()
     };
     assert_eq!(InternalDocument::from(native).ocr_text_pages, vec![2]);
@@ -491,7 +491,7 @@ fn a_plugin_result_marks_its_ocr_pages_from_the_extraction_method_or_a_page_conf
     let ocr = crate::types::ExtractedDocument {
         mime_type: "application/pdf".into(),
         extraction_method: Some(crate::types::ExtractionMethod::Ocr),
-        pages: Some(vec![page(1, false), page(2, false)]),
+        pages: vec![page(1, false), page(2, false)],
         ..Default::default()
     };
     assert_eq!(InternalDocument::from(ocr).ocr_text_pages, vec![1, 2]);

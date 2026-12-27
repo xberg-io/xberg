@@ -11,10 +11,10 @@ use std::borrow::Cow;
 use std::sync::Arc;
 use xberg::core::config::{ExtractionConfig, OutputFormat, PostProcessorConfig};
 use xberg::core::pipeline::{clear_processor_cache, run_pipeline};
-use xberg::internal::{ElementKind, InternalDocument, InternalElement};
 use xberg::plugins::registry::get_post_processor_registry;
-use xberg::plugins::{Plugin, PostProcessor, ProcessingStage};
+use xberg::plugins::{FailurePolicy, Plugin, PostProcessor, ProcessingStage};
 use xberg::types::ExtractedDocument;
+use xberg::types::internal::{ElementKind, InternalDocument, InternalElement};
 use xberg::{Result, XbergError};
 
 #[path = "pipeline_integration/stage_data_flow.rs"]
@@ -144,6 +144,10 @@ impl Plugin for FailingProcessor {
 
 #[async_trait]
 impl PostProcessor for FailingProcessor {
+    fn failure_policy(&self) -> FailurePolicy {
+        FailurePolicy::Fatal
+    }
+
     async fn process(&self, _: &mut ExtractedDocument, _: &ExtractionConfig) -> Result<()> {
         Err(XbergError::Plugin {
             message: self.error_message.clone(),
@@ -283,8 +287,6 @@ async fn test_pipeline_postprocessing_disabled() {
             enabled: false,
             enabled_processors: None,
             disabled_processors: None,
-            enabled_set: None,
-            disabled_set: None,
         }),
         ..Default::default()
     };
@@ -466,6 +468,10 @@ async fn test_pipeline_early_stage_error_recorded() {
     }
     #[async_trait]
     impl PostProcessor for EarlyFailingProcessor {
+        fn failure_policy(&self) -> FailurePolicy {
+            FailurePolicy::Fatal
+        }
+
         async fn process(&self, _: &mut ExtractedDocument, _: &ExtractionConfig) -> Result<()> {
             Err(XbergError::Plugin {
                 message: "Early error".to_string(),
@@ -550,6 +556,10 @@ async fn test_pipeline_late_stage_error_doesnt_affect_earlier_stages() {
     }
     #[async_trait]
     impl PostProcessor for LateFailingProcessor {
+        fn failure_policy(&self) -> FailurePolicy {
+            FailurePolicy::Fatal
+        }
+
         async fn process(&self, _: &mut ExtractedDocument, _: &ExtractionConfig) -> Result<()> {
             Err(XbergError::Plugin {
                 message: "Late error".to_string(),
@@ -621,6 +631,10 @@ async fn test_pipeline_processor_error_doesnt_stop_other_processors() {
         }
         #[async_trait]
         impl PostProcessor for EarlyFailingProcessor {
+            fn failure_policy(&self) -> FailurePolicy {
+                FailurePolicy::Fatal
+            }
+
             async fn process(&self, _: &mut ExtractedDocument, _: &ExtractionConfig) -> Result<()> {
                 Err(XbergError::Plugin {
                     message: "Test error".to_string(),
@@ -679,6 +693,10 @@ async fn test_pipeline_multiple_processor_errors() {
     }
     #[async_trait]
     impl PostProcessor for MultiFailingProcessor {
+        fn failure_policy(&self) -> FailurePolicy {
+            FailurePolicy::Fatal
+        }
+
         async fn process(&self, _: &mut ExtractedDocument, _: &ExtractionConfig) -> Result<()> {
             Err(XbergError::Plugin {
                 message: format!("{} error", self.name),

@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::core::config::OcrConfig;
-use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use crate::plugins::set::PluginSet;
+use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::ocr_elements::OcrElementLevel;
 use std::sync::Arc;
@@ -96,13 +97,6 @@ impl OcrBackend for Read {
     }
 }
 
-struct BackendGuard;
-impl Drop for BackendGuard {
-    fn drop(&mut self) {
-        let _ = unregister_ocr_backend(BACKEND);
-    }
-}
-
 /// A page with `NATIVE` as native text in its middle and a filled block, the picture, at its foot.
 fn pdf() -> bytes::Bytes {
     let content = format!("BT /F1 12 Tf 20 48 Td ({NATIVE}) Tj ET 20 6 120 14 re f");
@@ -160,8 +154,6 @@ async fn read_page_with(
     native_script: &[u32],
     #[cfg(feature = "layout-detection")] layout: MixedLayoutInputs<'_>,
 ) -> (String, Vec<String>) {
-    register_ocr_backend(Arc::new(read)).unwrap();
-    let _guard = BackendGuard;
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
         byte_end: NATIVE.len(),
@@ -174,7 +166,8 @@ async fn read_page_with(
         }),
         use_cache: false,
         ..Default::default()
-    };
+    }
+    .with_plugin_set(PluginSet::with_only_ocr_backend(Arc::new(read)));
     let run = extract_mixed_ocr_native_with_layout_inputs(
         NATIVE,
         &boundaries,
@@ -187,6 +180,7 @@ async fn read_page_with(
             native_script,
             band_kept: band,
             textless: &[1],
+            refused_layer: &[],
             native_layers: Some(Arc::new(ahash::AHashMap::from([(1, NATIVE.to_owned())]))),
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -201,14 +195,13 @@ async fn read_page_with(
     )
     .await
     .unwrap_or_else(|failed| panic!("the page reads: {:?}", failed.error));
-    let lines = run.output.2.get(&1).map_or_else(Vec::new, |document| {
+    let lines = run.pages.structured_pages.get(&1).map_or_else(Vec::new, |document| {
         document.elements.iter().map(|element| element.text.clone()).collect()
     });
-    (run.output.0, lines)
+    (run.pages.text, lines)
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn native_glyphs_are_not_in_the_ocr_raster_of_a_sent_page() {
     for list in LISTS {
         let (text, _) = read_page(Read::Ink, list).await;
@@ -221,7 +214,6 @@ async fn native_glyphs_are_not_in_the_ocr_raster_of_a_sent_page() {
 /// The raster of the layout stage has ink where the native line stands. The page is rendered anew for its read.
 #[cfg(feature = "layout-detection")]
 #[tokio::test]
-#[serial_test::serial]
 async fn a_layout_raster_with_native_glyphs_is_not_read() {
     let raster = image::GrayImage::from_fn(400, 200, |_, y| {
         image::Luma([if (90..110).contains(&y) { 0 } else { 255 }])
@@ -231,14 +223,13 @@ async fn a_layout_raster_with_native_glyphs_is_not_read() {
         vec![crate::layout::DetectionResult::new(400, 200, Vec::new())],
     );
     for list in LISTS {
-        let (text, _) = read_page_with(Read::Ink, list, &[], MixedLayoutInputs::Prepared(Some(&layout))).await;
+        let (text, _) = read_page_with(Read::Ink, list, &[], MixedLayoutInputs::Prepared(Some(&layout), None)).await;
         assert!(text.contains("committee met"), "{text:?}");
         assert!(!text.contains("S4"), "the read saw the layout raster: {text:?}");
     }
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_read_line_that_lacks_a_loose_mark_of_the_native_line_stays_in_its_place() {
     const LINES: &[(&str, f64)] = &[
         ("Notice of the library", 2.0),
@@ -257,7 +248,6 @@ async fn a_read_line_that_lacks_a_loose_mark_of_the_native_line_stays_in_its_pla
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_native_line_with_a_misread_sign_is_printed_once() {
     for list in LISTS {
         let (text, _) = read_page(Read::Ink, list).await;
@@ -266,7 +256,6 @@ async fn a_native_line_with_a_misread_sign_is_printed_once() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_native_line_is_kept_when_a_read_without_positions_holds_its_words() {
     for list in LISTS {
         let (text, _) = read_page(Read::Plain(&[PICTURE_LINE]), list).await;
@@ -275,7 +264,6 @@ async fn a_native_line_is_kept_when_a_read_without_positions_holds_its_words() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_native_line_is_kept_when_the_read_holds_its_words_in_another_place() {
     for list in LISTS {
         let (text, _) = read_page(Read::Placed(&[(PICTURE_LINE, 75.0)]), list).await;
@@ -284,7 +272,6 @@ async fn a_native_line_is_kept_when_the_read_holds_its_words_in_another_place() 
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_native_line_that_the_read_holds_in_its_place_is_printed_once() {
     const LINES: &[(&str, f64)] = &[(NATIVE, NATIVE_TOP), ("The committee met on Tuesday.", 75.0)];
     for list in LISTS {
@@ -295,7 +282,6 @@ async fn a_native_line_that_the_read_holds_in_its_place_is_printed_once() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_native_line_that_follows_the_whole_read_enters_the_page_document_once() {
     const LINES: &[(&str, f64)] = &[("Notice of the library", 2.0), ("The committee met on Tuesday.", 20.0)];
     for list in LISTS {
@@ -310,7 +296,6 @@ async fn a_native_line_that_follows_the_whole_read_enters_the_page_document_once
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_page_whose_native_script_the_read_keeps_takes_no_native_line() {
     for list in LISTS {
         let (text, _) = read_page_with_script(Read::Plain(&[PICTURE_LINE]), list, &[1]).await;

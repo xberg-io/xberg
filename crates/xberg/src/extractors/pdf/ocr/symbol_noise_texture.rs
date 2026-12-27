@@ -287,13 +287,17 @@ pub(in crate::extractors::pdf::ocr) fn capture(
     let px = u64::from(render.0) * u64::from(render.1);
     if px == 0
         || px > MAX_RASTER_PIXELS
-        || config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled())
+        || config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
         || !page_is_dominated_by_noise_lines(read.content.lines())
     {
         return None;
     }
     let limits = decoder_limits(config, raster.1.retained_bytes(), px as usize)?;
-    let elements = read.ocr_elements.as_deref()?;
+    let elements = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     let lines = elements.iter().filter(|line| line.level == OcrElementLevel::Line);
     if elements.len() > MAX_LINE_BOXES * 8 || lines.clone().take(MAX_LINE_BOXES + 1).count() > MAX_LINE_BOXES {
         return None;

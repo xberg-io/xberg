@@ -1048,18 +1048,18 @@ fn text_and_picture_inside_form_xobjects_are_seen_in_paint_order() {
     }
 }
 
-/// #2826: a chain of forms that each paint the next one twice is walked 2^depth times. The walk
+/// #2826: a chain of forms that each paint the next one 16 times is walked 16^depth times. The walk
 /// stops at its operator budget and gives no verdict, so the page stays a scan.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[test]
-fn a_form_chain_that_doubles_at_each_level_stops_the_walk_without_a_verdict() {
+fn a_form_chain_that_paints_16_times_per_level_stops_the_walk_without_a_verdict() {
     let unit = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     let picture = "q 100 0 0 100 0 0 cm /Im0 Do Q";
     let text = "BT /F1 4 Tf 2 80 Td (Line of the native text) Tj ET";
-    let depth = 22;
+    let depth = 6;
     let names: Vec<String> = (0..=depth).map(|level| format!("F{level}")).collect();
     let bodies: Vec<String> = (0..depth)
-        .map(|level| format!("/F{next} Do /F{next} Do", next = level + 1))
+        .map(|level| format!("/F{next} Do ", next = level + 1).repeat(16))
         .chain([String::new()])
         .collect();
     let mut forms = vec![("Fp", unit, picture), ("Ft", unit, text)];

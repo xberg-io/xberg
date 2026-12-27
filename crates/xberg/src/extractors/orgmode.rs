@@ -1,4 +1,4 @@
-//! Native Org Mode extractor using the `org` library.
+//! Native Org Mode extractor.
 //!
 //! This extractor provides comprehensive Org Mode document parsing and extraction.
 //! It extracts:
@@ -41,14 +41,25 @@ use ahash::AHashMap;
 #[cfg(feature = "office")]
 use async_trait::async_trait;
 #[cfg(feature = "office")]
-use org::Org;
-#[cfg(feature = "office")]
 use std::borrow::Cow;
+
+/// The closers of display math that a block of text no longer holds, so they are not searched for
+/// again.
+#[cfg(feature = "office")]
+#[derive(Default)]
+struct MissingMathClosers {
+    bracket: bool,
+    dollars: bool,
+    environments: Vec<String>,
+}
+
+/// Longer than the name of any math environment.
+#[cfg(feature = "office")]
+const MAX_MATH_NAME_LEN: usize = 32;
 
 /// Org Mode document extractor.
 ///
-/// Provides native Rust-based Org Mode extraction using the `org` library,
-/// extracting structured content and metadata.
+/// Provides native Rust-based Org Mode extraction of structured content and metadata.
 /// `ProcessingWarning::source` for every warning this extractor emits (#171).
 #[cfg(feature = "office")]
 const ORGMODE_WARNING_SOURCE: &str = "orgmode";
@@ -64,130 +75,111 @@ impl OrgModeExtractor {
         Self
     }
 
-    /// Extract metadata and content from Org document in a single pass.
+    /// The date, and the time if it has one, of an Org timestamp: `<2024-01-15 Mon 10:30 +1w>`
+    /// or its inactive `[...]` form. A time range gives its start; the day name, repeater and
+    /// warning period are dropped. `None` for anything else, a date range included.
+    fn timestamp_date_time(value: &str) -> Option<String> {
+        let inner = value
+            .strip_prefix('<')
+            .and_then(|rest| rest.strip_suffix('>'))
+            .or_else(|| value.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')))?;
+        if inner.contains(['<', '>', '[', ']']) {
+            return None;
+        }
+        let mut words = inner.split_whitespace();
+        let date = words.next()?;
+        match words.find(|word| word.starts_with(|c: char| c.is_ascii_digit())) {
+            Some(time) => Some(format!("{date} {}", time.split('-').next().unwrap_or(time))),
+            None => Some(date.to_string()),
+        }
+    }
+
+    /// Extract the document metadata from the directives at the top of an Org document.
     ///
-    /// Combines metadata extraction from directives and full document parsing
-    /// into one efficient operation. Looks for:
+    /// Looks for:
     /// - #+TITLE: → title
     /// - #+AUTHOR: → author/authors
     /// - #+DATE: → date
     /// - #+KEYWORDS: → keywords
     /// - Other #+DIRECTIVE: entries
-    ///
-    /// Also extracts document structure and content in parallel.
-    fn extract_metadata_and_content(org_text: &str, org: &Org) -> (Metadata, String) {
+    fn extract_metadata(org_text: &str) -> Metadata {
         let mut metadata = Metadata::default();
         let mut additional: AHashMap<Cow<'static, str>, serde_json::Value> = Default::default();
+
+        let mut date = None;
 
         for line in org_text.lines().take(100) {
             let trimmed = line.trim();
 
             if let Some(rest) = trimmed.strip_prefix("#+TITLE:") {
                 let value = rest.trim().to_string();
-                additional.insert(Cow::Borrowed("title"), serde_json::json!(value));
+                additional.insert(
+                    Cow::Borrowed(crate::types::metadata_keys::TITLE),
+                    serde_json::json!(value),
+                );
             } else if let Some(rest) = trimmed.strip_prefix("#+AUTHOR:") {
                 let value = rest.trim().to_string();
-                additional.insert(Cow::Borrowed("author"), serde_json::json!(&value));
-                additional.insert(Cow::Borrowed("authors"), serde_json::json!(vec![value]));
+                additional.insert(
+                    Cow::Borrowed(crate::types::metadata_keys::AUTHOR),
+                    serde_json::json!(&value),
+                );
+                additional.insert(
+                    Cow::Borrowed(crate::types::metadata_keys::AUTHORS),
+                    serde_json::json!(vec![value]),
+                );
             } else if let Some(rest) = trimmed.strip_prefix("#+DATE:") {
                 let value = rest.trim().to_string();
-                metadata.created_at = Some(value.clone());
-                additional.insert(Cow::Borrowed("date"), serde_json::json!(value));
+                date = Some(value);
             } else if let Some(rest) = trimmed.strip_prefix("#+KEYWORDS:") {
                 let value = rest.trim();
                 let keywords: Vec<&str> = value.split(',').map(|s| s.trim()).collect();
-                additional.insert(Cow::Borrowed("keywords"), serde_json::json!(keywords));
+                additional.insert(
+                    Cow::Borrowed(crate::types::metadata_keys::KEYWORDS),
+                    serde_json::json!(keywords),
+                );
             } else if let Some(rest) = trimmed.strip_prefix("#+")
                 && let Some((key, val)) = rest.split_once(':')
             {
                 let key_lower = key.trim().to_lowercase();
                 let value = val.trim();
                 if !key_lower.is_empty() && !value.is_empty() {
-                    additional.insert(Cow::Owned(format!("directive_{}", key_lower)), serde_json::json!(value));
+                    additional.insert(
+                        Cow::Owned([crate::types::metadata_keys::DIRECTIVE_PREFIX, &key_lower].concat()),
+                        serde_json::json!(value),
+                    );
                 }
             }
         }
 
         metadata.title = additional
-            .remove(&Cow::Borrowed("title"))
+            .remove(&Cow::Borrowed(crate::types::metadata_keys::TITLE))
             .and_then(|v| v.as_str().map(|s| s.to_string()));
-        metadata.authors = additional.remove(&Cow::Borrowed("authors")).and_then(|v| {
-            v.as_array()
-                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-        });
-        additional.remove(&Cow::Borrowed("author"));
-        metadata.keywords = additional.remove(&Cow::Borrowed("keywords")).and_then(|v| {
-            v.as_array()
-                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-        });
+        metadata.authors = additional
+            .remove(&Cow::Borrowed(crate::types::metadata_keys::AUTHORS))
+            .and_then(|v| {
+                v.as_array()
+                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+            });
+        additional.remove(&Cow::Borrowed(crate::types::metadata_keys::AUTHOR));
+        metadata.keywords = additional
+            .remove(&Cow::Borrowed(crate::types::metadata_keys::KEYWORDS))
+            .and_then(|v| {
+                v.as_array()
+                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+            });
 
         metadata.additional = additional;
-
-        let content = Self::extract_content(org);
-
-        (metadata, content)
-    }
-
-    /// Extract all content from an Org document using tree-based parsing.
-    ///
-    /// Uses org's tree-based API to recursively traverse the document structure:
-    /// - Headings with proper hierarchy
-    /// - Paragraphs
-    /// - Lists (both ordered and unordered)
-    /// - Code blocks with language info
-    /// - Tables as structured data
-    /// - Inline formatting markers
-    fn extract_content(org: &Org) -> String {
-        let mut content = String::new();
-        Self::extract_org_tree(org, &mut content);
-        content.trim().to_string()
-    }
-
-    /// Recursively walk the Org tree and extract content.
-    ///
-    /// Processes:
-    /// - Heading text from `org.heading()`
-    /// - Content lines from `org.content_as_ref()`
-    /// - Subtrees from `org.subtrees_as_ref()`
-    fn extract_org_tree(org: &Org, content: &mut String) {
-        let heading = org.heading();
-        if !heading.is_empty() {
-            let (stripped, _) = Self::parse_inline_markup(heading);
-            content.push_str("# ");
-            content.push_str(&stripped);
-            content.push('\n');
+        if let Some(date) = date {
+            // Text that is not a timestamp of a real day is kept as written. ~keep
+            let timestamp = Self::timestamp_date_time(&date)
+                .filter(|timestamp| crate::utils::datetime::normalize_document_date(timestamp).is_some());
+            crate::extractors::frontmatter_utils::set_created_date(
+                &mut metadata,
+                timestamp.as_deref().unwrap_or(&date),
+            );
         }
 
-        let lines = org.content_as_ref();
-        if !lines.is_empty() {
-            let mut paragraph_lines: Vec<&str> = Vec::new();
-            for line in lines {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    if !paragraph_lines.is_empty() {
-                        let joined = paragraph_lines.join(" ");
-                        let (stripped, _) = Self::parse_inline_markup(&joined);
-                        content.push_str(&stripped);
-                        content.push('\n');
-                        paragraph_lines.clear();
-                    }
-                } else {
-                    paragraph_lines.push(trimmed);
-                }
-            }
-            if !paragraph_lines.is_empty() {
-                let joined = paragraph_lines.join(" ");
-                let (stripped, _) = Self::parse_inline_markup(&joined);
-                content.push_str(&stripped);
-                content.push('\n');
-            }
-            content.push('\n');
-        }
-
-        let subtrees = org.subtrees_as_ref();
-        for subtree in subtrees {
-            Self::extract_org_tree(subtree, content);
-        }
+        metadata
     }
 
     /// Strip OrgMode inline markup from text and produce annotations with byte offsets.
@@ -200,11 +192,16 @@ impl OrgModeExtractor {
         let bytes = raw.as_bytes();
         let len = bytes.len();
         let mut i = 0;
+        let last_link_close = raw.rfind("]]");
+        // With no closer after one position there is none after a later one, so each marker is
+        // searched to the end of the text only once.
+        let mut without_close = [false; 128];
 
         while i < len {
             if i + 1 < len
                 && bytes[i] == b'['
                 && bytes[i + 1] == b'['
+                && last_link_close.is_some_and(|close| close >= i + 2)
                 && let Some((url, display, consumed_to)) = Self::parse_org_link(raw, i)
             {
                 let start = out.len() as u32;
@@ -227,8 +224,14 @@ impl OrgModeExtractor {
                 if preceded_ok
                     && i + 1 < len
                     && !bytes[i + 1].is_ascii_whitespace()
-                    && let Some(close) = Self::find_org_markup_close(bytes, i + 1, marker)
+                    && !without_close[usize::from(marker)]
                 {
+                    let Some(close) = Self::find_org_markup_close(bytes, i + 1, marker) else {
+                        without_close[usize::from(marker)] = true;
+                        out.push(char::from(marker));
+                        i += 1;
+                        continue;
+                    };
                     let inner = &raw[i + 1..close];
                     let start = out.len() as u32;
                     out.push_str(inner);
@@ -260,6 +263,38 @@ impl OrgModeExtractor {
         }
 
         (out, annotations)
+    }
+
+    /// Strip the inline markup of one block of text and record the targets of its links.
+    fn parse_block_text(b: &mut InternalDocumentBuilder, raw: &str) -> (String, Vec<TextAnnotation>) {
+        let (text, annotations) = Self::parse_inline_markup(raw);
+        Self::push_link_uris(b, &text, &annotations);
+        (text, annotations)
+    }
+
+    /// Record the target of every link in `text` as a URI of the document.
+    fn push_link_uris(b: &mut InternalDocumentBuilder, text: &str, annotations: &[TextAnnotation]) {
+        for ann in annotations {
+            if let AnnotationKind::Link { url, .. } = &ann.kind
+                && !url.is_empty()
+            {
+                let label = text.get(ann.start as usize..ann.end as usize).map(|s| s.to_string());
+                let is_image = url.ends_with(".png")
+                    || url.ends_with(".jpg")
+                    || url.ends_with(".jpeg")
+                    || url.ends_with(".gif")
+                    || url.ends_with(".svg")
+                    || (url.starts_with("file:")
+                        && label
+                            .as_deref()
+                            .is_some_and(|l| l.ends_with(".png") || l.ends_with(".jpg") || l.ends_with(".jpeg")));
+                if is_image {
+                    b.push_uri(ExtractedUri::image(url, label));
+                } else {
+                    b.push_uri(ExtractedUri::hyperlink(url, label));
+                }
+            }
+        }
     }
 
     fn is_org_markup_char(b: u8) -> bool {
@@ -307,18 +342,26 @@ impl OrgModeExtractor {
         }
         let after_open = start + 2;
         let rest = &text[after_open..];
-        if let Some(desc_start) = rest.find("][") {
-            let url = &rest[..desc_start];
-            let desc_begin = after_open + desc_start + 2;
-            if let Some(close) = text[desc_begin..].find("]]") {
-                let description = &text[desc_begin..desc_begin + close];
-                return Some((url.to_string(), description.to_string(), desc_begin + close + 2));
-            }
-        } else if let Some(close) = rest.find("]]") {
-            let url = &rest[..close];
-            return Some((url.to_string(), url.to_string(), after_open + close + 2));
+        let (target_end, has_description) = Self::find_link_target_end(rest)?;
+        let url = &rest[..target_end];
+        if !has_description {
+            return Some((url.to_string(), url.to_string(), after_open + target_end + 2));
         }
-        None
+        let desc_begin = after_open + target_end + 2;
+        let close = text[desc_begin..].find("]]")?;
+        let description = &text[desc_begin..desc_begin + close];
+        Some((url.to_string(), description.to_string(), desc_begin + close + 2))
+    }
+
+    /// Where the target of a link ends in `rest`, the text after its `[[`, and whether a
+    /// description follows: at the first `]]` or `][`.
+    fn find_link_target_end(rest: &str) -> Option<(usize, bool)> {
+        rest.match_indices(']')
+            .find_map(|(index, _)| match rest.as_bytes().get(index + 1) {
+                Some(b'[') => Some((index, true)),
+                Some(b']') => Some((index, false)),
+                _ => None,
+            })
     }
 
     /// Parse `[fn:name]` footnote references from text, returning label names.
@@ -547,7 +590,12 @@ impl OrgModeExtractor {
                             }
                         }
                         let heading_text = heading_text.trim();
-                        b.push_heading(level, heading_text, None, None);
+                        let (stripped, annotations) = Self::parse_block_text(&mut b, heading_text);
+                        let idx = b.push_heading(level, &stripped, None, None);
+                        if !annotations.is_empty() {
+                            b.set_annotations(idx, annotations);
+                        }
+                        Self::extract_internal_links(heading_text, idx, &mut b);
                     }
                     i += 1;
                     continue;
@@ -589,7 +637,9 @@ impl OrgModeExtractor {
                         let (line_text, display_math) = Self::split_display_math(t);
                         Self::push_display_math(&mut b, &display_math);
                         if !line_text.trim().is_empty() {
-                            b.push_paragraph(&line_text, vec![], None, None);
+                            let (text, annotations) = Self::parse_block_text(&mut b, &line_text);
+                            let idx = b.push_paragraph(&text, annotations, None, None);
+                            Self::extract_internal_links(&line_text, idx, &mut b);
                         }
                     }
                     i += 1;
@@ -702,7 +752,9 @@ impl OrgModeExtractor {
                         let (joined_item, display_math) = Self::split_display_math(&joined_item);
                         Self::push_display_math(&mut b, &display_math);
                         if !joined_item.trim().is_empty() {
-                            b.push_list_item(&joined_item, is_ordered, vec![], None, None);
+                            let (text, annotations) = Self::parse_block_text(&mut b, &joined_item);
+                            let idx = b.push_list_item(&text, is_ordered, annotations, None, None);
+                            Self::extract_internal_links(&joined_item, idx, &mut b);
                         }
                     } else if Self::is_fixed_width_line(t) && Self::indent_width(lines[i]) > list_indent {
                         // Indented past the list's markers, so part of the item: the list stays open ~keep
@@ -721,7 +773,9 @@ impl OrgModeExtractor {
                     if !name.is_empty() {
                         let def_text = trimmed[close + 1..].trim();
                         if !def_text.is_empty() {
-                            b.push_footnote_definition(def_text, name, None);
+                            let (text, annotations) = Self::parse_block_text(&mut b, def_text);
+                            let idx = b.push_footnote_definition_with_annotations(&text, annotations, name, None);
+                            Self::extract_internal_links(def_text, idx, &mut b);
                         }
                     }
                 }
@@ -752,6 +806,7 @@ impl OrgModeExtractor {
                         anchor: None,
                         ocr_geometry: None,
                         ocr_source_spans: Vec::new(),
+                        source: None,
                         ocr_confidence: None,
                         ocr_rotation: None,
                     });
@@ -790,31 +845,7 @@ impl OrgModeExtractor {
                 }
 
                 let footnote_refs = Self::find_footnote_references(&joined_raw);
-                let (stripped, annotations) = Self::parse_inline_markup(&joined_raw);
-
-                for ann in &annotations {
-                    if let AnnotationKind::Link { url, .. } = &ann.kind
-                        && !url.is_empty()
-                    {
-                        let label = stripped
-                            .get(ann.start as usize..ann.end as usize)
-                            .map(|s| s.to_string());
-                        let is_image = url.ends_with(".png")
-                            || url.ends_with(".jpg")
-                            || url.ends_with(".jpeg")
-                            || url.ends_with(".gif")
-                            || url.ends_with(".svg")
-                            || (url.starts_with("file:")
-                                && label.as_deref().is_some_and(|l| {
-                                    l.ends_with(".png") || l.ends_with(".jpg") || l.ends_with(".jpeg")
-                                }));
-                        if is_image {
-                            b.push_uri(ExtractedUri::image(url, label));
-                        } else {
-                            b.push_uri(ExtractedUri::hyperlink(url, label));
-                        }
-                    }
-                }
+                let (stripped, annotations) = Self::parse_block_text(&mut b, &joined_raw);
 
                 let idx = b.push_paragraph(&stripped, annotations, None, None);
 
@@ -905,15 +936,41 @@ impl OrgModeExtractor {
     ///
     /// Returns the index of the created `Table` element so callers can attach a preceding
     /// `#+CAPTION:`/`#+NAME:` affiliated keyword to it (see `attach_pending_caption_and_name`).
-    fn push_org_table(b: &mut InternalDocumentBuilder, cells: Vec<Vec<String>>, has_header: bool) -> u32 {
+    fn push_org_table(b: &mut InternalDocumentBuilder, mut cells: Vec<Vec<String>>, has_header: bool) -> u32 {
+        let mut cell_annotations = Vec::new();
+        let mut internal_links = Vec::new();
+        for (row, cells) in cells.iter_mut().enumerate() {
+            for (col, cell) in cells.iter_mut().enumerate() {
+                let (text, annotations) = Self::parse_block_text(b, cell);
+                cell_annotations.extend(
+                    annotations
+                        .into_iter()
+                        .map(|annotation| crate::types::TableCellAnnotation {
+                            row: row as u32,
+                            col: col as u32,
+                            annotation,
+                        }),
+                );
+                if cell.contains("[[") {
+                    internal_links.push(std::mem::replace(cell, text));
+                } else {
+                    *cell = text;
+                }
+            }
+        }
         let columns = has_header.then(|| cells[0].clone());
         let table = Table {
             cells,
             columns,
             has_header,
+            cell_annotations,
             ..Default::default()
         };
-        b.push_table(table, None, None)
+        let idx = b.push_table(table, None, None);
+        for source in internal_links {
+            Self::extract_internal_links(&source, idx, b);
+        }
+        idx
     }
 
     /// Check whether a trimmed line is a `#+CAPTION:` or `#+NAME:` affiliated keyword line.
@@ -941,7 +998,9 @@ impl OrgModeExtractor {
         let mut text = String::new();
         let mut formulas: Vec<String> = Vec::new();
 
-        while let Some((start, latex, resume)) = Self::next_display_math(rest) {
+        let mut missing = MissingMathClosers::default();
+
+        while let Some((start, latex, resume)) = Self::next_display_math(rest, &mut missing) {
             text.push_str(&rest[..start]);
             formulas.push(latex);
             rest = &rest[resume..];
@@ -958,7 +1017,7 @@ impl OrgModeExtractor {
     ///
     /// Returns its start offset, its LaTeX, and the offset just past its closing
     /// delimiter. An unclosed fragment is not math: the text keeps it.
-    fn next_display_math(text: &str) -> Option<(usize, String, usize)> {
+    fn next_display_math(text: &str, missing: &mut MissingMathClosers) -> Option<(usize, String, usize)> {
         let mut search = 0;
         while search < text.len() {
             let rel = text[search..].find(['\\', '$'])?;
@@ -966,24 +1025,35 @@ impl OrgModeExtractor {
             let tail = &text[start..];
 
             if let Some(body) = tail.strip_prefix("\\[") {
-                if let Some(end) = body.find("\\]") {
-                    return Some((start, body[..end].trim().to_string(), start + 2 + end + 2));
+                if !missing.bracket {
+                    match body.find("\\]") {
+                        Some(end) => return Some((start, body[..end].trim().to_string(), start + 2 + end + 2)),
+                        None => missing.bracket = true,
+                    }
                 }
             } else if let Some(body) = tail.strip_prefix("$$") {
-                if let Some(end) = body.find("$$") {
-                    return Some((start, body[..end].trim().to_string(), start + 2 + end + 2));
+                if !missing.dollars {
+                    match body.find("$$") {
+                        Some(end) => return Some((start, body[..end].trim().to_string(), start + 2 + end + 2)),
+                        None => missing.dollars = true,
+                    }
                 }
             } else if let Some(body) = tail.strip_prefix("\\begin{")
-                && let Some(name_end) = body.find('}')
+                && let Some(name_end) = body.bytes().take(MAX_MATH_NAME_LEN).position(|byte| byte == b'}')
             {
                 let name = &body[..name_end];
-                let closing = format!("\\end{{{name}}}");
                 if crate::extractors::latex::is_math_environment(name)
-                    && let Some(end) = body.find(&closing)
+                    && !missing.environments.iter().any(|unclosed| unclosed == name)
                 {
-                    let inner = &body[name_end + 1..end];
-                    let latex = format!("\\begin{{{name}}}{inner}\\end{{{name}}}");
-                    return Some((start, latex, start + 7 + end + closing.len()));
+                    let closing = format!("\\end{{{name}}}");
+                    match body.find(&closing) {
+                        Some(end) => {
+                            let inner = &body[name_end + 1..end];
+                            let latex = format!("\\begin{{{name}}}{inner}\\end{{{name}}}");
+                            return Some((start, latex, start + 7 + end + closing.len()));
+                        }
+                        None => missing.environments.push(name.to_string()),
+                    }
                 }
             }
 
@@ -1049,12 +1119,12 @@ impl OrgModeExtractor {
         while let Some(pos) = line[search_from..].find("[[") {
             let abs_pos = search_from + pos;
             let after = &line[abs_pos + 2..];
-            let close = if let Some(desc_start) = after.find("][") {
-                after[desc_start + 2..]
+            let close = match Self::find_link_target_end(after) {
+                Some((desc_start, true)) => after[desc_start + 2..]
                     .find("]]")
-                    .map(|close| desc_start + 2 + close + 2)
-            } else {
-                after.find("]]").map(|p| p + 2)
+                    .map(|close| desc_start + 2 + close + 2),
+                Some((target_end, false)) => Some(target_end + 2),
+                None => None,
             };
 
             if let Some(consumed) = close {
@@ -1241,19 +1311,6 @@ impl OrgModeExtractor {
             || lower.ends_with(".tif")
             || lower.ends_with(".avif")
     }
-
-    /// Convert table cells to markdown format.
-    ///
-    /// Delegates to the crate's single table renderer
-    /// ([`crate::rendering::common::render_table_markdown`]) so an Org table
-    /// serialises identically to the same table from any other source
-    /// (xberg-io/xberg#220). Org cells may legitimately contain `|` (escaped as
-    /// `\vert` in the source, but literal after unescaping), which this copy
-    /// emitted raw and thereby split into extra columns (xberg-io/xberg#163).
-    #[cfg(test)]
-    fn cells_to_markdown(cells: &[Vec<String>]) -> String {
-        crate::rendering::common::render_table_markdown(cells)
-    }
 }
 
 /// True for the inside of an Org priority cookie: one uppercase letter (`A`) or an
@@ -1293,14 +1350,6 @@ impl Plugin for OrgModeExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Native Rust extractor for Org Mode documents with comprehensive metadata extraction"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg(feature = "office")]
@@ -1312,8 +1361,8 @@ impl InternalDocumentExtractor for OrgModeExtractor {
         tracing::instrument(
             skip(self, content, config),
             fields(
-                extractor.name = self.name(),
-                content.size_bytes = content.len(),
+                { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+                { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
             )
         )
     )]
@@ -1330,10 +1379,7 @@ impl InternalDocumentExtractor for OrgModeExtractor {
         let decoded_lossily = decoded.replaced_characters;
         let org_text = decoded.text;
 
-        let lines: Vec<String> = org_text.lines().map(|s| s.to_string()).collect();
-        let org = Org::from_vec(&lines)?;
-
-        let (metadata, _extracted_content) = Self::extract_metadata_and_content(&org_text, &org);
+        let metadata = Self::extract_metadata(&org_text);
 
         // Tables are parsed in place inside `build_internal_document` (see `push_org_table`),
         // which produces correctly-positioned table elements. A second `extract_tables` tree walk
@@ -1367,8 +1413,12 @@ impl InternalDocumentExtractor for OrgModeExtractor {
         crate::core::path_resolver::extract_file_with_image_resolution(self, path, mime_type, config).await
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        &["text/org", "text/x-org", "application/x-org"]
+        &["text/org"]
     }
 
     fn priority(&self) -> i32 {
@@ -1390,9 +1440,9 @@ mod tests {
     }
 
     #[test]
-    fn test_orgmode_extractor_supports_text_x_org() {
+    fn should_claim_only_the_canonical_org_type() {
         let extractor = OrgModeExtractor::new();
-        assert!(extractor.supported_mime_types().contains(&"text/x-org"));
+        assert_eq!(extractor.supported_mime_types(), &["text/org"]);
     }
 
     #[test]
@@ -1408,12 +1458,17 @@ mod tests {
         assert!(extractor.shutdown().is_ok());
     }
 
+    /// The element texts of the document built from `org_text`, one per line.
+    fn document_text(org_text: &str) -> String {
+        let document = OrgModeExtractor::build_internal_document(org_text);
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        texts.join("\n")
+    }
+
     #[test]
     fn test_extract_metadata_with_title() {
         let org_text = "#+TITLE: Test Document\n\nContent here.";
-        let lines: Vec<String> = org_text.lines().map(|s| s.to_string()).collect();
-        let org = Org::from_vec(&lines).expect("Failed to parse org");
-        let (metadata, _) = OrgModeExtractor::extract_metadata_and_content(org_text, &org);
+        let metadata = OrgModeExtractor::extract_metadata(org_text);
 
         assert!(metadata.title.is_some());
     }
@@ -1421,9 +1476,7 @@ mod tests {
     #[test]
     fn test_extract_metadata_with_author() {
         let org_text = "#+AUTHOR: John Doe\n\nContent here.";
-        let lines: Vec<String> = org_text.lines().map(|s| s.to_string()).collect();
-        let org = Org::from_vec(&lines).expect("Failed to parse org");
-        let (metadata, _) = OrgModeExtractor::extract_metadata_and_content(org_text, &org);
+        let metadata = OrgModeExtractor::extract_metadata(org_text);
 
         assert!(metadata.authors.is_some());
     }
@@ -1431,19 +1484,41 @@ mod tests {
     #[test]
     fn test_extract_metadata_with_date() {
         let org_text = "#+DATE: 2024-01-15\n\nContent here.";
-        let lines: Vec<String> = org_text.lines().map(|s| s.to_string()).collect();
-        let org = Org::from_vec(&lines).expect("Failed to parse org");
-        let (metadata, _) = OrgModeExtractor::extract_metadata_and_content(org_text, &org);
+        let metadata = OrgModeExtractor::extract_metadata(org_text);
 
-        assert_eq!(metadata.created_at, Some("2024-01-15".to_string()));
+        assert_eq!(metadata.created_at, Some("2024-01-15T00:00:00Z".to_string()));
+        assert!(metadata.additional.is_empty(), "{:?}", metadata.additional);
+    }
+
+    #[test]
+    fn should_read_active_and_inactive_timestamps_as_dates() {
+        for (written, created_at) in [
+            ("<2024-01-15 Mon>", "2024-01-15T00:00:00Z"),
+            ("[2024-01-15 Mon]", "2024-01-15T00:00:00Z"),
+            ("<2024-01-15 Mon 10:30 +1w>", "2024-01-15T10:30:00Z"),
+            ("[2024-01-15 10:30-11:45]", "2024-01-15T10:30:00Z"),
+        ] {
+            let metadata = OrgModeExtractor::extract_metadata(&format!("#+DATE: {written}\n"));
+
+            assert_eq!(metadata.created_at.as_deref(), Some(created_at), "{written}");
+            assert!(metadata.additional.is_empty(), "{:?}", metadata.additional);
+        }
+    }
+
+    #[test]
+    fn should_keep_a_timestamp_that_names_no_single_day_as_written() {
+        for written in ["<2024-13-40 Mon>", "<2024-01-15 Mon>--<2024-01-17 Wed>", "<soon>"] {
+            let metadata = OrgModeExtractor::extract_metadata(&format!("#+DATE: {written}\n"));
+
+            assert_eq!(metadata.created_at, None, "{written}");
+            assert_eq!(metadata.additional["source_date"], serde_json::json!(written));
+        }
     }
 
     #[test]
     fn test_extract_metadata_with_keywords() {
         let org_text = "#+KEYWORDS: rust, org-mode, parsing\n\nContent here.";
-        let lines: Vec<String> = org_text.lines().map(|s| s.to_string()).collect();
-        let org = Org::from_vec(&lines).expect("Failed to parse org");
-        let (metadata, _) = OrgModeExtractor::extract_metadata_and_content(org_text, &org);
+        let metadata = OrgModeExtractor::extract_metadata(org_text);
 
         assert!(metadata.keywords.is_some());
     }
@@ -1451,9 +1526,7 @@ mod tests {
     #[test]
     fn test_extract_content_with_headings() {
         let org_text = "* Heading 1\n\nSome content.\n\n** Heading 2\n\nMore content.";
-        let lines: Vec<String> = org_text.lines().map(|s| s.to_string()).collect();
-        let org = Org::from_vec(&lines).expect("Failed to parse org");
-        let content = OrgModeExtractor::extract_content(&org);
+        let content = document_text(org_text);
 
         assert!(content.contains("Heading 1"));
         assert!(content.contains("Heading 2"));
@@ -1464,9 +1537,7 @@ mod tests {
     #[test]
     fn test_extract_content_with_paragraphs() {
         let org_text = "First paragraph.\n\nSecond paragraph.";
-        let lines: Vec<String> = org_text.lines().map(|s| s.to_string()).collect();
-        let org = Org::from_vec(&lines).expect("Failed to parse org");
-        let content = OrgModeExtractor::extract_content(&org);
+        let content = document_text(org_text);
 
         assert!(content.contains("First paragraph"));
         assert!(content.contains("Second paragraph"));
@@ -1500,9 +1571,7 @@ mod tests {
     #[test]
     fn test_extract_content_with_lists() {
         let org_text = "- Item 1\n- Item 2\n- Item 3";
-        let lines: Vec<String> = org_text.lines().map(|s| s.to_string()).collect();
-        let org = Org::from_vec(&lines).expect("Failed to parse org");
-        let content = OrgModeExtractor::extract_content(&org);
+        let content = document_text(org_text);
 
         assert!(content.contains("Item 1"));
         assert!(content.contains("Item 2"));
@@ -1517,7 +1586,7 @@ mod tests {
             vec!["Bob".to_string(), "25".to_string()],
         ];
 
-        let markdown = OrgModeExtractor::cells_to_markdown(&cells);
+        let markdown = crate::rendering::common::render_table_markdown(&cells);
         assert!(markdown.contains("Name"));
         assert!(markdown.contains("Age"));
         assert!(markdown.contains("Alice"));
@@ -1717,8 +1786,7 @@ mod tests {
     #[test]
     fn test_orgmode_extractor_supported_mime_types() {
         let extractor = OrgModeExtractor::new();
-        let supported = extractor.supported_mime_types();
-        assert!(supported.contains(&"text/x-org"));
+        assert_eq!(extractor.supported_mime_types(), &["text/org"]);
     }
 
     #[test]
@@ -1727,9 +1795,7 @@ mod tests {
 
 [[http://att.com/][AT&T]]
 "#;
-        let lines: Vec<String> = org_text.lines().map(|s| s.to_string()).collect();
-        let org = Org::from_vec(&lines).expect("Failed to parse org");
-        let content = OrgModeExtractor::extract_content(&org);
+        let content = document_text(org_text);
 
         assert!(content.contains("AT&T"), "Should contain link description 'AT&T'");
     }
@@ -1740,9 +1806,7 @@ mod tests {
 
 [[https://example.com]]
 "#;
-        let lines: Vec<String> = org_text.lines().map(|s| s.to_string()).collect();
-        let org = Org::from_vec(&lines).expect("Failed to parse org");
-        let content = OrgModeExtractor::extract_content(&org);
+        let content = document_text(org_text);
 
         assert!(
             content.contains("example.com"),
@@ -1756,9 +1820,7 @@ mod tests {
 
 [[http://att.com/][AT&T Company]]
 "#;
-        let lines: Vec<String> = org_text.lines().map(|s| s.to_string()).collect();
-        let org = Org::from_vec(&lines).expect("Failed to parse org");
-        let content = OrgModeExtractor::extract_content(&org);
+        let content = document_text(org_text);
 
         assert!(
             content.contains("AT&T"),
@@ -1776,9 +1838,7 @@ mod tests {
 
 [[mailto:test@example.com][Contact]]
 "#;
-        let lines: Vec<String> = org_text.lines().map(|s| s.to_string()).collect();
-        let org = Org::from_vec(&lines).expect("Failed to parse org");
-        let content = OrgModeExtractor::extract_content(&org);
+        let content = document_text(org_text);
 
         assert!(content.contains("Example Link"));
         assert!(content.contains("example.org"));
@@ -1788,9 +1848,7 @@ mod tests {
     #[test]
     fn test_link_description_priority_over_url() {
         let org_text = r#"[[http://att.com/][AT&T]]"#;
-        let lines: Vec<String> = org_text.lines().map(|s| s.to_string()).collect();
-        let org = Org::from_vec(&lines).expect("Failed to parse org");
-        let content = OrgModeExtractor::extract_content(&org);
+        let content = document_text(org_text);
 
         assert!(content.contains("AT&T"), "Description should be prioritized over URL");
         assert!(
@@ -1823,6 +1881,21 @@ mod tests {
         assert_eq!(headings("* [#ab] two letters\n"), ["[#ab] two letters"]);
         assert_eq!(headings("* [#65] out of range\n"), ["[#65] out of range"]);
         assert_eq!(headings("* [2024-01-01] dated\n"), ["[2024-01-01] dated"]);
+    }
+
+    #[test]
+    fn test_heading_link_is_read_as_a_link() {
+        let doc = OrgModeExtractor::build_internal_document("* See [[/url][embedded link]] here\n");
+        let heading = &doc.elements[0];
+
+        assert_eq!(heading.text, "See embedded link here");
+        assert_eq!(heading.annotations, [crate::types::builder::link(4, 17, "/url", None)]);
+        assert_eq!(doc.uris.len(), 1);
+        assert_eq!(doc.uris[0].url, "/url");
+        assert_eq!(
+            crate::rendering::render_markdown(&doc),
+            "# See [embedded link](/url) here\n"
+        );
     }
 
     #[test]
@@ -1998,9 +2071,7 @@ mod tests {
     #[test]
     fn test_cjk_heading_with_markup() {
         let org_text = "* 見出し\n\n🎉 *太字* テスト";
-        let lines: Vec<String> = org_text.lines().map(|s| s.to_string()).collect();
-        let org = Org::from_vec(&lines).expect("Failed to parse org");
-        let content = OrgModeExtractor::extract_content(&org);
+        let content = document_text(org_text);
         assert!(content.contains("見出し"), "CJK heading preserved");
         assert!(content.contains("太字"), "Bold CJK text present");
     }
@@ -2377,5 +2448,38 @@ mod tests {
             .collect();
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].message.contains("not valid UTF-8"), "{warnings:?}");
+    }
+
+    #[test]
+    fn should_keep_the_output_of_much_unfinished_markup() {
+        for unit in [" *a", " [[a", " [[a]", "\\[a ", "\\begin{equation} a "] {
+            let source = unit.repeat(40_000);
+            let document = OrgModeExtractor::build_internal_document(&source);
+            assert_eq!(document.elements.len(), 1, "{unit}");
+            assert_eq!(document.elements[0].text, source.trim(), "{unit}");
+        }
+    }
+
+    #[test]
+    fn should_end_each_link_target_at_its_own_brackets() {
+        let (text, _) = OrgModeExtractor::parse_inline_markup("[[a]] and [[b][c]]");
+        assert_eq!(text, "a and c");
+    }
+
+    #[test]
+    fn should_read_links_in_lists_quotes_tables_and_footnotes() {
+        let source = "- a [[https://a.org][list]]\n\n#+BEGIN_QUOTE\na [[https://b.org][quote]]\n#+END_QUOTE\n\n\
+                      | a [[https://c.org][cell]] |\n\n[fn:1] a [[https://d.org][note]]\n";
+        let document = OrgModeExtractor::build_internal_document(source);
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        let texts: Vec<&str> = texts.into_iter().filter(|text| !text.is_empty()).collect();
+        assert_eq!(texts, ["a list", "a quote", "a note"]);
+        assert_eq!(document.tables[0].cells, [["a cell"]]);
+        assert_eq!(document.tables[0].cell_annotations.len(), 1);
+        let urls: Vec<&str> = document.uris.iter().map(|uri| uri.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            ["https://a.org", "https://b.org", "https://c.org", "https://d.org"]
+        );
     }
 }

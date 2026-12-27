@@ -26,8 +26,9 @@ I
 
 3.5-
 
-| 3.0-- | 20 |
+|  |  |
 | --- | --- |
+| 3.0-- | 20 |
 | 2.8- | 8 |
 | 26- |  |
 | .6 |  |
@@ -57,16 +58,14 @@ b
 
 *2.0*
 
-| ,,,.." | : 1,9 |
+| 0 &#95;D |  |
 | --- | --- |
+| ,,,.." | : 1,9 |
 | ¢, I,I- |  |
 | E E | x,. |
 | 0 |  |
 |  | : 1.8 |
-| 0 |  |
-| 1.0- a 0 |  |
-| 0 |  |
-| &#95;D |  |
+| 0 1.0- a 0 |  |
 | .95 - E | : 1.7 |
 |  | i |
 | "£ .90 - 5 | %1 |
@@ -103,4 +102,4 @@ I I
 
 &#95;50
 
-\-IO0 4 8 12 16 20 24 28 32 Cone semivertex ongle, o-, degrees *CnttRT* 7.--Varialion of Math number at the .&#95;urface of a cone with cone semivertex angle for various upstream Math numbers. Perfect gas, $-y = 1.405$.
+\-IO0 4 8 12 16 20 24 28 32 Cone semivertex ongle, o-, degrees *Cn*RT* 7.--Varialion of Math number at the .&#95;urface of a cone with cone semivertex angle for various upstream Math numbers. Perfect gas, $-y = 1.405$.

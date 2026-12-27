@@ -118,11 +118,9 @@ async fn public_original_multipage_recovery() {
     let mut config = ExtractionConfig {
         ocr: Some(OcrConfig {
             tessdata_path: Some(d.path().to_path_buf()),
-            tesseract_config: Some(xberg::TesseractConfig {
-                preprocessing: Some(xberg::ImagePreprocessingConfig {
-                    deskew: false,
-                    ..Default::default()
-                }),
+            tesseract_config: Some(xberg::TesseractConfig::default()),
+            preprocessing: Some(xberg::ImagePreprocessingConfig {
+                deskew: false,
                 ..Default::default()
             }),
             backend_options: Some(serde_json::json!({})),
@@ -212,7 +210,7 @@ async fn public_original_multipage_recovery() {
         }
         _ => text.to_owned(),
     };
-    let page_five = &stock.pages.as_ref().unwrap()[4].content;
+    let page_five = &stock.pages[4].content;
     assert_eq!(stock.content.matches(page_five).count(), 1);
     let expected_document = stock.content.replacen(page_five, &expected(page_five, 5), 1);
     let expected_document = expected(&expected(&expected(&expected(&expected_document, 4), 8), 11), 13);
@@ -233,7 +231,7 @@ async fn public_original_multipage_recovery() {
         2,
         "page five must use exactly one source-read pair"
     );
-    let (old_pages, new_pages) = (stock.pages.as_ref().unwrap(), live.pages.as_ref().unwrap());
+    let (old_pages, new_pages) = (&stock.pages, &live.pages);
     assert_eq!((old_pages.len(), new_pages.len()), (13, 13));
     let expected_tables_per_page = [2, 0, 4, 1, 0, 0, 0, 0, 0, 1, 0, 0, 3];
     for (route, doc) in [("stock", &stock), ("live", &live)] {
@@ -257,7 +255,7 @@ async fn public_original_multipage_recovery() {
             serde_json::to_value(after).unwrap()
         );
     }
-    assert_eq!(low.pages.as_ref().unwrap()[12].content, old_pages[12].content);
+    assert_eq!(low.pages[12].content, old_pages[12].content);
     let old = serde_json::to_value(&stock).unwrap();
     let new = serde_json::to_value(&live).unwrap();
     assert_eq!(old.get("tables"), new.get("tables"));
@@ -292,11 +290,9 @@ async fn public_page_eight_heading_keeps_structured_output_exact() {
             output_format,
             ocr: Some(OcrConfig {
                 tessdata_path: Some(d.path().to_path_buf()),
-                tesseract_config: Some(xberg::TesseractConfig {
-                    preprocessing: Some(xberg::ImagePreprocessingConfig {
-                        deskew: false,
-                        ..Default::default()
-                    }),
+                tesseract_config: Some(xberg::TesseractConfig::default()),
+                preprocessing: Some(xberg::ImagePreprocessingConfig {
+                    deskew: false,
                     ..Default::default()
                 }),
                 backend_options: Some(serde_json::json!({})),
@@ -315,7 +311,7 @@ async fn public_page_eight_heading_keeps_structured_output_exact() {
             text.replacen("POP WAcES:", "PDP IMAGES", 1)
         };
         stock.content = corrected(&stock.content);
-        let [page] = stock.pages.as_mut().unwrap().as_mut_slice() else {
+        let [page] = stock.pages.as_mut_slice() else {
             panic!("exactly one page")
         };
         page.content = corrected(&page.content);
@@ -351,11 +347,9 @@ async fn public_page_five_undersampled_line_keeps_competing_owner() {
         use_cache: false,
         ocr: Some(OcrConfig {
             tessdata_path: Some(model.path().to_path_buf()),
-            tesseract_config: Some(xberg::TesseractConfig {
-                preprocessing: Some(xberg::ImagePreprocessingConfig {
-                    deskew: false,
-                    ..Default::default()
-                }),
+            tesseract_config: Some(xberg::TesseractConfig::default()),
+            preprocessing: Some(xberg::ImagePreprocessingConfig {
+                deskew: false,
                 ..Default::default()
             }),
             ..Default::default()
@@ -378,10 +372,8 @@ async fn public_page_five_undersampled_line_keeps_competing_owner() {
     assert!(stock.content.starts_with("=\n\ncorey\n\n=\n\n"));
     assert_eq!(live.content, stock.content.replacen('=', "01. PRODUCTS", 1));
     assert_eq!(
-        live.pages.as_ref().unwrap()[0].content,
-        stock.pages.as_ref().unwrap()[0]
-            .content
-            .replacen('=', "01. PRODUCTS", 1)
+        live.pages[0].content,
+        stock.pages[0].content.replacen('=', "01. PRODUCTS", 1)
     );
 }
 
@@ -413,11 +405,9 @@ async fn public_page_five_line_keeps_structured_output_exact() {
             output_format,
             ocr: Some(OcrConfig {
                 tessdata_path: Some(d.path().to_path_buf()),
-                tesseract_config: Some(xberg::TesseractConfig {
-                    preprocessing: Some(xberg::ImagePreprocessingConfig {
-                        deskew: false,
-                        ..Default::default()
-                    }),
+                tesseract_config: Some(xberg::TesseractConfig::default()),
+                preprocessing: Some(xberg::ImagePreprocessingConfig {
+                    deskew: false,
                     ..Default::default()
                 }),
                 backend_options: Some(serde_json::json!({})),
@@ -450,7 +440,7 @@ async fn public_page_five_line_keeps_structured_output_exact() {
             text.replacen("= corey =", expected, 1)
         };
         stock.content = corrected(&stock.content);
-        let [page] = stock.pages.as_mut().unwrap().as_mut_slice() else {
+        let [page] = stock.pages.as_mut_slice() else {
             panic!("exactly one page")
         };
         page.content = corrected(&page.content);

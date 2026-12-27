@@ -137,7 +137,6 @@ impl Snapshot {
             pages: document
                 .pages
                 .iter()
-                .flatten()
                 .map(|page| (page.page_number, page.content.clone()))
                 .collect(),
             redacted: document.redaction_report.as_ref().map(|report| report.total_redacted),

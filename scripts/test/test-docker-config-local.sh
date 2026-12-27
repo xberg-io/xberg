@@ -638,8 +638,7 @@ run_test_suite() {
   log_header "Testing variant: $(get_image_name "$variant")"
 
   if ! check_image_exists "$(get_image_name "$variant")"; then
-    log_warning "Skipping tests for variant: $variant (image not found)"
-    return
+    exit 1
   fi
 
   TESTED_VARIANTS+=("$variant")

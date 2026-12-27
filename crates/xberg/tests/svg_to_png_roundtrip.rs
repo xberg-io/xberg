@@ -67,10 +67,7 @@ fn svg_inline_in_html_rasterised_to_png() {
     let result =
         extract_bytes_document_blocking(HTML_WITH_INLINE_SVG, "text/html", &config).expect("extraction must succeed");
 
-    let images = result
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
+    let images = &result.images;
 
     assert!(
         !images.is_empty(),
@@ -114,8 +111,9 @@ fn svg_to_png_rasterisation_is_deterministic() {
     let result2 = extract_bytes_document_blocking(HTML_WITH_INLINE_SVG, "text/html", &config)
         .expect("second extraction must succeed");
 
-    let images1 = result1.images.as_ref().expect("images must be present in first run");
-    let images2 = result2.images.as_ref().expect("images must be present in second run");
+    let images1 = &result1.images;
+    let images2 = &result2.images;
+    assert!(!images1.is_empty(), "the fixture must yield an image to compare");
 
     assert_eq!(
         images1.len(),

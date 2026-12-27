@@ -35,7 +35,7 @@ async fn read_lines(backend: &str, deskew: bool) -> Vec<OcrElement> {
     let result = extract(ExtractInput::from_uri(SKEWED_PHOTO), &config)
         .await
         .expect("extraction");
-    result.results[0].ocr_elements.clone().expect("OCR elements")
+    result.results[0].ocr_elements.clone()
 }
 
 /// Median slope, in degrees, of the top edges of the wide detected lines.

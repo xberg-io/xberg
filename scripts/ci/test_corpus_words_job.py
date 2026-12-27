@@ -77,6 +77,7 @@ TRIGGER_PATHS = (
 )
 RUN_GATE = "steps.select.outputs.run == 'true'"
 FETCH_ACTION = "xberg-io/actions/fetch-test-documents@v1"
+GRAMMAR_STEP = "Warm the tree-sitter grammars"
 TESSDATA_STEP = "Stage the pinned Tesseract data"
 READERS_STEP = "Install pdftotext and the encoding detector"
 STAGE_STEP = "Stage the CLI"
@@ -100,6 +101,7 @@ STEPS: tuple[tuple[str, str | None, str], ...] = (
     (FETCH_SOME_STEP, FETCH_ACTION, "some"),
     (FETCH_FULL_STEP, FETCH_ACTION, "full"),
     (LIBRARIES_STEP, None, "run"),
+    (GRAMMAR_STEP, None, "run"),
     (TESSDATA_STEP, None, "run"),
     (READERS_STEP, None, "run"),
     (RUN_STEP, None, "run"),
@@ -114,6 +116,7 @@ FAILURES: tuple[tuple[str, str], ...] = (
     ("select", SELECT_STEP),
     ("cargo", BUILD_STEP),
     ("ldd", LIBRARIES_STEP),
+    ("grammars", GRAMMAR_STEP),
     ("tessdata", TESSDATA_STEP),
     ("apt-get:update", READERS_STEP),
     ("apt-get:install", READERS_STEP),
@@ -122,12 +125,17 @@ FAILURES: tuple[tuple[str, str], ...] = (
     ("find", RUN_STEP),
     ("baseline", RUN_STEP),
 )
+OWN = {"repository_id": 7, "head_repository_id": 7}
 ARTIFACTS = [
-    {"expired": False, "created_at": "2026-01-01T00:00:00Z", "workflow_run": {"id": 11, "head_branch": "main"}},
-    {"expired": True, "created_at": "2026-01-09T00:00:00Z", "workflow_run": {"id": 12, "head_branch": "main"}},
-    {"expired": False, "created_at": "2026-01-08T00:00:00Z", "workflow_run": {"id": 13, "head_branch": "feature"}},
-    {"expired": False, "created_at": "2026-01-03T00:00:00Z", "workflow_run": {"id": 14, "head_branch": "main"}},
-    {"expired": False, "created_at": "2026-01-02T00:00:00Z", "workflow_run": {"id": 15, "head_branch": "main"}},
+    {"expired": False, "created_at": "2026-01-01T00:00:00Z", "workflow_run": {"id": 11, "head_branch": "main", **OWN}},
+    {"expired": True, "created_at": "2026-01-09T00:00:00Z", "workflow_run": {"id": 12, "head_branch": "main", **OWN}},
+    {
+        "expired": False,
+        "created_at": "2026-01-08T00:00:00Z",
+        "workflow_run": {"id": 13, "head_branch": "feature", **OWN},
+    },
+    {"expired": False, "created_at": "2026-01-03T00:00:00Z", "workflow_run": {"id": 14, "head_branch": "main", **OWN}},
+    {"expired": False, "created_at": "2026-01-02T00:00:00Z", "workflow_run": {"id": 15, "head_branch": "main", **OWN}},
 ]
 REACH_STUB = """import os, pathlib, sys
 if os.environ.get("STUB_FAIL") == "select":
@@ -147,13 +155,10 @@ GH_STUB = """#!/bin/sh
 test -n "$GH_TOKEN" && test -n "$GH_REPO" || exit 9
 case "$1" in
 api)
-  case "$2" in
-    "repos/$GH_REPO/actions/artifacts?name=corpus-words&per_page=100") ;;
-    *) exit 9 ;;
-  esac
-  test "$3" = --jq || exit 9
+  test "$2 $3" = "--paginate --slurp" || exit 9
+  test "$4" = "repos/$GH_REPO/actions/artifacts?name=corpus-words&per_page=100" || exit 9
   test "$STUB_FAIL" = gh-api && exit 1
-  jq -r "$4" "$ARTIFACTS_JSON"
+  jq -s . "$ARTIFACTS_JSON"
   ;;
 run)
   test "$2 $3 $4 $5 $6 $7" = "download $RUN_ID --name corpus-words --dir reference" || exit 9
@@ -231,7 +236,7 @@ if [ -n "$STUB_LDD_MISSING" ]; then echo "libonnxruntime.so.1 => not found"; fi
 GITHUB_CONTEXT = {"github": {"token": "t", "repository": "o/r"}}
 STUB_ARTIFACTS = {
     "live": ARTIFACTS,
-    "none": [ARTIFACTS[1], ARTIFACTS[2]],
+    "none": [ARTIFACTS[1]],
 }
 
 
@@ -392,6 +397,10 @@ def job_problems(workflow: dict, files: list[str] | None = None) -> list[str]:
         problems.append("the libraries of the CLI must be checked on the runner")
     if not any("corpus-baseline-tessdata.sh" in s.get("run", "") for s in after):
         problems.append("the run must use the pinned Tesseract data")
+    if not any(
+        "tree-sitter download --all" in s.get("run", "") and s.get("env", {}).get("HF_HUB_OFFLINE") == "" for s in after
+    ):
+        problems.append("the run must warm the tree-sitter grammars with network access")
     return problems
 
 
@@ -512,7 +521,10 @@ class Sandbox(unittest.TestCase):
             ("scripts/ci/corpus-baseline.py", BASELINE_STUB),
             ("scripts/ci/test_corpus_reach.py", MAP_TEST_STUB),
             ("scripts/ci/corpus-baseline-tessdata.sh", TESSDATA_STUB),
-            ("target/release/xberg", "binary\n"),
+            (
+                "target/release/xberg",
+                '#!/bin/sh\ntest "$STUB_FAIL" = grammars && exit 1\ntest "$HF_HUB_OFFLINE" = "" || exit 2\necho "$@" >> xberg.log\n',
+            ),
             ("ort-libs/libonnxruntime.so.1", "library\n"),
             ("test_documents/d1.txt", "x\n"),
         ):
@@ -804,9 +816,7 @@ class JobShellTests(Sandbox):
         self.stub("gh", GH_STUB)
         work = self.tmp / "dl"
         work.mkdir()
-        (self.tmp / "artifacts.json").write_text(
-            json.dumps({"artifacts": [ARTIFACTS[1], ARTIFACTS[2]]}), encoding="utf-8"
-        )
+        (self.tmp / "artifacts.json").write_text(json.dumps({"artifacts": [ARTIFACTS[1]]}), encoding="utf-8")
         step = step_of(self.job, DOWNLOAD_STEP)
         env = self.env(
             **self.step_env(step, GITHUB_CONTEXT), ARTIFACTS_JSON=str(self.tmp / "artifacts.json"), RUN_ID="x"
@@ -871,6 +881,10 @@ class JobClauseTests(unittest.TestCase):
             "no onnx runtime in the folder": replace_in_run("cp ort-libs/libonnxruntime*.so* cli/", "true"),
             "no library check": replace_in_run("ldd cli/xberg", "true"),
             "no pinned tessdata": replace_in_run("corpus-baseline-tessdata.sh", "true"),
+            "no grammar warm": replace_in_run("tree-sitter download --all", "true"),
+            "offline grammar warm": lambda job: next(
+                s for s in job["steps"] if "tree-sitter download --all" in s.get("run", "")
+            )["env"].pop("HF_HUB_OFFLINE"),
             "fetch every document for a some verdict": lambda job: next(
                 s for s in job["steps"] if s.get("uses") == fetch_some and "include" in s["with"]
             ).update({"if": RUN_GATE}),
@@ -878,7 +892,13 @@ class JobClauseTests(unittest.TestCase):
                 s for s in job["steps"] if s.get("uses") == fetch_some and "include" in s["with"]
             )["with"].update({"include": ""}),
         }
-        for name in ("Build the release CLI", "Stage the CLI", RUN_STEP, "Stage the pinned Tesseract data"):
+        for name in (
+            "Build the release CLI",
+            "Stage the CLI",
+            GRAMMAR_STEP,
+            RUN_STEP,
+            "Stage the pinned Tesseract data",
+        ):
             changes[f"{name} ignores the run flag"] = step_change(name, lambda s: s.pop("if", None))
         base = load_workflow()
         for name, change in changes.items():
@@ -1043,6 +1063,11 @@ class WiringTests(Sandbox):
                 ["f2", "f3"],
             )
             expect("a some verdict: the build", some.read("cargo.log").strip(), "build --locked --release -p xberg-cli")
+            expect(
+                "a some verdict: the warmed grammars",
+                some.read("xberg.log").strip(),
+                "tree-sitter download --all",
+            )
             full = self.simulate(Case(verdict="full"), workflow)
             expect("a full verdict: the steps", full.ran, expected_steps("full"))
             expect("a full verdict: no include list", full.uses.get(FETCH_FULL_STEP), {})

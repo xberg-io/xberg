@@ -651,6 +651,7 @@ fn page_heights_come_from_the_frames_of_a_box_with_a_nonzero_bottom() {
 static FOLIO_LAYOUT: [super::super::types::PageLayoutResult; 1] = [super::super::types::PageLayoutResult {
     page_width_pts: 612.0,
     page_height_pts: 792.0,
+    page_origin_pts: (0.0, 0.0),
 }];
 
 /// The media box is 100 points taller than the crop box, so the layout height (892) is not the
@@ -659,6 +660,7 @@ static FOLIO_LAYOUT: [super::super::types::PageLayoutResult; 1] = [super::super:
 static FOLIO_LAYOUT_TALL: [super::super::types::PageLayoutResult; 1] = [super::super::types::PageLayoutResult {
     page_width_pts: 612.0,
     page_height_pts: 892.0,
+    page_origin_pts: (0.0, 0.0),
 }];
 
 /// With layout detection on, the isolated-folio frame comes from the page box alone. A box
@@ -713,6 +715,7 @@ fn the_isolated_folio_frame_comes_from_one_page_box() {
 static FOLIO_LAYOUT_SHORT: [super::super::types::PageLayoutResult; 1] = [super::super::types::PageLayoutResult {
     page_width_pts: 612.0,
     page_height_pts: 595.0,
+    page_origin_pts: (0.0, 0.0),
 }];
 
 /// The isolated-folio frame falls back to the layout height, not the Letter floor, when the
@@ -786,4 +789,89 @@ fn a_structure_tree_page_is_not_judged_as_an_isolated_folio() {
     .expect("structure extraction succeeds");
     let markdown = crate::rendering::render_markdown(&document);
     assert_eq!(markdown.matches(title).count(), 1, "{markdown}");
+}
+
+/// Three dense pages that each end with `foot_of(page)` in the bottom band; returns the pages
+/// whose line was marked as a running footer.
+fn marked_footers(foot_of: impl Fn(usize) -> String) -> Vec<usize> {
+    let mut pages: Vec<Vec<PdfParagraph>> = (0..3)
+        .map(|index| {
+            let mut body = outline_para(PACKET_BODY);
+            body.block_bbox = Some((50.0, 400.0, 500.0, 420.0));
+            let mut foot = outline_para(&foot_of(index));
+            foot.block_bbox = Some((50.0, 30.0, 400.0, 42.0));
+            vec![body, foot]
+        })
+        .collect();
+    classify_running_margin_regions(&mut pages, &[PageBandFrame::from_height(792.0); 3], false, false, None);
+    pages
+        .iter()
+        .enumerate()
+        .filter(|(_, page)| page[1].is_page_furniture)
+        .map(|(index, _)| index)
+        .collect()
+}
+
+#[test]
+fn a_margin_line_whose_figures_are_not_page_counters_is_content() {
+    for figures in [
+        ["1,234.56", "2,981.10", "3,400.00"],
+        ["$4,210.00", "$4,305.00", "$4,400.00"],
+        ["1234", "2981", "3400"],
+        ["$1", "$2", "$3"],
+    ] {
+        let marked = marked_footers(|page| format!("Balance carried forward: {}", figures[page]));
+        assert_eq!(marked, Vec::<usize>::new(), "{figures:?}");
+    }
+}
+
+#[test]
+fn a_figure_after_the_word_page_is_content_unless_it_is_that_pages_counter() {
+    let amounts = ["1,234.56", "2,981.10", "3,400.00"];
+    let marked = marked_footers(|page| format!("Total carried from this page {}", amounts[page]));
+    assert_eq!(marked, Vec::<usize>::new());
+
+    let counts = [500, 700, 900];
+    let marked = marked_footers(|page| format!("Page {} lists a total of {}", page + 1, counts[page]));
+    assert_eq!(marked, Vec::<usize>::new());
+}
+
+#[test]
+fn a_margin_line_with_a_page_counter_is_still_running_margin() {
+    assert_eq!(marked_footers(|page| format!("Annual report {}", 17 + page)), [0, 1, 2]);
+    assert_eq!(
+        marked_footers(|page| format!("Annual report, page {} of 9", page + 4)),
+        [0, 1, 2]
+    );
+    assert_eq!(
+        marked_footers(|page| format!("Manual 2024, section {}-{}", [3, 3, 4][page], [11, 12, 1][page])),
+        [0, 1, 2]
+    );
+}
+
+#[test]
+fn unclassed_furniture_takes_its_layer_from_its_page_half() {
+    let furniture = |text: &str, bottom: f32| {
+        let mut paragraph = outline_para(text);
+        paragraph.block_bbox = Some((50.0, bottom, 400.0, bottom + 12.0));
+        paragraph.is_page_furniture = true;
+        paragraph
+    };
+    let mut unmarked = furniture("Body", 230.0);
+    unmarked.is_page_furniture = false;
+    let mut pages = vec![vec![furniture("Foot", 230.0), furniture("Head", 960.0), unmarked]];
+
+    label_furniture_by_page_half(&mut pages, &[PageBandFrame::new(992.0, 200.0)]);
+
+    assert_eq!(
+        pages[0]
+            .iter()
+            .map(|paragraph| paragraph.layout_class)
+            .collect::<Vec<_>>(),
+        [
+            Some(LayoutHintClass::PageFooter),
+            Some(LayoutHintClass::PageHeader),
+            None
+        ]
+    );
 }

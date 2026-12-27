@@ -1,5 +1,6 @@
 use super::*;
 use crate::core::config::{OcrConfig, OcrPipelineConfig};
+use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, PageOrientationHandling, Plugin};
 use crate::types::ExtractedDocument;
 use crate::types::ocr_elements::{OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
@@ -54,7 +55,7 @@ impl OcrBackend for PaddleLikeBackend {
         // (150, 40)-(180, 100) once that raster is turned 90 degrees clockwise.
         Ok(ExtractedDocument {
             content: "FIRST".to_string(),
-            ocr_elements: Some(vec![OcrElement {
+            ocr_elements: vec![OcrElement {
                 text: "FIRST".into(),
                 level: OcrElementLevel::Word,
                 geometry: OcrBoundingGeometry::Quadrilateral {
@@ -68,28 +69,18 @@ impl OcrBackend for PaddleLikeBackend {
                     recognition: 0.99,
                 },
                 ..Default::default()
-            }]),
+            }],
             ..Default::default()
         })
     }
 }
 
-struct BackendGuard;
-
-impl Drop for BackendGuard {
-    fn drop(&mut self) {
-        let _ = crate::plugins::unregister_ocr_backend(BACKEND);
-    }
-}
-
 #[tokio::test]
-#[serial_test::serial]
 async fn paddle_receives_upright_raster_for_rotate_90() {
     let backend = Arc::new(PaddleLikeBackend {
         seen_dimensions: Mutex::new(Vec::new()),
     });
-    crate::plugins::register_ocr_backend(backend.clone()).unwrap();
-    let _guard = BackendGuard;
+    let plugins = PluginSet::with_ocr_backends([backend.clone()]);
 
     let pipeline: OcrPipelineConfig = serde_json::from_value(serde_json::json!({
         "stages": [{"backend": BACKEND, "priority": 1}],
@@ -110,6 +101,7 @@ async fn paddle_receives_upright_raster_for_rotate_90() {
         }),
         ..Default::default()
     };
+    let config = config.with_plugin_set(plugins.clone());
     let raster = [image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
         RAW_WIDTH,
         RAW_HEIGHT,

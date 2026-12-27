@@ -167,10 +167,8 @@ fn pinned_config(models: &std::path::Path) -> ExtractionConfig {
             backend: "tesseract".into(),
             language: vec!["eng".into()],
             tessdata_path: Some(models.to_path_buf()),
-            tesseract_config: Some(TesseractConfig {
-                use_cache: false,
-                ..Default::default()
-            }),
+            tesseract_config: Some(TesseractConfig::default()),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         }),
         pages: Some(PageConfig {
@@ -201,7 +199,7 @@ fn extract(
 }
 
 fn assert_public_pages(result: &ExtractedDocument, format: &OutputFormat, mode: Mode) {
-    let pages = result.pages.as_ref().expect("requested public pages");
+    let pages = &result.pages;
     assert_eq!(
         pages.iter().map(|page| page.page_number).collect::<Vec<_>>(),
         [1, 2],
@@ -223,7 +221,7 @@ fn record_equal<T: PartialEq + std::fmt::Debug>(errors: &mut Vec<String>, label:
 
 fn assert_native_oracles(native: &ExtractedDocument, nist_index: usize) {
     assert_eq!(native.extraction_method, Some(ExtractionMethod::Native));
-    for content in [&native.content, &native.pages.as_ref().unwrap()[nist_index].content] {
+    for content in [&native.content, &native.pages[nist_index].content] {
         assert_eq!(
             content.matches(MAPPED_EXPRESSION).count(),
             1,
@@ -235,7 +233,7 @@ fn assert_native_oracles(native: &ExtractedDocument, nist_index: usize) {
             "independent Poppler units oracle"
         );
     }
-    let sibling = &native.pages.as_ref().unwrap()[1 - nist_index].content;
+    let sibling = &native.pages[1 - nist_index].content;
     for line in CONTROL_LINES {
         assert_eq!(sibling.matches(line).count(), 1, "authored control source page");
         assert_eq!(
@@ -252,13 +250,7 @@ fn compare_automatic(
     automatic: &ExtractedDocument,
     nist_index: usize,
 ) {
-    for (source, selected) in native
-        .pages
-        .as_ref()
-        .unwrap()
-        .iter()
-        .zip(automatic.pages.as_ref().unwrap())
-    {
+    for (source, selected) in native.pages.iter().zip(&automatic.pages) {
         record_equal(
             errors,
             &format!("page {} exact native text", source.page_number),
@@ -279,10 +271,7 @@ fn compare_automatic(
         Some(ExtractionMethod::Native),
     );
     compare_retention_warning(errors, automatic, nist_index);
-    for content in [
-        &automatic.content,
-        &automatic.pages.as_ref().unwrap()[nist_index].content,
-    ] {
+    for content in [&automatic.content, &automatic.pages[nist_index].content] {
         compare_projection(errors, content);
     }
 }
@@ -355,7 +344,7 @@ fn assert_mixed_retention(nist_first: bool) {
         assert_native_oracles(&native, nist_index);
         assert_eq!(forced.extraction_method, Some(ExtractionMethod::Ocr));
         assert!(forced.metadata.ocr_used);
-        for page in forced.pages.as_ref().unwrap() {
+        for page in &forced.pages {
             assert_ne!(page.content.trim(), "", "forced OCR page {}", page.page_number);
         }
         let mut format_errors = Vec::new();
@@ -395,12 +384,12 @@ fn should_force_only_the_requested_page_in_either_document_order() {
                 assert_public_pages(&forced, &format, Mode::Selected(selected));
                 assert_eq!(forced.extraction_method, Some(ExtractionMethod::Mixed));
                 assert!(forced.metadata.ocr_used);
-                let pages = forced.pages.as_ref().unwrap();
+                let pages = &forced.pages;
                 let requested = selected as usize - 1;
                 assert_ne!(pages[requested].content.trim(), "");
                 assert_eq!(
                     pages[1 - requested].content,
-                    native.pages.as_ref().unwrap()[1 - requested].content,
+                    native.pages[1 - requested].content,
                     "{format:?}: only page {selected} was requested"
                 );
             }

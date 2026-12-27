@@ -98,11 +98,6 @@ pub(crate) fn extract_form_fields(doc: &mut NativeDocument, truncated: bool) -> 
     (fields, hidden_indices, warnings)
 }
 
-/// xberg_native_pdf reports "no AcroForm"/"no XFA entry" as an `Err(Error::InvalidPdf(..))` with
-/// one of these exact messages — the overwhelmingly common case, since most PDFs have no
-/// XFA layer at all. Any other error means XFA was present but malformed/undecodable.
-const XFA_ABSENT_MESSAGES: [&str; 2] = ["No AcroForm in document", "No XFA entry in AcroForm"];
-
 /// Extract form fields from XFA layer (if present).
 ///
 /// Attempts to detect, parse, and convert XFA form data using xberg_native_pdf's XFA module.
@@ -112,12 +107,12 @@ const XFA_ABSENT_MESSAGES: [&str; 2] = ["No AcroForm in document", "No XFA entry
 fn extract_xfa_fields(doc: &mut NativeDocument) -> Result<Option<Vec<PdfFormField>>, ProcessingWarning> {
     let xfa_data = match xberg_native_pdf::xfa::XfaExtractor::extract_xfa(&mut doc.doc) {
         Ok(data) => data,
+        // Most PDFs have no XFA layer. Any other error means one is there but cannot be read. ~keep
+        Err(e @ xberg_native_pdf::Error::NotPresent(_)) => {
+            tracing::debug!("XFA not present: {e}");
+            return Ok(None);
+        }
         Err(e) => {
-            let message = e.to_string();
-            if XFA_ABSENT_MESSAGES.iter().any(|absent| message.contains(absent)) {
-                tracing::debug!("XFA not present: {e}");
-                return Ok(None);
-            }
             tracing::debug!("XFA extraction failed: {e}");
             return Err(ProcessingWarning {
                 source: std::borrow::Cow::Borrowed("pdf_forms"),
@@ -308,6 +303,18 @@ fn map_xfa_field_direct(xfa_field: &xberg_native_pdf::xfa::XfaField) -> PdfFormF
 mod tests {
     use super::*;
     use xberg_native_pdf::extractors::forms::{FieldType, FieldValue};
+
+    #[test]
+    fn a_document_without_a_form_has_no_xfa_fields_and_no_warning() {
+        let pdf = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+            2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n\
+            trailer\n<< /Size 3 /Root 1 0 R >>\n%%EOF\n";
+        let mut doc = NativeDocument {
+            doc: xberg_native_pdf::PdfDocument::from_bytes(pdf.to_vec()).expect("minimal document opens"),
+        };
+
+        assert!(matches!(extract_xfa_fields(&mut doc), Ok(None)));
+    }
 
     #[test]
     fn test_map_field_type_button_push_button() {

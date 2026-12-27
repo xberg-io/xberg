@@ -20,9 +20,9 @@ use std::sync::Arc;
 use xberg::Result;
 use xberg::core::config::{CaptioningConfig, ExtractionConfig, LlmConfig};
 use xberg::core::pipeline::{clear_processor_cache, run_pipeline};
-use xberg::internal::{ElementKind, InternalDocument, InternalElement};
 use xberg::plugins::registry::get_post_processor_registry;
 use xberg::plugins::{Plugin, PostProcessor, ProcessingStage};
+use xberg::types::internal::{ElementKind, InternalDocument, InternalElement};
 use xberg::types::{Entity, EntityCategory, ExtractedDocument, ExtractedImage, ExtractedUri, UriKind};
 
 const ADDED_IMAGE_DESCRIPTION: &str = "added-by-captioner";
@@ -55,7 +55,7 @@ impl Plugin for StubCaptioner {
 #[async_trait]
 impl PostProcessor for StubCaptioner {
     async fn process(&self, result: &mut ExtractedDocument, _config: &ExtractionConfig) -> Result<()> {
-        let mut images = result.images.take().unwrap_or_default();
+        let mut images = std::mem::take(&mut result.images);
         for (idx, image) in images.iter_mut().enumerate() {
             image.description = Some(format!("caption-{idx}"));
             image.caption = Some(format!("caption-{idx}"));
@@ -68,25 +68,25 @@ impl PostProcessor for StubCaptioner {
             caption: Some(ADDED_IMAGE_DESCRIPTION.to_string()),
             ..Default::default()
         });
-        result.images = Some(images);
+        result.images = images;
 
         result
             .metadata
             .additional
             .insert(Cow::Borrowed("captioning_stub"), serde_json::json!("ran"));
-        result.uris = Some(vec![ExtractedUri {
+        result.uris = vec![ExtractedUri {
             url: CAPTION_URL.to_string(),
             label: None,
             page: None,
             kind: UriKind::Image,
-        }]);
-        result.entities = Some(vec![Entity {
+        }];
+        result.entities = vec![Entity {
             category: EntityCategory::Person,
             text: ENTITY_TEXT.to_string(),
             start: 0,
             end: 3,
             confidence: None,
-        }]);
+        }];
         result.content = CAPTIONED_CONTENT.to_string();
         Ok(())
     }
@@ -129,6 +129,7 @@ fn doc_with_images(count: u32) -> InternalDocument {
 fn captioning_config() -> ExtractionConfig {
     ExtractionConfig {
         captioning: Some(CaptioningConfig {
+            max_images: None,
             llm: LlmConfig {
                 model: "stub/model".to_string(),
                 ..Default::default()
@@ -153,7 +154,7 @@ async fn captioning_prepass_keeps_images_added_by_the_processor() {
         .await
         .expect("pipeline succeeds");
 
-    let images = result.images.expect("images must be present");
+    let images = result.images;
     assert_eq!(
         images.len(),
         3,
@@ -188,15 +189,22 @@ async fn captioning_prepass_keeps_document_level_fields() {
         "metadata written by the captioning prepass must survive"
     );
 
-    let uris = result.uris.expect("uris must be present");
+    let uris = result.uris;
     assert_eq!(uris.len(), 1);
     assert_eq!(uris[0].url, CAPTION_URL);
     assert_eq!(uris[0].kind, UriKind::Image);
 
-    let entities = result.entities.expect("entities must be present");
+    let entities = result.entities;
     assert_eq!(entities.len(), 1);
     assert_eq!(entities[0].text, ENTITY_TEXT);
     assert_eq!(entities[0].category, EntityCategory::Person);
 
     assert_eq!(result.content, CAPTIONED_CONTENT);
+    assert!(result.formatted_content.is_none());
+    let format_warnings = result
+        .processing_warnings
+        .iter()
+        .filter(|warning| warning.source == "output_format")
+        .count();
+    assert_eq!(format_warnings, 1);
 }

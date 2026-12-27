@@ -25,6 +25,7 @@ pub(in crate::extractors::pdf::ocr) struct LineOrder {
 }
 
 pub(super) fn plan(
+    plugins: &crate::plugins::set::PluginSet,
     primary: &ExtractedDocument,
     retry: &ExtractedDocument,
     backend: &str,
@@ -32,7 +33,7 @@ pub(super) fn plan(
     cancel: Option<&CancellationToken>,
 ) -> Option<LineOrder> {
     if !supported(retry)
-        || pipeline::effective_tesseract_psm(&retry.metadata, backend) != Some(3)
+        || pipeline::effective_tesseract_psm(plugins, &retry.metadata, backend) != Some(3)
         || document::processed_ocr_layout_dimensions(&retry.metadata) != Some(frame)
         || document::resolved_ocr_correction_degrees(&retry.metadata).is_some_and(|angle| angle != 0)
         || serde_json::to_value(&primary.metadata.image_preprocessing).ok()?
@@ -50,7 +51,11 @@ pub(super) fn plan(
         return None;
     }
     #[cfg(feature = "layout-detection")]
-    let lanes = super::ColumnLanes::from_read(frame, primary.ocr_elements.as_deref()?, &ranks);
+    let lanes = super::ColumnLanes::from_read(
+        frame,
+        Some(primary.ocr_elements.as_slice()).filter(|items| !items.is_empty())?,
+        &ranks,
+    );
     (!stop_retry(cancel)).then_some(LineOrder {
         frame,
         lines: ranks.lines,
@@ -83,7 +88,7 @@ struct LineOwners {
 }
 
 fn complete_line_owners(read: &ExtractedDocument, words: &[Word<'_>]) -> Option<LineOwners> {
-    let elements = read.ocr_elements.as_ref()?;
+    let elements = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     let slots = line_slots(read, words)?;
     let mut owners = vec![Vec::new(); elements.len()];
     for (word, slot) in slots.iter().enumerate() {
@@ -269,7 +274,7 @@ fn evaluate_ranks(
     let source = complete_line_owners(primary, old)?;
     let destination = complete_line_owners(retry, new)?;
     let evidence = OrderEvidence::new(old, new, source, destination);
-    let elements = primary.ocr_elements.as_ref()?;
+    let elements = Some(primary.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     let mut lines = Vec::new();
     #[cfg(feature = "layout-detection")]
     let mut vetoes = vec![false; elements.len()];
@@ -311,7 +316,7 @@ impl LineOrder {
         metadata: &crate::types::Metadata,
         frame: (u32, u32),
     ) -> Option<Vec<usize>> {
-        if self.frame != frame || pipeline::effective_tesseract_psm(metadata, "tesseract") != Some(11) {
+        if self.frame != frame || pipeline::recorded_psm(metadata) != Some(11) {
             return None;
         }
         let keys: Vec<_> = lines.iter().map(|line| self.paragraph_rank(line)).collect();
@@ -329,7 +334,7 @@ impl LineOrder {
         metadata: &crate::types::Metadata,
         frame: (u32, u32),
     ) -> Option<Vec<PdfParagraph>> {
-        if self.frame != frame || pipeline::effective_tesseract_psm(metadata, "tesseract") != Some(11) {
+        if self.frame != frame || pipeline::recorded_psm(metadata) != Some(11) {
             return None;
         }
         let keys: Vec<_> = paragraphs
@@ -442,7 +447,7 @@ mod tests {
         });
         let intact = line_read(&words, &[0..3, 3..5]);
         let mut clipped = line_read(&words, &[0..2, 2..3, 3..5]);
-        clipped.ocr_elements.as_mut().unwrap()[1].geometry = super::super::rectangle([41, 0, 52, 10]);
+        clipped.ocr_elements[1].geometry = super::super::rectangle([41, 0, 52, 10]);
 
         for (primary, retry) in [(&clipped, &intact), (&intact, &clipped)] {
             let ranked = rank_lines(primary, retry, &words, &words).unwrap();
@@ -521,7 +526,7 @@ mod tests {
             );
         }
         ExtractedDocument {
-            ocr_elements: Some(elements),
+            ocr_elements: elements,
             ..Default::default()
         }
     }
@@ -582,7 +587,7 @@ mod tests {
             .collect();
         let ranges: Vec<_> = (0..40).step_by(2).map(|i| i..i + 2).collect();
         let primary = line_read(&words, &ranges);
-        let elements = primary.ocr_elements.as_deref().unwrap();
+        let elements = &primary.ocr_elements;
         let doc = InternalDocument {
             elements: [0, 10, 1, 11]
                 .into_iter()
@@ -606,7 +611,7 @@ mod tests {
         retry_words[21].text = "reading";
         let unranked = line_read(&retry_words, &ranges);
         let mut rejected = unranked.clone();
-        rejected.ocr_elements.as_mut().unwrap()[10].geometry = super::super::rectangle([101, 0, 160, 8]);
+        rejected.ocr_elements[10].geometry = super::super::rectangle([101, 0, 160, 8]);
 
         for (retry, expected) in [(&unranked, Some(vec![0, 2, 1, 3])), (&rejected, None)] {
             let ranks = super::evaluate_ranks(&primary, retry, &words, &retry_words).unwrap();

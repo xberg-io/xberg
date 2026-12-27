@@ -152,7 +152,7 @@ fn backend(failures: usize, text: String, cancel: Option<xberg::cancellation::Ca
         text,
         cancel,
     });
-    xberg::plugins::register_ocr_backend(backend.clone()).unwrap();
+    xberg::plugins::replace_ocr_backend(backend.clone()).unwrap();
     Registered(backend)
 }
 
@@ -189,7 +189,7 @@ fn custom_backend_reads_each_encoded_input_and_keeps_words_and_confidence() {
     for (source, pages, expected_calls) in [(ARABIC, 1, 2), (TWO, 2, 4), (THEN_SCANNED, 2, 3)] {
         let registered = backend(0, PROSE.repeat(4), None);
         let result = extract(source, &config(&registered)).unwrap();
-        let output = result.pages.as_ref().unwrap();
+        let output = &result.pages;
         assert_eq!(output.len(), pages);
         for page in output {
             assert_eq!(
@@ -233,17 +233,19 @@ fn custom_backend_reads_do_not_survive_an_extraction() {
     }
 }
 
-#[allow(deprecated)] // sets the token through the config field, as 1.x callers do
 #[test]
 #[serial_test::serial]
 fn cancellation_after_the_probe_does_not_publish_its_accepted_read() {
     let token = xberg::cancellation::CancellationToken::new();
     let registered = backend(0, PROSE.repeat(4), Some(token.clone()));
-    let config = ExtractionConfig {
-        cancel_token: Some(token),
-        ..config(&registered)
-    };
-    assert!(extract(ARABIC, &config).is_err());
+    let options = xberg::cancellation::ExtractOptions::new().with_cancel(token);
+    let result = helpers::extract_bytes_document_with_options_blocking(
+        ARABIC,
+        "application/pdf",
+        &config(&registered),
+        &options,
+    );
+    assert!(result.is_err());
     assert_eq!(registered.0.calls.load(Ordering::SeqCst), 1);
 }
 
@@ -353,10 +355,7 @@ fn a_quality_retry_still_runs_and_keeps_the_confident_fallback() {
     registered.0.low_quality.store(true, Ordering::SeqCst);
     let result = extract(ARABIC, &retry_config(&registered)).unwrap();
     assert!(result.content.contains("committee met on Tuesday"));
-    assert_eq!(
-        result.pages.as_ref().unwrap()[0].ocr_confidence.as_ref().unwrap().score,
-        Some(0.95)
-    );
+    assert_eq!(result.pages[0].ocr_confidence.as_ref().unwrap().score, Some(0.95));
     let inputs = registered.0.inputs.lock().unwrap();
     let modes: Vec<_> = inputs
         .iter()

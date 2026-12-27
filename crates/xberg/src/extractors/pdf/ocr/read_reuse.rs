@@ -39,6 +39,8 @@ struct Entry {
 }
 
 pub(super) struct ReadIdentity<'a> {
+    /// The set `backend` was resolved from.
+    pub(super) plugins: &'a crate::plugins::set::PluginSet,
     pub(super) page: u32,
     pub(super) backend: &'a Arc<dyn OcrBackend>,
     pub(super) configs: (&'a OcrConfig, &'a OcrConfig),
@@ -190,29 +192,14 @@ where
 
 async fn key(reuse: &Arc<ProbeReads>, identity: &ReadIdentity<'_>, page: &OcrPage) -> Option<ReadKey> {
     if identity.whole_page_raster
-        || observer_active()
-        || [identity.configs.0, identity.configs.1].iter().any(|config| {
-            config.auto_rotate == Some(true)
-                || (config.auto_rotate != Some(false)
-                    && config
-                        .tesseract_config
-                        .as_ref()
-                        .and_then(|config| config.preprocessing.as_ref())
-                        .is_some_and(|preprocessing| preprocessing.auto_rotate))
-        })
-        || !crate::plugins::registry::get_ocr_backend_registry()
-            .read()
-            .is_builtin_tesseract(identity.backend)
+        || observer_active(identity.configs)
+        || [identity.configs.0, identity.configs.1]
+            .iter()
+            .any(|config| config.auto_rotate == Some(true))
+        || !identity.plugins.ocr().read().is_builtin_tesseract(identity.backend)
         || identity.configs.0.tessdata_bytes.is_some()
         || identity.configs.1.tessdata_bytes.is_some()
-        || !identity
-            .configs
-            .1
-            .backend_options
-            .as_ref()?
-            .get("source_dpi")?
-            .as_f64()?
-            .is_finite()
+        || crate::extraction::image::explicit_source_dpi_from_ocr_config(identity.configs.1).is_none()
     {
         return None;
     }
@@ -248,21 +235,21 @@ async fn key(reuse: &Arc<ProbeReads>, identity: &ReadIdentity<'_>, page: &OcrPag
     })
 }
 
-fn observer_active() -> bool {
+fn observer_active(configs: (&OcrConfig, &OcrConfig)) -> bool {
     !crate::core::extractor::cacheability::is_cacheable()
-        || crate::ocr::preprocessing::geometry_evidence::GeometryEvidence::requested().is_some()
-        || orientation_capture_active()
+        || [configs.0, configs.1]
+            .iter()
+            .any(|config| config.read_runtime.geometry.is_some())
+        || [configs.0, configs.1].into_iter().any(orientation_capture_active)
 }
 
 #[cfg(auto_rotate)]
-fn orientation_capture_active() -> bool {
-    crate::ocr::tesseract_backend::orientation_evidence::CAPTURE
-        .try_with(|_| ())
-        .is_ok()
+fn orientation_capture_active(config: &OcrConfig) -> bool {
+    config.read_runtime.orientation_capture.is_some()
 }
 
 #[cfg(not(auto_rotate))]
-fn orientation_capture_active() -> bool {
+fn orientation_capture_active(_config: &OcrConfig) -> bool {
     false
 }
 
@@ -272,7 +259,16 @@ fn hash_config(hash: &mut blake3::Hasher, config: &OcrConfig) -> serde_json::Res
     let mut thresholds = config.effective_thresholds();
     thresholds.discard_suspected_ocr_noise = false;
     config.quality_thresholds = Some(thresholds);
-    hash_json(hash, &(&config, &config.security_limits, &config.acceleration))
+    // Serialization skips these three, and a read depends on each of them. ~keep
+    hash_json(
+        hash,
+        &(
+            &config,
+            &config.security_limits,
+            &config.acceleration,
+            &config.call_context,
+        ),
+    )
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -377,11 +373,11 @@ struct ModelSnapshot {
 }
 
 async fn revision(reuse: &Arc<ProbeReads>, identity: &ReadIdentity<'_>) -> Option<(String, blake3::Hash)> {
-    if observer_active() {
+    if observer_active(identity.configs) {
         return None;
     }
     let config = identity.configs.1;
-    let languages = config.effective_tesseract_language();
+    let languages = config.tesseract_languages();
     let directory = config.tessdata_path.clone();
     let tessdata_model = config.effective_tessdata_model();
     let reuse = Arc::clone(reuse);
@@ -450,16 +446,14 @@ fn model_identity(files: &ModelFiles) -> Option<blake3::Hash> {
 }
 
 fn retained_size(document: &ExtractedDocument, limit: usize) -> Option<usize> {
-    if document.raw_ocr_source_frame.is_some() || document.llm_usage.as_ref().is_some_and(|usage| !usage.is_empty()) {
+    if document.raw_ocr_source_frame.is_some() || !document.llm_usage.is_empty() {
         return None;
     }
-    if has_nested_read(
-        document.children.as_deref(),
-        document.images.as_deref().unwrap_or_default(),
-    ) || [&document.ocr_internal_document, &document.internal_document]
-        .into_iter()
-        .flatten()
-        .any(|internal| has_nested_read(internal.children.as_deref(), &internal.images))
+    if has_nested_read(&document.children, document.images.as_slice())
+        || [&document.ocr_internal_document, &document.internal_document]
+            .into_iter()
+            .flatten()
+            .any(|internal| has_nested_read(internal.children.as_deref().unwrap_or_default(), &internal.images))
     {
         return None;
     }
@@ -493,9 +487,9 @@ fn retained_size(document: &ExtractedDocument, limit: usize) -> Option<usize> {
     (writer.bytes <= limit).then_some(writer.bytes)
 }
 
-fn has_nested_read(children: Option<&[crate::types::ArchiveEntry]>, images: &[crate::types::ExtractedImage]) -> bool {
+fn has_nested_read(children: &[crate::types::ArchiveEntry], images: &[crate::types::ExtractedImage]) -> bool {
     // Nested documents may own data omitted from their serialized form. ~keep
-    children.is_some_and(|children| !children.is_empty()) || images.iter().any(|image| image.ocr_result.is_some())
+    !children.is_empty() || images.iter().any(|image| image.ocr_result.is_some())
 }
 
 struct HashWriter<'a>(&'a mut blake3::Hasher);

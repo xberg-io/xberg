@@ -288,21 +288,19 @@ fn should_stamp_source_dpi_hint_even_on_an_unrotated_page() {
     const RENDER_DPI: f64 = 150.0;
     let config = crate::core::config::ocr::OcrConfig::default();
 
-    let hinted = ocr_config_with_page_rotation_hint(&config, 0, Some(RENDER_DPI), false, false, false);
+    // Another test may hold a public backend under this name in the default set. ~keep
+    let plugins = crate::plugins::set::PluginSet::without_ocr_backends();
+    let hinted =
+        ocr_config_with_page_rotation_hint(&plugins, &config, 0, Some(RENDER_DPI), false, false, false).into_owned();
 
-    let options = hinted
-        .backend_options
-        .as_ref()
-        .expect("a known source DPI must produce backend_options");
+    assert_eq!(hinted.call_context.source_dpi, Some(RENDER_DPI));
     assert_eq!(
-        options
-            .get(crate::core::config::ocr::SOURCE_DPI_BACKEND_OPTION)
-            .and_then(serde_json::Value::as_f64),
-        Some(RENDER_DPI)
-    );
-    assert!(
-        options.get("page_rotation_degrees").is_none(),
+        hinted.call_context.page_rotation_degrees, None,
         "an unrotated page must not gain a rotation hint it does not need"
+    );
+    assert_eq!(
+        hinted.backend_options, None,
+        "a built-in backend reads the call context"
     );
 }
 
@@ -316,19 +314,69 @@ fn should_stamp_both_page_hints_when_a_rotated_page_has_a_known_dpi() {
     const REDUCED_RENDER_DPI: f64 = 96.0;
     let config = crate::core::config::ocr::OcrConfig::default();
 
-    let hinted = ocr_config_with_page_rotation_hint(&config, 270, Some(REDUCED_RENDER_DPI), false, false, false);
+    // Another test may hold a public backend under this name in the default set. ~keep
+    let plugins = crate::plugins::set::PluginSet::without_ocr_backends();
+    let hinted =
+        ocr_config_with_page_rotation_hint(&plugins, &config, 270, Some(REDUCED_RENDER_DPI), false, false, false)
+            .into_owned();
 
-    let options = hinted.backend_options.as_ref().expect("both hints must be carried");
+    assert_eq!(hinted.call_context.page_rotation_degrees, Some(270));
+    assert_eq!(hinted.call_context.source_dpi, Some(REDUCED_RENDER_DPI));
     assert_eq!(
-        options.get("page_rotation_degrees").and_then(serde_json::Value::as_u64),
-        Some(270)
+        hinted.backend_options, None,
+        "a built-in backend reads the call context"
     );
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn should_also_publish_page_hints_in_the_options_of_a_custom_backend() {
+    let config = crate::core::config::ocr::OcrConfig {
+        backend: "my-backend".to_string(),
+        ..Default::default()
+    };
+
+    let hinted = ocr_config_with_page_rotation_hint(
+        crate::plugins::set::default_plugin_set(),
+        &config,
+        270,
+        Some(96.0),
+        true,
+        false,
+        false,
+    );
+
+    assert_eq!(hinted.call_context.page_rotation_degrees, Some(270));
+    assert_eq!(hinted.call_context.source_dpi, Some(96.0));
     assert_eq!(
-        options
-            .get(crate::core::config::ocr::SOURCE_DPI_BACKEND_OPTION)
-            .and_then(serde_json::Value::as_f64),
-        Some(REDUCED_RENDER_DPI)
+        hinted.backend_options,
+        Some(serde_json::json!({ "page_rotation_degrees": 270, "source_dpi": 96.0 }))
     );
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn should_let_the_rendered_resolution_win_over_a_stated_one_and_a_placed_one_yield_to_it() {
+    let stated = crate::core::config::ocr::OcrConfig {
+        backend_options: Some(serde_json::json!({ "source_dpi": 96.0 })),
+        ..Default::default()
+    };
+    let effective = crate::extraction::image::explicit_source_dpi_from_ocr_config;
+
+    let rendered = ocr_config_with_page_rotation_hint(
+        crate::plugins::set::default_plugin_set(),
+        &stated,
+        0,
+        Some(150.0),
+        false,
+        false,
+        false,
+    );
+    assert_eq!(effective(&rendered), Some(150.0));
+
+    let placed =
+        crate::core::config::ocr::with_source_dpi(crate::plugins::set::default_plugin_set(), &stated, Some(150.0));
+    assert_eq!(effective(&placed), Some(96.0));
 }
 
 /// With nothing to say the helper still borrows rather than clones, so pages that carry
@@ -341,7 +389,15 @@ fn should_stamp_both_page_hints_when_a_rotated_page_has_a_known_dpi() {
 fn should_borrow_config_when_no_page_hint_applies() {
     let config = crate::core::config::ocr::OcrConfig::default();
 
-    let hinted = ocr_config_with_page_rotation_hint(&config, 0, None, false, false, false);
+    let hinted = ocr_config_with_page_rotation_hint(
+        crate::plugins::set::default_plugin_set(),
+        &config,
+        0,
+        None,
+        false,
+        false,
+        false,
+    );
 
     assert!(matches!(hinted, Cow::Borrowed(_)), "no hints must mean no config clone");
 }
@@ -354,7 +410,15 @@ fn should_borrow_config_when_no_page_hint_applies() {
 fn should_apply_the_whole_image_psm_to_a_scan_page_when_the_caller_set_none() {
     let config = crate::core::config::ocr::OcrConfig::default();
 
-    let hinted = ocr_config_with_page_rotation_hint(&config, 0, None, true, false, false);
+    let hinted = ocr_config_with_page_rotation_hint(
+        crate::plugins::set::default_plugin_set(),
+        &config,
+        0,
+        None,
+        true,
+        false,
+        false,
+    );
 
     let psm = hinted.tesseract_config.as_ref().and_then(|c| c.psm);
     assert_eq!(
@@ -372,7 +436,15 @@ fn should_apply_the_whole_image_psm_to_a_scan_page_when_the_caller_set_none() {
 #[test]
 fn should_apply_block_psm_only_for_an_unmapped_text_page_without_an_explicit_psm() {
     let config = crate::core::config::ocr::OcrConfig::default();
-    let hinted = ocr_config_with_page_rotation_hint(&config, 0, None, true, true, false);
+    let hinted = ocr_config_with_page_rotation_hint(
+        crate::plugins::set::default_plugin_set(),
+        &config,
+        0,
+        None,
+        true,
+        true,
+        false,
+    );
     assert_eq!(hinted.tesseract_config.as_ref().and_then(|c| c.psm), Some(6));
 
     let explicit = crate::core::config::ocr::OcrConfig {
@@ -382,14 +454,30 @@ fn should_apply_block_psm_only_for_an_unmapped_text_page_without_an_explicit_psm
         }),
         ..Default::default()
     };
-    let hinted = ocr_config_with_page_rotation_hint(&explicit, 0, None, true, true, false);
+    let hinted = ocr_config_with_page_rotation_hint(
+        crate::plugins::set::default_plugin_set(),
+        &explicit,
+        0,
+        None,
+        true,
+        true,
+        false,
+    );
     assert_eq!(hinted.tesseract_config.as_ref().and_then(|c| c.psm), Some(4));
 
     let other_backend = crate::core::config::ocr::OcrConfig {
         backend: "paddleocr".to_string(),
         ..Default::default()
     };
-    let hinted = ocr_config_with_page_rotation_hint(&other_backend, 0, None, false, true, false);
+    let hinted = ocr_config_with_page_rotation_hint(
+        crate::plugins::set::default_plugin_set(),
+        &other_backend,
+        0,
+        None,
+        false,
+        true,
+        false,
+    );
     assert!(hinted.tesseract_config.is_none());
 }
 
@@ -482,27 +570,29 @@ async fn whole_document_automatic_fallback_applies_block_mode_only_to_fabricated
     assert_ne!(entries[1]["psm"], serde_json::json!(6));
 }
 
-/// GH#1894: the scan-detection density check's result must reach `backend_options` so
+/// GH#1894: the scan-detection density check's result must reach the call context so
 /// `TesseractBackend::config_to_tesseract` can make the page take default preprocessing
 /// unconditionally, however dark the raster reads.
 ///
-/// Negative control (flip the trailing `true` to `false`): fails with
-/// `left: None, right: Some(true)` -- proving this assertion actually reads the stamped
-/// hint rather than passing regardless of `whole_page_raster`.
+/// Negative control (flip the trailing `true` to `false`): the assertion fails, proving it
+/// reads the recorded fact rather than passing regardless of `whole_page_raster`.
 #[cfg(feature = "pdf")]
 #[test]
 fn should_stamp_known_full_page_scan_hint_for_a_tesseract_scan_page() {
     let config = crate::core::config::ocr::OcrConfig::default();
 
-    let hinted = ocr_config_with_page_rotation_hint(&config, 0, None, true, false, false);
+    let hinted = ocr_config_with_page_rotation_hint(
+        crate::plugins::set::default_plugin_set(),
+        &config,
+        0,
+        None,
+        true,
+        false,
+        false,
+    );
 
-    assert_eq!(
-        hinted
-            .backend_options
-            .as_ref()
-            .and_then(|opts| opts.get("known_full_page_scan"))
-            .and_then(serde_json::Value::as_bool),
-        Some(true),
+    assert!(
+        hinted.call_context.known_full_page_scan,
         "a whole-page scan must stamp the hint config_to_tesseract reads"
     );
 }
@@ -512,43 +602,39 @@ fn should_stamp_known_full_page_scan_hint_for_a_tesseract_scan_page() {
 fn should_keep_whole_image_psm_and_scan_hints_during_layout_assembly() {
     let config = crate::core::config::ocr::OcrConfig::default();
 
-    let hinted = ocr_config_with_page_rotation_hint(&config, 0, Some(288.0), true, false, true);
+    let hinted = ocr_config_with_page_rotation_hint(
+        crate::plugins::set::default_plugin_set(),
+        &config,
+        0,
+        Some(288.0),
+        true,
+        false,
+        true,
+    );
 
     assert_eq!(hinted.tesseract_config.as_ref().and_then(|config| config.psm), Some(11));
-    assert_eq!(
-        hinted
-            .backend_options
-            .as_ref()
-            .and_then(|options| options.get("known_full_page_scan"))
-            .and_then(serde_json::Value::as_bool),
-        Some(true)
-    );
-    assert_eq!(
-        hinted
-            .backend_options
-            .as_ref()
-            .and_then(|options| options.get("source_dpi"))
-            .and_then(serde_json::Value::as_f64),
-        Some(288.0)
-    );
+    assert!(hinted.call_context.known_full_page_scan);
+    assert_eq!(hinted.call_context.source_dpi, Some(288.0));
 }
 
-/// A page that is not a whole-page scan must not carry the hint at all: an absent key, not a
-/// `false` one, is `config_to_tesseract`'s definition of "unknown" (see
-/// `known_full_page_scan_from_backend_options`).
+/// A page that is not a whole-page scan must not be marked as one.
 #[cfg(feature = "pdf")]
 #[test]
 fn should_not_stamp_known_full_page_scan_hint_for_a_non_scan_page() {
     let config = crate::core::config::ocr::OcrConfig::default();
 
-    let hinted = ocr_config_with_page_rotation_hint(&config, 0, None, false, false, false);
+    let hinted = ocr_config_with_page_rotation_hint(
+        crate::plugins::set::default_plugin_set(),
+        &config,
+        0,
+        None,
+        false,
+        false,
+        false,
+    );
 
     assert!(
-        hinted
-            .backend_options
-            .as_ref()
-            .and_then(|opts| opts.get("known_full_page_scan"))
-            .is_none(),
+        !hinted.call_context.known_full_page_scan,
         "a non-scan page must not carry the hint"
     );
 }
@@ -606,7 +692,7 @@ fn whole_page_raster_for_ocr_page_agrees_with_and_without_a_render_state() {
 /// (no `tesseract_config` materialised at all).
 ///
 /// The explicit-psm case still clones (GH#1894): the scan page's `known_full_page_scan` hint
-/// has nothing to do with PSM and must reach `backend_options` regardless of whether the
+/// has nothing to do with PSM and must reach the call context regardless of whether the
 /// caller already chose a segmentation mode.
 #[cfg(feature = "pdf")]
 #[test]
@@ -618,20 +704,31 @@ fn should_keep_an_explicit_psm_and_leave_a_vector_page_on_the_engine_default() {
         }),
         ..Default::default()
     };
-    let hinted = ocr_config_with_page_rotation_hint(&explicit, 0, None, true, false, false);
+    let hinted = ocr_config_with_page_rotation_hint(
+        crate::plugins::set::default_plugin_set(),
+        &explicit,
+        0,
+        None,
+        true,
+        false,
+        false,
+    );
     assert_eq!(hinted.tesseract_config.as_ref().and_then(|c| c.psm), Some(6));
-    assert_eq!(
-        hinted
-            .backend_options
-            .as_ref()
-            .and_then(|opts| opts.get("known_full_page_scan"))
-            .and_then(serde_json::Value::as_bool),
-        Some(true),
+    assert!(
+        hinted.call_context.known_full_page_scan,
         "a known scan page must carry the hint even when psm is already explicit"
     );
 
     let config = crate::core::config::ocr::OcrConfig::default();
-    let hinted = ocr_config_with_page_rotation_hint(&config, 0, None, false, false, false);
+    let hinted = ocr_config_with_page_rotation_hint(
+        crate::plugins::set::default_plugin_set(),
+        &config,
+        0,
+        None,
+        false,
+        false,
+        false,
+    );
     assert!(
         hinted.tesseract_config.is_none(),
         "a page that is not a scan keeps the engine default"
@@ -648,7 +745,15 @@ fn should_not_materialise_a_tesseract_config_for_another_backend_on_a_scan_page(
         ..Default::default()
     };
 
-    let hinted = ocr_config_with_page_rotation_hint(&config, 0, None, true, false, false);
+    let hinted = ocr_config_with_page_rotation_hint(
+        crate::plugins::set::default_plugin_set(),
+        &config,
+        0,
+        None,
+        true,
+        false,
+        false,
+    );
 
     assert!(hinted.tesseract_config.is_none());
     assert!(matches!(hinted, Cow::Borrowed(_)));
@@ -679,7 +784,6 @@ fn should_derive_source_dpi_from_the_rendered_letter_page() {
 /// `images` is supplied.
 #[cfg(feature = "pdf")]
 #[tokio::test]
-#[serial_test::serial]
 async fn should_derive_source_dpi_for_pre_rendered_layout_page_images() {
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -735,7 +839,7 @@ async fn should_derive_source_dpi_for_pre_rendered_layout_page_images() {
     let backend = std::sync::Arc::new(SourceDpiCapturingBackend {
         captured_backend_options: Mutex::new(Vec::new()),
     });
-    crate::plugins::register_ocr_backend(backend.clone()).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend.clone()]);
 
     let content = crate::pdf::render::build_minimal_pdf_with_mediabox(LETTER_WIDTH_PT, LETTER_HEIGHT_PT);
     let images = vec![image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
@@ -750,7 +854,8 @@ async fn should_derive_source_dpi_for_pre_rendered_layout_page_images() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = extract_with_ocr(
         Some(&bytes::Bytes::copy_from_slice(&content)),
@@ -761,8 +866,6 @@ async fn should_derive_source_dpi_for_pre_rendered_layout_page_images() {
         None,
     )
     .await;
-
-    crate::plugins::unregister_ocr_backend(BACKEND_NAME).unwrap();
 
     assert!(result.is_ok(), "extract_with_ocr should succeed: {:?}", result.err());
 
@@ -788,7 +891,6 @@ async fn should_derive_source_dpi_for_pre_rendered_layout_page_images() {
 /// both axes by 0.48; the pre-fix code left the element at its raster-pixel coordinates.
 #[cfg(feature = "pdf")]
 #[test]
-#[serial_test::serial]
 fn pre_rendered_page_images_scale_assembled_ocr_boxes_to_page_points() {
     crate::extractors::pdf::ocr::run_on_ocr_test_stack(8 * 1024 * 1024, check_pre_rendered_page_images_scale);
 }
@@ -857,14 +959,7 @@ async fn check_pre_rendered_page_images_scale() {
         }
     }
 
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(BoxReturningBackend)).unwrap();
-    struct Guard;
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            let _ = crate::plugins::unregister_ocr_backend(BACKEND_NAME);
-        }
-    }
-    let _guard = Guard;
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(BoxReturningBackend)]);
 
     let content = crate::pdf::render::build_minimal_pdf_with_mediabox(LETTER_WIDTH_PT, LETTER_HEIGHT_PT);
     let images = vec![image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
@@ -879,7 +974,8 @@ async fn check_pre_rendered_page_images_scale() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let (_, _, _, _, document, ..) = extract_with_ocr(
         Some(&bytes::Bytes::copy_from_slice(&content)),
@@ -961,7 +1057,6 @@ fn should_only_trust_a_pre_rendered_page_dpi_when_both_axes_agree() {
 /// asserted below.
 #[cfg(feature = "pdf")]
 #[tokio::test]
-#[serial_test::serial]
 async fn should_send_an_upright_raster_to_a_requires_upright_backend_on_a_rotated_page() {
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, PageOrientationHandling, Plugin};
@@ -1017,7 +1112,7 @@ async fn should_send_an_upright_raster_to_a_requires_upright_backend_on_a_rotate
     let backend = std::sync::Arc::new(RequiresUprightCapturingBackend {
         captured_dimensions: Mutex::new(Vec::new()),
     });
-    crate::plugins::register_ocr_backend(backend.clone()).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend.clone()]);
 
     // Same fixture convention as the two tests above: a landscape MediaBox with
     // `/Rotate 270`. The raw MediaBox raster (what every backend got before this fix) keeps
@@ -1031,7 +1126,8 @@ async fn should_send_an_upright_raster_to_a_requires_upright_backend_on_a_rotate
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = extract_with_ocr(
         Some(&bytes::Bytes::copy_from_slice(&content)),
@@ -1042,8 +1138,6 @@ async fn should_send_an_upright_raster_to_a_requires_upright_backend_on_a_rotate
         None,
     )
     .await;
-
-    crate::plugins::unregister_ocr_backend("requires-upright-capturing-mock").unwrap();
 
     assert!(result.is_ok(), "extract_with_ocr should succeed: {:?}", result.err());
 
@@ -1067,7 +1161,6 @@ async fn should_send_an_upright_raster_to_a_requires_upright_backend_on_a_rotate
 /// this test exists so that cannot happen without failing here first.
 #[cfg(feature = "pdf")]
 #[tokio::test]
-#[serial_test::serial]
 async fn should_leave_a_self_correcting_backends_raster_byte_for_byte_unchanged() {
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, PageOrientationHandling, Plugin};
@@ -1119,7 +1212,7 @@ async fn should_leave_a_self_correcting_backends_raster_byte_for_byte_unchanged(
     let backend = std::sync::Arc::new(SelfCorrectingCapturingBackend {
         captured_bytes: Mutex::new(Vec::new()),
     });
-    crate::plugins::register_ocr_backend(backend.clone()).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend.clone()]);
 
     let content = rotated_landscape_pdf(270);
 
@@ -1145,7 +1238,8 @@ async fn should_leave_a_self_correcting_backends_raster_byte_for_byte_unchanged(
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = extract_with_ocr(
         Some(&bytes::Bytes::copy_from_slice(&content)),
@@ -1156,8 +1250,6 @@ async fn should_leave_a_self_correcting_backends_raster_byte_for_byte_unchanged(
         None,
     )
     .await;
-
-    crate::plugins::unregister_ocr_backend("self-correcting-capturing-mock").unwrap();
 
     assert!(result.is_ok(), "extract_with_ocr should succeed: {:?}", result.err());
 
@@ -1192,7 +1284,6 @@ async fn should_leave_a_self_correcting_backends_raster_byte_for_byte_unchanged(
 /// no `page_rotation_degrees` in `backend_options`, so both assertions below fail.
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[tokio::test]
-#[serial_test::serial]
 async fn mixed_ocr_pipeline_route_threads_page_rotation_to_a_requires_upright_backend() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};
     use crate::plugins::{OcrBackend, OcrBackendType, PageOrientationHandling, Plugin};
@@ -1254,7 +1345,7 @@ async fn mixed_ocr_pipeline_route_threads_page_rotation_to_a_requires_upright_ba
         captured_dimensions: Mutex::new(Vec::new()),
         captured_backend_options: Mutex::new(Vec::new()),
     });
-    crate::plugins::register_ocr_backend(backend.clone()).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend.clone()]);
 
     // Page 2 is landscape (200x100) with `/Rotate 270`; page 1 is an ordinary portrait
     // page and is never OCR'd (`ocr_page_numbers = &[2]` below), so a fix that resolved
@@ -1267,6 +1358,7 @@ async fn mixed_ocr_pipeline_route_threads_page_rotation_to_a_requires_upright_ba
             backend: "pipeline-requires-upright-capturing-mock".to_string(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
@@ -1286,7 +1378,8 @@ async fn mixed_ocr_pipeline_route_threads_page_rotation_to_a_requires_upright_ba
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     // `accepted_ocr_page_replacements` (which the returned map at index 1 reflects) only
     // accepts an OCR'd page whose number has a matching, non-overlapping native-text
@@ -1318,12 +1411,10 @@ async fn mixed_ocr_pipeline_route_threads_page_rotation_to_a_requires_upright_ba
     .await
     .expect("extract_mixed_ocr_native must succeed");
 
-    crate::plugins::unregister_ocr_backend("pipeline-requires-upright-capturing-mock").unwrap();
-
     assert!(
-        result.1.contains_key(&2),
+        result.results_map.contains_key(&2),
         "page 2's OCR text must have been accepted as a replacement: {:?}",
-        result.1
+        result.results_map
     );
 
     let captured_dims = backend.captured_dimensions.lock().unwrap();
@@ -1404,6 +1495,7 @@ async fn selected_page_pipeline_keeps_whole_document_scan_hints() {
             backend: "tesseract".to_string(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
@@ -1426,60 +1518,47 @@ async fn selected_page_pipeline_keeps_whole_document_scan_hints() {
         render_selected_pages_for_ocr(&bytes::Bytes::copy_from_slice(&pdf), &[0]).expect("scan page renders");
     let images = rendered.into_iter().map(|(_, image)| image).collect::<Vec<_>>();
 
-    crate::plugins::registry::with_test_ocr_backend(backend.clone(), async {
-        run_ocr_pipeline(
-            Some(&bytes::Bytes::copy_from_slice(&pdf)),
-            Some(&images),
-            #[cfg(feature = "layout-detection")]
-            None,
-            &config,
-            &pipeline,
-            None,
-            None,
-        )
-        .await
-        .expect("whole-document pipeline succeeds");
+    let config = config.with_plugin_set(crate::plugins::set::PluginSet::with_only_ocr_backend(backend.clone()));
+    run_ocr_pipeline(
+        Some(&bytes::Bytes::copy_from_slice(&pdf)),
+        Some(&images),
+        #[cfg(feature = "layout-detection")]
+        None,
+        &config,
+        &pipeline,
+        None,
+        None,
+    )
+    .await
+    .expect("whole-document pipeline succeeds");
 
-        let native_text = "native page text";
-        let boundaries = [PageBoundary {
-            byte_start: 0,
-            byte_end: native_text.len(),
-            page_number: 1,
-        }];
-        extract_mixed_ocr_native(
-            native_text,
-            &boundaries,
-            &[1],
-            &bytes::Bytes::copy_from_slice(&pdf),
-            &config,
-            None,
-        )
-        .await
-        .expect("selected-page pipeline succeeds");
-    })
-    .await;
+    let native_text = "native page text";
+    let boundaries = [PageBoundary {
+        byte_start: 0,
+        byte_end: native_text.len(),
+        page_number: 1,
+    }];
+    extract_mixed_ocr_native(
+        native_text,
+        &boundaries,
+        &[1],
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config,
+        None,
+    )
+    .await
+    .expect("selected-page pipeline succeeds");
 
     let configs = backend.configs.lock().unwrap();
     assert_eq!(configs.len(), 2, "each route must call the backend once");
-    let hint = |config: &OcrConfig, key: &str| {
-        config
-            .backend_options
-            .as_ref()
-            .and_then(|options| options.get(key))
-            .cloned()
-    };
     let whole = &configs[0];
     let selected = &configs[1];
     assert_eq!(
-        hint(selected, "source_dpi"),
-        hint(whole, "source_dpi"),
+        selected.call_context.source_dpi, whole.call_context.source_dpi,
         "selected-page and whole-document OCR must use the same source DPI"
     );
-    assert!(hint(whole, "source_dpi").and_then(|value| value.as_f64()).is_some());
-    assert_eq!(
-        hint(selected, "known_full_page_scan"),
-        Some(serde_json::Value::Bool(true))
-    );
+    assert!(whole.call_context.source_dpi.is_some());
+    assert!(selected.call_context.known_full_page_scan);
     assert_eq!(
         selected.tesseract_config.as_ref().and_then(|config| config.psm),
         whole.tesseract_config.as_ref().and_then(|config| config.psm),
@@ -1725,4 +1804,30 @@ fn heuristically_restructured_ocr_pages_rejects_mixed_document_when_one_page_los
                 .collect::<Vec<_>>()
         })
     );
+}
+
+/// `auto_rotate` chooses whether a page is turned, not whether a poor scan is read a second time.
+/// A request for rotation that cannot load its model must not read less than no request.
+#[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+#[test]
+fn should_keep_the_segmentation_retry_for_every_auto_rotate_setting() {
+    for auto_rotate in [None, Some(false), Some(true)] {
+        let config = crate::core::config::ocr::OcrConfig {
+            auto_rotate,
+            ..Default::default()
+        };
+        let hinted = ocr_config_with_page_rotation_hint(
+            crate::plugins::set::default_plugin_set(),
+            &config,
+            0,
+            None,
+            true,
+            false,
+            false,
+        );
+        assert!(
+            hinted.call_context.automatic_segmentation_retry,
+            "auto_rotate: {auto_rotate:?}"
+        );
+    }
 }

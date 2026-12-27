@@ -5,6 +5,7 @@
     not(target_arch = "wasm32")
 ))]
 
+#[cfg(feature = "layout-types")]
 use std::sync::Mutex;
 
 use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, extract};
@@ -17,19 +18,25 @@ const SCAN: &[u8] = include_bytes!("../../../fixtures/repros/label-scan-over-ima
 const RECOVERED: &str = "was recovered from the page's embedded image XObjects";
 
 fn config() -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     serde_json::from_value(serde_json::json!({
         "use_cache": false,
         "ocr": {"backend": "tesseract", "language": ["eng"]},
         "pages": {"extract_pages": true},
         "security_limits": {"max_content_size": 80 * 1024 * 1024},
-        "concurrency": {"max_threads": 1},
     }))
     .expect("automatic direct Tesseract with default recognition thresholds")
 }
 
+#[cfg(feature = "layout-types")]
 static LAYOUT_RUNS: Mutex<()> = Mutex::new(());
 
 fn run(bytes: &[u8], config: &ExtractionConfig) -> xberg::Result<ExtractedDocument> {
+    #[cfg(feature = "layout-types")]
     let _serial = config
         .layout
         .is_some()
@@ -55,7 +62,7 @@ fn run_unserialised(bytes: &[u8], config: &ExtractionConfig) -> xberg::Result<Ex
 fn automatic_direct_rgb_budget_retry_retains_text_with_default_recognition_policy() {
     let document = run(SCAN, &config()).expect("an eligible single RGB JPEG has a bounded direct retry");
     assert!(document.content.contains("GENERAL NOTES"), "{}", document.content);
-    let pages = document.pages.as_ref().expect("page records");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 1);
     assert!(pages[0].content.contains("GENERAL NOTES"));
     let preprocessing = pages[0]
@@ -222,6 +229,7 @@ fn ocr_does_not_read_a_layout_raster_that_omitted_the_page_image() {
 #[test]
 #[cfg(all(feature = "layout-detection", not(paddle_ocr)))]
 fn layout_raster_prefers_the_dpi_floor_to_omitting_an_image() {
+    use std::sync::PoisonError;
     use tracing_subscriber::layer::SubscriberExt;
 
     const FLOOR: &str = "layout raster DPI reduced to fit the render budget";
@@ -244,7 +252,7 @@ fn layout_raster_prefers_the_dpi_floor_to_omitting_an_image() {
             let mut message = Message(String::new());
             event.record(&mut message);
             if message.0 == FLOOR || message.0 == DETECTED {
-                self.0.lock().unwrap().push(message.0);
+                self.0.lock().unwrap_or_else(PoisonError::into_inner).push(message.0);
             }
         }
     }
@@ -252,15 +260,18 @@ fn layout_raster_prefers_the_dpi_floor_to_omitting_an_image() {
     // The layout raster renders on a blocking-pool thread that no scoped default reaches, so the
     // capture is the process default, and `run` serialises the layout runs that could also emit it. ~keep
     static EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    // Locked before the install: an extraction already running keeps the no-op dispatcher it started
+    // with, and an event it is first to reach then stays disabled for the whole process. ~keep
+    let _serial = LAYOUT_RUNS.lock().unwrap_or_else(PoisonError::into_inner);
     tracing::subscriber::set_global_default(tracing_subscriber::registry().with(Capture(&EVENTS)))
         .expect("no other subscriber owns this test binary");
-    let _serial = LAYOUT_RUNS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    EVENTS.lock().unwrap().clear();
     let document = run_unserialised(SCAN, &layout_config(70 * 1024 * 1024, true)).expect("the floor render fits");
     // The scan has no text, so the document carries no layout regions: the runner's own events show
     // that page 1 was rasterised at the floor and that detection then ran on that raster. ~keep
-    assert_eq!(*EVENTS.lock().unwrap(), [FLOOR, DETECTED]);
-    assert_eq!(document.pages.as_ref().map(Vec::len), Some(1), "page 1 is recorded");
+    // Cloned so a failing assertion does not hold the lock the other layout tests' events take. ~keep
+    let events = EVENTS.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    assert_eq!(events, [FLOOR, DETECTED]);
+    assert_eq!(document.pages.len(), 1, "page 1 is recorded");
     let messages = messages(&document);
     assert!(
         !messages
@@ -327,7 +338,7 @@ fn mixed_pipeline_retry_records_segmentation_mode_for_the_recovered_page() {
     });
     let config: ExtractionConfig = serde_json::from_value(value).unwrap();
     let document = run(MIXED, &config).expect("the mixed PDF should retain native and recovered text");
-    let pages = document.pages.as_ref().expect("page records");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 2);
     assert!(pages[0].content.contains("native page remains unchanged"));
     assert!(pages[1].content.contains("GENERAL"), "{}", pages[1].content);

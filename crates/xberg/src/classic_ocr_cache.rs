@@ -152,7 +152,7 @@ fn seed_sceptre(cache_dir: &Path) -> Result<Vec<ClassicOcrModelEntry>> {
     descriptors
         .into_iter()
         .map(|descriptor| {
-            let path = crate::model_download::hf_resolve_file(
+            let path = crate::models::download::hf_resolve_file(
                 &descriptor.repo,
                 &descriptor.file,
                 Some(&descriptor.revision),

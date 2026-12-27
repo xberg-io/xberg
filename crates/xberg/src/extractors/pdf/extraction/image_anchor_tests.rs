@@ -136,9 +136,9 @@ fn assert_text_without_generated_link(result: &ExtractedDocument, words: &str) {
     assert_eq!(result.content.matches(CAPTION).count(), 1);
     assert_eq!(result.content.matches(WORDS).count(), usize::from(!words.is_empty()));
     assert!(!result.content.contains("image_0.png"), "{}", result.content);
-    assert!(result.images.is_none());
+    assert!(result.images.is_empty());
     assert_eq!(result.counts.images, 1);
-    let pages = result.pages.as_ref().expect("the tagged source page must be derived");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].content.matches(BODY).count(), 1);
     assert_eq!(pages[0].content.matches(CAPTION).count(), 1);
@@ -169,15 +169,12 @@ async fn requested_pdf_images_keep_the_real_payload_and_generated_link() {
     let result = selected_native_document(&config(Some((true, true)), false, true), WORDS).await;
     assert_eq!(result.content.matches("image_0.png").count(), 1);
     assert_eq!(result.content.matches(WORDS).count(), 1);
-    let images = result
-        .images
-        .as_ref()
-        .expect("requested image payload must be returned");
+    let images = &result.images;
     assert_eq!(images.len(), 1);
     assert_eq!(images[0].data, pixel_png());
     let decoded = image::load_from_memory(&images[0].data).expect("the retained PNG must be valid");
     assert_eq!((decoded.width(), decoded.height()), (1, 1));
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].content.matches("image_0.png").count(), 1);
     assert_eq!(pages[0].image_indices, vec![0]);
@@ -222,7 +219,7 @@ async fn source_markdown_image_links_and_code_survive_the_pdf_policy() {
     let baseline_rendering = crate::rendering::render_markdown(&doc);
     let result = run_pipeline(doc, &config).await.unwrap();
     assert_eq!(result.content, baseline_rendering);
-    assert_eq!(result.uris.as_ref(), Some(&expected_uris));
+    assert_eq!(result.uris, expected_uris);
     for preserved in [
         "https://example.com/image.png",
         "![inline](image_0.svg)",

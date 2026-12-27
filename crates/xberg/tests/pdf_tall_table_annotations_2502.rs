@@ -72,9 +72,11 @@ async fn guide_tables_and_real_annotations_survive_paired_reads() {
             pages: Some(serde_json::from_value(serde_json::json!({"extract_pages": true})).unwrap()),
             ..Default::default()
         };
+        // Page markers turn the right-column recovery off, and an empty marker leaves the text unchanged. ~keep
         let mut stock = config.clone();
-        stock.use_cache = true;
-        stock.ocr.as_mut().unwrap().backend_options = Some(serde_json::json!({"use_cache": true}));
+        let pages = stock.pages.as_mut().unwrap();
+        pages.insert_page_markers = true;
+        pages.marker_format = String::new();
         let mut annotations = config.clone();
         annotations.pdf_options =
             Some(serde_json::from_value(serde_json::json!({"extract_annotations": true})).unwrap());
@@ -103,8 +105,8 @@ async fn guide_tables_and_real_annotations_survive_paired_reads() {
             serde_json::to_value(&enabled.tables).unwrap(),
             serde_json::to_value(&injected.tables).unwrap()
         );
-        assert!(enabled.annotations.is_none());
-        let [note] = injected.annotations.as_deref().expect("injected note must survive OCR") else {
+        assert!(enabled.annotations.is_empty());
+        let [note] = injected.annotations.as_slice() else {
             panic!("expected exactly one source annotation");
         };
         assert_eq!(note.content.as_deref(), Some(NOTE));
@@ -114,10 +116,7 @@ async fn guide_tables_and_real_annotations_survive_paired_reads() {
             enabled.content, primary.content,
             "annotation opt-in dropped certified page {number} text"
         );
-        assert_eq!(
-            enabled.pages.as_ref().unwrap()[0].content,
-            primary.pages.as_ref().unwrap()[0].content,
-        );
+        assert_eq!(enabled.pages[0].content, primary.pages[0].content,);
         assert_eq!(
             serde_json::to_value(&primary.tables).unwrap(),
             serde_json::to_value(&enabled.tables).unwrap(),

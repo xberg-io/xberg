@@ -87,7 +87,6 @@ setup_all_library_paths
 ### Python (`python/`)
 
 - `clean-artifacts.sh` - Clean previous wheel artifacts
-- `smoke-test-wheel.sh` - Test wheel installation
 - `install-wheel.sh` - Install platform-specific wheel
 - `run-tests.sh` - Run tests with optional coverage
 
@@ -133,6 +132,9 @@ reporter. The tests in `test_corpus_report_flow.py` check it.
 - A `workflow_dispatch` run on main reports when it does not rebaseline. It is a complete run, so it reconciles, files,
   updates the bodies and closes like the nightly run. Use `gh workflow run ci-corpus-baseline.yaml --ref main` to start one.
 - A `workflow_dispatch` run with `rebaseline` compares nothing and files nothing.
+- A run files no issue for a loss when an issue with the same document, words and counts closed after the checked
+  commit was made and main had a newer commit by then: the run is older than the fix. A run on the merge commit of the
+  fix, or on a later one, files the loss again if it is still there.
 - A `push` run on main only adds new issues. Only a complete run changes or closes an issue.
 - A manual run and the nightly run of one day use the same summary issue for that night.
 
@@ -200,7 +202,8 @@ The reading is the first of these that exists:
      link target's source line and a footnote or citation reference label, as plain output prints them. A directive
      name, an option name or hidden option value, a comment, a substitution name and the label of a footnote
      definition are no words of the reading. A directive argument that names a language, a module or a path, such as
-     the one of `code-block`, `module`, `toctree` or `plot`, is no word of the reading either.
+     the one of `code-block`, `module`, `toctree` or `plot`, is no word of the reading either. A link target's source
+     line holds the first word of its name as `_name`, so a new copy of `_name` in the document is no loss of `name`.
 4. For an epub, the text of its XHTML members and the `alt` of each `img`, read with the `zipfile` module and the same
    HTML parser. An epub that lists one of its XHTML members as encrypted has no reading.
 5. For an `ipynb` notebook, its cell sources and one text form of each output: the form that the extractor writes
@@ -208,6 +211,9 @@ The reading is the first of these that exists:
    `text/plain` that holds text). An error output gives its name, its message and its traceback. The codes that
    colour a terminal text are removed, and the text after a carriage return overwrites the start of its line, as a
    terminal shows it. Image data and attachments are not read.
+6. For an image or a PDF that OCR read, what Tesseract alone reads on it (`tesseract`), at 300 dpi for a PDF. The reading
+   holds only the words that Tesseract gives a confidence of 90 or more, and no single letter. A page where fewer than
+   half of the words reach 90 has no reading. The run makes this reading only for a scan that lost something or grew.
 
 Where a reading exists, it decides. A word that the reading lacks does not count, so a short ground truth hides it.
 A word is a run of Unicode letters, digits and underscores in NFC. There is no case folding, no word list and no length floor.
@@ -240,10 +246,10 @@ as UTF-16 in a page of single bytes.
 A document with no reading counts all its lost words, unless OCR read it in the reference or in the new build. An OCR
 document with no reading counts none. When a document lost words and none of them counts, the run prints
 `UNCONFIRMED <path> reading=<source>: <n> lost tokens, none counted` and goes on. The source is `ground-truth`,
-`text-layer`, `source` or `none`. An `UNCONFIRMED` document never fails the run and files no issue.
+`text-layer`, `source`, `tesseract` or `none`. An `UNCONFIRMED` document never fails the run and files no issue.
 
 A reading that cannot be made is no reading. If `pdftotext` times out, exits with an error or finds no PDF, the
-document has no reading, and the two rules above apply. A text format that writes a character as an escape (`html`,
+document has no reading, and the two rules above apply. For a failure of `tesseract` see "The time for scans". A text format that writes a character as an escape (`html`,
 `htm`, `xml`: character references; `json`: string escapes) is read after its escapes are decoded.
 
 The manifest of a reference names the format of its word lists in a `# words-format <n>` line. A reference without the
@@ -267,11 +273,108 @@ reference names another format, or none, the run prints one `FORMAT` finding, gr
 names the finding in the run issue, and that issue stays open. `merge` refuses parts of two formats.
 
 `pdftotext` is part of poppler. Run `apt-get install poppler-utils` or `brew install poppler` before `corpus-baseline.py run`.
-Then run `pip install -r scripts/ci/corpus-baseline/python-requirements.txt` for the encoding detector. The run stops
-with the install command if either is missing. The workflows install both. A counted lost word fails the run.
+Then run `pip install -r scripts/ci/corpus-baseline/python-requirements.txt` for the encoding detector. Run
+`apt-get install tesseract-ocr` or `brew install tesseract` for the reading of scans. The run stops with the install
+command if one is missing. The workflows install all three. A counted lost word fails the run. A run with
+`--scan-limit 0` needs no Tesseract.
 
 The example words in the table are the most lost words of a document: words of 4 or more letters first, then shorter
 words, then numbers. `findings.json` holds the counted words of each document only.
+
+#### The time for scans
+
+Tesseract reads one page after the other. `--scan-limit <seconds>` is the time for all scans of a run, and the nightly
+workflow gives each shard 600 seconds. The page under way at the limit is read to its end.
+
+At the limit the run keeps every other finding. It fails with one `UNREAD-SCAN <path>` line for each changed scan that
+is not read to its end, so its lists never become the reference. The report files nothing for an unread scan and does
+not close its issue. When the pages that were read prove a part of the losses, the report files that part, and the
+issue keeps each lost word that it recorded before.
+
+A scan with a page that Tesseract cannot read fails in the same way while it has a lost word that nothing confirms. The
+line gives the reason: the time ended before a page, or the pages that failed or timed out. The next run goes on after
+the time limit by itself, and tries a failed page once more. A page that failed in two runs is tried again only with
+another version of Tesseract, so a person accepts the change with ledger lines or with a new reference. A scan that did not change is never read and never fails.
+
+#### Stored readings
+
+The run keeps each reading that it made in `<out>/readings/<path>.json`, saved after each page. `--readings <folder>`
+gives a later run these files. It takes a complete reading as it is and goes on with one that stops in the middle, so
+nights with the same changed scans finish them. At its start it copies the readings of all its documents to its own
+folder, also those that it does not need, so the next run has them too.
+
+- The nightly workflow keeps them in the artifacts `corpus-readings-0` and `corpus-readings-1` for 90 days, also after a
+  red run. The next run on main takes the newest one of each shard. If one cannot be downloaded, the run warns,
+  reads those scans again and uploads no readings, so the next run starts from the earlier ones.
+- A reading serves only a file with the same SHA-256 and the same rules number (`SCAN_RULES`). A damaged file is no
+  reading. The run then reads the scan again.
+- A reading names its Tesseract version and its language (`--ocr-language`, default `eng`). A page that has a text
+  serves whatever version read it. A reading that is not complete starts again when the language differs.
+- A run tries a page that fails or times out once. After two such runs the page has no text, until the version of
+  Tesseract changes: it then gets two new tries. `failed` in the file counts them, and `failed_version` names the
+  version. `pages` is 0 for a PDF that poppler cannot open, and the tries to count its pages stand under `0`.
+- With `--scan-limit 0` the run reads no scan itself and uses the stored readings alone.
+
+`corpus-baseline.py readings --root <corpus> --out <folder>` reads every scan that has no other reading.
+It takes a PDF or an image for a scan by its extension (`SCAN_EXT`), because it runs no extraction. A second call
+goes on where the first stopped. It reads a scan again when the file, the rules, the version or the language changed.
+
+#### Numbers
+
+A word has no sign and no separator, so the words of `-5.40`, `5.40` and `5,40` are the same. The run therefore also
+compares each number as it is printed, with its sign and its separators. A lost number counts, fails and closes as a lost
+word does, and a ledger line accepts it in the same way. `numbers/` holds the numbers of each document, beside `words/`.
+
+- A minus sign (U+2212) and an en dash are read as `-`, a plus sign stays `+`, and a currency sign is left out.
+- A dash or a plus is a sign only when no letter, digit, dash, plus or closing bracket stands before it. A range, a
+  code and a date have none.
+- One space may follow the sign, except at the start of a line, where the dash is a bullet. Tesseract often reads
+  the sign as a word of its own, and the same rules then decide whether it is one.
+- The digits of a number with no sign and no separator are a word already. When they get a sign, `42` to `-42`, the
+  lost number is `unsigned 42`.
+- A dash that is no sign, as in `8.5-1.5`, can become one when a build puts the missing space back, `8.5 -1.5`. That is
+  no loss.
+- A number is not named when all its digits are lost words of the same run. Each lost copy of the digits stands for one
+  number, so the loss of `-5.40` does not hide that `-6.40` lost its sign.
+- A ledger line accepts only the word or the number that it names. To accept that `-5.40` left the document, write a line
+  for `5`, one for `40` and one for `-5.40`.
+
+#### Repeated text
+
+A document that prints much of its text twice prints `REPEATED <path>` and fails. The run counts the copies of each word
+of the reading that neither the reference nor the reading holds, less the words that are new to both. The document fails
+when that is more than 30% of its text. Between two builds of the public corpus, every true repeat was above 34% and
+every other document was under 25%. A document with no reading is not graded. To accept a repeat, write a ledger line
+with the word `*`, the word total of the reference and the word total now.
+
+The issue of a document that prints its text twice says so, also when the document loses words. After a rebaseline
+no run can show that the repeat is gone, so the issue stays open until a person closes it. A run that cannot
+read the document does not change this. A scan that grew by more than the limit while one of its pages cannot be
+read can hold a repeat on that page. Its issue stays open until every page is read, also when its lost words are back.
+That page can also hold the second copy itself. When the other pages show a repeat, the run therefore prints
+`UNREAD-SCAN <path> new text not confirmed` in place of `REPEATED`, and fails until a run reads the page or a
+ledger line accepts the repeat.
+
+#### A reference from before a rule
+
+The manifest of a reference names the rules that its lists serve in a `# grading <n>` line. A reference with no such line
+has no lists for the scans that only Tesseract reads, the numbers and the repeats. The run then prints one `NOTGRADED`
+line and grades the words as before. No difference from before the rules becomes an issue.
+
+- A green nightly run publishes its own lists, and the next run grades by every rule.
+- A red nightly run publishes no lists. The job `complete` then publishes the old reference again, with the same words
+  and the same commit, and puts the lists of the run in its folder `since/`. The next run compares the words with the old
+  lists, so every open issue stays open, and grades the newer rules against `since/`.
+- `complete` writes nothing when the reference serves every rule, and nothing after a run that failed as a whole.
+
+An issue names the commit of the reference as the last one without the loss. For a newer rule graded against `since/`,
+that commit can be older than the run that wrote `since/`.
+
+#### What the check does not see
+
+- The order of the text. A document whose halves change places passes.
+- A lost word of a scanned page in a PDF that has a text layer of 10 or more words: the layer is its reading.
+- A fault of Tesseract itself, because the extractor uses it too.
 
 #### Tokens
 
@@ -292,9 +395,10 @@ complete report grades each open group of the old reference against the words of
   words, and the documents that cannot be graded. A later run with the same result writes nothing.
 
 A document cannot be graded when the run did not read it, or when its group recorded no word list for it: a group filed
-before this rule, or a document that lost more words than its row lists. Such a group stays open until a person closes
-it with a reason. In a group filed before this rule, a document that failed to read and reads now cannot be graded
-either, and the comment says why. The findings artifact of each shard holds the word lists of the run for this grading.
+before this rule, or a document whose word list is too long for the text of the issue. Such a group stays open until a
+person closes it with a reason. In a group filed before this rule, a document that failed to read and reads now cannot
+be graded either, and the comment says why. The findings artifact of each shard holds the word lists of the run for
+this grading.
 
 #### Tokenizer version
 

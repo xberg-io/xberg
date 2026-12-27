@@ -14,7 +14,6 @@ const TWO_SCANS: &[u8] = include_bytes!(concat!(
 ));
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_rejected_read_records_its_page_failure_beside_a_retained_read() {
     use crate::core::config::{OcrQualityThresholds, OutputFormat};
     use crate::extraction::derive::derive_extraction_result;
@@ -22,8 +21,9 @@ async fn a_rejected_read_records_its_page_failure_beside_a_retained_read() {
     let floor = super::super::super::rendering::MIN_LEGIBLE_PROVEN_DPI;
     let mut page_failures = Vec::new();
     for (discard, final_dpi) in [(true, 300), (false, floor - 1)] {
-        let (_guard, calls) = observer(Reply::TextThenNoise { final_dpi });
-        let (mut config, mut ocr) = config(80 * 1024 * 1024, 80 * 1024 * 1024);
+        let (plugins, calls) = observer(Reply::TextThenNoise { final_dpi });
+        let (config, mut ocr) = config(80 * 1024 * 1024, 80 * 1024 * 1024);
+        let mut config = config.with_plugin_set(plugins);
         ocr.quality_thresholds = Some(OcrQualityThresholds {
             discard_suspected_ocr_noise: discard,
             ..Default::default()
@@ -50,7 +50,6 @@ async fn a_rejected_read_records_its_page_failure_beside_a_retained_read() {
         page_failures.push(
             document
                 .ocr_page_failures
-                .unwrap_or_default()
                 .into_iter()
                 .map(|failure| (failure.page, failure.recovered, failure.error))
                 .collect::<Vec<_>>(),
@@ -65,13 +64,13 @@ async fn a_rejected_read_records_its_page_failure_beside_a_retained_read() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_table_on_one_recovered_page_preserves_plain_list_spacing_on_the_other() {
     use crate::core::config::OutputFormat;
     use crate::extraction::derive::derive_extraction_result;
 
-    let (_guard, calls) = observer(Reply::TableThenList);
-    let (mut config, mut ocr) = config(80 * 1024 * 1024, 80 * 1024 * 1024);
+    let (plugins, calls) = observer(Reply::TableThenList);
+    let (config, mut ocr) = config(80 * 1024 * 1024, 80 * 1024 * 1024);
+    let mut config = config.with_plugin_set(plugins);
     config.output_format = OutputFormat::Plain;
     let default = extract_pages_with_per_page_pipeline(
         &bytes::Bytes::copy_from_slice(TWO_SCANS),
@@ -112,13 +111,13 @@ async fn a_table_on_one_recovered_page_preserves_plain_list_spacing_on_the_other
     for output in [&default, &explicit] {
         assert_eq!(output.tables.len(), 1);
         assert_eq!(output.tables[0].page_number, 1);
-        let pages = output.pages.as_ref().unwrap();
+        let pages = &output.pages;
         assert_eq!(pages.len(), 2);
         assert_eq!(pages[0].tables.len(), 1);
         assert_eq!(pages[0].tables[0].cells, output.tables[0].cells);
         assert!(pages[1].tables.is_empty());
     }
-    for (default, explicit) in default.pages.unwrap().iter().zip(explicit.pages.unwrap()) {
+    for (default, explicit) in default.pages.iter().zip(explicit.pages) {
         assert_eq!(explicit.page_number, default.page_number);
         assert_eq!(explicit.content, default.content);
     }
@@ -150,10 +149,10 @@ fn modified_source(rotation: bool) -> (Vec<u8>, xberg_native_pdf::PdfDocument) {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn complete_page_adoption_abstains_from_unmapped_insets_and_rotations() {
-    let (_guard, calls) = observer(Reply::Text);
+    let (plugins, calls) = observer(Reply::Text);
     let (config, ocr) = config(16_384, 16_384);
+    let config = config.with_plugin_set(plugins);
     for rotation in [false, true] {
         let (bytes, doc) = modified_source(rotation);
         assert!(
@@ -208,10 +207,10 @@ fn mixed_document() -> Vec<u8> {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_partial_stored_jpeg_recovery_records_the_unprojected_physical_page() {
-    let (_guard, calls) = observer(Reply::Text);
+    let (plugins, calls) = observer(Reply::Text);
     let (config, ocr) = config(16_384, 16_384);
+    let config = config.with_plugin_set(plugins);
     let bytes = mixed_document();
     let result = recover_pipeline_document_from_image_xobjects(
         Some(&bytes::Bytes::copy_from_slice(&bytes)),
@@ -237,11 +236,12 @@ async fn a_partial_stored_jpeg_recovery_records_the_unprojected_physical_page() 
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_public_partial_recovery_exposes_the_unrecovered_page_record() {
-    let (_guard, calls) = observer(Reply::Text);
+    let (plugins, calls) = observer(Reply::Text);
     let cap = usize::try_from(super::super::estimate_png_encode_page_peak_bytes(1, 1).unwrap()).unwrap() - 1;
-    let (mut config, mut ocr) = config(cap, cap);
+    let (config, mut ocr) = config(cap, cap);
+    let mut config = config.with_plugin_set(plugins);
+    ocr.backend_options = Some(serde_json::json!({"source_dpi":600}));
     ocr.pipeline = Some(
         serde_json::from_value(serde_json::json!({
             "stages":[{"backend":BACKEND,"priority":1}],"quality_thresholds":{"pipeline_min_quality":0.0}
@@ -266,19 +266,16 @@ async fn a_public_partial_recovery_exposes_the_unrecovered_page_record() {
         "unprojected page words are not adopted"
     );
     assert!(!calls.lock().unwrap().is_empty(), "actual backend transport must fire");
-    let failures = result.results[0]
-        .ocr_page_failures
-        .as_ref()
-        .expect("public typed failure surface");
+    let failures = result.results[0].ocr_page_failures.as_slice();
     assert_eq!(failures.len(), 1);
     assert_eq!((failures[0].page, failures[0].recovered), (2, false));
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn complete_page_adoption_never_discards_a_jpeg_mask() {
-    let (_guard, calls) = observer(Reply::Text);
+    let (plugins, calls) = observer(Reply::Text);
     let (config, ocr) = config(32 * 1024, 32 * 1024);
+    let config = config.with_plugin_set(plugins);
     let mut pdf = Document::load_mem(&complete_fixture().bytes).unwrap();
     let mask = pdf.add_object(Stream::new(
         dictionary! {

@@ -175,14 +175,17 @@ async fn pdf_preserves_single_split_plain_fallback_2361() {
     assert_private_output(&text, expected, &["Call", "today"]);
 }
 
+/// Runs `case` in a process of its own with a disk cache of its own.
 fn isolated_cache_case(case: &str) -> bool {
     const CHILD_CASE: &str = "XBERG_REDACTION_CACHE_TEST_CHILD";
     if std::env::var(CHILD_CASE).as_deref() == Ok(case) {
         return true;
     }
+    let cache_dir = tempfile::tempdir().expect("cache directory of the child");
     let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
         .args(["--exact", case, "--nocapture", "--color", "never"])
         .env(CHILD_CASE, case)
+        .env("XBERG_CACHE_DIR", cache_dir.path())
         .output()
         .expect("run the cache case in its own process");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -195,34 +198,20 @@ fn isolated_cache_case(case: &str) -> bool {
     false
 }
 
-struct CacheObserver(std::sync::Arc<std::sync::atomic::AtomicUsize>);
-
-impl xberg::plugins::Plugin for CacheObserver {
-    fn name(&self) -> &str {
-        "redaction-2361-cache-observer"
-    }
-}
-
-#[async_trait::async_trait]
-impl xberg::PostProcessor for CacheObserver {
-    async fn process(&self, _result: &mut ExtractedDocument, config: &ExtractionConfig) -> xberg::Result<()> {
-        if config.use_cache {
-            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        }
-        Ok(())
-    }
-
-    fn processing_stage(&self) -> xberg::ProcessingStage {
-        xberg::ProcessingStage::Middle
-    }
-}
-
-struct CacheRegistration;
-
-impl Drop for CacheRegistration {
-    fn drop(&mut self) {
-        let _ = xberg::unregister_post_processor("redaction-2361-cache-observer");
-    }
+/// The write time of every disk cache entry of `config`'s namespace. A second write of an entry
+/// moves its time, so an unchanged list after an extraction means the entry was served.
+fn cache_writes(config: &ExtractionConfig) -> Vec<(std::path::PathBuf, std::time::SystemTime)> {
+    let directory = std::path::PathBuf::from(std::env::var_os("XBERG_CACHE_DIR").expect("set by the parent"))
+        .join("extraction")
+        .join(config.cache_namespace.as_deref().expect("namespaced case"));
+    let mut writes: Vec<_> = std::fs::read_dir(directory)
+        .expect("the case writes to its namespace")
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "msgpack"))
+        .map(|entry| (entry.path(), entry.metadata().unwrap().modified().unwrap()))
+        .collect();
+    writes.sort();
+    writes
 }
 
 async fn cached_file(path: &std::path::Path, config: &ExtractionConfig) -> ExtractedDocument {
@@ -241,9 +230,6 @@ async fn cached_file_keeps_redaction_coverage_and_invalidates_changed_terms_2361
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("private.html");
     std::fs::write(&path, MIXED).unwrap();
-    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    xberg::register_post_processor(std::sync::Arc::new(CacheObserver(std::sync::Arc::clone(&calls)))).unwrap();
-    let _registration = CacheRegistration;
     let mut config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
         use_cache: true,
@@ -264,10 +250,16 @@ async fn cached_file_keeps_redaction_coverage_and_invalidates_changed_terms_2361
         }),
         ..Default::default()
     };
-    for expected in [1, 1] {
+    let mut first = Vec::new();
+    for _ in 0..2 {
         let result = cached_file(&path, &config).await;
         assert_eq!(normalized(&result.content), "[REDACTED] and [REDACTED] end");
-        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), expected);
+        let writes = cache_writes(&config);
+        assert_eq!(writes.len(), 1);
+        if !first.is_empty() {
+            assert_eq!(writes, first, "the second call is served from the cache");
+        }
+        first = writes;
     }
     config
         .redaction
@@ -275,10 +267,16 @@ async fn cached_file_keeps_redaction_coverage_and_invalidates_changed_terms_2361
         .unwrap()
         .custom_terms
         .push(RedactionTerm::labeled("private", "end"));
-    for expected in [2, 2] {
+    let mut changed = Vec::new();
+    for _ in 0..2 {
         let result = cached_file(&path, &config).await;
         assert_eq!(normalized(&result.content), "[REDACTED] and [REDACTED] [REDACTED]");
-        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), expected);
+        let writes = cache_writes(&config);
+        assert_eq!(writes.len(), 2, "changed terms are a new entry");
+        if !changed.is_empty() {
+            assert_eq!(writes, changed, "the second call is served from the cache");
+        }
+        changed = writes;
     }
 }
 
@@ -444,9 +442,6 @@ async fn html_cache_hits_keep_verified_redaction_and_changed_term_invalidation_2
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("private.html");
     std::fs::write(&path, MIXED).unwrap();
-    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    xberg::register_post_processor(std::sync::Arc::new(CacheObserver(std::sync::Arc::clone(&calls)))).unwrap();
-    let _registration = CacheRegistration;
     let mut config = ExtractionConfig {
         output_format: OutputFormat::Html,
         use_cache: true,
@@ -466,11 +461,17 @@ async fn html_cache_hits_keep_verified_redaction_and_changed_term_invalidation_2
         }),
         ..Default::default()
     };
-    for expected in [1, 1] {
+    let mut first = Vec::new();
+    for _ in 0..2 {
         let result = cached_file(&path, &config).await;
         assert_eq!(result.metadata.output_format.as_deref(), Some("html"));
         assert_eq!(parsed_text(&result).await, "[REDACTED] and [REDACTED] end");
-        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), expected);
+        let writes = cache_writes(&config);
+        assert_eq!(writes.len(), 1);
+        if !first.is_empty() {
+            assert_eq!(writes, first, "the second call is served from the cache");
+        }
+        first = writes;
     }
     config
         .redaction
@@ -478,9 +479,15 @@ async fn html_cache_hits_keep_verified_redaction_and_changed_term_invalidation_2
         .unwrap()
         .custom_terms
         .push(RedactionTerm::labeled("person", "end"));
-    for expected in [2, 2] {
+    let mut changed = Vec::new();
+    for _ in 0..2 {
         let result = cached_file(&path, &config).await;
         assert_eq!(parsed_text(&result).await, "[REDACTED] and [REDACTED] [REDACTED]");
-        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), expected);
+        let writes = cache_writes(&config);
+        assert_eq!(writes.len(), 2, "changed terms are a new entry");
+        if !changed.is_empty() {
+            assert_eq!(writes, changed, "the second call is served from the cache");
+        }
+        changed = writes;
     }
 }

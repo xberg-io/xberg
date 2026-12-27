@@ -1,3 +1,3 @@
 ```bash title="Bash"
-xberg extract scanned.pdf --ocr true
+xberg extract scanned.pdf --ocr
 ```

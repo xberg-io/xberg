@@ -18,7 +18,9 @@ from surrealdb_xberg._base import (
     AsyncSurrealQueryable,
     BaseIngester,
     _content_hash,
+    _execute,
     _execute_insert,
+    _latest_per_source,
     _map_result_to_doc,
 )
 from surrealdb_xberg.schema import build_pipeline_schema
@@ -91,7 +93,7 @@ class DocumentPipeline(BaseIngester):
 
         ``ExtractionConfig`` and ``ChunkingConfig`` are frozen dataclasses. If
         the user provided a config with a ``ChunkingConfig``, its chunking
-        parameters (``max_characters``, ``overlap``, ``preset``) are preserved
+        parameters (``max_size``, ``overlap``, ``preset``) are preserved
         and only the embedding configuration is replaced. Returns a new
         ``ExtractionConfig``; the caller's original object, if any, is not
         mutated.
@@ -227,13 +229,35 @@ class DocumentPipeline(BaseIngester):
                 context=context,
             )
 
+    async def _delete_documents(self, ids: list[RecordID]) -> None:
+        """Delete document rows and their chunks."""
+        await _execute(
+            self._client,
+            f"DELETE {self._chunk_table} WHERE document IN $ids",
+            {"ids": ids},
+            context="chunk removal",
+        )
+        await super()._delete_documents(ids)
+
+    async def _stored_ids(self, ids: list[RecordID]) -> list[RecordID]:
+        """Return the IDs among ``ids`` that exist in the documents table."""
+        result = await _execute(
+            self._client,
+            f"SELECT VALUE id FROM {self._table} WHERE id IN $ids",  # noqa: S608
+            {"ids": ids},
+            context="document lookup",
+        )
+        return result if isinstance(result, list) else []
+
     async def _ingest_batch(self, documents: list[tuple[ExtractedDocument, str]]) -> None:
         """Store documents then their chunks, both batched and idempotent.
 
         Document rows are collected and inserted together; chunk rows across all
         documents are collected and inserted in ``insert_batch_size`` batches.
         Deterministic record IDs plus ``INSERT IGNORE`` keep the pipeline
-        idempotent and resilient to partial failures.
+        idempotent and resilient to partial failures. A stored document whose
+        source now has different content is replaced along with its chunks, and
+        chunks are inserted only for documents that exist after the insert.
 
         Args:
             documents: ``(document, source)`` pairs to persist.
@@ -241,6 +265,9 @@ class DocumentPipeline(BaseIngester):
         """
         if not documents:
             return
+
+        documents = _latest_per_source(documents)
+        await self._remove_replaced(documents)
 
         doc_rows: list[dict] = []
         chunk_rows: list[ChunkRecord] = []
@@ -251,6 +278,9 @@ class DocumentPipeline(BaseIngester):
             chunk_rows.extend(self._build_chunk_records(document, doc["id"], content_hash))
 
         await self._insert_batched(self._table, doc_rows, context="document insertion")
+        if chunk_rows:
+            stored = await self._stored_ids([row["id"] for row in doc_rows])
+            chunk_rows = [row for row in chunk_rows if row["document"] in stored]
         if chunk_rows:
             await self._insert_batched(self._chunk_table, chunk_rows, context="chunk insertion")
 

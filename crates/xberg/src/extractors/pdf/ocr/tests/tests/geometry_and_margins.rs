@@ -141,7 +141,7 @@ fn undo_upright_raster_correction_maps_ocr_element_geometry() {
     use crate::types::ocr_elements::{OcrBoundingGeometry, OcrElement};
 
     let mut result = crate::types::ExtractedDocument {
-        ocr_elements: Some(vec![
+        ocr_elements: vec![
             OcrElement {
                 geometry: OcrBoundingGeometry::Rectangle {
                     left: 10,
@@ -160,13 +160,13 @@ fn undo_upright_raster_correction_maps_ocr_element_geometry() {
                 },
                 ..Default::default()
             },
-        ]),
+        ],
         ..Default::default()
     };
 
     undo_upright_raster_correction(&mut result, 90, 200, 100);
 
-    let elements = result.ocr_elements.expect("ocr_elements must survive the correction");
+    let elements = result.ocr_elements;
     assert_eq!(
         elements[0].geometry,
         OcrBoundingGeometry::Rectangle {
@@ -478,6 +478,7 @@ fn apply_ocr_text_list_fallback_classifies_unclassified_numbered_and_bulleted_pa
         ocr_paragraph("2. Land Use: Live/Work Townhomes"),
         ocr_paragraph("- a dash-bulleted item"),
         ocr_paragraph("• a bullet-marked item"),
+        ocr_paragraph("54. 529"),
     ];
 
     apply_ocr_text_list_fallback(&mut paragraphs);
@@ -486,6 +487,7 @@ fn apply_ocr_text_list_fallback_classifies_unclassified_numbered_and_bulleted_pa
     assert!(paragraphs[1].is_list_item, "numbered marker '2.' must be recovered");
     assert!(paragraphs[2].is_list_item, "dash marker '- ' must be recovered");
     assert!(paragraphs[3].is_list_item, "bullet marker must be recovered");
+    assert!(!paragraphs[4].is_list_item, "a number of a table is no list item");
 }
 
 /// A GENUINE numbered-section heading is left untouched even though it shares
@@ -946,11 +948,8 @@ fn test_multi_page_garbage_threshold_routes_only_failing_page() {
     use crate::types::PageBoundary;
 
     let thresholds = t();
-    let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars);
-    let first_page = format!(
-        "This first page contains reliable searchable measurements and explanatory text. \
-             The native layer remains useful despite a few replacement characters {garbage}."
-    );
+    let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars * 8);
+    let first_page = format!("Page one heading {garbage} end");
     let second_page = "This second page contains reliable searchable measurements and explanatory text. \
                            Its native text layer should remain untouched by OCR.";
     let text = format!("{first_page}{second_page}");
@@ -988,7 +987,7 @@ fn test_multi_page_garbage_threshold_routes_only_failing_page() {
 #[test]
 fn test_multi_page_garbage_threshold_without_boundaries_uses_aggregate_fallback() {
     let thresholds = t();
-    let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars);
+    let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars * 64);
     let text = format!(
         "This multi-page document contains reliable searchable measurements and explanatory text. \
              Its replacement characters still require aggregate fallback without page boundaries {garbage}."
@@ -1007,7 +1006,7 @@ fn test_multi_page_garbage_threshold_with_invalid_boundaries_uses_aggregate_fall
     use crate::types::PageBoundary;
 
     let thresholds = t();
-    let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars);
+    let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars * 64);
     let text = format!(
         "This multi-page document contains reliable searchable measurements and explanatory text. \
              Its replacement characters still require aggregate fallback with stale boundaries {garbage}."
@@ -1034,7 +1033,7 @@ fn test_multi_page_garbage_threshold_with_invalid_boundaries_uses_aggregate_fall
 
 #[cfg(feature = "ocr")]
 #[test]
-fn test_multi_page_garbage_threshold_outside_boundaries_uses_aggregate_fallback() {
+fn test_multi_page_garbage_threshold_outside_boundaries_keeps_readable_pages() {
     use crate::types::PageBoundary;
 
     let thresholds = t();
@@ -1057,8 +1056,11 @@ fn test_multi_page_garbage_threshold_outside_boundaries_uses_aggregate_fallback(
 
     let decision = evaluate_per_page_ocr(&text, Some(&boundaries), Some(2), &thresholds);
 
-    assert!(decision.fallback);
-    assert!(decision.whole_doc_failure);
+    assert!(
+        !decision.fallback,
+        "a few markers between readable pages do not replace their text"
+    );
+    assert!(!decision.whole_doc_failure);
     assert!(decision.failing_pages.is_empty());
 }
 

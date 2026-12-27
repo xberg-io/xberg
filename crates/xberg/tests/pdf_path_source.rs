@@ -89,7 +89,7 @@ async fn small_and_large_pdf_paths_preserve_native_text_and_page_limit() {
             panic!("expected one document");
         };
         assert_eq!(document.content.trim(), "Path source");
-        let [page] = document.pages.as_deref().unwrap() else {
+        let [page] = document.pages.as_slice() else {
             panic!("expected one page");
         };
         assert_eq!(page.content.trim(), "Path source");
@@ -178,7 +178,7 @@ async fn pdf_path_with_embedded_files_keeps_attachment_discovery() {
         panic!("expected one PDF");
     };
     assert_eq!(document.content.trim(), "Path source");
-    let [child] = document.children.as_deref().unwrap() else {
+    let [child] = document.children.as_slice() else {
         panic!("expected one attachment");
     };
     assert_eq!(child.path, "attachment.txt");

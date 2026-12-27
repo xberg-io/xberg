@@ -5,9 +5,9 @@
 //! whose clock cannot be paused, so these tests run the body behind the hop.
 
 use super::*;
-use crate::core::config::{OcrConfig, PageConfig, RenderAdmissionDecision, RenderAdmissionHook};
+use crate::core::config::{ExtractionRuntime, OcrConfig, PageConfig, RenderAdmissionDecision, RenderAdmissionHook};
 use crate::core::extractor::time_limit::PARTIAL_RESULT_GRACE;
-use crate::plugins::registry::with_test_ocr_backend;
+use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;
 use std::future::Future;
@@ -247,8 +247,11 @@ fn held_render_config(hook: RenderAdmissionHook) -> ExtractionConfig {
             extract_pages: true,
             ..Default::default()
         }),
-        extraction_timeout_secs: Some(LIMIT.as_secs()),
-        render_admission_hook: Some(hook),
+        extraction_timeout_secs: LIMIT.as_secs(),
+        runtime: ExtractionRuntime {
+            render_admission_hook: Some(hook),
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
@@ -282,7 +285,7 @@ fn a_render_slower_than_the_time_limit_returns_the_text_layer() {
         let config = held_render_config(hook);
         let engine = Engine::builder().build();
         let input = ExtractInput::from_bytes(symbol_layer_page(), "application/pdf", None);
-        let call = engine.extract_on_current_stack(ExtractInputWithOptions::new(input), &config);
+        let call = engine.extract_on_current_stack(input, &config);
 
         let result = run(end_the_limit_when(end, render.started.take().unwrap(), call));
 
@@ -333,32 +336,29 @@ impl OcrBackend for Held {
     }
 }
 
-fn backend_config(limit: Duration) -> ExtractionConfig {
+fn backend_config(limit: Duration, backend: Arc<dyn OcrBackend>) -> ExtractionConfig {
     ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: BACKEND.to_owned(),
             ..Default::default()
         }),
         use_cache: false,
-        extraction_timeout_secs: Some(limit.as_secs()),
+        extraction_timeout_secs: limit.as_secs(),
         ..Default::default()
     }
+    .with_plugin_set(PluginSet::with_only_ocr_backend(backend))
 }
 
 /// Extracts `pdf` with a time limit that ends while the backend holds its first read.
 fn extract_past_the_limit(pdf: Vec<u8>) -> ExtractionResult {
     let (start, started) = oneshot::channel();
     let start = Arc::new(Held(Mutex::new(Some(start))));
-    let config = backend_config(LIMIT);
+    let config = backend_config(LIMIT, start.clone());
     let engine = Engine::builder().build();
-    let input = ExtractInputWithOptions::new(ExtractInput::from_bytes(pdf, "application/pdf", None));
+    let input = ExtractInput::from_bytes(pdf, "application/pdf", None);
     let call = engine.extract_on_current_stack(input, &config);
-    let backend: Arc<dyn OcrBackend> = start.clone();
 
-    let result = run(with_test_ocr_backend(
-        backend,
-        end_the_limit_when(End::OfTheGrace, started, call),
-    ));
+    let result = run(end_the_limit_when(End::OfTheGrace, started, call));
 
     assert!(start.0.lock().unwrap().is_none(), "no page went to OCR: {result:?}");
     let result = result.expect("the time limit is not an error for the native text");
@@ -460,18 +460,16 @@ mod optional_checks {
         let input = ExtractInput::from_bytes(document(&pages), "application/pdf", None);
         let token = crate::cancellation::CancellationToken::new();
         let config = ExtractionConfig {
-            cancel_token: Some(token.clone()),
-            ..backend_config(DOCUMENT_LIMIT)
+            runtime: ExtractionRuntime::with_token(token.clone()),
+            ..backend_config(DOCUMENT_LIMIT, Arc::new(Steady))
         };
         let engine = Engine::builder().build();
 
-        let result = run(with_test_ocr_backend(Arc::new(Steady), async {
+        let result = run(async {
             token.set_job_limit(JOB);
             pass(JOB_USED).await;
-            engine
-                .extract_on_current_stack(ExtractInputWithOptions::new(input), &config)
-                .await
-        }))
+            engine.extract_on_current_stack(input, &config).await
+        })
         .expect("the time limit is not an error");
 
         assert!(JOB - JOB_USED + MINUTE < DOCUMENT_LIMIT, "the job ends first");

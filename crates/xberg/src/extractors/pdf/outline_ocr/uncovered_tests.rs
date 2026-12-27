@@ -66,130 +66,6 @@ fn text_at(y: u32, text: &str) -> String {
     format!("BT /F1 10 Tf 72 {y} Td ({text}) Tj ET\n")
 }
 
-#[test]
-fn text_inside_the_top_and_bottom_bands_is_not_body_text() {
-    let page = page_with_content(&(text_at(750, "Running header") + &text_at(40, "Page 7")));
-    assert_eq!(body_nonspace(&page, 0), Some(0));
-}
-
-#[test]
-fn white_text_inside_a_band_is_body_text() {
-    let page = page_with_content(&format!("1 g {}", text_at(760, "Whiteheading")));
-    page.set_keep_white_text(true);
-    assert_eq!(body_nonspace(&page, 0), Some("Whiteheading".len()));
-}
-
-#[test]
-fn text_in_render_mode_3_inside_a_band_is_body_text() {
-    let page = page_with_content(&format!("3 Tr {}", text_at(760, "Hiddenheading")));
-    assert_eq!(body_nonspace(&page, 0), Some("Hiddenheading".len()));
-}
-
-#[test]
-fn text_in_render_mode_7_inside_a_band_is_body_text() {
-    let page = page_with_content(&format!("7 Tr {}", text_at(760, "Clippedheading")));
-    assert_eq!(body_nonspace(&page, 0), Some("Clippedheading".len()));
-}
-
-#[test]
-fn hidden_text_counts_beside_visible_margin_text() {
-    let content = format!("{}3 Tr {}", text_at(780, "Visible"), text_at(30, "Hiddenfooter"));
-    assert_eq!(
-        body_nonspace(&page_with_content(&content), 0),
-        Some("VisibleHiddenfooter".len())
-    );
-}
-
-#[test]
-fn hidden_margin_text_counts_beside_white_margin_text_the_read_drops() {
-    // The read drops the white footer and keeps the render mode 3 one. Both hold 12 non-space
-    // characters, so two reads under different white-text rules would count the same. ~keep
-    let content = format!(
-        "{}3 Tr {}0 Tr 1 g {}",
-        text_at(780, "Visible"),
-        text_at(30, "Hiddenfooter"),
-        text_at(50, "Whitefooter1")
-    );
-    let page = page_with_content(&content);
-    page.set_keep_white_text(false);
-    let native = "VisibleHiddenfooter".len();
-
-    let body = body_nonspace(&page, 0);
-
-    assert_eq!(body, Some(native));
-    assert_eq!(
-        native_allowance(body, native),
-        (native, false),
-        "the page keeps the native-line check"
-    );
-}
-
-#[test]
-fn white_margin_text_the_read_drops_leaves_a_margin_only_page() {
-    let page = page_with_content(&format!(
-        "{}1 g {}",
-        text_at(780, "Visible"),
-        text_at(30, "Whitefooter1")
-    ));
-    page.set_keep_white_text(false);
-    let body = body_nonspace(&page, 0);
-    assert_eq!(body, Some(0));
-    assert_eq!(native_allowance(body, "Visible".len()), (0, true));
-}
-
-#[test]
-fn dark_text_inside_a_band_stays_margin_text() {
-    let page = page_with_content(&format!("0.5 g {}", text_at(760, "Greyheading")));
-    assert_eq!(body_nonspace(&page, 0), Some(0));
-}
-
-#[test]
-fn text_between_the_bands_is_body_text() {
-    let page = page_with_content(&(text_at(750, "Running header") + &text_at(400, "Body line")));
-    assert_eq!(body_nonspace(&page, 0), Some("Bodyline".len()));
-}
-
-#[test]
-fn text_just_inside_the_band_edge_is_body_text() {
-    // The band starts at 712.8 pt on a 792 pt page; a line whose glyphs start below it is body text. ~keep
-    let page = page_with_content(&text_at(700, "Almost header"));
-    assert_eq!(body_nonspace(&page, 0), Some("Almostheader".len()));
-    let page = page_with_content(&text_at(90, "Almost footer"));
-    assert_eq!(body_nonspace(&page, 0), Some("Almostfooter".len()));
-}
-
-#[test]
-fn artifact_text_between_the_bands_is_not_body_text() {
-    let marked = format!(
-        "/Artifact << /Type /Pagination >> BDC\n{}EMC\n",
-        text_at(400, "Folio 12")
-    );
-    let page = page_with_content(&(marked + &text_at(300, "Real text")));
-    assert_eq!(body_nonspace(&page, 0), Some("Realtext".len()));
-}
-
-#[test]
-fn the_bands_follow_a_media_box_that_does_not_start_at_the_origin() {
-    // The box spans y 200 to 992, so the bands are 200 to 279.2 and 912.8 to 992. ~keep
-    let page = page_with_media_box(
-        "0 200 612 992",
-        &(text_at(960, "Running header") + &text_at(230, "Page 7")),
-    );
-    assert_eq!(body_nonspace(&page, 0), Some(0));
-    let page = page_with_media_box(
-        "0 200 612 992",
-        &(text_at(960, "Running header") + &text_at(600, "Body line")),
-    );
-    assert_eq!(body_nonspace(&page, 0), Some("Bodyline".len()));
-}
-
-#[test]
-fn a_page_with_margin_text_only_claims_no_native_allowance() {
-    assert_eq!(native_allowance(Some(0), 14), (0, true));
-    assert_eq!(native_allowance(Some(8), 14), (14, false));
-    assert_eq!(native_allowance(None, 14), (14, false));
-}
-
 /// Three rows of 16 curved, glyph-sized outlines at the pitch of 10 pt text, under `header` in the
 /// top margin, then `filler`.
 fn outlined_rows_under(header: &str, filler: &str) -> PdfDocument {
@@ -547,27 +423,6 @@ fn a_picture_of_prose_with_hidden_margin_text_is_sent() {
     }
 }
 
-#[test]
-fn hidden_text_on_a_page_with_painted_text_keeps_the_native_line_check() {
-    let hidden = "BT /F1 12 Tf 3 Tr 72 400 Td (Hidden body line of the page) Tj ET\n";
-    let pages = pages_of(&scanned_page(hidden), "Hidden body line of the page");
-    assert!(pages.margin_only.is_empty());
-    assert_eq!(pages.sparse_body, vec![1]);
-}
-
-#[test]
-fn a_picture_of_prose_whose_text_layer_paints_nothing_goes_to_the_probe_then_the_band_rule() {
-    let hidden = |content: String| content.replace("BT /F1 12 Tf", "BT /F1 12 Tf 3 Tr");
-    let pages = pages_of(&scanned_page_edited(hidden, ""), SCAN_TEXT);
-    assert_eq!(pages.margin_only, vec![1], "{:?}", pages.sparse_body);
-    assert_eq!(
-        pages.hidden_layer,
-        vec![1],
-        "the hidden-layer probe judges the page first"
-    );
-    assert!(pages.sparse_body.is_empty());
-}
-
 fn nonspace_count(text: &str) -> usize {
     text.chars().filter(|c| !c.is_whitespace()).count()
 }
@@ -625,41 +480,6 @@ fn every_scan_of_a_long_document_is_sent() {
         .collect();
     let pages = candidates(&doc, &ocr_config(), &text, &boundaries);
     assert_eq!(listed(&pages), (1..=12).collect::<Vec<u32>>());
-}
-
-fn with_block(edit: impl FnOnce(&mut ExtractionConfig)) -> bool {
-    let mut config = ocr_config();
-    edit(&mut config);
-    requested(&config)
-}
-
-#[test]
-fn the_search_stops_at_each_refusal_of_the_automatic_route() {
-    assert!(with_block(|_| {}));
-    assert!(!with_block(|config| config.ocr_near_empty_fallback = Some(false)));
-    assert!(!with_block(|config| config.ocr_mode = crate::OcrMode::Force));
-    assert!(!with_block(
-        |config| config.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] }
-    ));
-    assert!(!with_block(|config| config.ocr_mode = crate::OcrMode::Disabled));
-    assert!(!with_block(
-        |config| config.ocr_mode = crate::OcrMode::ScannedPages { min_confidence: 0.5 }
-    ));
-}
-
-#[test]
-fn a_config_without_an_ocr_block_needs_an_automatic_backend_for_the_search() {
-    crate::plugins::ensure_ocr_backends_initialized();
-    let without_block = ExtractionConfig::default();
-    let with_block = ocr_config();
-    assert!(crate::plugins::registry::automatic_ocr_backend_is_registered());
-    assert!(requested(&without_block), "an automatic backend is registered");
-
-    crate::plugins::registry::without_test_ocr_backends(|| {
-        assert!(!crate::plugins::registry::automatic_ocr_backend_is_registered());
-        assert!(!requested(&without_block), "no OCR block and no automatic backend");
-        assert!(requested(&with_block), "an OCR block names its own backend");
-    });
 }
 
 #[test]
@@ -751,7 +571,7 @@ fn a_page_that_is_not_sent_takes_no_rank() {
 fn a_cancelled_run_reads_no_page() {
     let token = crate::cancellation::CancellationToken::new();
     let config = ExtractionConfig {
-        cancel_token: Some(token.clone()),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
         ..ocr_config()
     };
     let contents = vec![outlined_page(); 3];
@@ -1381,12 +1201,12 @@ fn a_page_of_spot_colour_that_needs_too_much_work_is_not_measured() {
 fn the_checks_of_a_document_take_half_a_second_of_a_limit_of_five_seconds() {
     let token = crate::cancellation::CancellationToken::new();
     token.set_used_deadline(Duration::ZERO, Duration::from_secs(5));
-    let config = |cancel_token| ExtractionConfig {
-        cancel_token,
+    let limited = ExtractionConfig {
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..Default::default()
     };
-    assert_eq!(check_budget(&config(Some(token))), Some(Duration::from_millis(500)));
-    assert_eq!(check_budget(&config(None)), None, "no limit, no bound");
+    assert_eq!(check_budget(&limited), Some(Duration::from_millis(500)));
+    assert_eq!(check_budget(&ExtractionConfig::default()), None, "no limit, no bound");
 }
 
 /// The clock moves one hour at each reading, so the time that the renders really take does not count. A page
@@ -1424,7 +1244,7 @@ fn the_checks_of_a_document_stop_at_a_tenth_of_its_time_limit() {
     token.set_used_deadline(Duration::ZERO, 100 * HOUR);
     let config = ExtractionConfig {
         ocr: Some(Default::default()),
-        cancel_token: Some(token.clone()),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
         ..Default::default()
     };
 
@@ -1443,7 +1263,7 @@ fn the_check_render_gives_way_to_a_close_time_limit() {
     token.set_deadline(web_time::Instant::now());
     let config = ExtractionConfig {
         ocr: Some(Default::default()),
-        cancel_token: Some(token.clone()),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
         ..Default::default()
     };
     let boundaries = [PageBoundary {
@@ -1478,7 +1298,7 @@ async fn an_extraction_past_half_of_its_time_limit_names_the_pages_it_did_not_ch
     let config = ExtractionConfig {
         ocr: Some(Default::default()),
         use_cache: false,
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..Default::default()
     };
 

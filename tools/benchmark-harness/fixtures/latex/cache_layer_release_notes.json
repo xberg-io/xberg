@@ -5,7 +5,8 @@
 	"expected_frameworks": ["xberg"],
 	"metadata": {
 		"description": "Cache layer release notes with metrics table and migration steps",
-		"category": "markup"
+		"category": "markup",
+		"role": "eval"
 	},
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/tex/cache_layer_release_notes.txt",

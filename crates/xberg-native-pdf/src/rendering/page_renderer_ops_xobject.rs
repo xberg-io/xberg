@@ -19,7 +19,7 @@ impl PageRenderer {
         if st.excluded_layer_depth == 0 {
             let gs_clone = st.gs_stack.current().clone();
             let transform = combine_transforms(base_transform, &gs_clone.ctm);
-            let clip = st.clip_stack.last().and_then(|c| c.as_deref());
+            let clip = st.clip.as_deref();
             tracing::trace!("Do: rendering XObject '{}'", name);
             let (is_form, group_boundary) = self.xobject_kind(name, resources, doc).unwrap_or_default();
             let _workspaces = self.reserve_do_workspaces(pixmap, &gs_clone, is_form, group_boundary)?;
@@ -161,7 +161,7 @@ impl PageRenderer {
         if st.excluded_layer_depth == 0 {
             let gs_clone = st.gs_stack.current().clone();
             let transform = combine_transforms(base_transform, &gs_clone.ctm);
-            let clip = st.clip_stack.last().and_then(|c| c.as_deref());
+            let clip = st.clip.as_deref();
             let expanded = crate::extractors::images::expand_inline_image_dict(dict.clone());
             let is_image_mask = expanded
                 .get("ImageMask")
@@ -212,7 +212,8 @@ impl PageRenderer {
             .flatten();
         let backdrop_alpha = self.own_colour_backdrop_alpha(pixmap, gs_clone, own_colour);
         if let Err(error) = self.render_image(pixmap, synthetic, None, transform, doc, clip, None, None, gs_clone) {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
+                operation = "render_image",
                 error_code = error.telemetry_code(),
                 error_offset = ?error.telemetry_offset(),
                 "skipping unrenderable inline image"
@@ -290,7 +291,8 @@ impl PageRenderer {
             spliced.as_ref().unwrap_or(gs_clone),
             (base_transform, resources),
         ) {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
+                operation = "render_image",
                 error_code = error.telemetry_code(),
                 error_offset = ?error.telemetry_offset(),
                 "skipping unrenderable inline ImageMask"
@@ -341,7 +343,7 @@ impl PageRenderer {
                 gs_clone.fill_spot_inks.clear();
             }
             let transform = combine_transforms(base_transform, &gs_clone.ctm);
-            let clip = st.clip_stack.last().and_then(|c| c.as_deref());
+            let clip = st.clip.as_deref();
             // §11.4.7 + §11.7.4 + §11.4 cycle: shading is a fill-side paint, so the snapshot/apply
             // cadence mirrors the path-Fill arm. The shading's per-pixel colour comes from the
             // gradient interpolator, not the current colour, so the fill colour is no source for

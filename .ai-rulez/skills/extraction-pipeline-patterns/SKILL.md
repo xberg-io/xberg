@@ -39,9 +39,9 @@ The full-registry counts are verified against published claims by
    `detect_mime_type_from_bytes`; validate against `SUPPORTED_MIME_TYPES`.
 2. **Route** — registry returns the highest-`priority()` extractor registered for that MIME.
 3. **Extract** — the extractor produces an `InternalDocument`.
-4. **Post-process** — `core::pipeline::run_pipeline(doc, config)` (async) or
-   `run_pipeline_sync` (WASM) runs validators, quality processing, chunking and hooks, and
-   returns `ExtractedDocument`. Every extraction path goes through it.
+4. **Post-process** — `core::pipeline::run_pipeline(doc, config)` (async, on every target)
+   runs validators, quality processing, chunking and hooks, and returns `ExtractedDocument`.
+   Every extraction path goes through it.
 
 ## Extractor modules
 
@@ -74,16 +74,16 @@ chain. A successful fallback records an `extractor-fallback` processing warning.
 ## Cache and concurrency
 
 - Extraction keys are `<cache_version_tag>-<content_hash>-<config_hash>`, never path-based.
-  The tag hashes `CARGO_PKG_VERSION`, `CACHE_SCHEMA_VERSION`, `env!("XBERG_BUILD_ID")` and the
-  debug/release bit (`cache/version.rs`); `XBERG_BUILD_ID` is the commit SHA plus a hash of any
-  uncommitted diff (`build.rs`), so it IS a build fingerprint.
-- Two builds from different commits therefore get different entries with no schema bump needed.
-  The exception is a build that cannot reach git metadata and gets `XBERG_BUILD_ID = ""` -- a
-  crates.io/docs.rs tarball (safe: immutable source per version) or a Docker build (`.dockerignore`
-  excludes `**/.git/`, and nothing passes the `--build-arg` escape hatch). Bump
-  `CACHE_SCHEMA_VERSION` when behavior can change and those builds must not collide. For A/B or
-  revert checks, disable the cache or export distinct `XBERG_BUILD_ID` values per arm, so the
-  experiment cannot replay the control.
+  The tag hashes `CARGO_PKG_VERSION`, the source hashes of `xberg` and of the linked workspace
+  crates, `env!("XBERG_BUILD_ID")`, the feature set and the debug/release bit (`cache/version.rs`,
+  ADR 0120).
+- A source edit retires older entries with no manual step, in git, Docker, vendored and published
+  builds alike. A new workspace crate that shapes output needs its own copy of `source_hash.rs`, a
+  `SOURCE_HASH` constant and an entry in `LINKED_SOURCE_HASHES`.
+- Third-party dependency versions are only covered by `XBERG_BUILD_ID`, the commit SHA plus a hash
+  of any uncommitted diff (`build.rs`), which is `""` without git or the override. For A/B or revert
+  checks across dependency versions there, disable the cache or export distinct `XBERG_BUILD_ID`
+  values per arm.
 - Configuration that affects output belongs in the config hash. Check the cache before
   extraction so a hit skips processing.
 - Default batch concurrency uses host CPU count capped by any detected Linux cgroup quota via
@@ -102,13 +102,13 @@ registration order. Register above 50 to override a built-in. See
 
 All features live in `crates/xberg/Cargo.toml`; there is no `FEATURE_MATRIX.md`.
 
-| Group | Features |
-| --- | --- |
-| OCR | `ocr`, `ocr-wasm`, `paddle-ocr`, `paddle-ocr-tract`, `sceptre-ocr`, `candle-vlm-ocr` |
-| Formats | `pdf`, `office`, `excel`, `html`, `xml`, `email`, `archives`, and format-specific flags |
-| AI/ML | `embeddings`, `static-embeddings`, layout, keywords, language detection, and NER flags |
-| Server | `api` (Axum), `mcp`, `otel`, `prometheus`, `tokio-runtime` |
-| Aggregates | `formats`, `analysis`, `services`, `full`, and platform target groups |
+| Group      | Features                                                                                |
+| ---------- | --------------------------------------------------------------------------------------- |
+| OCR        | `ocr`, `ocr-wasm`, `paddle-ocr`, `paddle-ocr-tract`, `sceptre-ocr`, `candle-vlm-ocr`    |
+| Formats    | `pdf`, `office`, `excel`, `html`, `xml`, `email`, `archives`, and format-specific flags |
+| AI/ML      | `embeddings`, `static-embeddings`, layout, keywords, language detection, and NER flags  |
+| Server     | `api` (Axum), `mcp`, `otel`, `prometheus`, `tokio-runtime`                              |
+| Aggregates | `formats`, `analysis`, `services`, `full`, and platform target groups                   |
 
 Bindings are separate crates, not features of `crates/xberg`. The one mutually-exclusive pair
 is `ort-bundled` / `ort-dynamic`. WASM excludes ORT-backed `embeddings`, but **does** carry

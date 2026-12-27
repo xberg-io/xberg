@@ -130,7 +130,9 @@ V dΦ = dz = z + C (31) Q<sub>0</sub> − B<sub>0</sub> <sup>2</sup>Φ<sup>2</su
 
 The left hand side of (31) can be solved by a combination of integration by partial fractions and substitution. After applying both methods, (31) becomes V √ √ √ (ln |B<sub>0</sub>Φ + Q<sub>0</sub>| − ln |B<sub>0</sub>Φ − Q<sub>0</sub>|) = z + C
 
-2B<sub>0</sub> Q<sub>0</sub> (32) Then, √ √ B<sub>0</sub>Φ + Q<sub>0</sub>
+2B<sub>0</sub> Q<sub>0</sub> (32)
+
+Then, √ √ B<sub>0</sub>Φ + Q<sub>0</sub>
 
 $2B_{0} Q_{0} ln √ = (z + C) B_{0}Φ − Q_{0} V$ √ √
 

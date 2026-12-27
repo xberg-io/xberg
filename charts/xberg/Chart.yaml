@@ -3,10 +3,10 @@ name: xberg
 description: >-
   A Helm chart for Xberg — polyglot document intelligence framework with
   a Rust core. Extract text, metadata, images, and structured information from
-  PDFs, Office documents, images, and 116 formats.
+  PDFs, Office documents, images, and 134 formats.
 type: application
-version: 2.0.0
-appVersion: "2.0.0"
+version: 2.0.0-rc.1
+appVersion: "2.0.0-rc.1"
 home: https://xberg.io
 sources:
   - https://github.com/xberg-io/xberg
@@ -27,7 +27,7 @@ icon: https://cdn.jsdelivr.net/gh/xberg-io/assets@v1/favicon/android-chrome-512x
 annotations:
   artifacthub.io/license: MIT
   artifacthub.io/provider: Kreuzberg, Inc.
-  artifacthub.io/prerelease: "false"
+  artifacthub.io/prerelease: "true"
   artifacthub.io/category: integration-delivery
   artifacthub.io/links: |
     - name: Homepage
@@ -40,9 +40,9 @@ annotations:
       url: https://github.com/xberg-io/xberg/issues
   artifacthub.io/images: |
     - name: xberg
-      image: ghcr.io/xberg-io/xberg:2.0.0
+      image: ghcr.io/xberg-io/xberg:2.0.0-rc.1
     - name: xberg-best
-      image: ghcr.io/xberg-io/xberg:2.0.0-best
+      image: ghcr.io/xberg-io/xberg:2.0.0-rc.1-best
   artifacthub.io/maintainers: |
     - name: "Na'aman Hirschfeld"
       email: naaman@xberg.io

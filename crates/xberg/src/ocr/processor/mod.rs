@@ -50,10 +50,23 @@ use crate::types::OcrExtractionResult;
 #[cfg(feature = "otel")]
 use web_time::Instant;
 
-tokio::task_local! {
-    pub(super) static CAPTURE_REGION_HOCR: bool;
-    /// Set for a read whose result counts only when the orientation classifier turns the page. ~keep
-    pub(super) static TURNED_PAGE_ONLY: bool;
+/// Why a [`ReadRequest::turned_page_only`] read returns no result for a page that is not turned.
+pub(crate) const UPRIGHT_PAGE_REFUSAL: &str = "the page is upright, so it is not read a second time";
+
+/// What one read asks of the processor beyond its Tesseract settings.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ReadRequest {
+    /// A read whose mean confidence is below this may be read again with a script model.
+    pub(crate) retry_threshold: Option<f64>,
+    /// The script retry may add Khmer words from a second model.
+    pub(crate) khmer_retry: bool,
+    /// Keep the selected hOCR bytes for source replay.
+    pub(crate) capture_region_hocr: bool,
+    /// The result counts only when the orientation classifier turns the page.
+    pub(crate) turned_page_only: bool,
+    /// Told what the read observed about its raster, also when the result comes from the cache.
+    #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    pub(crate) geometry: Option<crate::ocr::preprocessing::geometry_evidence::GeometryEvidence>,
 }
 
 /// Tesseract-backed OCR processor with persistent result caching.
@@ -128,7 +141,7 @@ impl OcrProcessor {
         config: &TesseractConfig,
         output_format: Option<crate::core::config::OutputFormat>,
         policy: ImageOcrPolicy,
-        retry_threshold: Option<f64>,
+        request: &ReadRequest,
     ) -> Result<OcrExtractionResult, OcrError> {
         #[cfg(feature = "otel")]
         let span = crate::telemetry::spans::ocr_span("tesseract", &config.language);
@@ -144,7 +157,7 @@ impl OcrProcessor {
             &self.api_pool,
             output_format,
             policy,
-            retry_threshold,
+            request,
         );
 
         #[cfg(feature = "otel")]
@@ -176,7 +189,10 @@ impl OcrProcessor {
             config,
             output_format,
             policy,
-            retry_threshold,
+            &ReadRequest {
+                retry_threshold,
+                ..Default::default()
+            },
         )
     }
 
@@ -194,16 +210,9 @@ impl OcrProcessor {
         file_path: &str,
         config: &TesseractConfig,
         output_format: Option<crate::core::config::OutputFormat>,
-        retry_threshold: Option<f64>,
+        request: &ReadRequest,
     ) -> Result<OcrExtractionResult, OcrError> {
-        execution::process_image_file_with_cache(
-            file_path,
-            config,
-            &self.cache,
-            &self.api_pool,
-            output_format,
-            retry_threshold,
-        )
+        execution::process_image_file_with_cache(file_path, config, &self.cache, &self.api_pool, output_format, request)
     }
 
     /// Process multiple image files in parallel using Rayon.
@@ -264,7 +273,7 @@ mod tests {
         let processor = OcrProcessor::new(Some(temp_dir.path().to_path_buf())).unwrap();
         let config = create_test_config();
 
-        let result = processor.process_image_file("/nonexistent/file.png", &config, None, None);
+        let result = processor.process_image_file("/nonexistent/file.png", &config, None, &ReadRequest::default());
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("Failed to read file"));
     }

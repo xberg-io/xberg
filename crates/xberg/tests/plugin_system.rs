@@ -293,7 +293,18 @@ fn test_extractor_duplicate_registration() {
     });
 
     registry.register(extractor1).expect("Operation failed");
-    registry.register(extractor2).expect("Operation failed");
+    let error = registry
+        .register(extractor2.clone())
+        .expect_err("a duplicate name is rejected");
+    assert!(
+        matches!(
+            &error,
+            XbergError::Plugin { message, .. }
+                if message == "Document extractor 'same-name' is already registered"
+        ),
+        "{error}"
+    );
+    assert!(registry.replace(extractor2).expect("replacing succeeds"));
 
     let names = registry.list();
     assert_eq!(names.len(), 1);

@@ -4,18 +4,9 @@
 //! revision of this crate. The unversioned sibling modules at the crate root
 //! implement the original span-mode GLiNER.
 //!
-//! `preprocess`, `splitter`, and `tokenizer` are backend-agnostic (also
-//! consumed by the Candle implementation in the `candle` module); the
-//! rest drive the ONNX Runtime engine and are gated on `ort-backend`.
+//! These modules are the prompt encoding consumed by the Candle implementation
+//! in the `candle` module.
 
-#[cfg(feature = "ort-backend")]
-pub(crate) mod decode;
-#[cfg(feature = "ort-backend")]
-pub(crate) mod engine;
 pub(crate) mod preprocess;
-#[cfg(feature = "ort-backend")]
-pub(crate) mod session;
 pub(crate) mod splitter;
-#[cfg(feature = "ort-backend")]
-pub(crate) mod tensor;
 pub(crate) mod tokenizer;

@@ -165,7 +165,7 @@ pub(super) fn splits_lines(primary: &ExtractedDocument) -> bool {
     if !primary.tables.is_empty() {
         return false;
     }
-    let Some((pieces, word_gap)) = primary.ocr_elements.as_deref().and_then(pieces_and_word_gap) else {
+    let Some((pieces, word_gap)) = pieces_and_word_gap(&primary.ocr_elements) else {
         return false;
     };
     let cuts = cuts(&pieces);
@@ -192,7 +192,7 @@ fn confident(confidences: &[f64]) -> usize {
 /// Whether both reads turned the image the same way before reading it. A read that detects the
 /// orientation itself (`auto_rotate`) does so again for the single-column read, and its boxes are
 /// only interchangeable with the sparse read's in the same frame.
-fn same_orientation(primary: &ExtractedDocument, candidate: &ExtractedDocument) -> bool {
+pub(super) fn same_orientation(primary: &ExtractedDocument, candidate: &ExtractedDocument) -> bool {
     use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
     [OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY]
         .iter()
@@ -219,6 +219,10 @@ pub(super) async fn retry(
     cancel: Option<&CancellationToken>,
     primary: ExtractedDocument,
 ) -> crate::Result<ExtractedDocument> {
+    // Asked only for a read that would happen, so an unused page allowance is not spent. ~keep
+    if splits_lines(&primary) && !effective.admit_optional_read() {
+        return Ok(primary);
+    }
     let page = page.into();
     retry_split_lines(
         cancel,
@@ -252,6 +256,8 @@ async fn retry_split_lines(
         Err(error @ crate::XbergError::Cancelled) => Err(error),
         Err(error) => {
             tracing::warn!(%error, "Single-column re-read of a split sparse read failed");
+            let mut primary = primary;
+            super::optional_read_failed(&mut primary.processing_warnings, "split lines", &error);
             Ok(primary)
         }
         Ok(_) => Ok(primary),
@@ -312,7 +318,7 @@ mod tests {
             }
         }
         ExtractedDocument {
-            ocr_elements: Some(elements),
+            ocr_elements: elements,
             ..ExtractedDocument::default()
         }
     }
@@ -481,11 +487,7 @@ mod tests {
     fn low_confidence_words_the_single_column_read_drops_do_not_count() {
         let mut primary = whole(&["one two three four five six seven eight nine ten"], 0.85);
         let rule = whole(&["ee ee ee ee ee ee ee ee ee ee ee ee"], 0.3);
-        primary
-            .ocr_elements
-            .as_mut()
-            .unwrap()
-            .extend(rule.ocr_elements.unwrap());
+        primary.ocr_elements.extend(rule.ocr_elements);
 
         assert!(improves(
             &primary,
@@ -550,8 +552,6 @@ mod tests {
         let mut candidate = whole_words(25, 0.99);
         for element in candidate
             .ocr_elements
-            .as_mut()
-            .unwrap()
             .iter_mut()
             .filter(|element| element.level == OcrElementLevel::Word)
             .skip(17)
@@ -577,14 +577,17 @@ mod tests {
             ..OcrConfig::default()
         };
         assert!(is_implicit_whole_image_psm(
+            crate::plugins::set::default_plugin_set(),
             &tesseract(None),
             &tesseract(Some(WHOLE_IMAGE_TESSERACT_PSM))
         ));
         assert!(!is_implicit_whole_image_psm(
+            crate::plugins::set::default_plugin_set(),
             &tesseract(Some(WHOLE_IMAGE_TESSERACT_PSM)),
             &tesseract(Some(WHOLE_IMAGE_TESSERACT_PSM))
         ));
         assert!(!is_implicit_whole_image_psm(
+            crate::plugins::set::default_plugin_set(),
             &tesseract(None),
             &tesseract(Some(WHOLE_IMAGE_TESSERACT_PSM + 1))
         ));
@@ -615,11 +618,28 @@ mod tests {
             ],
             0.93,
         );
-        let expected = candidate.ocr_elements.as_ref().map(Vec::len);
+        let expected = candidate.ocr_elements.len();
 
         let selected = retry_split_lines(None, async || Ok(candidate), primary).await.unwrap();
 
-        assert_eq!(selected.ocr_elements.as_ref().map(Vec::len), expected);
+        assert_eq!(selected.ocr_elements.len(), expected);
+    }
+
+    #[tokio::test]
+    async fn optional_retry_failure_of_the_single_column_read_is_reported() {
+        let primary = split_primary();
+        let content = primary.content.clone();
+        let read = async || Err(crate::XbergError::ocr("engine stopped at /private/model"));
+
+        let selected = retry_split_lines(None, read, primary).await.unwrap();
+
+        assert_eq!(selected.content, content);
+        assert_eq!(selected.processing_warnings.len(), 1);
+        assert_eq!(selected.processing_warnings[0].source, "ocr");
+        assert_eq!(
+            selected.processing_warnings[0].message,
+            "Optional OCR retry (split lines) failed (ocr); kept the first read."
+        );
     }
 
     #[tokio::test]
@@ -630,7 +650,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(selected.ocr_elements.as_ref().map(Vec::len), Some(11));
+        assert_eq!(selected.ocr_elements.len(), 11);
     }
     fn split_primary() -> ExtractedDocument {
         let gap = SPACE + SPACE / 4;
@@ -659,13 +679,13 @@ mod tests {
     #[tokio::test]
     async fn a_less_confident_single_column_read_leaves_the_first_read() {
         let primary = split_primary();
-        let first = primary.ocr_elements.as_ref().map(Vec::len);
+        let first = primary.ocr_elements.len();
         let candidate = whole(&WHOLE_ROWS, 0.5);
-        assert_ne!(candidate.ocr_elements.as_ref().map(Vec::len), first);
+        assert_ne!(candidate.ocr_elements.len(), first);
 
         let selected = retry_split_lines(None, async || Ok(candidate), primary).await.unwrap();
 
-        assert_eq!(selected.ocr_elements.as_ref().map(Vec::len), first);
+        assert_eq!(selected.ocr_elements.len(), first);
     }
 
     struct CountingBackend {
@@ -721,6 +741,7 @@ mod tests {
             let erased: Arc<dyn OcrBackend> = backend.clone();
 
             retry_split_sparse_lines(
+                crate::plugins::set::default_plugin_set(),
                 &erased,
                 Arc::new(vec![1]),
                 (&original, &effective),

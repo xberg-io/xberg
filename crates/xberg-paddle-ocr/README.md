@@ -5,6 +5,8 @@
 PaddleOCR via ONNX Runtime for Xberg — high-performance text detection
 and recognition using PaddlePaddle's OCR models.
 
+Implementation detail of `xberg`: no stability guarantee outside the items `xberg` uses.
+
 Based on the original [paddle-ocr-rs](https://github.com/mg-chao/paddle-ocr-rs)
 by [mg-chao](https://github.com/mg-chao), this vendored version includes
 improvements for Xberg integration:
@@ -38,7 +40,7 @@ This crate is used internally by Xberg when the `paddle-ocr` feature is enabled:
 
 ```toml
 [dependencies]
-xberg = { version = "4.2", features = ["paddle-ocr"] }
+xberg = { version = "2", features = ["paddle-ocr"] }
 ```
 
 ## Models

@@ -11,7 +11,9 @@ Structured extraction is part of the unified extraction pipeline. Set
 read `structured_output` from each `ExtractedDocument` in the returned
 `ExtractionResult` envelope.
 
-There is no separate public structured-extraction entrypoint in v1.
+The pipeline is the only entrypoint that runs a structured extraction from
+start to finish. Rust callers that make the model calls themselves can use the
+[Rust building blocks](#rust-building-blocks).
 
 ## Configure
 
@@ -219,6 +221,76 @@ Read structured data from each `ExtractedDocument.structured_output`.
 The extraction envelope still includes normal document content, pages, chunks,
 metadata, warnings, and errors. This lets downstream code store the raw
 extraction and the structured projection together.
+
+## Rust Building Blocks
+
+`xberg::structured` exposes the steps of a structured extraction one by one, for
+callers that run the model calls themselves, for example to add their own
+retries, routing or billing. The caller supplies every policy input, such as the
+instruction text, DPI, token budget and thresholds. No language binding exposes
+this module.
+
+| Submodule   | Step                                                             | Cargo features          |
+| ----------- | ---------------------------------------------------------------- | ----------------------- |
+| `rasterize` | Render the pages a call mode needs to PNG                        | `heuristics`, `pdf`     |
+| `chunk`     | Pack page images into batches within a token budget              | `heuristics`, `pdf`     |
+| `prompts`   | Build the first prompt and the vision-fallback prompt            | `heuristics`            |
+| `schema`    | Validate model responses against a JSON Schema and merge them    | `heuristics`, `presets` |
+| `citations` | Attach page, box and confidence to each field                    | `heuristics`            |
+| `finalize`  | `schema` then `citations`, with an optional unvalidated candidate | `heuristics`, `presets` |
+
+The types these functions take from elsewhere are at the crate root:
+`StructuredCallMode`, `ExtractionConfidence`, `MergeMode` and `SecurityLimits`.
+
+This example builds a text-only prompt, then validates and merges the model's
+answer. It needs the `heuristics` and `presets` features:
+
+```rust
+use serde_json::json;
+use xberg::structured::finalize::{CitationInputs, merge_and_cite};
+use xberg::structured::prompts::build_prompt;
+use xberg::{MergeMode, StructuredCallMode};
+
+fn main() {
+    let schema = json!({
+        "type": "object",
+        "properties": { "total": { "type": "string" } },
+        "required": ["total"]
+    });
+
+    let prompt = build_prompt(
+        "Return the invoice total as JSON.",
+        None,
+        "Total: 12 EUR",
+        None,
+        StructuredCallMode::TextOnly,
+        None,
+        4096,
+    );
+    println!("{}\n{:?}", prompt.system, prompt.user_text);
+
+    // Send the prompt to your model and collect one parsed response per call.
+    let responses = vec![json!({ "total": "12 EUR" })];
+
+    let output = merge_and_cite(
+        responses,
+        &schema,
+        MergeMode::ObjectMerge,
+        CitationInputs {
+            ocr_elements: &[],
+            element_metadata: &[],
+            emit_citations: false,
+            match_threshold: 0.8,
+            fused_confidence: 0.9,
+        },
+    );
+    println!("{}", output.structured_output);
+}
+```
+
+The submodules and their public items follow semantic versioning. The same items
+are also reachable under `xberg::engine::structured`, which is internal layout;
+new code should use `xberg::structured`.
 
 ## Best Practices
 

@@ -78,19 +78,22 @@ fn environment() -> Result<&'static ort::environment::Environment> {
 pub(crate) fn build_session<P: AsRef<Path>>(model_path: P, runtime: &RuntimeConfig) -> Result<Session> {
     let mut builder = Session::builder(environment()?)?
         .with_optimization_level(GraphOptimizationLevel::All)
-        .map_err(|error| GlinerError::Ort(ort::Error::from(error)))?;
+        .map_err(ort::Error::<()>::from)?;
     // Under a shared global pool the sessions take their threads from it and the pool is
     // already configured not to spin. ~keep
     if !SHARED_THREAD_POOL.load(std::sync::atomic::Ordering::Acquire) {
         builder = builder
             .with_intra_threads(runtime.intra_threads)
-            .map_err(|error| GlinerError::Ort(ort::Error::from(error)))?
+            .map_err(ort::Error::<()>::from)?
             .with_inter_threads(1)
-            .map_err(|error| GlinerError::Ort(ort::Error::from(error)))?
+            .map_err(ort::Error::<()>::from)?
             // Idle intra-op workers otherwise busy-wait between operators and take CPU from the
             // host's own threads; results are unchanged. ~keep
             .with_intra_op_spinning(false)
-            .map_err(|error| GlinerError::Ort(ort::Error::from(error)))?;
+            .map_err(ort::Error::<()>::from)?;
+    }
+    if let Some(hook) = &runtime.session_hook {
+        builder = hook.apply(builder)?;
     }
     Ok(builder.commit_from_file(model_path)?)
 }
@@ -124,4 +127,22 @@ pub(crate) fn validate_schema_names(kind: &'static str, expected: &[&'static str
         expected: expected.into_iter().collect(),
         actual,
     })
+}
+
+#[cfg(test)]
+mod hook_tests {
+    use super::*;
+    use crate::SessionHook;
+
+    #[test]
+    fn a_failing_session_hook_fails_the_build() {
+        let runtime = RuntimeConfig::default()
+            .with_session_hook(SessionHook::new(|_| Err(ort::Error::new("refused by the hook"))));
+
+        let Err(error) = build_session("missing.onnx", &runtime) else {
+            panic!("the hook must fail the build");
+        };
+
+        assert!(error.to_string().contains("refused by the hook"), "{error}");
+    }
 }

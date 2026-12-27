@@ -10,8 +10,6 @@ const input = { kind: "bytes", bytes: Buffer.from("Hello"), mimeType: "text/plai
 const calls = {
   extract: (xberg, config, perInput) => xberg.extract({ ...input, config: perInput }, config),
   extractBatch: (xberg, config, perInput) => xberg.extractBatch([input, { ...input, config: perInput }], config),
-  extractBatchWithInputOptions: (xberg, config, perInput) =>
-    xberg.extractBatchWithInputOptions([{ input }, { input: { ...input, config: perInput } }], config),
   extractWithExternalRedaction: (xberg, config, perInput) =>
     xberg.extractWithExternalRedaction({ ...input, config: perInput }, config, "[]"),
   extractWithLayoutPages: (xberg, config, perInput) =>
@@ -30,8 +28,8 @@ for (const [loader, xberg] of Object.entries({ cjs, esm })) {
     });
   }
 
-  test(`${loader} extractBatchWithInputOptionsJson rejects the OCR keys 2.0 removed`, async () => {
-    await assert.rejects(xberg.extractBatchWithInputOptionsJson("[]", { disableOcr: true }), /`disableOcr`/);
+  test(`${loader} extractBatchJson rejects the OCR keys 2.0 removed`, async () => {
+    await assert.rejects(xberg.extractBatchJson("[]", { disableOcr: true }), /`disableOcr`/);
   });
 
   test(`${loader} accepts ocrMode and unset OCR keys`, async () => {

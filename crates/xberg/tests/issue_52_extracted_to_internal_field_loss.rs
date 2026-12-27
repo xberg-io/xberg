@@ -20,7 +20,7 @@ fn source_document() -> ExtractedDocument {
     let mut result = ExtractedDocument::default();
     result.content = "body text".to_string();
     result.mime_type = Cow::Borrowed("application/pdf");
-    result.annotations = Some(vec![PdfAnnotation {
+    result.annotations = vec![PdfAnnotation {
         annotation_type: PdfAnnotationType::Highlight,
         content: Some("a highlighted note".to_string()),
         page_number: 7,
@@ -34,50 +34,50 @@ fn source_document() -> ExtractedDocument {
         vertices: None,
         ink_list: None,
         measure: None,
-    }]);
-    result.uris = Some(vec![ExtractedUri {
+    }];
+    result.uris = vec![ExtractedUri {
         url: "https://example.com/a".to_string(),
         label: Some("Example".to_string()),
         page: Some(2),
         kind: UriKind::Hyperlink,
-    }]);
-    result.children = Some(vec![ArchiveEntry {
+    }];
+    result.children = vec![ArchiveEntry {
         path: "inner/report.txt".to_string(),
         mime_type: "text/plain".to_string(),
         result: Box::new(ExtractedDocument::default()),
-    }]);
+    }];
     result.processing_warnings = vec![ProcessingWarning {
         source: Cow::Borrowed("chunking"),
         message: Cow::Borrowed("chunk stage skipped"),
     }];
-    result.llm_usage = Some(vec![LlmUsage {
+    result.llm_usage = vec![LlmUsage {
         model: "openai/gpt-4o".to_string(),
         source: "vlm_ocr".to_string(),
         total_tokens: Some(42),
         ..Default::default()
-    }]);
-    result.pages = Some(vec![PageContent {
+    }];
+    result.pages = vec![PageContent {
         page_number: 3,
         content: "page three".to_string(),
         tables: Vec::new(),
         image_indices: Vec::new(),
         hierarchy: None,
         is_blank: None,
-        layout_regions: None,
+        layout_regions: Vec::new(),
         speaker_notes: None,
         section_name: None,
         sheet_name: None,
         ocr_confidence: None,
         native_content: None,
         geometry: None,
-        viewports: None,
+        viewports: Vec::new(),
         image_preprocessing: None,
-    }]);
-    result.ocr_elements = Some(vec![OcrElement {
+    }];
+    result.ocr_elements = vec![OcrElement {
         text: "ocr token".to_string(),
         page_number: 4,
         ..Default::default()
-    }]);
+    }];
     result
 }
 
@@ -159,5 +159,5 @@ fn should_keep_copying_the_fields_that_already_worked() {
     let doc = InternalDocument::from(source_document());
 
     assert_eq!(doc.mime_type, "application/pdf");
-    assert_eq!(doc.pre_rendered_content.as_deref(), Some("body text"));
+    assert_eq!(doc.supplied_content.as_deref(), Some("body text"));
 }

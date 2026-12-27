@@ -325,7 +325,7 @@ fn reference_projection() -> (Vec<SegmentData>, AHashSet<SegmentKey>) {
         "1508aa9a0e12e8aad8bbc594a99ded16ce7517518e2689fc6002e59263c3c005"
     );
     let doc = crate::pdf::native::NativeDocument::open_bytes(&bytes).unwrap();
-    let tables = crate::pdf::native::table::extract_ruled_tables(&doc, &mut Default::default())
+    let tables = crate::pdf::native::table::extract_ruled_tables(&doc, &mut Default::default(), &Default::default())
         .unwrap()
         .tables;
     assert_eq!(
@@ -341,6 +341,7 @@ fn reference_projection() -> (Vec<SegmentData>, AHashSet<SegmentKey>) {
     let (pages, _) = crate::pdf::native::hierarchy::script_evidence::extract_all_segment_carriers(
         &doc,
         crate::pdf::native::hierarchy::ArtifactRetention::default(),
+        None,
     )
     .unwrap();
     assert_eq!(pages.len(), 1);
@@ -549,4 +550,18 @@ fn ordinary_table_claims_conflict_with_redistribution_only_across_owners() {
     same_owner.redistributed.push(group.clone());
     let projected = project(&[segments], &[&same_owner], &[table]);
     assert_eq!(projected[&0].redistributed, group);
+}
+
+#[test]
+fn an_oversized_table_is_refused_before_any_repaired_span_is_matched() {
+    let repaired = [span("0.4", 633.722_05)];
+    let source = super::super::scripts::PageSpans::default();
+    let native = NativeTable::default();
+    let oversized = Table {
+        cells: vec![vec!["x".repeat(MAX_TABLE_TEXT_BYTES + 1)]],
+        ..Default::default()
+    };
+    REDISTRIBUTED_LOOKUPS.with(|lookups| lookups.set(0));
+    assert!(capture_with_redistributed_spans(&native, &oversized, None, &repaired, &source, &[]).is_none());
+    assert_eq!(REDISTRIBUTED_LOOKUPS.with(std::cell::Cell::get), 0);
 }

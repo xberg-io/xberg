@@ -5,14 +5,14 @@ captioning qualification in [xberg#2334](https://github.com/xberg-io/xberg/issue
 here is a default, a preset, a bundle or a supported-model claim. Every plan, report and score
 carries `qualified: false`, and the decision records `defaults_changed: false`.
 
-| path | what it is |
-| --- | --- |
-| `preregistration.json` | the bar that was posted before the held-out run: candidate revisions, corpus digests, metric definitions, expected counts, margins |
-| `classification/federal-register-2026/manifest.json` | per-document pins (source sha256, text sha256, family, split, gold type) |
-| `classification/federal-register-2026/LICENSE-AUDIT.md` | license, training-overlap and label-leakage audit |
-| `captioning/coco-val2017/manifest.json` | per-image pins and five reference captions each |
-| `captioning/coco-val2017/LICENSE-AUDIT.md` | license and evaluation-use audit |
-| `evidence/` | frozen plan, SDK report, scores, decision and negative-control evidence |
+| path                                                    | what it is                                                                                                                         |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `preregistration.json`                                  | the bar that was posted before the held-out run: candidate revisions, corpus digests, metric definitions, expected counts, margins |
+| `classification/federal-register-2026/manifest.json`    | per-document pins (source sha256, text sha256, family, split, gold type)                                                           |
+| `classification/federal-register-2026/LICENSE-AUDIT.md` | license, training-overlap and label-leakage audit                                                                                  |
+| `captioning/coco-val2017/manifest.json`                 | per-image pins and five reference captions each                                                                                    |
+| `captioning/coco-val2017/LICENSE-AUDIT.md`              | license and evaluation-use audit                                                                                                   |
+| `evidence/`                                             | frozen plan, SDK report, scores, decision and negative-control evidence                                                            |
 
 ## Reproducing
 

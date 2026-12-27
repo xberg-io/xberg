@@ -44,7 +44,7 @@ $$
 
 where $W_{z}:=\mathrm{diag}\ 11.46\\;0.1$ , scales **z** such that the desired closed-loop performance, defined by the $\mathcal{H}&#95;{2}$ or $\mathcal{H}&#95;{\infty}$
 
-**¯ d**
+**¯d**
 
 **10**<sup>**0**</sup>
 

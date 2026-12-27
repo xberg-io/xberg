@@ -23,6 +23,8 @@ MINIMUM_PRODUCT_FORMAT_COUNT = 50
 MAXIMUM_PRODUCT_FORMAT_COUNT = 999
 MINIMUM_PRODUCT_EXTENSION_COUNT = 50
 MAXIMUM_PRODUCT_EXTENSION_COUNT = 999
+MINIMUM_PRODUCT_ALIAS_COUNT = 10
+MAXIMUM_PRODUCT_ALIAS_COUNT = 999
 NON_PUBLICATION_PATH_PARTS = frozenset(
     {
         "e2e",
@@ -98,7 +100,11 @@ EXTENSION_STRUCTURE = re.compile(
 )
 CLAUSE_BOUNDARY = re.compile(r";|[!?](?=\s|$)|\.(?=\s+[A-Z]|\s*$)")
 FORMAT_CLAIM = re.compile(r"(?<![\d~])(?P<count>\d+)\s+(?:(?:file|document)\s+)?formats\b", re.IGNORECASE)
-EXTENSION_CLAIM = re.compile(r"(?<!\d)(?P<count>\d+)\s+file extensions\b", re.IGNORECASE)
+EXTENSION_CLAIM = re.compile(r"(?<!\d)(?P<count>\d+)\s+(?:unique\s+)?file extensions\b", re.IGNORECASE)
+ALIAS_CLAIM = re.compile(
+    r"(?<![\d~])(?P<count>\d+)\s+(?:compatibility\s+)?(?P<mime>MIME\s+)?aliases\b",
+    re.IGNORECASE,
+)
 REGISTRY_START = re.compile(r"\b(?:static|const)\s+FORMATS\s*:[^=]+?=\s*&\[")
 ENTRY_START = re.compile(r"\bFormatEntry\s*\{")
 ENTRY_FIELDS = re.compile(
@@ -114,6 +120,7 @@ STRING_LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"')
 class Counts:
     formats: int
     extensions: int
+    aliases: int = 0
 
 
 @dataclass(frozen=True)
@@ -194,6 +201,7 @@ def parse_registry(source: str) -> Counts:
         raise ValueError("FORMATS registry contains no FormatEntry values")
 
     extensions: set[str] = set()
+    aliases: set[str] = set()
     for entry_number, entry_start in enumerate(entry_starts, start=1):
         brace = entry_start.end() - 1
         entry_end = _matching_delimiter(body, brace, "{", "}")
@@ -202,13 +210,16 @@ def parse_registry(source: str) -> Counts:
         if fields is None:
             raise ValueError(f"malformed FormatEntry #{entry_number}")
         entry_extensions = _parse_string_array(fields.group("extensions"), "extensions")
-        _parse_string_array(fields.group("aliases"), "aliases")
+        for alias in _parse_string_array(fields.group("aliases"), "aliases"):
+            if alias in aliases:
+                raise ValueError(f"duplicate alias in FORMATS registry: {alias}")
+            aliases.add(alias)
         for extension in entry_extensions:
             if extension in extensions:
                 raise ValueError(f"duplicate extension in FORMATS registry: {extension}")
             extensions.add(extension)
 
-    return Counts(formats=len(entry_starts), extensions=len(extensions))
+    return Counts(formats=len(entry_starts), extensions=len(extensions), aliases=len(aliases))
 
 
 def _format_claim_is_product(line: str, advertised: int, attribution_text: str | None = None) -> bool:
@@ -236,6 +247,15 @@ def _extension_claim_is_product(line: str, advertised: int) -> bool:
     ):
         return True
     return any(_format_claim_is_product(line, int(match.group("count"))) for match in FORMAT_CLAIM.finditer(line))
+
+
+def _alias_claim_is_product(clause: str, match: re.Match[str]) -> bool:
+    advertised = int(match.group("count"))
+    if advertised < MINIMUM_PRODUCT_ALIAS_COUNT or advertised > MAXIMUM_PRODUCT_ALIAS_COUNT:
+        return False
+    if match.group("mime") is not None:
+        return True
+    return any(_format_claim_is_product(clause, int(claim.group("count"))) for claim in FORMAT_CLAIM.finditer(clause))
 
 
 def _claim_clause(line: str, claim_start: int, claim_end: int) -> tuple[str, int]:
@@ -287,8 +307,25 @@ def _claims(text_file: TextFile) -> list[Claim]:
                     advertised,
                 )
             )
+        for match in ALIAS_CLAIM.finditer(line):
+            clause, _ = _claim_clause(line, match.start(), match.end())
+            if not _alias_claim_is_product(clause, match):
+                continue
+            claims.append(
+                Claim(
+                    offset + match.start("count"),
+                    offset + match.end("count"),
+                    line_index + 1,
+                    "MIME aliases",
+                    int(match.group("count")),
+                )
+            )
         offset += len(line)
     return sorted(claims, key=lambda claim: claim.start)
+
+
+def _registry_count(counts: Counts, kind: str) -> int:
+    return {"formats": counts.formats, "file extensions": counts.extensions, "MIME aliases": counts.aliases}[kind]
 
 
 def _is_test_file(path: Path) -> bool:
@@ -369,7 +406,7 @@ def verify_files(counts: Counts, files: Iterable[TextFile]) -> tuple[list[str], 
             continue
         for claim in _claims(text_file):
             advertisements += 1
-            expected = counts.formats if claim.kind == "formats" else counts.extensions
+            expected = _registry_count(counts, claim.kind)
             if claim.advertised != expected:
                 errors.append(
                     f"{text_file.path}:{claim.line}: advertises {claim.advertised} {claim.kind}; "
@@ -392,7 +429,7 @@ def synchronize_files(counts: Counts, files: Iterable[TextFile], root: Path) -> 
         if _is_generated_output(text_file):
             continue
         for claim in reversed(claims):
-            expected = counts.formats if claim.kind == "formats" else counts.extensions
+            expected = _registry_count(counts, claim.kind)
             content = f"{content[: claim.start]}{expected}{content[claim.end :]}"
         if content != text_file.content:
             _atomic_write(root, text_file.path, content)
@@ -483,7 +520,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             changed, advertisements = synchronize_files(counts, files, root)
             print(
                 f"synchronized {advertisements} advertisements in {len(changed)} files "
-                f"to {counts.formats} formats / {counts.extensions} file extensions"
+                f"to {counts.formats} formats / {counts.extensions} file extensions / {counts.aliases} MIME aliases"
             )
             for path in changed:
                 print(path)
@@ -498,7 +535,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"FAIL: {message}", file=sys.stderr)
         print(f"FAIL: checked {advertisements} advertisements", file=sys.stderr)
         return 1
-    print(f"verified {advertisements} advertisements: {counts.formats} formats / {counts.extensions} file extensions")
+    print(
+        f"verified {advertisements} advertisements: {counts.formats} formats / "
+        f"{counts.extensions} file extensions / {counts.aliases} MIME aliases"
+    )
     return 0
 
 

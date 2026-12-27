@@ -21,15 +21,20 @@ if TYPE_CHECKING:
 
 WORKFLOWS = Path(__file__).parents[2] / ".github" / "workflows"
 MAIN_GUARD = ast.dump(ast.parse("github.ref == 'refs/heads/main'", mode="eval").body)
-EXPECTED_WORKFLOWS = 20
-EXPECTED_JOBS = 93
-EXPECTED_CHECKOUTS = 92
+EXPECTED_WORKFLOWS = 23
+EXPECTED_JOBS = 101
+EXPECTED_CHECKOUTS = 99
 # Focused regression tests on main pushes and main dispatches; tested separately for its dispatch modes.
 FOCUSED_PR_WORKFLOW = "ci-focused-pr.yaml"
 ACTIONS_BUMP_WORKFLOW = "maintenance-actions-bump.yaml"
 # Benchmark runs take 6-9 hours, so a newer dispatch on the same ref queues behind the running one. A manual run of
 # the corpus word check queues behind the nightly run, which publishes the reference the next run compares with.
 QUEUED_WORKFLOWS = {"benchmarks", "ci-corpus-baseline"}
+# A push to main must not cancel the run of the previous push, or no run finishes on a busy day; only a manual run
+# replaces the running one. The focused workflow follows the same rule. ~keep
+PUSH_QUEUED_WORKFLOWS = {"ci-e2e", "ci-integrations", "ci-lint", "ci-rust"}
+CANCEL_ON_DISPATCH = "${{ github.event_name == 'workflow_dispatch' }}"
+NIGHTLY_CRONS = {"ci-e2e.yaml": "13 2 * * *", "ci-rust.yaml": "43 1 * * *"}
 PYTHON_CALLBACK_SMOKE = "python-callback-smoke"
 PYTHON_CALLBACK_SMOKE_GUARD = (
     "github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && "
@@ -247,12 +252,13 @@ def requires_main(expression: str) -> bool:
 
 
 def ci_workflows() -> list[Path]:
-    """Exclude publishing, including tagged plugin assets, and separately tested workflows."""
+    """Exclude publishing, including tagged plugin assets and Swift preparation, and separately tested workflows."""
     return sorted(
         path
         for path in WORKFLOWS.iterdir()
         if not path.name.startswith("publish")
-        and path.name not in {"plugin-artifacts.yaml", FOCUSED_PR_WORKFLOW, ACTIONS_BUMP_WORKFLOW}
+        and path.name
+        not in {"plugin-artifacts.yaml", "prepare-swift-release.yaml", FOCUSED_PR_WORKFLOW, ACTIONS_BUMP_WORKFLOW}
     )
 
 
@@ -267,11 +273,24 @@ def checks_out_main_source(step: dict[str, object]) -> bool:
     return inputs.get("ref", "") in {"", "${{ github.sha }}"}
 
 
+def expected_cancellation(workflow: str) -> bool | str:
+    """The `cancel-in-progress` value of a workflow: never, only for a manual run, or always."""
+    if workflow in PUSH_QUEUED_WORKFLOWS:
+        return CANCEL_ON_DISPATCH
+    return workflow not in QUEUED_WORKFLOWS
+
+
+def cancels_as_expected(value: object, workflow: str) -> bool:
+    """Compare the type too: `1` and `"true"` are not the boolean that GitHub reads."""
+    expected = expected_cancellation(workflow)
+    return type(value) is type(expected) and value == expected
+
+
 def keeps_latest_ci_run(concurrency: object, workflow: str) -> bool:
-    """Cancel superseded runs within one workflow's stable ref group; the queued workflow never cancels."""
+    """Keep one workflow's stable ref group and the cancellation rule of that workflow."""
     return (
         isinstance(concurrency, dict)
-        and concurrency.get("cancel-in-progress") is (workflow not in QUEUED_WORKFLOWS)
+        and cancels_as_expected(concurrency.get("cancel-in-progress"), workflow)
         and concurrency.get("group") == f"{workflow}-${{{{ github.ref }}}}"
     )
 
@@ -309,8 +328,8 @@ def focused_pr_violations(workflow: dict) -> list[str]:
     if inputs.get("python_callback_smoke", {}).get("type") != "boolean":
         violations.append("Python callback smoke must be a boolean dispatch input")
     expected_group = "ci-focused-pr-${{ github.ref }}-${{ inputs.python_callback_smoke && 'python' || 'regressions' }}"
-    if concurrency.get("cancel-in-progress") is not True or concurrency.get("group") != expected_group:
-        violations.append("superseded runs must cancel within their ref and dispatch mode")
+    if concurrency.get("cancel-in-progress") != CANCEL_ON_DISPATCH or concurrency.get("group") != expected_group:
+        violations.append("only a manual run may cancel, within its ref and dispatch mode")
     for name, job in workflow["jobs"].items():
         condition = job.get("if", "")
         if name == PYTHON_CALLBACK_SMOKE:
@@ -570,6 +589,12 @@ CORPUS_BASELINE_WORKFLOW = "ci-corpus-baseline.yaml"
 PUBLISHING_RUN = "github.event_name == 'schedule' || inputs.rebaseline"
 # A manual run without rebaseline is a complete run that compares with the reference, so it reports like the nightly run.
 COMPLETE_MANUAL_RUN = "github.event_name == 'workflow_dispatch' && !inputs.rebaseline"
+# This job writes an old reference again, unchanged, with the lists of a red nightly run beside it for the newer rules.
+COMPLETE_JOB = "complete"
+COMPLETE_CONDITION = (
+    "${{ !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && "
+    "github.event_name == 'schedule' && needs.check.result == 'failure' }}"
+)
 
 
 REQUIRE_REFERENCE = "--require-reference"
@@ -627,6 +652,8 @@ def corpus_baseline_violations(workflow: dict) -> list[str]:
                 violations.append(f"{name}: the library check must run after the system libraries are installed")
             publishes = str(step.get("uses", "")).startswith("actions/upload-artifact@")
             keeps_to_publishing_run = PUBLISHING_RUN in (job.get("if", "") + step.get("if", ""))
+            if name == COMPLETE_JOB:
+                keeps_to_publishing_run = job.get("if") == COMPLETE_CONDITION and job.get("needs") == ["check"]
             if publishes and step["with"]["name"].startswith("corpus-words") and not keeps_to_publishing_run:
                 violations.append(f"{name}: only the nightly run and a rebaseline run may upload word lists")
             findings = publishes and step["with"]["name"].startswith("corpus-findings")
@@ -683,6 +710,50 @@ def nightly_test_violations(workflow: dict, mise_tasks: str) -> list[str]:
     return []
 
 
+# The fake `gh` answers the artifact list from payload.json and page-2.json as the real one does: the first page alone
+# without --paginate, the pages in one array with --slurp, and a `--jq` text on each page by itself. The jq is the real
+# one, so the expression that picks the reference is on the tested path. A download takes exactly one run.
+FAKE_GH = (
+    "#!/bin/sh\n"
+    'echo "$*" >> calls\n'
+    'case "$1" in\n'
+    '  run) test -z "$FAKE_DOWNLOAD_FAILS" || exit 1\n'
+    '    case "$3" in "" | *[!0-9]*) exit 9 ;; esac\n'
+    '    mkdir -p "$7"; echo "d.txt" > "$7/manifest.tsv"; echo "run-$3" > "$7/commit.txt" ;;\n'
+    '  api) test -z "$FAKE_API_FAILS" || exit 1\n'
+    "    expr=. pages=payload.json slurp=\n"
+    '    while [ $# -gt 0 ]; do case "$1" in --jq) expr="$2" ;; --slurp) slurp=-s ;;\n'
+    '      --paginate) test ! -e page-2.json || pages="payload.json page-2.json" ;;\n'
+    "      */compare/*) pages=compare.json ;; esac; shift; done\n"
+    '    jq -r $slurp "$expr" $pages ;;\n'
+    "esac\n"
+)
+# Every step that reads the reference: (workflow, job, step).
+REFERENCE_READERS = (
+    (CORPUS_BASELINE_WORKFLOW, "check", "Download the reference lists"),
+    (CORPUS_BASELINE_WORKFLOW, COMPLETE_JOB, "Add the lists of this run to a reference that lacks them"),
+    (FOCUSED_PR_WORKFLOW, CORPUS_WORDS_JOB, "Download the reference lists"),
+)
+
+
+def artifact(
+    run: int,
+    created: str,
+    expired: bool = False,
+    branch: str = "main",
+    repository: int | None = 1,
+    head_repository: int | None = 1,
+) -> dict:
+    """An entry of the artifact list, by default from main of the repository 1."""
+    origin = {"repository_id": repository, "head_repository_id": head_repository}
+    return {
+        "name": "corpus-words",
+        "expired": expired,
+        "created_at": created,
+        "workflow_run": {"id": run, "head_branch": branch, "head_sha": f"sha-{run}", **origin},
+    }
+
+
 class CorpusBaselineWorkflowTests(unittest.TestCase):
     def test_the_test_job_runs_the_tests_of_the_report_like_the_mise_task(self) -> None:
         text = (WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text()
@@ -731,6 +802,104 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         # the checkout, the corpus fetch, the artifact downloads and the upload run outside the reading ~keep
         margin = 30 * 60
         assert int(given[1]) + margin <= job["timeout-minutes"] * 60
+
+    def test_the_scans_and_the_last_page_of_them_fit_in_the_job_after_the_reading(self) -> None:
+        job = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())["jobs"]["check"]
+        step = next(s for s in job["steps"] if "corpus-baseline.py run" in s.get("run", ""))
+        reading, scans = (re.search(rf"{flag}\s+(\d+)\b", step["run"]) for flag in ("--time-limit", "--scan-limit"))
+        assert reading is not None and scans is not None, "the corpus command passes both limits"
+        # a page is made and read with 300 s each, after 30 s to count the pages; 9 minutes stay for the other steps ~keep
+        last_page = 2 * 300 + 30
+        assert int(reading[1]) + int(scans[1]) + last_page + 9 * 60 <= job["timeout-minutes"] * 60
+
+    def test_a_run_goes_on_with_the_newest_readings_of_each_shard_of_main(self) -> None:
+        text = self.check_step("Download the readings of the scans")["run"]
+        # the fake answers for the shard that the call names, and a download writes the run and the name ~keep
+        fake = (
+            "#!/bin/sh\n"
+            'case "$1" in\n'
+            '  run) mkdir -p "$7"; echo "$3" > "$7/$5.json"; echo "$3" > "$7/both.json"\n'
+            '    test "$5" != "$FAKE_DOWNLOAD_FAILS" || exit 1 ;;\n'
+            '  api) case "$*" in *"${FAKE_LIST_FAILS:-no list}"*) exit 1 ;; esac\n'
+            '    case "$*" in *corpus-readings-0*) cat 0.json ;; *corpus-readings-1*) cat 1.json ;; *) exit 9 ;; esac ;;\n'
+            "esac\n"
+        )
+
+        def readings(first: list[dict], second: list[dict], **env: str) -> tuple[int, dict[str, str]]:
+            files = {"bin/gh": fake, "output.txt": ""}
+            for part, listed in enumerate((first, second)):
+                named = [{**a, "name": f"corpus-readings-{part}"} for a in listed]
+                files[f"{part}.json"] = json.dumps([{"artifacts": named}])
+            done, root = self.run_script(text, files, {"GITHUB_OUTPUT": "output.txt", **env})
+            self.addCleanup(shutil.rmtree, root)
+            assert (b"::warning::" in done.stdout) == bool(env), done.stdout
+            assert (root / "output.txt").read_text() == f"whole={'false' if env else 'true'}\n"
+            return done.returncode, {f.name: f.read_text().strip() for f in sorted((root / "readings").glob("*"))}
+
+        old, late = artifact(7, "2026-12-09T03:20:00Z"), artifact(8, "2026-12-10T10:00:00Z")
+        names = ("corpus-readings-0.json", "corpus-readings-1.json")
+        assert readings([], []) == (0, {})
+        assert readings([old, late], [late, old]) == (0, {"both.json": "8", names[0]: "8", names[1]: "8"})
+        # a document that moved to the other shard is in both, and the newer file stays
+        assert readings([late], [old]) == (0, {"both.json": "8", names[0]: "8", names[1]: "7"})
+        assert readings([old], [late]) == (0, {"both.json": "8", names[0]: "7", names[1]: "8"})
+        for other in (
+            artifact(9, "2026-12-11T10:00:00Z", expired=True),
+            artifact(9, "2026-12-11T10:00:00Z", branch="feature"),
+            artifact(9, "2026-12-11T10:00:00Z", head_repository=2),
+            artifact(9, "2026-12-11T10:00:00Z", repository=None, head_repository=None),
+        ):
+            assert readings([other], [other, old]) == (0, {"both.json": "7", names[1]: "7"})
+        # the readings are optional: the run goes on without those that cannot be had, and takes no half folder
+        for fault in ("FAKE_LIST_FAILS", "FAKE_DOWNLOAD_FAILS"):
+            kept = {"both.json": "7", names[1]: "7"}
+            assert readings([late], [old], **{fault: "corpus-readings-0"}) == (0, kept)
+
+    def test_a_reading_of_an_older_set_is_kept_when_a_newer_set_lacks_it(self) -> None:
+        text = self.check_step("Download the readings of the scans")["run"]
+        fake = (
+            "#!/bin/sh\n"
+            'case "$1" in\n'
+            '  run) mkdir -p "$7"; case "$3:$5" in\n'
+            '    7:corpus-readings-0) echo 7 > "$7/moved.json"; echo 7 > "$7/a.json" ;;\n'
+            '    8:corpus-readings-0) echo 8 > "$7/a.json" ;;\n'
+            '    8:corpus-readings-1) echo 8 > "$7/b.json" ;;\n'
+            "    *) exit 9 ;; esac ;;\n"
+            '  api) case "$*" in *corpus-readings-0*) cat 0.json ;; *corpus-readings-1*) cat 1.json ;; *) exit 9 ;; esac ;;\n'
+            "esac\n"
+        )
+        old, new = artifact(7, "2026-12-09T03:20:00Z"), artifact(8, "2026-12-10T10:00:00Z")
+        files = {
+            "bin/gh": fake,
+            "output.txt": "",
+            "0.json": json.dumps(
+                [{"artifacts": [{**old, "name": "corpus-readings-0"}, {**new, "name": "corpus-readings-0"}]}]
+            ),
+            "1.json": json.dumps([{"artifacts": [{**new, "name": "corpus-readings-1"}]}]),
+        }
+        done, root = self.run_script(text, files, {"GITHUB_OUTPUT": "output.txt"})
+        self.addCleanup(shutil.rmtree, root)
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert (root / "output.txt").read_text() == "whole=true\n"
+        readings = {f.name: f.read_text().strip() for f in sorted((root / "readings").glob("*.json"))}
+        assert readings == {"a.json": "8", "b.json": "8", "moved.json": "7"}
+
+    def test_a_red_run_keeps_the_readings_that_the_next_run_starts_from(self) -> None:
+        steps = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())["jobs"]["check"]["steps"]
+        names = [s.get("name", "") for s in steps]
+        read = next(i for i, s in enumerate(steps) if "corpus-baseline.py run" in s.get("run", ""))
+        assert names.index("Download the readings of the scans") < read
+        assert "--readings readings" in steps[read]["run"]
+        upload = steps[names.index("Upload the readings of the scans of this shard")]
+        # a run that did not get every earlier reading keeps none, so they stay the newest ~keep
+        assert steps[names.index("Download the readings of the scans")]["id"] == "readings"
+        assert steps.index(upload) > read
+        assert upload["if"] == "${{ always() && steps.readings.outputs.whole == 'true' }}"
+        kept = upload["with"]
+        assert kept["name"] == "corpus-readings-${{ strategy.job-index }}"
+        assert '--out "$RUNNER_TEMP/words"' in steps[read]["run"]
+        assert (kept["path"], kept["retention-days"]) == ("${{ runner.temp }}/words/readings", 90)
+        assert (kept["overwrite"], kept["if-no-files-found"]) == (True, "ignore")
 
     def test_corpus_baseline_check_stops_before_the_run_when_the_documents_on_disk_are_gone_or_few(self) -> None:
         workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
@@ -805,30 +974,9 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
 
     def test_corpus_baseline_check_takes_the_newest_live_artifact_of_main_as_the_reference(self) -> None:
         text = self.check_step("Download the reference lists")["run"]
-        # The fake `gh` answers the artifact list from payload.json and applies the step's own `--jq` text with the real
-        # jq, so the expression that picks the reference is on the tested path.
-        gh = (
-            "#!/bin/sh\n"
-            'echo "$1 $2 $3" >> calls\n'
-            'case "$1" in\n'
-            '  run) test -z "$FAKE_DOWNLOAD_FAILS" || exit 1\n'
-            '    mkdir -p "$7"; echo "d.txt" > "$7/manifest.tsv"; echo "run-$3" > "$7/commit.txt" ;;\n'
-            '  api) test -z "$FAKE_API_FAILS" || exit 1\n'
-            '    while [ $# -gt 0 ]; do test "$1" = --jq && expr="$2"; shift; done\n'
-            '    jq -r "$expr" payload.json ;;\n'
-            "esac\n"
-        )
-
-        def artifact(run: int, created: str, expired: bool = False, branch: str = "main") -> dict:
-            return {
-                "name": "corpus-words",
-                "expired": expired,
-                "created_at": created,
-                "workflow_run": {"id": run, "head_branch": branch},
-            }
 
         def run_download(artifacts: list[dict], **env: str) -> tuple[int, str, str | None]:
-            files = {"bin/gh": gh, "payload.json": json.dumps({"artifacts": artifacts})}
+            files = {"bin/gh": FAKE_GH, "payload.json": json.dumps({"artifacts": artifacts})}
             done, root = self.run_script(text, files, env)
             self.addCleanup(shutil.rmtree, root)
             calls = (root / "calls").read_text() if (root / "calls").exists() else ""
@@ -844,7 +992,8 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         code, calls, reference = run_download([scheduled])
         assert (code, reference) == (0, "run-7")
         listing = "repos/o/r/actions/artifacts?name=corpus-words&per_page=100"
-        assert calls.splitlines() == [f"api {listing} --jq", "run download 7"]
+        download = "run download 7 --name corpus-words --dir reference"
+        assert calls.splitlines() == [f"api --paginate --slurp {listing}", download]
 
         def no_reference(artifacts: list[dict]) -> bool:
             code, calls, reference = run_download(artifacts)
@@ -857,7 +1006,7 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         # only artifacts from main count
         other = artifact(11, "2026-12-11T10:00:00Z", branch="feature")
         assert run_download([other, scheduled])[::2] == (0, "run-7")
-        assert no_reference([other])
+        assert run_download([other])[0] == 1
         assert no_reference([])
         # a rebaseline run asks nothing of GitHub, and the input reaches the step
         assert self.check_step("Download the reference lists")["env"]["REBASELINE"] == "${{ inputs.rebaseline }}"
@@ -866,6 +1015,96 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         # a failed download of a live artifact, or a failed lookup, is no silent pass
         assert run_download([scheduled], FAKE_DOWNLOAD_FAILS="1")[0] != 0
         assert run_download([scheduled], FAKE_API_FAILS="1")[0] != 0
+
+    def test_every_job_that_reads_the_reference_takes_the_newest_live_one_of_main_of_this_repository(self) -> None:
+        own = artifact(7, "2026-12-09T03:20:00Z")
+        later = "2026-12-10T10:00:00Z"
+        refused = {
+            "expired": artifact(9, later, expired=True),
+            "another branch": artifact(9, later, branch="feature"),
+            "another repository": artifact(9, later, head_repository=2),
+            "a repository that is gone": artifact(9, later, head_repository=None),
+            "no repository named": artifact(9, later, repository=None, head_repository=None),
+        }
+        for workflow, job, name in REFERENCE_READERS:
+            steps = yaml.safe_load((WORKFLOWS / workflow).read_text())["jobs"][job]["steps"]
+            text = next(s["run"] for s in steps if s.get("name") == name)
+
+            def downloaded(*pages: list[dict], text: str = text) -> list[str] | None:
+                """The runs that the step downloads when the list has these pages; none when the step fails."""
+                files = {"bin/gh": FAKE_GH, "bin/python3": "#!/bin/sh\n", "parts/0/findings.json": "{}"}
+                for file, page in zip(("payload.json", "page-2.json"), pages, strict=False):
+                    files[file] = json.dumps({"artifacts": page})
+                done, root = self.run_script(text, files, {})
+                self.addCleanup(shutil.rmtree, root)
+                calls = (root / "calls").read_text().splitlines()
+                runs = [line.split()[2] for line in calls if line.startswith("run download ")]
+                assert done.returncode == 0 or (done.returncode, runs) == (1, []), done.stderr
+                return runs if done.returncode == 0 else None
+
+            with self.subTest(job=job, newest="its own"):
+                assert downloaded([own, artifact(8, later)]) == ["8"]
+            for case, other in refused.items():
+                with self.subTest(job=job, newest=case):
+                    assert downloaded([other, own]) == ["7"]
+                    # an expired list is no reference, as if none was published; a live one that does not count is an error
+                    assert downloaded([other]) == ([] if case == "expired" else None)
+            with self.subTest(job=job, newest="nothing"):
+                assert downloaded([]) == []
+            with self.subTest(job=job, newest="a full page of others"):
+                others = [artifact(100 + n, later, head_repository=2) for n in range(100)]
+                assert downloaded(others, [own]) == ["7"]
+                assert downloaded(others, [refused["expired"]]) is None
+            with self.subTest(job=job, newest="one of its own on each page"):
+                assert downloaded([artifact(8, later)], [own]) == ["8"]
+                assert downloaded([own], [artifact(8, later)]) == ["8"]
+
+    def test_publish_keeps_a_reference_of_a_newer_commit(self) -> None:
+        steps = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())["jobs"]["publish"]["steps"]
+        upload = next(s for s in steps if str(s.get("uses", "")).startswith("actions/upload-artifact@"))
+        assert upload.get("if") == "${{ steps.newer.outputs.newer == 'false' }}"
+        step = next(s for s in steps if s.get("id") == "newer")
+        assert steps.index(step) < steps.index(upload)
+
+        def newer(status: str, *pages: list[dict], **env: str) -> tuple[int, str, list[str]]:
+            """The exit code, the output and the comparisons, when the newest reference is `status` of this commit."""
+            files = {"bin/gh": FAKE_GH, "compare.json": json.dumps({"status": status})}
+            for file, page in zip(("payload.json", "page-2.json"), pages, strict=False):
+                files[file] = json.dumps({"artifacts": page})
+            done, root = self.run_script(step["run"], files, {"GITHUB_SHA": "own", "GITHUB_OUTPUT": "out", **env})
+            self.addCleanup(shutil.rmtree, root)
+            out = (root / "out").read_text().strip() if (root / "out").exists() else ""
+            calls = (root / "calls").read_text().splitlines()
+            return done.returncode, out, [c.split("/compare/")[1].split()[0] for c in calls if "/compare/" in c]
+
+        old, late = artifact(7, "2026-12-09T03:20:00Z"), artifact(8, "2026-12-10T10:00:00Z")
+        # a re-run of an older run must not replace the reference of a later commit
+        assert newer("ahead", [old, late]) == (0, "newer=true", ["own...sha-8"])
+        assert newer("ahead", [old], [late]) == (0, "newer=true", ["own...sha-8"])
+        for status in ("identical", "behind", "diverged"):
+            assert newer(status, [late, old]) == (0, "newer=false", ["own...sha-8"]), status
+        # an artifact that is no reference stops nothing, so a rebaseline can always replace a lost reference
+        assert newer("ahead", []) == (0, "newer=false", [])
+        for other in (
+            artifact(9, "2026-12-11T10:00:00Z", expired=True),
+            artifact(9, "2026-12-11T10:00:00Z", branch="feature"),
+            artifact(9, "2026-12-11T10:00:00Z", head_repository=2),
+            artifact(9, "2026-12-11T10:00:00Z", repository=None, head_repository=None),
+        ):
+            assert newer("ahead", [other]) == (0, "newer=false", [])
+        # a failed lookup publishes nothing
+        code, out, _ = newer("ahead", [late], FAKE_API_FAILS="1")
+        assert (code != 0, out) == (True, "")
+
+    def test_no_other_step_reads_the_reference(self) -> None:
+        readers = [
+            (path.name, name, step.get("name"))
+            for path in sorted(WORKFLOWS.glob("*.y*ml"))
+            for name, job in (yaml.safe_load(path.read_text()).get("jobs") or {}).items()
+            for step in job.get("steps", [])
+            if "corpus-words" in step.get("run", "") and "gh run download" in step["run"]
+        ]
+        assert readers == list(REFERENCE_READERS)
 
     def test_corpus_baseline_every_run_reads_each_document_twice_by_the_script_default(self) -> None:
         step = self.check_step("Read the documents")
@@ -933,6 +1172,14 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         def publish_from_every_manual_run(workflow: dict) -> None:
             job = workflow["jobs"]["publish"]
             job["if"] = job["if"].replace("inputs.rebaseline", "github.event_name == 'workflow_dispatch'")
+
+        def complete_from_a_manual_run(workflow: dict) -> None:
+            job = workflow["jobs"][COMPLETE_JOB]
+            job["if"] = job["if"].replace("github.event_name == 'schedule'", "github.event_name != 'push'")
+
+        def complete_after_a_green_check(workflow: dict) -> None:
+            job = workflow["jobs"][COMPLETE_JOB]
+            job["if"] = job["if"].replace(" && needs.check.result == 'failure'", "")
 
         def rebaseline_by_default(workflow: dict) -> None:
             workflow[True]["workflow_dispatch"]["inputs"]["rebaseline"]["default"] = True
@@ -1006,6 +1253,8 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             grant_write_to_a_job,
             publish_from_a_manual_run,
             publish_from_every_manual_run,
+            complete_from_a_manual_run,
+            complete_after_a_green_check,
             rebaseline_by_default,
             take_a_second_manual_input,
             drop_the_rebaseline_input,
@@ -1189,6 +1438,9 @@ class MainOnlyCiTests(unittest.TestCase):
         def stop_cancelling(workflow: dict) -> None:
             workflow["concurrency"]["cancel-in-progress"] = False
 
+        def cancel_pushes(workflow: dict) -> None:
+            workflow["concurrency"]["cancel-in-progress"] = True
+
         def admit_forks(workflow: dict) -> None:
             workflow["jobs"]["regressions"]["if"] = "${{ github.repository == 'xberg-io/xberg' }}"
 
@@ -1208,6 +1460,7 @@ class MainOnlyCiTests(unittest.TestCase):
             omit_nli_input,
             grant_write,
             stop_cancelling,
+            cancel_pushes,
             admit_forks,
             persist_credentials,
         ]:
@@ -1241,9 +1494,10 @@ class MainOnlyCiTests(unittest.TestCase):
         for path in paths:
             with self.subTest(workflow=path.name):
                 group = f"{path.stem}-${{{{ github.ref }}}}"
-                cancels = path.stem not in QUEUED_WORKFLOWS
+                cancels = expected_cancellation(path.stem)
                 assert keeps_latest_ci_run({"group": group, "cancel-in-progress": cancels}, path.stem)
-                assert not keeps_latest_ci_run({"group": group, "cancel-in-progress": not cancels}, path.stem)
+                for other in {True, False, CANCEL_ON_DISPATCH} - {cancels}:
+                    assert not keeps_latest_ci_run({"group": group, "cancel-in-progress": other}, path.stem)
 
     def test_no_ci_workflow_queues_superseded_runs(self) -> None:
         paths = ci_workflows()
@@ -1251,14 +1505,25 @@ class MainOnlyCiTests(unittest.TestCase):
         for path in paths:
             with self.subTest(workflow=path.name):
                 workflow = yaml.safe_load(path.read_text())
-                expected = path.stem not in QUEUED_WORKFLOWS
-                assert workflow["concurrency"]["cancel-in-progress"] is expected, (
-                    f"{path}: superseded runs must {'cancel' if expected else 'queue'}"
+                assert cancels_as_expected(workflow["concurrency"]["cancel-in-progress"], path.stem), (
+                    f"{path}: cancel-in-progress must be {expected_cancellation(path.stem)!r}"
                 )
+
+    def test_push_queued_workflows_reject_cancelling_every_superseded_run(self) -> None:
+        for workflow in sorted(PUSH_QUEUED_WORKFLOWS):
+            with self.subTest(workflow=workflow):
+                group = f"{workflow}-${{{{ github.ref }}}}"
+                assert not keeps_latest_ci_run({"group": group, "cancel-in-progress": True}, workflow)
+
+    def test_the_nightly_run_is_scheduled(self) -> None:
+        for name, cron in NIGHTLY_CRONS.items():
+            with self.subTest(workflow=name):
+                workflow = yaml.safe_load((WORKFLOWS / name).read_text())
+                assert workflow[True]["schedule"] == [{"cron": cron}]
 
     def test_rejects_missing_concurrency_and_disabled_cancellation(self) -> None:
         assert not keeps_latest_ci_run(None, "ci-rust")
-        for cancellation in [False, "true", None]:
+        for cancellation in [True, False, "true", None]:
             with self.subTest(cancellation=cancellation):
                 assert not keeps_latest_ci_run(
                     {"group": "ci-rust-${{ github.ref }}", "cancel-in-progress": cancellation}, "ci-rust"
@@ -1274,12 +1539,12 @@ class MainOnlyCiTests(unittest.TestCase):
         ]:
             with self.subTest(expression=expression):
                 group = f"ci-rust-${{{{ github.ref }}}}-${{{{ {expression} }}}}"
-                assert not keeps_latest_ci_run({"group": group, "cancel-in-progress": True}, "ci-rust")
+                assert not keeps_latest_ci_run({"group": group, "cancel-in-progress": CANCEL_ON_DISPATCH}, "ci-rust")
 
     def test_rejects_groups_shared_with_another_workflow(self) -> None:
         for group in ["ci-docs-${{ github.ref }}", "ci-${{ github.ref }}", "${{ github.ref }}"]:
             with self.subTest(group=group):
-                assert not keeps_latest_ci_run({"group": group, "cancel-in-progress": True}, "ci-rust")
+                assert not keeps_latest_ci_run({"group": group, "cancel-in-progress": CANCEL_ON_DISPATCH}, "ci-rust")
 
     def test_every_ci_job_requires_main_and_no_workflow_has_pr_triggers(self) -> None:
         paths = ci_workflows()

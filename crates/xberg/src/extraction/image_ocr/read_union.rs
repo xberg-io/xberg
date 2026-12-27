@@ -4,7 +4,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::ocr_metadata_keys::{
     OCR_AUTO_ROTATED_METADATA_KEY, OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY,
-    OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
 };
 use crate::types::{ExtractedDocument, Metadata, OcrBoundingGeometry, OcrElement, OcrElementLevel};
 
@@ -54,10 +53,10 @@ enum Repeat {
 }
 
 fn join_read(first: &mut ExtractedDocument, second: &ExtractedDocument, repeat: Repeat) {
-    let elements = second.ocr_elements.as_deref().unwrap_or_default();
+    let elements = second.ocr_elements.as_slice();
     let scale = scale_between(&second.metadata, &first.metadata);
     let held = scale.map_or_else(HashMap::new, |(scale_x, scale_y)| {
-        let words = first.ocr_elements.as_deref().unwrap_or_default();
+        let words = first.ocr_elements.as_slice();
         word_places(words, (scale_x.recip(), scale_y.recip()), &word_counts(&first.content))
     });
     let union = union_of_reads(
@@ -68,7 +67,7 @@ fn join_read(first: &mut ExtractedDocument, second: &ExtractedDocument, repeat: 
     if let Some(scale) = scale {
         let added = added_elements(&union.added, scale);
         if !added.is_empty() {
-            first.ocr_elements.get_or_insert_default().extend(added);
+            first.ocr_elements.extend(added);
         }
     }
     first.content = union.content;
@@ -491,14 +490,9 @@ fn scale_between(from: &Metadata, to: &Metadata) -> Option<(f64, f64)> {
 }
 
 pub(super) fn raster_size(metadata: &Metadata) -> Option<(f64, f64)> {
-    let side = |key: &str| {
-        let value = metadata.additional.get(key).and_then(serde_json::Value::as_f64);
-        value.filter(|side| *side > 0.0)
-    };
-    Some((
-        side(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)?,
-        side(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)?,
-    ))
+    let side = |value: Option<&serde_json::Value>| value?.as_f64().filter(|side| *side > 0.0);
+    let (width, height) = crate::ocr_receipt::processed_size_values(metadata);
+    Some((side(width)?, side(height)?))
 }
 
 /// The turn, in degrees, that the boxes of a read still carry.
@@ -514,6 +508,7 @@ pub(super) fn applied_turn(metadata: &Metadata) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
     use crate::types::OcrConfidence;
 
     fn word(text: &str, recognition: f64) -> OcrElement {
@@ -557,7 +552,7 @@ mod tests {
     ) -> ExtractedDocument {
         let mut document = ExtractedDocument {
             content: content.to_string(),
-            ocr_elements: Some(elements),
+            ocr_elements: elements,
             ..Default::default()
         };
         for (key, value) in metadata {
@@ -574,7 +569,7 @@ mod tests {
     }
 
     fn texts(document: &ExtractedDocument) -> Vec<&str> {
-        let elements = document.ocr_elements.iter().flatten();
+        let elements = document.ocr_elements.iter();
         elements.map(|element| element.text.as_str()).collect()
     }
 
@@ -714,7 +709,7 @@ mod tests {
                 );
                 words.reverse();
             }
-            first.ocr_elements = None;
+            first.ocr_elements.clear();
             let second = read("START\nSTART", words, &sized(4000, 4000));
             join_second_read(&mut first, &second);
             assert_eq!(first.content, expected, "without places the count decides");
@@ -947,7 +942,7 @@ mod tests {
         let mut first = read("", Vec::new(), &[]);
         join_second_read(&mut first, &second);
         assert_eq!(first.content, "VALVE");
-        let elements = first.ocr_elements.expect("the word is an element");
+        let elements = first.ocr_elements;
         assert_eq!(elements.len(), 2, "a line and its word");
         assert!(elements.iter().all(|element| !element.has_recognition_confidence()));
     }
@@ -983,7 +978,6 @@ mod tests {
         let words: Vec<_> = first
             .ocr_elements
             .iter()
-            .flatten()
             .filter(|element| element.level == OcrElementLevel::Word)
             .map(|element| element.geometry.to_aabb())
             .collect();

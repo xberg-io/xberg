@@ -90,15 +90,15 @@ fn unicode_hyphens_map_to_ascii_with_annotations_on_both_repair_paths() {
 
 #[test]
 fn expansion_preserves_script_and_overlapping_style_byte_ranges() {
-    let source = "a*z mod (231-1)";
-    let expected = "attz mod (231-1)";
+    let source = "aﬁz mod (231-1)";
+    let expected = "afiz mod (231-1)";
     let ranges = |text| {
         vec![
             annotation(text, "31", AnnotationKind::Superscript),
             annotation(text, text, AnnotationKind::Bold),
             annotation(
                 text,
-                if text == source { "a*z" } else { "attz" },
+                if text == source { "aﬁz" } else { "afiz" },
                 AnnotationKind::Italic,
             ),
             annotation(text, "mod", AnnotationKind::Underline),
@@ -107,6 +107,24 @@ fn expansion_preserves_script_and_overlapping_style_byte_ranges() {
     let result = normalized(source, ranges(source));
     assert_eq!(result.text, expected);
     assert_eq!(result.annotations, ranges(expected));
+}
+
+#[test]
+fn ascii_signs_between_letters_are_never_read_as_ligatures() {
+    for text in [
+        "Share it with #summer or #travel",
+        "SELECT*FROM trips",
+        "<stdio.h>#include",
+        "system!pjw and !train",
+        "公司(以下简称\"本公司\"或\"公司\")的客户",
+        "作者把这种方法叫作\"慢读\",并在\"读书会\"上介绍",
+    ] {
+        assert_eq!(normalized(text, Vec::new()).text, text);
+        let bold = vec![annotation(text, text, AnnotationKind::Bold)];
+        let styled = normalized(text, bold.clone());
+        assert_eq!((styled.text.as_str(), styled.annotations), (text, bold));
+    }
+    assert_eq!(normalized("叫作“山水”并", Vec::new()).text, "叫作\"山水\"并");
 }
 
 #[test]
@@ -156,7 +174,7 @@ fn ocr_space_absorption_remaps_annotation_ranges() {
 
 #[test]
 fn multibyte_prefix_and_unrelated_annotation_keep_their_boundaries() {
-    let source = "é #ne 31";
+    let source = "é \u{FB01}ne 31";
     let expected = "é fine 31";
     let ranges = |text| {
         vec![

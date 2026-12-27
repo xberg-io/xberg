@@ -9,14 +9,14 @@ import (
 )
 
 func main() {
-	maxChars := uint(500)
+	maxSize := uint(500)
 	overlap := uint(50)
 	normalize := true
 	batchSize := uint(16)
 
 	cfg := xberg.ExtractionConfig{
 		Chunking: &xberg.ChunkingConfig{
-			MaxCharacters: &maxChars,
+			MaxSize:       &maxSize,
 			Overlap:       &overlap,
 			Embedding: &xberg.EmbeddingConfig{
 				Model:     xberg.EmbeddingModelTypePreset{Name: "quality"},

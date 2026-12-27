@@ -8,6 +8,7 @@ use crate::ocr_metadata_keys::{
     OCR_TESSERACT_DICT_INVALID_WORD_RATIO_METADATA_KEY,
 };
 use crate::types::internal::InternalDocument;
+use crate::types::metadata_keys::PSM;
 use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrElement, OcrElementLevel};
 use xberg_native_pdf::{PdfDocument, geometry::Rect};
 
@@ -23,7 +24,7 @@ pub(super) fn covers_complete_native_page(
     if layer.contains(super::super::unmapped_glyphs::is_lost_glyph) {
         return false;
     }
-    let Some(elements) = read.ocr_elements.as_deref() else {
+    let Some(elements) = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty()) else {
         return false;
     };
     let words = || elements.iter().filter(|element| element.level == OcrElementLevel::Word);
@@ -109,7 +110,7 @@ pub(super) fn native_text_paints_all_read_ink(
     if !native_layer_decodes_cleanly(&layer, thresholds) || !ocr_confirms_layer(&layer, &read.content, thresholds) {
         return false;
     }
-    let Some(elements) = read.ocr_elements.as_deref() else {
+    let Some(elements) = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty()) else {
         return false;
     };
     let words = || elements.iter().filter(|element| element.level == OcrElementLevel::Word);
@@ -203,7 +204,7 @@ pub(super) fn read_words_at_native_place(
     page_index: usize,
     read: &ExtractedDocument,
 ) -> std::collections::HashSet<String> {
-    let Some(elements) = read.ocr_elements.as_deref() else {
+    let Some(elements) = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty()) else {
         return std::collections::HashSet::new();
     };
     let mut words = elements
@@ -248,7 +249,7 @@ const MAX_LAYER_BOX_COMPARISONS: usize = 4_000_000;
 /// laid over the picture does not. `None` when the read holds no placed word, the page holds no
 /// native word, or the comparison exceeds its budget: the layer is then not proved to be a transcript.
 pub(super) fn layer_words_on_read_words(pdf: &PdfDocument, page_index: usize, read: &ExtractedDocument) -> Option<f64> {
-    let elements = read.ocr_elements.as_deref()?;
+    let elements = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     let placement = ReadPlacement::of(pdf, page_index, read)?;
     let read_boxes: Vec<LineBox> = elements
         .iter()
@@ -1043,6 +1044,21 @@ pub(super) fn final_ocr_structure_can_yield_to_native(
     false
 }
 
+/// The yield decision for a page as the document-global pass left it. That pass only cuts the page's
+/// read again, so a page proven before it is not judged on words a second time: only payload the
+/// pass added keeps the OCR page. A page without that proof is judged as it is now.
+pub(super) fn reshaped_ocr_page_can_yield_to_native(
+    page: u32,
+    doc: &InternalDocument,
+    read: &str,
+    proven_before_reshape: bool,
+    sets: FinalOcrStructureYieldSets<'_>,
+) -> bool {
+    (proven_before_reshape
+        && super::document::ocr_page_holds_only_text_and_tables_with(doc, is_hocr_bookkeeping_with_tables))
+        || final_ocr_structure_can_yield_to_native(page, doc, read, sets)
+}
+
 fn is_hocr_bookkeeping_with_tables(key: &str, value: &serde_json::Value) -> bool {
     match key {
         "tables_detected" | "table_count" | "table_rows" | "table_cols" => value.as_u64().is_some(),
@@ -1054,7 +1070,7 @@ fn is_hocr_bookkeeping(key: &str, value: &serde_json::Value) -> bool {
     match key {
         "source_format" => value.as_str() == Some("hocr"),
         "language" => value.as_str().is_some_and(|language| !language.is_empty()),
-        "psm" => value
+        PSM => value
             .as_str()
             .and_then(|mode| mode.parse::<u8>().ok())
             .is_some_and(|mode| mode <= 13),

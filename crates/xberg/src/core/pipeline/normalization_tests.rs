@@ -6,7 +6,7 @@ use crate::types::internal_builder::InternalDocumentBuilder;
 
 const HEADING: &str = "Cafe\u{301}";
 const BODY: &str = "x2 belongs to ACCOUNT-1234.";
-const MARKDOWN: &str = "# Cafe\u{301}\n\nx<sup>2</sup> belongs to ACCOUNT-1234.\n";
+const MARKDOWN: &str = "# Caf\u{e9}\n\nx<sup>2</sup> belongs to ACCOUNT-1234.\n";
 
 fn document() -> InternalDocument {
     let mut builder = InternalDocumentBuilder::new("test");
@@ -95,9 +95,9 @@ mod asynchronous {
 }
 
 #[cfg(not(feature = "tokio-runtime"))]
-#[test]
-fn synchronous_canonical_normalization_preserves_rendered_heading_and_script() {
-    assert_markup_survives(&run_pipeline_sync(document(), &config()).unwrap());
+#[tokio::test]
+async fn canonical_normalization_without_a_runtime_feature_preserves_rendered_heading_and_script() {
+    assert_markup_survives(&run_pipeline(document(), &config()).await.unwrap());
 }
 
 #[test]
@@ -123,14 +123,14 @@ fn nfc_page(content: &str, native_content: Option<&str>) -> crate::types::PageCo
         image_preprocessing: None,
         hierarchy: None,
         is_blank: None,
-        layout_regions: None,
+        layout_regions: Vec::new(),
         speaker_notes: None,
         section_name: None,
         sheet_name: None,
         ocr_confidence: None,
         native_content: native_content.map(str::to_owned),
         geometry: None,
-        viewports: None,
+        viewports: Vec::new(),
     }
 }
 
@@ -139,19 +139,19 @@ fn normalize_nfc_keeps_already_nfc_text_in_its_original_buffers() {
     let text = "Café, naïve, Straße 東京";
     let mut result = ExtractedDocument {
         content: text.to_owned(),
-        pages: Some(vec![nfc_page(text, Some(text))]),
+        pages: vec![nfc_page(text, Some(text))],
         ..Default::default()
     };
     let content_buffer = result.content.as_ptr();
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     let page_buffer = pages[0].content.as_ptr();
     let native_buffer = pages[0].native_content.as_ref().unwrap().as_ptr();
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     assert_eq!(result.content, text);
     assert_eq!(result.content.as_ptr(), content_buffer);
-    let page = &result.pages.as_ref().unwrap()[0];
+    let page = &result.pages[0];
     assert_eq!(page.content, text);
     assert_eq!(page.content.as_ptr(), page_buffer);
     assert_eq!(page.native_content.as_deref(), Some(text));
@@ -162,14 +162,14 @@ fn normalize_nfc_keeps_already_nfc_text_in_its_original_buffers() {
 fn normalize_nfc_still_composes_decomposed_content_and_pages() {
     let mut result = ExtractedDocument {
         content: "Cafe\u{301} na\u{131}ve".to_owned(),
-        pages: Some(vec![nfc_page("Cafe\u{301}", Some("e\u{301}t\u{e9}"))]),
+        pages: vec![nfc_page("Cafe\u{301}", Some("e\u{301}t\u{e9}"))],
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     assert_eq!(result.content, "Caf\u{e9} na\u{131}ve");
-    let page = &result.pages.as_ref().unwrap()[0];
+    let page = &result.pages[0];
     assert_eq!(page.content, "Caf\u{e9}");
     assert_eq!(page.native_content.as_deref(), Some("\u{e9}t\u{e9}"));
 }
@@ -178,14 +178,14 @@ fn normalize_nfc_still_composes_decomposed_content_and_pages() {
 fn normalize_nfc_skips_an_nfc_page_beside_a_decomposed_one() {
     let mut result = ExtractedDocument {
         content: "Caf\u{e9}".to_owned(),
-        pages: Some(vec![nfc_page("Caf\u{e9}", None), nfc_page("Cafe\u{301}", None)]),
+        pages: vec![nfc_page("Caf\u{e9}", None), nfc_page("Cafe\u{301}", None)],
         ..Default::default()
     };
-    let nfc_page_buffer = result.pages.as_ref().unwrap()[0].content.as_ptr();
+    let nfc_page_buffer = result.pages[0].content.as_ptr();
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages[0].content.as_ptr(), nfc_page_buffer);
     assert_eq!(pages[1].content, "Caf\u{e9}");
 }
@@ -240,7 +240,7 @@ fn normalize_nfc_composes_the_kept_internal_document() {
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     let document = result.internal_document.unwrap();
     assert_eq!(document.elements[0].text, "Caf\u{e9}");
@@ -258,7 +258,7 @@ fn normalize_nfc_moves_annotations_with_the_composed_element_text() {
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     let document = result.internal_document.unwrap();
     let paragraph = &document.elements[0];
@@ -302,23 +302,23 @@ fn normalize_nfc_composes_public_tables_and_element_attributes() {
     document.images.push(image.clone());
     let mut result = ExtractedDocument {
         content: "Caf\u{e9}".into(),
-        images: Some(vec![image]),
+        images: vec![image],
         tables: vec![std::sync::Arc::new(table)],
-        pages: Some(vec![page]),
+        pages: vec![page],
         internal_document: Some(document),
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
-    for table in [&result.tables[0], &*result.pages.as_ref().unwrap()[0].tables[0]] {
+    for table in [&result.tables[0], &*result.pages[0].tables[0]] {
         assert_eq!(table.cells, [["h\u{e3}lf"]]);
         assert_eq!(crate::table_to_markdown(table), "| h\u{e3}lf |\n| --- |\n");
         assert_eq!(table.columns.as_deref(), Some(&["h\u{e3}lf".to_owned()][..]));
         assert!(table.has_header_row());
     }
     let document = result.internal_document.unwrap();
-    for image in result.images.iter().flatten().chain(&document.images) {
+    for image in result.images.iter().chain(&document.images) {
         assert_eq!(image.description.as_deref(), Some("Caf\u{e9}"));
         assert_eq!(image.caption.as_deref(), Some("Caf\u{e9}"));
     }
@@ -346,7 +346,7 @@ fn normalize_nfc_moves_cell_annotations_with_the_composed_cell() {
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     let annotation = &result.tables[0].cell_annotations[0].annotation;
     assert_eq!((annotation.start, annotation.end), (3, 4));
@@ -379,7 +379,7 @@ fn normalize_nfc_keeps_code_and_raw_element_text_exact() {
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     let elements = result.internal_document.unwrap().elements;
     let texts: Vec<&str> = elements[..5].iter().map(|element| element.text.as_str()).collect();
@@ -505,7 +505,7 @@ fn normalize_nfc_composes_the_document_structure_like_the_elements() {
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     let nodes = result.document.unwrap().nodes;
     let NodeContent::Paragraph { text } = &nodes[0].content else {
@@ -642,7 +642,7 @@ fn definition_item_after_nfc(term: &str, definition: &str) -> (NodeContent, (u32
         document: Some(structure),
         ..Default::default()
     };
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
     let node = result.document.unwrap().nodes.remove(0);
     (node.content, (node.annotations[0].start, node.annotations[0].end))
 }
@@ -784,7 +784,7 @@ fn normalize_nfc_composes_a_description_attribute() {
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     let attributes = result.internal_document.unwrap().elements[0]
         .attributes
@@ -804,13 +804,13 @@ fn normalize_nfc_composes_a_page_table_whose_only_decomposed_text_is_a_column_na
     page.tables.push(std::sync::Arc::new(table));
     let mut result = ExtractedDocument {
         content: "Caf\u{e9}".into(),
-        pages: Some(vec![page]),
+        pages: vec![page],
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
-    let table = &result.pages.unwrap()[0].tables[0];
+    let table = &result.pages[0].tables[0];
     assert_eq!(table.columns.as_deref(), Some(&["h\u{e3}lf".to_owned()][..]));
 }
 
@@ -831,7 +831,7 @@ fn normalize_nfc_composes_a_link_title_in_a_table_whose_text_is_already_nfc() {
         ..Default::default()
     };
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     match &result.tables[0].cell_annotations[0].annotation.kind {
         crate::types::AnnotationKind::Link { title, .. } => assert_eq!(title.as_deref(), Some("Caf\u{e9}")),

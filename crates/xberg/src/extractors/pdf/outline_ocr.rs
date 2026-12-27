@@ -50,7 +50,7 @@ pub(super) fn requested(config: &ExtractionConfig) -> bool {
         || config.ocr_mode.forces_all()
         || config.requested_ocr_pages().is_some()
         || config.ocr_near_empty_fallback == Some(false))
-        && (config.ocr.is_some() || crate::plugins::registry::automatic_ocr_backend_is_registered())
+        && (config.ocr.is_some() || crate::plugins::registry::automatic_ocr_backend_is_registered(config.plugins()))
 }
 
 pub(super) fn candidates(
@@ -72,7 +72,13 @@ pub(super) fn candidates(
     let mut spent = Duration::ZERO;
     for (page, margin_only, hidden, added) in boundaries
         .iter()
-        .take_while(|_| config.cancel_token.as_ref().is_none_or(|token| !token.is_cancelled()))
+        .take_while(|_| {
+            config
+                .runtime
+                .cancel_token
+                .as_ref()
+                .is_none_or(|token| !token.is_cancelled())
+        })
         .filter_map(|boundary| {
             let page_text = text.get(boundary.byte_start..boundary.byte_end)?;
             let nonspace = page_text
@@ -132,7 +138,7 @@ pub(super) fn candidates(
         }
     }
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    if let Some(token) = config.cancel_token.as_ref().filter(|_| unchecked > 0) {
+    if let Some(token) = config.runtime.cancel_token.as_ref().filter(|_| unchecked > 0) {
         token.note_stage_cut();
     }
     pages.unchecked = unchecked;
@@ -183,7 +189,7 @@ fn has_page_wide_picture(_: &PdfDocument, _: usize) -> bool {
 fn check_budget(config: &ExtractionConfig) -> Option<Duration> {
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     {
-        let limit = config.cancel_token.as_ref()?.time_limit()?;
+        let limit = config.runtime.cancel_token.as_ref()?.time_limit()?;
         Some(limit / CHECK_SHARE_OF_TIME_LIMIT)
     }
     #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
@@ -198,6 +204,7 @@ fn limit_is_close(config: &ExtractionConfig) -> bool {
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     {
         config
+            .runtime
             .cancel_token
             .as_ref()
             .is_some_and(crate::cancellation::CancellationToken::past_half_of_time_limit)
@@ -1300,7 +1307,7 @@ mod tests {
     fn a_cancelled_run_reads_no_page() {
         let token = crate::cancellation::CancellationToken::new();
         let config = ExtractionConfig {
-            cancel_token: Some(token.clone()),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
             ..ocr_config()
         };
         let contents = vec![outlined_page(); 3];
@@ -1429,20 +1436,27 @@ mod tests {
 
     #[test]
     fn a_config_without_an_ocr_block_needs_an_automatic_backend_for_the_search() {
-        crate::plugins::ensure_ocr_backends_initialized();
+        crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
         let without_block = ExtractionConfig::default();
         let with_block = ExtractionConfig {
             ocr: Some(Default::default()),
             ..Default::default()
         };
-        assert!(crate::plugins::registry::automatic_ocr_backend_is_registered());
+        assert!(crate::plugins::registry::automatic_ocr_backend_is_registered(
+            crate::plugins::set::default_plugin_set()
+        ));
         assert!(requested(&without_block), "an automatic backend is registered");
 
-        crate::plugins::registry::without_test_ocr_backends(|| {
-            assert!(!crate::plugins::registry::automatic_ocr_backend_is_registered());
-            assert!(!requested(&without_block), "no OCR block and no automatic backend");
-            assert!(requested(&with_block), "an OCR block names its own backend");
-        });
+        let empty = crate::plugins::set::PluginSet::without_ocr_backends();
+        assert!(!crate::plugins::registry::automatic_ocr_backend_is_registered(&empty));
+        assert!(
+            !requested(&without_block.with_plugin_set(empty.clone())),
+            "no OCR block and no automatic backend"
+        );
+        assert!(
+            requested(&with_block.with_plugin_set(empty)),
+            "an OCR block names its own backend"
+        );
     }
 
     #[test]

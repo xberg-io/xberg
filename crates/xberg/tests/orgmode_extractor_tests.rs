@@ -20,7 +20,14 @@
 mod helpers;
 use helpers::{extract_bytes_document, get_test_file_path, skip_if_missing};
 
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
+
+fn plain_config() -> ExtractionConfig {
+    ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    }
+}
 
 /// Helper to validate that content contains expected text
 fn assert_contains_ci(content: &str, needle: &str, description: &str) {
@@ -350,7 +357,7 @@ async fn test_orgmode_links() {
     let test_file = get_test_file_path(fixture);
 
     let content = std::fs::read(&test_file).expect("Should read Org Mode file");
-    let result = extract_bytes_document(&content, "text/x-org", &ExtractionConfig::default())
+    let result = extract_bytes_document(&content, "text/x-org", &plain_config())
         .await
         .expect("Should extract links from Org Mode");
 
@@ -491,7 +498,7 @@ AT&T has an ampersand. Check prices @ 50%.
 Backslash: \ and other symbols: | ~ `
 "#;
 
-    let result = extract_bytes_document(org_content.as_bytes(), "text/x-org", &ExtractionConfig::default())
+    let result = extract_bytes_document(org_content.as_bytes(), "text/x-org", &plain_config())
         .await
         .expect("Should extract special characters from Org Mode");
 
@@ -570,10 +577,7 @@ Content here.
         .await
         .expect("Should extract with correct MIME type");
 
-    assert_eq!(
-        result.mime_type, "text/x-org",
-        "MIME type should be preserved as text/x-org"
-    );
+    assert_eq!(result.mime_type, "text/org", "an alias returns the canonical type");
 
     println!("✅ Org Mode MIME type test passed!");
 }
@@ -643,7 +647,7 @@ async fn test_orgmode_empty_document() {
         .expect("Should handle empty Org Mode document");
 
     assert_eq!(
-        result.mime_type, "text/x-org",
+        result.mime_type, "text/org",
         "MIME type should be set even for empty documents"
     );
 
@@ -667,7 +671,7 @@ async fn test_orgmode_metadata_only() {
         .await
         .expect("Should handle metadata-only document");
 
-    assert_eq!(result.mime_type, "text/x-org");
+    assert_eq!(result.mime_type, "text/org");
 
     println!("✅ Org Mode metadata-only document test passed!");
 }
@@ -720,7 +724,7 @@ async fn test_orgmode_comprehensive_document() {
     let test_file = get_test_file_path(fixture);
 
     let content = std::fs::read(&test_file).expect("Should read Org Mode file");
-    let result = extract_bytes_document(&content, "text/x-org", &ExtractionConfig::default())
+    let result = extract_bytes_document(&content, "text/x-org", &plain_config())
         .await
         .expect("Should extract comprehensive document");
 

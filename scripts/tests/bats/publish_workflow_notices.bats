@@ -15,7 +15,7 @@ setup() {
 	for platform in linux-x64-musl linux-x64-gnu; do
 		printf '{"files":["binding.node"]}\n' >"crates/xberg-node/npm/$platform/package.json"
 	done
-	for notice in tesseract-5.5.5/LICENSE tesseract-5.5.5/AUTHORS leptonica-1.87.0/leptonica-license.txt; do
+	for notice in tesseract-5.5.6/LICENSE tesseract-5.5.6/AUTHORS leptonica-1.87.0/leptonica-license.txt; do
 		mkdir -p "build-output/licenses/xberg-system-ocr/$(dirname "$notice")"
 		printf OCR >"build-output/licenses/xberg-system-ocr/$notice"
 	done
@@ -332,7 +332,8 @@ def job(name):
 
 upload = job("upload-dart-release")
 steps = re.findall(r"^      - .*?(?=^      - |\Z)", upload, re.M | re.S)
-checkouts = [(index, step) for index, step in enumerate(steps) if "uses: actions/checkout@" in step]
+# The workflow-revision tools checkout sits under .release-tools and is not the source.
+checkouts = [(index, step) for index, step in enumerate(steps) if "uses: actions/checkout@" in step and "path: .release-tools" not in step]
 assert len(checkouts) == 1, f"Dart upload needs one source checkout, found {len(checkouts)}"
 packaging = [index for index, step in enumerate(steps) if "name: Package server natives as tarballs" in step]
 assert len(packaging) == 1, f"expected one Dart archive packaging step, found {len(packaging)}"
@@ -362,7 +363,7 @@ import re, sys
 from pathlib import Path
 source = Path(sys.argv[1]).read_text()
 start = source.index("  upload-dart-release:\n")
-end = source.index("\n  swift-target:", start)
+end = source.index("\n  swift-package:", start)
 job = source[start:end]
 job = re.sub(r"^      - uses: actions/checkout@.*?(?=^      - |\Z)", "", job, flags=re.M | re.S)
 Path(sys.argv[2]).write_text(source[:start] + job + source[end:])
@@ -524,7 +525,7 @@ def elf(machine):
     struct.pack_into("<Q", header, 32, 64)
     struct.pack_into("<3H", header, 52, 64, 56, 2)
     # The release guard needs a dynamic segment; a lone DT_NULL lists no NEEDED library. ~keep
-    load = struct.pack("<II6Q", 1, 5, 0, 0, 0, 192, 192, 8)
+    load = struct.pack("<II6Q", 1, 5, 0, 0, 0, 192, 192, 16384)
     dynamic = struct.pack("<II6Q", 2, 6, 176, 176, 0, 16, 16, 8)
     return bytes(header) + load + dynamic + bytes(16)
 

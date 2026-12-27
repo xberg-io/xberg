@@ -10,18 +10,22 @@ const WILDOMAR: &[u8] =
     include_bytes!("../../../fixtures/repros/table-snapshot-consistency/fixture/wildomar-p17-repro.pdf");
 
 fn config(format: &str, structure: bool, pages: bool, tables: bool) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     serde_json::from_value(serde_json::json!({
         "use_cache": false, "disable_ocr": true, "enable_quality_processing": false,
         "output_format": format, "include_document_structure": structure,
         "pages": {"extract_pages": pages, "insert_page_markers": false},
-        "pdf_options": {"extract_tables": tables, "hierarchy": {"enabled": false}},
-        "concurrency": {"max_threads": 1}
+        "pdf_options": {"extract_tables": tables, "hierarchy": {"enabled": false}}
     }))
     .unwrap()
 }
 
 fn assert_page_tables(result: &ExtractedDocument) {
-    for page in result.pages.iter().flatten() {
+    for page in result.pages.iter() {
         let canonical: Vec<_> = result
             .tables
             .iter()
@@ -57,10 +61,10 @@ fn wildomar_page_tables_match_final_selection_in_all_output_modes() {
                         "format={format}, structure={structure}, pages={pages}, tables={tables}"
                     );
                     if pages {
-                        assert_eq!(result.pages.as_ref().unwrap().len(), 1);
+                        assert_eq!(result.pages.len(), 1);
                         assert_page_tables(&result);
                     } else {
-                        assert!(result.pages.is_none(), "pages are returned only when requested");
+                        assert!(result.pages.is_empty(), "pages are returned only when requested");
                     }
                     if tables && structured {
                         assert_eq!(result.tables[0].table_id.as_deref(), Some("table-1"));
@@ -87,9 +91,9 @@ fn real_extracted_image_indices_remain_associated_with_their_pages() {
     let mut config = config("markdown", true, true, true);
     config.images = Some(serde_json::from_value(serde_json::json!({"extract_images": true})).unwrap());
     let result = extract_bytes_document_blocking(&bytes, "application/pdf", &config).unwrap();
-    let images = result.images.as_ref().expect("real PDF images must be extracted");
+    let images = &result.images;
     assert!(!images.is_empty());
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert!(!pages.iter().all(|page| page.image_indices.is_empty()));
     for page in pages {
         for index in &page.image_indices {
@@ -170,7 +174,7 @@ fn distinct_tables_and_pages_without_tables_are_retained() {
         let result =
             extract_bytes_document_blocking(&bytes, "application/pdf", &config(format, structure, true, true)).unwrap();
         assert_eq!(result.tables.len(), 2, "both physically separate tables survive");
-        let pages = result.pages.as_ref().unwrap();
+        let pages = &result.pages;
         assert_eq!(pages.iter().map(|p| p.page_number).collect::<Vec<_>>(), vec![1, 2, 3]);
         assert!(pages[1].content.contains("ordinary prose"));
         assert!(pages[1].tables.is_empty());

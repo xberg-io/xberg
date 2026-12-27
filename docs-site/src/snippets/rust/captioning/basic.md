@@ -12,11 +12,12 @@ async fn main() -> xberg::Result<()> {
             prompt: None,
             min_image_area: 1000,
             alt_text: Default::default(),
+            max_images: None,
         }),
         ..Default::default()
     };
     let output = extract(ExtractInput::from_uri("report.pdf"), &config).await?;
-    for image in output.results[0].images.iter().flatten() {
+    for image in output.results[0].images.iter() {
         if let Some(caption) = &image.caption {
             println!("{caption}");
         }

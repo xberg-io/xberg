@@ -7,8 +7,9 @@
 use super::page_pass_cache::PageLookup;
 use super::page_pass_stats::PagePassEvent;
 use super::*;
+use crate::content::walk::{ContentVisitor, ContentWalk, UnmatchedRestore};
 
-const MAX_PAGE_CONTENT_BYTES: usize = 256 * 1024 * 1024;
+const MAX_PAGE_CONTENT_BYTES: usize = crate::limits::DEFAULT_MAX_BYTES;
 const MAX_PAGE_CONTENT_ITEMS: usize = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -147,7 +148,7 @@ impl InterpretedPage {
 /// One page's raw flattened-geometry spans read once for several orderings, with what the read
 /// did to the document so each ordering after the first repeats it as another read would.
 ///
-/// From [`PdfDocument::raw_page_spans`]; ordered by [`PdfDocument::order_raw_page_spans`].
+/// From [`PdfDocument::raw_page_spans_with_layers`]; ordered by [`PdfDocument::order_raw_page_spans`].
 #[doc(hidden)]
 pub struct RawPageSpans {
     page: usize,
@@ -407,6 +408,76 @@ impl PageContentCache {
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
+    }
+}
+
+/// The `Do` operators of one content stream, read for the ink names of the Forms they paint.
+struct FormInks<'a> {
+    doc: &'a PdfDocument,
+    parent_resources: &'a Object,
+    xobjects: &'a std::collections::HashMap<String, Object>,
+    out: &'a mut Vec<String>,
+    visited: &'a mut std::collections::HashSet<crate::object::ObjectRef>,
+    depth: u32,
+    result: Result<()>,
+}
+
+impl FormInks<'_> {
+    fn form(&mut self, name: &str) -> Result<()> {
+        let doc = self.doc;
+        let Some(xobj_entry) = self.xobjects.get(name) else {
+            return Ok(());
+        };
+        let xobj_ref = xobj_entry.as_reference();
+        // Cycle through indirect refs: silent skip. ~keep
+        if let Some(r) = xobj_ref
+            && !self.visited.insert(r)
+        {
+            return Ok(());
+        }
+        let Ok(xobj) = doc.resolve_borrowed(xobj_entry) else {
+            return Ok(());
+        };
+        let (form_dict, form_stream) = match &*xobj {
+            Object::Stream { dict, .. } => {
+                if dict.get("Subtype").and_then(Object::as_name) != Some("Form") {
+                    return Ok(());
+                }
+                let data = match xobj_ref {
+                    Some(r) => doc.decode_stream_with_encryption(&xobj, r)?,
+                    None => doc.decode_stream(&xobj)?,
+                };
+                (dict.clone(), data)
+            }
+            _ => return Ok(()),
+        };
+
+        // §8.10.1: form may override resources or inherit the parent's. ~keep
+        let form_resources = match form_dict.get("Resources") {
+            Some(res) => doc.resolve_borrowed(res)?,
+            None => crate::document::ResolvedObject::Direct(self.parent_resources),
+        };
+        doc.collect_inks_from_resources(&form_resources, self.out)?;
+
+        // Recurse into the form's own content stream looking for nested
+        // `Do`. Malformed streams are tolerated — we want graceful
+        // degradation in a discovery API, not a hard error. ~keep
+        let Ok(form_ops) = crate::content::parser::parse_content_stream_for(&form_stream, doc.limits()) else {
+            return Ok(());
+        };
+        doc.walk_form_xobject_tree_for_inks(&form_ops, &form_resources, self.out, self.visited, self.depth + 1)
+    }
+}
+
+impl<'op> ContentVisitor<&'op crate::content::operators::Operator> for FormInks<'_> {
+    type State = ();
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Ignore;
+
+    fn operator(&mut self, _state: &mut (), _depth: usize, operator: &'op crate::content::operators::Operator) -> bool {
+        if let crate::content::operators::Operator::Do { name } = operator {
+            self.result = self.form(name);
+        }
+        self.result.is_ok()
     }
 }
 
@@ -947,7 +1018,7 @@ impl PdfDocument {
         );
         let _entered = span.enter();
         if self.is_encrypted_unreadable() {
-            tracing::warn!(target: LOG_TARGET, "PDF is encrypted and could not be decrypted; returning no spans");
+            crate::diagnostics::diag_warn!(target: LOG_TARGET, "PDF is encrypted and could not be decrypted; returning no spans");
             return Ok(InterpretedPage::skipped());
         }
         use crate::extractors::TextExtractor;
@@ -974,7 +1045,7 @@ impl PdfDocument {
         let content_data = match self.get_page_content_shared(page_index) {
             Ok(data) => data,
             Err(error) => {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "decode_page_content",
                     page_index,
@@ -1019,7 +1090,7 @@ impl PdfDocument {
             extractor.set_resources(resources.clone());
             extractor.set_document(self);
             if let Err(error) = self.load_fonts(resources, &mut extractor) {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "load_page_fonts",
                     page_index,
@@ -1320,16 +1391,9 @@ impl PdfDocument {
         self.order_raw_page_spans(&raw, reading_order)
     }
 
-    /// The raw spans [`Self::extract_spans_filtered_with_reading_order`] orders, read once so that
-    /// [`Self::order_raw_page_spans`] can order them several ways without reading the page again.
-    ///
-    /// Empty sets read through the page-pass cache, as the unfiltered call does; any exclusion
-    /// interprets the page with it. The read has the document effects that call's read has.
-    ///
-    /// # Errors
-    /// Returns an error when the page, fonts or content cannot be decoded.
-    #[doc(hidden)]
-    pub fn raw_page_spans(
+    /// [`Self::raw_page_spans_with_layers`] with the excluded layers given by name.
+    #[cfg(test)]
+    pub(crate) fn raw_page_spans(
         &self,
         page_index: usize,
         excluded_layers: HashSet<String>,
@@ -1342,7 +1406,16 @@ impl PdfDocument {
         )
     }
 
-    /// Like [`Self::raw_page_spans`], with identity-aware optional-content exclusions.
+    /// The page's spans before reading order, with identity-aware optional-content and ink exclusions.
+    ///
+    /// These are the spans [`Self::extract_spans_filtered_with_reading_order_with_layers`] orders, read once
+    /// so that [`Self::order_raw_page_spans`] can order them several ways without reading the page again.
+    ///
+    /// Empty sets read through the page-pass cache, as the unfiltered call does; any exclusion
+    /// interprets the page with it. The read has the document effects that call's read has.
+    ///
+    /// # Errors
+    /// Returns an error when the page, fonts or content cannot be decoded.
     #[doc(hidden)]
     pub fn raw_page_spans_with_layers(
         &self,
@@ -1388,7 +1461,7 @@ impl PdfDocument {
         })
     }
 
-    /// [`Self::extract_spans_filtered_with_reading_order`] over spans [`Self::raw_page_spans`]
+    /// [`Self::extract_spans_filtered_with_reading_order`] over spans [`Self::raw_page_spans_with_layers`]
     /// read: equal to that call's result, and to its document effects when each ordering after
     /// the first stands for another read.
     ///
@@ -1771,25 +1844,6 @@ impl PdfDocument {
     /// Empty `excluded_layers` goes through the same cached read as
     /// [`Self::extract_page_spans_with_options`] / [`Self::extract_page_spans_with_cmsy_capture`].
     #[doc(hidden)]
-    pub fn extract_page_spans_filtered_with_options(
-        &self,
-        page_index: usize,
-        reading_order: ReadingOrder,
-        excluded_layers: HashSet<String>,
-        preserve_script_geometry: bool,
-        witnesses: Option<&mut Vec<crate::layout::TextSpan>>,
-    ) -> Result<crate::layout::PageText> {
-        self.extract_page_spans_filtered_with_layers(
-            page_index,
-            reading_order,
-            crate::optional_content::ExcludedLayers::from_names(excluded_layers),
-            preserve_script_geometry,
-            witnesses,
-        )
-    }
-
-    /// Like [`Self::extract_page_spans_filtered_with_options`], with identity-aware layers.
-    #[doc(hidden)]
     pub fn extract_page_spans_filtered_with_layers(
         &self,
         page_index: usize,
@@ -1948,7 +2002,7 @@ impl PdfDocument {
         let content_data = match self.get_page_content_shared(page_index) {
             Ok(data) => data,
             Err(error) => {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "decode_page_content",
                     page_index,
@@ -1974,7 +2028,7 @@ impl PdfDocument {
             extractor.set_document(self);
 
             if let Err(error) = self.load_fonts(resources, &mut extractor) {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "load_page_fonts",
                     page_index,
@@ -2135,9 +2189,9 @@ impl PdfDocument {
     /// every visited resource tree.
     ///
     /// **Cycle handling:** indirect XObject references are deduplicated by
-    /// `ObjectRef`; recursion depth is bounded at `MAX_RECURSION_DEPTH` (100).
-    /// A cycle below the depth bound is silently terminated; a tree deeper
-    /// than the bound returns [`Error::RecursionLimitExceeded`].
+    /// `ObjectRef`, and a cycle is silently terminated. Forms deeper than
+    /// [`ResourceLimits::max_form_depth`](crate::ResourceLimits::max_form_depth)
+    /// are not read.
     ///
     /// **Out of scope:** tiling / shading patterns (§8.7) and annotation
     /// appearance streams (§12.5.5) — both can declare their own colour
@@ -2147,13 +2201,15 @@ impl PdfDocument {
         let _warnings = self.warning_scope();
         let resources = self.get_page_resources_shared(page_index)?;
         let content_data = self.get_page_content_shared(page_index)?;
-        let operators = crate::content::parser::parse_content_stream(&content_data)?;
+        let operators = crate::content::parser::parse_content_stream_for(&content_data, self.limits())?;
 
         let mut ink_names: Vec<String> = Vec::new();
         let mut visited: std::collections::HashSet<crate::object::ObjectRef> = std::collections::HashSet::new();
 
         self.collect_inks_from_resources(&resources, &mut ink_names)?;
         self.walk_form_xobject_tree_for_inks(&operators, &resources, &mut ink_names, &mut visited, 0)?;
+        // The walk skips a form it cannot parse, a cancelled parse included. ~keep
+        self.limits().check_interrupt()?;
 
         ink_names.sort();
         ink_names.dedup();
@@ -2208,8 +2264,8 @@ impl PdfDocument {
         visited: &mut std::collections::HashSet<crate::object::ObjectRef>,
         depth: u32,
     ) -> Result<()> {
-        if depth >= MAX_RECURSION_DEPTH {
-            return Err(Error::RecursionLimitExceeded(MAX_RECURSION_DEPTH));
+        if depth >= self.limits().max_form_depth {
+            return Ok(());
         }
         let xobjects = match parent_resources.as_dict() {
             Some(rd) => match rd.get("XObject") {
@@ -2223,57 +2279,22 @@ impl PdfDocument {
             None => return Ok(()),
         };
 
-        for op in operators {
-            let name = match op {
-                crate::content::operators::Operator::Do { name } => name,
-                _ => continue,
-            };
-            let xobj_entry = match xobj_dict.get(name) {
-                Some(o) => o,
-                None => continue,
-            };
-            let xobj_ref = xobj_entry.as_reference();
-            if let Some(r) = xobj_ref {
-                // Cycle through indirect refs: silent skip below depth bound. ~keep
-                if !visited.insert(r) {
-                    continue;
-                }
+        let mut forms = FormInks {
+            doc: self,
+            parent_resources,
+            xobjects: xobj_dict,
+            out,
+            visited,
+            depth,
+            result: Ok(()),
+        };
+        let mut walk = ContentWalk::new(());
+        for operator in operators {
+            if !walk.step(&mut forms, operator) {
+                break;
             }
-            let xobj = match self.resolve_borrowed(xobj_entry) {
-                Ok(o) => o,
-                Err(_) => continue,
-            };
-            let (form_dict, form_stream) = match &*xobj {
-                Object::Stream { dict, .. } => {
-                    if dict.get("Subtype").and_then(Object::as_name) != Some("Form") {
-                        continue;
-                    }
-                    let data = match xobj_ref {
-                        Some(r) => self.decode_stream_with_encryption(&xobj, r)?,
-                        None => xobj.decode_stream_data()?,
-                    };
-                    (dict.clone(), data)
-                }
-                _ => continue,
-            };
-
-            // §8.10.1: form may override resources or inherit the parent's. ~keep
-            let form_resources = match form_dict.get("Resources") {
-                Some(res) => self.resolve_borrowed(res)?,
-                None => crate::document::ResolvedObject::Direct(parent_resources),
-            };
-            self.collect_inks_from_resources(&form_resources, out)?;
-
-            // Recurse into the form's own content stream looking for nested
-            // `Do`. Malformed streams are tolerated — we want graceful
-            // degradation in a discovery API, not a hard error. ~keep
-            let form_ops = match crate::content::parser::parse_content_stream(&form_stream) {
-                Ok(ops) => ops,
-                Err(_) => continue,
-            };
-            self.walk_form_xobject_tree_for_inks(&form_ops, &form_resources, out, visited, depth + 1)?;
         }
-        Ok(())
+        forms.result
     }
 
     /// Extract individual characters from a PDF page.
@@ -2384,7 +2405,7 @@ impl PdfDocument {
         let content_data = match self.get_page_content_shared(page_index) {
             Ok(data) => data,
             Err(error) => {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "decode_page_content",
                     page_index,
@@ -2418,7 +2439,7 @@ impl PdfDocument {
             extractor.set_resources(resources.clone());
             extractor.set_document(self);
             if let Err(error) = self.load_fonts(resources, &mut extractor) {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "load_page_fonts",
                     page_index,
@@ -3171,47 +3192,6 @@ impl PdfDocument {
         Ok(lines.into_iter().map(TextLine::new).collect())
     }
 
-    /// Extract hierarchical content structure from a page.
-    ///
-    /// Returns the page's hierarchical content structure with all children populated.
-    /// For tagged PDFs with structure trees, returns the structure with extracted content.
-    /// For untagged PDFs, returns a synthetic hierarchy based on geometric analysis.
-    ///
-    /// # Arguments
-    ///
-    /// * `page_index` - The page to extract from (0-indexed)
-    ///
-    /// # Returns
-    ///
-    /// `Ok(Some(structure))` if structure is found or generated,
-    /// `Ok(None)` if no structure is available,
-    /// `Err` if an error occurs during extraction
-    ///
-    /// # PDF Spec Compliance
-    ///
-    /// - ISO 32000-1:2008, Section 14.7 - Logical Structure
-    /// - ISO 32000-1:2008, Section 14.8 - Tagged PDF
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// # use xberg_native_pdf::document::PdfDocument;
-    /// # fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let mut doc = PdfDocument::open("example.pdf")?;
-    ///
-    /// // Extract hierarchical structure from first page
-    /// if let Some(structure) = doc.extract_hierarchical_content(0)? {
-    ///     println!("Document structure type: {}", structure.structure_type);
-    ///     println!("Number of children: {}", structure.children.len());
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn extract_hierarchical_content(&self, page_index: usize) -> Result<Option<crate::elements::StructureElement>> {
-        use crate::extractors::HierarchicalExtractor;
-        HierarchicalExtractor::extract_page(self, page_index)
-    }
-
     /// Get the raw content stream data for a page.
     ///
     /// This returns the decoded content stream bytes for the specified page.
@@ -3270,7 +3250,7 @@ impl PdfDocument {
         } else {
             // Direct stream object (rare but possible)
             // For direct objects, use regular decoding (no encryption key) ~keep
-            contents_ref.decode_stream_data()?
+            self.decode_stream(contents_ref)?
         };
 
         tracing::trace!(target: LOG_TARGET,
@@ -3327,7 +3307,7 @@ impl PdfDocument {
                     entry
                 }
             } else {
-                self.page_content_item_or_warn(content_item.decode_stream_data(), page_index)
+                self.page_content_item_or_warn(self.decode_stream(content_item), page_index)
                     .map(std::sync::Arc::new)
             };
             if let Some(decoded) = decoded {
@@ -3347,7 +3327,7 @@ impl PdfDocument {
         match result {
             Ok(decoded) => Some(decoded),
             Err(error) => {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "decode_optional_page_content",
                     page_index,

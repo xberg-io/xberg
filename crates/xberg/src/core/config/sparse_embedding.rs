@@ -52,10 +52,23 @@ pub struct SparseEmbeddingConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acceleration: Option<super::acceleration::AccelerationConfig>,
 
-    /// Maximum wall-clock duration (in seconds) for a single embed call when
-    /// using [`SparseEmbeddingModelType::Plugin`]. `None` disables the timeout.
-    #[serde(default = "default_max_embed_duration_secs", skip_serializing_if = "Option::is_none")]
-    pub max_embed_duration_secs: Option<u64>,
+    /// Time limit in seconds for one embed call, whichever model runs it.
+    ///
+    /// The clock starts once a local model is loaded, so downloading and loading it are not
+    /// counted. It covers the wait for an inference slot and the inference. Expiry returns
+    /// [`crate::XbergError::Timeout`]. Local inference is checked between batches and cannot be
+    /// interrupted: a synchronous call returns when the running batch ends, and an async call returns
+    /// at the limit while that batch finishes in the background.
+    /// An async call that queues for a slot behind a first call still loading its model does spend
+    /// its own limit on that wait; warm the model first, or raise the limit, to avoid it.
+    ///
+    /// `0` disables the limit. The default is 60 seconds; raise it for many or long texts on a
+    /// CPU. Not enforced on wasm32.
+    #[serde(
+        default = "default_embed_timeout_secs",
+        deserialize_with = "crate::core::config::timeout::null_as::<60, _>"
+    )]
+    pub embed_timeout_secs: u64,
 }
 
 impl Default for SparseEmbeddingConfig {
@@ -67,7 +80,7 @@ impl Default for SparseEmbeddingConfig {
             show_download_progress: false,
             cache_dir: None,
             acceleration: None,
-            max_embed_duration_secs: default_max_embed_duration_secs(),
+            embed_timeout_secs: default_embed_timeout_secs(),
         }
     }
 }
@@ -97,6 +110,10 @@ pub enum SparseEmbeddingModelType {
         /// negative values are clamped to the model default.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_length: Option<i64>,
+        /// Repository revision (branch, tag or commit) to fetch. `None` follows `main`. A preset
+        /// repository is always read at its pinned revision, and naming another one is an error.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<String>,
     },
 
     /// In-process sparse-embedding backend registered via the plugin system.
@@ -126,8 +143,8 @@ fn default_max_length() -> usize {
     256
 }
 
-fn default_max_embed_duration_secs() -> Option<u64> {
-    Some(60)
+fn default_embed_timeout_secs() -> u64 {
+    60
 }
 
 /// Accept an explicit `null` model field and fall back to the default, mirroring
@@ -167,12 +184,28 @@ mod tests {
                 model_file: Some("onnx/model.onnx".to_string()),
                 additional_files: vec![],
                 max_length: Some(256),
+                revision: None,
             },
             ..Default::default()
         };
         let json = serde_json::to_string(&config).unwrap();
         let back: SparseEmbeddingConfig = serde_json::from_str(&json).unwrap();
         assert!(matches!(back.model, SparseEmbeddingModelType::Custom { model_id, .. } if model_id == "org/splade"));
+    }
+
+    #[test]
+    fn a_custom_revision_round_trips_and_an_unset_one_is_not_serialized() {
+        for json in [
+            r#"{"type":"custom","model_id":"org/model"}"#,
+            r#"{"type":"custom","model_id":"org/model","revision":"v2"}"#,
+        ] {
+            let model: SparseEmbeddingModelType = serde_json::from_str(json).expect("deserializes");
+            let value = serde_json::to_value(&model).expect("serializes");
+            assert_eq!(
+                value.get("revision"),
+                serde_json::from_str::<serde_json::Value>(json).unwrap().get("revision")
+            );
+        }
     }
 
     #[test]

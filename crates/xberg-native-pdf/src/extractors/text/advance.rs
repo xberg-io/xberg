@@ -1087,6 +1087,9 @@ impl<'doc> TextExtractor<'doc> {
             if buffer.word_space > 0.0 {
                 self.word_spaced_spans.insert(self.span_sequence_counter);
             }
+            if let Some(stretch) = buffer.stretch() {
+                self.stretched_spans.insert(self.span_sequence_counter, stretch);
+            }
             let mut span = TextSpan {
                 provenance: None,
                 text,
@@ -1365,7 +1368,7 @@ const MAX_GLYPH_CHARS: usize = 8;
 
 /// The decoded text of one glyph, held inline so the glyph path allocates nothing per glyph.
 struct GlyphText {
-    chars: SmallVec<[char; MAX_GLYPH_CHARS]>,
+    chars: SmallVec<char, MAX_GLYPH_CHARS>,
 }
 
 impl GlyphText {

@@ -9,11 +9,11 @@ import (
 )
 
 func main() {
-	maxChars := uint(1000)
+	maxSize := uint(1000)
 	overlap := uint(200)
 	cfg := xberg.ExtractionConfig{
 		Chunking: &xberg.ChunkingConfig{
-			MaxCharacters: &maxChars,
+			MaxSize:       &maxSize,
 			Overlap:       &overlap,
 		},
 	}

@@ -19,6 +19,7 @@ fn ocr_block(with_pipeline: bool) -> OcrConfig {
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,
+            preprocessing: None,
         }],
         quality_thresholds: Default::default(),
     });

@@ -82,15 +82,15 @@ impl PostProcessor for QualityProcessor {
         let score = move |content: &str, metadata: Option<&ahash::AHashMap<Cow<'static, str>, serde_json::Value>>| {
             Ok(capped_quality_score(content, metadata, cap))
         };
-        let use_metadata = should_use_metadata(&result.metadata);
+        let fields = quality_metadata(&result.metadata);
         let quality_score = crate::core::runtime::offload_cpu(
             result.content.len(),
             || {
                 let content = result.content.clone();
-                let metadata = use_metadata.then(|| result.metadata.additional.clone());
-                move || score(&content, metadata.as_ref())
+                let fields = fields.clone();
+                move || score(&content, fields.as_ref())
             },
-            || score(&result.content, use_metadata.then_some(&result.metadata.additional)),
+            || score(&result.content, fields.as_ref()),
         )
         .await?;
 
@@ -107,27 +107,32 @@ impl PostProcessor for QualityProcessor {
         config.enable_quality_processing
     }
 
-    fn estimated_duration_ms(&self, result: &ExtractedDocument) -> u64 {
-        let text_length = result.content.len();
-        (text_length / 102400).max(1) as u64
-    }
-
     fn priority(&self) -> i32 {
         30
     }
 }
 
-/// Check if metadata contains any important fields without allocation.
+/// The fields that earn the metadata bonus of the quality score, from the typed fields of
+/// `metadata` or its `additional` map, or `None` when there is none.
 ///
-/// # Performance
-///
-/// O(1) check avoiding HashMap allocation when metadata is sparse.
-/// Only allocates HashMap when important metadata fields are present.
-fn should_use_metadata(metadata: &crate::types::Metadata) -> bool {
-    const IMPORTANT_FIELDS: &[&str] = &["title", "author", "subject", "description", "keywords"];
-    IMPORTANT_FIELDS
-        .iter()
-        .any(|field| metadata.additional.contains_key(*field))
+/// Only the names matter to the score, so no value is copied.
+fn quality_metadata(
+    metadata: &crate::types::Metadata,
+) -> Option<ahash::AHashMap<Cow<'static, str>, serde_json::Value>> {
+    let filled = |value: &Option<String>| value.as_deref().is_some_and(|text| !text.trim().is_empty());
+    let listed = |values: &Option<Vec<String>>| values.as_ref().is_some_and(|values| !values.is_empty());
+    let fields: ahash::AHashMap<Cow<'static, str>, serde_json::Value> = [
+        ("title", filled(&metadata.title)),
+        ("author", listed(&metadata.authors)),
+        ("subject", filled(&metadata.subject)),
+        ("description", false),
+        ("keywords", listed(&metadata.keywords)),
+    ]
+    .into_iter()
+    .filter(|&(name, typed)| typed || metadata.additional.contains_key(name))
+    .map(|(name, _)| (Cow::Borrowed(name), serde_json::Value::Null))
+    .collect();
+    (!fields.is_empty()).then_some(fields)
 }
 
 /// Below this many recognized words across a result's OCR output, the mean confidence is based
@@ -158,16 +163,8 @@ const MIN_OCR_WORDS_FOR_CONFIDENCE_FLOOR: u64 = 20;
 /// even though `ocr_aggregate` itself would report a real number for the same result: the two
 /// floors differ on purpose (see that constant's doc comment).
 fn ocr_confidence_for_cap(result: &ExtractedDocument) -> Option<f64> {
-    let from_elements = result
-        .ocr_elements
-        .as_deref()
-        .and_then(ConfidenceSignals::ocr_confidence_from_elements);
-    confidence_cap(from_elements.or_else(|| {
-        result
-            .pages
-            .as_deref()
-            .and_then(ConfidenceSignals::ocr_confidence_from_pages)
-    }))
+    let from_elements = ConfidenceSignals::ocr_confidence_from_elements(&result.ocr_elements);
+    confidence_cap(from_elements.or_else(|| ConfidenceSignals::ocr_confidence_from_pages(&result.pages)))
 }
 
 /// The cap of a `(mean, total_words)` OCR confidence fold of [`ConfidenceSignals`]: the mean, or
@@ -204,7 +201,7 @@ mod tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
@@ -215,7 +212,7 @@ mod tests {
             }),
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }
     }
 
@@ -250,7 +247,7 @@ mod tests {
                       sentences and conventional punctuation throughout the page."
                 .to_string(),
             mime_type: Cow::Borrowed("application/pdf"),
-            pages: Some(vec![ocrd_page(1, Some(0.81), 248)]),
+            pages: vec![ocrd_page(1, Some(0.81), 248)],
             ..Default::default()
         };
 
@@ -273,7 +270,7 @@ mod tests {
                       sentences and conventional punctuation throughout the page."
                 .to_string(),
             mime_type: Cow::Borrowed("application/pdf"),
-            pages: Some(vec![ocrd_page(1, Some(0.1), 1)]),
+            pages: vec![ocrd_page(1, Some(0.1), 1)],
             ..Default::default()
         };
 
@@ -296,7 +293,7 @@ mod tests {
                       sentences and conventional punctuation throughout the page."
                 .to_string(),
             mime_type: Cow::Borrowed("application/pdf"),
-            pages: Some(vec![ocrd_page(1, None, 500)]),
+            pages: vec![ocrd_page(1, None, 500)],
             ..Default::default()
         };
 
@@ -322,8 +319,8 @@ mod tests {
                       sentences and conventional punctuation throughout the page."
                 .to_string(),
             mime_type: Cow::Borrowed("application/pdf"),
-            ocr_elements: Some(vec![ocrd_element(0.4, 25)]),
-            pages: None,
+            ocr_elements: vec![ocrd_element(0.4, 25)],
+            pages: Vec::new(),
             ..Default::default()
         };
 
@@ -355,8 +352,8 @@ mod tests {
                       sentences and conventional punctuation throughout the page."
                 .to_string(),
             mime_type: Cow::Borrowed("application/pdf"),
-            ocr_elements: crate::extraction::derive::build_ocr_elements(&doc),
-            pages: Some(vec![ocrd_page(1, None, 40)]),
+            ocr_elements: crate::extraction::derive::build_ocr_elements(&doc).unwrap_or_default(),
+            pages: vec![ocrd_page(1, None, 40)],
             ..Default::default()
         };
 
@@ -393,8 +390,8 @@ mod tests {
                       sentences and conventional punctuation throughout the page."
                 .to_string(),
             mime_type: Cow::Borrowed("application/pdf"),
-            ocr_elements: Some(elements),
-            pages: None,
+            ocr_elements: elements,
+            pages: Vec::new(),
             ..Default::default()
         };
 
@@ -422,7 +419,7 @@ mod tests {
         let mut below_floor = ExtractedDocument {
             content: content.clone(),
             mime_type: Cow::Borrowed("application/pdf"),
-            pages: Some(vec![ocrd_page(1, Some(0.5), 19)]),
+            pages: vec![ocrd_page(1, Some(0.5), 19)],
             ..Default::default()
         };
         let signals = ConfidenceSignals::from_extraction_result(&below_floor, SchemaCompliance::AllValid, 1.0);
@@ -438,7 +435,7 @@ mod tests {
         let mut at_floor = ExtractedDocument {
             content,
             mime_type: Cow::Borrowed("application/pdf"),
-            pages: Some(vec![ocrd_page(1, Some(0.5), 20)]),
+            pages: vec![ocrd_page(1, Some(0.5), 20)],
             ..Default::default()
         };
 
@@ -450,7 +447,7 @@ mod tests {
     #[test]
     fn ocr_confidence_for_cap_weights_by_word_count() {
         let result = ExtractedDocument {
-            pages: Some(vec![ocrd_page(1, Some(0.9), 100), ocrd_page(2, Some(0.5), 300)]),
+            pages: vec![ocrd_page(1, Some(0.9), 100), ocrd_page(2, Some(0.5), 300)],
             ..Default::default()
         };
 
@@ -532,6 +529,41 @@ mod tests {
         processor.process(&mut result, &config).await.unwrap();
     }
 
+    #[tokio::test]
+    async fn should_count_the_typed_metadata_fields_in_the_quality_score() {
+        let config = ExtractionConfig {
+            enable_quality_processing: true,
+            ..Default::default()
+        };
+        let metadata = crate::types::Metadata {
+            title: Some("Annual report".to_string()),
+            authors: Some(vec!["A. Writer".to_string()]),
+            subject: Some("Results".to_string()),
+            keywords: Some(vec!["revenue".to_string()]),
+            ..Default::default()
+        };
+        // Artifacts keep the score below 1.0, so the bonus shows.
+        let content = "... ".repeat(20);
+        let mut names = ahash::AHashMap::new();
+        for name in ["title", "author", "subject", "keywords"] {
+            names.insert(Cow::Borrowed(name), serde_json::Value::Null);
+        }
+
+        assert_eq!(quality_metadata(&metadata), Some(names.clone()));
+        assert_eq!(quality_metadata(&crate::types::Metadata::default()), None);
+
+        let mut result = ExtractedDocument {
+            content: content.clone(),
+            metadata,
+            ..Default::default()
+        };
+        QualityProcessor.process(&mut result, &config).await.unwrap();
+
+        let with_fields = capped_quality_score(&content, Some(&names), None);
+        assert_eq!(result.quality_score, Some(with_fields));
+        assert!(with_fields > capped_quality_score(&content, None, None));
+    }
+
     #[test]
     fn test_quality_processor_plugin_interface() {
         let processor = QualityProcessor;
@@ -571,28 +603,6 @@ mod tests {
     }
 
     #[test]
-    fn test_quality_processor_estimated_duration() {
-        let processor = QualityProcessor;
-
-        let short_result = ExtractedDocument {
-            content: "Short".to_string(),
-            mime_type: Cow::Borrowed("text/plain"),
-            ..Default::default()
-        };
-
-        let long_result = ExtractedDocument {
-            content: "a".repeat(1000000),
-            mime_type: Cow::Borrowed("text/plain"),
-            ..Default::default()
-        };
-
-        let short_duration = processor.estimated_duration_ms(&short_result);
-        let long_duration = processor.estimated_duration_ms(&long_result);
-
-        assert!(long_duration > short_duration);
-    }
-
-    #[test]
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     fn large_content_gives_the_same_result_on_the_blocking_pool() {
         let sentence = "The quick brown fox jumps over the lazy dog while the cat sleeps quietly. ";
@@ -608,7 +618,7 @@ mod tests {
             mime_type: Cow::Borrowed("text/plain"),
             ..Default::default()
         };
-        crate::core::runtime::block_on_shared_runtime(QualityProcessor.process(&mut result, &config), None)
+        crate::core::runtime::block_on_shared_runtime(QualityProcessor.process(&mut result, &config))
             .unwrap()
             .unwrap();
         assert_eq!(result.quality_score, Some(expected));

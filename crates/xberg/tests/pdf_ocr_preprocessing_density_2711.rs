@@ -52,11 +52,9 @@ async fn read(
         }),
         ocr: Some(OcrConfig {
             tessdata_path: Some(models.path().to_path_buf()),
-            tesseract_config: Some(TesseractConfig {
-                use_cache: false,
-                preprocessing,
-                ..Default::default()
-            }),
+            tesseract_config: Some(TesseractConfig::default()),
+            preprocessing,
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         }),
         ..Default::default()
@@ -69,12 +67,12 @@ async fn read(
     assert!(output.errors.is_empty(), "{:?}", output.errors);
     let [document]: [ExtractedDocument; 1] = output.results.try_into().expect("one document");
     assert_eq!(document.extraction_method, Some(ExtractionMethod::Ocr));
-    assert_eq!(document.pages.as_ref().unwrap().len(), 1);
+    assert_eq!(document.pages.len(), 1);
     document
 }
 
 fn original_dimensions(document: &ExtractedDocument) -> (usize, usize) {
-    let metadata = document.pages.as_ref().unwrap()[0]
+    let metadata = document.pages[0]
         .image_preprocessing
         .as_ref()
         .expect("render provenance");

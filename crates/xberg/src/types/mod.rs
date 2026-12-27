@@ -3,9 +3,9 @@
 pub mod annotations;
 pub(crate) mod builder;
 pub mod classification;
+pub mod confidence;
 pub mod coordinate_frame;
 pub mod diagram;
-pub mod djot;
 pub mod document_structure;
 pub mod entity;
 pub mod extraction;
@@ -14,15 +14,25 @@ pub mod formats;
 pub mod formula;
 pub mod geometry;
 pub mod internal;
-pub mod internal_builder;
+// Some builder methods are used only by extractors behind optional features, or only by tests.
+#[allow(dead_code)]
+pub(crate) mod internal_builder;
+pub mod keywords;
 pub mod metadata;
+pub(crate) mod metadata_keys;
 pub mod ocr_elements;
+pub mod office_properties;
 pub mod page;
+pub mod pdf_metadata;
 pub mod qr;
+pub mod ranking;
 pub mod redaction;
 pub mod region;
+pub mod render_settings;
 pub mod revisions;
-pub mod serde_helpers;
+pub(crate) mod serde_helpers;
+#[cfg(feature = "chunking")]
+pub(crate) mod source_map;
 pub mod summary;
 pub mod tables;
 pub mod translation;
@@ -31,7 +41,6 @@ pub mod uri;
 pub use annotations::*;
 pub use classification::{ClassificationLabel, PageClassification};
 pub use coordinate_frame::*;
-pub use djot::*;
 pub use document_structure::{
     AnnotationKind, ContentLayer, DocumentNode, DocumentRelationship, DocumentStructure, GridCell, NodeContent, NodeId,
     NodeIndex, RelationshipKind, TableGrid, TextAnnotation,
@@ -39,6 +48,10 @@ pub use document_structure::{
 pub use entity::{Entity, EntityCategory};
 pub use extraction::*;
 pub use form_field::{FormFieldType, PdfFormField};
+#[cfg(feature = "office")]
+pub(crate) use formats::PptxExtractionResult;
+#[cfg(feature = "xml")]
+pub(crate) use formats::XmlExtractionResult;
 pub use formats::*;
 pub use formula::Formula;
 pub use geometry::*;
@@ -193,14 +206,14 @@ mod tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         };
 
         let json = serde_json::to_string(&page).unwrap();
@@ -223,14 +236,14 @@ mod tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         };
 
         let json = serde_json::to_string(&page).unwrap();
@@ -260,14 +273,14 @@ mod tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         };
 
         let page2 = PageContent {
@@ -278,14 +291,14 @@ mod tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         };
 
         assert!(Arc::ptr_eq(&page1.tables[0], &page2.tables[0]));
@@ -309,14 +322,14 @@ mod tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         };
 
         let json = serde_json::to_string(&page).unwrap();
@@ -373,7 +386,7 @@ mod tests {
             kind_confidence: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         };
 
         let json = serde_json::to_string(&image).unwrap();
@@ -413,7 +426,7 @@ mod tests {
             kind_confidence: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         };
 
         let json = serde_json::to_string(&image).unwrap();
@@ -468,7 +481,7 @@ mod tests {
             kind_confidence: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         };
 
         let json_value = serde_json::to_value(&image).unwrap();
@@ -514,7 +527,7 @@ mod tests {
             kind_confidence: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         };
 
         let cloned = image.clone();

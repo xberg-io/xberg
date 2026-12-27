@@ -171,14 +171,20 @@ fn pinned_config(tessdata: &std::path::Path) -> ExtractionConfig {
     }
 }
 
+/// The route that keeps native pages beside an all-pages fallback runs for every output format (see
+/// `automatic_page_acceptance_supported`). These contracts compare page text, so they pin Plain. ~keep
+fn plain_config(tessdata: &std::path::Path) -> ExtractionConfig {
+    ExtractionConfig {
+        output_format: xberg::OutputFormat::Plain,
+        ..pinned_config(tessdata)
+    }
+}
+
 async fn read_document(bytes: &[u8], config: &ExtractionConfig, expected_pages: usize) -> xberg::ExtractedDocument {
     let document = helpers::extract_bytes_document(bytes, "application/pdf", config)
         .await
         .expect("extract the public excerpt");
-    assert_eq!(
-        document.pages.as_ref().expect("requested page text").len(),
-        expected_pages
-    );
+    assert_eq!(document.pages.len(), expected_pages);
     document
 }
 
@@ -187,8 +193,8 @@ fn page_tables_json(page: &xberg::types::PageContent) -> serde_json::Value {
 }
 
 fn assert_kept_native_page(actual: &xberg::ExtractedDocument, native: &xberg::ExtractedDocument, index: usize) {
-    let actual_page = &actual.pages.as_ref().unwrap()[index];
-    let native_page = &native.pages.as_ref().unwrap()[index];
+    let actual_page = &actual.pages[index];
+    let native_page = &native.pages[index];
     assert_eq!(native_page.content.split_whitespace().count(), SOURCE_WORDS);
     assert_eq!(actual_page.content, native_page.content);
     assert!(
@@ -212,7 +218,7 @@ fn assert_kept_native_page(actual: &xberg::ExtractedDocument, native: &xberg::Ex
 #[tokio::test]
 async fn automatic_all_pages_ocr_preserves_the_same_native_table_as_the_mixed_route() {
     let tessdata = tempfile::tempdir().unwrap();
-    let automatic = pinned_config(tessdata.path());
+    let automatic = plain_config(tessdata.path());
     let native = ExtractionConfig {
         ocr_mode: xberg::OcrMode::Disabled,
         ..automatic.clone()

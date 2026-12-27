@@ -187,13 +187,18 @@ mod tests {
         let result = decoder.decode(&input, cap);
 
         let err = result.expect_err("decode must reject output exceeding the cap");
-        let message = err.to_string();
-        let reported_bytes: usize = message
-            .split("output size ")
-            .nth(1)
-            .and_then(|rest| rest.split(' ').next())
-            .and_then(|n| n.parse().ok())
-            .unwrap_or_else(|| panic!("error message did not report an observed size: {message}"));
+        let Error::LimitExceeded {
+            limit: "decoded_bytes",
+            value,
+            max,
+            filter: Some("RunLengthDecode"),
+        } = err
+        else {
+            panic!("expected the output cap error, got: {err:?}");
+        };
+        assert_eq!(max, cap as u64);
+        assert!(value > max, "reported {value} bytes, not past the {max} byte cap");
+        let reported_bytes = value as usize;
 
         assert!(
             reported_bytes < cap + MAX_RLE_UNIT_BYTES,

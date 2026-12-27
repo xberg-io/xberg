@@ -7,10 +7,12 @@ use crate::cancellation::check_cancelled;
 use crate::core::config::ExtractionConfig;
 use crate::core::mime::LEGACY_POWERPOINT_MIME_TYPE;
 use crate::extraction::ppt::{EmbeddedObjectLimits, PptEmbeddedObject, PptSlideText};
+use crate::extractors::security::{SecurityBudget, charge_child_output, is_cancelled};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
+use crate::types::metadata_keys;
 use crate::types::{Metadata, PageInfo, PageStructure, PageUnitType};
 use ahash::AHashMap;
 use async_trait::async_trait;
@@ -81,9 +83,10 @@ async fn run_ppt_extraction(
 ) -> Result<crate::extraction::ppt::PptExtractionResult> {
     #[cfg(feature = "tokio-runtime")]
     if crate::core::batch_mode::is_batch_mode() {
-        check_cancelled(config.cancel_token.as_ref())?;
+        check_cancelled(config.runtime.cancel_token.as_ref())?;
         let content_owned = crate::core::io::owned_or_copy(owned, content);
         let span = tracing::Span::current();
+        let mut budget = SecurityBudget::from_config(config);
         tokio::task::spawn_blocking(move || -> crate::error::Result<_> {
             let _guard = span.entered();
             crate::extraction::ppt::extract_ppt_with_embedded_objects(
@@ -91,27 +94,30 @@ async fn run_ppt_extraction(
                 include_master_slides,
                 extract_images,
                 embedded,
+                &mut budget,
             )
         })
         .await
-        .map_err(|e| crate::error::XbergError::parsing(format!("PPT extraction task failed: {e}")))?
+        .map_err(crate::core::runtime::join_error)?
     } else {
         crate::extraction::ppt::extract_ppt_with_embedded_objects(
             content,
             include_master_slides,
             extract_images,
             embedded,
+            &mut SecurityBudget::from_config(config),
         )
     }
 
     #[cfg(not(feature = "tokio-runtime"))]
     {
-        check_cancelled(config.cancel_token.as_ref())?;
+        check_cancelled(config.runtime.cancel_token.as_ref())?;
         crate::extraction::ppt::extract_ppt_with_embedded_objects(
             content,
             include_master_slides,
             extract_images,
             embedded,
+            &mut SecurityBudget::from_config(config),
         )
     }
 }
@@ -125,17 +131,17 @@ fn build_ppt_metadata_map(
     let mut metadata_map = AHashMap::new();
 
     metadata_map.insert(
-        Cow::Borrowed("slide_count"),
+        Cow::Borrowed(metadata_keys::SLIDE_COUNT),
         serde_json::Value::Number(slide_count.into()),
     );
     metadata_map.insert(
-        Cow::Borrowed("extraction_method"),
+        Cow::Borrowed(metadata_keys::EXTRACTION_METHOD),
         serde_json::Value::String("native_ole".to_string()),
     );
 
     if !speaker_notes.is_empty() {
         metadata_map.insert(
-            Cow::Borrowed("speaker_notes"),
+            Cow::Borrowed(metadata_keys::SPEAKER_NOTES),
             serde_json::Value::Array(
                 speaker_notes
                     .iter()
@@ -157,21 +163,19 @@ fn build_ppt_page_structure(slide_count: usize) -> Option<PageStructure> {
     Some(PageStructure {
         total_count: slide_count as u32,
         unit_type: PageUnitType::Slide,
-        boundaries: None,
-        pages: Some(
-            (1..=slide_count)
-                .map(|num| PageInfo {
-                    number: num as u32,
-                    title: None,
-                    dimensions: None,
-                    image_count: None,
-                    table_count: None,
-                    hidden: None,
-                    is_blank: None,
-                    has_vector_graphics: false,
-                })
-                .collect(),
-        ),
+        boundaries: Vec::new(),
+        pages: (1..=slide_count)
+            .map(|num| PageInfo {
+                number: num as u32,
+                title: None,
+                dimensions: None,
+                image_count: None,
+                table_count: None,
+                hidden: None,
+                is_blank: None,
+                has_vector_graphics: false,
+            })
+            .collect(),
     })
 }
 
@@ -187,17 +191,24 @@ impl PptExtractor {
     ) -> (Vec<crate::types::ArchiveEntry>, Vec<crate::types::ProcessingWarning>) {
         const SOURCE: &str = "ppt_embedded_objects";
         let mut warnings = Vec::new();
-        let mut child_config = config.clone();
-        child_config.max_archive_depth = config.max_archive_depth.saturating_sub(1);
+        // One budget for all of the deck's objects and everything nested in them. ~keep
+        let child_config = config.child_for_container();
 
         let mut children = Vec::new();
         for object in objects {
+            if is_cancelled(&child_config) {
+                warnings.push(crate::types::ProcessingWarning {
+                    source: Cow::Borrowed(SOURCE),
+                    message: Cow::Borrowed("Cancelled: the remaining embedded objects were not extracted"),
+                });
+                break;
+            }
             let path = match object.slide_number {
                 Some(slide) => format!("slide{slide}/oleObject{}.bin", object.ex_obj_id),
                 None => format!("oleObject{}.bin", object.ex_obj_id),
             };
             let Some((inner_bytes, inner_mime)) =
-                crate::extraction::ooxml_embedded::extract_ole_embedded_object(&object.data)
+                crate::extraction::ooxml_embedded::extract_ole_embedded_object(&object.data, config)
             else {
                 warnings.push(crate::types::ProcessingWarning {
                     source: Cow::Borrowed(SOURCE),
@@ -208,11 +219,23 @@ impl PptExtractor {
                 continue;
             };
             match crate::core::extractor::extract_bytes(&inner_bytes, &inner_mime, &child_config).await {
-                Ok(result) => children.push(crate::types::ArchiveEntry {
-                    path,
-                    mime_type: inner_mime,
-                    result: Box::new(result),
-                }),
+                Ok(result) => {
+                    if let Err(error) = charge_child_output(&child_config, result.content.len()) {
+                        warnings.push(crate::types::ProcessingWarning {
+                            source: Cow::Borrowed(SOURCE),
+                            message: Cow::Owned(format!(
+                                "Skipped '{path}' and the remaining embedded objects: extracted output across \
+                                 the deck exceeds the max_content_size budget ({error})"
+                            )),
+                        });
+                        break;
+                    }
+                    children.push(crate::types::ArchiveEntry {
+                        path,
+                        mime_type: inner_mime,
+                        result: Box::new(result),
+                    });
+                }
                 Err(e) => warnings.push(crate::types::ProcessingWarning {
                     source: Cow::Borrowed(SOURCE),
                     message: Cow::Owned(format!("Failed to extract embedded object '{path}': {e}")),
@@ -348,14 +371,6 @@ impl Plugin for PptExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Native PPT text extraction via OLE/CFB parsing"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 /// The embedded-object limits for `config`, or `None` when archive recursion is off.
@@ -367,6 +382,7 @@ fn embedded_limits(config: &ExtractionConfig) -> Option<EmbeddedObjectLimits> {
                 .max_embedded_file_bytes
                 .unwrap_or(security_limits.max_archive_size as u64) as usize,
             max_objects: security_limits.max_files_in_archive,
+            max_total_bytes: security_limits.max_archive_size,
         }
     })
 }
@@ -471,9 +487,10 @@ impl InternalDocumentExtractor for PptExtractor {
         let include_master_slides = config.content_filter.as_ref().is_some_and(|f| f.include_headers);
         let extract_images = config.needs_image_data();
         let embedded = embedded_limits(config);
-        check_cancelled(config.cancel_token.as_ref())?;
+        check_cancelled(config.runtime.cancel_token.as_ref())?;
         let path = path.to_path_buf();
         let span = tracing::Span::current();
+        let mut budget = SecurityBudget::from_config(config);
         let result = tokio::task::spawn_blocking(move || -> crate::error::Result<_> {
             let _guard = span.entered();
             let bytes = crate::core::io::open_file_bytes(&path)?;
@@ -482,11 +499,16 @@ impl InternalDocumentExtractor for PptExtractor {
                 include_master_slides,
                 extract_images,
                 embedded,
+                &mut budget,
             )
         })
         .await
-        .map_err(|e| crate::error::XbergError::parsing(format!("PPT extraction task failed: {e}")))??;
+        .map_err(crate::core::runtime::join_error)??;
         Self::finish_document(result, mime_type, config).await
+    }
+
+    fn is_cpu_bound(&self) -> bool {
+        true
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -586,6 +608,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_charge_an_embedded_objects_output_to_the_shared_budget() {
+        let limits = crate::extractors::security::SecurityLimits {
+            max_content_size: 0,
+            ..Default::default()
+        };
+        let config = ExtractionConfig {
+            max_archive_depth: 1,
+            runtime: crate::core::config::extraction::ExtractionRuntime {
+                archive_budget: Some(std::sync::Arc::new(crate::extractors::security::ArchiveBudget::new(
+                    &limits,
+                ))),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let doc = PptExtractor::new()
+            .extract_content(&embedded_word_deck(), LEGACY_POWERPOINT_MIME_TYPE, &config)
+            .await
+            .expect("deck extracts");
+
+        assert!(doc.children.is_none());
+        assert!(
+            doc.processing_warnings.iter().any(|warning| warning
+                .message
+                .starts_with("Skipped 'slide2/oleObject1.bin' and the remaining embedded objects")),
+            "{:?}",
+            doc.processing_warnings
+        );
+    }
+
+    #[tokio::test]
     async fn embedded_objects_are_not_read_at_depth_zero() {
         let config = ExtractionConfig {
             max_archive_depth: 0,
@@ -603,7 +657,7 @@ mod tests {
         let token = crate::cancellation::CancellationToken::new();
         token.cancel();
         let config = ExtractionConfig {
-            cancel_token: Some(token),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token),
             ..Default::default()
         };
         let read = run_ppt_extraction(b"not an OLE document", &config, false, false, None, None);
@@ -722,7 +776,7 @@ mod tests {
         let result =
             crate::extraction::derive::derive_extraction_result(result, true, crate::core::config::OutputFormat::Plain);
         assert!(
-            result.pages.is_none(),
+            result.pages.is_empty(),
             "PPT should not produce pages; speaker notes are in metadata.additional"
         );
         if let Some(notes) = result.metadata.additional.get("speaker_notes") {
@@ -984,7 +1038,7 @@ mod tests {
             kind_confidence: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         };
         let doc = PptExtractor::build_internal_document(&slides, std::slice::from_ref(&image));
 

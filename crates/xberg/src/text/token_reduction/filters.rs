@@ -1,5 +1,5 @@
 use crate::error::{Result, XbergError};
-use crate::stopwords::language_stopwords;
+use crate::stopwords::{language_stopwords, normalize_language};
 use crate::text::token_reduction::config::TokenReductionConfig;
 use ahash::{AHashMap, AHashSet};
 use regex::Regex;
@@ -43,13 +43,16 @@ impl FilterPipeline {
     /// # Errors
     /// Returns a `XbergError::Validation` if any preserve patterns are invalid regex
     pub(crate) fn new(config: &Arc<TokenReductionConfig>, language: &str) -> Result<Self> {
-        let base = language_stopwords(language).unwrap_or_else(|| {
+        let key = normalize_language(language);
+        let base = key.and_then(language_stopwords).unwrap_or_else(|| {
             language_stopwords("en").expect("English stopwords must be available - indicates build failure if missing")
         });
         let mut custom = AHashSet::new();
 
         if let Some(ref custom_map) = config.custom_stopwords
-            && let Some(custom_for_lang) = custom_map.get(language)
+            && let Some(custom_for_lang) = custom_map
+                .get(language)
+                .or_else(|| key.and_then(|key| custom_map.get(key)))
         {
             for word in custom_for_lang {
                 custom.insert(word.to_lowercase());
@@ -397,6 +400,37 @@ mod tests {
         let words: Vec<&str> = result.split_whitespace().collect();
         assert!(!words.contains(&"el"));
         assert!(!words.contains(&"El"));
+    }
+
+    #[test]
+    fn should_use_the_spanish_list_for_the_detected_iso_639_3_code() {
+        let config = Arc::new(TokenReductionConfig::default());
+        let detected = FilterPipeline::new(&config, "spa").unwrap();
+        let keyed = FilterPipeline::new(&config, "es").unwrap();
+
+        let input = "El informe de la empresa sobre los resultados";
+        let result = detected.apply_moderate_filters(input);
+
+        assert_eq!(result, keyed.apply_moderate_filters(input));
+        let words: Vec<&str> = result.split_whitespace().collect();
+        assert!(!words.contains(&"de"), "{result}");
+        assert!(!words.contains(&"la"), "{result}");
+    }
+
+    #[test]
+    fn should_apply_custom_stopwords_keyed_by_two_letters_to_a_detected_code() {
+        let config = Arc::new(TokenReductionConfig {
+            custom_stopwords: Some(std::collections::HashMap::from([(
+                "es".to_string(),
+                vec!["empresa".to_string()],
+            )])),
+            ..Default::default()
+        });
+        let pipeline = FilterPipeline::new(&config, "spa").unwrap();
+
+        let result = pipeline.apply_moderate_filters("El informe de la empresa");
+
+        assert!(!result.contains("empresa"), "{result}");
     }
 
     #[cfg_attr(coverage, ignore = "coverage instrumentation disables SIMD stopword paths")]

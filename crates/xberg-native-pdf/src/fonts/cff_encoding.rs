@@ -651,8 +651,8 @@ fn resolve_cff_data(font_data: &[u8]) -> Option<&[u8]> {
         );
         Some(cff)
     } else {
-        crate::extractors::recovery_tally::record(|counts| {
-            counts.charge(&crate::extractors::recovery_tally::RecoverySnapshot {
+        crate::diagnostics::recovery_tally::record(|counts| {
+            counts.charge(&crate::diagnostics::recovery_tally::RecoverySnapshot {
                 unsupported_cff_versions: 1,
                 ..Default::default()
             });

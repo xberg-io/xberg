@@ -551,3 +551,99 @@ fn archive_budget_refuses_a_charge_past_the_limit_without_consuming_it() {
         Err(SecurityError::ContentTooLarge { size: 11, max: 10 })
     ));
 }
+
+#[test]
+fn every_charge_of_a_budget_stops_once_its_token_is_cancelled() {
+    let token = crate::cancellation::CancellationToken::new();
+    let mut budget = SecurityBudget::from_limits(&SecurityLimits::default()).with_cancel(Some(&token));
+
+    token.request_stop();
+    assert!(budget.step().is_ok(), "a soft stop lets the page in hand finish");
+
+    token.cancel();
+    for charge in [
+        budget.step(),
+        budget.enter(),
+        budget.account_text(1),
+        budget.add_cells(1),
+    ] {
+        let error = charge.unwrap_err();
+        assert!(matches!(error, SecurityError::Cancelled), "{error}");
+        assert!(matches!(crate::XbergError::from(error), crate::XbergError::Cancelled));
+    }
+}
+
+/// A configuration whose extraction is already cancelled.
+fn cancelled_config() -> crate::core::config::ExtractionConfig {
+    let token = crate::cancellation::CancellationToken::new();
+    token.cancel();
+    let mut config = crate::core::config::ExtractionConfig::default();
+    config.runtime.cancel_token = Some(token);
+    config
+}
+
+async fn assert_cancelled(extractor: &dyn crate::plugins::InternalDocumentExtractor, content: &str, mime_type: &str) {
+    let result = extractor
+        .extract_content(content.as_bytes(), mime_type, &cancelled_config())
+        .await;
+    assert!(
+        matches!(result, Err(crate::XbergError::Cancelled)),
+        "{mime_type}: {result:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_cancelled_djot_parse_stops() {
+    let extractor = crate::extractors::DjotExtractor::new();
+    assert_cancelled(&extractor, "# Title\n\nBody\n", "text/x-djot").await;
+}
+
+#[cfg(feature = "office")]
+#[tokio::test]
+async fn a_cancelled_typst_bibtex_or_citation_parse_stops() {
+    assert_cancelled(
+        &crate::extractors::TypstExtractor::new(),
+        "= Title\n\nBody\n",
+        "text/vnd.typst",
+    )
+    .await;
+    assert_cancelled(
+        &crate::extractors::BibtexExtractor::new(),
+        "@article{key, title = {Title}}",
+        "application/x-bibtex",
+    )
+    .await;
+    assert_cancelled(
+        &crate::extractors::CitationExtractor::new(),
+        "TY  - JOUR\nTI  - Title\nER  - \n",
+        "application/x-research-info-systems",
+    )
+    .await;
+}
+
+#[cfg(feature = "mdx")]
+#[tokio::test]
+async fn a_cancelled_mdx_parse_stops() {
+    let extractor = crate::extractors::MdxExtractor::new();
+    assert_cancelled(&extractor, "# Title\n\nBody\n", "text/mdx").await;
+}
+
+#[test]
+fn a_finished_document_is_charged_the_grid_its_tables_span() {
+    let table = |rows: &[usize]| crate::types::Table {
+        cells: rows.iter().map(|&width| vec![String::new(); width]).collect(),
+        ..Default::default()
+    };
+    let mut document = crate::types::internal::InternalDocument::new("test");
+    document.tables = vec![table(&[1, 3]), table(&[2])];
+    let limits = |max_table_cells| SecurityLimits {
+        max_table_cells,
+        ..Default::default()
+    };
+
+    assert!(enforce_table_cell_limit(&document, &limits(8)).is_ok());
+    assert!(matches!(
+        enforce_table_cell_limit(&document, &limits(7)),
+        Err(SecurityError::TooManyCells { cells: 8, max: 7 })
+    ));
+}

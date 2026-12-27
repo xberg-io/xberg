@@ -131,19 +131,26 @@ fn is_lettered_marker(trimmed: &str) -> bool {
 /// Generate a unique element ID for semantic content.
 ///
 /// Creates a deterministic hash-based ID from the element type, text content,
-/// and page number. Uses a simple wrapping multiplication algorithm for
-/// consistent ID generation without external dependencies.
+/// page number and position, so that repeated text on one page stays distinct.
+/// Uses a simple wrapping multiplication algorithm for consistent ID generation
+/// without external dependencies.
 ///
 /// # Arguments
 ///
 /// * `text` - The element text content
 /// * `element_type` - The semantic element type
 /// * `page_number` - Optional page number for multi-page documents
+/// * `element_index` - Position of the element in the output list
 ///
 /// # Returns
 ///
 /// A stable string suitable for referencing this semantic element.
-pub(crate) fn generate_element_id(text: &str, element_type: ElementType, page_number: Option<u32>) -> String {
+pub(crate) fn generate_element_id(
+    text: &str,
+    element_type: ElementType,
+    page_number: Option<u32>,
+    element_index: usize,
+) -> String {
     let type_hash = format!("{:?}", element_type)
         .bytes()
         .fold(0u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64));
@@ -162,7 +169,9 @@ pub(crate) fn generate_element_id(text: &str, element_type: ElementType, page_nu
         .wrapping_mul(65599)
         .wrapping_add(text_hash)
         .wrapping_mul(65599)
-        .wrapping_add(page_hash);
+        .wrapping_add(page_hash)
+        .wrapping_mul(65599)
+        .wrapping_add(element_index as u64);
 
     format!("elem-{combined:x}")
 }
@@ -230,7 +239,7 @@ pub(crate) fn normalize_line_endings(text: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// Add paragraphs as NarrativeText elements, splitting on double newlines.
-pub(super) fn add_paragraphs(elements: &mut Vec<Element>, text: &str, page_number: u32, title: &Option<String>) {
+pub(super) fn add_paragraphs(elements: &mut Vec<Element>, text: &str, page_number: u32) {
     if text.is_empty() {
         return;
     }
@@ -242,14 +251,14 @@ pub(super) fn add_paragraphs(elements: &mut Vec<Element>, text: &str, page_numbe
             continue;
         }
 
-        let element_id = generate_element_id(para_text, ElementType::NarrativeText, Some(page_number));
+        let element_id = generate_element_id(para_text, ElementType::NarrativeText, Some(page_number), elements.len());
         elements.push(Element {
             element_id,
             element_type: ElementType::NarrativeText,
             text: para_text.to_string(),
             metadata: ElementMetadata {
                 page_number: Some(page_number),
-                filename: title.clone(),
+                filename: None,
                 coordinates: None,
                 element_index: Some(elements.len()),
                 additional: HashMap::new(),

@@ -8,9 +8,11 @@ use crate::types::builder::superscript;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::redaction::RedactionStrategy;
 use async_trait::async_trait;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Mutex, RecursiveRwLock as RwLock};
 
 const SOURCE_TAGS: &str = "sup <sup>note</sup>";
+/// The Markdown writer escapes the text of an annotation, so its tags stay literal.
+const ESCAPED_SOURCE_TAGS: &str = r"sup \<sup>note\</sup>";
 const REDACTED_TAGS: &str = "[REDACTED] <[REDACTED]>note</[REDACTED]>";
 const GENERATED_POWER: &str = "power<sup>2</sup>";
 
@@ -34,7 +36,7 @@ fn document() -> DerivedResult {
     let result = derive_with_surfaces(builder.build(), false, OutputFormat::Markdown, true);
     assert_eq!(result.content, "power2");
     assert_eq!(result.formatted_content.as_deref(), Some("power<sup>2</sup>\n"));
-    assert_eq!(result.pages.as_ref().unwrap().len(), 1);
+    assert_eq!(result.pages.len(), 1);
     result
 }
 
@@ -110,7 +112,7 @@ fn source_document(site: SourceSite) -> DerivedResult {
     }
     let result = derive_with_surfaces(builder.build(), false, OutputFormat::Markdown, true);
     if matches!(site, SourceSite::AnnotationAuthor) {
-        let annotations = result.annotations.as_ref().expect("actual structured annotation");
+        let annotations = result.annotations.as_slice();
         assert_eq!(annotations.len(), 1);
         assert_eq!(annotations[0].author.as_deref(), Some(SOURCE_TAGS));
     }
@@ -118,7 +120,11 @@ fn source_document(site: SourceSite) -> DerivedResult {
     assert_eq!(result.content.matches("sup").count(), 3);
     let formatted = result.formatted_content.as_deref().unwrap();
     assert!(formatted.contains(GENERATED_POWER));
-    assert!(formatted.contains(SOURCE_TAGS));
+    let rendered_source = match site {
+        SourceSite::AnnotationText | SourceSite::AnnotationAuthor => ESCAPED_SOURCE_TAGS,
+        SourceSite::RawBody => SOURCE_TAGS,
+    };
+    assert!(formatted.contains(rendered_source), "{formatted:?}");
     assert_eq!(formatted.matches("sup").count(), 5);
     result
 }
@@ -349,7 +355,7 @@ async fn mixed_markdown_preserves_generated_style_and_redacts_literal_tag_names(
     assert!(formatted.contains(r"literal \<[REDACTED]\>plain\</[REDACTED]\>"));
     assert!(formatted.contains("[REDACTED] <[REDACTED]>note</[REDACTED]> <[REDACTED]>other</[REDACTED]>"));
     assert_eq!(formatted.matches("sup").count(), 2);
-    assert_eq!(result.pages.as_ref().unwrap()[0].content.matches("sup").count(), 2);
+    assert_eq!(result.pages[0].content.matches("sup").count(), 2);
 }
 
 #[tokio::test]

@@ -4,10 +4,8 @@ fn configuration() -> ExtractionConfig {
     ExtractionConfig {
         ocr_mode: crate::OcrMode::Force,
         ocr: Some(crate::core::config::OcrConfig {
-            tesseract_config: Some(crate::types::TesseractConfig {
-                preprocessing: Some(Default::default()),
-                ..Default::default()
-            }),
+            tesseract_config: Some(crate::types::TesseractConfig::default()),
+            preprocessing: Some(Default::default()),
             ..Default::default()
         }),
         ..Default::default()
@@ -48,9 +46,9 @@ fn configured_density_requires_builtin_forced_ocr() {
 fn implicit_or_lower_normalization_does_not_promote_rendering() {
     let config = configuration();
     let mut ocr = config.ocr.as_ref().unwrap().clone();
-    ocr.tesseract_config.as_mut().unwrap().preprocessing = None;
+    ocr.preprocessing = None;
     assert_eq!(configured_preprocessing_render_dpi(&config, &ocr, true), None);
-    ocr.tesseract_config.as_mut().unwrap().preprocessing = Some(crate::types::ImagePreprocessingConfig {
+    ocr.preprocessing = Some(crate::types::ImagePreprocessingConfig {
         target_dpi: 150,
         ..Default::default()
     });
@@ -188,10 +186,7 @@ async fn read_public_dimensions(config: &ExtractionConfig, bytes: &[u8]) -> (usi
     .unwrap();
     assert!(output.errors.is_empty(), "{:?}", output.errors);
     assert_eq!(output.results.len(), 1);
-    let metadata = output.results[0].pages.as_ref().unwrap()[0]
-        .image_preprocessing
-        .as_ref()
-        .unwrap();
+    let metadata = output.results[0].pages[0].image_preprocessing.as_ref().unwrap();
     (metadata.original_dimensions.width, metadata.original_dimensions.height)
 }
 
@@ -234,9 +229,9 @@ async fn replacement_tesseract_keeps_actual_source_render_at_150() {
         xberg_tesseract::bundled_eng_traineddata().unwrap(),
     )
     .unwrap();
+    config.use_cache = false;
     let ocr = config.ocr.as_mut().unwrap();
     ocr.tessdata_path = Some(models.path().to_path_buf());
-    ocr.tesseract_config.as_mut().unwrap().use_cache = false;
     let bytes = fixture::pdf(12, 0);
     let document = xberg_native_pdf::PdfDocument::from_bytes(bytes.clone()).unwrap();
     assert!(!document.has_small_painted_text_for_ocr());
@@ -247,13 +242,13 @@ async fn replacement_tesseract_keeps_actual_source_render_at_150() {
     let original = registry.read().get("tesseract").unwrap();
     registry
         .write()
-        .register(std::sync::Arc::new(
+        .replace(std::sync::Arc::new(
             crate::ocr::tesseract_backend::TesseractBackend::new(),
         ))
         .unwrap();
     let direct = read_source_dimensions(&config, &bytes).await;
     let public = read_public_dimensions(&config, &bytes).await;
-    registry.write().register(original).unwrap();
+    registry.write().replace(original).unwrap();
     assert_eq!(
         direct,
         (900, 450),
@@ -286,7 +281,9 @@ fn prepared_layout_inputs(pdf: &[u8]) -> PreparedLayoutInputs {
         auto_adjust_dpi: Some(false),
         ..Default::default()
     };
-    let (rendered, _) = crate::pdf::render::render_pdf_ocr_page_with_dpi(&document, 0, Some(&images), &limits).unwrap();
+    let (rendered, _) =
+        crate::pdf::render::render_pdf_ocr_page_with_dpi(&document, 0, Some(&images), &limits, &mut Vec::new())
+            .unwrap();
     let image =
         crate::extraction::image_decode::decode_standard_image_with_security_limits(&rendered.data, &limits).unwrap();
     (
@@ -303,19 +300,16 @@ fn prepared_layout_inputs(pdf: &[u8]) -> PreparedLayoutInputs {
 #[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
 async fn real_route_run(#[cfg(feature = "layout-detection")] layout: Option<&PreparedLayoutInputs>) -> MixedOcrRun {
     let mut config = configuration();
-    config.concurrency = Some(crate::core::config::ConcurrencyConfig {
-        max_threads: Some(2),
-        ..Default::default()
-    });
+    config.runtime.max_threads = Some(2);
     let models = tempfile::tempdir().unwrap();
     std::fs::write(
         models.path().join("eng.traineddata"),
         xberg_tesseract::bundled_eng_traineddata().unwrap(),
     )
     .unwrap();
+    config.use_cache = false;
     let ocr = config.ocr.as_mut().unwrap();
     ocr.tessdata_path = Some(models.path().to_path_buf());
-    ocr.tesseract_config.as_mut().unwrap().use_cache = false;
     let bytes = fixture::localized_pdf("gap-left");
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
@@ -332,6 +326,7 @@ async fn real_route_run(#[cfg(feature = "layout-detection")] layout: Option<&Pre
             native_script: &[],
             band_kept: &[],
             textless: &[],
+            refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -345,7 +340,7 @@ async fn real_route_run(#[cfg(feature = "layout-detection")] layout: Option<&Pre
         AllPagesFailedPolicy::PreserveNative,
         #[cfg(feature = "layout-detection")]
         match layout {
-            Some(prepared) => MixedLayoutInputs::Prepared(Some(prepared)),
+            Some(prepared) => MixedLayoutInputs::Prepared(Some(prepared), None),
             None => MixedLayoutInputs::Resolve(None),
         },
     )
@@ -471,8 +466,8 @@ async fn plain_mixed_route_promotes_through_the_real_call() {
         None,
     )
     .await
-    .output
-    .6
+    .pages
+    .preprocessing_by_page
     .remove(&1)
     .unwrap();
     assert_eq!(
@@ -510,8 +505,8 @@ fn layout_active_mixed_route_keeps_the_source_render_through_the_real_call() {
         capture.0.lock().unwrap()
     );
     let metadata = run
-        .output
-        .6
+        .pages
+        .preprocessing_by_page
         .remove(&1)
         .expect("the OCR page records its render provenance");
     assert_eq!(

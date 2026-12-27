@@ -10,6 +10,8 @@
 //! an installed German model. The qualification suite runs offline with English only, so the
 //! test is ignored there and run by hand where `deu.traineddata` is installed.
 
+mod helpers;
+
 use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig};
 
 const TALL_DEU: &[u8] = include_bytes!("../../../fixtures/repros/tall-scan-strips/strict-tall-deu.pdf");
@@ -36,6 +38,11 @@ fn german_model_dir() -> Option<tempfile::TempDir> {
 }
 
 fn config(models: &std::path::Path) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     serde_json::from_value(serde_json::json!({
         "use_cache": false,
         "ocr": {
@@ -44,7 +51,6 @@ fn config(models: &std::path::Path) -> ExtractionConfig {
             "tessdata_path": models.to_string_lossy(),
         },
         "pages": {"extract_pages": true},
-        "concurrency": {"max_threads": 1},
     }))
     .unwrap()
 }
@@ -54,6 +60,30 @@ fn words(text: &str) -> Vec<&str> {
         .map(|word| word.trim_matches(|character: char| !character.is_alphabetic()))
         .filter(|word| !word.is_empty())
         .collect()
+}
+
+/// The words of `read` that are words of `expected`, each occurrence of `expected` matched once.
+fn matched(read: &[&str], expected: &[&str]) -> usize {
+    let mut unmatched = std::collections::HashMap::<&str, usize>::new();
+    for word in expected {
+        *unmatched.entry(word).or_default() += 1;
+    }
+    read.iter()
+        .filter(|word| match unmatched.get_mut(*word) {
+            Some(left) if *left > 0 => {
+                *left -= 1;
+                true
+            }
+            _ => false,
+        })
+        .count()
+}
+
+#[test]
+fn matched_counts_each_expected_occurrence_once() {
+    let expected = ["der", "Hund", "der"];
+    assert_eq!(matched(&["der", "der", "der", "Katze", "Hund"], &expected), 3);
+    assert_eq!(matched(&["Katze"], &expected), 0);
 }
 
 fn extract(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
@@ -76,7 +106,7 @@ fn extract(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
 #[allow(clippy::print_stderr)]
 fn a_tall_german_scan_recovers_every_source_word_from_its_strips() {
     let Some(models) = german_model_dir() else {
-        eprintln!("skipped: deu.traineddata is not installed");
+        helpers::require_or_skip("XBERG_REQUIRE_TESSDATA", "deu.traineddata");
         return;
     };
     let expected = words(EXPECTED);
@@ -93,7 +123,7 @@ fn a_tall_german_scan_recovers_every_source_word_from_its_strips() {
         document.processing_warnings
     );
     assert_eq!(words(&document.content), expected);
-    let pages = document.pages.as_ref().unwrap();
+    let pages = &document.pages;
     assert_eq!(words(&pages[0].content), expected);
 
     let mut blocked = config;
@@ -105,10 +135,11 @@ fn a_tall_german_scan_recovers_every_source_word_from_its_strips() {
             .iter()
             .any(|warning| warning.message.contains("source-image strips."))
     );
+    let kept = matched(&words(&weak.content), &expected);
     assert!(
-        words(&weak.content).len() < expected.len() / 2,
-        "the blocked read kept {} of {} words",
-        words(&weak.content).len(),
-        expected.len()
+        kept < expected.len() / 2,
+        "the blocked read kept {kept} of {} words:\n{}",
+        expected.len(),
+        weak.content
     );
 }

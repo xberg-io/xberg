@@ -87,7 +87,7 @@ mod download {
     use std::path::{Path, PathBuf};
 
     /// Fetch a single file, trying `<model_dir>/<file_name>` before falling
-    /// back to `<file_name>` at the repo root (mirrors `crate::onnx::fetch_companion`'s
+    /// back to `<file_name>` at the repo root (mirrors `crate::inference::ort::onnx::fetch_companion`'s
     /// layout convention for `xberg-io/embedding-models`).
     ///
     /// Returns the local cache path plus the repo-relative path that resolved, so
@@ -116,7 +116,7 @@ mod download {
                 last_err = format!("SHA-256 manifest does not list {candidate}");
                 continue;
             }
-            match crate::model_download::hf_resolve_file_with_progress(
+            match crate::models::download::hf_resolve_file_with_progress(
                 repo_name,
                 &candidate,
                 Some(super::super::EMBEDDING_MODEL_REVISION),
@@ -125,7 +125,7 @@ mod download {
                 progress,
             ) {
                 Ok(resolved) => return Ok((resolved, candidate)),
-                Err(e) => last_err = e,
+                Err(e) => last_err = e.to_string(),
             }
         }
         Err(crate::XbergError::embedding(format!(
@@ -153,11 +153,12 @@ mod download {
             .and_then(|f| f.to_str())
             .unwrap_or("model.safetensors");
 
-        let manifest = crate::model_download::parse_sha256_manifest(super::super::EMBEDDING_SHA256_MANIFEST)
+        let manifest = crate::models::download::parse_sha256_manifest(super::super::EMBEDDING_SHA256_MANIFEST)
             .map_err(|e| crate::XbergError::embedding(format!("Invalid embedding sha256 manifest: {e}")))?;
         let verify = |repo_path: &str, local: &Path| -> crate::Result<()> {
             if let Some((_, sha256)) = manifest.iter().find(|(path, _)| path == repo_path) {
-                crate::model_download::verify_sha256(local, sha256, repo_path).map_err(crate::XbergError::embedding)?;
+                crate::models::download::verify_sha256(local, sha256, repo_path)
+                    .map_err(crate::XbergError::embedding)?;
             }
             Ok(())
         };
@@ -223,13 +224,13 @@ pub(crate) fn download_and_build(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// Minimal fixture: a 4-token vocabulary with a 3-dimensional embedding
     /// table, built directly via safetensors bytes (no network access) so this
     /// test runs offline and deterministically.
-    fn build_fixture_bytes() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    pub(in crate::embeddings) fn build_fixture_bytes() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         use tokenizers::models::wordlevel::WordLevel;
         use tokenizers::{AddedToken, Tokenizer};
 

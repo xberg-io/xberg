@@ -1,6 +1,6 @@
 These synthetic one-page PDFs have one RGB raster and no native text layer.
 Each page has two separate 20×4 tables and 200 source tokens. The fixtures
-store the same raster at 0°, 90° and 270° clockwise, wrapped at 150 ppi.
+store the same raster at 0°, 90°, 180° and 270° clockwise, wrapped at 150 ppi.
 
 The cell oracle was generated before rendering or OCR. The source uses
 Pillow 13.0.0 and the bundled DejaVuSans at 20 px. The independent random

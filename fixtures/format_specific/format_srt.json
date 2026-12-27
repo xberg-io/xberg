@@ -1,0 +1,91 @@
+{
+	"id": "format_srt",
+	"category": "format_specific",
+	"description": "SubRip subtitle extraction from bytes",
+	"docs": {
+		"topic": "format_specific",
+		"title": "SubRip subtitle extraction from bytes",
+		"description": "SubRip subtitle extraction from bytes",
+		"side_effects": "safe"
+	},
+	"tags": [
+		"format_specific",
+		"srt",
+		"text_extraction"
+	],
+	"call": "extract",
+	"input": {
+		"kind": "bytes",
+		"bytes": [
+			49,
+			13,
+			10,
+			48,
+			48,
+			58,
+			48,
+			48,
+			58,
+			48,
+			49,
+			44,
+			48,
+			48,
+			48,
+			32,
+			45,
+			45,
+			62,
+			32,
+			48,
+			48,
+			58,
+			48,
+			48,
+			58,
+			48,
+			52,
+			44,
+			48,
+			48,
+			48,
+			13,
+			10,
+			60,
+			105,
+			62,
+			79,
+			112,
+			101,
+			110,
+			105,
+			110,
+			103,
+			60,
+			47,
+			105,
+			62,
+			32,
+			114,
+			101,
+			109,
+			97,
+			114,
+			107,
+			115,
+			13,
+			10
+		],
+		"mime_type": "application/x-subrip"
+	},
+	"assertions": [
+		{
+			"type": "not_error"
+		},
+		{
+			"type": "contains",
+			"field": "results[0].content",
+			"value": "Opening remarks"
+		}
+	]
+}

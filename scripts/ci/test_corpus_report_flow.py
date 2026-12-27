@@ -216,7 +216,7 @@ class Reporting:
         folder.mkdir()
         lists, words = data.get("_lists"), data.get("_words", {})
         (folder / "findings.json").write_text(json.dumps({k: v for k, v in data.items() if not k.startswith("_")}))
-        for name in ("words", "other") if lists else ():
+        for name in ("words", "other", "numbers") if lists else ():
             if (Path(lists) / name).is_dir():
                 shutil.copytree(Path(lists) / name, folder / name)
         for path, counts in words.items():
@@ -490,6 +490,20 @@ class FilingTests(Base):
         self.ok(part(formats(12)), commit=H2)
         assert len(self.creates(at)) == 2
         assert len(self.groups()) == 12
+
+    def test_should_file_every_type_when_one_group_is_too_large_for_the_issue_body(self) -> None:
+        def large(k: int) -> dict:
+            path = f"pdf/document-{k:04d}.pdf"
+            words = tuple((hashlib.sha256(f"{path} {n}".encode()).hexdigest()[:8], 1) for n in range(60))
+            return row(path, PDF, words=words)
+
+        self.ok(part([*(large(k) for k in range(700)), row("epub/one.epub")]))
+        titles = [i["title"] for i in self.state()["issues"].values()]
+        assert "bug(pdf): 700 PDF documents lose words" in titles, titles
+        assert "bug(epub): 1 EPUB document loses words" in titles, titles
+        pdf_issue = next(i for i in self.state()["issues"].values() if i["title"].startswith("bug(pdf):"))
+        assert len(pdf_issue["body"]) < 65_536
+        assert "`corpus-findings-part-*` artifacts" in pdf_issue["body"]
 
     def test_should_file_the_largest_groups_first_when_a_limit_cuts_the_rest(self) -> None:
         self.ok(part(formats(4, sizes=(1, 3, 2, 1))), extra=("--limit", "2"))
@@ -1386,13 +1400,21 @@ class ReferenceTests(Base):
         self.ok(part([], ok=[path], ref=NEWER_REF, _words={path: {"alpha": 3}}), commit=H3)
         assert (self.issue(n)["state"], self.issue(n)["state_reason"]) == ("closed", "completed")
 
-    def test_should_keep_a_group_that_recorded_no_lost_words_open_after_a_rebaseline(self) -> None:
-        many = row("books/many.epub", words=tuple((f"word{k:02d}", 1) for k in range(CORPUS.WORDS_PER_ROW + 1)))
-        self.ok(part([many]))
+    def test_should_close_a_group_with_more_lost_words_than_it_prints_only_when_each_is_back(self) -> None:
+        path, words = "books/many.epub", {f"word{k:02d}": 1 for k in range(CORPUS.WORDS_PER_ROW + 1)}
+        self.ok(part([row(path, words=tuple(words.items()))]))
         n = self.group_of()
-        assert CORPUS.decode_state(self.issue(n)["body"])["back"] == {}, "the row lists 50 of its 51 words"
-        everything = {"books/many.epub": {f"word{k:02d}": 1 for k in range(CORPUS.WORDS_PER_ROW + 1)}}
-        self.ok(part([], ok=["books/many.epub"], ref=NEWER_REF, _words=everything), commit=H2)
+        assert " and 1 more" in self.issue(n)["body"], "the control: the text prints 50 of the 51 words"
+        for back, commit, state in (({**words, "word50": 0}, H2, "open"), (words, H3, "closed")):
+            self.ok(part([], ok=[path], ref=NEWER_REF, _words={path: back}), commit=commit)
+            assert self.issue(n)["state"] == state
+
+    def test_should_keep_a_group_that_recorded_no_lost_words_open_after_a_rebaseline(self) -> None:
+        words = {hashlib.sha256(str(k).encode()).hexdigest()[:12]: 1 for k in range(4000)}
+        self.ok(part([row("books/many.epub", words=tuple(words.items()))]))
+        n = self.group_of()
+        assert CORPUS.decode_state(self.issue(n)["body"])["back"] == {}, "the list does not fit in the issue"
+        self.ok(part([], ok=["books/many.epub"], ref=NEWER_REF, _words={"books/many.epub": words}), commit=H2)
         assert self.issue(n)["state"] == "open"
         assert "1 document cannot be graded" in self.issue(n)["comment_list"][-1]
 
@@ -1407,6 +1429,76 @@ class ReferenceTests(Base):
         assert len(open_groups) == 1
         assert open_groups[0] != first
         assert self.issue(open_groups[0])["title"] == "bug(epub): 2 EPUB documents lose words"
+
+
+class ClosedDuringTheRunTests(Base):
+    """A fix merges while a run reads an earlier commit: the issue closes, and the run still finds the loss."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok(part(docs(2)), commit=H1)
+        self.first = self.group_of()
+        state = self.state()
+        state["issues"][str(self.first)] |= {"state": "closed", "closed_at": "2026-12-17T05:48:00Z"}
+        # H4 is the merge commit of the fix: GitHub closes the issue two seconds after it
+        dates = {H1: "2026-12-17T02:00:00Z", H2: "2026-12-17T03:10:00Z", H4: "2026-12-17T05:47:58Z"}
+        state["commit_dates"] = dates | {H3: "2026-12-17T05:49:00Z"}
+        self.state_path.write_text(json.dumps(state))
+
+    def open_groups(self) -> list[int]:
+        return [n for n in self.groups() if self.issue(n)["state"] == "open"]
+
+    def test_should_file_no_issue_for_a_loss_whose_issue_closed_after_the_checked_commit(self) -> None:
+        at = self.mark()
+        done = self.ok(part(docs(2)), commit=H2)
+        assert self.creates(at) == [], self.creates(at)
+        assert f"SKIP books/b0.epub: #{self.first} held the same loss" in done.stdout, done.stdout
+
+    def test_should_file_an_issue_when_the_loss_comes_back_in_a_commit_after_the_closing(self) -> None:
+        self.ok(part(docs(2)), commit=H2)
+        self.ok(part(docs(2)), commit=H3)
+        assert len(self.open_groups()) == 1
+        assert self.count(self.open_groups()[0]) == 2
+
+    def test_should_file_an_issue_for_another_word_or_count_in_the_same_document(self) -> None:
+        for words in ((("alpha", 3),), (("beta", 2),), (("alpha", 2), ("beta", 1))):
+            with self.subTest(words=words):
+                before = self.state_path.read_text()
+                self.ok(part([row("books/b0.epub", words=words), row("books/b1.epub")]), commit=H2)
+                assert len(self.open_groups()) == 1
+                held = CORPUS.decode_state(self.issue(self.open_groups()[0])["body"])["docs"]
+                assert list(held) == ["books/b0.epub"], "the other document lost what its closed issue held"
+                self.state_path.write_text(before)
+
+    def test_should_file_an_issue_when_the_closed_issue_was_only_updated_after_the_commit(self) -> None:
+        state = self.state()
+        # main had an earlier commit than the checked one at that time, so only the date tells the two cases apart
+        times = {"closed_at": "2026-12-17T02:30:00Z", "updated_at": "2026-12-17T05:00:00Z"}
+        state["issues"][str(self.first)] |= times
+        self.state_path.write_text(json.dumps(state))
+        self.ok(part(docs(2)), commit=H2)
+        assert len(self.open_groups()) == 1
+
+    def test_should_file_an_issue_when_the_reference_is_not_the_one_of_the_closed_issue(self) -> None:
+        self.ok(part(docs(2), ref=NEWER_REF), commit=H2)
+        assert len(self.open_groups()) == 1
+
+    def test_should_file_an_issue_when_the_merge_commit_of_the_fix_still_loses_the_words(self) -> None:
+        self.ok(part(docs(2)), commit=H4)
+        assert len(self.open_groups()) == 1
+        assert self.count(self.open_groups()[0]) == 2
+
+    def test_should_file_an_issue_when_the_commit_at_the_closing_is_unknown(self) -> None:
+        self.seed(fail_next={"GET /commits": 1})
+        done = self.ok(part(docs(2)), commit=H2)
+        assert len(self.open_groups()) == 1
+        assert f"WARN the commit at the closing of #{self.first} is unknown" in done.stdout, done.stdout
+
+    def test_should_file_an_issue_when_the_date_of_the_commit_is_unknown(self) -> None:
+        self.seed(fail_next={f"GET /commits/{H2}": 1})
+        done = self.ok(part(docs(2)), commit=H2)
+        assert len(self.open_groups()) == 1
+        assert "WARN the date of" in done.stdout, done.stdout
 
 
 class EpicTests(Base):

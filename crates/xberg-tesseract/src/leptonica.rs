@@ -195,8 +195,7 @@ ffi_extern! {
 /// Owns an independent Leptonica allocation that `Drop` releases with `pixDestroy`.
 ///
 /// The typed transform and Tesseract result paths separate native clones before
-/// returning them. Raw-pointer entry points still rely on caller-side lifetime
-/// and exclusivity requirements. See #3228.
+/// returning them, and no public method exposes the pointer.
 #[cfg(any(feature = "build-tesseract", feature = "build-tesseract-wasm"))]
 pub struct Pix {
     ptr: *mut c_void,
@@ -210,9 +209,8 @@ impl std::fmt::Debug for Pix {
 }
 
 #[cfg(any(feature = "build-tesseract", feature = "build-tesseract-wasm"))]
-// SAFETY: The typed API gives each Pix its own allocation and does not implement Sync.
-// Native raw-pointer entry points still require callers to keep the allocation live
-// and exclude concurrent access as documented in #3228. ~keep
+// SAFETY: Each Pix owns its own allocation and does not implement Sync, so moving it to another
+// thread moves the only access to that allocation. ~keep
 unsafe impl Send for Pix {}
 
 #[cfg(any(feature = "build-tesseract", feature = "build-tesseract-wasm"))]
@@ -332,27 +330,6 @@ impl Pix {
         unsafe { pixSetResolution(pix_ptr, 300, 300) };
 
         Ok(Pix { ptr: pix_ptr })
-    }
-
-    /// Deskews this image, binarizing internally for skew estimation as needed.
-    /// The result owns an independent allocation even when no rotation is applied.
-    ///
-    /// # Errors
-    ///
-    /// Returns `TesseractError::NullPointerError` if Leptonica returns null.
-    ///
-    /// # Examples
-    ///
-    /// ```rust,no_run
-    /// # use xberg_tesseract::Pix;
-    /// # let rgb = vec![0u8; 100 * 100 * 3];
-    /// # let pix = Pix::from_raw_rgb(&rgb, 100, 100).unwrap();
-    /// let gray = pix.to_grayscale().unwrap();
-    /// let binary = gray.adaptive_threshold(32, 32).unwrap();
-    /// let deskewed = binary.deskew().unwrap();
-    /// ```
-    pub fn deskew(&self) -> Result<Pix> {
-        self.deskew_with_rotation().map(|(image, _)| image)
     }
 
     /// Deskews this image and reports whether Leptonica rotated it.
@@ -832,20 +809,8 @@ impl Pix {
         self.finish_transform(result)
     }
 
-    /// Returns the raw Leptonica `PIX *` pointer.
-    ///
-    /// Intended for passing this image to `TesseractAPI::set_image_2`.
-    ///
-    /// # Safety
-    ///
-    /// The pointer borrows the Pix reference; the caller must keep the wrapper
-    /// alive for the call and exclude concurrent access if the callee mutates
-    /// the image. `TessBaseAPISetImage2` takes an internal copy synchronously,
-    /// and it can modify the input while handling PNG alpha.
-    ///
-    /// This pointer carries no owned reference. `Pix::drop` releases the
-    /// reference owned by this wrapper.
-    pub fn as_ptr(&self) -> *mut c_void {
+    /// The raw `PIX *`, borrowed: it carries no reference and is valid while `self` lives.
+    pub(crate) fn as_ptr(&self) -> *mut c_void {
         self.ptr
     }
 

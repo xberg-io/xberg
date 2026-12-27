@@ -50,8 +50,7 @@ fn extract(pdf: &[u8], result_format: ResultFormat) -> ExtractedDocument {
 fn list_items(document: &ExtractedDocument) -> Vec<&str> {
     document
         .elements
-        .as_deref()
-        .unwrap_or_default()
+        .as_slice()
         .iter()
         .filter(|element| element.element_type == ElementType::ListItem)
         .map(|element| element.text.as_str())
@@ -90,7 +89,7 @@ fn tilde_cell_line_keeps_every_list_item() {
     let document = extract(TILDE, ResultFormat::ElementBased);
     assert_eq!(list_items(&document), expected, "{:#?}", document.elements);
 
-    let elements = document.elements.as_deref().unwrap_or_default();
+    let elements = document.elements.as_slice();
     let tables: Vec<_> = elements
         .iter()
         .filter(|element| element.element_type == ElementType::Table)
@@ -117,7 +116,7 @@ fn decomposed_accent_keeps_the_element_structure_in_nfc() {
         document.elements
     );
 
-    let elements = document.elements.as_deref().unwrap_or_default();
+    let elements = document.elements.as_slice();
     let paragraph = elements
         .iter()
         .find(|element| element.text.contains("au lait"))

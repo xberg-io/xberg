@@ -54,7 +54,7 @@ fn automatic_english_ocr_preserves_known_native_khmer_even_when_mapping_is_parti
 fn assert_preserves_mapped_occurrences(source: &[u8], mapped: usize, config: &ExtractionConfig) {
     let run = |config: &ExtractionConfig| {
         let result = helpers::extract_bytes_document_blocking(source, "application/pdf", config).unwrap();
-        assert_eq!(result.pages.as_ref().unwrap().len(), 1);
+        assert_eq!(result.pages.len(), 1);
         assert!(!result.content.trim().is_empty());
         result
     };
@@ -84,10 +84,7 @@ fn assert_preserves_mapped_occurrences(source: &[u8], mapped: usize, config: &Ex
     assert_eq!(khmer_count(&automatic), mapped);
     assert_eq!(automatic.extraction_method, Some(ExtractionMethod::Native));
     assert_eq!(automatic.content, native.content);
-    assert_eq!(
-        automatic.pages.as_ref().unwrap()[0].content,
-        native.pages.as_ref().unwrap()[0].content
-    );
+    assert_eq!(automatic.pages[0].content, native.pages[0].content);
     assert_eq!(
         serde_json::to_value(automatic.document.as_ref()).unwrap(),
         serde_json::to_value(native.document.as_ref()).unwrap()

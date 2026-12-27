@@ -115,7 +115,7 @@ fn page_marker_prefix_does_not_shift_or_duplicate_repaired_prose() {
         expected.iter().map(|line| letters(line)).collect::<Vec<_>>()
     );
     assert!(document.tables.is_empty());
-    assert_eq!(document.pages.as_ref().expect("native page").len(), 1);
+    assert_eq!(document.pages.len(), 1);
 }
 
 #[test]
@@ -248,7 +248,7 @@ fn tagged_catalogs_and_link_annotations_keep_their_existing_paragraphs() {
             document.content
         );
         if !tagged {
-            assert_eq!(document.annotations.as_ref().unwrap().len(), 1);
+            assert_eq!(document.annotations.as_slice().len(), 1);
         }
     }
 }
@@ -331,11 +331,11 @@ fn default_plain_preserves_panel_rows_and_boundaries_in_a_mixed_document() {
         },
     )
     .unwrap();
-    let pages = result.pages.unwrap();
+    let pages = result.pages;
     assert_eq!(pages.len(), 2);
     assert_eq!(pages[0].content.trim(), CONTROL);
     assert_eq!(pages[1].content.lines().collect::<Vec<_>>(), expected);
-    let bounds = result.metadata.pages.unwrap().boundaries.unwrap();
+    let bounds = result.metadata.pages.unwrap().boundaries;
     assert_eq!(bounds.len(), 2);
     for (i, (page, boundary)) in pages.iter().zip(bounds).enumerate() {
         assert_eq!(boundary.page_number as usize, i + 1);

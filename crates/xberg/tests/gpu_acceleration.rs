@@ -18,7 +18,7 @@
 //! The `ort-dynamic` feature overrides the bundled CPU-only ORT so a
 //! GPU-enabled ONNX Runtime (via `ORT_DYLIB_PATH`) is loaded at runtime. The `cuda`
 //! feature compiles in `ort::ep::CUDA` (gated out of `full` by default — see
-//! `ort_discovery.rs` — since the plain `download-binaries` prebuilt has no CUDA support).
+//! `inference/discovery.rs` — since the plain `download-binaries` prebuilt has no CUDA support).
 
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![allow(dead_code)]
@@ -304,11 +304,12 @@ mod embeddings_cuda {
         };
 
         let result = xberg::embed_texts(
-            vec![
+            &[
                 "Hello, world!".to_string(),
                 "GPU-accelerated embeddings test".to_string(),
             ],
             &config,
+            xberg::EmbedRole::Raw,
         );
         assert!(result.is_ok(), "Embedding CUDA failed: {:?}", result.err());
         assert_cuda_requested(&captured);
@@ -331,7 +332,11 @@ mod embeddings_cuda {
             ..Default::default()
         };
 
-        let result = xberg::embed_texts(vec!["Document intelligence with GPU acceleration".to_string()], &config);
+        let result = xberg::embed_texts(
+            &["Document intelligence with GPU acceleration".to_string()],
+            &config,
+            xberg::EmbedRole::Raw,
+        );
         assert!(result.is_ok(), "Embedding CUDA balanced failed: {:?}", result.err());
         assert_cuda_requested(&captured);
 

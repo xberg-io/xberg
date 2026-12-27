@@ -238,7 +238,7 @@ pub(super) fn acquire_recognizer(accel: Option<&AccelerationConfig>) -> Result<R
             #[cfg(test)]
             let test_cpu = LOAD_TEST_MODELS_ON_CPU
                 .get()
-                .then(crate::ort_discovery::cpu_retry_acceleration);
+                .then(crate::inference::discovery::cpu_retry_acceleration);
             #[cfg(test)]
             let load_acceleration = test_cpu.as_ref().or(accel);
             #[cfg(not(test))]
@@ -287,7 +287,7 @@ mod tests {
 
         fn load_real_models() -> Result<FormulaModelPaths, String> {
             MODEL_LOADS.fetch_add(1, Ordering::SeqCst);
-            ensure_models()
+            ensure_models().map_err(|error| error.to_string())
         }
 
         struct FreshPool;

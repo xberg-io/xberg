@@ -5,6 +5,7 @@ use super::super::hidden_layer::{
     drop_hidden_lines_in_tables, lines_not_read_in_place, missing_native_lines, place_lines,
 };
 use super::super::native_word_coverage::native_box;
+use super::super::rendering::PageBoxPt;
 use super::MergeGeometrySession;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 
@@ -52,7 +53,9 @@ fn shown_boxes(page: &PlacedPage<'_>, geometry: &mut MergeGeometrySession<'_>) -
     let paragraphs = page.paragraphs.get(&page.number).map_or(&[][..], Vec::as_slice);
     let mut boxes = known_line_boxes(&segments, paragraphs, page.scale?);
     if boxes.ocr.is_empty() {
-        boxes.ocr = page.documents.get(&page.number).map_or_else(Vec::new, table_tops);
+        let (page_box, _) = geometry.page_box(page.number)?;
+        let document = page.documents.get(&page.number);
+        boxes.ocr = document.map_or_else(Vec::new, |document| table_tops(document, page_box.corner()));
     }
     if boxes.layer.is_empty() || boxes.ocr.is_empty() {
         return None;
@@ -80,28 +83,26 @@ fn painted_boxes(page_number: u32, geometry: &MergeGeometrySession<'_>) -> Optio
     )
 }
 
-/// The turn from the page before its `/Rotate` to the page as it is shown.
+/// The turn from the user space of the page to the page as it is shown, measured from its corner.
 fn page_turn(page_number: u32, geometry: &MergeGeometrySession<'_>) -> Option<impl Fn(LineBox) -> LineBox + use<>> {
-    let doc = &geometry.document.as_ref()?.as_ref()?.doc;
-    let index = (page_number as usize).checked_sub(1)?;
-    let rotation = doc.get_page_rotation(index).ok()?;
-    let media_box = doc.get_page_media_box(index).ok()?;
-    Some(move |line| turned(line, rotation, media_box))
+    let (page_box, rotation) = geometry.page_box(page_number)?;
+    Some(move |line| turned(line, rotation, page_box))
 }
 
 /// The first row of each table, at the top edge of the table: the places of a read that holds tables alone.
-/// A box without height owns no line.
-fn table_tops(document: &InternalDocument) -> Vec<LineAt> {
+/// A box without height owns no line. The tables lie in the user space of the page, whose corner is at
+/// `(x, y)`; the places are measured from that corner, as the lines of a read are.
+fn table_tops(document: &InternalDocument, (x, y): (f32, f32)) -> Vec<LineAt> {
     document
         .tables
         .iter()
         .filter_map(|table| {
             let bbox = table.bounding_box?;
-            let top = bbox.y1 as f32;
+            let top = bbox.y1 as f32 - y;
             let edge = LineBox {
-                left: bbox.x0 as f32,
+                left: bbox.x0 as f32 - x,
                 top,
-                right: bbox.x1 as f32,
+                right: bbox.x1 as f32 - x,
                 bottom: top,
             };
             Some(LineAt {
@@ -118,9 +119,11 @@ fn first_row_key(table: &crate::types::Table) -> Option<String> {
     markdown.lines().next().map(line_key)
 }
 
-/// The place of `line` after a clockwise turn of its page by `rotation` degrees. The vertical axis points
-/// up before and after the turn.
-fn turned(line: LineBox, rotation: i32, (left, bottom, right, top): (f32, f32, f32, f32)) -> LineBox {
+/// The place of `line` from the corner of its page after a clockwise turn of the page by `rotation` degrees.
+/// The vertical axis points up before and after the turn.
+fn turned(line: LineBox, rotation: i32, page: PageBoxPt) -> LineBox {
+    let (left, bottom) = page.corner();
+    let (right, top) = (left + page.width(), bottom + page.height());
     let (from_left, from_right) = (
         (line.left - left, line.right - left),
         (right - line.right, right - line.left),
@@ -133,7 +136,7 @@ fn turned(line: LineBox, rotation: i32, (left, bottom, right, top): (f32, f32, f
         90 => (from_bottom, from_right),
         180 => (from_right, from_top),
         270 => (from_top, from_left),
-        _ => return line,
+        _ => (from_left, from_bottom),
     };
     LineBox {
         left: across.0,
@@ -237,8 +240,18 @@ mod tests {
             bottom,
         };
         // A line near the top left corner of a page of 600 by 800 whose own corner is at (10, 20). ~keep
-        let (line, page) = (at(60.0, 780.0, 160.0, 790.0), (10.0, 20.0, 610.0, 820.0));
-        assert_eq!(turned(line, 0, page), line);
+        let line = at(60.0, 780.0, 160.0, 790.0);
+        let page = PageBoxPt {
+            llx: 10.0,
+            lly: 20.0,
+            urx: 610.0,
+            ury: 820.0,
+        };
+        assert_eq!(
+            turned(line, 0, page),
+            at(50.0, 760.0, 150.0, 770.0),
+            "measured from the corner"
+        );
         assert_eq!(
             turned(line, 90, page),
             at(760.0, 450.0, 770.0, 550.0),

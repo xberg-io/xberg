@@ -179,6 +179,7 @@ fn sample_provenance() -> RunProvenance {
             worker_semantics: "configured document concurrency cap; Xberg thread budget is recorded separately"
                 .to_string(),
             effective_warmup_iterations: 1,
+            effective_timeout_ms: None,
             eligible_documents: 8,
             batch_partitions: Some(1),
             ocr_language_policy: benchmark_harness::adapter::OcrLanguagePolicy::DefaultOnly,

@@ -271,6 +271,8 @@ pub(super) mod tests {
         in_flight: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         peak: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        /// Reads wait until this many are in flight, with a time limit, unless zero.
+        hold_until: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
     }
 
     #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
@@ -306,7 +308,19 @@ pub(super) mod tests {
             let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
             self.peak.fetch_max(now, Ordering::SeqCst);
             let width = image::load_from_memory(image_bytes).map_or(0, |image| image.width());
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let target = self
+                .hold_until
+                .as_ref()
+                .map(|target| target.load(Ordering::SeqCst))
+                .unwrap_or(0);
+            if target == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            } else {
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+                while self.in_flight.load(Ordering::SeqCst) < target && tokio::time::Instant::now() < deadline {
+                    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+                }
+            }
             self.in_flight.fetch_sub(1, Ordering::SeqCst);
             Ok(crate::types::ExtractedDocument {
                 // Long enough to bypass the short-text raster probe, which drops a short read.
@@ -965,7 +979,7 @@ Name: ___
                 bbox: None,
                 page: Some(99),
             }],
-            llm_usage: Some(vec![LlmUsage {
+            llm_usage: vec![LlmUsage {
                 model: "recovery-model".to_string(),
                 source: "vlm_ocr".to_string(),
                 input_tokens: Some(100),
@@ -973,7 +987,7 @@ Name: ___
                 total_tokens: Some(150),
                 estimated_cost: Some(0.001),
                 finish_reason: Some("stop".to_string()),
-            }]),
+            }],
             ..Default::default()
         }
     }
@@ -1049,7 +1063,7 @@ Name: ___
             0,
             1,
             &crate::core::config::OcrConfig::default(),
-            XObjectRecoveryContext::with_budget(&mut budget, None),
+            XObjectRecoveryContext::with_budget(crate::plugins::set::default_plugin_set(), &mut budget, None),
         )
         .await
         .expect_err("structured recovery text above max_content_size must fail closed");
@@ -1258,11 +1272,11 @@ Name: ___
     fn backend_result_with_one_element(page_number: u32) -> crate::types::ExtractedDocument {
         crate::types::ExtractedDocument {
             content: "scanned prose".to_string(),
-            ocr_elements: Some(vec![crate::types::OcrElement {
+            ocr_elements: vec![crate::types::OcrElement {
                 text: "word".to_string(),
                 page_number,
                 ..Default::default()
-            }]),
+            }],
             ..Default::default()
         }
     }

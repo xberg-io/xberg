@@ -39,7 +39,7 @@ fn pin_of(doc: &xberg::ExtractedDocument) -> Pin {
         content: fnv1a(doc.content.as_bytes()),
         tables: doc.tables.len(),
         tables_digest: json(&tables),
-        pages: doc.pages.as_ref().map_or(0, Vec::len),
+        pages: doc.pages.len(),
         pages_digest: json(&doc.pages),
         metadata: json(&doc.metadata),
     }
@@ -57,7 +57,10 @@ mod erased_json {
 }
 
 fn config() -> ExtractionConfig {
-    let mut config = ExtractionConfig::default();
+    let mut config = ExtractionConfig {
+        output_format: xberg::core::config::OutputFormat::Plain,
+        ..Default::default()
+    };
     config.pages.get_or_insert_with(Default::default).extract_pages = true;
     // The pins compare runtimes, not OCR: an attached image is OCR'd only in builds with OCR and a
     // Tesseract install, which made the MSG pins depend on the build and the host. ~keep
@@ -74,12 +77,9 @@ fn fixture(relative: &str) -> Option<Vec<u8>> {
 
 fn on_shared_runtime(bytes: Vec<u8>, mime: &str) -> Pin {
     let mime = mime.to_owned();
-    let doc = block_on_shared_runtime(
-        async move { extract_bytes_document(&bytes, &mime, &config()).await },
-        None,
-    )
-    .expect("runtime")
-    .expect("extract");
+    let doc = block_on_shared_runtime(async move { extract_bytes_document(&bytes, &mime, &config()).await })
+        .expect("runtime")
+        .expect("extract");
     pin_of(&doc)
 }
 
@@ -130,24 +130,24 @@ const P: fn(usize, u64, usize, u64, usize, u64, u64) -> Pin =
     };
 
 pins! {
-    markdown_hip_13044_b: "markdown/hip_13044_b.md", "text/markdown" => P(13059, 4075147024764618892, 2, 1800335328938183757, 0, 6601085983368743140, 10996918966896076055);
-    markdown_writer_pandoc: "markdown/writer.pandoc.md", "text/markdown" => P(8711, 9947696803215921873, 0, 675868731199239589, 0, 6601085983368743140, 13761436827734436135);
-    markdown_comprehensive: "markdown/comprehensive.md", "text/markdown" => P(5427, 17007762050456112348, 0, 675868731199239589, 0, 6601085983368743140, 14503895533411746968);
-    rtf_word_sample: "rtf/word_sample.rtf", "application/rtf" => P(773, 7578633807012823784, 1, 858955510988908509, 0, 6601085983368743140, 7470862116963434926);
-    rtf_table_simple: "rtf/table_simple.rtf", "application/rtf" => P(15, 16186967241885867461, 1, 17094058617477339774, 0, 6601085983368743140, 9349673896929305100);
-    epub_winter_sports: "epub/winter_sports.epub", "application/epub+zip" => P(341458, 3805310615132147183, 22, 9825906265050052121, 0, 6601085983368743140, 2338848590398041975);
-    epub_wasteland: "epub/wasteland.epub", "application/epub+zip" => P(10332, 14914325727631891251, 0, 675868731199239589, 0, 6601085983368743140, 4565553931922135385);
-    html_international_emergency_medicine: "html/international_emergency_medicine.html", "text/html" => P(40120, 7926603854127695057, 1, 3258391514480799205, 0, 6601085983368743140, 11718555341028845729);
-    html_hip_13044_b: "html/hip_13044_b.html", "text/html" => P(8366, 14858621705395396867, 2, 2487456259046022798, 0, 6601085983368743140, 11246372334677701773);
-    html_sinthgunt: "html/sinthgunt.html", "text/html" => P(6381, 14231958586564337160, 0, 675868731199239589, 0, 6601085983368743140, 17189259119941733300);
-    odt_table: "odt/table.odt", "application/vnd.oasis.opendocument.text" => P(48, 17106203080616648209, 1, 12645603717668290944, 0, 6601085983368743140, 808703580283278988);
-    odt_image_with_caption: "odt/imageWithCaption.odt", "application/vnd.oasis.opendocument.text" => P(53, 830186172853869509, 0, 675868731199239589, 0, 6601085983368743140, 2162576236357520966);
-    hwp_styled_document: "hwp/styled_document.hwp", "application/x-hwp" => P(505, 14343262517920193392, 0, 675868731199239589, 0, 6601085983368743140, 9933389383569354936);
-    msg_with_attachments_alt: "email/msg_with_attachments_alt.msg", "application/vnd.ms-outlook" => P(142, 11921084507648010264, 0, 675868731199239589, 0, 6601085983368743140, 4530412652119358236);
-    msg_test_email: "email/test_email.msg", "application/vnd.ms-outlook" => P(8961, 16293478517559153335, 0, 675868731199239589, 0, 6601085983368743140, 1006445809371695599);
-    eml_multipart: "email/multipart_email.eml", "message/rfc822" => P(223, 7994154008643561251, 0, 675868731199239589, 0, 6601085983368743140, 6218095294580020270);
-    eml_html_only: "email/html_only.eml", "message/rfc822" => P(395, 15826029014431613621, 0, 675868731199239589, 0, 6601085983368743140, 4723967416493056353);
-    pst_empty: "email/empty.pst", "application/vnd.ms-outlook-pst" => P(0, 14695981039346656037, 0, 675868731199239589, 0, 6601085983368743140, 3519356179848524066);
+    markdown_hip_13044_b: "markdown/hip_13044_b.md", "text/markdown" => P(13059, 4075147024764618892, 2, 1170377394819487150, 0, 675868731199239589, 18134142116100033000);
+    markdown_writer_pandoc: "markdown/writer.pandoc.md", "text/markdown" => P(8711, 9947696803215921873, 0, 675868731199239589, 0, 675868731199239589, 6932336225899425976);
+    markdown_comprehensive: "markdown/comprehensive.md", "text/markdown" => P(5427, 17007762050456112348, 0, 675868731199239589, 0, 675868731199239589, 11273634203958461843);
+    rtf_word_sample: "rtf/word_sample.rtf", "application/rtf" => P(773, 7578633807012823784, 1, 1212579382632544990, 0, 675868731199239589, 3891617266185801877);
+    rtf_table_simple: "rtf/table_simple.rtf", "application/rtf" => P(15, 16186967241885867461, 1, 9855514866443201301, 0, 675868731199239589, 1213666365493864037);
+    epub_winter_sports: "epub/winter_sports.epub", "application/epub+zip" => P(341323, 11739754671695179549, 22, 8254958962330045133, 0, 675868731199239589, 5739357153823811672);
+    epub_wasteland: "epub/wasteland.epub", "application/epub+zip" => P(10350, 3339587926567201627, 0, 675868731199239589, 0, 675868731199239589, 17173527820072608782);
+    html_international_emergency_medicine: "html/international_emergency_medicine.html", "text/html" => P(40361, 16149321919989246427, 2, 8591496719180561481, 0, 675868731199239589, 15370022941586248582);
+    html_hip_13044_b: "html/hip_13044_b.html", "text/html" => P(9424, 17275279132261424315, 11, 11839867975402176849, 0, 675868731199239589, 6263413250179034066);
+    html_sinthgunt: "html/sinthgunt.html", "text/html" => P(6455, 2947408746008207908, 0, 675868731199239589, 0, 675868731199239589, 18394413265247685679);
+    odt_table: "odt/table.odt", "application/vnd.oasis.opendocument.text" => P(48, 17106203080616648209, 1, 8953389031169467092, 0, 675868731199239589, 13257072492357503171);
+    odt_image_with_caption: "odt/imageWithCaption.odt", "application/vnd.oasis.opendocument.text" => P(26, 13404756133262828091, 0, 675868731199239589, 0, 675868731199239589, 14958175975958803909);
+    hwp_styled_document: "hwp/styled_document.hwp", "application/x-hwp" => P(505, 14343262517920193392, 0, 675868731199239589, 0, 675868731199239589, 8114337730173761779);
+    msg_with_attachments_alt: "email/msg_with_attachments_alt.msg", "application/vnd.ms-outlook" => P(142, 11921084507648010264, 0, 675868731199239589, 0, 675868731199239589, 798114415748039671);
+    msg_test_email: "email/test_email.msg", "application/vnd.ms-outlook" => P(8933, 10767347322828851231, 0, 675868731199239589, 0, 675868731199239589, 16537840902840765834);
+    eml_multipart: "email/multipart_email.eml", "message/rfc822" => P(223, 7994154008643561251, 0, 675868731199239589, 0, 675868731199239589, 9905198367541456802);
+    eml_html_only: "email/html_only.eml", "message/rfc822" => P(395, 15826029014431613621, 0, 675868731199239589, 0, 675868731199239589, 12773745996094772875);
+    pst_empty: "email/empty.pst", "application/vnd.ms-outlook-pst" => P(0, 14695981039346656037, 0, 675868731199239589, 0, 675868731199239589, 15606538058912698105);
 }
 
 /// 54 KB fixture repeated to cross the offload threshold.
@@ -164,10 +164,10 @@ fn markdown_hip_13044_b_repeated_above_the_offload_threshold() {
             26120,
             14230514214644461987,
             4,
-            14330030462601218045,
+            11321507976085792383,
             0,
-            6601085983368743140,
-            10996918966896076055,
+            675868731199239589,
+            18134142116100033000,
         ),
     );
 }

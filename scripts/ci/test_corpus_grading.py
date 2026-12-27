@@ -1165,13 +1165,13 @@ class ReadingTests(Grading):
         code, _, rows = self.lose_first("p/broken.pdf", b"this is no pdf", words)
         assert (code, rows["p/broken.pdf"]["real_words"]) == (1, [[words[0], 1]])
 
-    def test_should_give_no_reading_for_a_pdf_that_pdftotext_cannot_read_and_file_no_ocr_loss(self) -> None:
+    def test_should_give_no_reading_for_a_pdf_that_poppler_cannot_read_and_file_no_ocr_loss(self) -> None:
         words = vocab("latin", 14)
         code, text, rows = self.lose_first(
             "p/broken.pdf", b"this is no pdf", words, env={"XBERG_FAKE_OCR": "broken.pdf"}
         )
-        assert (code, rows) == (0, {})
-        assert "UNCONFIRMED p/broken.pdf reading=none" in text
+        assert (code, rows) == (1, {})
+        assert "UNREAD-SCAN p/broken.pdf 1 lost token not confirmed: poppler finds no page in the PDF" in text
 
     def test_should_give_no_text_when_pdftotext_times_out_or_is_missing_or_exits_with_an_error(self) -> None:
         pdf = self.tmp / "layer.pdf"

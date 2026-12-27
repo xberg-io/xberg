@@ -51,12 +51,8 @@ pub struct StructuredInput {
     pub mime_type: String,
     /// Number of pages available to custom policies.
     pub page_count: u32,
-    /// Fraction of pages with a real text layer (0.0..=1.0), available to custom policies.
-    pub text_coverage: f64,
     /// Average extracted characters per page.
     pub avg_chars_per_page: f64,
-    /// Count of embedded images available to custom policies.
-    pub embedded_image_count: u32,
     /// When `true`, promote the result to at least [`StructuredCallMode::TextPlusVision`].
     pub user_force_vision: bool,
 }
@@ -120,7 +116,7 @@ impl Default for StructuredThresholds {
 ///
 /// 1. `image/*` → [`StructuredCallMode::VisionOnly`] (no text layer to start from).
 /// 2. `application/pdf` → [`StructuredCallMode::TextOnly`] regardless of
-///    `text_coverage` or embedded image count.  Xberg's OCR + text-layer
+///    text density.  Xberg's OCR + text-layer
 ///    extraction produces text for scanned PDFs; the orchestrator's
 ///    post-call confidence gate handles any vision escalation actually needed.
 /// 3. DOCX / `text/html` / `text/*` / `application/json` / `application/xml` /
@@ -188,9 +184,7 @@ mod tests {
         StructuredInput {
             mime_type: mime.into(),
             page_count: 1,
-            text_coverage: 0.0,
             avg_chars_per_page: 0.0,
-            embedded_image_count: 0,
             user_force_vision: false,
         }
     }
@@ -208,45 +202,19 @@ mod tests {
     }
 
     #[test]
-    fn pdf_low_coverage_chooses_text_only() {
-        let mut i = input("application/pdf");
-        i.text_coverage = 0.05;
-        assert_eq!(choose_call_mode(&i, &t()), StructuredCallMode::TextOnly);
-    }
-
-    #[test]
-    fn pdf_high_coverage_pure_text_chooses_text_only() {
-        let mut i = input("application/pdf");
-        i.text_coverage = 0.95;
-        i.embedded_image_count = 0;
-        assert_eq!(choose_call_mode(&i, &t()), StructuredCallMode::TextOnly);
-    }
-
-    #[test]
-    fn pdf_high_coverage_with_images_chooses_text_only() {
-        let mut i = input("application/pdf");
-        i.text_coverage = 0.95;
-        i.embedded_image_count = 3;
-        assert_eq!(choose_call_mode(&i, &t()), StructuredCallMode::TextOnly);
-    }
-
-    #[test]
-    fn pdf_mid_coverage_chooses_text_only() {
-        let mut i = input("application/pdf");
-        i.text_coverage = 0.5;
-        assert_eq!(choose_call_mode(&i, &t()), StructuredCallMode::TextOnly);
+    fn pdf_chooses_text_only() {
+        assert_eq!(
+            choose_call_mode(&input("application/pdf"), &t()),
+            StructuredCallMode::TextOnly
+        );
     }
 
     #[test]
     fn custom_policy_pdf_signals_do_not_change_builtin_policy() {
         let mut low = input("application/pdf");
         low.page_count = 1;
-        low.text_coverage = 0.0;
-        low.embedded_image_count = 0;
         let mut high = input("application/pdf");
         high.page_count = u32::MAX;
-        high.text_coverage = 1.0;
-        high.embedded_image_count = u32::MAX;
 
         let low_thresholds = StructuredThresholds {
             scan_max_coverage: 0.0,
@@ -337,7 +305,6 @@ mod tests {
     #[test]
     fn user_force_vision_promotes_text_only_to_text_plus_vision() {
         let mut i = input("application/pdf");
-        i.text_coverage = 0.95;
         i.user_force_vision = true;
         assert_eq!(choose_call_mode(&i, &t()), StructuredCallMode::TextPlusVision);
     }
@@ -359,8 +326,7 @@ mod tests {
 
     #[test]
     fn enable_vision_fallback_promotes_text_only_to_fallback() {
-        let mut i = input("application/pdf");
-        i.text_coverage = 0.95;
+        let i = input("application/pdf");
         let thresholds = StructuredThresholds {
             enable_vision_fallback: true,
             ..StructuredThresholds::default()

@@ -77,10 +77,10 @@ async fn qualified_pcb_texture_is_pruned_without_losing_the_faint_word() {
                     (after, removals)
                 })
                 .await;
-            assert!(before.ocr_elements.as_ref().is_none_or(Vec::is_empty));
-            assert!(after.ocr_elements.as_ref().is_none_or(Vec::is_empty));
-            let before_pages = before.pages.as_ref().unwrap();
-            let after_pages = after.pages.as_ref().unwrap();
+            assert!(before.ocr_elements.is_empty());
+            assert!(after.ocr_elements.is_empty());
+            let before_pages = &before.pages;
+            let after_pages = &after.pages;
             assert_eq!(before_pages.len(), after_pages.len());
             for (before_page, after_page) in before_pages.iter().zip(after_pages) {
                 assert_eq!(before_page.page_number, after_page.page_number);
@@ -247,7 +247,6 @@ async fn original_photo_and_recognized_same_pad_print_controls() {
             let page_text = |result: ExtractedDocument| {
                 result
                     .pages
-                    .unwrap()
                     .into_iter()
                     .find(|p| p.page_number == page)
                     .unwrap()
@@ -303,7 +302,7 @@ async fn document_pruning_preserves_raw_recognitions_and_isolated_print() {
                 serde_json::to_value(&after.ocr_elements).unwrap(),
                 "{file} {format:?}"
             );
-            let raw = after.ocr_elements.as_ref().expect("requested raw OCR elements");
+            let raw = &after.ocr_elements;
             let raw_count = |word| {
                 raw.iter()
                     .filter(|e| e.level == OcrElementLevel::Line && e.page_number == page && e.text == word)
@@ -347,8 +346,6 @@ fn assert_only_occurrence_removed(before: &str, after: &str, occurrence: &str) {
 fn page_content(result: &ExtractedDocument, page: u32) -> &str {
     &result
         .pages
-        .as_ref()
-        .expect("requested pages")
         .iter()
         .find(|p| p.page_number == page)
         .expect("expected page")
@@ -370,7 +367,7 @@ async fn unique_layered_trigrams_survive_noise_pruning() {
                 serde_json::to_value(&after.ocr_elements).unwrap(),
                 "{file} {format:?}"
             );
-            let raw = before.ocr_elements.as_ref().unwrap();
+            let raw = &before.ocr_elements;
             assert_eq!(
                 raw.iter()
                     .filter(|line| line.level == OcrElementLevel::Line && line.text == "CAS")

@@ -1,0 +1,85 @@
+{
+	"id": "api_append_polygon_annotations",
+	"category": "contract",
+	"description": "append_polygon_annotations returns the PDF with every annotation appended to it",
+	"docs": {
+		"topic": "contract",
+		"title": "Add several polygon annotations to a PDF",
+		"description": "append_polygon_annotations returns the PDF with every annotation appended to it",
+		"side_effects": "safe",
+		"coverage_exceptions": {
+			"swift": {
+				"reason": "The Swift binding has no function that appends an annotation",
+				"documentation": "docs-site/src/content/docs/features.mdx"
+			},
+			"c": {
+				"reason": "The generator cannot write a C example for a function that returns bytes through output parameters",
+				"documentation": "docs-site/src/content/docs/features.mdx"
+			}
+		}
+	},
+	"tags": [
+		"contract",
+		"api",
+		"pdf",
+		"annotation"
+	],
+	"skip": {
+		"languages": [
+			"swift"
+		],
+		"reason": "The Swift binding has no function that appends an annotation"
+	},
+	"call": "append_polygon_annotations",
+	"input": {
+		"pdf_bytes": "pdf/sample_contract.pdf",
+		"annotations": [
+			{
+				"page_index": 0,
+				"annotation": {
+					"vertices": [
+						{
+							"x": 10.0,
+							"y": 10.0
+						},
+						{
+							"x": 100.0,
+							"y": 10.0
+						},
+						{
+							"x": 100.0,
+							"y": 100.0
+						}
+					],
+					"contents": "area"
+				}
+			},
+			{
+				"page_index": 0,
+				"annotation": {
+					"vertices": [
+						{
+							"x": 10.0,
+							"y": 10.0
+						},
+						{
+							"x": 100.0,
+							"y": 10.0
+						},
+						{
+							"x": 100.0,
+							"y": 100.0
+						}
+					],
+					"contents": "second area"
+				}
+			}
+		]
+	},
+	"assertions": [
+		{
+			"type": "min_length",
+			"value": 49648
+		}
+	]
+}

@@ -38,6 +38,11 @@ const RECOVERY_CLAIM: &str = "was recovered from the page's embedded image XObje
 /// (35%) does not catch at this page size; 0.15 makes the read trip the fragmented-word test the
 /// way the 34 x 24 in sheet of the issue does at the default.
 fn config(discard_suspected_ocr_noise: bool, explicit_pipeline: bool) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     let mut ocr = serde_json::json!({
         "backend": "tesseract",
         "language": ["eng"],
@@ -56,7 +61,6 @@ fn config(discard_suspected_ocr_noise: bool, explicit_pipeline: bool) -> Extract
         "output_format": "plain",
         "ocr": ocr,
         "pages": {"extract_pages": true},
-        "concurrency": {"max_threads": 1},
     }))
     .expect("one-thread Tesseract configuration");
     config
@@ -101,11 +105,7 @@ fn sorted_noise_warnings(document: &ExtractedDocument) -> Vec<&str> {
 /// `scan_page` is the index of the scan among the document's pages.
 fn assert_kept_with_warning(document: &ExtractedDocument, scan_page: usize) {
     assert!(document.content.contains("GENERAL NOTES"), "{:?}", document.content);
-    assert!(
-        document.pages.as_ref().expect("page record")[scan_page]
-            .content
-            .contains("GENERAL NOTES")
-    );
+    assert!(document.pages[scan_page].content.contains("GENERAL NOTES"));
     let noise = warnings_containing(document, "suspected OCR recognition noise");
     assert_eq!(noise.len(), 1, "{:?}", document.processing_warnings);
     assert!(noise[0].contains("its text was retained"), "{}", noise[0]);
@@ -115,7 +115,7 @@ fn assert_kept_with_warning(document: &ExtractedDocument, scan_page: usize) {
 }
 
 fn assert_read_was_not_shrunk(document: &ExtractedDocument, scan_page: usize) {
-    let preprocessing = document.pages.as_ref().expect("page record")[scan_page]
+    let preprocessing = document.pages[scan_page]
         .image_preprocessing
         .as_ref()
         .expect("the retry read records its preprocessing");
@@ -147,10 +147,7 @@ fn explicit_pipeline_reads_a_one_page_refused_scan_like_the_default_route() {
     let explicit = extract(LABEL_SCAN, &config(false, true));
     assert!(explicit.content.contains("GENERAL NOTES"), "{:?}", explicit.content);
     assert_eq!(explicit.content, default_route.content);
-    assert_eq!(
-        explicit.pages.as_ref().expect("page record")[0].content,
-        default_route.pages.as_ref().expect("page record")[0].content
-    );
+    assert_eq!(explicit.pages[0].content, default_route.pages[0].content);
     let noise = warnings_containing(&explicit, "suspected OCR recognition noise");
     assert_eq!(noise.len(), 1, "{:?}", explicit.processing_warnings);
     assert_eq!(
@@ -187,11 +184,8 @@ fn explicit_pipeline_discards_the_retry_read_when_the_caller_asks_and_says_why()
         "{:?}",
         document.processing_warnings
     );
-    let failures = document
-        .ocr_page_failures
-        .as_ref()
-        .expect("the refused page is recorded");
-    let [failure] = failures.as_slice() else {
+    let failures = document.ocr_page_failures.as_slice();
+    let [failure] = failures else {
         panic!("expected one page failure, got {failures:?}");
     };
     assert_eq!(failure.page, 2);
@@ -216,7 +210,7 @@ fn a_downscaled_but_legible_retry_read_is_kept_with_the_warning() {
         .get_or_insert_with(Default::default)
         .max_content_size = 112 * 1024 * 1024;
     let document = extract(DOWNSCALED_LABEL_SCAN, &config);
-    let preprocessing = document.pages.as_ref().expect("page record")[0]
+    let preprocessing = document.pages[0]
         .image_preprocessing
         .as_ref()
         .expect("the retry read records its preprocessing");
@@ -274,7 +268,7 @@ fn explicit_pipeline_warns_once_per_page_of_a_two_scan_document_like_the_default
     let default_route = extract(TWO_PAGE_LABEL_SCAN, &config(false, false));
     let explicit = extract(TWO_PAGE_LABEL_SCAN, &config(false, true));
     for document in [&default_route, &explicit] {
-        let pages = document.pages.as_ref().expect("page records");
+        let pages = &document.pages;
         assert_eq!(pages.len(), 2);
         assert!(
             pages.iter().all(|page| page.content.contains("GENERAL NOTES")),
@@ -312,7 +306,7 @@ fn the_baseline_scan_now_renders_within_the_budget_instead_of_being_retried() {
         );
     }
     assert!(
-        document.ocr_page_failures.as_ref().is_none_or(Vec::is_empty),
+        document.ocr_page_failures.is_empty(),
         "{:?}",
         document.ocr_page_failures
     );

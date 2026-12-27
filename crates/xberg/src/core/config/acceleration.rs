@@ -46,11 +46,30 @@ pub enum ExecutionProviderType {
     /// CPU execution provider (always available).
     Cpu,
     /// Apple CoreML (macOS/iOS Neural Engine + GPU).
-    #[serde(alias = "coreml")]
     CoreMl,
     /// NVIDIA CUDA GPU acceleration.
     Cuda,
     /// NVIDIA TensorRT (optimized CUDA inference).
-    #[serde(alias = "tensorrt")]
     TensorRt,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_read_and_write_lowercase_provider_names() {
+        for (name, provider) in [
+            ("auto", ExecutionProviderType::Auto),
+            ("cpu", ExecutionProviderType::Cpu),
+            ("coreml", ExecutionProviderType::CoreMl),
+            ("cuda", ExecutionProviderType::Cuda),
+            ("tensorrt", ExecutionProviderType::TensorRt),
+        ] {
+            let json = serde_json::Value::String(name.to_string());
+            let parsed: ExecutionProviderType = serde_json::from_value(json.clone()).expect("provider name parses");
+            assert_eq!(parsed, provider);
+            assert_eq!(serde_json::to_value(parsed).expect("provider serializes"), json);
+        }
+    }
 }

@@ -94,6 +94,11 @@ fn should_keep_text_extractable_in_reading_order() {
 }
 
 #[test]
+fn should_draw_the_checkbox_of_a_task_item() {
+    assert_eq!(text("- [x] done\n- [ ] todo\n"), "\u{2611} done \u{2610} todo");
+}
+
+#[test]
 fn should_embed_dejavu_sans_as_a_subset_type0_font_with_a_to_unicode_map() {
     let document = load("Hello Ελληνικά and Русский.\n");
     let (type0, descendant) = sans_font(&document);
@@ -361,6 +366,17 @@ fn should_repeat_the_header_row_on_every_page_a_table_continues_onto() {
         assert!(page.starts_with("Key Value"), "{page}");
     }
     assert!(pages.concat().contains("200 value 200"));
+}
+
+#[test]
+fn should_write_a_tall_header_row_once() {
+    let header = "head ".repeat(3000);
+    let body = "word ".repeat(3000);
+    let document = load(&format!("| {header} |\n| --- |\n| {body} |\n"));
+    let pages = page_texts(&document);
+    let count = |needle: &str| pages.iter().map(|page| page.matches(needle).count()).sum::<usize>();
+    assert_eq!(count("head"), 3000);
+    assert_eq!(count("word"), 3000);
 }
 
 #[test]

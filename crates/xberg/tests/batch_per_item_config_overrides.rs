@@ -11,7 +11,7 @@
 //! did not.
 
 mod helpers;
-use helpers::{BytesInput, UriBatchInput, extract_bytes_documents, extract_uri_documents};
+use helpers::{BytesInput, UriBatchInput, batch_error, extract_bytes_documents, extract_uri_documents};
 
 use std::fs::File;
 use std::io::Write;
@@ -63,8 +63,8 @@ async fn test_batch_extract_file_with_per_file_config_override() {
     assert_eq!(results.len(), 2);
     assert_text_content(&results[0].content, "content 1");
     assert_text_content(&results[1].content, "content 2");
-    assert!(results[0].metadata.error.is_none());
-    assert!(results[1].metadata.error.is_none());
+    assert!(batch_error(&results[0]).is_none());
+    assert!(batch_error(&results[1]).is_none());
 }
 
 /// A per-item override on one item of a bytes batch must not disturb
@@ -95,8 +95,8 @@ async fn test_batch_extract_bytes_with_per_item_config_override() {
     assert_eq!(results.len(), 2);
     assert_text_content(&results[0].content, "hello");
     assert_text_content(&results[1].content, "world");
-    assert!(results[0].metadata.error.is_none());
-    assert!(results[1].metadata.error.is_none());
+    assert!(batch_error(&results[0]).is_none());
+    assert!(batch_error(&results[1]).is_none());
 }
 
 /// Attaching a per-item config override to a batch item must not suppress or
@@ -127,6 +127,6 @@ async fn test_batch_extract_bytes_per_item_config_override_does_not_suppress_err
     let results = results.unwrap();
     assert_eq!(results.len(), 2);
     assert_text_content(&results[0].content, "valid");
-    assert!(results[0].metadata.error.is_none());
-    assert!(results[1].metadata.error.is_some());
+    assert!(batch_error(&results[0]).is_none());
+    assert!(batch_error(&results[1]).is_some());
 }

@@ -100,7 +100,7 @@ async fn recover_with_limits(
         next: AtomicUsize::new(0),
     });
     let mut budget = SecurityBudget::from_limits(limits);
-    let mut context = XObjectRecoveryContext::with_budget(&mut budget, None);
+    let mut context = XObjectRecoveryContext::with_budget(crate::plugins::set::default_plugin_set(), &mut budget, None);
     context.proven_read = Some(ProvenReadPolicy {
         thresholds,
         warn_when_kept: false,
@@ -347,10 +347,7 @@ fn parsed_read(text: &str, heading: &str, boxed_table: bool) -> ExtractedDocumen
         builder.push_table(table, None, None);
     }
     let mut document = builder.build();
-    document.metadata.additional.insert(
-        crate::extraction::derive::ADOPTED_OCR_DOCUMENT_KEY.into(),
-        serde_json::Value::Bool(true),
-    );
+    document.adopted_ocr_document = true;
     read.ocr_internal_document = Some(document);
     read
 }

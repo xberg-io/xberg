@@ -38,7 +38,7 @@ async fn pages_of(pdf: &'static [u8], ocr: Option<OcrConfig>) -> Vec<String> {
     };
     let input = ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None);
     let mut output = xberg::extract(input, &config).await.expect("extract the file");
-    let pages = output.results.remove(0).pages.expect("page output requested");
+    let pages = output.results.remove(0).pages;
     pages.into_iter().map(|page| page.content).collect()
 }
 

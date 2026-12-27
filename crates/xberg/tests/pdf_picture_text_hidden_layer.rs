@@ -82,8 +82,8 @@ async fn a_picture_page_takes_no_hidden_layer_read_from_the_scan_beside_it() {
     };
     let input = ExtractInput::from_bytes(picture_page_then_scan(), "application/pdf", None);
     let output = xberg::extract(input, &config).await.expect("extract the two pages");
-    let pages = output.results[0].pages.as_deref().expect("page output requested");
-    let [first, second] = pages else {
+    let pages = &output.results[0].pages;
+    let [first, second] = pages.as_slice() else {
         panic!("two pages: {}", pages.len());
     };
     assert!(first.content.contains(NATIVE), "{}", first.content);

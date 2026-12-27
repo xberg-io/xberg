@@ -1,3 +1,8 @@
+#[cfg(any(
+    feature = "pdf",
+    all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm"))
+))]
+mod normalize;
 #[cfg(feature = "layout-detection")]
 /// PP-DocLayout-V3 layout detection model. ORT-only: engine-neutral on the seam, but a
 /// tract 0.23.4 `LayerNormalization` op-translation bug leaves it unrunnable under tract
@@ -62,6 +67,15 @@ impl LayoutModelOutput {
 pub trait LayoutModel: Send {
     /// Run layout detection on an image using the default confidence threshold.
     fn detect(&mut self, img: &RgbImage) -> Result<Vec<LayoutDetection>, LayoutError>;
+
+    /// Run layout detection with the default threshold and return the regions in the reading
+    /// order the model reports.
+    ///
+    /// The default returns `None` without running inference, leaving the order to the caller.
+    #[cfg_attr(alef, alef(skip))]
+    fn detect_in_reading_order(&mut self, _img: &RgbImage) -> Result<Option<Vec<LayoutDetection>>, LayoutError> {
+        Ok(None)
+    }
 
     /// Run layout detection with a custom confidence threshold.
     fn detect_with_threshold(&mut self, img: &RgbImage, threshold: f32) -> Result<Vec<LayoutDetection>, LayoutError>;

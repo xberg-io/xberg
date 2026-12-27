@@ -276,7 +276,7 @@ fn measured_nonzero_exit_preserves_resource_stats() {
         };
         let execution = SubprocessAdapter::finish_measured_command(measured, "Failing command");
 
-        assert!(matches!(execution.error, Some(Error::Benchmark(_))));
+        assert!(matches!(execution.error, Some(Error::FrameworkError(_))));
         assert_eq!(execution.duration, Duration::from_millis(20));
         assert_eq!(
             execution.resource_stats.baseline_memory_bytes,

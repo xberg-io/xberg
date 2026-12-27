@@ -157,6 +157,9 @@ pub struct OcrResult {
 pub struct DetailedOcrResult {
     #[serde(default)]
     pub text_blocks: Vec<DetailedTextBlock>,
+    /// Detected regions left unread because the page exceeded the per-page region limit.
+    #[serde(default)]
+    pub omitted_regions: usize,
 }
 
 impl From<DetailedOcrResult> for OcrResult {

@@ -179,7 +179,7 @@ fn should_keep_the_stack_scripts_of_arxiv_01153_equations_2_and_3_on_their_base(
 fn should_keep_the_subscript_of_psi_in_nist_sp800_22_p49() {
     assert_markup(
         "nist-sp800-22r1a-p49",
-        "- (3) Compute: ψ<sup>*2*</sup> <sub>*m*</sub> = ∑",
+        "- (3) Compute: ψ<sup>*2*</sup><sub>*m*</sub> = ∑",
     );
 }
 
@@ -294,7 +294,7 @@ fn should_restore_the_script_markup_on_algebra_page_1555() {
     assert!(
         page(1522)
             .trim_start()
-            .starts_with("1522 Since $\\gamma_{\\ell}=\\gamma_{k^{-}}^{j^{+}}>$"),
+            .starts_with("1522\n\nSince $\\gamma_{\\ell}=\\gamma_{k^{-}}^{j^{+}}>$"),
         "page 1522 does not open on the ℓ-indexed γ"
     );
     assert!(page(1514).contains(

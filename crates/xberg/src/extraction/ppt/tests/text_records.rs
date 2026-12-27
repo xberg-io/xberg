@@ -192,8 +192,8 @@ fn a_superseded_slide_revision_is_not_extracted_as_a_slide() {
     );
 
     let mut warnings = Vec::new();
-    let (slides, _, _) =
-        extract_texts_from_records(&data, false, Some(&live), &mut warnings).expect("record parsing should succeed");
+    let (slides, _, _) = extract_texts_from_records(&data, false, Some(&live), &mut warnings, &mut budget())
+        .expect("record parsing should succeed");
 
     assert_eq!(slides.len(), 2, "three Slide containers, two live slides");
     assert_eq!(slides[0].text, "first slide");
@@ -207,8 +207,9 @@ fn a_superseded_slide_revision_is_not_extracted_as_a_slide() {
     // fix: walked without the live list -- which is what this extractor did for every
     // deck -- the stale revision is extracted and numbered as slide 1. ~keep
     let mut stream_order_warnings = Vec::new();
-    let (stream_order_slides, _, _) = extract_texts_from_records(&data, false, None, &mut stream_order_warnings)
-        .expect("record parsing should succeed");
+    let (stream_order_slides, _, _) =
+        extract_texts_from_records(&data, false, None, &mut stream_order_warnings, &mut budget())
+            .expect("record parsing should succeed");
     assert_eq!(
         stream_order_slides.len(),
         3,
@@ -252,8 +253,8 @@ fn slides_are_numbered_by_presentation_order_not_stream_order() {
     assert_eq!(live.offsets, vec![stream_b as usize, stream_a as usize]);
 
     let mut warnings = Vec::new();
-    let (slides, _, _) =
-        extract_texts_from_records(&data, false, Some(&live), &mut warnings).expect("record parsing should succeed");
+    let (slides, _, _) = extract_texts_from_records(&data, false, Some(&live), &mut warnings, &mut budget())
+        .expect("record parsing should succeed");
 
     assert_eq!(
         slides.iter().map(|s| (s.number, s.text.as_str())).collect::<Vec<_>>(),
@@ -310,8 +311,8 @@ fn the_live_document_slide_list_is_read_not_the_first_one_in_the_stream() {
     );
 
     let mut warnings = Vec::new();
-    let (slides, _, _) =
-        extract_texts_from_records(&data, false, Some(&live), &mut warnings).expect("record parsing should succeed");
+    let (slides, _, _) = extract_texts_from_records(&data, false, Some(&live), &mut warnings, &mut budget())
+        .expect("record parsing should succeed");
     assert_eq!(slides.len(), 2, "the deck added a slide in its second save");
     assert_eq!(slides[0].text, "Slide A");
     assert_eq!(slides[1].text, "Slide B");
@@ -359,8 +360,8 @@ fn outline_text_is_harvested_only_from_the_live_slide_list() {
         live_slide_offsets(&data, &current_user_stream(new_edit_offset)).expect("the persist chain must resolve");
 
     let mut warnings = Vec::new();
-    let (slides, _, _) =
-        extract_texts_from_records(&data, false, Some(&live), &mut warnings).expect("record parsing should succeed");
+    let (slides, _, _) = extract_texts_from_records(&data, false, Some(&live), &mut warnings, &mut budget())
+        .expect("record parsing should succeed");
 
     assert_eq!(slides.len(), 1);
     assert_eq!(
@@ -391,8 +392,8 @@ fn an_unreadable_persist_chain_falls_back_to_stream_order() {
     );
 
     let mut warnings = Vec::new();
-    let (slides, _, _) =
-        extract_texts_from_records(&data, false, None, &mut warnings).expect("record parsing should succeed");
+    let (slides, _, _) = extract_texts_from_records(&data, false, None, &mut warnings, &mut budget())
+        .expect("record parsing should succeed");
     assert_eq!(slides.len(), 2, "stream order still yields both slides");
 }
 
@@ -423,8 +424,8 @@ fn test_extract_texts_segments_on_slide_not_slide_list_with_text() {
     data.extend_from_slice(&slide2);
 
     let mut warnings = Vec::new();
-    let (slides, loose_texts, notes) =
-        extract_texts_from_records(&data, false, None, &mut warnings).expect("record parsing should succeed");
+    let (slides, loose_texts, notes) = extract_texts_from_records(&data, false, None, &mut warnings, &mut budget())
+        .expect("record parsing should succeed");
 
     assert_eq!(
         slides.len(),
@@ -470,8 +471,8 @@ fn test_extract_texts_recovers_titles_from_slide_list_with_text() {
     data.extend_from_slice(&slide2);
 
     let mut warnings = Vec::new();
-    let (slides, loose_texts, notes) =
-        extract_texts_from_records(&data, false, None, &mut warnings).expect("record parsing should succeed");
+    let (slides, loose_texts, notes) = extract_texts_from_records(&data, false, None, &mut warnings, &mut budget())
+        .expect("record parsing should succeed");
 
     assert_eq!(slides.len(), 2, "still one slide per Slide container");
     assert_eq!(slides[0].number, 1);
@@ -509,8 +510,8 @@ fn test_outline_title_already_drawn_on_the_slide_is_not_duplicated() {
     data.extend_from_slice(&slide1);
 
     let mut warnings = Vec::new();
-    let (slides, _loose, _notes) =
-        extract_texts_from_records(&data, false, None, &mut warnings).expect("record parsing should succeed");
+    let (slides, _loose, _notes) = extract_texts_from_records(&data, false, None, &mut warnings, &mut budget())
+        .expect("record parsing should succeed");
 
     assert_eq!(slides.len(), 1);
     assert_eq!(slides[0].text, "Title Slide\nWith a subtitle");
@@ -536,8 +537,8 @@ fn test_extract_texts_reads_the_outline_title_type_not_the_first_line() {
     data.extend_from_slice(&slide1);
 
     let mut warnings = Vec::new();
-    let (slides, _loose, _notes) =
-        extract_texts_from_records(&data, false, None, &mut warnings).expect("record parsing should succeed");
+    let (slides, _loose, _notes) = extract_texts_from_records(&data, false, None, &mut warnings, &mut budget())
+        .expect("record parsing should succeed");
 
     assert_eq!(slides.len(), 1);
     assert_eq!(
@@ -561,8 +562,8 @@ fn test_extract_texts_treats_center_title_as_six_not_five() {
     data.extend_from_slice(&container(RT_SLIDE, &text_chars_atom("some body")));
 
     let mut warnings = Vec::new();
-    let (slides, _, _) =
-        extract_texts_from_records(&data, false, None, &mut warnings).expect("record parsing should succeed");
+    let (slides, _, _) = extract_texts_from_records(&data, false, None, &mut warnings, &mut budget())
+        .expect("record parsing should succeed");
     assert_eq!(
         slides[0].title.as_deref(),
         Some("Refworks"),
@@ -578,8 +579,8 @@ fn test_extract_texts_treats_center_title_as_six_not_five() {
     data5.extend_from_slice(&container(RT_SLIDE, &text_chars_atom("drawn body")));
 
     let mut warnings5 = Vec::new();
-    let (slides5, _, _) =
-        extract_texts_from_records(&data5, false, None, &mut warnings5).expect("record parsing should succeed");
+    let (slides5, _, _) = extract_texts_from_records(&data5, false, None, &mut warnings5, &mut budget())
+        .expect("record parsing should succeed");
     assert_eq!(
         slides5[0].title, None,
         "textType 5 is CenterBody, not CenterTitle -- must not become the title"
@@ -602,8 +603,8 @@ fn should_not_treat_the_notes_master_placeholder_as_a_speaker_note() {
     data.extend_from_slice(&container(RT_SLIDE, &text_chars_atom("Slide One")));
 
     let mut warnings = Vec::new();
-    let (slides, _loose, speaker_notes) =
-        extract_texts_from_records(&data, false, None, &mut warnings).expect("record parsing should succeed");
+    let (slides, _loose, speaker_notes) = extract_texts_from_records(&data, false, None, &mut warnings, &mut budget())
+        .expect("record parsing should succeed");
 
     assert!(
         speaker_notes.is_empty(),
@@ -661,7 +662,8 @@ fn should_attach_notes_to_the_slide_named_by_slide_id_ref_not_position() {
 
     let mut warnings = Vec::new();
     let (slides, _loose, speaker_notes) =
-        extract_texts_from_records(&data, false, Some(&live), &mut warnings).expect("record parsing should succeed");
+        extract_texts_from_records(&data, false, Some(&live), &mut warnings, &mut budget())
+            .expect("record parsing should succeed");
 
     assert_eq!(slides.len(), 2);
     assert_eq!(
@@ -685,7 +687,8 @@ fn test_extract_texts_closes_notes_range_before_next_slide() {
 
     let mut warnings = Vec::new();
     let (slides, loose_texts, speaker_notes) =
-        extract_texts_from_records(&data, false, None, &mut warnings).expect("record parsing should succeed");
+        extract_texts_from_records(&data, false, None, &mut warnings, &mut budget())
+            .expect("record parsing should succeed");
 
     assert_eq!(slides.len(), 1);
     assert_eq!(slides[0].number, 1);
@@ -710,8 +713,8 @@ fn should_number_slides_by_persist_order_when_a_middle_slide_has_no_text() {
     data.extend_from_slice(&slide3);
 
     let mut warnings = Vec::new();
-    let (slides, _loose_texts, _notes) =
-        extract_texts_from_records(&data, false, None, &mut warnings).expect("record parsing should succeed");
+    let (slides, _loose_texts, _notes) = extract_texts_from_records(&data, false, None, &mut warnings, &mut budget())
+        .expect("record parsing should succeed");
 
     assert_eq!(
         slides.len(),
@@ -749,8 +752,8 @@ fn should_keep_one_slide_entry_when_slide_text_contains_internal_blank_line() {
     data.extend_from_slice(&slide1);
 
     let mut warnings = Vec::new();
-    let (slides, _loose_texts, _notes) =
-        extract_texts_from_records(&data, false, None, &mut warnings).expect("record parsing should succeed");
+    let (slides, _loose_texts, _notes) = extract_texts_from_records(&data, false, None, &mut warnings, &mut budget())
+        .expect("record parsing should succeed");
 
     assert_eq!(
         slides.len(),
@@ -762,4 +765,43 @@ fn should_keep_one_slide_entry_when_slide_text_contains_internal_blank_line() {
         slides[0].text, "Title\n\nBody",
         "the slide's own text legitimately contains an internal blank line"
     );
+}
+
+fn budget() -> crate::extractors::security::SecurityBudget {
+    crate::extractors::security::SecurityBudget::from_limits(&Default::default())
+}
+
+#[test]
+fn should_stop_walking_records_at_the_iteration_limit() {
+    let slide = container(RT_SLIDE, &text_chars_atom("x"));
+    let data = slide.repeat(100);
+    let live = LiveSlides {
+        offsets: vec![0; 100],
+        outline_record_offset: 0,
+        slide_ids: vec![0; 100],
+        persist: ahash::AHashMap::new(),
+        document_payload: (0, 0),
+    };
+    let mut limited =
+        crate::extractors::security::SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+            max_iterations: 150,
+            ..Default::default()
+        });
+
+    let result = extract_texts_from_records(&data, false, Some(&live), &mut Vec::new(), &mut limited);
+
+    assert!(matches!(result, Err(crate::error::XbergError::Security { .. })));
+}
+
+#[test]
+fn should_skip_a_slide_persist_atom_shorter_than_its_record() {
+    let mut list = record_header(0x0000, RT_SLIDE_PERSIST_ATOM, 4);
+    list.extend_from_slice(&7u32.to_le_bytes());
+    list.extend_from_slice(&slide_persist_atom_with_slide_id(2, 256));
+    let document = container(RT_SLIDE_LIST_WITH_TEXT, &list);
+    // recInstance 0 marks the slide list; `container` writes it.
+    let (offset, entries) = slide_persist_ids_in_presentation_order(&document, 0).expect("slide list");
+
+    assert_eq!(offset, 0);
+    assert_eq!(entries, [(2, 256)]);
 }

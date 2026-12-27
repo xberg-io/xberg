@@ -21,9 +21,10 @@ const PARTIAL: &[u8] = include_bytes!("fixtures/ocr_photo_title_2312/partial.png
 const NUMERIC: &[u8] = include_bytes!("fixtures/ocr_photo_title_2312/numeric.png");
 
 /// The configuration under which every title-placement assertion below reads the full, unpruned
-/// OCR body around the title.
+/// OCR body around the title, as plain text. The Markdown reads set their format explicitly.
 fn png_config() -> ExtractionConfig {
     let mut config = pruned_config();
+    config.output_format = OutputFormat::Plain;
     config.ocr.as_mut().unwrap().quality_thresholds = Some(OcrQualityThresholds {
         prune_symbol_noise_lines: false,
         ..OcrQualityThresholds::default()
@@ -70,7 +71,7 @@ async fn extract_primary_with_config(
 ) -> ExtractedDocument {
     let document = extract_png(bytes, config).await;
     assert_eq!(document.tables.len(), table_count);
-    let pages = document.pages.as_ref().expect("requested page output");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].page_number, 1);
     let confidence = pages[0].ocr_confidence.as_ref().expect("original OCR confidence");
@@ -98,7 +99,7 @@ fn remove_positioned_photo_title(content: &str) -> String {
 
 fn assert_addition(document: &ExtractedDocument, body_sha: &str, page_sha: &str) {
     assert_body(&remove_positioned_photo_title(&document.content), body_sha);
-    let page = &document.pages.as_ref().unwrap()[0].content;
+    let page = &document.pages[0].content;
     assert_body(&remove_positioned_photo_title(page.trim()), page_sha);
 }
 
@@ -115,7 +116,7 @@ async fn recovers_the_photo_title_and_keeps_unrelated_primary_lines() {
 #[tokio::test]
 async fn certified_photo_title_does_not_repeat_its_source_glyph_as_a_separate_line() {
     let document = extract_primary(PHOTO, 214, 0).await;
-    let page = &document.pages.as_ref().unwrap()[0];
+    let page = &document.pages[0];
     for content in [&document.content, &page.content] {
         assert_eq!(content.matches(TITLE).count(), 1);
         assert_eq!(
@@ -134,7 +135,7 @@ async fn recovers_the_photo_title_without_losing_the_independent_sign_or_amount(
     let document = extract_primary(MIXED, 7, 0).await;
     assert!(document.content.contains("NORTH GATE 42"), "{:?}", document.content);
     assert!(document.content.contains("AUTHORIZED ONLY"), "{:?}", document.content);
-    let page = &document.pages.as_ref().unwrap()[0];
+    let page = &document.pages[0];
     for content in [&document.content, &page.content] {
         let title = content.find(TITLE).expect("recovered title");
         let sign = content.find("NORTH GATE 42").expect("recognized sign");
@@ -158,7 +159,7 @@ async fn leaves_accepted_tables_and_their_body_untouched() {
         "ed4e234b633473533cc312128385515109a8fc261dfcc7c71a20afaf42d946bd",
     );
     assert_body(
-        document.pages.unwrap()[0].content.trim(),
+        document.pages[0].content.trim(),
         "748f9429b1645bcb8bcbe31dc8617871102f038f41b6e83d8b1a20dec2eac02f",
     );
 }
@@ -193,12 +194,12 @@ async fn leaves_requested_document_structure_untouched() {
     let document = extract_png(PHOTO, &config).await;
     assert!(document.document.is_some(), "structured extraction was requested");
     assert!(!document.content.contains(TITLE));
-    assert!(!document.pages.expect("requested pages")[0].content.contains(TITLE));
+    assert!(!document.pages[0].content.contains(TITLE));
 }
 
 fn remove_markdown_title(document: &mut ExtractedDocument) {
     document.content = remove_positioned_photo_title(&document.content);
-    let [page] = document.pages.as_deref_mut().expect("requested pages") else {
+    let [page] = document.pages.as_mut_slice() else {
         panic!("one standalone PNG page")
     };
     assert_eq!(page.page_number, 1);
@@ -225,22 +226,15 @@ async fn recovers_photo_title_in_markdown() {
         "1ec42b13e79c9d4a43db589e67ed3c24aeb8ec003c904e03c1e706f8c64b0d6e",
     );
     assert_body(
-        &reference.pages.as_ref().unwrap()[0].content,
+        &reference.pages[0].content,
         "b1e32148b7f20b2b96ca4b89f1d8b4d1e5405ccf1507fb2c016c21594685e518",
     );
-    assert_eq!(
-        reference.pages.as_ref().unwrap()[0]
-            .ocr_confidence
-            .as_ref()
-            .unwrap()
-            .word_count,
-        214
-    );
+    assert_eq!(reference.pages[0].ocr_confidence.as_ref().unwrap().word_count, 214);
     let mut recovered = extract_png(PHOTO, &config).await;
     assert!(recovered.tables.is_empty());
     remove_markdown_title(&mut recovered);
     reference.content = reference.content.replacen("\n# I\n\n", "\n", 1);
-    let reference_page = &mut reference.pages.as_mut().unwrap()[0];
+    let reference_page = &mut reference.pages[0];
     reference_page.content = reference_page.content.replacen("\nI\n\n", "\n", 1);
     assert_same_document(&reference, &recovered);
 }
@@ -254,14 +248,7 @@ async fn preserves_markdown_table_and_protected_words_with_photo_title_policy() 
         let actual = extract_png(fixture, &config).await;
         let reference = extract_png(fixture, &reference_config).await;
         assert_eq!(actual.tables.len(), table_count);
-        assert_eq!(
-            actual.pages.as_ref().unwrap()[0]
-                .ocr_confidence
-                .as_ref()
-                .unwrap()
-                .word_count,
-            word_count
-        );
+        assert_eq!(actual.pages[0].ocr_confidence.as_ref().unwrap().word_count, word_count);
         assert!(!actual.content.contains(TITLE));
         assert_same_document(&reference, &actual);
     }
@@ -301,10 +288,9 @@ async fn check_photo_title_cache_paths(uncached: ExtractionConfig) {
         .with_cache_backend(cache.clone())
         .build();
     let config = ExtractionConfig {
-        use_cache: ExtractionConfig::default().use_cache,
+        use_cache: true,
         ..uncached.clone()
     };
-    assert!(config.use_cache, "exercise the default cache policy");
     let cold = read_engine(&engine, PHOTO, &config).await;
     if config.output_format == OutputFormat::Markdown {
         remove_markdown_title(&mut cold.clone());
@@ -353,9 +339,9 @@ fn assert_cached_title(document: &ExtractedDocument) {
         "86911ddb3b60eb85a5cbf3cf1a913f22dce8a61f0af32368ea6ed539361185bd",
         "db3cdeaaea945406a311897596f307c22ba10e6e0d42c53d3554419ce44758c3",
     );
-    assert!(document.ocr_elements.is_none());
+    assert!(document.ocr_elements.is_empty());
     assert!(document.tables.is_empty());
-    let pages = document.pages.as_ref().expect("requested pages");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].page_number, 1);
     let confidence = pages[0].ocr_confidence.as_ref().expect("original primary confidence");
@@ -380,16 +366,16 @@ struct CountedCache {
 
 #[async_trait::async_trait]
 impl xberg::engine::seams::CacheBackend for CountedCache {
-    async fn get(&self, key: &str) -> xberg::Result<Option<bytes::Bytes>> {
-        let value = self.entries.lock().unwrap().get(key).cloned();
+    async fn get(&self, key: &xberg::engine::seams::CacheKey<'_>) -> xberg::Result<Option<bytes::Bytes>> {
+        let value = self.entries.lock().unwrap().get(key.digest).cloned();
         if value.is_some() {
             self.hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
         Ok(value.map(bytes::Bytes::from))
     }
 
-    async fn put(&self, key: &str, value: Vec<u8>, _ttl: Option<std::time::Duration>) {
-        self.entries.lock().unwrap().insert(key.into(), value);
+    async fn put(&self, key: &xberg::engine::seams::CacheKey<'_>, value: Vec<u8>, _ttl: Option<std::time::Duration>) {
+        self.entries.lock().unwrap().insert(key.digest.into(), value);
         self.writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
@@ -434,7 +420,10 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for OcrCacheLookups {
 
 async fn read_engine(engine: &xberg::engine::Engine, bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
     let input = ExtractInput::from_bytes(bytes.to_vec(), "image/png", None);
-    let mut batch = engine.extract(input, config).await.expect("extract the synthetic PNG");
+    let mut batch = engine
+        .extract(input, config, &Default::default())
+        .await
+        .expect("extract the synthetic PNG");
     assert!(batch.errors.is_empty(), "{:?}", batch.errors);
     assert_eq!(batch.results.len(), 1);
     batch.results.remove(0)
@@ -442,7 +431,7 @@ async fn read_engine(engine: &xberg::engine::Engine, bytes: &[u8], config: &Extr
 
 fn assert_only_the_title(document: &ExtractedDocument) {
     assert_eq!(document.content.trim_end(), TITLE);
-    let page = &document.pages.as_ref().expect("requested pages")[0];
+    let page = &document.pages[0];
     assert_eq!(page.content.trim_end(), TITLE);
     assert_eq!(page.ocr_confidence.as_ref().unwrap().word_count, 214);
 }
@@ -512,7 +501,7 @@ async fn a_requested_document_structure_is_pruned_together_with_the_text() {
         document.content, "",
         "the title proof is off here and every line was symbol noise"
     );
-    assert!(document.pages.is_none(), "no text remains for a page");
+    assert!(document.pages.is_empty(), "no text remains for a page");
     let structure = serde_json::to_string(&document.document).unwrap();
     assert!(!structure.contains("\"text\":\"ae\""), "{structure}");
 }

@@ -259,7 +259,7 @@
                   This demo caps uploads at 10MB so one document can't freeze the browser tab — it is a limit chosen for
                   the demo, not a limit of Xberg or WebAssembly, and the library handles far larger files. Extract it
                   anyway below, or use the CLI (`xberg extract &lt;file&gt;`) or API (`curl -F "files=@document.pdf"
-                  http://localhost:8000/extract`).
+                  http://localhost:8000/v2/extract`).
                 </p>
               </div>
               <button
@@ -444,7 +444,7 @@
     const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
     const NATIVE_TOOLS_HINT =
       'Use the CLI (`xberg extract <file>`) or API ' +
-      '(`curl -F "files=@document.pdf" http://localhost:8000/extract`) for documents like this — ' +
+      '(`curl -F "files=@document.pdf" http://localhost:8000/v2/extract`) for documents like this — ' +
       "both run natively, with no size cap.";
 
     const versionText = document.getElementById("wasm-version-text");
@@ -767,7 +767,7 @@
               `This demo caps uploads at ${MAX_UPLOAD_MB}MB so one document can't freeze the browser tab — ` +
               `it is a limit chosen for the demo, not a limit of Xberg or WebAssembly, and the library handles ` +
               `far larger files. Extract it anyway below, or use the CLI (\`xberg extract <file>\`) or API ` +
-              `(\`curl -F "files=@document.pdf" http://localhost:8000/extract\`).`;
+              `(\`curl -F "files=@document.pdf" http://localhost:8000/v2/extract\`).`;
             oversizeFile = file;
             if (btnTryAnyway) btnTryAnyway.style.display = "block";
           }

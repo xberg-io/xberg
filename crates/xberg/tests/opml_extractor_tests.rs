@@ -332,7 +332,10 @@ async fn test_opml_mime_type_handling() {
         .await
         .expect("Should extract with text/x-opml MIME type");
 
-    assert_eq!(result.mime_type, "text/x-opml", "MIME type should be preserved");
+    assert_eq!(
+        result.mime_type, "application/xml+opml",
+        "an alias returns the canonical type"
+    );
 
     let result2 = extract_bytes_document(&content, "application/xml+opml", &ExtractionConfig::default())
         .await
@@ -513,9 +516,7 @@ async fn test_opml_extractor_registration() {
 
 /// Test 12: Extract all OPML files and generate summary statistics
 ///
-/// This test runs all OPML extractions and provides comprehensive statistics
-/// for validation and debugging purposes. It's not a strict pass/fail test
-/// but provides useful information about extraction behavior.
+/// Every OPML fixture must extract with content; the statistics are printed for debugging.
 #[tokio::test]
 async fn test_opml_extraction_statistics() {
     let opml_files = vec!["opml/feeds.opml", "opml/podcasts.opml", "opml/outline.opml"];
@@ -534,40 +535,33 @@ async fn test_opml_extraction_statistics() {
         }
         let test_file = get_test_file_path(opml_file);
 
-        match std::fs::read(&test_file) {
-            Ok(content) => match extract_bytes_document(&content, "text/x-opml", &ExtractionConfig::default()).await {
-                Ok(result) => {
-                    total_files += 1;
-                    total_content_bytes += result.content.len();
-                    total_metadata_fields += result.metadata.additional.len();
+        let content = std::fs::read(&test_file).expect("read OPML fixture");
+        let result = extract_bytes_document(&content, "text/x-opml", &ExtractionConfig::default())
+            .await
+            .expect("OPML extraction");
 
-                    println!("✓ {} ", opml_file);
-                    println!("  Content: {} bytes", result.content.len());
-                    println!("  Metadata fields: {}", result.metadata.additional.len());
+        assert!(!result.content.is_empty(), "{opml_file} should yield content");
 
-                    if !result.metadata.additional.is_empty() {
-                        let keys: Vec<String> = result.metadata.additional.keys().map(|k| k.to_string()).collect();
-                        println!("  Keys: {}", keys.join(", "));
-                    }
+        total_files += 1;
+        total_content_bytes += result.content.len();
+        total_metadata_fields += result.metadata.additional.len();
 
-                    let outline_count = result.content.lines().count();
-                    println!("  Outline items: ~{}", outline_count);
+        println!("✓ {} ", opml_file);
+        println!("  Content: {} bytes", result.content.len());
+        println!("  Metadata fields: {}", result.metadata.additional.len());
 
-                    let indented_lines = result.content.lines().filter(|l| l.starts_with("  ")).count();
-                    println!("  Nested items: {}", indented_lines);
-
-                    println!();
-                }
-                Err(e) => {
-                    println!("✗ {} - Error: {:?}", opml_file, e);
-                    println!();
-                }
-            },
-            Err(e) => {
-                println!("✗ {} - Read Error: {:?}", opml_file, e);
-                println!();
-            }
+        if !result.metadata.additional.is_empty() {
+            let keys: Vec<String> = result.metadata.additional.keys().map(|k| k.to_string()).collect();
+            println!("  Keys: {}", keys.join(", "));
         }
+
+        let outline_count = result.content.lines().count();
+        println!("  Outline items: ~{}", outline_count);
+
+        let indented_lines = result.content.lines().filter(|l| l.starts_with("  ")).count();
+        println!("  Nested items: {}", indented_lines);
+
+        println!();
     }
 
     println!("╔════════════════════════════════════════════════════════════╗");

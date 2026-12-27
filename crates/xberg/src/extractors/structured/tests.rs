@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::metadata::format_json;
 
 const FEATURE_COLLECTION: &[u8] = br#"{
     "type": "FeatureCollection",
@@ -144,15 +145,17 @@ fn test_structured_extractor_plugin_interface() {
 fn test_structured_extractor_supported_mime_types() {
     let extractor = StructuredExtractor::new();
     let mime_types = extractor.supported_mime_types();
-    assert_eq!(mime_types.len(), 14);
-    assert!(mime_types.contains(&"application/json"));
-    assert!(mime_types.contains(&"application/x-ndjson"));
-    assert!(mime_types.contains(&"application/jsonl"));
-    assert!(mime_types.contains(&"application/x-jsonlines"));
-    assert!(mime_types.contains(&"application/x-yaml"));
-    assert!(mime_types.contains(&"application/toml"));
-    assert!(mime_types.contains(&"application/csl+json"));
-    assert!(mime_types.contains(&GEOJSON_MIME_TYPE));
+    assert_eq!(
+        mime_types,
+        &[
+            "application/json",
+            "application/csl+json",
+            GEOJSON_MIME_TYPE,
+            "application/x-ndjson",
+            "application/yaml",
+            "application/toml",
+        ]
+    );
 }
 
 #[tokio::test]
@@ -190,11 +193,7 @@ async fn geojson_summary_aggregates_features_properties_geometry_and_bounds() {
         .extract_content(FEATURE_COLLECTION, GEOJSON_MIME_TYPE, &ExtractionConfig::default())
         .await
         .unwrap();
-    let summary = result
-        .metadata
-        .additional
-        .get("geojson_summary")
-        .expect("summary metadata must be present");
+    let summary = &format_json(&result.metadata);
 
     assert_eq!(summary["type"], "FeatureCollection");
     assert_eq!(summary["feature_count"], 2);
@@ -226,7 +225,7 @@ async fn geojson_full_coordinates_require_explicit_opt_in() {
     assert!(rendered.contains("13.405"));
     assert!(rendered.contains("52.52"));
     assert!(result.processing_warnings.is_empty());
-    assert!(result.metadata.additional.get("geojson_summary").is_none());
+    assert!(result.metadata.format.is_none());
     assert_eq!(
         result.metadata.additional.get("geojson_summarized"),
         Some(&serde_json::json!(false))
@@ -269,7 +268,7 @@ async fn geojson_summary_output_stays_bounded_for_large_coordinate_arrays() {
     let rendered = crate::rendering::render_plain(&result);
     assert!(rendered.len() < MAX_EXPECTED_SUMMARY_BYTES, "summary was {rendered}");
     assert_eq!(
-        result.metadata.additional["geojson_summary"]["position_count"],
+        format_json(&result.metadata)["position_count"],
         serde_json::json!(POSITION_COUNT)
     );
 }
@@ -306,7 +305,7 @@ async fn geojson_summary_bounds_names_property_keys_and_unknown_geometry_types()
         .extract_content(&content, GEOJSON_MIME_TYPE, &ExtractionConfig::default())
         .await
         .unwrap();
-    let summary = &result.metadata.additional["geojson_summary"];
+    let summary = &format_json(&result.metadata);
     let encoded = serde_json::to_vec(summary).unwrap();
 
     assert!(encoded.len() < MAX_SUMMARY_BYTES, "summary was {} bytes", encoded.len());
@@ -333,9 +332,8 @@ async fn geojson_summary_discloses_every_discarded_category() {
         .extract_content(content, GEOJSON_MIME_TYPE, &ExtractionConfig::default())
         .await
         .unwrap();
-    let discarded = result.metadata.additional["geojson_summary"]["discarded_categories"]
-        .as_array()
-        .unwrap();
+    let summary = format_json(&result.metadata);
+    let discarded = summary["discarded_categories"].as_array().unwrap();
 
     for category in [
         "coordinate_arrays",
@@ -382,7 +380,7 @@ async fn geojson_positions_require_two_or_more_numeric_ordinates() {
         .extract_content(content, GEOJSON_MIME_TYPE, &ExtractionConfig::default())
         .await
         .unwrap();
-    let summary = &result.metadata.additional["geojson_summary"];
+    let summary = &format_json(&result.metadata);
 
     assert_eq!(summary["position_count"], 1);
     assert_eq!(summary["bounds"], serde_json::json!([1.0, 2.0, 1.0, 2.0]));
@@ -410,7 +408,7 @@ async fn geojson_summary_validates_coordinate_shape_for_each_geometry_type() {
         .extract_content(content, GEOJSON_MIME_TYPE, &ExtractionConfig::default())
         .await
         .unwrap();
-    let summary = &result.metadata.additional["geojson_summary"];
+    let summary = &format_json(&result.metadata);
 
     assert_eq!(summary["invalid_geometry_count"], 4);
     assert_eq!(summary["position_count"], 14);
@@ -430,9 +428,8 @@ async fn geojson_discarded_categories_only_report_values_that_were_omitted() {
             .extract_content(&content, GEOJSON_MIME_TYPE, &ExtractionConfig::default())
             .await
             .unwrap();
-        let discarded = result.metadata.additional["geojson_summary"]["discarded_categories"]
-            .as_array()
-            .unwrap();
+        let summary = format_json(&result.metadata);
+        let discarded = summary["discarded_categories"].as_array().unwrap();
 
         assert!(discarded.contains(&serde_json::json!("feature_structure")));
         assert!(!discarded.contains(&serde_json::json!("feature_property_values")));
@@ -459,10 +456,7 @@ async fn geojson_vendor_alias_has_identical_summary_and_rendering() {
         crate::rendering::render_plain(&canonical),
         crate::rendering::render_plain(&alias)
     );
-    assert_eq!(
-        canonical.metadata.additional["geojson_summary"],
-        alias.metadata.additional["geojson_summary"]
-    );
+    assert_eq!(format_json(&canonical.metadata), format_json(&alias.metadata));
 }
 
 #[tokio::test]
@@ -643,9 +637,28 @@ async fn geojson_summary_metadata_is_pinned_on_the_summary_value() {
         .unwrap();
     let additional = &result.metadata.additional;
     assert_eq!(additional["geojson_summarized"], serde_json::json!(true));
-    assert_eq!(additional["geojson_summary"]["feature_count"], serde_json::json!(2));
-    assert_eq!(
-        additional["geojson_summary"]["type"],
-        serde_json::json!("FeatureCollection")
-    );
+    let summary = format_json(&result.metadata);
+    assert_eq!(summary["format_type"], serde_json::json!("geojson"));
+    assert_eq!(summary["feature_count"], serde_json::json!(2));
+    assert_eq!(summary["type"], serde_json::json!("FeatureCollection"));
+}
+
+#[test]
+fn should_not_copy_a_reserved_parser_key_into_additional_metadata() {
+    let result = crate::extraction::structured::StructuredDataResult {
+        content: String::new(),
+        format: "json".into(),
+        metadata: ["extraction_method", "xberg:internal:anything", "title"]
+            .into_iter()
+            .map(|key| (key.to_string(), "value".to_string()))
+            .collect(),
+        text_field_count: 1,
+        value: None,
+    };
+
+    let additional = build_additional_metadata(result, false, false);
+
+    let mut keys: Vec<&str> = additional.keys().map(|key| key.as_ref()).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["data_format", "field_count", "title"]);
 }

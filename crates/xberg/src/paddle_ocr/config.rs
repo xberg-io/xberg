@@ -4,7 +4,7 @@
 //! classification, and recognition. Supports multi-language OCR with customizable detection
 //! and recognition thresholds.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::path::PathBuf;
 
 pub(super) const MIN_RECOGNITION_BATCH_SIZE: u32 = 1;
@@ -13,11 +13,17 @@ pub(super) const MAX_RECOGNITION_BATCH_SIZE: u32 = 64;
 const DEFAULT_DETECTION_LIMIT_SIDE_LEN: u32 = 4096;
 const MIN_DETECTION_LIMIT_SIDE_LEN: u32 = 64;
 const MAX_DETECTION_LIMIT_SIDE_LEN: u32 = 4096;
+const MIN_UNCLIP_RATIO: f32 = 1.0;
+const MAX_UNCLIP_RATIO: f32 = 3.0;
+const MAX_PADDING: u32 = 100;
 
 /// Configuration for PaddleOCR backend.
 ///
 /// Configures PaddleOCR text detection and recognition with multi-language support.
 /// Uses a builder pattern for convenient configuration.
+///
+/// Numeric settings outside their range are clamped into it, by the builder methods and when a
+/// config is deserialized.
 ///
 /// # Examples
 ///
@@ -72,33 +78,41 @@ pub struct PaddleOcrConfig {
 
     /// Database threshold for text detection (default: 0.3)
     /// Range: 0.0-1.0, higher values require more confident detections
+    #[serde(deserialize_with = "unit_interval")]
     pub det_db_thresh: f32,
 
     /// Box threshold for text bounding box refinement (default: 0.5)
     /// Range: 0.0-1.0
+    #[serde(deserialize_with = "unit_interval")]
     pub det_db_box_thresh: f32,
 
     /// Unclip ratio for expanding text bounding boxes (default: 1.6)
     /// Controls the expansion of detected text regions
+    #[serde(deserialize_with = "unclip_ratio")]
     pub det_db_unclip_ratio: f32,
 
     /// Maximum side length for detection image (default: 4096)
     /// Larger images are resized to this limit for faster inference; pages up to this long
     /// side keep their native resolution so small text is not shrunk before detection.
+    /// Range: 64-4096; a deserialized `0` selects 4096.
+    #[serde(deserialize_with = "detection_limit_side_len")]
     pub det_limit_side_len: u32,
 
     /// Batch size for recognition inference (default: 6)
     /// Number of text regions to process simultaneously
+    #[serde(deserialize_with = "recognition_batch_size")]
     pub rec_batch_num: u32,
 
     /// Padding in pixels added around the image before detection (default: 10).
     /// Large values can include surrounding content like table gridlines.
+    #[serde(deserialize_with = "padding_pixels")]
     pub padding: u32,
 
     /// Minimum recognition confidence score for text lines (default: 0.5).
     /// Text regions with recognition confidence below this threshold are discarded.
     /// Matches PaddleOCR Python's `drop_score` parameter.
     /// Range: 0.0-1.0
+    #[serde(deserialize_with = "unit_interval")]
     pub drop_score: f32,
 
     /// Model tier controlling detection/recognition model size and accuracy trade-off.
@@ -140,6 +154,38 @@ pub struct PaddleOcrConfig {
     /// silent fallback.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inference_backend: Option<PaddleInferenceBackend>,
+}
+
+fn clamped<'de, D: Deserializer<'de>>(deserializer: D, min: f32, max: f32) -> Result<f32, D::Error> {
+    let value = f32::deserialize(deserializer)?;
+    if value.is_nan() {
+        return Err(serde::de::Error::custom("expected a number, got NaN"));
+    }
+    Ok(value.clamp(min, max))
+}
+
+fn unit_interval<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+    clamped(deserializer, 0.0, 1.0)
+}
+
+fn unclip_ratio<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+    clamped(deserializer, MIN_UNCLIP_RATIO, MAX_UNCLIP_RATIO)
+}
+
+/// The engine reads `0` as "no downscaling", so it takes the largest bound, not the smallest.
+fn detection_limit_side_len<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    Ok(match u32::deserialize(deserializer)? {
+        0 => MAX_DETECTION_LIMIT_SIDE_LEN,
+        length => length.clamp(MIN_DETECTION_LIMIT_SIDE_LEN, MAX_DETECTION_LIMIT_SIDE_LEN),
+    })
+}
+
+fn recognition_batch_size<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    Ok(u32::deserialize(deserializer)?.clamp(MIN_RECOGNITION_BATCH_SIZE, MAX_RECOGNITION_BATCH_SIZE))
+}
+
+fn padding_pixels<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    Ok(u32::deserialize(deserializer)?.min(MAX_PADDING))
 }
 
 const PADDLE_OCR_CONFIG_FIELD_NAMES: &[&str] = &[
@@ -371,15 +417,13 @@ impl PaddleOcrConfig {
     ///
     /// * `ratio` - Unclip ratio (typically 1.5-2.0)
     pub fn with_det_db_unclip_ratio(mut self, ratio: f32) -> Self {
-        self.det_db_unclip_ratio = ratio.clamp(1.0, 3.0);
+        self.det_db_unclip_ratio = ratio.clamp(MIN_UNCLIP_RATIO, MAX_UNCLIP_RATIO);
         self
     }
 
     /// Sets the maximum side length for detection images.
     ///
-    /// `length` is clamped to `64..=4096` to bound detection memory. A value of `0`
-    /// written through configuration disables downscaling in the engine; use the default
-    /// or an explicit bound for large pages.
+    /// `length` is clamped to `64..=4096` to bound detection memory.
     ///
     /// # Arguments
     ///
@@ -415,7 +459,7 @@ impl PaddleOcrConfig {
     ///
     /// * `padding` - Padding in pixels (0-100)
     pub fn with_padding(mut self, padding: u32) -> Self {
-        self.padding = padding.clamp(0, 100);
+        self.padding = padding.min(MAX_PADDING);
         self
     }
 
@@ -778,6 +822,49 @@ mod tests {
     fn should_preserve_explicit_detection_side_length_override() {
         let config: PaddleOcrConfig = serde_json::from_str(r#"{"language":"en","det_limit_side_len":960}"#).unwrap();
         assert_eq!(config.det_limit_side_len, 960);
+    }
+
+    #[test]
+    fn should_clamp_out_of_range_numbers_when_deserialized() {
+        for (input, expected) in [
+            (
+                serde_json::json!({
+                    "det_db_thresh": -1.0, "det_db_box_thresh": 7.0, "det_db_unclip_ratio": 100.0,
+                    "det_limit_side_len": 1_000_000, "rec_batch_num": 0, "padding": 1_000_000,
+                    "drop_score": 2.0
+                }),
+                (0.0, 1.0, 3.0, 4096, 1, 100, 1.0),
+            ),
+            (
+                serde_json::json!({
+                    "det_db_thresh": 2.0, "det_db_box_thresh": -2.0, "det_db_unclip_ratio": 0.0,
+                    "det_limit_side_len": 1, "rec_batch_num": 1_000_000, "padding": 101,
+                    "drop_score": -0.5
+                }),
+                (1.0, 0.0, 1.0, 64, 64, 100, 0.0),
+            ),
+        ] {
+            let config: PaddleOcrConfig = serde_json::from_value(input.clone()).expect("deserializes");
+            assert_eq!(
+                (
+                    config.det_db_thresh,
+                    config.det_db_box_thresh,
+                    config.det_db_unclip_ratio,
+                    config.det_limit_side_len,
+                    config.rec_batch_num,
+                    config.padding,
+                    config.drop_score,
+                ),
+                expected,
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_read_a_zero_detection_side_length_as_the_largest_bound() {
+        let config: PaddleOcrConfig = serde_json::from_str(r#"{"det_limit_side_len":0}"#).unwrap();
+        assert_eq!(config.det_limit_side_len, 4096);
     }
 
     #[test]

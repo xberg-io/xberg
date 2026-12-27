@@ -9,24 +9,6 @@ fn test_postprocessor_config_default() {
 }
 
 #[test]
-fn test_postprocessor_config_build_lookup_sets() {
-    let mut config = PostProcessorConfig {
-        enabled: true,
-        enabled_processors: Some(vec!["a".to_string(), "b".to_string()]),
-        disabled_processors: Some(vec!["c".to_string()]),
-        enabled_set: None,
-        disabled_set: None,
-    };
-
-    config.build_lookup_sets();
-
-    assert!(config.enabled_set.is_some());
-    assert!(config.disabled_set.is_some());
-    assert!(config.enabled_set.unwrap().contains("a"));
-    assert!(config.disabled_set.unwrap().contains("c"));
-}
-
-#[test]
 fn test_chunking_config_defaults() {
     let config = ChunkingConfig::default();
     assert_eq!(config.max_size, 1000);
@@ -147,8 +129,9 @@ fn test_embedding_config_roundtrip() {
         show_download_progress: false,
         cache_dir: None,
         acceleration: None,
-        max_embed_duration_secs: Some(60),
+        embed_timeout_secs: 60,
         max_sequence_length: None,
+        dimensions: None,
     };
 
     let json = serde_json::to_string(&config).unwrap();
@@ -170,6 +153,10 @@ fn test_embedding_model_type_custom_serialization() {
     let model = EmbeddingModelType::Custom {
         model_id: "sentence-transformers/all-MiniLM-L6-v2".to_string(),
         dimensions: 384,
+        model_file: None,
+        revision: None,
+        pooling: None,
+        additional_files: Vec::new(),
     };
     let json = serde_json::to_string(&model).unwrap();
 
@@ -198,6 +185,10 @@ fn test_resolve_preset_preserves_explicit_embedding() {
         model: EmbeddingModelType::Custom {
             model_id: "custom/model".to_string(),
             dimensions: 512,
+            model_file: None,
+            revision: None,
+            pooling: None,
+            additional_files: Vec::new(),
         },
         batch_size: 64,
         ..Default::default()
@@ -240,6 +231,99 @@ fn test_resolve_preset_unknown_name_returns_unchanged() {
     };
     let resolved = config.resolve_preset();
     assert_eq!(resolved.max_size, 500);
+}
+
+#[test]
+fn validate_rejects_a_zero_concurrency_limit() {
+    use crate::core::config::ExtractionConfig;
+
+    let cases = [(
+        ExtractionConfig {
+            max_concurrent_extractions: Some(0),
+            ..Default::default()
+        },
+        "max_concurrent_extractions",
+    )];
+
+    for (config, field) in cases {
+        let error = config.validate().expect_err(field);
+        assert_eq!(
+            error.to_string(),
+            format!("Validation error: {field} must be greater than zero")
+        );
+    }
+}
+
+#[test]
+fn validate_rejects_a_zero_batch_size() {
+    use crate::core::config::{ExtractionConfig, LateInteractionConfig, SparseEmbeddingConfig};
+
+    let cases = [
+        (
+            ChunkingConfig {
+                embedding: Some(EmbeddingConfig {
+                    batch_size: 0,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            "chunking.embedding.batch_size",
+        ),
+        (
+            ChunkingConfig {
+                sparse_embedding: Some(SparseEmbeddingConfig {
+                    batch_size: 0,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            "chunking.sparse_embedding.batch_size",
+        ),
+        (
+            ChunkingConfig {
+                late_interaction: Some(LateInteractionConfig {
+                    batch_size: 0,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            "chunking.late_interaction.batch_size",
+        ),
+    ];
+
+    for (chunking, field) in cases {
+        let config = ExtractionConfig {
+            chunking: Some(chunking),
+            ..Default::default()
+        };
+        let error = config.validate().expect_err(field);
+        assert_eq!(
+            error.to_string(),
+            format!("Validation error: {field} must be greater than zero")
+        );
+    }
+}
+
+#[cfg(feature = "embedding-presets")]
+#[test]
+fn validate_rejects_an_unknown_chunking_preset() {
+    let config = crate::core::config::ExtractionConfig {
+        chunking: Some(ChunkingConfig {
+            preset: Some("nonexistent".to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let error = config.validate().expect_err("unknown preset");
+
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "Validation error: chunking.preset must be one of {}, got `nonexistent`",
+            crate::embeddings::list_presets().join(", ")
+        )
+    );
 }
 
 #[test]
@@ -291,11 +375,49 @@ fn test_embedding_model_type_custom_deserialization() {
     let model: EmbeddingModelType = serde_json::from_str(json).unwrap();
 
     match model {
-        EmbeddingModelType::Custom { model_id, dimensions } => {
+        EmbeddingModelType::Custom {
+            model_id, dimensions, ..
+        } => {
             assert_eq!(model_id, "test/model");
             assert_eq!(dimensions, 512);
         }
         _ => panic!("Expected Custom variant"),
+    }
+}
+
+#[test]
+fn should_keep_a_custom_model_file_and_omit_an_unset_one() {
+    for (json, expected) in [
+        (r#"{"type":"custom","model_id":"test/model","dimensions":512}"#, None),
+        (
+            r#"{"type":"custom","model_id":"test/model","dimensions":512,"model_file":"onnx/model_int8.onnx"}"#,
+            Some("onnx/model_int8.onnx"),
+        ),
+    ] {
+        let model: EmbeddingModelType = serde_json::from_str(json).unwrap();
+        match &model {
+            EmbeddingModelType::Custom { model_file, .. } => assert_eq!(model_file.as_deref(), expected),
+            other => panic!("expected Custom model type, got {other:?}"),
+        }
+        assert_eq!(serde_json::to_string(&model).unwrap(), json);
+    }
+}
+
+#[test]
+fn should_keep_a_custom_revision_and_omit_an_unset_one() {
+    for (json, expected) in [
+        (r#"{"type":"custom","model_id":"test/model","dimensions":512}"#, None),
+        (
+            r#"{"type":"custom","model_id":"test/model","dimensions":512,"revision":"v2"}"#,
+            Some("v2"),
+        ),
+    ] {
+        let model: EmbeddingModelType = serde_json::from_str(json).unwrap();
+        match &model {
+            EmbeddingModelType::Custom { revision, .. } => assert_eq!(revision.as_deref(), expected),
+            other => panic!("expected Custom model type, got {other:?}"),
+        }
+        assert_eq!(serde_json::to_string(&model).unwrap(), json);
     }
 }
 
@@ -353,6 +475,10 @@ fn test_resolve_preset_preserves_explicit_embedding_config() {
         model: EmbeddingModelType::Custom {
             model_id: "my-org/model".to_string(),
             dimensions: 768,
+            model_file: None,
+            revision: None,
+            pooling: None,
+            additional_files: Vec::new(),
         },
         batch_size: 16,
         ..Default::default()
@@ -368,7 +494,9 @@ fn test_resolve_preset_preserves_explicit_embedding_config() {
         .expect("explicit embedding must survive resolve_preset");
     assert_eq!(emb.batch_size, 16);
     match emb.model {
-        EmbeddingModelType::Custom { model_id, dimensions } => {
+        EmbeddingModelType::Custom {
+            model_id, dimensions, ..
+        } => {
             assert_eq!(model_id, "my-org/model");
             assert_eq!(dimensions, 768);
         }

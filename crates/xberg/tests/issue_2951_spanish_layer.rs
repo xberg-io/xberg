@@ -76,10 +76,8 @@ async fn replay(pdf: &[u8], position_control: bool, invisible_control: bool) {
                 min_level: OcrElementLevel::Word,
                 ..Default::default()
             }),
-            tesseract_config: Some(TesseractConfig {
-                use_cache: false,
-                ..Default::default()
-            }),
+            tesseract_config: Some(TesseractConfig::default()),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         }),
         ..Default::default()
@@ -100,7 +98,7 @@ async fn replay(pdf: &[u8], position_control: bool, invisible_control: bool) {
             ),
             "{format:?}"
         );
-        let [page] = doc.pages.as_deref().expect("page output") else {
+        let [page] = doc.pages.as_slice() else {
             panic!("expected one page")
         };
         assert_eq!(page.page_number, 1);
@@ -185,7 +183,7 @@ fn assert_positioned_words(doc: &ExtractedDocument, page: &PageContent, format: 
     assert!(dimensions.width > 0 && dimensions.height > 0, "{format:?}");
     let mut body = Vec::new();
     let mut footer = Vec::new();
-    for word in doc.ocr_elements.as_deref().expect("public OCR words") {
+    for word in &doc.ocr_elements {
         if word.level != OcrElementLevel::Word || !matches!(word.text.as_str(), "ano" | "año") {
             continue;
         }
@@ -215,7 +213,6 @@ fn assert_positioned_words(doc: &ExtractedDocument, page: &PageContent, format: 
     assert!(
         doc.ocr_elements
             .iter()
-            .flatten()
             .all(|word| !word.text.contains("invisibilización")),
         "{format:?}"
     );

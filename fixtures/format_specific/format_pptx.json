@@ -30,6 +30,20 @@
 	"assertions": [
 		{
 			"type": "not_error"
+		},
+		{
+			"type": "equals",
+			"field": "summary.results",
+			"value": 1
+		},
+		{
+			"type": "equals",
+			"field": "summary.errors",
+			"value": 0
+		},
+		{
+			"type": "not_empty",
+			"field": "results[0].content"
 		}
 	]
 }

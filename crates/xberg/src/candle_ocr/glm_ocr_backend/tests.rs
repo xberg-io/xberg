@@ -387,7 +387,7 @@ fn test_empty_formula_answer_adds_nothing_to_the_page() {
     page.push_output(&region, GlmOcrTask::Formula, "x^2");
     page.push_output(&region, GlmOcrTask::Formula, "$$ $$");
     page.push_output(&region, GlmOcrTask::Formula, "");
-    let (text, formulas, _) = page.finish();
+    let (text, formulas, _, _) = page.finish();
     assert_eq!(text, "$$\nx^2\n$$");
     assert_eq!(formulas.len(), 1);
 }
@@ -605,7 +605,7 @@ fn test_process_paired_table_detection_yields_exactly_one_table_with_source_bbox
     let mut page = PairedPage::new(2);
     page.push_output(&table, GlmOcrTask::Table, table_output);
     page.push_output(&text, GlmOcrTask::Ocr, text_output);
-    let (content, formulas, table_bboxes) = page.finish();
+    let (content, formulas, table_bboxes, _) = page.finish();
     assert_eq!(content, format!("{table_output}\n\n{text_output}"));
     assert!(formulas.is_empty());
 
@@ -823,7 +823,7 @@ fn should_keep_formula_metadata_and_repeated_paired_text() {
     detection.class_name = crate::layout::LayoutClass::Text;
     page.push_output(&detection, GlmOcrTask::Ocr, "Repeated text.");
     page.push_output(&detection, GlmOcrTask::Ocr, "Repeated text.");
-    let (content, formulas, table_bboxes) = page.finish();
+    let (content, formulas, table_bboxes, _) = page.finish();
     assert_eq!(content, "$$\nx^2\n$$\n\nRepeated text.\n\nRepeated text.");
     assert_eq!(content.matches("Repeated text.").count(), 2);
     assert_eq!(formulas.len(), 1);
@@ -862,11 +862,139 @@ fn a_stop_request_ends_the_paired_region_loop_with_cancelled() {
         || inferred.get() >= 1,
         |_crop, _task, _detection| {
             inferred.set(inferred.get() + 1);
-            Ok(Some("text".to_string()))
+            Ok(Some(answer("text", false, false)))
         },
     )
     .expect_err("a stop request must fail the pass");
 
     assert!(matches!(error, crate::XbergError::Cancelled), "got {error:?}");
     assert_eq!(inferred.get(), 1, "no region may be generated after the stop");
+}
+
+fn messages(warnings: &[crate::types::ProcessingWarning]) -> Vec<String> {
+    warnings
+        .iter()
+        .map(|warning| format!("{}: {}", warning.source, warning.message))
+        .collect()
+}
+
+fn answer(content: &str, output_repaired: bool, truncated: bool) -> CandleOcrOutput {
+    CandleOcrOutput {
+        content: content.to_string(),
+        is_structured_markdown: true,
+        confidence: None,
+        output_repaired,
+        truncated,
+    }
+}
+
+/// A repaired or cut-off region warns on the assembled page as it does on a whole page.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn paired_regions_report_repaired_and_truncated_answers() {
+    use crate::layout::{BBox, LayoutClass, LayoutDetection};
+    let img = image::RgbImage::new(20, 20);
+    let regions = vec![
+        LayoutDetection::new(LayoutClass::Text, 0.9, BBox::new(0.0, 0.0, 10.0, 10.0)),
+        LayoutDetection::new(LayoutClass::Text, 0.9, BBox::new(0.0, 10.0, 10.0, 20.0)),
+    ];
+    let mut answers = [answer("repaired", true, true), answer("cut", false, true)].into_iter();
+
+    let (content, _, _, flags) = run_paired_regions(
+        &img,
+        &regions,
+        false,
+        &SecurityLimits::default(),
+        || false,
+        |_crop, _task, _detection| Ok(answers.next()),
+    )
+    .unwrap();
+    let mut warnings = Vec::new();
+    flags.push_warnings(&mut warnings);
+
+    assert_eq!(content, "repaired\n\ncut");
+    assert_eq!(
+        messages(&warnings),
+        messages(&[
+            repaired_output_warning(),
+            super::super::truncation_warning("candle-glm-ocr")
+        ])
+    );
+}
+
+#[test]
+fn a_repaired_answer_warns_once() {
+    let mut flags = OutputFlags::default();
+    flags.record(&answer("table", true, true));
+    let mut warnings = Vec::new();
+    flags.push_warnings(&mut warnings);
+
+    assert_eq!(messages(&warnings), messages(&[repaired_output_warning()]));
+}
+
+fn glm_cache() -> tempfile::TempDir {
+    let cache = tempfile::tempdir().unwrap();
+    let snapshot = cache
+        .path()
+        .join("models--zai-org--GLM-OCR/snapshots/ca5d8b3e287e52589e37c28385d9655ee4372f9d");
+    std::fs::create_dir_all(&snapshot).unwrap();
+    for file in ["config.json", "tokenizer.json", "model.safetensors"] {
+        std::fs::write(snapshot.join(file), "x").unwrap();
+    }
+    cache
+}
+
+fn glm_config(cache: &std::path::Path, layout_mode: &str) -> OcrConfig {
+    OcrConfig {
+        backend_options: Some(serde_json::json!({"cache_dir": cache, "layout_mode": layout_mode})),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn the_probe_passes_whole_page_mode_with_the_recognition_files_alone() {
+    let backend = GlmOcrBackend::new(GlmOcrTask::default(), LayoutMode::default());
+    let cache = glm_cache();
+    let empty = tempfile::tempdir().unwrap();
+
+    let check = backend.probe(&glm_config(cache.path(), "whole_page"));
+    assert_eq!(
+        (check.status, check.message.as_str()),
+        (crate::doctor::ProbeStatus::Pass, "all models cached")
+    );
+    let check = backend.probe(&glm_config(empty.path(), "whole_page"));
+    assert_eq!(
+        (check.status, check.message.as_str()),
+        (
+            crate::doctor::ProbeStatus::Skip,
+            "models not cached locally (will download on first use)"
+        )
+    );
+}
+
+#[cfg(feature = "layout-detection")]
+#[test]
+fn paired_mode_also_needs_the_layout_model() {
+    let backend = GlmOcrBackend::new(GlmOcrTask::default(), LayoutMode::default());
+    let cache = glm_cache();
+    let options = backend.parse_options(&glm_config(cache.path(), "paired")).unwrap();
+
+    assert_eq!(models_cached(&options, &|| false), Ok(false));
+    assert_eq!(models_cached(&options, &|| true), Ok(true));
+}
+
+#[cfg(feature = "layout-detection")]
+#[test]
+fn an_equation_number_is_text_and_not_a_formula() {
+    use crate::layout::{BBox, LayoutClass, LayoutDetection};
+    let region = LayoutDetection::new(LayoutClass::Formula, 0.9, BBox::new(0.0, 0.0, 10.0, 10.0));
+    let mut page = PairedPage::new(2);
+
+    page.push_output(&region, GlmOcrTask::Formula, "(2.3a)");
+    page.push_output(&region, GlmOcrTask::Formula, "(a+b)");
+
+    let (content, formulas, _, _) = page.finish();
+    assert_eq!(content, "(2.3a)\n\n$$\n(a+b)\n$$");
+    assert_eq!(formulas.len(), 1);
+    assert_eq!(formulas[0].latex, "(a+b)");
 }

@@ -565,7 +565,12 @@ const MIN_TABLE_COVERAGE_AREA_RATIO: f32 = 0.5;
 /// Table cells are read from spans that compose a spacing accent drawn over a letter, while
 /// body text keeps it apart (`École` against `´Ecole`, `Fröhlich` against `Fro¨hlich`), so
 /// both are compared with their accents removed (#3979). ~keep
+///
+/// A grid can hold every letter and digit of a line and still lack a sign that changes what a
+/// value says, so those signs are tokens too. They are read before the accents are removed,
+/// which drops `~`. ~keep
 fn table_coverage_tokens(text: &str) -> Vec<String> {
+    let signs = value_sign_tokens(text);
     let text = &*xberg_native_pdf::text::without_accents(text);
     let mut tokens = Vec::new();
     let mut start = 0;
@@ -591,7 +596,62 @@ fn table_coverage_tokens(text: &str) -> Vec<String> {
     if start < text.len() {
         tokens.push(text[start..].to_lowercase());
     }
+    tokens.extend(signs);
     tokens
+}
+
+/// The signs of `text` that change what a value says. A dash counts only as a minus sign that
+/// opens a number: a dash apart from a number also marks a nil value, which a grid empties.
+/// A `~` after a letter is an accent.
+///
+/// A recognizer reads one printed minus as `-` in one place and `~` in another, so both written
+/// against a number yield one token, "this number has a minus". Every other sign, and a sign apart
+/// from a number, is its own token. A ruled line or a leader can touch the minus in one of the two
+/// texts only (`|-29,037` against `| -29,037`), so such a mark opens a number as a space does. ~keep
+fn value_sign_tokens(text: &str) -> Vec<String> {
+    let is_leader_or_rule = |c: char| matches!(c, '|' | '=' | '~' | '_' | '.' | '\u{b7}' | '\u{2026}');
+    let is_currency = |c: char| matches!(c, '$' | '\u{a3}' | '\u{a5}' | '\u{20ac}');
+    let mut signs = Vec::new();
+    let mut before: Option<char> = None;
+    for (index, character) in text.char_indices() {
+        let following = &text[index + character.len_utf8()..];
+        let sign = match character {
+            '-' | '\u{2212}' | '\u{2013}' | '\u{2014}' => (before
+                .is_none_or(|c| c.is_whitespace() || c == '(' || is_currency(c) || is_leader_or_rule(c))
+                && following.starts_with(|next: char| next.is_ascii_digit() || is_currency(next)))
+            .then_some('-'),
+            '~' => (!before.is_some_and(char::is_alphabetic)).then_some('~'),
+            '+' | '<' | '>' | '\u{b1}' | '\u{2264}' | '\u{2265}' => Some(character),
+            _ => None,
+        };
+        signs.extend(sign.map(|sign| {
+            leading_number(following.trim_start_matches(is_currency))
+                .filter(|_| matches!(sign, '-' | '~'))
+                .map_or_else(|| sign.to_string(), |number| format!("-{number}"))
+        }));
+        before = Some(character);
+    }
+    signs
+}
+
+/// The number `text` opens with, cut where [`table_coverage_tokens`] cuts one: digits with their
+/// thousands groups and decimals.
+fn leading_number(text: &str) -> Option<&str> {
+    let bytes = text.as_bytes();
+    let mut end = 0;
+    while let Some(&byte) = bytes.get(end) {
+        let joins_digits = end > 0
+            && match byte {
+                b'.' => bytes.get(end + 1).is_some_and(u8::is_ascii_digit),
+                b',' => is_three_digit_group(&bytes[end + 1..]),
+                _ => false,
+            };
+        if !byte.is_ascii_digit() && !joins_digits {
+            break;
+        }
+        end += 1;
+    }
+    (end > 0).then(|| &text[..end])
 }
 
 /// Whether `following` opens with exactly three digits: the group after a thousands separator. ~keep
@@ -870,24 +930,41 @@ fn paragraph_is_covered_and_carried_by_table(
         && table_carries_every_token(text, &coverage.table)
         && paragraph_line_texts(paragraph, text, hyphen_witnesses)
             .iter()
-            .all(|line| line_is_carried_by_rows(line, &coverage.rows))
+            .enumerate()
+            .all(|(index, line)| {
+                line_is_carried_by_rows_oriented(
+                    line,
+                    &coverage.rows,
+                    &coverage.row_cells,
+                    &coverage.row_cell_tokens,
+                    paragraph.lines.get(index).is_none_or(line_is_horizontal),
+                )
+            })
 }
 
 type TokenCounts = std::collections::HashMap<String, usize>;
 
-/// The token multisets a table carries, as a whole and per row.
+/// The token multisets a table carries, as a whole, per row and per cell.
 struct TableTokenCoverage {
     table: TokenCounts,
     rows: Vec<TokenCounts>,
+    /// Each row's cells, empty for a table that only holds rendered Markdown. ~keep
+    row_cells: Vec<Vec<TokenCounts>>,
+    /// Each row's cells' words in order. ~keep
+    row_cell_tokens: Vec<Vec<Vec<String>>>,
     /// A closed box formed a cell of the table. ~keep
     closed_box: bool,
 }
 
 impl TableTokenCoverage {
     fn new(table: &crate::types::Table, closed_box: bool) -> Self {
+        let (rows, row_cells) = table_row_tokens(table);
+        let row_cell_tokens = table_row_cell_tokens(table);
         Self {
             table: table_coverage_token_counts(table),
-            rows: table_row_tokens(table),
+            rows,
+            row_cells,
+            row_cell_tokens,
             closed_box,
         }
     }
@@ -901,24 +978,98 @@ fn token_counts<'a>(texts: impl IntoIterator<Item = &'a str>) -> TokenCounts {
     counts
 }
 
-/// Token multiset of each row of `table` that holds a token, in row order: the cells when
-/// populated, otherwise the lines of the rendered markdown.
-fn table_row_tokens(table: &crate::types::Table) -> Vec<TokenCounts> {
+/// Token multisets of each non-empty row of `table`, and of its cells when cells are populated.
+fn table_row_tokens(table: &crate::types::Table) -> (Vec<TokenCounts>, Vec<Vec<TokenCounts>>) {
     if table.cells.iter().any(|row| !row.is_empty()) {
-        table
-            .cells
-            .iter()
-            .map(|row| token_counts(row.iter().map(String::as_str)))
-            .filter(|counts| !counts.is_empty())
-            .collect()
+        let mut rows = Vec::new();
+        let mut row_cells = Vec::new();
+        for row in &table.cells {
+            let counts = token_counts(row.iter().map(String::as_str));
+            if counts.is_empty() {
+                continue;
+            }
+            rows.push(counts);
+            row_cells.push(
+                row.iter()
+                    .map(|cell| token_counts([cell.as_str()]))
+                    .filter(|counts| !counts.is_empty())
+                    .collect(),
+            );
+        }
+        (rows, row_cells)
     } else {
         let markdown = crate::table_to_markdown(table);
-        markdown
+        let rows = markdown
             .lines()
             .map(|line| token_counts([line]))
             .filter(|counts| !counts.is_empty())
-            .collect()
+            .collect::<Vec<_>>();
+        (rows, Vec::new())
     }
+}
+
+/// Each row's cells' words in order, in the same row order as [`table_row_tokens`].
+fn table_row_cell_tokens(table: &crate::types::Table) -> Vec<Vec<Vec<String>>> {
+    if table.cells.iter().any(|row| !row.is_empty()) {
+        let mut rows = Vec::new();
+        for row in &table.cells {
+            let tokens = row.iter().map(|cell| table_coverage_tokens(cell)).collect::<Vec<_>>();
+            if tokens.iter().all(Vec::is_empty) {
+                continue;
+            }
+            rows.push(tokens);
+        }
+        rows
+    } else {
+        Vec::new()
+    }
+}
+
+/// Whether `line` runs in order as a multi-word part of one cell of the row, such as a wrapped
+/// line of a two-line cell. A line that leaves out a word inside the cell is not a part of it,
+/// and a lone word is left to the other coverage checks. ~keep
+fn line_is_inside_a_cell(line: &[String], cells: &[Vec<String>]) -> bool {
+    line.len() >= 2
+        && cells
+            .iter()
+            .any(|cell| cell.windows(line.len()).any(|slice| slice == line))
+}
+
+/// Whether `line` runs in order through contiguous word slices of at least two cells of one row.
+/// A cell may carry extra words around its slice; a line wholly inside one cell that does not
+/// match it, or one that skips words inside a cell, is not carried.
+fn line_spans_cells(line: &[String], cells: &[Vec<String>]) -> bool {
+    if line.is_empty() {
+        return false;
+    }
+    let mut states = vec![(0usize, false, 0usize)];
+    for cell in cells {
+        let mut next = states.clone();
+        for &(position, previous_partial, consumed) in &states {
+            if position == line.len() || cell.is_empty() {
+                continue;
+            }
+            let remaining = line.len() - position;
+            for start in 0..cell.len() {
+                let leading = start > 0;
+                if leading && consumed > 0 && !previous_partial {
+                    continue;
+                }
+                for length in 1..=remaining.min(cell.len() - start) {
+                    if cell[start..start + length] != line[position..position + length] {
+                        break;
+                    }
+                    let trailing = start + length < cell.len();
+                    let whole = !leading && !trailing;
+                    next.push((position + length, !whole, consumed + 1));
+                }
+            }
+        }
+        states = next;
+    }
+    states
+        .iter()
+        .any(|&(position, _, consumed)| position == line.len() && consumed >= 2)
 }
 
 /// The text of each line of `paragraph` as it renders, or `text` alone when it has no lines.
@@ -949,30 +1100,67 @@ fn token_counts_within(inner: &TokenCounts, outer: &TokenCounts) -> bool {
 /// flattened onto one line). A line with no token is carried. A cell spanning rows printed
 /// level with another row is not carried and its line is kept: a duplicated line is harmless
 /// where a line suppressed on another row's cell can be lost. ~keep
-fn line_is_carried_by_rows(line: &str, rows: &[TokenCounts]) -> bool {
+#[cfg(test)]
+fn line_is_carried_by_rows(
+    line: &str,
+    rows: &[TokenCounts],
+    row_cells: &[Vec<TokenCounts>],
+    row_cell_tokens: &[Vec<Vec<String>>],
+) -> bool {
+    line_is_carried_by_rows_oriented(line, rows, row_cells, row_cell_tokens, true)
+}
+
+/// Whether a line's segments run horizontally in the page frame, as table rows do. A turned
+/// label beside the grid whose words stand inside a cell is not part of that cell. ~keep
+fn line_is_horizontal(line: &PdfLine) -> bool {
+    !line.segments.is_empty()
+        && line.segments.iter().all(|segment| {
+            let angle = segment.rotation_degrees.rem_euclid(180.0);
+            angle.is_finite() && (angle <= 1.0 || angle >= 179.0)
+        })
+}
+
+fn line_is_carried_by_rows_oriented(
+    line: &str,
+    rows: &[TokenCounts],
+    row_cells: &[Vec<TokenCounts>],
+    row_cell_tokens: &[Vec<Vec<String>>],
+    horizontal: bool,
+) -> bool {
+    let line_tokens = table_coverage_tokens(line);
     let line_counts = token_counts([line]);
     if line_counts.is_empty() {
         return true;
     }
-    rows.iter().any(|row| token_counts_within(&line_counts, row))
-        || (0..rows.len()).any(|start| {
-            let mut joined = TokenCounts::new();
-            for row in &rows[start..] {
-                for (token, count) in row {
-                    *joined.entry(token.clone()).or_insert(0) += count;
-                }
-                if !token_counts_within(&joined, &line_counts) {
-                    return false;
-                }
-                if joined == line_counts {
-                    return true;
-                }
+    rows.iter().enumerate().any(|(index, row)| {
+        token_counts_within(&line_counts, row)
+            && (row_cells.get(index).is_none_or(|cells| {
+                cells.contains(&line_counts)
+                    || cells.iter().all(|cell| {
+                        !cell.keys().any(|token| line_counts.contains_key(token))
+                            || token_counts_within(cell, &line_counts)
+                    })
+            }) || row_cell_tokens.get(index).is_some_and(|cells| {
+                (horizontal && line_is_inside_a_cell(&line_tokens, cells)) || line_spans_cells(&line_tokens, cells)
+            }))
+    }) || (0..rows.len()).any(|start| {
+        let mut joined = TokenCounts::new();
+        for row in &rows[start..] {
+            for (token, count) in row {
+                *joined.entry(token.clone()).or_insert(0) += count;
             }
-            false
-        })
+            if !token_counts_within(&joined, &line_counts) {
+                return false;
+            }
+            if joined == line_counts {
+                return true;
+            }
+        }
+        false
+    })
 }
 
-pub(super) fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
+fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
     paragraph
         .block_bbox
         .is_some_and(|rect| rect_is_covered_by_box(rect, bbox))
@@ -2801,6 +2989,23 @@ fn annotated_segments_need_space(
     }
 }
 
+/// Whether two runs are the raised and the lowered mark of one base (`x²ᵢ`), which overlap as
+/// stacked words do but print without a space. Two numbers keep theirs: joined, the numerator and
+/// denominator of a small fraction would read as one number.
+fn are_stacked_marks(
+    previous: (Option<SegmentScript>, &crate::pdf::hierarchy::SegmentData, &str),
+    next: (Option<SegmentScript>, &crate::pdf::hierarchy::SegmentData, &str),
+) -> bool {
+    let (Some(previous_script), Some(next_script)) = (previous.0, next.0) else {
+        return false;
+    };
+    let both_numbers =
+        previous.2.ends_with(|c: char| c.is_ascii_digit()) && next.2.starts_with(|c: char| c.is_ascii_digit());
+    previous_script.kind != next_script.kind
+        && !both_numbers
+        && super::lines::is_stacked_pair(previous.1, next.1, next.2)
+}
+
 #[derive(Clone, PartialEq)]
 pub(super) struct SegmentScript {
     kind: AnnotationKind,
@@ -3190,7 +3395,7 @@ fn cut_styles_at(annotations: &mut Vec<TextAnnotation>, text: &str, cuts: impl I
     *annotations = cut;
 }
 
-fn paragraph_has_scripts(para: &PdfParagraph) -> bool {
+pub(super) fn paragraph_has_scripts(para: &PdfParagraph) -> bool {
     let segments: Vec<_> = para.lines.iter().flat_map(|line| &line.segments).collect();
     para.lines.iter().any(|line| !line.valid_native_scripts().is_empty())
         || (0..segments.len()).any(|index| segment_script_kind(&segments, index).is_some())
@@ -3268,15 +3473,21 @@ fn extract_annotated_line(
             let prev_last = prev_seg.text.split_whitespace().next_back().unwrap_or("");
             let next_first = next_seg.text.split_whitespace().next().unwrap_or("");
 
-            if annotated_segments_need_space(
-                prev_seg,
-                prev_last,
-                next_seg,
-                next_first,
-                native_scripts,
-                prev_seg_idx == 0,
-                SegmentRelation::SameLine,
-            ) {
+            let marks_of_one_base = are_stacked_marks(
+                (script_at(prev_seg_idx), prev_seg, prev_last),
+                (script_at(run_start), next_seg, next_first),
+            );
+            if !marks_of_one_base
+                && annotated_segments_need_space(
+                    prev_seg,
+                    prev_last,
+                    next_seg,
+                    next_first,
+                    native_scripts,
+                    prev_seg_idx == 0,
+                    SegmentRelation::SameLine,
+                )
+            {
                 text.push(' ');
             }
         }
@@ -3516,7 +3727,12 @@ fn walk_paragraph(
         let next_seg = &current_line.segments[*next_seg_idx];
 
         let mut separator = "";
-        match classify_line_break_hyphen(previous_word, next_word, previous_seg, next_seg, hyphen_witnesses) {
+        let join = if super::pipeline::line_end_is_in_another_column(previous_line, current_line) {
+            WrapHyphen::NotApplicable
+        } else {
+            classify_line_break_hyphen(previous_word, next_word, previous_seg, next_seg, hyphen_witnesses)
+        };
+        match join {
             WrapHyphen::Weld => {
                 text.pop();
                 clamp_annotations_to(&mut annotations, text.len());
@@ -3711,13 +3927,18 @@ fn join_line_texts_plain(
         let previous_segment = &lines[previous_idx].segments[previous_word.1];
         let next_segment = &lines[line_idx].segments[next_word.1];
 
-        match classify_line_break_hyphen(
-            &previous_word.0,
-            &next_word.0,
-            previous_segment,
-            next_segment,
-            hyphen_witnesses,
-        ) {
+        let join = if super::pipeline::line_end_is_in_another_column(&lines[previous_idx], &lines[line_idx]) {
+            WrapHyphen::NotApplicable
+        } else {
+            classify_line_break_hyphen(
+                &previous_word.0,
+                &next_word.0,
+                previous_segment,
+                next_segment,
+                hyphen_witnesses,
+            )
+        };
+        match join {
             WrapHyphen::Weld => {
                 result.pop();
             }
@@ -4546,6 +4767,45 @@ mod tests {
     }
 
     #[test]
+    fn raised_and_lowered_marks_of_one_base_touch() {
+        let run = |text: &str, x: f32, width: f32, font_size: f32, baseline_y: f32| SegmentData {
+            text: text.to_string(),
+            x,
+            y: baseline_y,
+            width,
+            height: font_size,
+            font_size,
+            baseline_y,
+            ..plain_segment("")
+        };
+        let line = |raised: &str, lowered: &str| {
+            let base = run("x", 100.0, 6.0, 10.0, 700.0);
+            let upper = run(raised, 106.0, 4.0, 7.0, 703.4);
+            let lower = run(lowered, 106.0, 2.8, 7.0, 698.5);
+            let segments = [&base, &upper, &lower];
+            let scripts: Vec<_> = (0..segments.len())
+                .map(|index| segment_script(&segments, index))
+                .collect();
+            let extracted = extract_annotated_line(&segments, &scripts, &[], 0, None);
+            let marks: Vec<_> = extracted
+                .annotations
+                .into_iter()
+                .map(|annotation| (annotation.start, annotation.end, annotation.kind))
+                .collect();
+            (extracted.text, marks)
+        };
+
+        assert_eq!(
+            line("2", "i"),
+            (
+                "x2i".to_string(),
+                vec![(1, 2, AnnotationKind::Superscript), (2, 3, AnnotationKind::Subscript)]
+            )
+        );
+        assert_eq!(line("1", "2").0, "x1 2");
+    }
+
+    #[test]
     fn annotated_full_word_over_a_larger_label_gets_a_space() {
         let label = SegmentData {
             text: "6502".to_string(),
@@ -4571,6 +4831,33 @@ mod tests {
             annotated_segments_need_space(&label, "6502", &word, "SALLY", &[], false, SegmentRelation::SameLine),
             "a full word over a larger label is not a script run and keeps its space"
         );
+    }
+
+    #[test]
+    fn annotated_word_over_a_run_of_its_own_size_is_a_label_only_past_one_glyph_or_off_the_baseline() {
+        let run = |text: &str, x: f32, width: f32, baseline_y: f32| SegmentData {
+            text: text.to_string(),
+            x,
+            y: baseline_y,
+            width,
+            height: 12.0,
+            font_size: 12.0,
+            baseline_y,
+            ..plain_segment("")
+        };
+        let joined = |first: &str, width: f32, second: &str, x: f32, baseline: f32| {
+            let prev = run(first, 100.0, width, 700.0);
+            let next = run(second, x, 40.0, baseline);
+            !annotated_segments_need_space(&prev, first, &next, second, &[], false, SegmentRelation::SameLine)
+        };
+        assert!(joined("Fro", 21.36, "\u{a8}hlich", 118.36, 700.0));
+        assert!(joined("\u{a7}", 6.67, "Department", 104.67, 700.0));
+        assert!(!joined("6502", 30.0, "SALLY", 105.0, 700.0));
+        assert!(!joined("6502", 30.0, "SALLY", 127.0, 697.0));
+        assert!(joined("S\u{b4}", 10.0, "anchez", 107.0, 700.0));
+        assert!(joined("\u{2c6}", 4.0, "Etre", 101.0, 700.0));
+        assert!(joined("https\u{200b}", 30.0, "publication", 127.0, 700.0));
+        assert!(!joined("Martinez", 40.0, "Sales", 137.0, 700.0));
     }
 
     #[test]
@@ -6289,7 +6576,7 @@ mod tests {
             source_path: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
             image_kind: None,
             kind_confidence: None,
         }];
@@ -6338,7 +6625,7 @@ mod tests {
             source_path: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
             image_kind: None,
             kind_confidence: None,
         }
@@ -7317,6 +7604,79 @@ mod tests {
                 .any(|element| element.text.contains("specifiedcontrol")),
             "the cross-column weld must be gone"
         );
+    }
+
+    /// A Course in Machine Learning, page 83: a line of the side column follows the hyphen.
+    #[test]
+    fn a_hyphen_does_not_join_a_line_of_the_other_column() {
+        let single =
+            |text: &str, x: f32, baseline: f32| column_line(vec![column_segment(text, x, 200.0, baseline)], baseline);
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("these problems is as (undi-", 50.0, 660.0),
+            single("time. Cast the following", 280.0, 660.2),
+        ])]);
+        assert!(!words.iter().any(|word| word.contains("unditime")), "{words:?}");
+        // The lines of the two columns can stand a few points apart.
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("the cleft are summa-", 50.0, 660.0),
+            single("they are technical", 280.0, 656.0),
+        ])]);
+        assert!(!words.iter().any(|word| word.contains("summathey")), "{words:?}");
+        // arXiv 2311.15453, page 4: the caption to the left is five points lower.
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("that these profiles are associ-", 315.0, 400.1),
+            single("step restoration. Orange line", 54.0, 395.1),
+        ])]);
+        assert!(!words.iter().any(|word| word.contains("associstep")), "{words:?}");
+        // At the head of the column to the right the word goes on.
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("the cleft are summa-", 50.0, 100.0),
+            single("rized to one pulse", 280.0, 700.0),
+        ])]);
+        assert!(words.contains(&"summarized".to_owned()), "{words:?}");
+    }
+
+    /// A Course in Machine Learning, page 117: a bold letter before the tail makes the tail a run of its own.
+    #[test]
+    fn a_hyphen_joins_the_line_below_a_tail_that_follows_a_run_of_another_style() {
+        let words = paragraph_words(vec![paragraph_from_lines([
+            column_line(vec![column_segment("cor-", 356.1, 16.9, 500.0)], 500.0),
+            column_line(
+                vec![column_segment(
+                    "responding to the first layer weights and a vector of weights",
+                    72.0,
+                    267.1,
+                    486.1,
+                )],
+                486.1,
+            ),
+        ])]);
+        assert_eq!(words.first().map(String::as_str), Some("corresponding"), "{words:?}");
+    }
+
+    /// IRS Publication 590-B, page 29: the line starts with a run of its own before this tail.
+    #[test]
+    fn a_hyphen_joins_a_short_last_line_left_of_the_tail_it_follows() {
+        let words = paragraph_words(vec![paragraph_from_lines([
+            column_line(
+                vec![column_segment("the following distribu-", 96.0, 200.0, 660.0)],
+                660.0,
+            ),
+            column_line(vec![column_segment("tions:", 42.0, 24.0, 648.5)], 648.5),
+        ])]);
+        assert_eq!(words.last().map(String::as_str), Some("distributions:"), "{words:?}");
+
+        // A wide space in justified text, with a short last line, is no gutter.
+        let first = column_line(
+            vec![
+                column_segment("the words of this line stand", 50.0, 180.0, 660.0),
+                column_segment("apart, undi-", 242.0, 60.0, 660.0),
+            ],
+            660.0,
+        );
+        let last = column_line(vec![column_segment("rected.", 50.0, 40.0, 646.0)], 646.0);
+        let words = paragraph_words(vec![paragraph_from_lines([first, last])]);
+        assert_eq!(words.last().map(String::as_str), Some("undirected."), "{words:?}");
     }
 
     #[test]
@@ -8443,6 +8803,65 @@ mod tests {
         assert_eq!(table.page_number, 3, "the caller's table keeps its number");
     }
 
+    #[test]
+    fn should_keep_a_paragraph_whose_value_signs_the_table_lacks() {
+        for (paragraph_text, cells, suppressed) in [
+            ("> 2.45 8.71", &["2.45", "8.71"][..], false),
+            ("+2.45 8.71", &["2.45", "8.71"][..], false),
+            ("~ 2.45 8.71", &["2.45", "8.71"][..], false),
+            ("\u{2212}2.45 8.71", &["2.45", "8.71"][..], false),
+            ("> 2.45 8.71", &[">", "2.45", "8.71"][..], true),
+            ("\u{2212}2.45 8.71", &["-2.45", "8.71"][..], true),
+            ("- 2.45 8.71", &["2.45", "8.71"][..], true),
+            (">2.45 8.71", &["<2.45", "8.71"][..], false),
+            ("+2.45 8.71", &["-2.45", "8.71"][..], false),
+            ("-2.45 8.71", &["<2.45", "8.71"][..], false),
+        ] {
+            let table = cells_table(&[cells]);
+            let paragraph = make_paragraph_in_box(paragraph_text, 760.0, 40.0, 560.0);
+            let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+            let labels = page_element_labels(&document);
+            assert_eq!(labels.contains(&paragraph_text), !suppressed, "{labels:?}");
+            assert!(labels.contains(&"<table>"), "{labels:?}");
+        }
+    }
+
+    /// A recognizer reads one printed minus as `~` in the page text and `-` in the cell. The number
+    /// is signed in both, so the row is not printed again. A number the table holds unsigned keeps
+    /// the text.
+    #[test]
+    fn should_suppress_a_paragraph_that_misreads_the_sign_of_a_number_the_table_signs() {
+        for (paragraph_text, cells, suppressed) in [
+            (
+                "Offsetting receipts ~40,467",
+                &["Offsetting receipts", "-40,467"][..],
+                true,
+            ),
+            (
+                "Offsetting receipts -$40,467",
+                &["Offsetting receipts", "~40,467"][..],
+                true,
+            ),
+            (
+                "Offsetting receipts ~40,467",
+                &["Offsetting receipts", "40,467"][..],
+                false,
+            ),
+            ("~40,467 -12,000", &["-40,467", "12,000"][..], false),
+            ("-27,259 | -29,037", &["-27,259 |-29,037"][..], true),
+            ("1,568 = -2,438", &["1,568 =-2,438"][..], true),
+            ("-27,259 | -29,037", &["-27,259 |29,037"][..], false),
+            ("3 -4", &["3-4"][..], false),
+        ] {
+            let table = cells_table(&[cells]);
+            let paragraph = make_paragraph_in_box(paragraph_text, 760.0, 40.0, 560.0);
+            let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+            let labels = page_element_labels(&document);
+            assert_eq!(labels.contains(&paragraph_text), !suppressed, "{labels:?}");
+            assert!(labels.contains(&"<table>"), "{labels:?}");
+        }
+    }
+
     fn cells_table(rows: &[&[&str]]) -> crate::types::Table {
         let mut table = make_table_in_box("| placeholder |", 40.0, 560.0, 800.0);
         table.cells = rows
@@ -8602,16 +9021,99 @@ mod tests {
 
     #[test]
     fn a_line_with_no_token_is_carried_by_a_table_with_no_rows() {
-        assert!(line_is_carried_by_rows("-- ..", &[]));
-        assert!(!line_is_carried_by_rows("Alpha", &[]));
+        assert!(line_is_carried_by_rows("-- ..", &[], &[], &[]));
+        assert!(!line_is_carried_by_rows("Alpha", &[], &[], &[]));
     }
 
     #[test]
     fn a_line_is_carried_as_whole_rows_read_across_only_when_it_holds_no_other_word() {
         let rows = rows_of(&[&["a1", "b1"], &["c1", "d1"]]);
 
-        assert!(line_is_carried_by_rows("a1 b1 c1 d1", &rows));
-        assert!(!line_is_carried_by_rows("a1 b1 c1 d1 e1", &rows));
+        assert!(line_is_carried_by_rows("a1 b1 c1 d1", &rows, &[], &[]));
+        assert!(!line_is_carried_by_rows("a1 b1 c1 d1 e1", &rows, &[], &[]));
+    }
+
+    #[test]
+    fn a_line_that_takes_only_part_of_a_cell_is_not_carried_by_the_row() {
+        let row = token_counts(["TOTAL", "NON", "GOODS"]);
+        let cells = vec![vec![token_counts(["TOTAL"]), token_counts(["NON", "GOODS"])]];
+        assert!(!line_is_carried_by_rows(
+            "TOTAL GooDS",
+            std::slice::from_ref(&row),
+            &cells,
+            &[]
+        ));
+        assert!(line_is_carried_by_rows("TOTAL NON GOODS", &[row], &cells, &[]));
+    }
+
+    #[test]
+    fn a_wrapped_line_that_is_a_contiguous_part_of_one_cell_is_carried() {
+        let row = token_counts(["The", "bus", "stops", "in", "front", "of", "the", "Ecole", "du", "nord"]);
+        let cells = vec![vec![row.clone()]];
+        let tokens = vec![vec![vec![
+            "the".to_string(),
+            "bus".to_string(),
+            "stops".to_string(),
+            "in".to_string(),
+            "front".to_string(),
+            "of".to_string(),
+            "the".to_string(),
+            "ecole".to_string(),
+            "du".to_string(),
+            "nord".to_string(),
+        ]]];
+        assert!(line_is_carried_by_rows("Ecole du nord", &[row], &cells, &tokens));
+    }
+
+    #[test]
+    fn a_turned_label_whose_words_stand_in_one_cell_is_not_carried_by_the_row() {
+        let row = token_counts(["Early crew total"]);
+        let cells = vec![vec![token_counts(["Early crew total"])]];
+        let tokens = vec![vec![vec!["early".to_string(), "crew".to_string(), "total".to_string()]]];
+        assert!(line_is_carried_by_rows(
+            "Early crew",
+            std::slice::from_ref(&row),
+            &cells,
+            &tokens
+        ));
+        assert!(!line_is_carried_by_rows_oriented(
+            "Early crew",
+            &[row],
+            &cells,
+            &tokens,
+            false
+        ));
+    }
+
+    /// A line the table splits across two cells is carried when its words run in order through
+    /// contiguous slices of both cells, while a line taking only part of one cell is not.
+    #[test]
+    fn a_line_split_across_two_cells_is_carried_but_a_partial_cell_is_not() {
+        let cells = vec![vec![
+            token_counts(["for the byte xy (in"]),
+            token_counts(["y"]),
+            token_counts(["hexadecimal format)"]),
+        ]];
+        let row = token_counts(["for the byte xy (in", "y", "hexadecimal format)"]);
+        let tokens = vec![vec![
+            vec![
+                "for".to_string(),
+                "the".to_string(),
+                "byte".to_string(),
+                "xy".to_string(),
+                "in".to_string(),
+            ],
+            vec!["y".to_string()],
+            vec!["hexadecimal".to_string(), "format".to_string()],
+        ]];
+        assert!(line_is_carried_by_rows(
+            "(in hexadecimal format)",
+            std::slice::from_ref(&row),
+            &cells,
+            &tokens
+        ));
+        let single = vec![vec![vec!["hexadecimal".to_string(), "format".to_string()]]];
+        assert!(!line_is_carried_by_rows("hexadecimal", &[row], &cells, &single));
     }
 
     /// Text-only match is not sufficient: a paragraph carrying the same words as a table but

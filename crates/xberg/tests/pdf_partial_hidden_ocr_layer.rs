@@ -5,6 +5,8 @@ mod probe_capture;
 
 use lopdf::{Dictionary, Document, Object, Stream, dictionary};
 use std::fmt::Write;
+#[cfg(feature = "bundle-tessdata-eng")]
+use xberg::cancellation::ExtractOptions;
 use xberg::core::config::{ExtractInput, ExtractionConfig, OcrConfig, OutputFormat};
 use xberg::types::{ExtractedDocument, ExtractionMethod};
 use xberg_native_pdf::{PdfDocument, rendering};
@@ -188,7 +190,7 @@ async fn extract(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
 
 fn words(doc: &ExtractedDocument) -> Vec<&str> {
     let content = doc.content.split_whitespace().collect::<Vec<_>>();
-    let pages = doc.pages.as_deref().expect("one extracted page");
+    let pages = &doc.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].page_number, 1);
     assert_eq!(pages[0].content.split_whitespace().collect::<Vec<_>>(), content);
@@ -269,7 +271,7 @@ async fn plain_auto_recovers_words_missing_from_a_partial_hidden_layer() {
             missing.push((percent, words(&automatic).len()));
         } else {
             assert!(automatic.metadata.ocr_used);
-            assert!(automatic.tables.is_empty());
+            assert!(automatic.tables.is_empty(), "{:?}", automatic.tables);
         }
     }
     assert!(
@@ -412,7 +414,7 @@ fn trailing_cut_scan(raster: &Stream, cut: bool, extra: Option<&str>) -> (String
 }
 
 fn assert_page_words(document: &ExtractedDocument, page: usize, expected: &[&str]) {
-    let pages = document.pages.as_ref().expect("page content");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 2);
     assert_eq!(pages[page].page_number as usize, page + 1);
     let actual = pages[page].content.split_whitespace().collect::<Vec<_>>();
@@ -453,8 +455,8 @@ async fn multipage_hidden_layers_recover_only_the_pages_missing_picture_words() 
         assert_eq!(automatic.content.split_whitespace().count(), 162);
         for (page, cut) in [first_cut, second_cut].into_iter().enumerate() {
             assert_page_words(&automatic, page, &expected(COMPLETE));
-            let output = &automatic.pages.as_ref().expect("page content")[page];
-            let native_page = &native.pages.as_ref().expect("native pages")[page];
+            let output = &automatic.pages[page];
+            let native_page = &native.pages[page];
             if cut {
                 assert_ne!(
                     output.content,
@@ -485,11 +487,7 @@ async fn complete_scans_and_native_neighbors_preserve_their_original_page_conten
             assert_page_words(&automatic, page, &expected(COMPLETE));
         }
         let native_page = if native_first { 0 } else { 1 };
-        assert!(
-            automatic.pages.as_ref().expect("pages")[native_page]
-                .ocr_confidence
-                .is_none()
-        );
+        assert!(automatic.pages[native_page].ocr_confidence.is_none());
     }
 
     let pdf = pages_pdf(vec![
@@ -519,9 +517,9 @@ async fn multipage_recovery_keeps_unmatched_hidden_words_on_their_own_page() {
     )
     .await;
     let automatic = extract(&pdf, &default_tesseract()).await;
-    let native_first = &native.pages.as_ref().expect("native pages")[0].content;
+    let native_first = &native.pages[0].content;
     assert!(native_first.contains("X512"));
-    assert_eq!(automatic.pages.as_ref().expect("pages")[0].content, *native_first);
+    assert_eq!(automatic.pages[0].content, *native_first);
     assert_page_words(&automatic, 1, &expected(COMPLETE));
 }
 
@@ -702,7 +700,7 @@ async fn low_confidence_ocr_does_not_replace_an_invisible_layer() {
         },
     )
     .await;
-    let confidence = forced.pages.as_ref().and_then(|pages| pages[0].ocr_confidence.as_ref());
+    let confidence = forced.pages[0].ocr_confidence.as_ref();
     let score = confidence
         .and_then(|confidence| confidence.score)
         .expect("calibrated score");
@@ -807,6 +805,30 @@ async fn the_probe_decision_follows_the_language_check_on_a_covered_layer() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_decision_is_captured_when_another_thread_logs_it_first() {
+    let log = || {
+        tracing::debug!(
+            page = 1,
+            plausible = false,
+            probed = true,
+            "Hidden PDF text probe decision"
+        )
+    };
+    let ((), decisions) = probe_capture::capture(
+        async {
+            std::thread::scope(|scope| {
+                scope.spawn(log);
+            });
+            log();
+        },
+        "plausible",
+        None,
+    )
+    .await;
+    assert_eq!(decisions, [("1".into(), "false".into(), "true".into())]);
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn stock_use_native_probe_publishes_text_without_tables_and_keeps_page_ranges() {
     let raster = make_raster();
     let (document, decisions) = probe_capture::capture(
@@ -819,10 +841,10 @@ async fn stock_use_native_probe_publishes_text_without_tables_and_keeps_page_ran
     assert_eq!(document.extraction_method, Some(ExtractionMethod::Mixed));
     assert_eq!(words(&document), expected(COMPLETE));
     assert!(document.tables.is_empty());
-    let page = &document.pages.as_ref().unwrap()[0];
+    let page = &document.pages[0];
     assert!(page.tables.is_empty());
     assert!(!document.content.contains("| --- |"));
-    let boundaries = document.metadata.pages.as_ref().unwrap().boundaries.as_ref().unwrap();
+    let boundaries = &document.metadata.pages.as_ref().unwrap().boundaries;
     assert_eq!(boundaries.len(), 1);
     let boundary = &boundaries[0];
     assert_eq!(boundary.page_number, page.page_number);
@@ -906,7 +928,7 @@ async fn a_symbol_layer_page_is_read_inside_a_document_with_native_pages() {
         assert_page_words(&automatic, page, &expected(COMPLETE));
     }
     assert!(
-        automatic.pages.as_ref().expect("pages")[0].ocr_confidence.is_none(),
+        automatic.pages[0].ocr_confidence.is_none(),
         "the native page was read by OCR"
     );
 }
@@ -1108,7 +1130,7 @@ async fn known_limit_a_bar_chart_in_another_rendering_is_read_as_letters() {
 /// fails when the call waits for the render. The limit can end before the render or during it, so the caller
 /// accepts both ends. `engine::time_limit_tests` holds what each of them returns.
 #[cfg(feature = "bundle-tessdata-eng")]
-async fn with_a_held_render<F>(call: impl FnOnce(ExtractInput, ExtractionConfig) -> F) -> F::Output
+async fn with_a_held_render<F>(call: impl FnOnce(ExtractInput, ExtractionConfig, ExtractOptions) -> F) -> F::Output
 where
     F: std::future::Future,
 {
@@ -1120,17 +1142,17 @@ where
     let (held, overran) = (Mutex::new(held), Arc::new(AtomicBool::new(false)));
     let hook_overran = Arc::clone(&overran);
     let config = ExtractionConfig {
-        extraction_timeout_secs: Some(1),
-        render_admission_hook: Some(RenderAdmissionHook::new(move |_| {
-            let wait = held.lock().unwrap().recv_timeout(std::time::Duration::from_secs(300));
-            hook_overran.fetch_or(wait == Err(RecvTimeoutError::Timeout), Ordering::SeqCst);
-            RenderAdmissionDecision::Admit
-        })),
+        extraction_timeout_secs: 1,
         ..default_config_with_pages()
     };
+    let options = ExtractOptions::new().with_render_admission_hook(RenderAdmissionHook::new(move |_| {
+        let wait = held.lock().unwrap().recv_timeout(std::time::Duration::from_secs(300));
+        hook_overran.fetch_or(wait == Err(RecvTimeoutError::Timeout), Ordering::SeqCst);
+        RenderAdmissionDecision::Admit
+    }));
     let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
 
-    let result = call(ExtractInput::from_bytes(pdf, "application/pdf", None), config).await;
+    let result = call(ExtractInput::from_bytes(pdf, "application/pdf", None), config, options).await;
 
     assert!(!overran.load(Ordering::SeqCst), "the call waited for the held render");
     drop(release);
@@ -1154,7 +1176,10 @@ fn assert_the_layer_is_kept(document: &ExtractedDocument) {
 #[cfg(feature = "bundle-tessdata-eng")]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_public_call_ends_at_its_time_limit_while_a_render_is_held() {
-    let result = with_a_held_render(|input, config| async move { xberg::extract(input, &config).await }).await;
+    let result = with_a_held_render(|input, config, options| async move {
+        xberg::extract_with_options(input, &config, &options).await
+    })
+    .await;
 
     match result {
         Err(error) => assert!(
@@ -1168,9 +1193,11 @@ async fn the_public_call_ends_at_its_time_limit_while_a_render_is_held() {
 #[cfg(feature = "bundle-tessdata-eng")]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_public_batch_ends_at_its_time_limit_while_a_render_is_held() {
-    let batch = with_a_held_render(|input, config| async move { xberg::extract_batch(vec![input], &config).await })
-        .await
-        .expect("the batch runs");
+    let batch = with_a_held_render(|input, config, options| async move {
+        xberg::extract_batch_with_options(vec![input], &config, &options).await
+    })
+    .await
+    .expect("the batch runs");
 
     match batch.errors.first() {
         Some(error) => assert_eq!(error.error_type, "timeout", "{error:?}"),
@@ -1197,15 +1224,12 @@ async fn a_time_limit_during_a_symbol_layer_read_returns_a_result_not_an_error()
     // it. The limit is then tried longer.
     for secs in [6, 12, 24, 48, 96] {
         let config = ExtractionConfig {
-            extraction_timeout_secs: Some(secs),
-            concurrency: Some(xberg::core::config::ConcurrencyConfig {
-                max_threads: Some(1),
-                ..Default::default()
-            }),
+            extraction_timeout_secs: secs,
             ..default_config_with_pages()
         };
+        let options = xberg::cancellation::ExtractOptions::new().with_max_threads(1);
         let input = ExtractInput::from_bytes(pdf.clone(), "application/pdf", None);
-        let mut batch = match xberg::extract(input, &config).await {
+        let mut batch = match xberg::extract_with_options(input, &config, &options).await {
             Err(xberg::XbergError::Timeout { .. }) => continue,
             other => other.expect("a document that reaches the time limit returns the pages it finished"),
         };
@@ -1233,7 +1257,7 @@ async fn a_time_limit_during_a_symbol_layer_read_returns_a_result_not_an_error()
         if first_unread == 2 {
             continue;
         }
-        let pages = document.pages.as_deref().expect("page contents");
+        let pages = &document.pages;
         for page in &pages[..first_unread - 1] {
             let read: Vec<&str> = page.content.split_whitespace().collect();
             assert_eq!(read, expected(BODY), "page {}", page.page_number);

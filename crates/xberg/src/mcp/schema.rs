@@ -36,6 +36,14 @@ pub struct ExtractionResult {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(description = "Unique normalized URLs discovered by crawls")]
     pub crawl_unique_normalized_urls: Vec<String>,
+    /// Whether the text block was cut at `max_output_chars`.
+    #[serde(default)]
+    #[schemars(description = "Whether the text block was cut at max_output_chars")]
+    pub truncated: bool,
+    /// Characters of the text block before any cut.
+    #[serde(default)]
+    #[schemars(description = "Characters of the text block before any cut")]
+    pub total_chars: usize,
 }
 
 /// Structured summary for unified extraction.
@@ -151,7 +159,10 @@ mod tests {
             .map(|entry| entry.as_str().expect("required entries must be strings").to_string())
             .collect();
 
-        let expected: BTreeSet<String> = ["results", "summary"].into_iter().map(String::from).collect();
+        let expected: BTreeSet<String> = ["results", "summary", "total_chars", "truncated"]
+            .into_iter()
+            .map(String::from)
+            .collect();
 
         assert_eq!(required, expected);
     }

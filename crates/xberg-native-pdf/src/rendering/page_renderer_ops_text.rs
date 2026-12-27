@@ -20,13 +20,11 @@ impl PageRenderer {
                 // the current scope's clip so subsequent content is
                 // confined to the text shape *within* the existing
                 // clip — never widened past it. ~keep
-                if let Some(slot) = st.clip_stack.last_mut() {
-                    let existing = slot.take();
-                    *slot = Some(std::sync::Arc::new(intersect_with_inherited(
-                        text_mask,
-                        existing.as_deref(),
-                    )));
-                }
+                let existing = st.clip.take();
+                st.clip = Some(std::sync::Arc::new(intersect_with_inherited(
+                    text_mask,
+                    existing.as_deref(),
+                )));
             }
         }
     }
@@ -160,7 +158,7 @@ impl PageRenderer {
             resources,
         } = env;
         let gs = st.gs_stack.current();
-        let clip = st.clip_stack.last().and_then(|c| c.as_deref());
+        let clip = st.clip.as_deref();
         let transform = combine_transforms(base_transform, &gs.ctm);
         if let Some(label) = trace_label {
             tracing::trace!(
@@ -370,7 +368,7 @@ impl PageRenderer {
         if self.current_font_is_type3(st.gs_stack.current()) {
             let advance = if st.excluded_layer_depth == 0 {
                 let gs_snap = st.gs_stack.current().clone();
-                let clip = st.clip_stack.last().and_then(|c| c.as_ref());
+                let clip = st.clip.as_ref();
                 self.render_type3_text(pixmap, text, base_transform, &gs_snap, doc, page_num, resources, clip)?
             } else {
                 self.text_rasterizer
@@ -400,7 +398,7 @@ impl PageRenderer {
         if self.current_font_is_type3(st.gs_stack.current()) {
             let advance = if st.excluded_layer_depth == 0 {
                 let gs_snap = st.gs_stack.current().clone();
-                let clip = st.clip_stack.last().and_then(|c| c.as_ref());
+                let clip = st.clip.as_ref();
                 self.render_type3_tj_array(pixmap, array, base_transform, &gs_snap, doc, page_num, resources, clip)?
             } else {
                 self.text_rasterizer

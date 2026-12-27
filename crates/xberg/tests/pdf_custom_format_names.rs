@@ -148,12 +148,19 @@ fn custom_name_doctags_gives_the_doctags_output() {
 }
 
 #[test]
-fn unknown_custom_name_gives_the_plain_output() {
-    let plain = extract(OutputFormat::Plain).content;
+fn unknown_custom_name_is_a_validation_error() {
     for name in ["markdwon", "Markdown", "my-format"] {
-        assert_eq!(extract(custom(name)).content, plain, "{name}");
+        let config = ExtractionConfig {
+            output_format: custom(name),
+            ..Default::default()
+        };
+        let error = extract_bytes_document_blocking(&report_pdf(), "application/pdf", &config)
+            .expect_err("an unregistered renderer name is rejected");
+        assert!(
+            matches!(error, xberg::XbergError::Validation { ref message, .. } if message.contains(&format!("`{name}`"))),
+            "{name}: {error}"
+        );
     }
-    assert!(!plain.contains("# ") && !plain.contains('|'), "{plain}");
 }
 
 /// Counts its calls and returns the text it receives.

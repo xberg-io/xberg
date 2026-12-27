@@ -15,21 +15,21 @@ void main() {
       bytes: bytes,
       mimeType: 'application/pdf',
     );
+    final limited = xberg.ExtractInput(
+      kind: xberg.ExtractInputKind.bytes,
+      bytes: bytes,
+      mimeType: 'application/pdf',
+      pdfPageLimit: 2,
+    );
     final config = await xberg.createExtractionConfigFromJson(
       json: '{"ocr_mode":{"mode":"disabled"},"use_cache":false}',
     );
-    final preview = await xberg.XbergBridge.extractWithInputOptions(
-      xberg.ExtractInputWithOptions(input: input, pdfPageLimit: 2),
-      config: config,
-    );
+    final preview = await xberg.XbergBridge.extract(limited, config: config);
     expect(preview.errors, isEmpty);
     expect(preview.results.single.content, contains('First page body'));
     expect(preview.results.single.content, isNot(contains('Last page body')));
     expect(preview.results.single.counts.pages, 3);
-    final full = await xberg.XbergBridge.extractWithInputOptions(
-      xberg.ExtractInputWithOptions(input: input),
-      config: config,
-    );
+    final full = await xberg.XbergBridge.extract(input, config: config);
     expect(full.results.single.content, contains('Last page body'));
   });
 }

@@ -5,7 +5,7 @@ var config = new ExtractionConfig
 {
     TokenReduction = new TokenReductionOptions
     {
-        Mode = "moderate",              // "off", "light", "moderate", "aggressive", or "maximum"
+        Mode = ReductionLevel.Moderate,              // Off, Light, Moderate, Aggressive or Maximum
         PreserveImportantWords = true
     }
 };

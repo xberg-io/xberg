@@ -151,4 +151,9 @@ def build_pipeline_schema(
             f"FIELDS embedding HNSW DIMENSION {embedding_dimension} TYPE F32 "
             f"DIST {distance_metric} EFC {hnsw_efc} M {hnsw_m};",
         )
+    # A DocumentConnector sharing the documents table knows nothing about the chunks table.
+    stmts.append(
+        f"DEFINE EVENT IF NOT EXISTS {chunk_table}_cascade ON TABLE {table} WHEN $event = 'DELETE' "
+        f"THEN (DELETE {chunk_table} WHERE document = $before.id);",
+    )
     return stmts

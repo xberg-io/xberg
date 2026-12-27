@@ -22,8 +22,8 @@ fn attach_page_handoff(document: &mut InternalDocument, reads: &[String]) -> Str
     document.metadata.pages = Some(PageStructure {
         total_count: 2,
         unit_type: PageUnitType::Page,
-        boundaries: super::super::super::ocr_page_body_spans(&text, reads, &Default::default()),
-        pages: None,
+        boundaries: super::super::super::ocr_page_body_spans(&text, reads, &Default::default()).unwrap_or_default(),
+        pages: Vec::new(),
     });
     document.prebuilt_pages = Some(
         reads
@@ -37,14 +37,14 @@ fn attach_page_handoff(document: &mut InternalDocument, reads: &[String]) -> Str
                 image_preprocessing: None,
                 hierarchy: None,
                 is_blank: Some(false),
-                layout_regions: None,
+                layout_regions: Vec::new(),
                 speaker_notes: None,
                 section_name: None,
                 sheet_name: None,
                 ocr_confidence: None,
                 native_content: None,
                 geometry: None,
-                viewports: None,
+                viewports: Vec::new(),
             })
             .collect(),
     );
@@ -70,7 +70,7 @@ fn synchronized_document() -> InternalDocument {
 
 fn assert_final_page_ranges(result: &ExtractedDocument) {
     assert_eq!(result.content, "Page 1 café\n\nTotal O ១២៣\n\npaid");
-    let pages = result.pages.as_ref().expect("both OCR pages must be published");
+    let pages = &result.pages;
     assert_eq!(
         pages
             .iter()
@@ -81,7 +81,7 @@ fn assert_final_page_ranges(result: &ExtractedDocument) {
     let structure = result.metadata.pages.as_ref().expect("page metadata must survive");
     assert_eq!(structure.total_count, 2);
     assert_eq!(structure.unit_type, PageUnitType::Page);
-    let boundaries = structure.boundaries.as_ref().expect("valid page ranges must survive");
+    let boundaries = &structure.boundaries;
     assert_eq!(
         boundaries
             .iter()

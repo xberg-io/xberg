@@ -96,7 +96,7 @@ pub fn extract_with_progress<'py>(
         let engine = xberg::engine::Engine::builder()
             .with_progress_sink(sink.clone())
             .build();
-        let result = engine.extract(input, &config).await;
+        let result = engine.extract(input, &config, &Default::default()).await;
         drop(engine);
         drop(sink);
         finish_progress_forwarder(worker).await;
@@ -122,7 +122,7 @@ pub fn extract_batch_with_progress<'py>(
         let engine = xberg::engine::Engine::builder()
             .with_progress_sink(sink.clone())
             .build();
-        let result = engine.extract_batch(inputs, &config).await;
+        let result = engine.extract_batch(inputs, &config, &Default::default()).await;
         drop(engine);
         drop(sink);
         finish_progress_forwarder(worker).await;

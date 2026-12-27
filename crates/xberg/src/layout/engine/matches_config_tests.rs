@@ -25,7 +25,7 @@ impl LayoutModel for StubModel {
 #[test]
 fn shared_pool_matches_config_across_thread_budgets() {
     let name = "shared_pool_matches_config_across_thread_budgets";
-    if crate::ort_discovery::test_ort_environment(name).is_none() {
+    if crate::inference::discovery::test_ort_environment(name).is_none() {
         return;
     }
     let config = LayoutEngineConfig::default();
@@ -37,7 +37,7 @@ fn shared_pool_matches_config_across_thread_budgets() {
     assert!(engine.matches_config(&config, 1));
     assert!(
         engine.matches_config(&config, 8),
-        "under the shared pool a different thread budget must reuse the cached engine"
+        "only under the shared pool may a different thread budget reuse the cached engine"
     );
     let different = LayoutEngineConfig {
         confidence_threshold: Some(0.5),

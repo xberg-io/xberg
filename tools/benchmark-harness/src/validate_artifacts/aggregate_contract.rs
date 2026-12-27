@@ -250,6 +250,13 @@ fn validate_record_settings(
         ),
     )?;
     require(
+        framework.effective_timeout_ms == Some(provenance.timing.timeout_ms),
+        format!(
+            "{}: aggregate provenance effective timeout mismatch for {cell}",
+            context.path.display()
+        ),
+    )?;
+    require(
         framework.resource_measurement_scope == crate::types::ResourceMeasurementScope::IsolatedProcess,
         format!(
             "{}: aggregate provenance resource measurement scope mismatch for {cell}",

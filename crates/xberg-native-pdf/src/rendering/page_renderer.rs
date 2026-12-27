@@ -13,14 +13,10 @@
     clippy::ptr_arg
 )]
 
-// TODO(xberg-io/xberg#1567): 4 cyclomatic-complexity and 108 size/complexity findings
-// in this file, currently excluded via the quality-debt baseline in alef.toml. Splitting
-// these needs compiler-in-the-loop verification, not a mechanical pass. Delete this
-// note and the file's baseline entry together once it goes green. Help wanted.
-
 use crate::content::graphics_state::{GraphicsState, GraphicsStateStack, Matrix};
 use crate::content::operators::Operator;
-use crate::content::parser::parse_content_stream;
+use crate::content::parser::parse_content_stream_for;
+use crate::content::walk::{ContentVisitor, ContentWalk, UnmatchedRestore};
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::object::{Object, ObjectRef};
@@ -64,6 +60,9 @@ mod page_renderer_ops_text;
 #[path = "page_renderer_ops_xobject.rs"]
 mod page_renderer_ops_xobject;
 use page_renderer_ops_state::{OpEnv, OpLoopState};
+#[path = "page_renderer_clip_budget.rs"]
+pub(super) mod page_renderer_clip_budget;
+use page_renderer_clip_budget::{SavedClipBudget, SavedClipLevels};
 #[path = "page_renderer_image_mask_ccitt.rs"]
 mod page_renderer_image_mask_ccitt;
 #[path = "page_renderer_images.rs"]
@@ -82,12 +81,22 @@ use group_compositing::{FormInvocation, GroupReplay, GroupSidecar};
 mod group_process_text;
 use super::text_rasterizer::TextRun;
 use group_process_text::GroupTextPaint;
+#[path = "function_eval.rs"]
+mod function_eval;
 #[path = "opaque_blit.rs"]
 mod opaque_blit;
 #[path = "raster_budget.rs"]
 mod raster_budget;
 #[path = "region_snapshot.rs"]
 mod region_snapshot;
+#[path = "smask_transfer.rs"]
+mod smask_transfer;
+#[cfg(test)]
+use function_eval::{MAX_SAMPLED_FUNCTION_DIMS, evaluate_type0_multi, evaluate_type3_multi};
+use function_eval::{
+    evaluate_devicen_bc_to_rgb, evaluate_pdf_function_at, project_bc_altspace_to_rgb, shading_gradient_stops,
+};
+pub(crate) use function_eval::{project_lab_to_rgb, xyz_to_srgb};
 pub(super) use raster_budget::PngRenderBudget;
 #[cfg(test)]
 use raster_budget::png_working_bytes_fit;
@@ -99,6 +108,9 @@ use region_snapshot::{
     PixelRect, RegionSnapshot, RgbaSnapshot, SpotMirror, clip_paint_bounds, form_paint_bounds, image_paint_bounds,
     path_paint_bounds,
 };
+#[cfg(test)]
+use smask_transfer::SMaskTransfer;
+use smask_transfer::{obj_to_f32, parse_transfer_function};
 
 /// Which path-paint side(s) [`PageRenderer::pipeline_resolve_paint_gs`]
 /// should resolve for the current operator.
@@ -170,6 +182,17 @@ pub enum ImageFormat {
     RawRgba8,
 }
 
+/// Where the renderer looks for a face when a font has no embedded program.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FontSource {
+    /// The installed system fonts, then the faces bundled with this crate.
+    #[default]
+    SystemThenBundled,
+    /// Only the faces bundled with this crate; the installed fonts are never read.
+    BundledOnly,
+}
+
 /// Options for page rendering.
 #[derive(Debug, Clone)]
 pub struct RenderOptions {
@@ -196,6 +219,8 @@ pub struct RenderOptions {
     /// Render the page's `/CropBox` (clipped to the `/MediaBox`) instead of the whole `/MediaBox`
     /// (default: false).
     pub honor_crop_box: bool,
+    /// Where faces for non-embedded fonts come from (default: [`FontSource::SystemThenBundled`]).
+    pub font_source: FontSource,
 }
 
 impl Default for RenderOptions {
@@ -209,6 +234,7 @@ impl Default for RenderOptions {
             excluded_layers: HashSet::new(),
             scale_override: None,
             honor_crop_box: false,
+            font_source: FontSource::default(),
         }
     }
 }
@@ -254,6 +280,11 @@ pub struct RenderedImage {
     pub height: u32,
     /// Format of the image data
     pub format: ImageFormat,
+    /// Warnings and errors raised while this page was drawn, such as a dropped glyph or a
+    /// skipped image. An attempt that was refused and redone at a lower resolution adds none, so a
+    /// warning it raised while loading something the document then cached, such as a font, is
+    /// only in the `tracing` output.
+    pub diagnostics: Vec<crate::diagnostics::RenderDiagnostic>,
 }
 
 impl RenderedImage {
@@ -382,13 +413,22 @@ pub struct PageRenderer {
     type3_depth: u32,
     /// Glyph procedures the current page may still run, from [`MAX_TYPE3_GLYPHS_PER_PAGE`].
     type3_glyphs_left: u32,
+    /// Whether the page has already reported a glyph refused for [`MAX_TYPE3_GLYPHS_PER_PAGE`].
+    type3_limit_reported: bool,
     /// Per glyph procedure entered under a clip: the caller's mask and the one installed on the entry.
     #[cfg(test)]
     type3_clip_shares: Vec<(Arc<tiny_skia::Mask>, Arc<tiny_skia::Mask>)>,
     form_depth: u32,
+    /// Bytes of the clip masks the current page's open `q` levels saved.
+    saved_clips: SavedClipBudget,
     /// State a form XObject's operator run starts from; consumed by the next run.
     pub(super) form_entry: Option<FormEntry>,
     pattern_depth: u32,
+    /// Cell pixels the current page's tiling patterns have rasterised and blitted so far.
+    tiling_work: u64,
+    /// [`MAX_TILING_WORK`], lowered by tests.
+    tiling_work_limit: u64,
+    tiling_over_budget_reported: bool,
     /// Active Type 3 `d1` fill-colour lock. When `Some`, a `d1` glyph
     /// description is being executed: the glyph is a stencil painted with
     /// this fill colour and every colour-setting operator inside it is
@@ -465,14 +505,14 @@ pub(crate) const MAX_TYPE3_DEPTH: u32 = 8;
 /// font several times, which multiplies at every level.
 pub(crate) const MAX_TYPE3_GLYPHS_PER_PAGE: u32 = 50_000;
 
-/// Maximum Form XObject nesting depth. A form's own `/Resources /XObject` may
-/// name the form itself, directly or through a cycle, which would otherwise
-/// overflow the stack.
-pub(crate) const MAX_FORM_DEPTH: u32 = 16;
-
 /// Maximum tiling-pattern nesting depth: a `/PatternType 1` content stream may
 /// set the very pattern it is painting.
 pub(crate) const MAX_PATTERN_DEPTH: u32 = 8;
+
+/// Work one page render may spend on tiling patterns, in pixels: each cell raster (with a floor,
+/// plus its stream length), and each tile times the part of the cell that can reach the page. Fills
+/// past it are flooded.
+pub(crate) const MAX_TILING_WORK: u64 = 1024 * 1024 * 1024;
 
 /// Outcome of resolving a generic (non-device-family) colour space for the
 /// plain fill-colour operator (`Operator::SetFillColor`, i.e. `sc`).
@@ -644,7 +684,7 @@ fn resolve_generic_fill_color(
             let ctx = ResolutionContext::new(doc, &spaces).with_icc_transform_cache(icc_cache);
             let logical = LogicalColor::Spaced {
                 space: rs,
-                components: smallvec::SmallVec::from_slice(components),
+                components: smallvec::SmallVec::from(components),
             };
             match crate::rendering::resolution::color::ColorResolver::new().resolve(&logical, &ctx, 1.0) {
                 Ok(ResolvedColor::Rgba { r, g, b, .. }) => FillColorSpaceResolution::Rgb(r, g, b),
@@ -718,12 +758,14 @@ impl PageRenderer {
         let _warnings = doc.warning_scope();
         let _page = crate::extractors::warnings::page_scope(page_num);
         self.smask_cache_refused = false;
-        let result = self.render_page_with_workspace_retries(
-            page_num,
-            doc,
-            png_budget,
-            raster_budget::MAX_WORKSPACE_DPI_RETRIES,
-        );
+        let (result, diagnostics) = crate::diagnostics::collect(|| {
+            // The document caches these reads, so a retry would not raise their warnings again and
+            // those of a refused attempt are discarded. An error is left to the attempt. ~keep
+            let _ = doc.get_page_resources_shared(page_num);
+            let _ = doc.get_page_content_shared(page_num);
+            self.render_page_with_workspace_retries(page_num, doc, png_budget, raster_budget::MAX_WORKSPACE_DPI_RETRIES)
+        });
+        let result = result.map(|(image, dpi)| (RenderedImage { diagnostics, ..image }, dpi));
         self.smask_alpha_cache = None;
         self.knockout_resources.release_plane();
         result
@@ -745,11 +787,15 @@ impl PageRenderer {
             .reset(png_budget.as_ref().map(|budget| budget.max_working_bytes));
 
         loop {
-            let result = self.render_page_at_dpi(page_num, doc, png_budget.as_ref(), &mut dpi);
+            // A refused attempt draws nothing that is returned, so its diagnostics go with it. ~keep
+            let (result, diagnostics) =
+                crate::diagnostics::attempt(|| self.render_page_at_dpi(page_num, doc, png_budget.as_ref(), &mut dpi));
             let Some((required, limit)) = self.knockout_resources.workspace_shortfall() else {
+                diagnostics.keep();
                 return result;
             };
             if result.is_ok() || !can_resize || dpi <= minimum {
+                diagnostics.keep();
                 return result;
             }
             self.cmyk_sidecar = None;
@@ -775,9 +821,13 @@ impl PageRenderer {
     ) -> Result<(RenderedImage, u32)> {
         self.knockout_shape = None;
         self.type3_glyphs_left = MAX_TYPE3_GLYPHS_PER_PAGE;
+        self.type3_limit_reported = false;
+        self.tiling_work = 0;
+        self.tiling_over_budget_reported = false;
         self.reported_source_budget_exceeded = false;
         self.masked_widened_bytes = 0;
         self.masked_fallback_draws = 0;
+        self.saved_clips = SavedClipBudget::new(doc.limits().max_saved_clip_bytes);
         self.source_image_budget = png_budget.map(|budget| {
             if self.omit_over_budget_images {
                 image_budget::ImageBudget::omitting_over_budget(budget.max_working_bytes)
@@ -855,16 +905,9 @@ impl PageRenderer {
         *admitted_dpi = dpi;
         let scale = scale_at_dpi(dpi);
         let (width, height) = dimensions_at_dpi(dpi);
-        if let Some((max_edge, max_pixels)) = self.canvas_limits
-            && (width == 0
-                || height == 0
-                || width.max(height) > max_edge
-                || u64::from(width) * u64::from(height) > max_pixels)
-        {
-            return Err(Error::InvalidPdf(
-                "PDF raster exceeds the canvas geometry limits".into(),
-            ));
-        }
+        let canvas_limits = self.canvas_limits.unwrap_or_else(|| doc.limits().canvas());
+        crate::limits::check_canvas(width, height, canvas_limits)?;
+        doc.limits().check_interrupt()?;
 
         let mut pixmap =
             Pixmap::new(width, height).ok_or_else(|| Error::InvalidPdf("Failed to create pixmap".to_string()))?;
@@ -898,7 +941,7 @@ impl PageRenderer {
 
         let content_data = doc.get_page_content_shared(page_num)?;
 
-        let operators = match parse_content_stream(&content_data) {
+        let operators = match parse_content_stream_for(&content_data, doc.limits()) {
             Ok(ops) => ops,
             Err(e) => {
                 return Err(e);
@@ -928,9 +971,12 @@ impl PageRenderer {
             annotations?;
         }
         self.check_source_image_budget()?;
+        self.saved_clips.check()?;
+        // Recovery along the way may have skipped content that was only cancelled. ~keep
+        doc.limits().check_interrupt()?;
 
         if self.masked_fallback_draws > 0 {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 "{} masked image draws on page {} kept a coarser mask: the widened rasters of the page reached \
                  {MAX_MASKED_IMAGE_BYTES} bytes",
                 self.masked_fallback_draws,
@@ -950,6 +996,7 @@ impl PageRenderer {
                 width,
                 height,
                 format: self.options.format,
+                diagnostics: Vec::new(),
             },
             dpi,
         ))
@@ -1004,7 +1051,7 @@ impl PageRenderer {
         let loaded = resources.as_reference().and_then(|reference| {
             doc.load_object_shared(reference)
                 .inspect_err(|error| {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         target: crate::LOG_TARGET_ROOT,
                         operation = "load_render_resources",
                         object_number = reference.id,
@@ -1036,7 +1083,7 @@ impl PageRenderer {
                                 self.fonts.insert(name.clone(), info);
                             }
                             Err(error) => {
-                                tracing::warn!(
+                                crate::diagnostics::diag_warn!(
                                     target: crate::LOG_TARGET_ROOT,
                                     operation = "load_render_font",
                                     error_code = error.telemetry_code(),
@@ -1149,7 +1196,7 @@ impl PageRenderer {
         let ctx = ResolutionContext::new(doc, &spaces).with_icc_transform_cache(Some(&self.icc_transform_cache));
         let logical = LogicalColor::Spaced {
             space,
-            components: smallvec::SmallVec::from_slice(components),
+            components: smallvec::SmallVec::from(components),
         };
         match crate::rendering::resolution::color::ColorResolver::new().resolve(&logical, &ctx, 1.0) {
             Ok(ResolvedColor::Rgba { r, g, b, .. }) => Some((r, g, b)),
@@ -1283,7 +1330,7 @@ impl PageRenderer {
         doc: &PdfDocument,
         page_num: usize,
         resources: &Object,
-        mut knockout: Option<&mut KnockoutGroup>,
+        knockout: Option<&mut KnockoutGroup>,
     ) -> Result<()> {
         // Per-render snapshot lives on `self.excluded_layers_snapshot` (filled
         // by `render_page_with_options`). Recursive calls into this function
@@ -1334,54 +1381,261 @@ impl PageRenderer {
             resources,
         };
         let mut st = OpLoopState::new(gs_stack, excluded_layers, ext_g_states);
-        // Depth 0 carries the caller's clip; `Q` never pops below it.
-        if let Some(clip) = entry.and_then(|e| e.clip) {
-            st.clip_stack[0] = Some(clip);
+        // Depth 0 carries the caller's clip.
+        st.clip = entry.and_then(|e| e.clip);
+        st.saved_clips = SavedClipLevels::new(self.saved_clips.clone());
+        let interrupt = doc.limits().interrupt();
+        let mut walk = ContentWalk::new(st);
+        let mut page = PageOperators {
+            renderer: self,
+            pixmap,
+            env,
+            knockout,
+            result: Ok(()),
+        };
+        for (index, op) in operators.iter().enumerate() {
+            crate::limits::check_interrupt_at(interrupt, index)?;
+            if !walk.step(&mut page, op) {
+                break;
+            }
         }
-        for op in operators {
-            if self.image_selection.is_some_and(|(_, include)| include) {
-                if knockout::is_path_paint(op) {
-                    apply_pending_clip(
-                        &mut st.pending_clip,
-                        &mut st.clip_stack,
-                        pixmap,
-                        base_transform,
-                        &st.gs_stack,
-                    );
-                    st.current_path = PathBuilder::new();
-                    continue;
-                }
-                if matches!(op, Operator::PaintShading { .. }) {
-                    continue;
-                }
+        page.result?;
+        if let Some(group) = page.knockout {
+            group.finish_paint(page.renderer, page.pixmap);
+        }
+
+        Ok(())
+    }
+
+    /// Runs one operator of a content stream; the walk has already applied `q` and `Q` to `st`.
+    fn execute_operator(
+        &mut self,
+        pixmap: &mut Pixmap,
+        st: &mut OpLoopState<'_>,
+        env: OpEnv<'_>,
+        knockout: Option<&mut KnockoutGroup>,
+        op: &Operator,
+    ) -> Result<()> {
+        let OpEnv {
+            base_transform, doc, ..
+        } = env;
+        if matches!(op, Operator::SaveState) {
+            self.saved_clips.check()?;
+        }
+        if self.image_selection.is_some_and(|(_, include)| include) {
+            if knockout::is_path_paint(op) {
+                apply_pending_clip(&mut st.pending_clip, &mut st.clip, pixmap, base_transform, &st.gs_stack);
+                st.current_path = PathBuilder::new();
+                return Ok(());
             }
-            if is_paint_operator(op) && self.knockout_resources.active() {
-                let pixels = if knockout::is_path_paint(op) {
-                    0
-                } else {
-                    pixmap.data().len() / 4
+            if matches!(op, Operator::PaintShading { .. }) {
+                return Ok(());
+            }
+        }
+        if matches!(op, Operator::Do { .. }) {
+            self.knockout_resources.check_forms()?;
+        }
+        if is_paint_operator(op) && (self.form_depth > 0 || self.knockout_resources.active()) {
+            let pixels = if knockout::is_path_paint(op) {
+                0
+            } else {
+                pixmap.data().len() / 4
+            };
+            self.knockout_resources.paint(pixels)?;
+        }
+        if let Some(group) = knockout {
+            group.before_operator(self, pixmap, op);
+        }
+        let _raster_workspace = self.reserve_operator_workspace(pixmap, st.gs_stack.current(), op)?;
+        #[cfg(test)]
+        if is_paint_operator(op) {
+            self.paint_operator_calls += 1;
+        }
+        // While a Type 3 `d1` glyph stencil is being painted, colour-
+        // setting operators are ignored so the glyph keeps the current
+        // fill colour (ISO 32000-1:2008 §9.6.5.2). ~keep
+        if self.type3_fill_lock.is_some() && op.is_color_setting() {
+            return Ok(());
+        }
+        match op {
+            Operator::Cm { a, b, c, d, e, f } => {
+                let matrix = Matrix {
+                    a: *a,
+                    b: *b,
+                    c: *c,
+                    d: *d,
+                    e: *e,
+                    f: *f,
                 };
-                self.knockout_resources.paint(pixels)?;
+                let current = st.gs_stack.current_mut();
+                // PDF spec ISO 32000-1:2008 §8.3.4: cm concatenates as M_cm × CTM ~keep
+                current.ctm = matrix.multiply(&current.ctm);
+                tracing::trace!(
+                    "cm: [{}, {}, {}, {}, {}, {}], CTM now: {:?}",
+                    a,
+                    b,
+                    c,
+                    d,
+                    e,
+                    f,
+                    current.ctm
+                );
             }
-            if let Some(group) = knockout.as_deref_mut() {
-                group.before_operator(self, pixmap, op);
+
+            Operator::SetFillRgb { r, g, b } => {
+                color_operators::set_fill_rgb(st.gs_stack.current_mut(), *r, *g, *b);
             }
-            let _raster_workspace = self.reserve_operator_workspace(pixmap, st.gs_stack.current(), op)?;
-            #[cfg(test)]
-            if is_paint_operator(op) {
-                self.paint_operator_calls += 1;
+            Operator::SetStrokeRgb { r, g, b } => {
+                color_operators::set_stroke_rgb(st.gs_stack.current_mut(), *r, *g, *b);
             }
-            // While a Type 3 `d1` glyph stencil is being painted, colour-
-            // setting operators are ignored so the glyph keeps the current
-            // fill colour (ISO 32000-1:2008 §9.6.5.2). ~keep
-            if self.type3_fill_lock.is_some() && op.is_color_setting() {
-                continue;
+            Operator::SetFillGray { gray } => {
+                color_operators::set_fill_gray(st.gs_stack.current_mut(), *gray);
             }
-            match op {
-                Operator::SaveState => self.op_save_state(&mut st),
-                Operator::RestoreState => self.op_restore_state(&mut st),
-                Operator::Cm { a, b, c, d, e, f } => {
-                    let matrix = Matrix {
+            Operator::SetStrokeGray { gray } => {
+                color_operators::set_stroke_gray(st.gs_stack.current_mut(), *gray);
+            }
+            Operator::SetFillCmyk { c, m, y, k } => {
+                color_operators::set_fill_cmyk(st.gs_stack.current_mut(), *c, *m, *y, *k);
+            }
+            Operator::SetStrokeCmyk { c, m, y, k } => {
+                color_operators::set_stroke_cmyk(st.gs_stack.current_mut(), *c, *m, *y, *k);
+            }
+
+            Operator::SetFillColorSpace { name } => color_operators::set_fill_color_space(
+                st.gs_stack.current_mut(),
+                name,
+                color_operators::ColorSpaceContext {
+                    spaces: &self.color_spaces,
+                    doc,
+                    transforms: &self.icc_transform_cache,
+                },
+            ),
+            Operator::SetStrokeColorSpace { name } => color_operators::set_stroke_color_space(
+                st.gs_stack.current_mut(),
+                name,
+                color_operators::ColorSpaceContext {
+                    spaces: &self.color_spaces,
+                    doc,
+                    transforms: &self.icc_transform_cache,
+                },
+            ),
+            Operator::SetFillColor { components } => self.op_set_fill_color(st, env, components),
+            Operator::SetStrokeColor { components } => self.op_set_stroke_color(st, env, components),
+            Operator::SetFillColorN { components, name } => {
+                self.op_set_fill_color_n(st, env, components, name.as_deref().map(String::as_str))
+            }
+            Operator::SetStrokeColorN { components, .. } => self.op_set_stroke_color_n(st, env, components),
+
+            Operator::SetLineWidth { width } => {
+                st.gs_stack.current_mut().line_width = *width;
+            }
+            Operator::SetLineCap { cap_style } => {
+                st.gs_stack.current_mut().line_cap = *cap_style;
+            }
+            Operator::SetLineJoin { join_style } => {
+                st.gs_stack.current_mut().line_join = *join_style;
+            }
+            Operator::SetMiterLimit { limit } => {
+                st.gs_stack.current_mut().miter_limit = *limit;
+            }
+            Operator::SetDash { array, phase } => {
+                st.gs_stack.current_mut().dash_pattern = (array.clone(), *phase);
+            }
+            Operator::SetRenderingIntent { intent } => {
+                // ISO 32000-1:2008 §10.7.3 `/RI` operator. Updates
+                // the graphics-state rendering-intent string; the
+                // colour stage reads `gs.rendering_intent` and
+                // dispatches qcms with the matching intent
+                // (`crate::color::RenderingIntent::from_pdf_name`
+                // maps unknown names back to /RelativeColorimetric
+                // per the spec's "unrecognised → relative" rule).
+                // Without this dispatch the parser would update
+                // the operator stream but the gs.rendering_intent
+                // field would stay at its default forever; the
+                // CMYK transform cache would collapse every
+                // intent's paint into a single shared entry. ~keep
+                st.gs_stack.current_mut().rendering_intent = intent.clone();
+            }
+
+            Operator::MoveTo { .. }
+            | Operator::LineTo { .. }
+            | Operator::CurveTo { .. }
+            | Operator::CurveToV { .. }
+            | Operator::CurveToY { .. }
+            | Operator::Rectangle { .. }
+            | Operator::ClosePath => {
+                let handled = path_operators::construct(&mut st.current_path, op);
+                debug_assert!(handled, "only path construction operators are dispatched here");
+            }
+
+            Operator::Stroke | Operator::CloseStroke => self.op_stroke(pixmap, st, env, op)?,
+            Operator::Fill => self.op_fill(pixmap, st, env, op)?,
+            Operator::FillStroke | Operator::CloseFillStroke | Operator::CloseFillStrokeEvenOdd => {
+                self.op_fill_stroke(pixmap, st, env, op)?
+            }
+            Operator::FillEvenOdd | Operator::FillStrokeEvenOdd => self.op_fill_even_odd(pixmap, st, env, op)?,
+
+            // Clipping — suppressed inside an excluded OCG scope. Per PDF
+            // spec the clip is a graphics-state side-effect; without
+            // gating it, a `W n` issued inside an excluded BDC scope that
+            // is not bracketed by `q/Q` would silently restrict subsequent
+            // visible content. ~keep
+            Operator::ClipNonZero => self.op_clip_non_zero(st),
+            Operator::ClipEvenOdd => self.op_clip_even_odd(st),
+
+            Operator::BeginText => self.op_begin_text(st),
+            Operator::EndText => self.op_end_text(st),
+
+            Operator::Tc { char_space } => {
+                st.gs_stack.current_mut().char_space = *char_space;
+            }
+            Operator::Tw { word_space } => {
+                st.gs_stack.current_mut().word_space = *word_space;
+            }
+            Operator::Tz { scale } => {
+                st.gs_stack.current_mut().horizontal_scaling = *scale;
+            }
+            Operator::TL { leading } => {
+                st.gs_stack.current_mut().leading = *leading;
+            }
+            Operator::Ts { rise } => {
+                st.gs_stack.current_mut().text_rise = *rise;
+            }
+            Operator::Tr { render } => {
+                st.gs_stack.current_mut().render_mode = *render;
+            }
+
+            // Text showing — glyphs suppressed inside an excluded OCG layer,
+            // but the text matrix still advances so that subsequent visible
+            // text inside the same BT/ET paints at the correct X position. ~keep
+            Operator::Tj { text } => self.op_tj(pixmap, st, env, text)?,
+            Operator::Quote { text } => self.op_quote(pixmap, st, env, text)?,
+            Operator::TJ { array } => self.op_tj_array(pixmap, st, env, array)?,
+            Operator::DoubleQuote {
+                word_space,
+                char_space,
+                text,
+            } => self.op_double_quote(pixmap, st, env, *word_space, *char_space, text)?,
+
+            Operator::Do { name } => self.op_do(pixmap, st, env, name)?,
+
+            // Inline image (`BI ... ID <data> EI`) — §8.9.7. Unlike a
+            // `Do`-invoked image XObject, the pixel data sits directly in
+            // the content stream (no indirect object, so no encryption
+            // and no `/SMask` or `/Mask`, both of which the spec only
+            // allows as indirect references). Expand the abbreviated
+            // dictionary keys/values into the same shape
+            // `extract_image_from_xobject` expects, wrap it in a
+            // synthetic `Object::Stream`, and paint it through the same
+            // `render_image`/`render_image_mask` used for `Do` images. ~keep
+            Operator::InlineImage { dict, data } => self.op_inline_image(pixmap, st, env, dict, data)?,
+
+            Operator::Td { tx, ty } => self.op_td(st, *tx, *ty),
+            Operator::TD { tx, ty } => self.op_td_set_leading(st, *tx, *ty),
+            Operator::Tm { a, b, c, d, e, f } => {
+                if st.in_text_object {
+                    let gs = st.gs_stack.current_mut();
+                    gs.text_matrix = Matrix {
                         a: *a,
                         b: *b,
                         c: *c,
@@ -1389,226 +1643,43 @@ impl PageRenderer {
                         e: *e,
                         f: *f,
                     };
-                    let current = st.gs_stack.current_mut();
-                    // PDF spec ISO 32000-1:2008 §8.3.4: cm concatenates as M_cm × CTM ~keep
-                    current.ctm = matrix.multiply(&current.ctm);
+                    gs.text_line_matrix = gs.text_matrix;
                     tracing::trace!(
-                        "cm: [{}, {}, {}, {}, {}, {}], CTM now: {:?}",
+                        "Tm: [{}, {}, {}, {}, {}, {}], text_matrix now: {:?}",
                         a,
                         b,
                         c,
                         d,
                         e,
                         f,
-                        current.ctm
+                        gs.text_matrix
                     );
                 }
-
-                Operator::SetFillRgb { r, g, b } => {
-                    color_operators::set_fill_rgb(st.gs_stack.current_mut(), *r, *g, *b);
-                }
-                Operator::SetStrokeRgb { r, g, b } => {
-                    color_operators::set_stroke_rgb(st.gs_stack.current_mut(), *r, *g, *b);
-                }
-                Operator::SetFillGray { gray } => {
-                    color_operators::set_fill_gray(st.gs_stack.current_mut(), *gray);
-                }
-                Operator::SetStrokeGray { gray } => {
-                    color_operators::set_stroke_gray(st.gs_stack.current_mut(), *gray);
-                }
-                Operator::SetFillCmyk { c, m, y, k } => {
-                    color_operators::set_fill_cmyk(st.gs_stack.current_mut(), *c, *m, *y, *k);
-                }
-                Operator::SetStrokeCmyk { c, m, y, k } => {
-                    color_operators::set_stroke_cmyk(st.gs_stack.current_mut(), *c, *m, *y, *k);
-                }
-
-                Operator::SetFillColorSpace { name } => color_operators::set_fill_color_space(
-                    st.gs_stack.current_mut(),
-                    name,
-                    color_operators::ColorSpaceContext {
-                        spaces: &self.color_spaces,
-                        doc,
-                        transforms: &self.icc_transform_cache,
-                    },
-                ),
-                Operator::SetStrokeColorSpace { name } => color_operators::set_stroke_color_space(
-                    st.gs_stack.current_mut(),
-                    name,
-                    color_operators::ColorSpaceContext {
-                        spaces: &self.color_spaces,
-                        doc,
-                        transforms: &self.icc_transform_cache,
-                    },
-                ),
-                Operator::SetFillColor { components } => self.op_set_fill_color(&mut st, env, components),
-                Operator::SetStrokeColor { components } => self.op_set_stroke_color(&mut st, env, components),
-                Operator::SetFillColorN { components, name } => {
-                    self.op_set_fill_color_n(&mut st, env, components, name.as_deref().map(String::as_str))
-                }
-                Operator::SetStrokeColorN { components, .. } => self.op_set_stroke_color_n(&mut st, env, components),
-
-                Operator::SetLineWidth { width } => {
-                    st.gs_stack.current_mut().line_width = *width;
-                }
-                Operator::SetLineCap { cap_style } => {
-                    st.gs_stack.current_mut().line_cap = *cap_style;
-                }
-                Operator::SetLineJoin { join_style } => {
-                    st.gs_stack.current_mut().line_join = *join_style;
-                }
-                Operator::SetMiterLimit { limit } => {
-                    st.gs_stack.current_mut().miter_limit = *limit;
-                }
-                Operator::SetDash { array, phase } => {
-                    st.gs_stack.current_mut().dash_pattern = (array.clone(), *phase);
-                }
-                Operator::SetRenderingIntent { intent } => {
-                    // ISO 32000-1:2008 §10.7.3 `/RI` operator. Updates
-                    // the graphics-state rendering-intent string; the
-                    // colour stage reads `gs.rendering_intent` and
-                    // dispatches qcms with the matching intent
-                    // (`crate::color::RenderingIntent::from_pdf_name`
-                    // maps unknown names back to /RelativeColorimetric
-                    // per the spec's "unrecognised → relative" rule).
-                    // Without this dispatch the parser would update
-                    // the operator stream but the gs.rendering_intent
-                    // field would stay at its default forever; the
-                    // CMYK transform cache would collapse every
-                    // intent's paint into a single shared entry. ~keep
-                    st.gs_stack.current_mut().rendering_intent = intent.clone();
-                }
-
-                Operator::MoveTo { .. }
-                | Operator::LineTo { .. }
-                | Operator::CurveTo { .. }
-                | Operator::CurveToV { .. }
-                | Operator::CurveToY { .. }
-                | Operator::Rectangle { .. }
-                | Operator::ClosePath => {
-                    let handled = path_operators::construct(&mut st.current_path, op);
-                    debug_assert!(handled, "only path construction operators are dispatched here");
-                }
-
-                Operator::Stroke | Operator::CloseStroke => self.op_stroke(pixmap, &mut st, env, op)?,
-                Operator::Fill => self.op_fill(pixmap, &mut st, env, op)?,
-                Operator::FillStroke | Operator::CloseFillStroke | Operator::CloseFillStrokeEvenOdd => {
-                    self.op_fill_stroke(pixmap, &mut st, env, op)?
-                }
-                Operator::FillEvenOdd | Operator::FillStrokeEvenOdd => {
-                    self.op_fill_even_odd(pixmap, &mut st, env, op)?
-                }
-
-                // Clipping — suppressed inside an excluded OCG scope. Per PDF
-                // spec the clip is a graphics-state side-effect; without
-                // gating it, a `W n` issued inside an excluded BDC scope that
-                // is not bracketed by `q/Q` would silently restrict subsequent
-                // visible content. ~keep
-                Operator::ClipNonZero => self.op_clip_non_zero(&mut st),
-                Operator::ClipEvenOdd => self.op_clip_even_odd(&mut st),
-
-                Operator::BeginText => self.op_begin_text(&mut st),
-                Operator::EndText => self.op_end_text(&mut st),
-
-                Operator::Tc { char_space } => {
-                    st.gs_stack.current_mut().char_space = *char_space;
-                }
-                Operator::Tw { word_space } => {
-                    st.gs_stack.current_mut().word_space = *word_space;
-                }
-                Operator::Tz { scale } => {
-                    st.gs_stack.current_mut().horizontal_scaling = *scale;
-                }
-                Operator::TL { leading } => {
-                    st.gs_stack.current_mut().leading = *leading;
-                }
-                Operator::Ts { rise } => {
-                    st.gs_stack.current_mut().text_rise = *rise;
-                }
-                Operator::Tr { render } => {
-                    st.gs_stack.current_mut().render_mode = *render;
-                }
-
-                // Text showing — glyphs suppressed inside an excluded OCG layer,
-                // but the text matrix still advances so that subsequent visible
-                // text inside the same BT/ET paints at the correct X position. ~keep
-                Operator::Tj { text } => self.op_tj(pixmap, &mut st, env, text)?,
-                Operator::Quote { text } => self.op_quote(pixmap, &mut st, env, text)?,
-                Operator::TJ { array } => self.op_tj_array(pixmap, &mut st, env, array)?,
-                Operator::DoubleQuote {
-                    word_space,
-                    char_space,
-                    text,
-                } => self.op_double_quote(pixmap, &mut st, env, *word_space, *char_space, text)?,
-
-                Operator::Do { name } => self.op_do(pixmap, &mut st, env, name)?,
-
-                // Inline image (`BI ... ID <data> EI`) — §8.9.7. Unlike a
-                // `Do`-invoked image XObject, the pixel data sits directly in
-                // the content stream (no indirect object, so no encryption
-                // and no `/SMask` or `/Mask`, both of which the spec only
-                // allows as indirect references). Expand the abbreviated
-                // dictionary keys/values into the same shape
-                // `extract_image_from_xobject` expects, wrap it in a
-                // synthetic `Object::Stream`, and paint it through the same
-                // `render_image`/`render_image_mask` used for `Do` images. ~keep
-                Operator::InlineImage { dict, data } => self.op_inline_image(pixmap, &mut st, env, dict, data)?,
-
-                Operator::Td { tx, ty } => self.op_td(&mut st, *tx, *ty),
-                Operator::TD { tx, ty } => self.op_td_set_leading(&mut st, *tx, *ty),
-                Operator::Tm { a, b, c, d, e, f } => {
-                    if st.in_text_object {
-                        let gs = st.gs_stack.current_mut();
-                        gs.text_matrix = Matrix {
-                            a: *a,
-                            b: *b,
-                            c: *c,
-                            d: *d,
-                            e: *e,
-                            f: *f,
-                        };
-                        gs.text_line_matrix = gs.text_matrix;
-                        tracing::trace!(
-                            "Tm: [{}, {}, {}, {}, {}, {}], text_matrix now: {:?}",
-                            a,
-                            b,
-                            c,
-                            d,
-                            e,
-                            f,
-                            gs.text_matrix
-                        );
-                    }
-                }
-                Operator::TStar => self.op_t_star(&mut st),
-                Operator::Tf { font, size } => self.op_tf(&mut st, font, *size),
-
-                Operator::SetExtGState { dict_name } => self.op_set_ext_g_state(&mut st, env, dict_name),
-
-                // EndPath (n operator): discard current path without painting,
-                // but apply any pending clip. Per PDF spec, W n is the standard
-                // way to set a clipping path without filling or stroking.
-                // Suppress the clip application inside an excluded OCG scope so
-                // the clip doesn't leak past EMC into visible content. ~keep
-                Operator::EndPath => self.op_end_path(pixmap, &mut st, env),
-
-                Operator::PaintShading { name } => self.op_paint_shading(pixmap, &mut st, env, name)?,
-
-                Operator::BeginMarkedContent { .. } => {
-                    st.marked_content_is_excluded.push(false);
-                }
-                Operator::BeginMarkedContentDict { tag, properties } => {
-                    self.op_begin_marked_content_dict(&mut st, env, tag, properties)
-                }
-                Operator::EndMarkedContent => self.op_end_marked_content(&mut st),
-
-                _ => {}
             }
-        }
-        if let Some(group) = knockout {
-            group.finish_paint(self, pixmap);
-        }
+            Operator::TStar => self.op_t_star(st),
+            Operator::Tf { font, size } => self.op_tf(st, font, *size),
 
+            Operator::SetExtGState { dict_name } => self.op_set_ext_g_state(st, env, dict_name),
+
+            // EndPath (n operator): discard current path without painting,
+            // but apply any pending clip. Per PDF spec, W n is the standard
+            // way to set a clipping path without filling or stroking.
+            // Suppress the clip application inside an excluded OCG scope so
+            // the clip doesn't leak past EMC into visible content. ~keep
+            Operator::EndPath => self.op_end_path(pixmap, st, env),
+
+            Operator::PaintShading { name } => self.op_paint_shading(pixmap, st, env, name)?,
+
+            Operator::BeginMarkedContent { .. } => {
+                st.marked_content_is_excluded.push(false);
+            }
+            Operator::BeginMarkedContentDict { tag, properties } => {
+                self.op_begin_marked_content_dict(st, env, tag, properties)
+            }
+            Operator::EndMarkedContent => self.op_end_marked_content(st),
+
+            _ => {}
+        }
         Ok(())
     }
 
@@ -1646,7 +1717,7 @@ impl PageRenderer {
         };
 
         let Some(shading_obj) = shading_obj.filter(|o| o.as_dict().is_some()) else {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 target: crate::LOG_TARGET_ROOT,
                 operation = "render_shading",
                 error_code = "missing_resource",
@@ -1774,7 +1845,7 @@ impl PageRenderer {
                 )
             }
             _ => {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "render_shading",
                     error_code = "unsupported_shading_type",
@@ -2439,10 +2510,15 @@ impl PageRenderer {
         invocation: Option<FormInvocation<'_>>,
         clip_to_bbox: bool,
     ) -> Result<()> {
-        if self.form_depth >= MAX_FORM_DEPTH {
-            tracing::warn!("Form XObject nesting reached MAX_FORM_DEPTH={MAX_FORM_DEPTH}; skipping this form");
+        // A form may name itself, directly or through a cycle; the depth bound ends the recursion. ~keep
+        let max_form_depth = doc.limits().max_form_depth;
+        if self.form_depth >= max_form_depth {
+            crate::diagnostics::diag_warn!(
+                "Form XObject nesting reached max_form_depth={max_form_depth}; skipping this form"
+            );
             return Ok(());
         }
+        self.knockout_resources.form()?;
         self.form_depth += 1;
         let result = self.render_form_xobject_nested(
             pixmap,
@@ -2499,7 +2575,7 @@ impl PageRenderer {
             None => parent_resources,
         };
 
-        let operators = match parse_content_stream(data) {
+        let operators = match parse_content_stream_for(data, doc.limits()) {
             Ok(ops) => ops,
             Err(e) => {
                 return Err(e);
@@ -2881,6 +2957,14 @@ impl PageRenderer {
         self.paint_shading_pattern_through_mask(pixmap, &pattern_obj, base_transform, mask, gs, doc)
     }
 
+    fn report_tiling_over_budget(&mut self) {
+        if !std::mem::replace(&mut self.tiling_over_budget_reported, true) {
+            crate::diagnostics::diag_warn!(
+                "tiling patterns reached the page's work limit; further pattern fills are painted flat or left out"
+            );
+        }
+    }
+
     /// Rasterise a `/PatternType 1` tiling pattern into the current fill
     /// region (ISO 32000-1:2008 §8.7.3).
     ///
@@ -2917,7 +3001,9 @@ impl PageRenderer {
         resources: &Object,
     ) -> Result<bool> {
         if self.pattern_depth >= MAX_PATTERN_DEPTH {
-            tracing::warn!("Tiling pattern nesting reached MAX_PATTERN_DEPTH={MAX_PATTERN_DEPTH}; using a solid fill");
+            crate::diagnostics::diag_warn!(
+                "Tiling pattern nesting reached MAX_PATTERN_DEPTH={MAX_PATTERN_DEPTH}; using a solid fill"
+            );
             return Ok(false);
         }
         self.pattern_depth += 1;
@@ -3055,6 +3141,12 @@ impl PageRenderer {
             return Ok(false);
         }
         let (cw, ch) = (cw as u32, ch as u32);
+        // With the budget gone there is no cell to average. A coloured pattern's `scn` sets no fill
+        // colour, so only an uncoloured one can fall back to the caller's plain fill. ~keep
+        if self.tiling_work >= self.tiling_work_limit {
+            self.report_tiling_over_budget();
+            return Ok(paint_type == 1);
+        }
 
         // Device step vectors (linear part of `t` applied to the pattern-space
         // step vectors). For an axis-aligned matrix the cross terms are ~0. ~keep
@@ -3068,12 +3160,18 @@ impl PageRenderer {
         let stream_data = if let Some(r) = pattern_ref {
             doc.decode_stream_with_encryption(&pattern_obj, r)?
         } else {
-            pattern_obj.decode_stream_data()?
+            doc.decode_stream(&pattern_obj)?
         };
-        let cell_ops = match parse_content_stream(&stream_data) {
+        let cell_ops = match parse_content_stream_for(&stream_data, doc.limits()) {
             Ok(ops) => ops,
             Err(_) => return Ok(false),
         };
+        // The floor and the stream length keep many small cells within the same budget. ~keep
+        const MIN_CELL_WORK: u64 = 4096;
+        let cell_work = (u64::from(cw) * u64::from(ch)).max(MIN_CELL_WORK);
+        self.tiling_work = self
+            .tiling_work
+            .saturating_add(cell_work.saturating_add(stream_data.len() as u64));
         let _pattern_workspace = if self.knockout_shape.is_some() {
             Some(
                 self.knockout_resources
@@ -3207,7 +3305,17 @@ impl PageRenderer {
         let (i_lo, i_hi) = axis_tile_range(rx0, rx1, cminx, cw as f32, step_x.0);
         let (j_lo, j_hi) = axis_tile_range(ry0, ry1, cminy, ch as f32, step_y.1);
         let tile_count = (i_hi as i64 - i_lo as i64 + 1) * (j_hi as i64 - j_lo as i64 + 1);
-        if tile_count <= 0 || tile_count > MAX_TILES {
+        // A blit costs what of the cell reaches the page, and never nothing. ~keep
+        const MIN_TILE_WORK: u64 = 64;
+        let visible = u64::from(cw.min(pixmap.width())) * u64::from(ch.min(pixmap.height()));
+        let tile_work = u64::try_from(tile_count)
+            .unwrap_or(0)
+            .saturating_mul(visible.max(MIN_TILE_WORK));
+        let over_budget = tile_work > self.tiling_work_limit.saturating_sub(self.tiling_work);
+        if over_budget {
+            self.report_tiling_over_budget();
+        }
+        if tile_count <= 0 || tile_count > MAX_TILES || over_budget {
             self.record_pattern_flood_shape(pattern_shape.as_ref(), path, path_transform, fill_rule, clip, gs);
             flood(pixmap);
             return Ok(true);
@@ -3236,8 +3344,10 @@ impl PageRenderer {
             quality: tiny_skia::FilterQuality::Nearest,
             ..PixmapPaint::default()
         };
+        self.tiling_work = self.tiling_work.saturating_add(tile_work);
         for j in j_lo..=j_hi {
             for i in i_lo..=i_hi {
+                doc.limits().check_interrupt()?;
                 let px = cminx + i as f32 * step_x.0 + j as f32 * step_y.0;
                 let py = cminy + i as f32 * step_x.1 + j as f32 * step_y.1;
                 if let Some(shape) = pattern_shape.as_mut() {
@@ -3293,7 +3403,7 @@ impl PageRenderer {
         // fallback is the documented device-RGB behaviour and stays
         // silent. ~keep
         if doc.has_output_intents_declaration() && !self.k_zero_warning_emitted {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 "rgb→cmyk fallback fired with K=0 while document declares \
                  /OutputIntents. Profile lookup returned None (likely an \
                  unparseable /DestOutputProfile stream); press output \
@@ -3368,7 +3478,7 @@ impl PageRenderer {
         // unmodulated (the pre-paint snapshot is NOT restored — the
         // caller's paint stays visible) and the recursion unwinds. ~keep
         if self.smask_depth >= MAX_SMASK_DEPTH {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 "SMask materialisation reached MAX_SMASK_DEPTH={}; \
                  likely cyclic /SMask /G chain. Skipping further \
                  modulation on this paint.",
@@ -3757,7 +3867,7 @@ impl PageRenderer {
                             let decoded = if let Some(r) = n_entry.as_reference() {
                                 doc.decode_stream_with_encryption(&n_stream_obj, r)
                             } else {
-                                n_stream_obj.decode_stream_data()
+                                doc.decode_stream(&n_stream_obj)
                             };
                             let ap_data = match decoded {
                                 Ok(data) => data,
@@ -4145,1156 +4255,13 @@ impl PageRenderer {
 /// the renderer needs to honour.
 const RGBA_MATCH_EPSILON: f32 = 1.0e-6;
 
-/// Single-input single-output transfer function used by `/SMask /TR`.
-/// `Identity` is the spec default when `/TR` is absent.
-#[derive(Clone, Debug)]
-pub(crate) enum SMaskTransfer {
-    /// Identity transfer.
-    Identity,
-    /// `f(x) = C0 + x^N * (C1 - C0)` per §7.10.3 Type 2 functions.
-    Type2 {
-        /// Lower endpoint of the codomain.
-        c0: f32,
-        /// Upper endpoint of the codomain.
-        c1: f32,
-        /// Exponent.
-        n: f32,
-    },
-    /// Type 0 sampled function (§7.10.2). One-dimensional unit-interval
-    /// lookup table — the parser materialises the sampled stream into
-    /// a `Vec<f32>` so per-pixel evaluation is a single bounded
-    /// allocation-free read.
-    Type0 {
-        /// One sample per /Size[0] entry, decoded to the [0, 1]
-        /// output range. Linear interpolation between adjacent entries
-        /// evaluates the function at intermediate inputs.
-        samples: Vec<f32>,
-    },
-    /// Type 4 PostScript calculator (§7.10.5). The compiled program
-    /// is reused per pixel; `Program` carries no mutable state so
-    /// concurrent calls are safe.
-    Type4 {
-        /// Compiled PostScript program. The caller routes one f64
-        /// input through `evaluate` and reads one f64 output.
-        program: crate::functions::Program,
-    },
-    /// Type 3 stitching function (§7.10.4). Combines `k` subfunctions
-    /// over disjoint subintervals of `/Domain`. For an SMask /TR the
-    /// outer function is 1-input 1-output; each subfunction must also
-    /// be 1-input 1-output (verified at parse time). Subfunctions can
-    /// themselves be any function type the parser accepts, including
-    /// Type 3 — recursive stitching is unusual but spec-legal.
-    Type3 {
-        /// Subfunctions in domain order. The `Vec`'s heap allocation
-        /// breaks the recursive type's would-be infinite size; no
-        /// extra `Box` is required (clippy `vec_box`). Length is `k`,
-        /// where `k = bounds.len() + 1`.
-        subfunctions: Vec<SMaskTransfer>,
-        /// `k - 1` boundary values dividing `/Domain` into `k`
-        /// subintervals. The i-th subinterval per §7.10.4 step 2 is
-        /// `[x0, b0)`, ..., `[b(k-2), x1]` — a boundary value belongs
-        /// to the subinterval on its right.
-        bounds: Vec<f32>,
-        /// `k` pairs of `(e_lo, e_hi)` that linearly remap each
-        /// subinterval onto the corresponding subfunction's native
-        /// input range. Indexed by subfunction position.
-        encode: Vec<(f32, f32)>,
-        /// `/Domain` as `(x0, x1)`. Inputs outside this range are
-        /// clipped to the nearest endpoint before dispatch.
-        domain: (f32, f32),
-    },
-}
-
-impl SMaskTransfer {
-    /// Evaluate the transfer at `x` clamped to its domain `[0, 1]`.
-    pub(crate) fn eval(&self, x: f32) -> f32 {
-        let x = x.clamp(0.0, 1.0);
-        match self {
-            SMaskTransfer::Identity => x,
-            SMaskTransfer::Type2 { c0, c1, n } => {
-                let p = x.powf(*n);
-                c0 + p * (c1 - c0)
-            }
-            SMaskTransfer::Type0 { samples } => {
-                // §7.10.2 Type-0 sampled: clamp x to [0, 1] (the
-                // domain), encode to sample-index space, linearly
-                // interpolate between the two nearest entries. ~keep
-                let n = samples.len();
-                if n == 0 {
-                    return x;
-                }
-                if n == 1 {
-                    return samples[0];
-                }
-                let pos = x * (n as f32 - 1.0);
-                let lo = pos.floor() as usize;
-                let hi = (lo + 1).min(n - 1);
-                let frac = pos - lo as f32;
-                let v = samples[lo] * (1.0 - frac) + samples[hi] * frac;
-                v.clamp(0.0, 1.0)
-            }
-            SMaskTransfer::Type4 { program } => {
-                // §7.10.5 PostScript calculator. The compiled program
-                // takes one f64 input and emits one f64 output for a
-                // /TR function (1→1 per §11.6.5.2 Table 144). Failure
-                // modes (stack underflow, runtime budget) fall back
-                // to identity rather than panicking; the transfer
-                // function is a rendering-time concern and a malformed
-                // program should not break the page render. ~keep
-                match program.evaluate(&[x as f64]) {
-                    Ok(out) if !out.is_empty() => (out[0] as f32).clamp(0.0, 1.0),
-                    _ => x,
-                }
-            }
-            SMaskTransfer::Type3 {
-                subfunctions,
-                bounds,
-                encode,
-                domain,
-            } => {
-                // §7.10.4 Type 3 stitching. Steps follow the spec:
-                //   1. Clip input to `/Domain` (the outer clamp to
-                //      [0, 1] at the top of `eval` already constrains
-                //      the SMask /TR input to its [0, 1] range; this
-                //      tighter clip enforces the function's own
-                //      declared /Domain).
-                //   2. Find the subinterval index `i` such that
-                //      `b(i-1) <= x < b(i)`, with the convention that
-                //      a boundary value belongs to the subinterval on
-                //      its right and the final subinterval is
-                //      half-open at its upper end (`x >= b(k-2)` →
-                //      `i = k-1`).
-                //   3. Compute the subinterval bounds and linearly
-                //      remap `x` from `[lo_i, hi_i]` to the
-                //      subfunction's native input range
-                //      `[encode_lo_i, encode_hi_i]`.
-                //   4. Evaluate the i-th subfunction at the encoded
-                //      input; the result is the function's output.
-                //
-                // Malformed-input policy: an empty subfunctions vec
-                // (which the parser rejects, but defensively guarded
-                // here) returns the clipped input unchanged. A
-                // zero-width subinterval — possible if a /Bounds entry
-                // equals one of its neighbouring endpoints — degenerates
-                // the linear remap (division by zero); in that case we
-                // use the subfunction's `encode_lo` directly, which is
-                // the only well-defined point in the remap. ~keep
-                let (x0, x1) = *domain;
-                let x_clipped = x.clamp(x0, x1);
-                let k = subfunctions.len();
-                if k == 0 {
-                    return x_clipped;
-                }
-                // Step 2: locate subinterval index via the half-open
-                // convention. `partition_point` returns the count of
-                // bounds strictly ≤ x_clipped; that count IS the
-                // subinterval index because every boundary belongs to
-                // the right subinterval. ~keep
-                let i = bounds.iter().copied().filter(|b| x_clipped >= *b).count().min(k - 1);
-                let lo_i = if i == 0 { x0 } else { bounds[i - 1] };
-                let hi_i = if i == k - 1 { x1 } else { bounds[i] };
-                let (e_lo, e_hi) = encode.get(i).copied().unwrap_or((0.0, 1.0));
-                let encoded = if (hi_i - lo_i).abs() <= f32::EPSILON {
-                    // Zero-width subinterval — use the encode-lo
-                    // endpoint directly. Any input that falls into a
-                    // collapsed subinterval is the boundary point
-                    // itself, so this is the only spec-coherent choice. ~keep
-                    e_lo
-                } else {
-                    e_lo + (x_clipped - lo_i) * (e_hi - e_lo) / (hi_i - lo_i)
-                };
-                subfunctions[i].eval(encoded)
-            }
-        }
-    }
-}
-
-/// Parse a `/SMask /TR` function. Type 0 (sampled), Type 2 (exponential
-/// interpolation), Type 3 (stitching), and Type 4 (PostScript calculator)
-/// are recognised per ISO 32000-1:2008 §7.10. Unrecognised function
-/// types fall to Identity, the spec default for an absent or
-/// unrecognised /TR per §11.4.7.
-fn parse_transfer_function(doc: &PdfDocument, obj: &Object) -> Option<SMaskTransfer> {
-    let _nesting = crate::nesting::NestingGuard::enter()?;
-    // Identity is a Name `/Identity` per Table 109. Anything else
-    // should be a function dictionary. ~keep
-    if let Some("Identity") = obj.as_name() {
-        return Some(SMaskTransfer::Identity);
-    }
-    let dict = obj.as_dict()?;
-    let ft = dict.get("FunctionType").and_then(Object::as_integer)?;
-    match ft {
-        0 => parse_type0_transfer_function(obj, dict).or(Some(SMaskTransfer::Identity)),
-        2 => {
-            let c0 = dict
-                .get("C0")
-                .and_then(|o| o.as_array())
-                .and_then(|a| a.first())
-                .and_then(|v| {
-                    v.as_real()
-                        .map(|r| r as f32)
-                        .or_else(|| v.as_integer().map(|i| i as f32))
-                })
-                .unwrap_or(0.0);
-            let c1 = dict
-                .get("C1")
-                .and_then(|o| o.as_array())
-                .and_then(|a| a.first())
-                .and_then(|v| {
-                    v.as_real()
-                        .map(|r| r as f32)
-                        .or_else(|| v.as_integer().map(|i| i as f32))
-                })
-                .unwrap_or(1.0);
-            let n = dict
-                .get("N")
-                .and_then(|v| {
-                    v.as_real()
-                        .map(|r| r as f32)
-                        .or_else(|| v.as_integer().map(|i| i as f32))
-                })
-                .unwrap_or(1.0);
-            Some(SMaskTransfer::Type2 { c0, c1, n })
-        }
-        3 => parse_type3_transfer_function(doc, dict).or(Some(SMaskTransfer::Identity)),
-        4 => parse_type4_transfer_function(obj).or(Some(SMaskTransfer::Identity)),
-        _ => Some(SMaskTransfer::Identity),
-    }
-}
-
-/// Decode a Type 0 sampled-function stream into a unit-interval lookup
-/// table over the 1-input 1-output domain. Returns `None` for any
-/// shape the SMask /TR contract doesn't accept (multi-input or
-/// multi-output) so the caller can fall back to Identity. Per
-/// §7.10.2:
-///  - `/Domain` is a 2-element array `[lo hi]` defining the input
-///    range; for /TR this is `[0 1]` by construction.
-///  - `/Range` is a 2-element array defining the output range; for
-///    /TR this is `[0 1]` by construction.
-///  - `/Size` is a 1-element array `[N]` — N sample positions.
-///  - `/BitsPerSample` is the bit count per packed sample (1/2/4/8/
-///    12/16/24/32). We accept the canonical 8-bit case the SMask /TR
-///    samples-as-LUT pattern uses; deeper depths fall to None.
-///  - `/Encode` defaults to `[0 Size[0]-1]` and `/Decode` defaults to
-///    `/Range`. We honour the defaults; explicit overrides for /TR
-///    are rare but supported via the standard linear remap.
-fn parse_type0_transfer_function(
-    obj: &Object,
-    dict: &std::collections::HashMap<String, Object>,
-) -> Option<SMaskTransfer> {
-    // Single-input single-output only. /TR per §11.6.5.2 Table 144 is
-    // a 1→1 function; reject anything else so we don't silently
-    // mishandle a malformed N→M sampled function. ~keep
-    let domain_len = dict
-        .get("Domain")
-        .and_then(|o| o.as_array())
-        .map(|a| a.len())
-        .unwrap_or(0);
-    let range_len = dict
-        .get("Range")
-        .and_then(|o| o.as_array())
-        .map(|a| a.len())
-        .unwrap_or(0);
-    if domain_len != 2 || range_len != 2 {
-        return None;
-    }
-    let size_arr = dict.get("Size").and_then(|o| o.as_array())?;
-    if size_arr.len() != 1 {
-        return None;
-    }
-    let size = size_arr.first().and_then(Object::as_integer)? as usize;
-    if size == 0 || size > 65_536 {
-        return None;
-    }
-    let bps = dict.get("BitsPerSample").and_then(Object::as_integer).unwrap_or(8);
-    if bps != 8 {
-        // Only the 8-bit packing is honoured. Other depths land at
-        // Identity to keep the parser simple; a real-world /TR rarely
-        // uses anything other than 8-bit samples. ~keep
-        return None;
-    }
-    let stream_bytes = match obj {
-        Object::Stream { .. } => obj.decode_stream_data().ok()?,
-        _ => return None,
-    };
-    if stream_bytes.len() < size {
-        return None;
-    }
-    // /Decode default = /Range; /Encode default = [0 Size-1]. For the
-    // canonical /TR shape both defaults apply, so the raw sample byte
-    // /255 IS the unit-interval LUT value. ~keep
-    let dec_lo;
-    let dec_hi;
-    if let Some(arr) = dict.get("Decode").and_then(|o| o.as_array()) {
-        if arr.len() != 2 {
-            return None;
-        }
-        dec_lo = obj_to_f32(arr.first()?)?;
-        dec_hi = obj_to_f32(arr.get(1)?)?;
-    } else {
-        let r = dict.get("Range").and_then(|o| o.as_array())?;
-        dec_lo = obj_to_f32(r.first()?)?;
-        dec_hi = obj_to_f32(r.get(1)?)?;
-    }
-    let max_sample_value = 255.0; // bps=8 above ~keep
-    let mut samples: Vec<f32> = Vec::with_capacity(size);
-    for i in 0..size {
-        let raw = stream_bytes[i] as f32;
-        let v = dec_lo + (raw / max_sample_value) * (dec_hi - dec_lo);
-        samples.push(v.clamp(0.0, 1.0));
-    }
-    Some(SMaskTransfer::Type0 { samples })
-}
-
-/// Compile a Type 4 PostScript calculator stream as a transfer
-/// function. The /SMask /TR contract is 1-input 1-output per
-/// §11.6.5.2 Table 144; we route through the existing crate-private
-/// `Program` evaluator which already serves Separation / DeviceN tint
-/// transforms. Returns `None` when the stream isn't a Stream object,
-/// the parse fails (orphan procedure body, unknown operator), or the
-/// program advertises a multi-input/multi-output shape that doesn't
-/// match a transfer function.
-fn parse_type4_transfer_function(obj: &Object) -> Option<SMaskTransfer> {
-    let dict = obj.as_dict()?;
-    let domain_len = dict
-        .get("Domain")
-        .and_then(|o| o.as_array())
-        .map(|a| a.len())
-        .unwrap_or(0);
-    let range_len = dict
-        .get("Range")
-        .and_then(|o| o.as_array())
-        .map(|a| a.len())
-        .unwrap_or(0);
-    // §7.10.5: Type 4 requires Domain and Range. /TR is 1→1. ~keep
-    if domain_len != 2 || range_len != 2 {
-        return None;
-    }
-    let stream_bytes = match obj {
-        Object::Stream { .. } => obj.decode_stream_data().ok()?,
-        _ => return None,
-    };
-    let program = crate::functions::Program::compile(&stream_bytes).ok()?;
-    Some(SMaskTransfer::Type4 { program })
-}
-
-/// Parse a Type 3 stitching function (§7.10.4) as a transfer function.
-/// A stitching function combines `k` subfunctions over disjoint
-/// subintervals of `/Domain`, dispatching the input through whichever
-/// subfunction's subinterval contains it after a linear remap. The
-/// SMask /TR contract is 1-input 1-output (§11.6.5.2 Table 144), so
-/// the outer function's `/Domain` is a 2-element array and each
-/// subfunction must itself parse as a 1-input 1-output transfer.
-///
-/// Required entries per Table 39:
-///  - `/Domain [x0 x1]` — 2-element array.
-///  - `/Functions [f0 ... f(k-1)]` — array of `k` subfunctions, each
-///    parsed recursively (any type the dispatcher accepts is valid).
-///  - `/Bounds [b0 ... b(k-2)]` — `k - 1` boundary values dividing
-///    `/Domain` into `k` subintervals; per §7.10.4 the spec requires
-///    `x0 < b0 < b1 < ... < b(k-2) < x1`. We do NOT enforce strict
-///    monotonicity here: a zero-width subinterval (e.g. `b(j-1) ==
-///    b(j)`, or a boundary equal to an endpoint) is malformed but
-///    spec-permitted; the `eval` arm handles the zero-width case by
-///    using the subfunction's `encode_lo` directly.
-///  - `/Encode [e0_lo e0_hi ... e(k-1)_lo e(k-1)_hi]` — `2k` values
-///    mapping each subinterval to its subfunction's native input range.
-///
-/// Returns `None` for any shape the /TR contract rejects:
-/// multi-input outer function, mismatched `/Bounds` or `/Encode`
-/// arity, a subfunction that fails to parse, or zero subfunctions.
-/// The caller falls back to Identity on `None`.
-fn parse_type3_transfer_function(
-    doc: &PdfDocument,
-    dict: &std::collections::HashMap<String, Object>,
-) -> Option<SMaskTransfer> {
-    // Outer /Domain must be 1-input (2 values) for a /TR function. ~keep
-    let domain_arr = dict.get("Domain").and_then(|o| o.as_array())?;
-    if domain_arr.len() != 2 {
-        return None;
-    }
-    let x0 = obj_to_f32(domain_arr.first()?)?;
-    let x1 = obj_to_f32(domain_arr.get(1)?)?;
-
-    // /Functions — recursively parse each subfunction. Subfunctions
-    // can be indirect refs so we resolve before recursing. ~keep
-    let funcs_arr = dict.get("Functions").and_then(|o| o.as_array())?;
-    if funcs_arr.is_empty() {
-        return None;
-    }
-    let k = funcs_arr.len();
-    let mut subfunctions: Vec<SMaskTransfer> = Vec::with_capacity(k);
-    for f in funcs_arr {
-        let resolved = doc.resolve_object(f).ok()?;
-        let parsed = parse_transfer_function(doc, &resolved)?;
-        subfunctions.push(parsed);
-    }
-
-    // /Bounds — k-1 entries. ~keep
-    let bounds_arr = dict.get("Bounds").and_then(|o| o.as_array())?;
-    if bounds_arr.len() != k - 1 {
-        return None;
-    }
-    let mut bounds: Vec<f32> = Vec::with_capacity(k - 1);
-    for b in bounds_arr {
-        bounds.push(obj_to_f32(b)?);
-    }
-
-    // /Encode — 2k entries (k pairs of (lo, hi)). ~keep
-    let encode_arr = dict.get("Encode").and_then(|o| o.as_array())?;
-    if encode_arr.len() != 2 * k {
-        return None;
-    }
-    let mut encode: Vec<(f32, f32)> = Vec::with_capacity(k);
-    for i in 0..k {
-        let lo = obj_to_f32(encode_arr.get(2 * i)?)?;
-        let hi = obj_to_f32(encode_arr.get(2 * i + 1)?)?;
-        encode.push((lo, hi));
-    }
-
-    Some(SMaskTransfer::Type3 {
-        subfunctions,
-        bounds,
-        encode,
-        domain: (x0, x1),
-    })
-}
-
-fn obj_to_f32(o: &Object) -> Option<f32> {
-    o.as_real()
-        .map(|r| r as f32)
-        .or_else(|| o.as_integer().map(|i| i as f32))
-}
-
-/// Evaluate a /BC backdrop colour whose component count is 5 or more,
-/// against the Form XObject's /Group /CS = /DeviceN (or /NChannel).
-/// Returns the RGB byte triple after the DeviceN tint transform runs
-/// and the alternate-space result projects to RGB.
-///
-/// Per ISO 32000-1:2008 §11.6.5.2 Table 144 + §8.6.6.5 (DeviceN colour
-/// spaces): the BC entry consists of `n` numbers (one per group CS
-/// component), and the renderer must evaluate the group's tint
-/// transform to project the BC tints into the alternate colour space
-/// before any further conversion.
-///
-/// Returns `None` when:
-///  - the Form has no /Group dict, or
-///  - the Group has no /CS entry, or
-///  - the CS is not a /DeviceN array, or
-///  - the tint transform evaluator fails to produce a result.
-fn evaluate_devicen_bc_to_rgb(
-    form_dict: &std::collections::HashMap<String, Object>,
-    bc: &[f32],
-    doc: &PdfDocument,
-) -> Option<(u8, u8, u8)> {
-    let group_obj = form_dict.get("Group")?;
-    let group_resolved = doc.resolve_object(group_obj).ok()?;
-    let group_dict = group_resolved.as_dict()?;
-    let cs_obj = group_dict.get("CS")?;
-    let cs_resolved = doc.resolve_object(cs_obj).ok()?;
-    let cs_arr = match &cs_resolved {
-        Object::Array(arr) => arr,
-        _ => return None,
-    };
-    let type_name = cs_arr.first().and_then(|o| o.as_name())?;
-    if type_name != "DeviceN" && type_name != "NChannel" {
-        return None;
-    }
-    let alt_cs_obj = cs_arr.get(2)?;
-    let func_obj = cs_arr.get(3)?;
-    let func_resolved = doc.resolve_object(func_obj).ok()?;
-    let func_dict = func_resolved.as_dict()?;
-
-    let altspace_values: Vec<f32> = evaluate_bc_tint_function(doc, &func_resolved, func_dict, bc)?;
-
-    // Resolve the alternate space (Name → fast path, Array → typed
-    // closed-form projection per §8.6.5.2-5 / §8.6.5.5). ~keep
-    let alt_resolved = doc.resolve_object(alt_cs_obj).ok()?;
-    let (r, g, b) = project_bc_altspace_to_rgb(doc, &alt_resolved, &altspace_values)?;
-
-    Some((
-        (r.clamp(0.0, 1.0) * 255.0).round() as u8,
-        (g.clamp(0.0, 1.0) * 255.0).round() as u8,
-        (b.clamp(0.0, 1.0) * 255.0).round() as u8,
-    ))
-}
-
-/// Evaluate a DeviceN tint-transform function for /BC backdrop
-/// resolution, dispatching across PDF function types 0/2/3/4.
-///
-/// Per ISO 32000-1:2008 §7.10:
-///  - **Type 0** (sampled, §7.10.2) — n-dimensional sampled function;
-///    evaluated by N-linear interpolation of the surrounding 2^n
-///    nearest samples in the packed CLUT stream.
-///  - **Type 2** (exponential, §7.10.3) — 1→m; only `bc[0]` reaches the
-///    function (Type 2 inputs are scalar by spec).
-///  - **Type 3** (stitching, §7.10.4) — 1→m; only `bc[0]` reaches the
-///    outer function; the per-subinterval dispatch recurses into any
-///    subfunction type the parser accepts.
-///  - **Type 4** (PostScript calculator, §7.10.5) — n→m via the
-///    crate-private `Program` evaluator.
-fn evaluate_bc_tint_function(
-    doc: &PdfDocument,
-    func_resolved: &Object,
-    func_dict: &std::collections::HashMap<String, Object>,
-    bc: &[f32],
-) -> Option<Vec<f32>> {
-    let _nesting = crate::nesting::NestingGuard::enter()?;
-    let func_type = func_dict.get("FunctionType").and_then(Object::as_integer)?;
-    match func_type {
-        0 => evaluate_type0_multi(func_resolved, func_dict, bc),
-        2 => Some(evaluate_type2_multi(func_dict, bc.first().copied().unwrap_or(0.0))),
-        3 => evaluate_type3_multi(doc, func_dict, bc.first().copied().unwrap_or(0.0)),
-        4 => {
-            let bytes = match func_resolved {
-                Object::Stream { .. } => func_resolved.decode_stream_data().ok()?,
-                _ => return None,
-            };
-            let program = crate::functions::Program::compile(&bytes).ok()?;
-            let inputs: Vec<f64> = bc.iter().map(|&v| v as f64).collect();
-            let result = program.evaluate(&inputs).ok()?;
-            Some(result.into_iter().map(|v| v as f32).collect())
-        }
-        _ => None,
-    }
-}
-
-/// Evaluate a Type 2 (exponential interpolation) function with scalar
-/// input `x`, returning the per-output samples per §7.10.3:
-/// `y_j = C0_j + x^N · (C1_j - C0_j)`.
-fn evaluate_type2_multi(dict: &std::collections::HashMap<String, Object>, x: f32) -> Vec<f32> {
-    let n_pow = dict
-        .get("N")
-        .and_then(|o| o.as_real().or_else(|| o.as_integer().map(|i| i as f64)))
-        .unwrap_or(1.0) as f32;
-    let c0 = dict.get("C0").and_then(|o| o.as_array());
-    let c1 = dict.get("C1").and_then(|o| o.as_array());
-    let len = c0.map(|a| a.len()).max(c1.map(|a| a.len())).unwrap_or(1);
-    let x_pow = if n_pow == 1.0 { x } else { x.powf(n_pow) };
-    let mut out = Vec::with_capacity(len);
-    for j in 0..len {
-        let c0j = c0.and_then(|a| a.get(j)).and_then(obj_to_f32).unwrap_or(0.0);
-        let c1j = c1.and_then(|a| a.get(j)).and_then(obj_to_f32).unwrap_or(1.0);
-        out.push(c0j + x_pow * (c1j - c0j));
-    }
-    out
-}
-
-/// Evaluate a Type 3 (stitching) function with scalar input `x` per
-/// §7.10.4. Recursively evaluates the subfunction containing `x` and
-/// returns its per-output samples. Subfunctions can be any function
-/// type the dispatcher accepts (Type 0/2/3/4); cyclic Type 3 ⊃ Type 3
-/// chains are unusual but spec-legal and supported via the recursive
-/// call back into `evaluate_bc_tint_function`.
-fn evaluate_type3_multi(
-    doc: &PdfDocument,
-    dict: &std::collections::HashMap<String, Object>,
-    x: f32,
-) -> Option<Vec<f32>> {
-    let domain_arr = dict.get("Domain").and_then(|o| o.as_array())?;
-    if domain_arr.len() != 2 {
-        return None;
-    }
-    let x0 = obj_to_f32(domain_arr.first()?)?;
-    let x1 = obj_to_f32(domain_arr.get(1)?)?;
-
-    let funcs_arr = dict.get("Functions").and_then(|o| o.as_array())?;
-    if funcs_arr.is_empty() {
-        return None;
-    }
-    let k = funcs_arr.len();
-
-    let bounds_arr = dict.get("Bounds").and_then(|o| o.as_array())?;
-    if bounds_arr.len() != k - 1 {
-        return None;
-    }
-    let mut bounds: Vec<f32> = Vec::with_capacity(k - 1);
-    for b in bounds_arr {
-        bounds.push(obj_to_f32(b)?);
-    }
-
-    let encode_arr = dict.get("Encode").and_then(|o| o.as_array())?;
-    if encode_arr.len() != 2 * k {
-        return None;
-    }
-
-    let x_clipped = x.clamp(x0, x1);
-    let i = bounds.iter().copied().filter(|b| x_clipped >= *b).count().min(k - 1);
-    let lo_i = if i == 0 { x0 } else { bounds[i - 1] };
-    let hi_i = if i == k - 1 { x1 } else { bounds[i] };
-    let e_lo = obj_to_f32(encode_arr.get(2 * i)?)?;
-    let e_hi = obj_to_f32(encode_arr.get(2 * i + 1)?)?;
-    let encoded = if (hi_i - lo_i).abs() <= f32::EPSILON {
-        e_lo
-    } else {
-        e_lo + (x_clipped - lo_i) * (e_hi - e_lo) / (hi_i - lo_i)
-    };
-
-    let sub_obj = funcs_arr.get(i)?;
-    let sub_resolved = doc.resolve_object(sub_obj).ok()?;
-    let sub_dict = sub_resolved.as_dict()?;
-    evaluate_bc_tint_function(doc, &sub_resolved, sub_dict, &[encoded])
-}
-
-/// Cap on the number of sampled-function input dimensions we'll evaluate.
-/// Real-world DeviceN colorant counts top out around 8 (the same ceiling
-/// `resolution/color.rs` applies to its own Type 0 evaluator); `2^8 = 256`
-/// corner samples per evaluation keeps multilinear interpolation cheap while
-/// still covering every DeviceN tint transform seen in practice. A `/Domain`
-/// array longer than this is rejected rather than looping `2^N` corners for
-/// an attacker-controlled `N` — the `/Size` and stream-length guards do not
-/// bound `N` on their own, because an all-ones `/Size` makes a one-byte
-/// sample stream satisfy them at any dimension count, and at `N >= 64` the
-/// `1usize << N` corner count overflows outright.
-const MAX_SAMPLED_FUNCTION_DIMS: usize = 8;
-
-/// Evaluates a PDF function at one point of its domain (§7.10): types 0, 2 and 3. Type 4 returns
-/// `None`, leaving the caller's fallback. `depth` bounds stitching recursion.
-fn evaluate_pdf_function_at(doc: &PdfDocument, func: &Object, t: f32, depth: u8) -> Option<Vec<f32>> {
-    const MAX_FUNCTION_DEPTH: u8 = 8;
-    if depth > MAX_FUNCTION_DEPTH {
-        return None;
-    }
-    let dict = func.as_dict()?;
-    let function_type = dict.get("FunctionType").and_then(|o| o.as_integer())?;
-    let numbers = |key: &str| -> Option<Vec<f32>> {
-        dict.get(key)
-            .and_then(|o| o.as_array())
-            .map(|array| array.iter().map(|o| obj_to_f32(o).unwrap_or(0.0)).collect())
-    };
-    let domain = numbers("Domain").unwrap_or_else(|| vec![0.0, 1.0]);
-    let d0 = domain.first().copied().unwrap_or(0.0);
-    let d1 = domain.get(1).copied().unwrap_or(1.0);
-    let t = t.clamp(d0.min(d1), d0.max(d1));
-
-    match function_type {
-        0 => evaluate_type0_multi(func, dict, &[t]),
-        // Table 40: y_j = C0_j + x^N (C1_j - C0_j) with x the input itself, not its position
-        // within /Domain.
-        2 => {
-            let c0 = numbers("C0").unwrap_or_else(|| vec![0.0]);
-            let c1 = numbers("C1").unwrap_or_else(|| vec![1.0]);
-            let exponent = dict.get("N").and_then(obj_to_f32).unwrap_or(1.0);
-            let k = t.powf(exponent);
-            let range = numbers("Range").filter(|range| range.len() >= 2 && range.len() % 2 == 0);
-            Some(
-                c0.iter()
-                    .zip(c1.iter())
-                    .enumerate()
-                    .map(|(j, (a, b))| {
-                        let value = a + k * (b - a);
-                        match range
-                            .as_ref()
-                            .and_then(|range| Some((*range.get(2 * j)?, *range.get(2 * j + 1)?)))
-                        {
-                            Some((low, high)) if low <= high => value.clamp(low, high),
-                            _ => value,
-                        }
-                    })
-                    .collect(),
-            )
-        }
-        // §7.10.4: /Bounds partitions /Domain; the sub-domain holding t is remapped onto the
-        // matching /Encode pair before its sub-function is evaluated.
-        3 => {
-            let functions = dict.get("Functions").and_then(|o| o.as_array())?;
-            if functions.is_empty() {
-                return None;
-            }
-            let bounds = numbers("Bounds").unwrap_or_default();
-            if bounds.len() + 1 != functions.len() {
-                return None;
-            }
-            let encode = numbers("Encode").unwrap_or_default();
-            let k = bounds
-                .iter()
-                .position(|b| t < *b)
-                .unwrap_or(functions.len() - 1)
-                .min(functions.len() - 1);
-            let lo = if k == 0 { d0 } else { bounds[k - 1] };
-            let hi = if k >= bounds.len() { d1 } else { bounds[k] };
-            let e0 = encode.get(2 * k).copied().unwrap_or(0.0);
-            let e1 = encode.get(2 * k + 1).copied().unwrap_or(1.0);
-            let span = hi - lo;
-            let u = if span.abs() < f32::EPSILON {
-                e0
-            } else {
-                e0 + (t - lo) * (e1 - e0) / span
-            };
-            let sub = doc.resolve_object(functions.get(k)?).ok()?;
-            evaluate_pdf_function_at(doc, &sub, u, depth + 1)
-        }
-        _ => None,
-    }
-}
-
-/// Gradient stops for a shading's sampled colour ramp. `None` (a missing or unsupported
-/// `/Function`) falls back to black-to-white so an unreadable shading still paints.
-fn shading_gradient_stops(
-    resolved: Option<Vec<(f32, (f32, f32, f32, f32))>>,
-    fill_alpha: f32,
-) -> Vec<tiny_skia::GradientStop> {
-    let ramp = match resolved {
-        Some(ramp) if ramp.len() >= 2 => ramp,
-        _ => vec![(0.0, (0.0, 0.0, 0.0, fill_alpha)), (1.0, (1.0, 1.0, 1.0, fill_alpha))],
-    };
-    ramp.into_iter()
-        .map(|(t, (r, g, b, a))| {
-            tiny_skia::GradientStop::new(
-                t,
-                tiny_skia::Color::from_rgba(r, g, b, a).unwrap_or(tiny_skia::Color::BLACK),
-            )
-        })
-        .collect()
-}
-
-/// Evaluate a Type 0 (sampled) function with n-dimensional input `bc`
-/// per §7.10.2.
-///
-/// The sampled function is stored as a packed stream of m·∏Size_i
-/// samples; each sample is a `BitsPerSample`-bit unsigned value laid
-/// out in row-major order with input dimension 0 varying fastest. We
-/// linearly remap each input via `Encode` to a continuous sample index,
-/// then n-linearly interpolate among the 2^n surrounding integer-grid
-/// samples and finally remap the per-output samples through `Decode`
-/// into the function's output range.
-///
-/// Returns `None` for any shape the evaluator cannot satisfy: missing
-/// /Size or /Range, /BitsPerSample outside the canonical 8-bit case
-/// (other depths are spec-legal but rare for tint transforms; rejecting
-/// the call lets the caller report unsupported), input arity mismatch,
-/// more input dimensions than [`MAX_SAMPLED_FUNCTION_DIMS`], stream too
-/// short, or any malformed array.
-fn evaluate_type0_multi(
-    obj: &Object,
-    dict: &std::collections::HashMap<String, Object>,
-    bc: &[f32],
-) -> Option<Vec<f32>> {
-    let domain_arr = dict.get("Domain").and_then(|o| o.as_array())?;
-    let range_arr = dict.get("Range").and_then(|o| o.as_array())?;
-    if domain_arr.len() % 2 != 0 || range_arr.len() % 2 != 0 {
-        return None;
-    }
-    let n_in = domain_arr.len() / 2;
-    let n_out = range_arr.len() / 2;
-    if n_in == 0 || n_out == 0 || bc.len() < n_in || n_in > MAX_SAMPLED_FUNCTION_DIMS {
-        return None;
-    }
-
-    // `clamp` panics on reversed or NaN bounds, and both arrays come from the document.
-    for [lo, hi] in domain_arr.as_chunks::<2>().0.iter().chain(range_arr.as_chunks::<2>().0) {
-        let (lo, hi) = (obj_to_f32(lo)?, obj_to_f32(hi)?);
-        if lo.partial_cmp(&hi).is_none_or(|order| order.is_gt()) {
-            return None;
-        }
-    }
-
-    let size_arr = dict.get("Size").and_then(|o| o.as_array())?;
-    if size_arr.len() != n_in {
-        return None;
-    }
-    let mut sizes: Vec<usize> = Vec::with_capacity(n_in);
-    let mut total_samples: usize = 1;
-    for s in size_arr {
-        let v = s.as_integer()? as usize;
-        if v == 0 {
-            return None;
-        }
-        sizes.push(v);
-        total_samples = total_samples.checked_mul(v)?;
-    }
-    total_samples = total_samples.checked_mul(n_out)?;
-
-    let bps = dict.get("BitsPerSample").and_then(Object::as_integer).unwrap_or(8);
-    if bps != 8 {
-        // §7.10.2 admits 1/2/4/8/12/16/24/32. We accept the canonical
-        // 8-bit case used by every tint-transform PDF observed in the
-        // wild. Wider depths fall through to None so the caller can
-        // record the unsupported case (currently the only consumer is
-        // /BC, which records via parent dispatch). ~keep
-        return None;
-    }
-    let max_sample = 255.0_f32;
-
-    let bytes = match obj {
-        Object::Stream { .. } => obj.decode_stream_data().ok()?,
-        _ => return None,
-    };
-    if bytes.len() < total_samples {
-        return None;
-    }
-
-    // Encode: linearly remap each domain input to a continuous index
-    // in `[0, Size_i - 1]`. Defaults to `[0 Size_i - 1]` per spec. ~keep
-    let encode_arr = dict.get("Encode").and_then(|o| o.as_array());
-    let mut encoded_idx: Vec<f32> = Vec::with_capacity(n_in);
-    for i in 0..n_in {
-        let d_lo = obj_to_f32(domain_arr.get(2 * i)?)?;
-        let d_hi = obj_to_f32(domain_arr.get(2 * i + 1)?)?;
-        let (e_lo, e_hi) = if let Some(arr) = encode_arr {
-            if arr.len() == 2 * n_in {
-                (obj_to_f32(arr.get(2 * i)?)?, obj_to_f32(arr.get(2 * i + 1)?)?)
-            } else {
-                (0.0, (sizes[i] - 1) as f32)
-            }
-        } else {
-            (0.0, (sizes[i] - 1) as f32)
-        };
-        let x = bc[i].clamp(d_lo, d_hi);
-        let mapped = if (d_hi - d_lo).abs() <= f32::EPSILON {
-            e_lo
-        } else {
-            e_lo + (x - d_lo) * (e_hi - e_lo) / (d_hi - d_lo)
-        };
-        let clamped = mapped.clamp(0.0, (sizes[i] - 1) as f32);
-        encoded_idx.push(clamped);
-    }
-
-    // N-linear interpolation among the 2^n surrounding integer-grid
-    // points. `lo_i` is the floor index per dimension, `frac_i` is the
-    // fractional offset toward the next grid point. ~keep
-    let mut lo: Vec<usize> = Vec::with_capacity(n_in);
-    let mut frac: Vec<f32> = Vec::with_capacity(n_in);
-    for i in 0..n_in {
-        let v = encoded_idx[i];
-        let lo_i = (v.floor() as isize).max(0) as usize;
-        let lo_i = lo_i.min(sizes[i] - 1);
-        let f_i = if lo_i + 1 >= sizes[i] { 0.0 } else { v - lo_i as f32 };
-        lo.push(lo_i);
-        frac.push(f_i);
-    }
-
-    // Stride per dimension. Dimension 0 varies fastest: stride[0] = n_out,
-    // stride[i] = stride[i-1] * sizes[i-1]. ~keep
-    let mut strides: Vec<usize> = Vec::with_capacity(n_in);
-    let mut acc = n_out;
-    for size in &sizes {
-        strides.push(acc);
-        acc = acc.checked_mul(*size)?;
-    }
-
-    // Decode: per-output `[lo hi]` mapping the [0, 255] sample byte to
-    // the function's output range. Defaults to `Range`. ~keep
-    let decode_arr = dict.get("Decode").and_then(|o| o.as_array());
-
-    let mut out = Vec::with_capacity(n_out);
-    let combinations = 1usize << n_in;
-    for j in 0..n_out {
-        let (d_lo, d_hi) = if let Some(arr) = decode_arr {
-            if arr.len() == 2 * n_out {
-                (obj_to_f32(arr.get(2 * j)?)?, obj_to_f32(arr.get(2 * j + 1)?)?)
-            } else {
-                (
-                    obj_to_f32(range_arr.get(2 * j)?)?,
-                    obj_to_f32(range_arr.get(2 * j + 1)?)?,
-                )
-            }
-        } else {
-            (
-                obj_to_f32(range_arr.get(2 * j)?)?,
-                obj_to_f32(range_arr.get(2 * j + 1)?)?,
-            )
-        };
-        let r_lo = obj_to_f32(range_arr.get(2 * j)?)?;
-        let r_hi = obj_to_f32(range_arr.get(2 * j + 1)?)?;
-
-        let mut accum = 0.0_f32;
-        for c in 0..combinations {
-            // For each combination of {lo, lo+1} across the n_in dims,
-            // compute the offset into the packed stream and the
-            // multi-linear weight (product of per-dim weights). ~keep
-            let mut offset = j;
-            let mut weight = 1.0_f32;
-            for i in 0..n_in {
-                let upper = (c >> i) & 1 == 1;
-                let idx_i = if upper { (lo[i] + 1).min(sizes[i] - 1) } else { lo[i] };
-                offset += idx_i * strides[i];
-                let w_i = if upper { frac[i] } else { 1.0 - frac[i] };
-                weight *= w_i;
-            }
-            let raw = bytes[offset] as f32;
-            let decoded = d_lo + (raw / max_sample) * (d_hi - d_lo);
-            accum += weight * decoded;
-        }
-        out.push(accum.clamp(r_lo, r_hi));
-    }
-    Some(out)
-}
-
-/// Project a DeviceN /BC alternate-space tuple into RGB per §8.6.5.
-///
-/// Supports `DeviceGray` / `DeviceRGB` / `DeviceCMYK` (Name forms and
-/// short names), `[/CalGray <<dict>>]`, `[/CalRGB <<dict>>]`,
-/// `[/Lab <<dict>>]`, and `[/ICCBased <stream>]` of any N. Cal* and
-/// Lab use closed-form §8.6.5.2-4 projections; ICCBased delegates to
-/// the linked CMM (lcms2 or qcms) — when no CMM is linked in we fall
-/// back to the embedded `/Alternate` colour space recursively, per
-/// §8.6.5.5.
-fn project_bc_altspace_to_rgb(doc: &PdfDocument, alt_resolved: &Object, values: &[f32]) -> Option<(f32, f32, f32)> {
-    project_bc_altspace_to_rgb_at(doc, alt_resolved, values, 0)
-}
-
-/// Deepest chain of ICCBased `/Alternate` spaces followed before giving up; a
-/// profile whose alternate leads back to itself would otherwise recurse forever.
-const MAX_ALTERNATE_DEPTH: u8 = 8;
-
-fn project_bc_altspace_to_rgb_at(
-    doc: &PdfDocument,
-    alt_resolved: &Object,
-    values: &[f32],
-    depth: u8,
-) -> Option<(f32, f32, f32)> {
-    if depth > MAX_ALTERNATE_DEPTH {
-        return None;
-    }
-    if let Some(name) = alt_resolved.as_name() {
-        return match name {
-            "DeviceCMYK" | "CMYK" if values.len() >= 4 => Some(cmyk_to_rgb(values[0], values[1], values[2], values[3])),
-            "DeviceRGB" | "RGB" if values.len() >= 3 => Some((values[0], values[1], values[2])),
-            "DeviceGray" | "G" if !values.is_empty() => {
-                let v = values[0];
-                Some((v, v, v))
-            }
-            _ => None,
-        };
-    }
-
-    let arr = match alt_resolved {
-        Object::Array(a) => a,
-        _ => return None,
-    };
-    let family = arr.first().and_then(|o| o.as_name())?;
-    match family {
-        "DeviceCMYK" | "CMYK" if values.len() >= 4 => Some(cmyk_to_rgb(values[0], values[1], values[2], values[3])),
-        "DeviceRGB" | "RGB" if values.len() >= 3 => Some((values[0], values[1], values[2])),
-        "DeviceGray" | "G" if !values.is_empty() => {
-            let v = values[0];
-            Some((v, v, v))
-        }
-        "CalGray" => project_cal_gray_to_rgb(arr.get(1)?, values),
-        "CalRGB" => project_cal_rgb_to_rgb(arr.get(1)?, values),
-        "Lab" => project_lab_to_rgb(arr.get(1)?, values),
-        "ICCBased" => {
-            let stream_obj = arr.get(1)?;
-            let stream_resolved = doc.resolve_object(stream_obj).ok()?;
-            project_iccbased_to_rgb(doc, stream_obj.as_reference(), &stream_resolved, values, depth + 1)
-        }
-        _ => None,
-    }
-}
-
-/// §8.6.5.2 CalGray → linear XYZ → sRGB. The /Gamma exponent applies
-/// to the input value; the result is multiplied by /WhitePoint and
-/// then converted to sRGB through the standard D65 sRGB transform.
-fn project_cal_gray_to_rgb(dict_obj: &Object, values: &[f32]) -> Option<(f32, f32, f32)> {
-    let dict = dict_obj.as_dict()?;
-    let g = values.first().copied().unwrap_or(0.0).clamp(0.0, 1.0);
-    let gamma = dict
-        .get("Gamma")
-        .and_then(|o| o.as_real().or_else(|| o.as_integer().map(|i| i as f64)))
-        .unwrap_or(1.0) as f32;
-    let wp = read_whitepoint(dict);
-
-    // §8.6.5.2: A_g = a^gamma; X = X_w · A_g; Y = Y_w · A_g; Z = Z_w · A_g. ~keep
-    let a_g = g.powf(gamma);
-    let x = wp.0 * a_g;
-    let y = wp.1 * a_g;
-    let z = wp.2 * a_g;
-    Some(xyz_to_srgb(x, y, z))
-}
-
-/// Parse a Cal* / Lab `/WhitePoint` entry, defaulting to D65
-/// (0.9505, 1.0, 1.0890) per the standard sRGB / Cal* convention when
-/// the entry is missing or malformed.
-fn read_whitepoint(dict: &std::collections::HashMap<String, Object>) -> (f32, f32, f32) {
-    let arr = match dict.get("WhitePoint").and_then(|o| o.as_array()) {
-        Some(a) if a.len() == 3 => a,
-        _ => return (0.9505, 1.0, 1.0890),
-    };
-    let xw = obj_to_f32(&arr[0]).unwrap_or(0.9505);
-    let yw = obj_to_f32(&arr[1]).unwrap_or(1.0);
-    let zw = obj_to_f32(&arr[2]).unwrap_or(1.0890);
-    (xw, yw, zw)
-}
-
-/// §8.6.5.3 CalRGB → linear XYZ → sRGB. Per-channel /Gamma applied to
-/// the per-channel input, then the /Matrix multiplies the gamma-applied
-/// tuple into linear XYZ; XYZ → sRGB closes the chain.
-fn project_cal_rgb_to_rgb(dict_obj: &Object, values: &[f32]) -> Option<(f32, f32, f32)> {
-    let dict = dict_obj.as_dict()?;
-    if values.len() < 3 {
-        return None;
-    }
-    let a = values[0].clamp(0.0, 1.0);
-    let b = values[1].clamp(0.0, 1.0);
-    let c = values[2].clamp(0.0, 1.0);
-    let (g_r, g_g, g_b) = match dict.get("Gamma").and_then(|o| o.as_array()) {
-        Some(arr) if arr.len() == 3 => (
-            obj_to_f32(&arr[0]).unwrap_or(1.0),
-            obj_to_f32(&arr[1]).unwrap_or(1.0),
-            obj_to_f32(&arr[2]).unwrap_or(1.0),
-        ),
-        _ => (1.0_f32, 1.0_f32, 1.0_f32),
-    };
-    let mat = match dict.get("Matrix").and_then(|o| o.as_array()) {
-        Some(arr) if arr.len() == 9 => {
-            let mut m = [0.0_f32; 9];
-            for (i, slot) in m.iter_mut().enumerate() {
-                *slot = obj_to_f32(&arr[i]).unwrap_or(0.0);
-            }
-            m
-        }
-        _ => [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
-    };
-
-    // §8.6.5.3: A = a^g_a, B = b^g_b, C = c^g_c; XYZ = Matrix · (A B C)^T.
-    // The matrix is stored column-major per spec (Table 64): the first
-    // three entries are the X column [X_a, Y_a, Z_a], the next three
-    // are the Y column, the last three are the Z column. ~keep
-    let a_p = a.powf(g_r);
-    let b_p = b.powf(g_g);
-    let c_p = c.powf(g_b);
-    let x = mat[0] * a_p + mat[3] * b_p + mat[6] * c_p;
-    let y = mat[1] * a_p + mat[4] * b_p + mat[7] * c_p;
-    let z = mat[2] * a_p + mat[5] * b_p + mat[8] * c_p;
-    Some(xyz_to_srgb(x, y, z))
-}
-
-/// §8.6.5.4 Lab → XYZ → sRGB via the standard CIELab inverse. The
-/// dictionary's /WhitePoint sets the reference white; the function
-/// `f^-1(t) = t^3 if t > 6/29, else 3·(6/29)^2·(t - 4/29)`.
-pub(crate) fn project_lab_to_rgb(dict_obj: &Object, values: &[f32]) -> Option<(f32, f32, f32)> {
-    let dict = dict_obj.as_dict()?;
-    if values.len() < 3 {
-        return None;
-    }
-    let l = values[0];
-    let a = values[1];
-    let b = values[2];
-
-    let wp = read_whitepoint(dict);
-
-    // §8.6.5.4: M = (L* + 16) / 116; L_X = M + a*/500; L_Z = M - b*/200. ~keep
-    let m = (l + 16.0) / 116.0;
-    let l_x = m + a / 500.0;
-    let l_z = m - b / 200.0;
-
-    fn inv_f(t: f32) -> f32 {
-        let cutoff = 6.0_f32 / 29.0;
-        if t > cutoff {
-            t * t * t
-        } else {
-            3.0 * cutoff * cutoff * (t - 4.0 / 29.0)
-        }
-    }
-
-    let x = wp.0 * inv_f(l_x);
-    let y = wp.1 * inv_f(m);
-    let z = wp.2 * inv_f(l_z);
-    Some(xyz_to_srgb(x, y, z))
-}
-
-/// Linear XYZ → sRGB via the standard ITU-R BT.709 / sRGB primaries
-/// matrix and the §IEC 61966-2-1 piecewise transfer function. Inputs
-/// are CIE XYZ tristimulus values normalised so Y_white = 1.
-pub(crate) fn xyz_to_srgb(x: f32, y: f32, z: f32) -> (f32, f32, f32) {
-    // sRGB primaries matrix (D65 reference). The PDF Cal* /Lab specs
-    // express XYZ tristimulus values; sRGB is the canonical output. ~keep
-    let r = 3.2404542 * x - 1.5371385 * y - 0.4985314 * z;
-    let g = -0.969_266 * x + 1.8760108 * y + 0.041_556 * z;
-    let b = 0.0556434 * x - 0.2040259 * y + 1.0572252 * z;
-    fn gamma_compress(u: f32) -> f32 {
-        let u = u.clamp(0.0, 1.0);
-        if u <= 0.0031308 {
-            12.92 * u
-        } else {
-            1.055 * u.powf(1.0 / 2.4) - 0.055
-        }
-    }
-    (gamma_compress(r), gamma_compress(g), gamma_compress(b))
-}
-
-/// §8.6.5.5 ICCBased projection. Under a linked CMM (lcms2 or qcms),
-/// build a source-profile → sRGB transform and apply it. Without a
-/// linked CMM, fall back to the embedded `/Alternate` space and
-/// recurse. Without a /Alternate, fall back to the device family
-/// inferred from the stream's /N (DeviceGray for N=1, DeviceRGB for
-/// N=3, DeviceCMYK for N=4) per §8.6.5.5.
-fn project_iccbased_to_rgb(
-    doc: &PdfDocument,
-    stream_ref: Option<ObjectRef>,
-    stream_resolved: &Object,
-    values: &[f32],
-    depth: u8,
-) -> Option<(f32, f32, f32)> {
-    let dict = stream_resolved.as_dict()?;
-    let n = dict.get("N").and_then(|o| o.as_integer()).unwrap_or(3);
-
-    let build = || {
-        let bytes = stream_resolved.decode_stream_data().ok()?;
-        let profile = crate::color::IccProfile::parse(bytes, n.clamp(0, 255) as u8)?;
-        Some(crate::color::Transform::new_srgb_target(
-            std::sync::Arc::new(profile),
-            crate::color::RenderingIntent::default(),
-        ))
-    };
-    let transform = match stream_ref {
-        Some(reference) => doc.icc_projection_transform(reference, n, build),
-        None => build().map(std::sync::Arc::new),
-    };
-    if let Some(transform) = transform
-        && transform.has_cmm()
-    {
-        match n {
-            4 if values.len() >= 4 => {
-                let c_u8 = (values[0].clamp(0.0, 1.0) * 255.0).round() as u8;
-                let m_u8 = (values[1].clamp(0.0, 1.0) * 255.0).round() as u8;
-                let y_u8 = (values[2].clamp(0.0, 1.0) * 255.0).round() as u8;
-                let k_u8 = (values[3].clamp(0.0, 1.0) * 255.0).round() as u8;
-                let rgb = transform.convert_cmyk_pixel(c_u8, m_u8, y_u8, k_u8);
-                return Some((rgb[0] as f32 / 255.0, rgb[1] as f32 / 255.0, rgb[2] as f32 / 255.0));
-            }
-            3 if values.len() >= 3 => {
-                let r_u8 = (values[0].clamp(0.0, 1.0) * 255.0).round() as u8;
-                let g_u8 = (values[1].clamp(0.0, 1.0) * 255.0).round() as u8;
-                let b_u8 = (values[2].clamp(0.0, 1.0) * 255.0).round() as u8;
-                let rgb = transform.convert_rgb_buffer(&[r_u8, g_u8, b_u8]);
-                if rgb.len() >= 3 {
-                    return Some((rgb[0] as f32 / 255.0, rgb[1] as f32 / 255.0, rgb[2] as f32 / 255.0));
-                }
-            }
-            1 if !values.is_empty() => {
-                let g_u8 = (values[0].clamp(0.0, 1.0) * 255.0).round() as u8;
-                let rgb = transform.convert_gray_buffer(&[g_u8]);
-                if rgb.len() >= 3 {
-                    return Some((rgb[0] as f32 / 255.0, rgb[1] as f32 / 255.0, rgb[2] as f32 / 255.0));
-                }
-            }
-            _ => {}
-        }
-    }
-
-    // No CMM (or CMM declined the profile) — recurse into /Alternate. ~keep
-    if let Some(alt_obj) = dict.get("Alternate") {
-        let alt_resolved = doc.resolve_object(alt_obj).ok()?;
-        return project_bc_altspace_to_rgb_at(doc, &alt_resolved, values, depth + 1);
-    }
-    // No /Alternate — synthesise the device family per /N (§8.6.5.5). ~keep
-    match n {
-        4 if values.len() >= 4 => Some(cmyk_to_rgb(values[0], values[1], values[2], values[3])),
-        3 if values.len() >= 3 => Some((values[0], values[1], values[2])),
-        1 if !values.is_empty() => Some((values[0], values[0], values[0])),
-        _ => None,
-    }
-}
-
 /// Returns `true` when the operator paints pixels into the pixmap.
 ///
 /// Used by the knockout-group renderer to segment the operator stream
 /// at element boundaries. Per ISO 32000-1:2008 §11.4.6.2 each "element"
 /// in a knockout group is delimited by a paint operator and composites
 /// independently against the group's initial backdrop.
-fn is_paint_operator(op: &Operator) -> bool {
+pub(super) fn is_paint_operator(op: &Operator) -> bool {
     is_text_show_operator(op)
         || matches!(
             op,
@@ -5430,7 +4397,7 @@ fn decode_type3_charproc(doc: &PdfDocument, obj: &Object) -> Option<Vec<u8>> {
         return None;
     }
     if matches!(obj, Object::Stream { .. }) {
-        return obj.decode_stream_data().ok();
+        return doc.decode_stream(obj).ok();
     }
     None
 }
@@ -5654,7 +4621,7 @@ fn degenerate_clip_path(builder: &PathBuilder) -> Option<tiny_skia::Path> {
 }
 
 /// The most memory the widened RGBA rasters of one page's masked images may take together.
-const MAX_MASKED_IMAGE_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_MASKED_IMAGE_BYTES: u64 = crate::limits::DEFAULT_MAX_BYTES as u64;
 
 /// What one widening to a mask may take: the device size the image spans, the bytes its raster
 /// may hold, and whether the page's own cap is the tighter limit. ~keep
@@ -5880,7 +4847,7 @@ fn widen_to_mask(image: &mut image::RgbaImage, mask: (u32, u32), room: MaskRoom)
         } else {
             "grows only"
         };
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             "Masked image {outcome} to {tw}x{th} instead of its mask's {}x{}: the raster would exceed {max_bytes} bytes",
             mask.0,
             mask.1,
@@ -6060,17 +5027,19 @@ fn apply_color_key_mask(
     let h = rgba.height() as usize;
     let (pixels, stride) = if let Some(samples) = image.color_key_samples() {
         if samples.len() != image.width() as usize * image.height() as usize * ncomp {
-            tracing::warn!("color-key /Mask: {ncomp} ranges do not fit the image's raw samples, skipping");
+            crate::diagnostics::diag_warn!(
+                "color-key /Mask: {ncomp} ranges do not fit the image's raw samples, skipping"
+            );
             return;
         }
         (samples, ncomp)
     } else {
         let ImageData::Raw { pixels, format } = image.data() else {
-            tracing::warn!("color-key /Mask: non-raw (e.g. JPEG) image, skipping");
+            crate::diagnostics::diag_warn!("color-key /Mask: non-raw (e.g. JPEG) image, skipping");
             return;
         };
         if image.bits_per_component() != 8 || format.bytes_per_pixel() != ncomp {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 "color-key /Mask: unsupported layout (bpc={}, bpp={}, ncomp={}), skipping",
                 image.bits_per_component(),
                 format.bytes_per_pixel(),
@@ -6088,14 +5057,16 @@ fn apply_color_key_mask(
                 image::DynamicImage::ImageRgb8(img) if ncomp == 3 => (img.as_raw().as_slice(), 3),
                 image::DynamicImage::ImageRgb8(img) if ncomp == 1 => (img.as_raw().as_slice(), 3),
                 _ => {
-                    tracing::warn!("color-key /Mask: moved raster does not carry raw samples, skipping");
+                    crate::diagnostics::diag_warn!(
+                        "color-key /Mask: moved raster does not carry raw samples, skipping"
+                    );
                     return;
                 }
             }
         }
     };
     if pixels.len() < w * h * stride {
-        tracing::warn!("color-key /Mask: sample buffer too small, skipping");
+        crate::diagnostics::diag_warn!("color-key /Mask: sample buffer too small, skipping");
         return;
     }
     for y in 0..h {
@@ -6118,7 +5089,7 @@ fn apply_color_key_mask_to_indices(indices: &[u8], ranges: &[(u32, u32)], rgba: 
     let w = rgba.width() as usize;
     let h = rgba.height() as usize;
     if indices.len() < w * h {
-        tracing::warn!("color-key /Mask: index buffer too small, skipping");
+        crate::diagnostics::diag_warn!("color-key /Mask: index buffer too small, skipping");
         return;
     }
     for y in 0..h {
@@ -6483,7 +5454,7 @@ impl SpotImagePlan {
                 Object::String(bytes) => bytes,
                 stream @ Object::Stream { .. } => match array.get(3)?.as_reference() {
                     Some(reference) => doc.decode_stream_with_encryption(&stream, reference).ok()?,
-                    None => stream.decode_stream_data().ok()?,
+                    None => doc.decode_stream(&stream).ok()?,
                 },
                 _ => return None,
             };
@@ -6567,20 +5538,23 @@ impl SpotImagePlan {
         };
         let samples = match image_ref {
             Some(reference) => doc.decode_stream_with_encryption(image, reference).ok()?,
-            None => image.decode_stream_data().ok()?,
+            None => doc.decode_stream(image).ok()?,
         };
         let key: Option<Vec<i64>> = match dict.get("Mask") {
             Some(Object::Array(bounds)) if bounds.len() == count * 2 => bounds.iter().map(Object::as_integer).collect(),
             _ => None,
         };
-        // The document's geometry is untrusted: bound the planes before decoding (the 256 MiB cap
-        // of the image decoders) and skip the replay when they do not fit. ~keep
-        const MAX_PLANE_BYTES: usize = 256 * 1024 * 1024;
-        let pixels = width.checked_mul(height).filter(|&pixels| pixels <= MAX_PLANE_BYTES)?;
+        // The document's geometry is untrusted: bound the planes before decoding and skip the
+        // replay when they do not fit. ~keep
+        let max_plane_bytes = match doc.limits().max_image_bytes {
+            0 => usize::MAX,
+            bytes => bytes,
+        };
+        let pixels = width.checked_mul(height).filter(|&pixels| pixels <= max_plane_bytes)?;
         let row_bytes = width.checked_mul(count)?.checked_mul(bits)?.div_ceil(8);
         row_bytes
             .checked_mul(height)
-            .filter(|&bytes| bytes <= MAX_PLANE_BYTES)?;
+            .filter(|&bytes| bytes <= max_plane_bytes)?;
         let max = (1u32 << bits.min(16)) - 1;
         let read = |row: &[u8], sample: usize| -> u32 {
             let bit = sample * bits;
@@ -6835,7 +5809,10 @@ fn appearance_fit_matrix(dict: &HashMap<String, Object>, rect: &[f64; 4]) -> Opt
 }
 
 /// A form's own `/BBox` clip combined with the clip in force at its `Do` (§8.10.2 step c, §8.5.4).
-fn intersect_clips(own: Option<tiny_skia::Mask>, caller: Option<&tiny_skia::Mask>) -> Option<tiny_skia::Mask> {
+pub(in crate::rendering) fn intersect_clips(
+    own: Option<tiny_skia::Mask>,
+    caller: Option<&tiny_skia::Mask>,
+) -> Option<tiny_skia::Mask> {
     match (own, caller) {
         (Some(mut mask), Some(caller)) => {
             for (value, bound) in mask.data_mut().iter_mut().zip(caller.data().iter()) {
@@ -6951,7 +5928,7 @@ fn form_bbox_rect(dict: &HashMap<String, Object>, doc: &PdfDocument, transform: 
 ///
 /// Returns `None` when there is nothing usable to clip to: no box, a zero-extent box (honouring it
 /// would erase the form) or a box that cannot be rasterised.
-fn form_bbox_clip(
+pub(in crate::rendering) fn form_bbox_clip(
     dict: &HashMap<String, Object>,
     doc: &PdfDocument,
     pixmap: &Pixmap,
@@ -6974,9 +5951,30 @@ fn form_bbox_clip(
     Some(mask)
 }
 
+/// The operators of one content stream, painted onto `pixmap`.
+struct PageOperators<'a, 'p> {
+    renderer: &'p mut PageRenderer,
+    pixmap: &'p mut Pixmap,
+    env: OpEnv<'a>,
+    knockout: Option<&'p mut KnockoutGroup>,
+    result: Result<()>,
+}
+
+impl<'a, 'op> ContentVisitor<&'op Operator> for PageOperators<'a, '_> {
+    type State = OpLoopState<'a>;
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Ignore;
+
+    fn operator(&mut self, state: &mut OpLoopState<'a>, _depth: usize, operator: &'op Operator) -> bool {
+        self.result =
+            self.renderer
+                .execute_operator(self.pixmap, state, self.env, self.knockout.as_deref_mut(), operator);
+        self.result.is_ok()
+    }
+}
+
 fn apply_pending_clip(
     pending_clip: &mut Option<(tiny_skia::Path, tiny_skia::FillRule)>,
-    clip_stack: &mut Vec<Option<Arc<tiny_skia::Mask>>>,
+    clip: &mut Option<Arc<tiny_skia::Mask>>,
     pixmap: &Pixmap,
     base_transform: Transform,
     gs_stack: &GraphicsStateStack,
@@ -7000,9 +5998,7 @@ fn apply_pending_clip(
                     path.bounds()
                 );
                 if let Some(empty) = tiny_skia::Mask::new(pixmap.width(), pixmap.height()) {
-                    if let Some(slot) = clip_stack.last_mut() {
-                        *slot = Some(Arc::new(empty));
-                    }
+                    *clip = Some(Arc::new(empty));
                 }
                 return;
             }
@@ -7010,10 +6006,7 @@ fn apply_pending_clip(
             return;
         }
 
-        let Some(slot) = clip_stack.last_mut() else {
-            return;
-        };
-        match slot {
+        match clip {
             // Intersect the new clip path into the current scope's mask.
             // tiny_skia::Mask::intersect_path allocates one submask,
             // rasterizes the path into it, then folds it into `self` via the
@@ -7026,7 +6019,7 @@ fn apply_pending_clip(
             None => {
                 let mut new_mask = tiny_skia::Mask::new(pixmap.width(), pixmap.height()).unwrap();
                 new_mask.fill_path(&path, fill_rule, true, transform);
-                *slot = Some(Arc::new(new_mask));
+                *clip = Some(Arc::new(new_mask));
             }
         }
     }
@@ -7222,6 +6215,10 @@ mod latin_font_fallback_tests;
 #[path = "page_renderer_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "tiling_budget_tests.rs"]
+mod tiling_budget_tests;
+
 /// Allocation probes for `tests/image_budget_peak.rs`: each pairs an operation `render_image` runs
 /// with the bytes the image budget charges for it, so a counting allocator can hold one against the
 /// other.
@@ -7310,3 +6307,7 @@ mod zero_dimension_image_tests;
 #[cfg(test)]
 #[path = "soft_masked_image_tests.rs"]
 mod soft_masked_image_tests;
+
+#[cfg(test)]
+#[path = "diagnostic_kind_tests.rs"]
+mod diagnostic_kind_tests;

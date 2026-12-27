@@ -46,10 +46,7 @@ fn discarded_automatic_ocr_preserves_the_native_photo_title_and_its_structure() 
         assert_eq!(auto.extraction_method, Some(ExtractionMethod::Native));
         assert_eq!(auto.metadata.ocr_used, native.metadata.ocr_used);
         assert_eq!(auto.content, native.content);
-        assert_eq!(
-            auto.pages.as_ref().unwrap()[0].content,
-            native.pages.as_ref().unwrap()[0].content
-        );
+        assert_eq!(auto.pages[0].content, native.pages[0].content);
         assert_eq!(
             serde_json::to_value(&auto.document).unwrap(),
             serde_json::to_value(&native.document).unwrap()

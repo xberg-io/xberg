@@ -14,7 +14,7 @@ pub(super) fn complete_region(
     let [paragraph] = candidate.ocr_internal_document.as_ref()?.elements.as_slice() else {
         return None;
     };
-    let elements = candidate.ocr_elements.as_deref()?;
+    let elements = Some(candidate.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     let words = checked_words(candidate)?;
     let bbox = paragraph_region(paragraph, original, &words)?;
     let tokens = words.iter().map(|word| word.text.as_str());
@@ -152,20 +152,20 @@ fn coherent_frame(words: &[HocrWord], groups: &[usize], dimensions: (u32, u32), 
 
 fn projected_line(words: &[HocrWord], dimensions: (u32, u32), angle: u16) -> Option<(u32, u32, u32)> {
     let first = project_word(words.first()?, dimensions, angle)?;
-    let (mut top, mut bottom) = (first.top, first.top + first.height);
+    let (mut top, mut bottom) = (first.top, first.bottom());
     let mut previous = first.clone();
     for word in words.iter().skip(1) {
         let word = project_word(word, dimensions, angle)?;
-        let previous_right = previous.left + previous.width;
+        let previous_right = previous.right();
         if word.left < previous_right
             || word.left - previous_right > previous.height.max(word.height)
-            || word.top >= previous.top + previous.height
-            || previous.top >= word.top + word.height
+            || word.top >= previous.bottom()
+            || previous.top >= word.bottom()
         {
             return None;
         }
         top = top.min(word.top);
-        bottom = bottom.max(word.top + word.height);
+        bottom = bottom.max(word.bottom());
         previous = word;
     }
     Some((first.left, top, bottom))
@@ -201,7 +201,7 @@ mod tests {
     fn result(elements: Vec<OcrElement>, content: &str, count: u32) -> ExtractedDocument {
         let mut result = ExtractedDocument {
             content: content.into(),
-            ocr_elements: Some(elements),
+            ocr_elements: elements,
             ..Default::default()
         };
         let additional = &mut result.metadata.additional;
@@ -297,17 +297,10 @@ mod tests {
         );
 
         let mut missing = candidate.clone();
-        missing.ocr_elements.as_mut().unwrap().remove(0);
+        missing.ocr_elements.remove(0);
         assert!(!selected(&original, &missing, true), "missing line");
         let mut stray = candidate.clone();
-        stray
-            .ocr_elements
-            .as_mut()
-            .unwrap()
-            .last_mut()
-            .unwrap()
-            .confidence
-            .recognition = 0.4;
+        stray.ocr_elements.last_mut().unwrap().confidence.recognition = 0.4;
         assert!(!selected(&original, &stray, true), "weak trailing word");
         let mut invalid = candidate;
         invalid.content.push_str(" speckle");

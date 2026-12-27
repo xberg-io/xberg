@@ -29,31 +29,43 @@ use std::borrow::Cow;
 /// * `output_format` - The desired output format
 #[cfg_attr(alef, alef(skip))]
 pub fn apply_output_format(result: ExtractedDocument, output_format: OutputFormat) -> ExtractedDocument {
+    apply_output_format_in(crate::plugins::set::default_plugin_set(), result, output_format)
+}
+
+/// [`apply_output_format`] for a rendering made with the renderers of `plugins`.
+pub(crate) fn apply_output_format_in(
+    plugins: &crate::plugins::set::PluginSet,
+    result: ExtractedDocument,
+    output_format: OutputFormat,
+) -> ExtractedDocument {
     let mut result = result;
 
-    // #208: a `Custom(name)` format with no matching renderer plugin falls back to
-    // plain text during derivation (`extraction::derive::derive_extraction_result`),
-    // leaving `formatted_content` unset. That is the only way a `Custom` format can
-    // reach this function with no pre-rendered content — every successful custom
-    // render always produces `Some(_)`. Detect that fallback here so metadata does
-    // not claim a format that was never actually produced. ~keep
-    let custom_fallback_to_plain =
-        matches!(output_format, OutputFormat::Custom(_)) && result.formatted_content.is_none();
+    // #208: a registered renderer that fails leaves `formatted_content` unset, as does a
+    // `Custom` name whose renderer was unregistered after the config was validated. Every
+    // successful render produces `Some(_)`, so metadata must not claim the format. ~keep
+    let renderer_fallback_to_plain = result.formatted_content.is_none()
+        && (matches!(output_format, OutputFormat::Custom(_)) || output_format.uses_replaced_renderer(plugins));
+
+    // A step that discards the rendering warns under this source and leaves the plain text in
+    // `content`, so metadata must not name the requested format. ~keep
+    let downgraded_to_plain = result.formatted_content.is_none()
+        && result
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.source == super::OUTPUT_FORMAT_WARNING_SOURCE);
+
+    result.output_format_downgraded =
+        output_format != OutputFormat::Plain && (downgraded_to_plain || renderer_fallback_to_plain);
 
     let format_name = match output_format {
+        _ if result.output_format_downgraded => "plain",
         OutputFormat::Plain => "plain",
         OutputFormat::Markdown => "markdown",
         OutputFormat::Djot => "djot",
         OutputFormat::Html => "html",
         OutputFormat::Json => "json",
         OutputFormat::DocTags => "doctags",
-        OutputFormat::Custom(ref name) => {
-            if custom_fallback_to_plain {
-                "plain"
-            } else {
-                name.as_str()
-            }
-        }
+        OutputFormat::Custom(ref name) => name.as_str(),
     };
     result.metadata.output_format = Some(format_name.to_string());
 
@@ -72,19 +84,19 @@ fn reconcile_boundaries_with_rendering(result: &mut ExtractedDocument) {
         .metadata
         .pages
         .as_ref()
-        .is_some_and(|structure| structure.boundaries.is_some());
+        .is_some_and(|structure| !structure.boundaries.is_empty());
     if !has_boundaries {
         return;
     }
     if crate::extraction::derive::reconcile_page_boundaries(
         &mut result.metadata,
         &result.content,
-        result.pages.as_deref(),
+        Some(result.pages.as_slice()),
     ) {
         return;
     }
     if let Some(structure) = result.metadata.pages.as_mut() {
-        structure.boundaries = None;
+        structure.boundaries.clear();
     }
     crate::core::diagnostics::push_warning(
         &mut result.processing_warnings,
@@ -100,7 +112,11 @@ fn reconcile_boundaries_with_rendering(result: &mut ExtractedDocument) {
 /// so the post-processors rewrite it as text, and only becomes bytes (base64 in
 /// `content`) here. A `Custom` format that fell back to plain text is left alone, since
 /// `apply_output_format` then records `"plain"` rather than the requested name.
-pub(crate) fn finish_output_format(result: &mut ExtractedDocument, output_format: &OutputFormat) -> Result<()> {
+pub(crate) fn finish_output_format(
+    plugins: &crate::plugins::set::PluginSet,
+    result: &mut ExtractedDocument,
+    output_format: &OutputFormat,
+) -> Result<()> {
     let OutputFormat::Custom(name) = output_format else {
         return Ok(());
     };
@@ -108,8 +124,8 @@ pub(crate) fn finish_output_format(result: &mut ExtractedDocument, output_format
         return Ok(());
     }
 
-    crate::plugins::ensure_renderers_initialized();
-    let registry = crate::plugins::registry::get_renderer_registry();
+    crate::plugins::ensure_renderers_initialized(plugins);
+    let registry = plugins.renderers();
     let registry = registry.read();
     let rendered = std::mem::take(&mut result.content);
     result.content = registry.finish(name, rendered)?;
@@ -147,6 +163,21 @@ mod tests {
 
         assert_eq!(result.content, "Hello World");
         assert_eq!(result.metadata.output_format, Some("markdown".to_string()));
+        assert!(!result.output_format_downgraded);
+    }
+
+    #[test]
+    fn a_custom_format_without_a_rendering_is_marked_as_downgraded() {
+        let result = ExtractedDocument {
+            content: "Hello World".to_string(),
+            ..Default::default()
+        };
+
+        let result = apply_output_format(result, OutputFormat::Custom("absent".to_string()));
+
+        assert!(result.output_format_downgraded);
+        assert_eq!(result.metadata.output_format.as_deref(), Some("plain"));
+        assert_eq!(serde_json::to_value(&result).unwrap()["output_format_downgraded"], true);
     }
 
     fn two_page_result(plain: &str, formatted: &str, rendered_pages: [&str; 2]) -> ExtractedDocument {
@@ -157,13 +188,13 @@ mod tests {
         let mut result = ExtractedDocument {
             content: plain.to_string(),
             formatted_content: Some(formatted.to_string()),
-            pages: Some(vec![page(1, rendered_pages[0]), page(2, rendered_pages[1])]),
+            pages: vec![page(1, rendered_pages[0]), page(2, rendered_pages[1])],
             ..Default::default()
         };
         result.metadata.pages = Some(PageStructure {
             total_count: 2,
             unit_type: PageUnitType::Page,
-            boundaries: Some(vec![
+            boundaries: vec![
                 PageBoundary {
                     byte_start: 0,
                     byte_end: 5,
@@ -174,8 +205,8 @@ mod tests {
                     byte_end: 12,
                     page_number: 2,
                 },
-            ]),
-            pages: None,
+            ],
+            pages: Vec::new(),
         });
         result
     }
@@ -191,7 +222,7 @@ mod tests {
 
         let result = apply_output_format(result, OutputFormat::Markdown);
 
-        let boundaries = result.metadata.pages.unwrap().boundaries.unwrap();
+        let boundaries = result.metadata.pages.unwrap().boundaries;
         let slices: Vec<_> = boundaries
             .iter()
             .map(|b| &result.content[b.byte_start..b.byte_end])
@@ -207,7 +238,7 @@ mod tests {
         let result = apply_output_format(result, OutputFormat::Markdown);
 
         assert_eq!(result.content, "- one\n- two\n- three");
-        assert!(result.metadata.pages.unwrap().boundaries.is_none());
+        assert!(result.metadata.pages.unwrap().boundaries.is_empty());
         assert!(result.processing_warnings.iter().any(|w| w.source == "page_boundaries"));
     }
 

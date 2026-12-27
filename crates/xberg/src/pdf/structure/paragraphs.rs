@@ -5,7 +5,7 @@ use super::types::PdfParagraph;
 mod accent;
 mod display_rows;
 mod legend_rows;
-mod short_entry;
+pub(super) mod short_entry;
 use accent::accent_letter_over_formula_line;
 pub(super) use accent::accent_letter_over_formula_start;
 pub(super) use legend_rows::reattach_chart_legend_markers;
@@ -145,6 +145,7 @@ pub(super) fn merge_continuation_paragraphs_keeping_apart(
             && !display_rows::is_indexed_display_row(&next)
             && !display_rows::is_indexed_display_row(&current)
             && !(stacked[next_index - 1] && gap_between(&current, &next, paragraph_gaps))
+            && !short_entry::line_stands_apart(&current, &next)
             && (!current_starts_section || heading_wrap_exempt)
             && !keep_apart(&current, &next);
 

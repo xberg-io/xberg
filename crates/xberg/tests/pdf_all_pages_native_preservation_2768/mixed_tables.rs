@@ -67,10 +67,10 @@ fn assert_mixed_tables(
     forced: &ExtractedDocument,
     native_text_read: bool,
 ) {
-    let pages = actual.pages.as_ref().unwrap();
+    let pages = &actual.pages;
     let last = pages.len() - 1;
-    let source = native.pages.as_ref().unwrap();
-    let recognized = forced.pages.as_ref().unwrap();
+    let source = &native.pages;
+    let recognized = &forced.pages;
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
     assert!(
         !source[last - 1].tables.is_empty(),
@@ -109,7 +109,7 @@ fn assert_mixed_tables(
 
 async fn check_mixed_tables(native_pages: &[u8], stamp: bool, force_scan: bool) {
     let models = tempfile::tempdir().unwrap();
-    let mut config = super::pinned_config(models.path());
+    let mut config = super::plain_config(models.path());
     let native_count = Document::load_mem(native_pages).unwrap().get_pages().len();
     let bytes = with_scanned_table(native_pages, stamp);
     let native = read(
@@ -175,7 +175,7 @@ async fn detected_scanned_page_attaches_ocr_tables_and_keeps_native_tables() {
 #[tokio::test]
 async fn detected_scan_without_native_elements_renders_the_accepted_table() {
     let models = tempfile::tempdir().unwrap();
-    let mut config = super::pinned_config(models.path());
+    let mut config = super::plain_config(models.path());
     let bytes = include_bytes!("../fixtures/ocr/shaded_table_scan.pdf");
     let forced = read(
         bytes,
@@ -206,10 +206,7 @@ async fn detected_scan_without_native_elements_renders_the_accepted_table() {
         "the table rectangle is its recognition-frame rectangle in page points: {bbox:?}"
     );
     super::plain_contract::assert_page_ranges(&actual);
-    super::plain_contract::assert_scanned_table_body(
-        &actual.pages.as_ref().unwrap()[0],
-        &forced.pages.as_ref().unwrap()[0],
-    );
+    super::plain_contract::assert_scanned_table_body(&actual.pages[0], &forced.pages[0]);
 }
 
 #[tokio::test]
@@ -235,16 +232,16 @@ async fn selected_scan_renders_prose_before_and_after_the_ocr_table() {
     source.save_to(&mut bytes).unwrap();
 
     let models = tempfile::tempdir().unwrap();
-    let mut config = super::pinned_config(models.path());
+    let mut config = super::plain_config(models.path());
     config.ocr_mode = xberg::OcrMode::ForcePages { pages: vec![1] };
     let actual = read(&bytes, &config).await;
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
     super::plain_contract::assert_page_ranges(&actual);
     assert_eq!(actual.tables.len(), 1);
-    let body = &actual.pages.as_ref().unwrap()[0].content;
+    let body = &actual.pages[0].content;
     let before = body
         .find("Quarterly report introduction")
-        .expect("recognized introductory prose");
+        .unwrap_or_else(|| panic!("recognized introductory prose: {body}"));
     let table = body.find("48,210").expect("recognized table cell");
     let after = body.find("End of quarterly report").expect("recognized closing prose");
     assert!(before < table && table < after, "{body}");
@@ -325,7 +322,7 @@ async fn selected_scan_keeps_section_labels_that_table_assembly_drops() {
     config.output_format = xberg::core::config::OutputFormat::Plain;
     let actual = read(&scan_with_labelled_tables(), &config).await;
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
-    let body = &actual.pages.as_ref().unwrap()[0].content;
+    let body = &actual.pages[0].content;
     let at = |word: &str| {
         assert_eq!(body.matches(word).count(), 1, "{word} once in the page: {body}");
         body.find(word).unwrap()
@@ -352,7 +349,7 @@ async fn selected_scan_keeps_repeated_table_captions_and_plain_rows() {
     config.output_format = xberg::core::config::OutputFormat::Plain;
     let actual = read(&scan_with_appended_tables(&REPEATED_LABELLED_TABLES), &config).await;
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
-    let body = &actual.pages.as_ref().unwrap()[0].content;
+    let body = &actual.pages[0].content;
     for label in ["Revenues", "Spending"] {
         assert_eq!(body.matches(label).count(), 1, "{label} once in the page: {body}");
     }
@@ -448,7 +445,12 @@ fn assert_table_rectangles(document: &ExtractedDocument, expected: &[[f64; 4]], 
             [bbox.x0, bbox.y0, bbox.x1, bbox.y1]
         })
         .collect();
-    assert_eq!(actual.len(), expected.len(), "{page}: {actual:?}");
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "{page}: {actual:?}, warnings {:?}",
+        document.processing_warnings
+    );
     assert!(
         actual
             .iter()
@@ -562,7 +564,7 @@ async fn layout_route_reports_the_detected_table_in_page_points_after_undoing_pd
 async fn layout_route_keeps_a_standalone_image_table_in_pixels() {
     let image = include_bytes!("../fixtures/ocr/gh1785_shaded_rows.png");
     let actual = read_with_layout(image, "image/png").await;
-    let regions = actual.pages.as_ref().unwrap()[0].layout_regions.as_ref().unwrap();
+    let regions = &actual.pages[0].layout_regions;
     let table_region = regions
         .iter()
         .find(|region| region.class_name == "table")

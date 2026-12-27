@@ -4,7 +4,7 @@
 //! in the correct order.
 
 use crate::core::config::ExtractionConfig;
-use crate::plugins::ProcessingStage;
+use crate::plugins::{FailurePolicy, ProcessingStage};
 use crate::types::{ExtractedDocument, ProcessingWarning};
 use crate::{Result, XbergError};
 use std::borrow::Cow;
@@ -17,12 +17,14 @@ use web_time::Instant;
 type PostProcessorHandle = Arc<dyn crate::plugins::PostProcessor>;
 type ProcessorStage = (ProcessingStage, Arc<Vec<PostProcessorHandle>>);
 
+/// Run one processor. The outer error is the redaction guard on the processor's output and
+/// always aborts; the inner one is the processor's own and follows its [`FailurePolicy`].
 async fn invoke_processor<R: crate::extraction::derive::surfaces::ProcessingDocument>(
     result: &mut R,
     config: &ExtractionConfig,
     processor: &PostProcessorHandle,
     _builtin_redaction: Option<&PostProcessorHandle>,
-) -> Result<()> {
+) -> Result<Result<()>> {
     #[cfg(feature = "redaction")]
     if _builtin_redaction.is_some_and(|builtin| Arc::ptr_eq(builtin, processor)) {
         let outcome = if let (document, Some(surfaces)) = result.redaction_parts()? {
@@ -36,7 +38,7 @@ async fn invoke_processor<R: crate::extraction::derive::surfaces::ProcessingDocu
         if outcome.is_ok() {
             result.seal_redacted_markup()?;
         }
-        return outcome;
+        return Ok(outcome);
     }
     #[cfg(feature = "redaction")]
     {
@@ -44,11 +46,11 @@ async fn invoke_processor<R: crate::extraction::derive::surfaces::ProcessingDocu
         let outcome = processor.process(result.document_mut(), config).await;
         result.observe_processor(witness);
         result.validate_sealed_markup(config)?;
-        outcome
+        Ok(outcome)
     }
     #[cfg(not(feature = "redaction"))]
     {
-        processor.process(result.document_mut(), config).await
+        Ok(processor.process(result.document_mut(), config).await)
     }
 }
 
@@ -60,7 +62,7 @@ pub(super) async fn execute_processor_stages<R: crate::extraction::derive::surfa
     stages: &[ProcessorStage],
     _builtin_redaction: Option<&PostProcessorHandle>,
 ) -> Result<()> {
-    let time_limit = config.cancel_token.as_ref();
+    let time_limit = config.runtime.cancel_token.as_ref();
     let mut skipped_after_time_limit: Vec<&str> = Vec::new();
     for (_stage, processors_arc) in stages {
         #[cfg(feature = "otel")]
@@ -101,13 +103,9 @@ pub(super) async fn execute_processor_stages<R: crate::extraction::derive::surfa
                 #[cfg(not(feature = "otel"))]
                 let process_result = invocation.await;
 
-                match process_result {
-                    Ok(_) => {}
-                    Err(err @ XbergError::Io(_))
-                    | Err(err @ XbergError::LockPoisoned(_))
-                    | Err(err @ XbergError::Plugin { .. }) => {
-                        return Err(err);
-                    }
+                match process_result? {
+                    Ok(()) => {}
+                    Err(err) if processor.failure_policy() == FailurePolicy::Fatal => return Err(err),
                     Err(err) => {
                         crate::core::extractor::cacheability::block_publication_after_stage_failure(&err);
                         let error_msg = err.to_string();
@@ -150,11 +148,7 @@ pub(super) fn should_processor_run(
     processor_name: &str,
 ) -> bool {
     if let Some(config) = pp_config {
-        if let Some(ref enabled_set) = config.enabled_set {
-            enabled_set.contains(processor_name)
-        } else if let Some(ref disabled_set) = config.disabled_set {
-            !disabled_set.contains(processor_name)
-        } else if let Some(ref enabled) = config.enabled_processors {
+        if let Some(ref enabled) = config.enabled_processors {
             enabled.iter().any(|name| name == processor_name)
         } else if let Some(ref disabled) = config.disabled_processors {
             !disabled.iter().any(|name| name == processor_name)
@@ -166,14 +160,16 @@ pub(super) fn should_processor_run(
     }
 }
 
-/// Execute all registered validators, reading the process-wide registry unless a test passes an
-/// isolated one.
+/// Execute all registered validators, reading the config's plugin set unless a test passes an
+/// isolated registry.
 pub(super) async fn execute_validators(
     result: &ExtractedDocument,
     config: &ExtractionConfig,
-    validator_registry: Option<std::sync::Arc<parking_lot::RwLock<crate::plugins::registry::ValidatorRegistry>>>,
+    validator_registry: Option<
+        std::sync::Arc<parking_lot::RecursiveRwLock<crate::plugins::registry::ValidatorRegistry>>,
+    >,
 ) -> Result<()> {
-    let validator_registry = validator_registry.unwrap_or_else(crate::plugins::registry::get_validator_registry);
+    let validator_registry = validator_registry.unwrap_or_else(|| config.plugins().validators());
     let validators = {
         let registry = validator_registry.read();
         registry.get_all()
@@ -210,6 +206,9 @@ pub(super) async fn execute_validators(
 
 #[cfg(all(test, feature = "redaction", feature = "tokio-runtime"))]
 mod redaction_surface_tests;
+
+#[cfg(all(test, feature = "redaction", feature = "tokio-runtime"))]
+mod redaction_field_tests;
 
 #[cfg(all(test, not(feature = "tokio-runtime")))]
 mod no_runtime_surface_tests;

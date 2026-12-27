@@ -186,11 +186,11 @@ The built artifacts are emitted under `target/release/` (`lib{{ package_name | r
 ### System Requirements
 {% if language == "python" %}
 - **Python 3.11+** required
-- Optional: [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) version 1.24+ for ORT-dependent inference features
+- No separate ONNX Runtime install: the published packages bundle it
 - Optional: [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) for OCR functionality
 {% elif language == "typescript" %}
 - **Node.js 22+** required (NAPI-RS native bindings)
-- Optional: [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) version 1.24+ for ORT-dependent inference features
+- No separate ONNX Runtime install: the published packages bundle it
 - Optional: [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) for OCR functionality
 
 ### Platform Support
@@ -202,36 +202,35 @@ Pre-built binaries available for:
 
 {% elif language == "go" %}
 - **Go 1.27+** required
-- Optional: [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) version 1.24+ for ORT-dependent inference features
+- No separate ONNX Runtime install: the published packages bundle it
 - Optional: [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) for OCR functionality
 {% elif language == "java" %}
 - **Java 25+** required (Foreign Function & Memory API; build run with `--enable-preview` and `--enable-native-access=ALL-UNNAMED`)
 - Native libraries bundled in the JAR for macOS (arm64), Linux (x64, arm64), and Windows (x64)
-- Optional: [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) version 1.24+ for ORT-dependent inference features
+- No separate ONNX Runtime install: the published packages bundle it
 - Optional: [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) for OCR functionality
-{% elif language == "kotlin" %}
-- **JDK 25+** required
-- Native libraries bundled via the Java facade JAR
-- Optional: [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) version 1.24+ for ORT-dependent inference features
-- Optional: [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) for OCR functionality
+{% elif language == "kotlin_android" %}
+- **Android 7.0 (API 24)** or later, and JDK 17+ to build
+- Native libraries for `arm64-v8a` and `x86_64` are bundled in the AAR
+- No ONNX Runtime install: the Android library links none
 {% elif language == "ruby" %}
 - **Ruby 3.3.0 or higher** required (including Ruby 4.x)
 - Ruby 4.0+ is fully supported with no code changes required
-- Optional: [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) version 1.24+ for ORT-dependent inference features
+- No separate ONNX Runtime install: the Linux and macOS gems bundle it. The Windows gem has no ONNX features
 - Optional: [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) for OCR functionality
 {% elif language == "php" %}
 - **PHP 8.3+** required
 - HEIC, HEIF and AVIF are decoded by heifer (pure Rust) inside the extension on every platform, so PIE installs a single self-contained file with no codec library to install
-- Optional: [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) version 1.24+ for ORT-dependent inference features
+- No separate ONNX Runtime install: the published packages bundle it
 - Optional: [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) for OCR functionality
 {% elif language == "csharp" %}
 - **.NET 10.0+** required
-- Optional: [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) version 1.24+ for ORT-dependent inference features
+- No separate ONNX Runtime install: the published packages bundle it
 - Optional: [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) for OCR functionality
 {% elif language == "elixir" %}
 - **Elixir 1.17+** and **Erlang/OTP 26+** required
 - Pre-compiled NIFs bundled via `rustler_precompiled` for macOS (arm64), Linux (x64, arm64), and Windows (x64)
-- Optional: [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) version 1.24+ for ORT-dependent inference features
+- No separate ONNX Runtime install: the published packages bundle it
 - Optional: [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) for OCR functionality
 {% elif language == "wasm" %}
 - Modern browser with WebAssembly support, or Deno 1.0+, or Cloudflare Workers
@@ -239,7 +238,7 @@ Pre-built binaries available for:
 {% elif language == "ffi" %}
 - A C/C++ toolchain (clang, gcc, or MSVC) and a Rust toolchain (`rustup`) for building from source
 - A `pkg-config` or CMake-aware build system that can locate `libxberg_ffi` and `xberg.h`
-- Optional: [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) version 1.24+ for ORT-dependent inference features
+- No separate ONNX Runtime install: the C FFI release archives ship it, and a source build of `xberg-ffi` downloads it at build time
 - Optional: [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) for OCR functionality
 {% elif language == "dart" %}
 - **Dart SDK 3.0+** for pure-Dart consumers
@@ -249,12 +248,12 @@ Pre-built binaries available for:
 {% elif language == "swift" %}
 - **Swift 6.2+** (`swift-tools-version: 6.2`) on macOS 15+ or iOS 16+
 - Native runtime delivered through the C FFI surface from `xberg-ffi`; published artifacts ship as a binary target
-- Optional: [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) version 1.24+ for ORT-dependent inference features
+- No separate ONNX Runtime install: the published packages bundle it
 - Optional: [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) for OCR functionality
 {% elif language == "zig" %}
 - **Zig 0.17.0+** required (`minimum_zig_version` declared in `build.zig.zon`)
 - Links the C FFI surface from `xberg-ffi`; the build resolves the library via `linkSystemLibrary` against the consumer-provided search path
-- Optional: [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases) version 1.24+ for ORT-dependent inference features
+- No separate ONNX Runtime install: the C FFI release archives ship it, and a source build of `xberg-ffi` downloads it at build time
 - Optional: [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) for OCR functionality
 {% else %}
 - See [Installation Guide](https://docs.xberg.io/getting-started/installation/) for requirements
