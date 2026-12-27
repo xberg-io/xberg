@@ -301,3 +301,29 @@ fn should_read_chunk_headings_from_the_body_of_a_plain_extraction() {
     assert!(!headings.is_empty());
     assert!(headings.iter().all(|heading| heading == "Report"), "{headings:?}");
 }
+
+#[test]
+fn should_keep_a_line_break_at_the_end_of_an_address_link() {
+    let html = r#"<p><a href="mailto:a@example.com">a@example.com<br /></a><em>Web link: </em>beta</p>"#;
+
+    assert_eq!(content(html, OutputFormat::Plain), "a@example.com\nWeb link: beta");
+    let markdown = content(html, OutputFormat::Markdown);
+    assert!(markdown.contains("a@example.com"), "{markdown:?}");
+    assert!(!markdown.contains("a@example.comWeb"), "{markdown:?}");
+    assert!(markdown.contains("Web link"), "{markdown:?}");
+}
+
+#[test]
+fn should_not_print_emphasis_markers_that_markdown_cannot_place_in_plain_text() {
+    for (html, plain) in [
+        (
+            "<p>Figure 1<b>. T</b>he river in spring</p>",
+            "Figure 1. The river in spring",
+        ),
+        ("<p>one <i>(two)</i>three</p>", "one (two)three"),
+        ("<p>one <strong class=\"x\">two</strong>three</p>", "one twothree"),
+        ("<p>one <del>. T</del>he</p>", "one . The"),
+    ] {
+        assert_eq!(content(html, OutputFormat::Plain), plain, "{html}");
+    }
+}

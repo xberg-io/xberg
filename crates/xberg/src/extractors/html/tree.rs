@@ -58,6 +58,17 @@ pub(super) fn tree_options(options: &ConversionOptions) -> ConversionOptions {
     options.escape_ascii = true;
     options.br_in_tables = true;
     options.wrap = false;
+    // A link whose text is its address is written as an autolink, which has no room for a break
+    // inside the link, so the conversion would drop it. ~keep
+    options.autolinks = false;
+    // Emphasis delimiters need flanking Markdown accepts; a run that touches a letter or
+    // punctuation is written literally and the parse below cannot see it as a mark. Preserve the
+    // tags verbatim so every run becomes an element. ~keep
+    for tag in ["b", "strong", "i", "em", "del", "s", "strike"] {
+        if !options.preserve_tags.iter().any(|kept| kept.eq_ignore_ascii_case(tag)) {
+            options.preserve_tags.push(tag.to_string());
+        }
+    }
     options.bullets = "-".to_string();
     options.list_indent_type = ListIndentType::Spaces;
     options.list_indent_width = 4;
@@ -541,8 +552,50 @@ impl Inline {
                 self.close(|kind| matches!(kind, AnnotationKind::Underline));
             }
             "</mark>" => self.close(|kind| matches!(kind, AnnotationKind::Highlight)),
-            _ => self.text.push_str(html),
+            _ => {
+                if !self.read_mark_tag(html) {
+                    self.text.push_str(html);
+                }
+            }
         }
+    }
+
+    /// Take a preserved bold, italic or strikethrough tag as its annotation.
+    fn read_mark_tag(&mut self, html: &str) -> bool {
+        let Some(inner) = html.strip_prefix('<').and_then(|tag| tag.strip_suffix('>')) else {
+            return false;
+        };
+        let inner = inner.trim();
+        if inner.ends_with('/') {
+            return false;
+        }
+        let (closing, name) = match inner.strip_prefix('/') {
+            Some(rest) => (true, rest),
+            None => (false, inner),
+        };
+        let name = name
+            .split(|c: char| c.is_ascii_whitespace() || c == '/')
+            .next()
+            .unwrap_or_default();
+        let matched = match name.to_ascii_lowercase().as_str() {
+            "b" | "strong" => Some(AnnotationKind::Bold),
+            "i" | "em" => Some(AnnotationKind::Italic),
+            "del" | "s" | "strike" => Some(AnnotationKind::Strikethrough),
+            _ => None,
+        };
+        let Some(kind) = matched else {
+            return false;
+        };
+        if closing {
+            match kind {
+                AnnotationKind::Bold => self.close(|kind| matches!(kind, AnnotationKind::Bold)),
+                AnnotationKind::Italic => self.close(|kind| matches!(kind, AnnotationKind::Italic)),
+                _ => self.close(|kind| matches!(kind, AnnotationKind::Strikethrough)),
+            }
+        } else {
+            self.open(kind);
+        }
+        true
     }
 
     /// Drop the definition marks and the blanks at both ends, moving the annotations and the
