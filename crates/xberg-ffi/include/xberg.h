@@ -17,7 +17,6 @@
 #define XBERG_FEATURE_EMAIL 1
 #define XBERG_FEATURE_EMBEDDINGS 1
 #define XBERG_FEATURE_EMBEDDING_PRESETS 1
-#define XBERG_FEATURE_ENRICHMENT 1
 #define XBERG_FEATURE_EXCEL 1
 #define XBERG_FEATURE_FORMULA_RECOGNITION 1
 #define XBERG_FEATURE_HEIC 1
@@ -1864,17 +1863,15 @@ typedef struct XBERGOrientationResult XBERGOrientationResult;
  * build with no ONNX Runtime feature exposes these
  * options without having a session to apply them to.
  *
- * In a build without `sceptre-ocr-ort`, `max_threads` sizes the one intra-op thread pool that
- * every ONNX Runtime session in the process shares, including layout detection, SLANet, TATR, the
- * inference backend, PaddleOCR, Whisper, GLiNER and local classification/captioning. The pool is
- * created with the first model load; a later change only logs a warning and does not resize it.
- * Layout, TATR, SLANet and table-classifier caches drop the per-session thread budget from their
- * keys while the shared pool is active, so a changed budget reuses the resident session instead
- * of rebuilding it.
+ * `max_threads` sizes the one intra-op thread pool that every ONNX Runtime session in the process
+ * shares, including layout detection, SLANet, TATR, the inference backend, PaddleOCR, Sceptre OCR,
+ * Whisper, GLiNER and local classification/captioning. The pool is created with the first model
+ * load; a later change only logs a warning and does not resize it. Layout, TATR, SLANet and
+ * table-classifier caches drop the per-session thread budget from their keys while the shared pool
+ * is active, so a changed budget reuses the resident session instead of rebuilding it.
  *
- * With `sceptre-ocr-ort` (part of `full`) there is no shared pool, and each session has its own
- * intra-op threads. `max_threads` is then that count for embedding, reranking, sparse-embedding,
- * late-interaction, Whisper and GLiNER sessions; other sessions take xberg's thread budget.
+ * A host that requests Sceptre's own environment (`sceptre::ort_environment`) before xberg's first
+ * model load gets no shared pool: each session then has its own intra-op threads.
  *
  * The defaults reproduce the historical behaviour: ORT's memory-pattern planner and
  * CPU arena stay enabled and the intra-op thread count follows the default thread
@@ -3232,6 +3229,26 @@ typedef struct XBERGWhisperModel XBERGWhisperModel;
  */
 typedef struct XBERGWhitespaceMode XBERGWhitespaceMode;
 /**
+ * Application properties from docProps/app.xml for XLSX
+ *
+ * Contains Excel-specific document metadata.
+ */
+typedef struct XBERGXlsxAppProperties XBERGXlsxAppProperties;
+/**
+ * XML metadata extracted during XML parsing.
+ *
+ * Provides statistics about XML document structure.
+ */
+typedef struct XBERGXmlMetadata XBERGXmlMetadata;
+/**
+ * YAKE-specific parameters.
+ */
+typedef struct XBERGYakeParams XBERGYakeParams;
+/**
+ * Year range for bibliographic metadata.
+ */
+typedef struct XBERGYearRange XBERGYearRange;
+/**
  * Main error type for all Xberg operations.
  *
  * All errors in Xberg use this enum, which preserves error chains
@@ -3258,15 +3275,11 @@ typedef struct XBERGWhitespaceMode XBERGWhitespaceMode;
  * - `Other` - Catch-all for uncommon errors
  * # FFI error codes â a stable public contract
  *
- * Each variant carries `#[cfg_attr(alef, alef(error_code = N))]`. Without it alef has no stable
- * numeric taxonomy to bind to, so `alef_ffi_error_code()` collapses every variant to a single
- * unknown code and EVERY language binding loses the ability to tell error kinds apart --
- * `errors.Is(err, ErrOcr)` in Go, the `checkLastError` switch in Java, and Zig's typed error sets
- * all degrade to one catch-all. Refusing to guess is correct on alef's part; supplying the codes
- * is our job.
+ * Each variant has a fixed numeric code, so that callers of the C ABI and of the language bindings
+ * can tell error kinds apart.
  *
  * The block is `XbergError` 1000-1021 and 1023 (1022 is `ErrorKind.AllPagesOcrFailed`), chosen
- * to leave room to grow and to stay clear of alef's own reserved 0-4
+ * to leave room to grow and to stay clear of the reserved codes 0-4
  * (`None`/`Conversion`/`Unknown`/`Panic`/`InvalidHandle`). Codes 1100-1101, 1200-1205 and 1300
  * belonged to removed error types and stay reserved.
  *
@@ -3318,27 +3331,7 @@ typedef struct XBERGWhitespaceMode XBERGWhitespaceMode;
  * }
  * ```
  */
-typedef struct XBERGXbergError XBERGXbergError;
-/**
- * Application properties from docProps/app.xml for XLSX
- *
- * Contains Excel-specific document metadata.
- */
-typedef struct XBERGXlsxAppProperties XBERGXlsxAppProperties;
-/**
- * XML metadata extracted during XML parsing.
- *
- * Provides statistics about XML document structure.
- */
-typedef struct XBERGXmlMetadata XBERGXmlMetadata;
-/**
- * YAKE-specific parameters.
- */
-typedef struct XBERGYakeParams XBERGYakeParams;
-/**
- * Year range for bibliographic metadata.
- */
-typedef struct XBERGYearRange XBERGYearRange;
+typedef struct XbergError XbergError;
 
 enum XbergErrorCode
 #if __STDC_VERSION__ >= 202311L
@@ -33315,7 +33308,7 @@ XbergHandle xberg_classify_chunks_owned(XbergHandle result, XbergHandle config);
 /**
  * Cancellable variant of `xberg_classify_chunks_owned`.
  *
- * Takes a trailing `alef_cancel_token` created by `xberg_cancel_token_new`. Tripping it with
+ * Takes a trailing `cancel_token` created by `xberg_cancel_token_new`. Tripping it with
  * `xberg_cancel_token_cancel` from any thread aborts the blocking call, which then fails with the
  * `Cancelled` error code. Pass `0` for a call that is never cancelled.
  *
@@ -33328,7 +33321,7 @@ XbergHandle xberg_classify_chunks_owned(XbergHandle result, XbergHandle config);
  * be freed with the appropriate free function.
  */
 XbergHandle xberg_classify_chunks_owned_cancellable(XbergHandle result, XbergHandle config,
-                                                    XbergHandle alef_cancel_token);
+                                                    XbergHandle cancel_token);
 #endif
 
 /**
@@ -33426,7 +33419,7 @@ char *xberg_embed_multi_vector_async(const char *texts, XbergHandle config, int3
 /**
  * Cancellable variant of `xberg_embed_multi_vector_async`.
  *
- * Takes a trailing `alef_cancel_token` created by `xberg_cancel_token_new`. Tripping it with
+ * Takes a trailing `cancel_token` created by `xberg_cancel_token_new`. Tripping it with
  * `xberg_cancel_token_cancel` from any thread aborts the blocking call, which then fails with the
  * `Cancelled` error code. Pass `0` for a call that is never cancelled.
  *
@@ -33436,7 +33429,7 @@ char *xberg_embed_multi_vector_async(const char *texts, XbergHandle config, int3
  * be freed with the appropriate free function.
  */
 char *xberg_embed_multi_vector_async_cancellable(const char *texts, XbergHandle config,
-                                                 int32_t role, XbergHandle alef_cancel_token);
+                                                 int32_t role, XbergHandle cancel_token);
 #endif
 
 #if (defined(XBERG_FEATURE_LATE_INTERACTION) && defined(XBERG_FEATURE_TOKIO_RUNTIME))
@@ -33540,7 +33533,7 @@ char *xberg_embed_texts_async(const char *texts, XbergHandle config, int32_t rol
 /**
  * Cancellable variant of `xberg_embed_texts_async`.
  *
- * Takes a trailing `alef_cancel_token` created by `xberg_cancel_token_new`. Tripping it with
+ * Takes a trailing `cancel_token` created by `xberg_cancel_token_new`. Tripping it with
  * `xberg_cancel_token_cancel` from any thread aborts the blocking call, which then fails with the
  * `Cancelled` error code. Pass `0` for a call that is never cancelled.
  *
@@ -33574,7 +33567,7 @@ char *xberg_embed_texts_async(const char *texts, XbergHandle config, int32_t rol
  * \endcode
  */
 char *xberg_embed_texts_async_cancellable(const char *texts, XbergHandle config, int32_t role,
-                                          XbergHandle alef_cancel_token);
+                                          XbergHandle cancel_token);
 #endif
 
 #if (defined(XBERG_FEATURE_TOKIO_RUNTIME) &&                                                       \
@@ -33609,7 +33602,7 @@ XbergHandle xberg_extract_owned(XbergHandle *input, XbergHandle config);
 /**
  * Cancellable variant of `xberg_extract`.
  *
- * Takes a trailing `alef_cancel_token` created by `xberg_cancel_token_new`. Tripping it with
+ * Takes a trailing `cancel_token` created by `xberg_cancel_token_new`. Tripping it with
  * `xberg_cancel_token_cancel` from any thread aborts the blocking call, which then fails with the
  * `Cancelled` error code. Pass `0` for a call that is never cancelled.
  *
@@ -33618,12 +33611,12 @@ XbergHandle xberg_extract_owned(XbergHandle *input, XbergHandle config);
  * be freed with the appropriate free function.
  */
 XbergHandle xberg_extract_cancellable(XbergHandle input, XbergHandle config,
-                                      XbergHandle alef_cancel_token);
+                                      XbergHandle cancel_token);
 
 /**
  * Cancellable variant of `xberg_extract`.
  *
- * Takes a trailing `alef_cancel_token` created by `xberg_cancel_token_new`. Tripping it with
+ * Takes a trailing `cancel_token` created by `xberg_cancel_token_new`. Tripping it with
  * `xberg_cancel_token_cancel` from any thread aborts the blocking call, which then fails with the
  * `Cancelled` error code. Pass `0` for a call that is never cancelled.
  *
@@ -33632,7 +33625,7 @@ XbergHandle xberg_extract_cancellable(XbergHandle input, XbergHandle config,
  * be freed with the appropriate free function.
  */
 XbergHandle xberg_extract_owned_cancellable(XbergHandle *input, XbergHandle config,
-                                            XbergHandle alef_cancel_token);
+                                            XbergHandle cancel_token);
 
 /**
  * Extract content from multiple bytes or URI inputs.
@@ -33657,7 +33650,7 @@ XbergHandle xberg_extract_batch_owned(XbergHandle *inputs, uintptr_t inputs_len,
 /**
  * Cancellable variant of `xberg_extract_batch`.
  *
- * Takes a trailing `alef_cancel_token` created by `xberg_cancel_token_new`. Tripping it with
+ * Takes a trailing `cancel_token` created by `xberg_cancel_token_new`. Tripping it with
  * `xberg_cancel_token_cancel` from any thread aborts the blocking call, which then fails with the
  * `Cancelled` error code. Pass `0` for a call that is never cancelled.
  *
@@ -33666,12 +33659,12 @@ XbergHandle xberg_extract_batch_owned(XbergHandle *inputs, uintptr_t inputs_len,
  * be freed with the appropriate free function.
  */
 XbergHandle xberg_extract_batch_cancellable(const char *inputs, XbergHandle config,
-                                            XbergHandle alef_cancel_token);
+                                            XbergHandle cancel_token);
 
 /**
  * Cancellable variant of `xberg_extract_batch`.
  *
- * Takes a trailing `alef_cancel_token` created by `xberg_cancel_token_new`. Tripping it with
+ * Takes a trailing `cancel_token` created by `xberg_cancel_token_new`. Tripping it with
  * `xberg_cancel_token_cancel` from any thread aborts the blocking call, which then fails with the
  * `Cancelled` error code. Pass `0` for a call that is never cancelled.
  *
@@ -33680,8 +33673,7 @@ XbergHandle xberg_extract_batch_cancellable(const char *inputs, XbergHandle conf
  * be freed with the appropriate free function.
  */
 XbergHandle xberg_extract_batch_owned_cancellable(XbergHandle *inputs, uintptr_t inputs_len,
-                                                  XbergHandle config,
-                                                  XbergHandle alef_cancel_token);
+                                                  XbergHandle config, XbergHandle cancel_token);
 
 /**
  * Extract a batch from a JSON array of `ExtractInput` objects.
@@ -33719,7 +33711,7 @@ XbergHandle xberg_extract_batch_json(const char *inputs_json, XbergHandle config
 /**
  * Cancellable variant of `xberg_extract_batch_json`.
  *
- * Takes a trailing `alef_cancel_token` created by `xberg_cancel_token_new`. Tripping it with
+ * Takes a trailing `cancel_token` created by `xberg_cancel_token_new`. Tripping it with
  * `xberg_cancel_token_cancel` from any thread aborts the blocking call, which then fails with the
  * `Cancelled` error code. Pass `0` for a call that is never cancelled.
  *
@@ -33754,7 +33746,7 @@ XbergHandle xberg_extract_batch_json(const char *inputs_json, XbergHandle config
  * \endcode
  */
 XbergHandle xberg_extract_batch_json_cancellable(const char *inputs_json, XbergHandle config,
-                                                 XbergHandle alef_cancel_token);
+                                                 XbergHandle cancel_token);
 
 #if defined(XBERG_FEATURE_REDACTION)
 /**
@@ -33801,7 +33793,7 @@ XbergHandle xberg_extract_with_external_redaction_owned(XbergHandle *input, Xber
 /**
  * Cancellable variant of `xberg_extract_with_external_redaction`.
  *
- * Takes a trailing `alef_cancel_token` created by `xberg_cancel_token_new`. Tripping it with
+ * Takes a trailing `cancel_token` created by `xberg_cancel_token_new`. Tripping it with
  * `xberg_cancel_token_cancel` from any thread aborts the blocking call, which then fails with the
  * `Cancelled` error code. Pass `0` for a call that is never cancelled.
  *
@@ -33820,14 +33812,14 @@ XbergHandle xberg_extract_with_external_redaction_cancellable(XbergHandle input,
                                                               const char *findings_json,
                                                               const char *offset_encoding,
                                                               uint32_t max_findings,
-                                                              XbergHandle alef_cancel_token);
+                                                              XbergHandle cancel_token);
 #endif
 
 #if defined(XBERG_FEATURE_REDACTION)
 /**
  * Cancellable variant of `xberg_extract_with_external_redaction`.
  *
- * Takes a trailing `alef_cancel_token` created by `xberg_cancel_token_new`. Tripping it with
+ * Takes a trailing `cancel_token` created by `xberg_cancel_token_new`. Tripping it with
  * `xberg_cancel_token_cancel` from any thread aborts the blocking call, which then fails with the
  * `Cancelled` error code. Pass `0` for a call that is never cancelled.
  *
@@ -33844,7 +33836,7 @@ XbergHandle xberg_extract_with_external_redaction_cancellable(XbergHandle input,
  */
 XbergHandle xberg_extract_with_external_redaction_owned_cancellable(
     XbergHandle *input, XbergHandle config, const char *findings_json, const char *offset_encoding,
-    uint32_t max_findings, XbergHandle alef_cancel_token);
+    uint32_t max_findings, XbergHandle cancel_token);
 #endif
 
 #if (defined(XBERG_FEATURE_PDF) && defined(XBERG_FEATURE_LAYOUT_DETECTION))
@@ -33884,7 +33876,7 @@ XbergHandle xberg_extract_with_layout_pages_owned(XbergHandle *input, XbergHandl
 /**
  * Cancellable variant of `xberg_extract_with_layout_pages`.
  *
- * Takes a trailing `alef_cancel_token` created by `xberg_cancel_token_new`. Tripping it with
+ * Takes a trailing `cancel_token` created by `xberg_cancel_token_new`. Tripping it with
  * `xberg_cancel_token_cancel` from any thread aborts the blocking call, which then fails with the
  * `Cancelled` error code. Pass `0` for a call that is never cancelled.
  *
@@ -33899,14 +33891,14 @@ XbergHandle xberg_extract_with_layout_pages_owned(XbergHandle *input, XbergHandl
  */
 XbergHandle xberg_extract_with_layout_pages_cancellable(XbergHandle input, XbergHandle config,
                                                         const char *pages,
-                                                        XbergHandle alef_cancel_token);
+                                                        XbergHandle cancel_token);
 #endif
 
 #if (defined(XBERG_FEATURE_PDF) && defined(XBERG_FEATURE_LAYOUT_DETECTION))
 /**
  * Cancellable variant of `xberg_extract_with_layout_pages`.
  *
- * Takes a trailing `alef_cancel_token` created by `xberg_cancel_token_new`. Tripping it with
+ * Takes a trailing `cancel_token` created by `xberg_cancel_token_new`. Tripping it with
  * `xberg_cancel_token_cancel` from any thread aborts the blocking call, which then fails with the
  * `Cancelled` error code. Pass `0` for a call that is never cancelled.
  *
@@ -33921,7 +33913,7 @@ XbergHandle xberg_extract_with_layout_pages_cancellable(XbergHandle input, Xberg
  */
 XbergHandle xberg_extract_with_layout_pages_owned_cancellable(XbergHandle *input,
                                                               XbergHandle config, const char *pages,
-                                                              XbergHandle alef_cancel_token);
+                                                              XbergHandle cancel_token);
 #endif
 
 #if defined(XBERG_FEATURE_MARKDOWN_FOOTNOTES)
@@ -34255,7 +34247,7 @@ XbergHandle xberg_map_url(const char *uri, XbergHandle config);
 /**
  * Cancellable variant of `xberg_map_url`.
  *
- * Takes a trailing `alef_cancel_token` created by `xberg_cancel_token_new`. Tripping it with
+ * Takes a trailing `cancel_token` created by `xberg_cancel_token_new`. Tripping it with
  * `xberg_cancel_token_cancel` from any thread aborts the blocking call, which then fails with the
  * `Cancelled` error code. Pass `0` for a call that is never cancelled.
  *
@@ -34275,7 +34267,7 @@ XbergHandle xberg_map_url(const char *uri, XbergHandle config);
  * be freed with the appropriate free function.
  */
 XbergHandle xberg_map_url_cancellable(const char *uri, XbergHandle config,
-                                      XbergHandle alef_cancel_token);
+                                      XbergHandle cancel_token);
 #endif
 
 #if ((defined(XBERG_FEATURE_LATE_INTERACTION_PRESETS) ||                                           \
@@ -34417,7 +34409,7 @@ XbergHandle xberg_redact_external(XbergHandle document, XbergHandle config,
 /**
  * Cancellable variant of `xberg_redact_external`.
  *
- * Takes a trailing `alef_cancel_token` created by `xberg_cancel_token_new`. Tripping it with
+ * Takes a trailing `cancel_token` created by `xberg_cancel_token_new`. Tripping it with
  * `xberg_cancel_token_cancel` from any thread aborts the blocking call, which then fails with the
  * `Cancelled` error code. Pass `0` for a call that is never cancelled.
  *
@@ -34435,7 +34427,7 @@ XbergHandle xberg_redact_external(XbergHandle document, XbergHandle config,
 XbergHandle xberg_redact_external_cancellable(XbergHandle document, XbergHandle config,
                                               const char *findings_json,
                                               const char *offset_encoding, uint32_t max_findings,
-                                              XbergHandle alef_cancel_token);
+                                              XbergHandle cancel_token);
 #endif
 
 #if defined(XBERG_FEATURE_RERANKER)
@@ -34492,7 +34484,7 @@ char *xberg_rerank_async(const char *query, const char *documents, XbergHandle c
 /**
  * Cancellable variant of `xberg_rerank_async`.
  *
- * Takes a trailing `alef_cancel_token` created by `xberg_cancel_token_new`. Tripping it with
+ * Takes a trailing `cancel_token` created by `xberg_cancel_token_new`. Tripping it with
  * `xberg_cancel_token_cancel` from any thread aborts the blocking call, which then fails with the
  * `Cancelled` error code. Pass `0` for a call that is never cancelled.
  *
@@ -34508,7 +34500,7 @@ char *xberg_rerank_async(const char *query, const char *documents, XbergHandle c
  * be freed with the appropriate free function.
  */
 char *xberg_rerank_async_cancellable(const char *query, const char *documents, XbergHandle config,
-                                     XbergHandle alef_cancel_token);
+                                     XbergHandle cancel_token);
 #endif
 
 #if (defined(XBERG_FEATURE_RERANKER) && defined(XBERG_FEATURE_TOKIO_RUNTIME))
@@ -34630,7 +34622,7 @@ int32_t xberg_verify_excerpt(const char *excerpt, const char *source_text);
  * The caller must free the returned pointer with `xberg_xberg_error_error_type_free`.
  * Returns a null pointer if `err` is null.
  */
-char *xberg_xberg_error_error_type(const XBERGXbergError *err);
+char *xberg_xberg_error_error_type(const XbergError *err);
 
 /**
  * Free a string previously returned by `xberg_xberg_error_error_type`.
