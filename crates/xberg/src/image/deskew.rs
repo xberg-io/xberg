@@ -5,6 +5,7 @@
 //! rotation about the center.
 
 use image::{GrayImage, RgbImage};
+use std::borrow::Borrow;
 
 /// Largest skew searched for, in degrees. A best angle at this bound is not trusted.
 const MAX_SKEW_DEGREES: f32 = 5.0;
@@ -48,7 +49,10 @@ fn is_trusted(degrees: f32, sharpness: f64, level_sharpness: f64) -> bool {
 }
 
 /// [`deskew`] when `enabled`, otherwise `image` unchanged.
-pub(crate) fn deskew_if(enabled: bool, image: RgbImage) -> RgbImage {
+pub(crate) fn deskew_if<T>(enabled: bool, image: T) -> T
+where
+    T: Borrow<RgbImage> + From<RgbImage>,
+{
     if !enabled {
         return image;
     }
@@ -61,9 +65,12 @@ pub(crate) fn deskew_if(enabled: bool, image: RgbImage) -> RgbImage {
 
 /// Level `image`, keeping its dimensions so that coordinates stay in the page frame. Returns
 /// the input unchanged, and no angle, when it shows no skew.
-pub(crate) fn deskew(image: RgbImage) -> (RgbImage, Option<f32>) {
-    match correction_angle(&image) {
-        Some(degrees) => (rotate(&image, degrees), Some(degrees)),
+pub(crate) fn deskew<T>(image: T) -> (T, Option<f32>)
+where
+    T: Borrow<RgbImage> + From<RgbImage>,
+{
+    match correction_angle(image.borrow()) {
+        Some(degrees) => (rotate(image.borrow(), degrees).into(), Some(degrees)),
         None => (image, None),
     }
 }

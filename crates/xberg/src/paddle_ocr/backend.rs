@@ -694,7 +694,7 @@ const TABLE_COLUMN_ALIGNMENT_THRESHOLD_PX: u32 = 20;
 /// still to decode. Cloning a source shares its bytes.
 #[derive(Clone)]
 enum PageInput {
-    Decoded(image::RgbImage),
+    Decoded(Arc<image::RgbImage>),
     Encoded(bytes::Bytes),
     Raster(Arc<crate::plugins::OcrRaster>),
 }
@@ -708,26 +708,24 @@ impl PageInput {
         }
     }
 
-    /// The page as RGB pixels under `security_limits`. Decoding and copying a large page is slow,
-    /// so call this on a blocking thread.
-    fn decode(self, security_limits: &crate::extractors::security::SecurityLimits) -> Result<image::RgbImage> {
+    /// The page as shared RGB pixels under `security_limits`. Encoded input is decoded on a
+    /// blocking thread.
+    fn decode(self, security_limits: &crate::extractors::security::SecurityLimits) -> Result<Arc<image::RgbImage>> {
         match self {
             PageInput::Decoded(image) => Ok(image),
-            PageInput::Encoded(bytes) => {
-                Ok(crate::extraction::image::load_image_for_ocr(&bytes, security_limits)?.into_rgb8())
-            }
+            PageInput::Encoded(bytes) => Ok(Arc::new(
+                crate::extraction::image::load_image_for_ocr(&bytes, security_limits)?.into_rgb8(),
+            )),
             PageInput::Raster(raster) => {
-                // The engine reads an owned image, so the copy is admitted as a decode would be.
-                let copy = u64::try_from(raster.rgb().len()).unwrap_or(u64::MAX);
+                let live_bytes = u64::try_from(raster.rgb().len()).unwrap_or(u64::MAX);
                 crate::extraction::image_decode::validate_image_live_bytes(
                     raster.width(),
                     raster.height(),
+                    live_bytes,
                     0,
-                    copy,
                     security_limits,
                 )?;
-                image::RgbImage::from_raw(raster.width(), raster.height(), raster.rgb().to_vec())
-                    .ok_or_else(|| crate::XbergError::parsing("RGB8 raster does not match its dimensions".to_string()))
+                Ok(raster.shared_rgb_image())
             }
         }
     }
@@ -832,21 +830,21 @@ impl RotationOutcome {
 /// Corrects `image` for the detected orientation and returns it with the outcome, so the caller
 /// recognizes the pixels it already holds instead of encoding and decoding them again.
 fn rotate_for_detected_orientation(
-    image: image::RgbImage,
+    image: Arc<image::RgbImage>,
     orientation: crate::doc_orientation::OrientationResult,
-) -> (RotationOutcome, image::RgbImage) {
+) -> (RotationOutcome, Arc<image::RgbImage>) {
     let rotated = if orientation.confidence < crate::doc_orientation::MIN_CONFIDENCE {
         None
     } else {
         match orientation.degrees {
-            90 => Some(image::imageops::rotate270(&image)),
-            180 => Some(image::imageops::rotate180(&image)),
-            270 => Some(image::imageops::rotate90(&image)),
+            90 => Some(image::imageops::rotate270(image.as_ref())),
+            180 => Some(image::imageops::rotate180(image.as_ref())),
+            270 => Some(image::imageops::rotate90(image.as_ref())),
             _ => None,
         }
     };
     let rotated_page = rotated.is_some();
-    let page = rotated.unwrap_or(image);
+    let page = rotated.map_or(image, Arc::new);
     (
         RotationOutcome {
             rotated: rotated_page,
@@ -1451,7 +1449,7 @@ impl PaddleOcrBackend {
     async fn decode_for_orientation(
         input: PageInput,
         security_limits: crate::extractors::security::SecurityLimits,
-    ) -> Result<image::RgbImage> {
+    ) -> Result<Arc<image::RgbImage>> {
         run_orientation_blocking(move || {
             input.decode(&security_limits).map_err(|error| crate::XbergError::Ocr {
                 message: format!("Failed to decode PaddleOCR image for orientation detection: {error}"),
@@ -1464,10 +1462,10 @@ impl PaddleOcrBackend {
     /// Detect document orientation and rotate if needed.
     ///
     async fn detect_and_rotate(
-        image: image::RgbImage,
+        image: Arc<image::RgbImage>,
         context: Arc<PaddleModelContext>,
         acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
-    ) -> Result<(RotationOutcome, image::RgbImage)> {
+    ) -> Result<(RotationOutcome, Arc<image::RgbImage>)> {
         run_orientation_blocking(move || {
             let detector_cell = context
                 .doc_ori_detectors
@@ -3946,9 +3944,62 @@ mod tests {
         let from_raster = PageInput::Raster(Arc::clone(&raster)).decode(&limits).unwrap();
         let from_png = PageInput::Encoded(bytes::Bytes::from(png)).decode(&limits).unwrap();
 
-        assert_eq!(from_raster, pixels);
-        assert_eq!(from_png, pixels);
+        assert_eq!(*from_raster, pixels);
+        assert_eq!(*from_png, pixels);
+        assert_eq!(from_raster.as_raw().as_ptr(), raster.rgb().as_ptr());
+        let undeskewed = crate::image::deskew::deskew_if(false, from_raster);
+        assert_eq!(undeskewed.as_raw().as_ptr(), raster.rgb().as_ptr());
         assert!(!raster.is_encoded());
+    }
+
+    #[cfg(feature = "pdf")]
+    #[tokio::test]
+    async fn paddle_raster_dispatch_reaches_decode_without_encoding_png() {
+        use crate::extractors::image::OcrPage;
+        use crate::extractors::security::SecurityLimits;
+        use crate::plugins::OcrRaster;
+
+        let cache_dir = tempfile::tempdir().unwrap();
+        let backend = PaddleOcrBackend::with_config(PaddleOcrConfig {
+            cache_dir: Some(cache_dir.path().to_path_buf()),
+            ..Default::default()
+        })
+        .unwrap();
+        let pixels = gradient_rgb(64, 48);
+        let max_content_size = (64 * 48 * 3) - 1;
+        let raster = Arc::new(OcrRaster::from_rgb8(pixels.into_raw(), 64, 48).unwrap());
+        let config = OcrConfig {
+            language: vec!["eng".into()],
+            auto_rotate: Some(true),
+            security_limits: Some(SecurityLimits {
+                max_content_size,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        // Orientation decodes the page before initializing either model.
+        let error = OcrPage::Raster(Arc::clone(&raster))
+            .read(&backend, &config)
+            .await
+            .expect_err("the RGB raster exceeds the image-processing budget");
+        let crate::XbergError::Ocr { message, source } = error else {
+            panic!("expected an orientation decode error, got {error}");
+        };
+        let source = source.expect("the decode error must include the security limit failure");
+        assert_eq!(
+            message,
+            format!("Failed to decode PaddleOCR image for orientation detection: {source}")
+        );
+        assert!(
+            source.to_string().contains("security_limits.max_content_size"),
+            "{source}"
+        );
+        assert!(
+            !raster.is_encoded(),
+            "the Paddle raster read must leave the PNG cache empty"
+        );
+        assert!(cache_dir.path().read_dir().unwrap().next().is_none());
     }
 
     #[test]
@@ -4376,9 +4427,9 @@ mod tests {
 
     #[test]
     fn test_unrotated_image_metadata_uses_original_dimensions() {
-        let image = image::RgbImage::new(3, 2);
+        let image = Arc::new(image::RgbImage::new(3, 2));
         let (outcome, page) = rotate_for_detected_orientation(
-            image.clone(),
+            Arc::clone(&image),
             crate::doc_orientation::OrientationResult {
                 degrees: 0,
                 confidence: 1.0,
@@ -4386,7 +4437,7 @@ mod tests {
         );
 
         assert!(!outcome.rotated);
-        assert_eq!(page, image);
+        assert!(Arc::ptr_eq(&page, &image));
         assert_eq!((outcome.processed_width, outcome.processed_height), (3, 2));
 
         let metadata = image_metadata(&outcome);
@@ -4412,7 +4463,7 @@ mod tests {
         image.put_pixel(0, 0, marker);
 
         let (outcome, rotated) = rotate_for_detected_orientation(
-            image,
+            Arc::new(image),
             crate::doc_orientation::OrientationResult {
                 degrees: 90,
                 confidence: 1.0,
