@@ -55,6 +55,78 @@ fn should_keep_a_long_readable_page_with_five_unreadable_characters() {
     );
 }
 
+/// A long readable page whose losses are isolated single glyphs is still a broken layer, even though
+/// the markers are a tiny share of the readable prose. ~keep
+#[test]
+fn should_send_a_page_to_ocr_when_its_lost_glyphs_are_isolated() {
+    let thresholds = OcrQualityThresholds::default();
+    let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(80);
+    let text = format!(
+        "{prose}The comm\u{FFFD}ttee reviewed the pl\u{FFFD}n, the libr\u{FFFD}ry sch\u{FFFD}ule, the bud\u{FFFD}et and the c\u{FFFD}uncil"
+    );
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.garbage_char_count, 6);
+    assert_eq!(stats.isolated_garbage_char_count, 6);
+    assert!(stats.garbage_run_count > 1);
+    assert!(
+        stats.garbage_char_count * 5 < stats.non_whitespace,
+        "the markers are a small share"
+    );
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(
+        decision.fallback,
+        "isolated lost glyphs show the layer lost letters even when most of the page is readable"
+    );
+}
+
+/// Long runs of markers spread over an otherwise readable page stay native: they are the tiny
+/// picture labels of a document, which OCR would lose rather than recover. ~keep
+#[test]
+fn should_keep_a_long_readable_page_whose_markers_form_long_runs() {
+    let thresholds = OcrQualityThresholds::default();
+    let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(80);
+    let runs = "\u{FFFD}".repeat(6);
+    let text = format!("{prose}{runs} A {runs} B {runs} C {runs} D {runs} E {runs} F");
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.garbage_char_count, 36);
+    assert_eq!(stats.isolated_garbage_char_count, 0);
+    assert!(stats.garbage_run_count > 1);
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(
+        !decision.fallback,
+        "markers in long runs over a small share of a readable page keep native text"
+    );
+}
+
+/// One unreadable picture-label run in otherwise readable prose is not a broken text layer. ~keep
+#[test]
+fn should_keep_a_long_readable_page_with_one_unreadable_picture_label() {
+    let thresholds = OcrQualityThresholds::default();
+    let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(80);
+    let text = format!("{prose}{}", "\u{FFFD}".repeat(6));
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.garbage_run_count, 1);
+    assert!(stats.garbage_char_count > thresholds.min_garbage_chars);
+    assert!(
+        stats.garbage_char_count * 100 < stats.non_whitespace,
+        "the label is a tiny share of the page"
+    );
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(!decision.fallback, "one unreadable picture label keeps native text");
+}
+
+/// One large marker run on a short page is still a broken layer. ~keep
+#[test]
+fn should_send_a_short_page_with_one_large_unreadable_run_to_ocr() {
+    let thresholds = OcrQualityThresholds::default();
+    let prose = "The committee reviewed the plan for the library. ".repeat(4);
+    let text = format!("{prose}{}", "\u{FFFD}".repeat(6));
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.garbage_run_count, 1);
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(decision.fallback, "a large single marker run breaks the page");
+}
+
 /// Lost symbol glyphs outside every page do not replace readable pages whose own text
 /// is clean and long enough to weigh the markers against it. ~keep
 #[test]
