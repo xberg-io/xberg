@@ -50,6 +50,8 @@ pub struct NativeTextStats {
     /// Lost-glyph markers that fill an entire multi-character word, such as unreadable table
     /// cells, rather than markers embedded in a word with readable characters. ~keep
     pub whole_word_garbage_char_count: usize,
+    /// Words that hold lost-glyph markers beside readable letters or digits. ~keep
+    pub broken_word_count: usize,
     /// Fraction of whitespace-delimited words that are 1-2 characters (0.0-1.0).
     /// High values indicate fragmented/garbled text extraction.
     pub fragmented_word_ratio: f64,
@@ -165,15 +167,17 @@ fn word_marker_stats(word: &str) -> (usize, usize, bool) {
     (singles, markers, readable)
 }
 
-/// Count lost-glyph markers that isolate a readable word and those that fill a whole word.
+/// Count lost-glyph markers that isolate a readable word, those that fill a whole word, and
+/// readable words that carry lost glyphs.
 ///
 /// A standalone type-0 marker at the edge of a line with readable text is an unreadable bullet or
 /// tick; one between words of such a line, a lost symbol glyph, or one on a marker-only row is a
 /// lost glyph in the text. A punctuated token with no readable letters or digits is a whole word. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn word_garbage_counts(text: &str) -> (usize, usize) {
+fn word_garbage_counts(text: &str) -> (usize, usize, usize) {
     let mut isolated = 0usize;
     let mut whole_word = 0usize;
+    let mut broken_words = 0usize;
     for line in text.lines() {
         let line_readable = line.chars().any(char::is_alphanumeric);
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -184,6 +188,7 @@ fn word_garbage_counts(text: &str) -> (usize, usize) {
             }
             if readable {
                 isolated += singles;
+                broken_words += 1;
             } else if markers >= 2 {
                 whole_word += markers;
             } else if !line_readable
@@ -197,7 +202,7 @@ fn word_garbage_counts(text: &str) -> (usize, usize) {
             }
         }
     }
-    (isolated, whole_word)
+    (isolated, whole_word, broken_words)
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -230,7 +235,7 @@ impl NativeTextStats {
                 }
             }
         }
-        let (isolated_garbage_char_count, whole_word_garbage_char_count) = word_garbage_counts(text);
+        let (isolated_garbage_char_count, whole_word_garbage_char_count, broken_word_count) = word_garbage_counts(text);
 
         let undecodable_ratio = if non_whitespace == 0 {
             0.0
@@ -302,6 +307,7 @@ impl NativeTextStats {
             isolated_garbage_char_count,
             garbage_run_count,
             whole_word_garbage_char_count,
+            broken_word_count,
             fragmented_word_ratio,
             consecutive_repeat_ratio,
             avg_word_length,
@@ -338,14 +344,17 @@ const MIN_ONE_RUN_GARBAGE_PERCENT: usize = 1;
 /// of a short page; one lost word in long prose stays native. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 const MIN_WHOLE_WORD_GARBAGE_PERCENT: usize = 1;
+/// A page with losses inside this share of its words is too damaged to keep native text. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+const MIN_BROKEN_WORD_PERCENT: usize = 1;
 
 /// Whether the page's lost-glyph markers make the text layer too broken to trust.
 ///
 /// A stray marker or two on readable text is not a broken layer: the absolute count fails a
 /// page when unreadable characters are at least a fifth of its non-whitespace text, when most
-/// losses are isolated single glyphs (a broken text layer), when whole words are unreadable, or
-/// when one run still covers a noticeable share. Long runs spread over a readable page, such as
-/// tiny text in pictures, stay native. ~keep
+/// losses are isolated single glyphs (a broken text layer), when whole words are unreadable, when
+/// losses sit inside a noticeable share of words, or when one run still covers a noticeable
+/// share. Long runs spread over a readable page, such as tiny text in pictures, stay native. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn has_excessive_garbage(
     stats: &NativeTextStats,
@@ -362,12 +371,15 @@ fn has_excessive_garbage(
     let whole_word_losses = stats.whole_word_garbage_char_count > min_garbage
         && stats.whole_word_garbage_char_count.saturating_mul(100)
             >= stats.non_whitespace * MIN_WHOLE_WORD_GARBAGE_PERCENT;
+    let broken_words = stats.broken_word_count >= min_garbage
+        && stats.broken_word_count.saturating_mul(100) >= stats.word_count * MIN_BROKEN_WORD_PERCENT;
     apply_absolute_garbage_threshold
         && stats.garbage_char_count >= min_garbage
         && (stats.garbage_char_count.saturating_mul(5) >= stats.non_whitespace
             || isolated_losses
             || one_run
-            || whole_word_losses)
+            || whole_word_losses
+            || broken_words)
 }
 
 /// The clauses of the native-text gate that mark a text layer as unusable regardless of its
@@ -434,6 +446,7 @@ pub(super) fn evaluate_native_text_for_ocr_with_garbage_threshold(
             isolated_garbage_char_count: 0,
             garbage_run_count: 0,
             whole_word_garbage_char_count: 0,
+            broken_word_count: 0,
             fragmented_word_ratio: 0.0,
             consecutive_repeat_ratio: 0.0,
             avg_word_length: 0.0,

@@ -232,6 +232,38 @@ fn should_count_punctuated_single_markers_as_isolated_losses() {
     assert!(decision.fallback, "punctuated single markers are lost text");
 }
 
+/// Losses inside several words route to OCR even when they are not isolated single glyphs. ~keep
+#[test]
+fn should_send_a_page_with_damaged_words_to_ocr() {
+    let thresholds = OcrQualityThresholds::default();
+    let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(20);
+    let damaged = prose.replacen("committee", "comm\u{FFFD}\u{FFFD}ttee", 5);
+    let stats = NativeTextStats::compute(&damaged, &thresholds);
+    assert_eq!(stats.broken_word_count, 5);
+    assert_eq!(stats.isolated_garbage_char_count, 0);
+    assert_eq!(stats.whole_word_garbage_char_count, 0);
+    assert!(
+        stats.garbage_char_count.saturating_mul(5) < stats.non_whitespace,
+        "the losses are under a fifth of the page"
+    );
+    let decision = evaluate_native_text_for_ocr(&damaged, Some(1), &thresholds);
+    assert!(decision.fallback, "words with unreadable letters must reach OCR");
+}
+
+/// A few damaged words in long prose stay native: the page's words are mostly intact. ~keep
+#[test]
+fn should_keep_a_long_readable_page_with_a_few_damaged_words() {
+    let thresholds = OcrQualityThresholds::default();
+    let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(160);
+    let damaged = format!("{prose}{}", "comm\u{FFFD}\u{FFFD}ttee ".repeat(7));
+    let stats = NativeTextStats::compute(&damaged, &thresholds);
+    assert_eq!(stats.broken_word_count, 7);
+    assert_eq!(stats.isolated_garbage_char_count, 0);
+    assert!(stats.garbage_char_count.saturating_mul(5) < stats.non_whitespace);
+    let decision = evaluate_native_text_for_ocr(&damaged, Some(1), &thresholds);
+    assert!(!decision.fallback, "a few damaged words in long prose stay native");
+}
+
 /// Lost symbol glyphs outside every page do not replace readable pages whose own text
 /// is clean and long enough to weigh the markers against it. ~keep
 #[test]
