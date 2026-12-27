@@ -1061,7 +1061,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **ocr:** a number that only the first read of a turned page finds is kept beside the recovered tables.
 - **pdf:** the turned axis titles of a chart, and axis ticks that share a value with a table, are kept (#5156).
 - **pdf:** text that a PDF stretches sideways is no longer cut into single letters (#5158).
-- **pdf:** a table of numbers above a list in two columns keeps each number beside its row label, and a turned word beside a table no longer removes the same word from the table (#5156).
+- **pdf:** a table of numbers above a list in two columns keeps each number beside its row label when a turned word stands beside the table, and a turned word beside a table no longer removes the same word from the table (#5156).
 - **pdf:** a short line set apart above a paragraph, such as a name or a date, stays on its own instead of joining the paragraph (#5160).
 - **pdf:** two numbers that stand close together on a slightly skewed row are no longer printed as one number (#5009).
 - **ocr:** a table that OCR reads on a page replaces only the native tables whose place it covers by half or more; the other tables of the page are kept (#5159).
