@@ -75,12 +75,10 @@ pub(super) struct MergeInputs {
 /// Merges the second read into `output` when the first read is poor and the second read gives a
 /// better reading of at least one place. Any failure keeps the first read whole.
 pub(super) fn apply(source: &Source<'_>, output: &mut Output, mean_text_conf: i32) {
-    if !first_read_is_poor(&output.raw_content, mean_text_conf) {
-        return;
-    }
+    let poor = first_read_is_poor(&output.raw_content, mean_text_conf);
     let markdown = source.config.output_format == "markdown";
     let first_filtered = output.dictionary_filtered_line_count > 0;
-    match read_and_merge(source, &output.raw_content, markdown, first_filtered) {
+    match read_and_merge(source, &output.raw_content, markdown, first_filtered, poor) {
         Ok(Some((merged, inputs))) => {
             output.raw_content = merged.text;
             output.merged_tsv = Some(merged.tsv);
@@ -125,6 +123,7 @@ fn read_and_merge(
     first_text: &str,
     markdown: bool,
     first_filtered: bool,
+    poor: bool,
 ) -> Result<Option<(Merged, MergeInputs)>, OcrError> {
     if crate::core::extractor::cacheability::ocr_stop_requested() {
         return Ok(None);
@@ -133,6 +132,9 @@ fn read_and_merge(
         .api
         .get_hocr_text(0)
         .map_err(|error| engine_error("first hOCR", error))?;
+    if !poor && !first_read_may_lose_list_markers(&first_hocr) {
+        return Ok(None);
+    }
     let image = source
         .api
         .thresholded_image()
@@ -315,9 +317,10 @@ impl Line {
         self.bottom - self.top > DISPLAY_LINE_HEIGHT_RATIO * median
     }
 
-    /// What the line is worth as a reading: its words that are letters, weighted by confidence.
+    /// What the line is worth as a reading: its words that are letters and its leading list
+    /// markers, weighted by confidence.
     fn worth(&self) -> f64 {
-        alphabetic_words(&self.text) as f64 * self.confidence
+        (alphabetic_words(&self.text) + leading_list_marker_count(&self.text)) as f64 * self.confidence
     }
 }
 
@@ -326,6 +329,84 @@ fn alphabetic_words(text: &str) -> usize {
     text.split_whitespace()
         .filter(|word| word.chars().nth(1).is_some() && word.chars().all(char::is_alphabetic))
         .count()
+}
+
+/// A list marker token at the start of a line: `a.`, `1.`, `A)` or `(a)`.
+fn is_list_marker_token(token: &str) -> bool {
+    let token = token.trim();
+    if let Some(inner) = token.strip_prefix('(').and_then(|token| token.strip_suffix(')')) {
+        return (inner.chars().count() == 1 && inner.chars().all(|character| character.is_ascii_alphabetic()))
+            || (!inner.is_empty()
+                && inner.chars().count() <= 3
+                && inner.chars().all(|character| character.is_ascii_digit()));
+    }
+    let Some(last) = token.chars().last() else {
+        return false;
+    };
+    if !matches!(last, '.' | ')' | ':') {
+        return false;
+    }
+    let body = &token[..token.len() - last.len_utf8()];
+    (body.chars().count() == 1 && body.chars().all(|character| character.is_ascii_alphabetic()))
+        || (!body.is_empty() && body.chars().count() <= 3 && body.chars().all(|character| character.is_ascii_digit()))
+}
+
+/// The marker tokens at the start of `text`.
+fn leading_list_marker_count(text: &str) -> usize {
+    text.split_whitespace()
+        .take_while(|token| is_list_marker_token(token))
+        .count()
+}
+
+/// Whether the line is a detached bare marker such as PSM 11 reads beside a list item.
+fn is_detached_marker_line(line: &Line) -> bool {
+    let mut tokens = line.text.split_whitespace();
+    let Some(token) = tokens.next() else {
+        return false;
+    };
+    tokens.next().is_none() && (is_list_marker_token(token) || token.chars().count() == 1)
+}
+
+/// Whether a healthy page may be a list whose markers the sparse first read dropped or detached:
+/// at least two lines share an indented left margin well inside the page's body margin.
+fn first_read_may_lose_list_markers(hocr: &str) -> bool {
+    const INDENT_LINE_HEIGHTS: f64 = 1.5;
+    const INDENT_PAGE_WIDTH_SHARE: f64 = 0.04;
+    const SAME_MARGIN_LINE_HEIGHTS: f64 = 0.5;
+    let lines = hocr_line_summaries(hocr, None, None);
+    let usable: Vec<_> = lines
+        .iter()
+        .filter(|line| {
+            let [left, top, right, bottom] = line.bbox;
+            !line.text.trim().is_empty() && right > left && bottom > top
+        })
+        .collect();
+    if usable.len() < 3 {
+        return false;
+    }
+    let mut heights: Vec<f64> = usable
+        .iter()
+        .map(|line| f64::from(line.bbox[3] - line.bbox[1]))
+        .collect();
+    heights.sort_by(f64::total_cmp);
+    let median_height = heights[heights.len() / 2].max(1.0);
+    let min_left = usable.iter().map(|line| line.bbox[0]).min().unwrap_or(0);
+    let max_right = usable.iter().map(|line| line.bbox[2]).max().unwrap_or(min_left);
+    let width = f64::from(max_right.saturating_sub(min_left));
+    let threshold = (median_height * INDENT_LINE_HEIGHTS).max(width * INDENT_PAGE_WIDTH_SHARE);
+    let indented: Vec<f64> = usable
+        .iter()
+        .map(|line| f64::from(line.bbox[0]))
+        .filter(|left| *left > f64::from(min_left) + threshold)
+        .collect();
+    let tolerance = (median_height * SAME_MARGIN_LINE_HEIGHTS).max(1.0);
+    indented.iter().any(|left| {
+        indented
+            .iter()
+            .filter(|other| (*other - *left).abs() <= tolerance)
+            .count()
+            >= 2
+    })
 }
 
 /// A set of lines of the two reads that cover one place.
@@ -386,12 +467,16 @@ fn better_reading(place: &Place, first: &[Line], second: &[Line]) -> Reading {
             .join(" ")
     };
     let noise = |lines: &[Line], ids: &[usize]| ids.iter().filter(|&&id| is_symbol_noise_line(&lines[id].text)).count();
+    let markers = |lines: &[Line], ids: &[usize]| -> usize {
+        ids.iter().map(|&id| leading_list_marker_count(&lines[id].text)).sum()
+    };
     if place.first.is_empty() {
         Reading::Second
     } else if place.second.is_empty()
-        || worth(second, &place.second) <= worth(first, &place.first)
         || !text_holds_every_word(&text(second, &place.second), &text(first, &place.first))
         || noise(second, &place.second) > noise(first, &place.first)
+        || (worth(second, &place.second) <= worth(first, &place.first)
+            && markers(second, &place.second) <= markers(first, &place.first))
     {
         Reading::First
     } else {
@@ -453,6 +538,69 @@ fn words_coincide(a: &WordReading, b: &WordReading) -> bool {
     a.text.eq_ignore_ascii_case(&b.text) && width * height >= MIN_ALIGNED_SHARE * area(a).min(area(b))
 }
 
+/// The first-read line with the nearest middle height among `candidates` whose row and column are
+/// beside `word`; a word far off in another column is not joined to a line by height alone.
+fn nearest_slot(first: &[Line], place: &Place, word: &WordReading, candidates: &[usize]) -> Option<usize> {
+    let y = f64::from(word.bbox[1] + word.bbox[3]) / 2.0;
+    candidates
+        .iter()
+        .copied()
+        .filter(|&slot| {
+            let line = &first[place.first[slot]];
+            let beside = (line.left - f64::from(word.bbox[2]))
+                .max(f64::from(word.bbox[0]) - line.right)
+                .max(0.0);
+            beside <= line.bottom - line.top
+        })
+        .min_by(|&a, &b| {
+            let center = |slot: usize| {
+                let line = &first[place.first[slot]];
+                (line.top + line.bottom) / 2.0
+            };
+            (center(a) - y).abs().total_cmp(&(center(b) - y).abs())
+        })
+}
+
+/// The body line of the place that a list marker belongs to: one that holds its middle, then one
+/// that shares its word box, then the nearest body line on its row.
+fn marker_slot(place: &Place, first: &[Line], word: &WordReading, body_slots: &[usize]) -> Option<usize> {
+    let x = f64::from(word.bbox[0] + word.bbox[2]) / 2.0;
+    let y = f64::from(word.bbox[1] + word.bbox[3]) / 2.0;
+    let attach = |slot: usize| -> Option<f64> {
+        let line = &first[place.first[slot]];
+        let height = (line.bottom - line.top).max(1.0);
+        if y < line.top - height * 0.25 || y > line.bottom + height * 0.25 {
+            return None;
+        }
+        let gap = line.left - f64::from(word.bbox[2]);
+        let limit = height * 2.0 + f64::from(word.bbox[2].saturating_sub(word.bbox[0]));
+        (gap <= limit && gap >= -limit).then_some(gap.abs())
+    };
+    body_slots
+        .iter()
+        .copied()
+        .find(|&slot| {
+            let line = &first[place.first[slot]];
+            x >= line.left && x <= line.right && y >= line.top && y <= line.bottom
+        })
+        .or_else(|| {
+            body_slots.iter().copied().find(|&slot| {
+                first[place.first[slot]]
+                    .words
+                    .iter()
+                    .any(|known| words_coincide(known, word))
+            })
+        })
+        .or_else(|| {
+            body_slots
+                .iter()
+                .copied()
+                .filter_map(|slot| attach(slot).map(|gap| (gap, slot)))
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, slot)| slot)
+        })
+}
+
 /// The words of the second read of a place go into the first-read lines of the place. A word goes
 /// to the line that holds its middle, else to the line with the nearest middle height. A first-read
 /// line that gets no word has no entry and is dropped. A line whose new words read as symbol noise
@@ -465,38 +613,40 @@ fn reflow_place(
 ) {
     // Each word with the second-read line it comes from. ~keep
     let mut assigned: Vec<Vec<(usize, WordReading)>> = vec![Vec::new(); place.first.len()];
+    let all_slots: Vec<usize> = (0..place.first.len()).collect();
+    let body_slots: Vec<usize> = place
+        .first
+        .iter()
+        .enumerate()
+        .filter(|&(_, &id)| !is_detached_marker_line(&first[id]))
+        .map(|(slot, _)| slot)
+        .collect();
     for &second_id in &place.second {
-        for word in &second[second_id].words {
+        let markers = leading_list_marker_count(&second[second_id].text);
+        for (word_index, word) in second[second_id].words.iter().enumerate() {
             let x = f64::from(word.bbox[0] + word.bbox[2]) / 2.0;
             let y = f64::from(word.bbox[1] + word.bbox[3]) / 2.0;
-            let same_word = place
-                .first
-                .iter()
-                .position(|&id| first[id].words.iter().any(|known| words_coincide(known, word)));
-            let holding = place.first.iter().position(|&id| {
-                let line = &first[id];
+            let is_marker = word_index < markers;
+            let holding = |slot: usize| {
+                let line = &first[place.first[slot]];
                 x >= line.left && x <= line.right && y >= line.top && y <= line.bottom
-            });
-            let nearest = || {
-                place
-                    .first
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, id)| {
-                        // A word beside the line, not one far off in another column at the same height. ~keep
-                        let line = &first[**id];
-                        let beside = (line.left - f64::from(word.bbox[2]))
-                            .max(f64::from(word.bbox[0]) - line.right)
-                            .max(0.0);
-                        beside <= line.bottom - line.top
-                    })
-                    .min_by(|a, b| {
-                        let gap = |id: usize| ((first[id].top + first[id].bottom) / 2.0 - y).abs();
-                        gap(*a.1).total_cmp(&gap(*b.1))
-                    })
-                    .map(|(slot, _)| slot)
             };
-            if let Some(slot) = same_word.or(holding).or_else(nearest) {
+            let same_word = place.first.iter().position(|&id| {
+                (!is_marker || !is_detached_marker_line(&first[id]))
+                    && first[id].words.iter().any(|known| words_coincide(known, word))
+            });
+            let slot = if is_marker {
+                // A marker read to the left of the item line joins the nearest body line on its row,
+                // never the bare marker line the first read split off. ~keep
+                marker_slot(place, first, word, &body_slots)
+                    .or_else(|| nearest_slot(first, place, word, &body_slots))
+                    .or_else(|| nearest_slot(first, place, word, &all_slots))
+            } else {
+                same_word
+                    .or_else(|| all_slots.iter().copied().find(|&slot| holding(slot)))
+                    .or_else(|| nearest_slot(first, place, word, &all_slots))
+            };
+            if let Some(slot) = slot {
                 assigned[slot].push((second_id, word.clone()));
             }
         }
@@ -841,6 +991,99 @@ mod tests {
     /// The text of a read, one paragraph per line as the processor flattens it.
     fn text_of(lines: &[([u32; 4], u32, &str)]) -> String {
         lines.iter().map(|(_, _, text)| *text).collect::<Vec<_>>().join("\n\n")
+    }
+
+    #[test]
+    fn list_markers_are_a_letter_or_number_with_a_mark() {
+        for token in ["a.", "z.", "A)", "1.", "12.", "(a)", "(12)"] {
+            assert!(is_list_marker_token(token), "{token} is a list mark");
+        }
+        for token in ["a", "1", ".a", "(a", "alpha.", "1.2", "()", "(ab)"] {
+            assert!(!is_list_marker_token(token), "{token} is not a list mark");
+        }
+    }
+
+    #[test]
+    fn a_healthy_page_with_two_lines_at_an_indented_margin_may_hold_a_list() {
+        let list = hocr(&[
+            ([10, 10, 900, 40], 80, "The garden club keeps a shed"),
+            ([100, 100, 900, 130], 80, "Water the young trees"),
+            ([100, 200, 900, 230], 80, "Return every key"),
+            ([10, 300, 900, 330], 80, "The keeper reads the list"),
+        ]);
+        assert!(first_read_may_lose_list_markers(&list));
+        let prose = hocr(&[
+            ([10, 10, 900, 40], 80, "The garden club keeps a shed"),
+            ([10, 100, 900, 130], 80, "Water the young trees"),
+            ([10, 200, 900, 230], 80, "Return every key"),
+            ([10, 300, 900, 330], 80, "The keeper reads the list"),
+        ]);
+        assert!(!first_read_may_lose_list_markers(&prose));
+    }
+
+    #[test]
+    fn a_second_read_that_prints_list_markers_takes_the_list_lines() {
+        let first_lines = [
+            ([10, 10, 900, 40], 80, "The garden club keeps a shed"),
+            ([100, 100, 900, 130], 80, "Water the young trees"),
+            ([100, 200, 900, 230], 80, "Return every key"),
+            ([10, 300, 900, 330], 80, "The keeper reads the list"),
+        ];
+        let second_lines = [
+            ([10, 10, 900, 40], 90, "The garden club keeps a shed"),
+            ([70, 100, 900, 130], 90, "a. Water the young trees"),
+            ([70, 200, 900, 230], 90, "b. Return every key"),
+            ([10, 300, 900, 330], 90, "The keeper reads the list"),
+        ];
+        let merged = merge_reads(
+            &hocr(&first_lines),
+            &hocr(&second_lines),
+            None,
+            0,
+            &text_of(&first_lines),
+        )
+        .expect("the marked list lines replace the first read");
+        assert!(merged.text.contains("a. Water the young trees"), "{}", merged.text);
+        assert!(merged.text.contains("b. Return every key"), "{}", merged.text);
+    }
+
+    #[test]
+    fn a_detached_marker_line_of_the_first_read_joins_its_item_line() {
+        let first = vec![
+            line_of(
+                [100, 100, 400, 130],
+                &[
+                    ("Water", [100, 100, 180, 130]),
+                    ("the", [190, 100, 240, 130]),
+                    ("trees", [250, 100, 400, 130]),
+                ],
+            ),
+            line_of([70, 100, 85, 130], &[("d.", [70, 100, 85, 130])]),
+        ];
+        let second = vec![line_of(
+            [70, 100, 400, 130],
+            &[
+                ("d.", [70, 100, 85, 130]),
+                ("Water", [100, 100, 180, 130]),
+                ("the", [190, 100, 240, 130]),
+                ("trees", [250, 100, 400, 130]),
+            ],
+        )];
+        let place = Place {
+            first: vec![0, 1],
+            second: vec![0],
+        };
+        let mut replacements = HashMap::new();
+        reflow_place(&place, &first, &second, &mut replacements);
+        let words: Vec<&str> = replacements[&first[0].key]
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect();
+        assert_eq!(words, ["d.", "Water", "the", "trees"]);
+        assert!(
+            !replacements.contains_key(&first[1].key),
+            "the detached marker line receives no word and leaves the page"
+        );
     }
 
     #[test]
