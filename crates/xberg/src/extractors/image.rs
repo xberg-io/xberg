@@ -1869,7 +1869,7 @@ fn should_select_sparse_fallback(
         not(target_arch = "wasm32"),
         any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
     ),
-    all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf")
+    all(feature = "ocr-pipeline", feature = "pdf")
 ))]
 pub(crate) fn is_implicit_horizontal_tesseract(
     plugins: &crate::plugins::set::PluginSet,
@@ -4137,7 +4137,7 @@ async fn recover_tall_strips(
 /// `OcrConfig::effective_pipeline` also synthesises a classical Tesseract+PaddleOCR pipeline for
 /// the default config, which the standalone image route must not adopt implicitly: the default
 /// read stays Tesseract with its own measured camera-photo fallback.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 fn standalone_image_ocr_pipeline(
     ocr_config: &crate::core::config::OcrConfig,
 ) -> Option<crate::core::config::OcrPipelineConfig> {
@@ -4170,9 +4170,9 @@ impl ImageExtractor {
         walk: Option<&FrameWalk>,
         images: Vec<crate::types::ExtractedImage>,
     ) -> Result<InternalDocument> {
-        #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+        #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
         let scoped_vlm_config = crate::extractors::pdf::ocr::with_document_vlm_escalation_budget(config);
-        #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+        #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
         let config = scoped_vlm_config.as_ref();
         let mut budgeted = config.clone();
         budgeted.install_ocr_call_budget();
@@ -4337,7 +4337,7 @@ impl ImageExtractor {
         // runner lives in that module; a build without `pdf` keeps the single-backend
         // path unchanged. The default (no fallback, no explicit pipeline) also keeps the
         // fast path, so ordinary image OCR is unaffected.
-        #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+        #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
         if let Some(pipeline) = standalone_image_ocr_pipeline(ocr_config) {
             return self.extract_with_ocr_pipeline(content, config, &pipeline).await;
         }
@@ -4864,7 +4864,7 @@ impl ImageExtractor {
     /// Decodes the image and reuses the PDF extractor's pipeline runner so that
     /// `vlm_fallback` / explicit `pipeline` policies apply to bare images the same
     /// way they do to PDF pages. Gated on `pdf` because the runner lives there.
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
     async fn extract_with_ocr_pipeline(
         &self,
         content: &[u8],
@@ -5457,7 +5457,7 @@ fn metadata_for_ocr_route(
     limits: &crate::extractors::security::SecurityLimits,
     config: &ExtractionConfig,
 ) -> Result<crate::extraction::image::ExtractedImageMetadata> {
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
     if config.ocr.as_ref().is_some_and(|ocr| {
         (ocr.vlm_fallback != crate::core::config::VlmFallbackPolicy::Disabled || ocr.pipeline.is_some())
             && ocr.effective_pipeline().is_some()
@@ -5466,7 +5466,7 @@ fn metadata_for_ocr_route(
             pipeline_encode_fits(width, height, limits)
         });
     }
-    #[cfg(not(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))))]
+    #[cfg(not(all(feature = "pdf", feature = "ocr-pipeline")))]
     let _ = config;
     crate::extraction::image::extract_image_metadata_for_processing(content, limits, |_, _| true)
 }
@@ -5519,7 +5519,7 @@ async fn classify_image_offloaded(
     .await
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 fn pipeline_encode_fits(width: u32, height: u32, limits: &crate::extractors::security::SecurityLimits) -> bool {
     crate::extractors::pdf::ocr::estimate_png_encode_page_peak_bytes(width, height)
         .is_ok_and(|peak| peak <= limits.max_content_size as u64)
@@ -5528,7 +5528,7 @@ fn pipeline_encode_fits(width: u32, height: u32, limits: &crate::extractors::sec
 /// Decode the image the OCR pipeline encodes once per stage, with its original size and the reduction
 /// denominator. Each stage holds the PNG encode working set on top of the raster, so a JPEG whose
 /// encode does not fit `max_content_size` is decoded at the finest reduced scale whose encode fits.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 fn decode_pipeline_image(
     content: &[u8],
     security_limits: &crate::extractors::security::SecurityLimits,
@@ -5553,7 +5553,7 @@ fn decode_pipeline_image(
 }
 
 /// Keep the standalone source-image envelope while adopting the OCR contribution.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn build_image_ocr_document(document: Option<InternalDocument>, transcript: &str) -> InternalDocument {
     let Some(mut doc) = document else {
         return build_image_internal_document(Some(transcript), None);

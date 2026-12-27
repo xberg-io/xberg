@@ -768,7 +768,7 @@ fn flatten_alpha_ignores_a_faint_dark_shadow_around_light_ink() {
 
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    all(feature = "pdf", feature = "ocr-pipeline")
 ))]
 fn flatten_alpha_for_ocr_png(image: &image::DynamicImage) -> bytes::Bytes {
     let mut png = Vec::new();
@@ -782,7 +782,7 @@ fn flatten_alpha_for_ocr_png(image: &image::DynamicImage) -> bytes::Bytes {
 /// be composited onto white, not handed over as stored where OCR reads black on black.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    all(feature = "pdf", feature = "ocr-pipeline")
 ))]
 #[test]
 fn flatten_alpha_for_ocr_composites_content_bearing_dark_ink_onto_white() {
@@ -811,7 +811,7 @@ fn flatten_alpha_for_ocr_composites_content_bearing_dark_ink_onto_white() {
 /// even when the transparent pixels are stored as black.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    all(feature = "pdf", feature = "ocr-pipeline")
 ))]
 #[test]
 fn flatten_alpha_for_ocr_composites_content_bearing_light_ink_onto_black() {
@@ -844,7 +844,7 @@ fn flatten_alpha_for_ocr_composites_content_bearing_light_ink_onto_black() {
 /// ink needs a midtone background, since white hides its light labels and black hides its dark ones.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    all(feature = "pdf", feature = "ocr-pipeline")
 ))]
 #[test]
 fn flatten_alpha_for_ocr_composites_mixed_ink_onto_a_midtone() {
@@ -870,7 +870,7 @@ fn flatten_alpha_for_ocr_composites_mixed_ink_onto_a_midtone() {
 /// light ink, so the margin composites onto white rather than a midtone that washes out labels.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    all(feature = "pdf", feature = "ocr-pipeline")
 ))]
 #[test]
 fn flatten_alpha_for_ocr_keeps_a_transparent_white_margin_plot_on_white() {
@@ -917,7 +917,7 @@ fn a_picture_on_a_light_hidden_canvas_has_no_other_read() {
 /// canvas to pick white; light-only ink composites onto black so it stays visible to OCR.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    all(feature = "pdf", feature = "ocr-pipeline")
 ))]
 #[test]
 fn flatten_alpha_for_ocr_composites_light_only_ink_on_a_transparent_white_canvas_onto_black() {
@@ -949,7 +949,7 @@ fn flatten_alpha_for_ocr_composites_light_only_ink_on_a_transparent_white_canvas
 /// A flat colour layer shaped only by its alpha still reaches OCR composited onto a background.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    all(feature = "pdf", feature = "ocr-pipeline")
 ))]
 #[test]
 fn flatten_alpha_for_ocr_flattens_a_flat_colour_layer_shaped_by_alpha() {
@@ -966,7 +966,7 @@ fn flatten_alpha_for_ocr_flattens_a_flat_colour_layer_shaped_by_alpha() {
 /// A transparent pixel's colour is never painted, so it does not stop a flat layer from flattening.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    all(feature = "pdf", feature = "ocr-pipeline")
 ))]
 #[test]
 fn flatten_alpha_for_ocr_ignores_the_colour_of_transparent_pixels() {
@@ -989,7 +989,7 @@ fn flatten_alpha_for_ocr_ignores_the_colour_of_transparent_pixels() {
 /// glyph onto black as [`flatten_alpha`] does.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    all(feature = "pdf", feature = "ocr-pipeline")
 ))]
 #[test]
 fn flatten_alpha_for_ocr_ignores_a_faint_dark_shadow_around_light_ink() {

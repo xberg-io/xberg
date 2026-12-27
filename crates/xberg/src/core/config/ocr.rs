@@ -11,7 +11,7 @@ use super::formats::OutputFormat;
 use crate::core::config_validation::validate_ocr_backend_in;
 use crate::error::XbergError;
 use crate::plugins::registry::TESSERACT;
-#[cfg(all(paddle_ocr, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(paddle_ocr, feature = "ocr-pipeline", feature = "pdf"))]
 use crate::plugins::registry::backend_is;
 use crate::plugins::set::{PluginSet, default_plugin_set};
 use crate::types::OcrElementConfig;
@@ -623,7 +623,7 @@ pub(crate) const PAGE_NUMBER_BACKEND_OPTION: &str = "page_number";
 /// page-covering scan, and the embedded-picture route for every placed picture.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    all(feature = "pdf", feature = "ocr-pipeline")
 ))]
 pub(crate) fn with_source_dpi<'a>(
     plugins: &crate::plugins::set::PluginSet,
@@ -655,7 +655,7 @@ pub(crate) fn with_source_dpi<'a>(
 /// `TesseractConfig::page_number`.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    all(feature = "pdf", feature = "ocr-pipeline")
 ))]
 pub(crate) fn stamp_page_number_hint(
     plugins: &crate::plugins::set::PluginSet,
@@ -671,7 +671,7 @@ pub(crate) fn stamp_page_number_hint(
 
 /// `config` carrying `page_number` as its per-call page-number hint, or borrowed unchanged when
 /// the page has nothing beyond the default to report.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 pub(crate) fn with_page_number_hint<'a>(
     plugins: &crate::plugins::set::PluginSet,
     config: &'a OcrConfig,
@@ -737,7 +737,7 @@ impl Default for OcrPipelineStage {
 /// from the [`OcrConfig`] that produced the pipeline (see [`OcrConfig::pipeline_selection`]),
 /// so keeping it off the binding-facing config avoids a public API break and a full
 /// binding regeneration for a behavior-only fix (#1341).
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum OcrPipelineSelection {
     /// Return the highest-scoring stage result (default).
@@ -1898,7 +1898,7 @@ impl OcrConfig {
     /// Reads the OCR backend registry, so the caller must not hold its lock.
     #[cfg(any(
         all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+        all(feature = "pdf", feature = "ocr-pipeline")
     ))]
     pub(crate) fn publish_call_hint(
         &mut self,
@@ -1920,7 +1920,7 @@ impl OcrConfig {
 
     /// Publish the recorded hints again, after [`Self::backend_options`] has been replaced. A
     /// `source_dpi` that the new options state is kept.
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
     pub(crate) fn republish_call_hints(&mut self, plugins: &crate::plugins::set::PluginSet) {
         let context = self.call_context;
         let states_source_dpi = self
@@ -1991,7 +1991,7 @@ impl OcrConfig {
     ///
     /// Explicit non-default backend selections are honored as-is — a silent
     /// paddleocr fallback would mask errors from the chosen backend.
-    #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+    #[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
     pub(crate) fn effective_pipeline(&self) -> Option<OcrPipelineConfig> {
         if self.pipeline.is_some() {
             return self.pipeline.clone();
@@ -2071,7 +2071,7 @@ impl OcrConfig {
     ///
     /// Extracted so the vlm_fallback paths can fall through cleanly without
     /// duplicating the paddle-ocr conditional compilation block.
-    #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+    #[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
     fn effective_pipeline_classical(&self) -> Option<OcrPipelineConfig> {
         #[cfg(paddle_ocr)]
         {
@@ -2128,7 +2128,7 @@ impl OcrConfig {
     /// result should be the last non-empty stage rather than the highest-scoring one
     /// (#1341). Explicit pipelines and the classical paddle auto-fallback keep the
     /// score-based selection. Mirrors the branch structure of [`Self::effective_pipeline`].
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
     pub(crate) fn pipeline_selection(&self) -> OcrPipelineSelection {
         // Explicit pipelines keep score-based selection regardless of vlm_fallback
         // (they take precedence in `effective_pipeline`).
@@ -2303,7 +2303,7 @@ mod tests {
 
     #[cfg(any(
         all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+        all(feature = "pdf", feature = "ocr-pipeline")
     ))]
     fn config_with_options(options: Option<serde_json::Value>) -> OcrConfig {
         OcrConfig {
@@ -2315,7 +2315,7 @@ mod tests {
     // The set holds no backend: other tests hold public backends named `tesseract` in the default one. ~keep
     #[cfg(any(
         all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+        all(feature = "pdf", feature = "ocr-pipeline")
     ))]
     #[test]
     fn a_proven_resolution_reaches_a_built_in_backend_through_the_call_context() {
@@ -2332,7 +2332,7 @@ mod tests {
 
     #[cfg(any(
         all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+        all(feature = "pdf", feature = "ocr-pipeline")
     ))]
     #[test]
     fn a_custom_backend_also_receives_the_proven_resolution_in_its_options() {
@@ -2430,7 +2430,7 @@ mod tests {
 
     #[cfg(any(
         all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+        all(feature = "pdf", feature = "ocr-pipeline")
     ))]
     #[test]
     fn a_caller_set_resolution_or_no_proof_leaves_the_config_alone() {
@@ -2458,7 +2458,7 @@ mod tests {
 
     #[cfg(any(
         all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+        all(feature = "pdf", feature = "ocr-pipeline")
     ))]
     #[test]
     fn options_that_are_not_an_object_are_kept() {
@@ -2814,7 +2814,7 @@ mod tests {
         assert_eq!(french.tesseract_languages(), ["fra"]);
     }
 
-    #[cfg(all(paddle_ocr, feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(all(paddle_ocr, feature = "pdf", feature = "ocr-pipeline"))]
     #[test]
     fn should_not_add_a_paddle_fallback_stage_for_a_language_paddle_cannot_read() {
         let pipeline = from_json(serde_json::json!({"language": "cat"}))
@@ -3384,7 +3384,7 @@ model_tier = "server"
         );
     }
 
-    #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+    #[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
     #[test]
     fn should_leave_the_stage_language_unset_for_an_english_alias() {
         let config = OcrConfig {

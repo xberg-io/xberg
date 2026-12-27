@@ -1511,6 +1511,8 @@ features = [
   # the Windows artifacts, which build from the `windows-target` aggregate, nor wasm/android/ios, which cannot dlopen at all. ~keep
   "pdf-pdfium",
   "ocr",
+  # Alef uses explicit features to select the Rust reference fields.
+  "ocr-pipeline",
   "paddle-ocr",
   "layout-detection",
   "layout-types",

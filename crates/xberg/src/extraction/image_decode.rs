@@ -563,11 +563,7 @@ pub(crate) fn decode_standard_rgb8_with_additional_live_bytes_and_security_limit
     decode_standard_rgb8(bytes, limits, additional_live_bytes)
 }
 
-#[cfg(any(
-    feature = "qr-codes",
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")),
-    test
-))]
+#[cfg(any(feature = "qr-codes", all(feature = "pdf", feature = "ocr-pipeline"), test))]
 pub(crate) fn decode_standard_luma8_with_security_limits(
     bytes: &[u8],
     limits: &SecurityLimits,
@@ -654,7 +650,7 @@ const DARK_INK_ONE_IN: usize = 500;
     feature = "image-encode",
     any(
         all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+        all(feature = "pdf", feature = "ocr-pipeline")
     )
 ))]
 const MIXED_INK_BACKGROUND: u8 = 152;
@@ -681,7 +677,7 @@ pub(crate) fn flatten_alpha(image: &image::DynamicImage) -> Option<image::Dynami
     feature = "image-encode",
     any(
         all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+        all(feature = "pdf", feature = "ocr-pipeline")
     )
 ))]
 fn visible_alpha_floor(rgba: &image::RgbaImage) -> u8 {
@@ -700,7 +696,7 @@ fn visible_alpha_floor(rgba: &image::RgbaImage) -> u8 {
     feature = "image-encode",
     any(
         all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+        all(feature = "pdf", feature = "ocr-pipeline")
     )
 ))]
 fn visible_pixels_are_one_color(rgba: &image::RgbaImage) -> bool {
@@ -718,7 +714,7 @@ fn visible_pixels_are_one_color(rgba: &image::RgbaImage) -> bool {
     feature = "image-encode",
     any(
         all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+        all(feature = "pdf", feature = "ocr-pipeline")
     )
 ))]
 fn hidden_canvas_is_light(rgba: &image::RgbaImage) -> bool {
@@ -747,7 +743,7 @@ fn hidden_canvas_is_light(rgba: &image::RgbaImage) -> bool {
     feature = "image-encode",
     any(
         all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+        all(feature = "pdf", feature = "ocr-pipeline")
     )
 ))]
 fn content_backgrounds(rgba: &image::RgbaImage) -> &'static [u8] {
@@ -816,7 +812,7 @@ fn flatten_rgba(rgba: &image::RgbaImage, has_color: bool) -> Option<image::Dynam
 /// every other picture, and when the picture cannot be decoded within `limits`.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    all(feature = "pdf", feature = "ocr-pipeline")
 ))]
 fn transparent_samples(data: &[u8], limits: &SecurityLimits) -> Option<(image::RgbaImage, bool)> {
     let budget = ImageDecodeBudget::from_security_limits(limits);
@@ -842,7 +838,7 @@ fn transparent_samples(data: &[u8], limits: &SecurityLimits) -> Option<(image::R
 
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    all(feature = "pdf", feature = "ocr-pipeline")
 ))]
 fn png_for_ocr(flattened: &image::DynamicImage) -> Option<bytes::Bytes> {
     let mut png = Vec::new();
@@ -862,7 +858,7 @@ fn png_for_ocr(flattened: &image::DynamicImage) -> Option<bytes::Bytes> {
 /// dark labels invisible.
 #[cfg(any(
     all(test, feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    all(feature = "pdf", feature = "ocr-pipeline")
 ))]
 pub(crate) fn flatten_alpha_for_ocr(data: &bytes::Bytes, limits: &SecurityLimits) -> bytes::Bytes {
     transparent_samples(data, limits)
@@ -874,7 +870,7 @@ pub(crate) fn flatten_alpha_for_ocr(data: &bytes::Bytes, limits: &SecurityLimits
 /// The picture on the background of its first read.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    all(feature = "pdf", feature = "ocr-pipeline")
 ))]
 fn first_rendering(rgba: &image::RgbaImage, has_color: bool) -> Option<image::DynamicImage> {
     if visible_pixels_are_one_color(rgba) {

@@ -1188,7 +1188,7 @@ fn apply_flagged_pages_without_boundaries_forces_whole_document() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn test_merge_empty_ocr_result_keeps_native_text() {
     use crate::types::PageBoundary;
@@ -1217,7 +1217,7 @@ fn test_merge_empty_ocr_result_keeps_native_text() {
     assert!(merged.contains("PAGE TWO NATIVE"));
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn test_merge_nonempty_ocr_result_replaces_native_text() {
     use crate::types::PageBoundary;

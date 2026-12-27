@@ -25,7 +25,7 @@ use crate::types::Table;
 
 /// Pages the outline detector flagged, split by how OCR reads them.
 #[cfg(feature = "pdf")]
-#[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+#[cfg_attr(not(feature = "ocr-pipeline"), allow(dead_code))]
 #[derive(Default)]
 pub(crate) struct OutlinedPages {
     /// A little real text sits on the page; the OCR read must keep every native line.
@@ -47,7 +47,7 @@ pub(crate) struct OutlinedPages {
 #[cfg(feature = "pdf")]
 impl OutlinedPages {
     /// Whether the detector flagged any page.
-    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+    #[cfg_attr(not(feature = "ocr-pipeline"), allow(dead_code))]
     pub(crate) fn has_pages(&self) -> bool {
         !(self.sparse_body.is_empty() && self.margin_only.is_empty() && self.long_hidden_layer.is_empty())
     }
@@ -60,7 +60,7 @@ pub(crate) struct AnnotationTextFallback {
     annotation_pages: Vec<Vec<String>>,
 }
 
-#[cfg(all(feature = "pdf", test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", test, feature = "ocr-pipeline"))]
 impl AnnotationTextFallback {
     pub(super) fn from_annotation_pages(annotation_pages: Vec<Vec<String>>) -> Self {
         Self {
@@ -455,11 +455,11 @@ struct PageTextLayerSignals<'a> {
     forced_pages: &'a [u32],
     scanned_pages: &'a [u32],
     fabricated_text_pages: &'a [u32],
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     implausible_text_pages: &'a [u32],
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     plausible_pages: &'a std::collections::HashSet<u32>,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     thresholds: &'a crate::core::config::OcrQualityThresholds,
 }
 
@@ -477,7 +477,7 @@ fn page_has_usable_text_layer(page_number: u32, text: &str, signals: &PageTextLa
     {
         return false;
     }
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     if signals.implausible_text_pages.contains(&page_number)
         || !signals.plausible_pages.contains(&page_number)
         || super::ocr::evaluate_native_text_for_ocr(text, Some(1), signals.thresholds).fallback
@@ -501,9 +501,7 @@ fn text_layer_image_actions_for(
     boundaries: Option<&[PageBoundary]>,
     page_count: Option<usize>,
     pdf_metadata: &crate::pdf::metadata::PdfExtractionMetadata,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] plausibility_scan: Option<
-        &crate::extractors::pdf::ocr::PlausibilityScan,
-    >,
+    #[cfg(feature = "ocr-pipeline")] plausibility_scan: Option<&crate::extractors::pdf::ocr::PlausibilityScan>,
 ) -> crate::pdf::native::images::TextLayerImageActions {
     use crate::core::config::TextLayerImagePolicy;
     use crate::pdf::native::images::{TextLayerImageAction, TextLayerImageActions};
@@ -532,9 +530,9 @@ fn text_layer_image_actions_for(
     if specific.scanned_confidence.is_none() {
         return TextLayerImageActions::new();
     }
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let thresholds = config.ocr_or_default().effective_thresholds();
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let (implausible_text_pages, plausible_pages) = {
         let Some(implausible_text_pages) = specific.implausible_text_pages.as_deref() else {
             return TextLayerImageActions::new();
@@ -560,11 +558,11 @@ fn text_layer_image_actions_for(
         forced_pages,
         scanned_pages,
         fabricated_text_pages,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         implausible_text_pages,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         plausible_pages: &plausible_pages,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         thresholds: &thresholds,
     };
     page_texts
@@ -1212,7 +1210,7 @@ pub(crate) fn extract_all_from_native_document(
     // way too. ~keep
     let cut_in_tables = !cut_short && cut_short_by_time_limit(config);
     if cut_in_tables {
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         skipped_stages.push("scan grading");
         if tables_cut {
             skipped_stages.push("tables");
@@ -1258,7 +1256,7 @@ pub(crate) fn extract_all_from_native_document(
     if cut_short && (images_extraction_enabled || ocr_inline_images) {
         skipped_stages.push("images");
     }
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let plausibility_scan = if !cut_short {
         Some(super::record_implausible_text_pages(
             config,
@@ -1279,7 +1277,7 @@ pub(crate) fn extract_all_from_native_document(
                 boundaries.as_deref(),
                 doc.doc.page_count().ok(),
                 &pdf_metadata,
-                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+                #[cfg(feature = "ocr-pipeline")]
                 plausibility_scan.as_ref(),
             )
         } else {
@@ -1966,7 +1964,7 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     #[test]
     fn annotation_fallback_pages_hold_no_lost_glyph_markers() {
         let fallback = super::AnnotationTextFallback {
@@ -2123,7 +2121,7 @@ mod tests {
         assert!(super::page_has_usable_native_text("native text"));
     }
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
     mod text_layer_policy_quality {
         use super::super::text_layer_image_actions_for;
         use crate::core::config::{ExtractionConfig, ImageExtractionConfig, OcrMode, TextLayerImagePolicy};

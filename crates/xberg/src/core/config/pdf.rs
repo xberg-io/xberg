@@ -420,7 +420,7 @@ impl PdfConfig {
             ));
         }
 
-        #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+        #[cfg(not(feature = "ocr-pipeline"))]
         if self.ocr_inline_images {
             return Err(crate::XbergError::validation(
                 "pdf_options.ocr_inline_images requires the ocr or ocr-pipeline feature",
@@ -513,7 +513,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(all(feature = "pdf", not(any(feature = "ocr", feature = "ocr-pipeline"))))]
+    #[cfg(all(feature = "pdf", not(feature = "ocr-pipeline")))]
     fn should_reject_inline_image_ocr_without_ocr_support() {
         let config = PdfConfig {
             ocr_inline_images: true,
