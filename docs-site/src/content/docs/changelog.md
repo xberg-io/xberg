@@ -1614,6 +1614,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf,ocr:** a table column of lost short names still routes to OCR instead of being treated as a contents dot leader (#5366).
 - **pdf,ocr:** a minus sign before a number and repeated single letters before capitalized words stay content instead of being treated as list markers (#5371).
 - **pdf,ocr:** a lost digit at the end of a table amount, a lost leading digit or minus sign, and a column of single lost digits route to OCR and print the values the page shows in plain and Markdown output, whatever the column header is called. OCR digit/letter misreads such as `Bll` for `B11` no longer restore the damaged native row, and the native table cells take the values from the OCR read (#5407).
+- **pdf:** tracked header digits drawn in one string at a column gap stay apart instead of joining the last digit of the next column, because the inferred space no longer shifts the glyph-width columns the span gap splitter reads (#5410).
 - **pdf:** removing a running header or footer no longer leaves its page number printed alone when the numbering restarts or an outline names the running title (#5343).
 - **pdf:** splitting a page number off a running line now keeps only the split lines and their marks for undo instead of copying every page, so peak memory on a long PDF returns near its level before #5144 (#5346).
 - **pdf,ocr:** a page with lost glyphs inside a noticeable share of its words routes to OCR even when the letters are not isolated or the whole word is gone (#5344).
