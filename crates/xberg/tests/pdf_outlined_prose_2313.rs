@@ -21,6 +21,18 @@ const PROSE: [&str; 5] = [
     "Residents may send written comments before the end of the month.",
 ];
 
+fn lines_with_stubs() -> Vec<&'static str> {
+    std::iter::once(HEADER).chain(PROSE).chain(["Page 7"]).collect()
+}
+
+fn text_lines(document: &xberg::ExtractedDocument) -> Vec<&str> {
+    document
+        .content
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect()
+}
+
 async fn read(pdf: &[u8], force_ocr: bool, fallback: Option<bool>) -> xberg::ExtractedDocument {
     read_with(pdf, force_ocr, fallback, None).await
 }
@@ -136,7 +148,7 @@ async fn mupdf_icc_gray_raster_recovers_the_same_prose_and_native_stubs() {
 }
 
 #[tokio::test]
-async fn icc_gray_with_an_explicit_range_does_not_claim_raster_prose() {
+async fn a_raster_with_an_explicit_icc_range_is_read_from_the_rendered_page() {
     let mut pdf = lopdf::Document::load_mem(ICC_RASTER_PROSE).unwrap();
     let profile = pdf.get_object_mut((5, 0)).unwrap().as_stream_mut().unwrap();
     assert_eq!(profile.dict.get(b"N").and_then(lopdf::Object::as_i64).unwrap(), 1);
@@ -147,20 +159,11 @@ async fn icc_gray_with_an_explicit_range_does_not_claim_raster_prose() {
     pdf.save_to(&mut bytes).unwrap();
 
     // The send rule measures the rendered page, so the picture is read whatever its profile says. ~keep
-    let expected: Vec<_> = std::iter::once(HEADER)
-        .chain(PROSE)
-        .chain(std::iter::once("Page 7"))
-        .flat_map(str::split_whitespace)
-        .collect();
     let automatic = read(&bytes, false, None).await;
-    // The page is read without its header and footer glyphs, and Tesseract then loses one final period. ~keep
-    let bare = |words: Vec<&str>| {
-        words
-            .into_iter()
-            .map(|word| word.trim_end_matches('.').to_string())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(bare(automatic.content.split_whitespace().collect()), bare(expected));
+    let mut expected = lines_with_stubs();
+    // The read of this page misses the last period. ~keep
+    expected[PROSE.len()] = PROSE[PROSE.len() - 1].trim_end_matches('.');
+    assert_eq!(text_lines(&automatic), expected);
     assert_eq!(automatic.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
 }
 
@@ -465,13 +468,14 @@ async fn vector_inventory_abstains_at_an_inline_image() {
     // The send rule reads the rendered page, so the rows behind the image are recovered. ~keep
     let document = read(&page, false, None).await;
     assert_eq!(document.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
-    for line in PROSE {
-        assert!(
-            document.content.contains(line),
-            "missing {line:?} in {:?}",
-            document.content
-        );
-    }
+    let paragraphs = [
+        HEADER.to_string(),
+        PROSE[..2].join(" "),
+        PROSE[2..4].join(" "),
+        PROSE[4].to_string(),
+        "Page 7".to_string(),
+    ];
+    assert_eq!(text_lines(&document), paragraphs);
 }
 
 #[test]
