@@ -103,6 +103,14 @@ def test_build_config_enables_requested_capabilities() -> None:
     }
 
 
+def test_build_config_uses_explicit_ocr_mode() -> None:
+    document = ExtractDocumentInput(file_path=SAMPLE_TXT, ocr_mode="force")
+    batch = ExtractBatchInput(file_paths=[SAMPLE_TXT], ocr_mode="disabled", force_ocr=True)
+
+    assert _build_config(document)["ocr_mode"] == {"mode": "force"}
+    assert _build_config(batch)["ocr_mode"] == {"mode": "disabled"}
+
+
 def test_format_document_plain_returns_content_only() -> None:
     """A document with no rich results renders as its raw content."""
     document = ExtractedDocument(content="hello world")
