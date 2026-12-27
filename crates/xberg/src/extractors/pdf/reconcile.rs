@@ -806,6 +806,9 @@ fn attach_unrepresented_content(
     inject_unrepresented_form_field_elements(doc, &form_fields, hidden_form_fields);
     doc.form_fields = form_fields;
 
+    // Native-only builds can add a missing table to structured output here. With OCR
+    // support, structured native and mixed output retain the selector's table placement.
+    // OCR-origin results can also add tables to flat Plain or structured output without tables.
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     let allow_table_injection = (!document_is_structured
         && (config.output_format != crate::core::config::OutputFormat::Plain
@@ -1077,3 +1080,46 @@ pub(super) fn select_pdf_document(
 
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod element_source_tests;
+
+#[test]
+fn structured_native_output_keeps_its_build_specific_table_injection() {
+    let mut selected = SelectedDocument {
+        doc: InternalDocument::new("pdf"),
+        is_structured: true,
+        #[cfg(feature = "ocr-pipeline")]
+        origin: PdfDocumentOrigin::Native,
+        #[cfg(feature = "ocr-pipeline")]
+        backend_metadata: Default::default(),
+    };
+
+    let table = crate::types::Table {
+        cells: vec![vec!["table text missing from the document".to_string()]],
+        page_number: 1,
+        ..Default::default()
+    };
+    attach_unrepresented_content(
+        &mut selected,
+        vec![table],
+        Vec::new(),
+        &Default::default(),
+        &ExtractionConfig::default(),
+        #[cfg(feature = "ocr-pipeline")]
+        &OcrTables {
+            every_table: false,
+            pages: Default::default(),
+            source: ElementSource::Native,
+        },
+        #[cfg(feature = "ocr-pipeline")]
+        &OcrRoutingState::default(),
+        #[cfg(feature = "ocr-pipeline")]
+        &Default::default(),
+    );
+
+    assert_eq!(selected.doc.tables.len(), 1);
+    let injected = selected
+        .doc
+        .elements
+        .iter()
+        .any(|element| matches!(element.kind, crate::types::internal::ElementKind::Table { .. }));
+    assert_eq!(injected, !cfg!(feature = "ocr-pipeline"));
+}

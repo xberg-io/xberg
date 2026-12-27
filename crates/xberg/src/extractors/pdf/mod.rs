@@ -743,7 +743,6 @@ enum PdfSource<'a> {
     /// A borrowed caller buffer together with the one shared copy every reader of it takes,
     /// so the page count, the layout pass and the native engine do not each copy the slice.
     /// It still derefs to the caller's slice, which later stages keep reading.
-    #[cfg_attr(not(feature = "pdf"), allow(dead_code))]
     Copied(&'a [u8], bytes::Bytes),
 }
 
@@ -2108,13 +2107,11 @@ async fn run_ocr_with_layout_pages(
         rendered_layout_pages = pages;
     }
 
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(feature = "layout-detection")]
     let layout_inputs = match (precomputed_layout_images, precomputed_layout_detections) {
         (Some(images), Some(detections)) => Some((images, detections)),
         _ => owned_layout,
     };
-    #[cfg(all(not(feature = "pdf"), feature = "layout-detection"))]
-    let layout_inputs = precomputed_layout_images.zip(precomputed_layout_detections);
 
     #[cfg(feature = "layout-detection")]
     let prepared_layout_inputs =
@@ -4331,36 +4328,29 @@ impl PdfExtractor {
         held.to_mut().runtime.render_warnings = Some(Default::default());
         held.to_mut().install_ocr_call_budget();
         let config: &ExtractionConfig = &held;
-        #[cfg(feature = "pdf")]
-        {
-            if let Some(options) = config.pdf_options.as_ref() {
-                options.validate()?;
-            }
-            let backend = config
-                .pdf_options
-                .as_ref()
-                .map(|options| options.backend)
-                .unwrap_or_default();
-            let result = match backend {
-                crate::core::config::PdfBackend::Native => {
-                    self.extract_core_native(content, mime_type, config, path).await
-                }
-                crate::core::config::PdfBackend::Pdfium => {
-                    self.extract_core_pdfium(&content, mime_type, config, path).await
-                }
-            };
-            let mut document = report_cancellation(result, config)?;
-            document.processing_warnings.extend(
-                config
-                    .runtime
-                    .ocr_call_budget
-                    .as_ref()
-                    .and_then(|budget| budget.warning()),
-            );
-            Ok(document)
+        if let Some(options) = config.pdf_options.as_ref() {
+            options.validate()?;
         }
-        #[cfg(not(feature = "pdf"))]
-        self.extract_core_native(content, mime_type, config, path).await
+        let backend = config
+            .pdf_options
+            .as_ref()
+            .map(|options| options.backend)
+            .unwrap_or_default();
+        let result = match backend {
+            crate::core::config::PdfBackend::Native => self.extract_core_native(content, mime_type, config, path).await,
+            crate::core::config::PdfBackend::Pdfium => {
+                self.extract_core_pdfium(&content, mime_type, config, path).await
+            }
+        };
+        let mut document = report_cancellation(result, config)?;
+        document.processing_warnings.extend(
+            config
+                .runtime
+                .ocr_call_budget
+                .as_ref()
+                .and_then(|budget| budget.warning()),
+        );
+        Ok(document)
     }
 
     /// Dispatch target for `PdfBackend::Pdfium`.
@@ -4417,7 +4407,6 @@ impl PdfExtractor {
     /// Runs text + metadata, tables, and annotation extraction through the native
     /// modules, then builds an `InternalDocument` using the same post-processing
     /// pipeline (OCR evaluation, page assembly, image extraction, bookmarks, etc.).
-    #[cfg(feature = "pdf")]
     async fn extract_core_native(
         &self,
         content: PdfSource<'_>,
@@ -4505,19 +4494,6 @@ impl PdfExtractor {
             extraction_method,
         ))
         .await
-    }
-
-    /// Fallback extraction path when pdf feature is not enabled.
-    #[cfg(not(feature = "pdf"))]
-    async fn extract_core_native(
-        &self,
-        _content: PdfSource<'_>,
-        mime_type: &str,
-        _config: &ExtractionConfig,
-        _path: Option<&std::path::Path>,
-    ) -> Result<InternalDocument> {
-        let doc = InternalDocument::new(mime_type);
-        Ok(doc)
     }
 }
 

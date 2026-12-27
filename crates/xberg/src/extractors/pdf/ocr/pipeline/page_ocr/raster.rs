@@ -261,7 +261,6 @@ impl<'a> PageOcrContext<'a> {
                 .collect();
             (Some(slice), encoded?)
         } else {
-            #[cfg(feature = "pdf")]
             let encoded = {
                 let (doc, _, page_rotations) =
                     lazy_pdf_render_state
@@ -345,8 +344,6 @@ impl<'a> PageOcrContext<'a> {
                 raster_dpis.extend(batch_raster_dpis);
                 pages
             };
-            #[cfg(not(feature = "pdf"))]
-            let encoded: Vec<EncodedPage> = Vec::new();
             (None::<Cow<'_, [image::DynamicImage]>>, encoded)
         };
 

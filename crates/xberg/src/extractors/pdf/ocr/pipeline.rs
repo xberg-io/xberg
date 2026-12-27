@@ -9450,18 +9450,10 @@ fn run_page_ocr_scale(
     page_idx: usize,
     raster_px: (u32, u32),
 ) -> Option<(f32, f32)> {
-    #[cfg(feature = "pdf")]
-    {
-        let (pdf, _, _) = lazy_pdf_render_state?;
-        let (width_px, height_px) = raster_px;
-        let (width_pt, height_pt) = page_dimensions_pt(pdf, page_idx);
-        (width_px > 0 && height_px > 0).then(|| (width_pt / width_px as f32, height_pt / height_px as f32))
-    }
-    #[cfg(not(feature = "pdf"))]
-    {
-        let _ = (page_idx, raster_px);
-        None
-    }
+    let (pdf, _, _) = lazy_pdf_render_state?;
+    let (width_px, height_px) = raster_px;
+    let (width_pt, height_pt) = page_dimensions_pt(pdf, page_idx);
+    (width_px > 0 && height_px > 0).then(|| (width_pt / width_px as f32, height_pt / height_px as f32))
 }
 
 /// One lazy authenticated native document per merge, including a cached failure. Geometry is
@@ -9541,46 +9533,38 @@ impl<'a> MergeGeometrySession<'a> {
         ) else {
             return Ok(None);
         };
-        #[cfg(feature = "pdf")]
-        {
-            let config = self.config;
-            let content = self.content;
-            if self.document.is_none() {
-                self.document = Some(open_merge_geometry_document(content, config)?);
-            }
-            let Some(document) = self.document.as_mut().and_then(Option::as_mut) else {
-                return Ok(None);
-            };
-            if config
-                .runtime
-                .cancel_token
-                .as_ref()
-                .is_some_and(|token| token.is_cancelled())
-            {
-                return Ok(None);
-            }
-            let artifacts =
-                crate::pdf::native::hierarchy::ArtifactRetention::from_content_filter(config.content_filter.as_ref());
-            let Ok(mut segments) =
-                crate::pdf::native::hierarchy::extract_segments_from_page(document, page_index, artifacts)
-            else {
-                return Ok(None);
-            };
-            // The OCR lines are measured from the MediaBox corner, so the native ones move there. ~keep
-            let page_box = super::rendering::PageBoxPt::from_pdf(&document.doc, page_index);
-            let (dx, dy) = (page_box.llx.min(page_box.urx), page_box.lly.min(page_box.ury));
-            for segment in &mut segments {
-                segment.x -= dx;
-                segment.y -= dy;
-                segment.baseline_y -= dy;
-            }
-            Ok(super::document::page_line_boxes(&segments, paragraphs, scale))
+        let config = self.config;
+        let content = self.content;
+        if self.document.is_none() {
+            self.document = Some(open_merge_geometry_document(content, config)?);
         }
-        #[cfg(not(feature = "pdf"))]
+        let Some(document) = self.document.as_mut().and_then(Option::as_mut) else {
+            return Ok(None);
+        };
+        if config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
         {
-            let _ = (self.content, paragraphs, scale, page_index);
-            Ok(None)
+            return Ok(None);
         }
+        let artifacts =
+            crate::pdf::native::hierarchy::ArtifactRetention::from_content_filter(config.content_filter.as_ref());
+        let Ok(mut segments) =
+            crate::pdf::native::hierarchy::extract_segments_from_page(document, page_index, artifacts)
+        else {
+            return Ok(None);
+        };
+        // The OCR lines are measured from the MediaBox corner, so the native ones move there. ~keep
+        let page_box = super::rendering::PageBoxPt::from_pdf(&document.doc, page_index);
+        let (dx, dy) = (page_box.llx.min(page_box.urx), page_box.lly.min(page_box.ury));
+        for segment in &mut segments {
+            segment.x -= dx;
+            segment.y -= dy;
+            segment.baseline_y -= dy;
+        }
+        Ok(super::document::page_line_boxes(&segments, paragraphs, scale))
     }
 }
 

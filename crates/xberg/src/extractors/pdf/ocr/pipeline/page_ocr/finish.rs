@@ -635,7 +635,6 @@ impl PageOcrContext<'_> {
                                     // #760: same rotation lookup as `assemble_ocr_page_paragraphs`'s
                                     // call site above -- an explicit override wins, otherwise this
                                     // page's own known PDF `/Rotate`, defaulting to `0`.
-                                    #[cfg(feature = "pdf")]
                                     let page_rotation_degrees = if page_rotation_override != 0 {
                                         page_rotation_override
                                     } else {
@@ -648,8 +647,6 @@ impl PageOcrContext<'_> {
                                             .copied()
                                             .unwrap_or(0)
                                     };
-                                    #[cfg(not(feature = "pdf"))]
-                                    let page_rotation_degrees: u32 = 0;
                                     crate::pdf::structure::adapters::reattach_detached_ocr_list_markers(
                                         page,
                                         page_rotation_degrees,
@@ -669,15 +666,12 @@ impl PageOcrContext<'_> {
                                             filter.include_footers,
                                         );
                                     };
-                                    #[cfg(feature = "pdf")]
                                     half_turn::with_quarter_turns_upright(
                                         &mut fallback_pages,
                                         &sideways_pages,
                                         &ocr_page_heights,
                                         strip,
                                     );
-                                    #[cfg(not(feature = "pdf"))]
-                                    strip(&mut fallback_pages, &ocr_page_heights);
                                 }
                                 Some(crate::pdf::structure::assemble_internal_document(
                                     fallback_pages,
@@ -1009,18 +1003,7 @@ impl PageOcrContext<'_> {
             }
             ocr_doc
         };
-        // Without `pdf` there is no page renderer, so no page-level OCR runs and the vector is
-        // always empty; bind it so the non-pdf build does not warn about an unused value.
-        #[cfg(not(feature = "pdf"))]
-        let _ = (
-            recognition_noise_warnings,
-            page_failure_warnings,
-            backend_page_warnings,
-            backend_additional_metadata,
-            page_segmentation_modes,
-        );
 
-        #[cfg(feature = "pdf")]
         config.runtime.record_render_warnings(render_warnings);
 
         Ok((
@@ -1062,7 +1045,6 @@ impl PageOcrContext<'_> {
                     .filter(|_| !tall_source_used && pages_with_recovered_xobject_payload == [false]),
                 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 number_primary_text,
-                #[cfg(feature = "pdf")]
                 retained_hocr_read,
                 #[cfg(all(
                     test,
@@ -1072,8 +1054,6 @@ impl PageOcrContext<'_> {
                     not(target_arch = "wasm32")
                 ))]
                 region_replay_raster,
-                #[cfg(not(feature = "pdf"))]
-                retained_hocr_read: None,
                 original_tesseract_raster: {
                     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
                     {
