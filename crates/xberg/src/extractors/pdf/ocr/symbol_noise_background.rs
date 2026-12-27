@@ -50,7 +50,7 @@ impl Evidence {
         {
             return None;
         }
-        let elements = read.ocr_elements.as_deref()?;
+        let elements = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
         let lines = elements.iter().filter(|line| line.level == OcrElementLevel::Line);
         let mut owners = lines.clone().filter(|line| contains(&line.geometry));
         let line = owners.next()?;

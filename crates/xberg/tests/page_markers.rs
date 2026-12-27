@@ -144,7 +144,7 @@ fn test_markers_and_extract_pages_together() {
         extract_uri_document_blocking(&file_path, None, &config).expect("Failed to extract PDF with both features");
 
     assert!(
-        result.pages.is_some(),
+        !result.pages.is_empty(),
         "Pages array should be present when extract_pages is true"
     );
 
@@ -228,7 +228,8 @@ fn test_multi_page_markers() {
 
     let result = extract_uri_document_blocking(&file_path, None, &config).expect("Failed to extract PDF");
 
-    if let Some(ref pages) = result.pages {
+    if !result.pages.is_empty() {
+        let pages = &result.pages;
         let page_count = pages.len();
 
         for page_num in 1..=page_count.min(3) {

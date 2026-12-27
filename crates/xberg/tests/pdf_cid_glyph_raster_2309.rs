@@ -77,7 +77,7 @@ fn assert_real_ocr_returns_the_source_words(fixtures: &[(&str, &[u8])]) {
                 );
             }
             assert_eq!(words(&result.content), expected, "{name} force_ocr={force_ocr}");
-            let pages = result.pages.as_ref().expect("requested page results");
+            let pages = &result.pages;
             assert_eq!(pages.len(), 1);
             assert_eq!(words(&pages[0].content), expected, "page {name} force_ocr={force_ocr}");
             jobs += 1;
@@ -211,8 +211,8 @@ fn single_page_automatic_ocr_keeps_native_text_when_type0_ink_is_missing() {
             Some(xberg::types::ExtractionMethod::Native)
         );
         assert_eq!(automatic.content, native.content);
-        assert_eq!(automatic.pages.as_ref().unwrap().len(), 1);
-        assert_eq!(automatic.pages.unwrap()[0].content, native.pages.unwrap()[0].content);
+        assert_eq!(automatic.pages.len(), 1);
+        assert_eq!(automatic.pages[0].content, native.pages[0].content);
         for word in ["budget", "building", "design"] {
             assert_eq!(
                 words(&automatic.content).iter().filter(|token| *token == word).count(),
@@ -262,10 +262,10 @@ fn mixed_automatic_ocr_of_redp5110_page_3_keeps_every_native_word() {
         )
         .unwrap();
         let automatic = helpers::extract_bytes_document_blocking(&bytes, "application/pdf", &config).unwrap();
-        let pages = automatic.pages.unwrap();
+        let pages = automatic.pages;
         assert_eq!(pages.len(), 18);
         assert_eq!(pages[2].page_number, 3);
-        let native_page = &native.pages.unwrap()[2];
+        let native_page = &native.pages[2];
         assert_eq!(
             native_page.content.split_whitespace().count(),
             native_words,

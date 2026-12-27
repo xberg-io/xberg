@@ -309,15 +309,11 @@ impl ClassifiedFailure {
 /// - `Other` - Catch-all for uncommon errors
 /// # FFI error codes — a stable public contract
 ///
-/// Each variant carries `#[cfg_attr(alef, alef(error_code = N))]`. Without it alef has no stable
-/// numeric taxonomy to bind to, so `alef_ffi_error_code()` collapses every variant to a single
-/// unknown code and EVERY language binding loses the ability to tell error kinds apart --
-/// `errors.Is(err, ErrOcr)` in Go, the `checkLastError` switch in Java, and Zig's typed error sets
-/// all degrade to one catch-all. Refusing to guess is correct on alef's part; supplying the codes
-/// is our job.
+/// Each variant has a fixed numeric code, so that callers of the C ABI and of the language bindings
+/// can tell error kinds apart.
 ///
 /// The block is `XbergError` 1000-1021 and 1023 (1022 is [`ErrorKind::AllPagesOcrFailed`]), chosen
-/// to leave room to grow and to stay clear of alef's own reserved 0-4
+/// to leave room to grow and to stay clear of the reserved codes 0-4
 /// (`None`/`Conversion`/`Unknown`/`Panic`/`InvalidHandle`). Codes 1100-1101, 1200-1205 and 1300
 /// belonged to removed error types and stay reserved.
 ///
@@ -368,6 +364,8 @@ impl ClassifiedFailure {
 ///     }
 /// }
 /// ```
+// Each variant needs its `cfg_attr(alef, alef(error_code = N))`: without a code alef collapses every
+// variant to one unknown error, and no language binding can tell error kinds apart. ~keep
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum XbergError {

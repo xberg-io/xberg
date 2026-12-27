@@ -50,6 +50,10 @@ const MAX_SPARSE_PRIMARY_WORDS: usize = 80;
 /// Fewest plausible tokens a PaddleOCR read must hold to replace anything.
 const MIN_PLAUSIBLE_TOKENS: usize = 4;
 
+/// Fewest usable Tesseract words whose confidence distribution can vouch for the primary read:
+/// one or two stray characters, however sure, leave the photo to PaddleOCR.
+const MIN_JUDGEABLE_PRIMARY_WORDS: usize = 3;
+
 /// The plausible-token share a read needs to count as text rather than detector noise. The
 /// PaddleOCR read must reach the Tesseract read's own share, capped at this floor.
 const PLAUSIBLE_SHARE_FLOOR: f64 = 0.6;
@@ -171,11 +175,12 @@ pub(super) fn tesseract_recoveries<Title>(
     }
 }
 
-/// A photo-shaped Tesseract read that is unreliable: it found text (at most
-/// [`MAX_SPARSE_PRIMARY_WORDS`] words) and fails the sparse-text robustness check.
+/// A photo-shaped Tesseract read that is unreliable: it has too few words to judge the confidence
+/// distribution, or at most [`MAX_SPARSE_PRIMARY_WORDS`] words and fails the check.
 fn sparse_unreliable_read(primary: &ExtractedDocument) -> bool {
-    (1..=MAX_SPARSE_PRIMARY_WORDS).contains(&usable_word_confidences(primary).len())
-        && !has_robust_word_confidence_distribution(primary)
+    let words = usable_word_confidences(primary).len();
+    (1..=MAX_SPARSE_PRIMARY_WORDS).contains(&words)
+        && (words < MIN_JUDGEABLE_PRIMARY_WORDS || !has_robust_word_confidence_distribution(primary))
 }
 
 fn paddle_read_config(effective: &OcrConfig) -> OcrConfig {
@@ -218,7 +223,6 @@ fn tesseract_words(primary: &ExtractedDocument) -> impl Iterator<Item = &crate::
     primary
         .ocr_elements
         .iter()
-        .flatten()
         .filter(|element| element.level == OcrElementLevel::Word)
 }
 

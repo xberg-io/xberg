@@ -49,11 +49,7 @@ pub(in crate::extractors::pdf::ocr) fn apply_minority_khmer(
     }
     let mut blocks = Vec::new();
     let mut inline = std::collections::BTreeMap::<usize, Vec<_>>::new();
-    let page = read
-        .ocr_elements
-        .as_deref()
-        .and_then(|words| words.first())
-        .map_or(1, |word| word.page_number);
+    let page = read.ocr_elements.first().map_or(1, |word| word.page_number);
     for (run, place) in additions {
         if cancelled() {
             break;
@@ -125,7 +121,8 @@ fn apply_inline_runs(read: &mut ExtractedDocument, groups: std::collections::BTr
             }
         }
     }
-    if let Some(elements) = read.ocr_elements.as_mut() {
+    if !read.ocr_elements.is_empty() {
+        let elements = &mut read.ocr_elements;
         edits.sort_by_key(|edit| std::cmp::Reverse(edit.word_index));
         for edit in edits {
             elements.splice(edit.word_index..=edit.word_index, edit.words);
@@ -144,7 +141,7 @@ fn inline_khmer_anchor(read: &ExtractedDocument, area: &PixelBox) -> InlineAncho
     let mut right = None;
     let mut has_khmer = false;
     let mut overlaps_word = false;
-    for (index, word) in read.ocr_elements.iter().flatten().enumerate() {
+    for (index, word) in read.ocr_elements.iter().enumerate() {
         if word.level != OcrElementLevel::Word || word.text.trim().is_empty() {
             continue;
         }
@@ -193,7 +190,7 @@ struct InlineEdit {
 }
 
 fn inline_edit(read: &ExtractedDocument, word_index: usize, runs: Vec<InlineRun<'_>>) -> Option<InlineEdit> {
-    let elements = read.ocr_elements.as_ref()?;
+    let elements = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     let source = elements.get(word_index)?;
     let anchor = source.text.trim();
     if anchor.split_whitespace().count() != 1 {
@@ -645,7 +642,7 @@ fn unmatched_runs(
     run: PlacedWord,
     span: &xberg_native_pdf::layout::TextSpan,
 ) -> Option<Vec<PlacedWord>> {
-    let words = read.ocr_elements.as_deref()?;
+    let words = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     if words.len() > MAX_READ_WORDS {
         return None;
     }
@@ -789,29 +786,27 @@ fn assert_inline_surfaces(
     let mut read = ExtractedDocument {
         content: input.into(),
         ocr_internal_document: Some(doc),
-        ocr_elements: Some(
-            words
-                .iter()
-                .map(|(text, left)| OcrElement {
-                    text: (*text).into(),
-                    geometry: OcrBoundingGeometry::Rectangle {
-                        left: *left,
-                        top: 10,
-                        width: 10,
-                        height: 20,
-                    },
-                    confidence: OcrConfidence {
-                        detection: None,
-                        recognition: 0.9,
-                    },
-                    level: OcrElementLevel::Word,
-                    rotation: None,
-                    page_number: 1,
-                    parent_id: None,
-                    backend_metadata: Default::default(),
-                })
-                .collect(),
-        ),
+        ocr_elements: words
+            .iter()
+            .map(|(text, left)| OcrElement {
+                text: (*text).into(),
+                geometry: OcrBoundingGeometry::Rectangle {
+                    left: *left,
+                    top: 10,
+                    width: 10,
+                    height: 20,
+                },
+                confidence: OcrConfidence {
+                    detection: None,
+                    recognition: 0.9,
+                },
+                level: OcrElementLevel::Word,
+                rotation: None,
+                page_number: 1,
+                parent_id: None,
+                backend_metadata: Default::default(),
+            })
+            .collect(),
         ..Default::default()
     };
     apply_minority_khmer(&mut read, additions, None, &|| false);
@@ -821,8 +816,6 @@ fn assert_inline_surfaces(
     assert_eq!(document.elements[0].text, structured_expected);
     let lefts: Vec<_> = read
         .ocr_elements
-        .as_ref()
-        .unwrap()
         .iter()
         .map(|word| {
             let OcrBoundingGeometry::Rectangle { left, .. } = word.geometry else {
@@ -833,12 +826,7 @@ fn assert_inline_surfaces(
         .collect();
     assert_eq!(lefts, expected_lefts);
     if input == expected && structured_input == structured_expected {
-        let unchanged = read
-            .ocr_elements
-            .as_ref()
-            .unwrap()
-            .iter()
-            .map(|word| word.text.as_str());
+        let unchanged = read.ocr_elements.iter().map(|word| word.text.as_str());
         assert!(unchanged.eq(words.iter().map(|(text, _)| *text)));
     }
 }
@@ -900,29 +888,27 @@ fn same_height_columns_with_repeated_words_do_not_share_an_inline_anchor() {
     let mut read = ExtractedDocument {
         content: "Right ក\n\nLeft ក".into(),
         ocr_internal_document: Some(doc),
-        ocr_elements: Some(
-            [20, 150]
-                .into_iter()
-                .map(|left| OcrElement {
-                    text: "ក".into(),
-                    geometry: OcrBoundingGeometry::Rectangle {
-                        left,
-                        top: 10,
-                        width: 10,
-                        height: 20,
-                    },
-                    confidence: OcrConfidence {
-                        detection: None,
-                        recognition: 0.9,
-                    },
-                    level: OcrElementLevel::Word,
-                    rotation: None,
-                    page_number: 1,
-                    parent_id: None,
-                    backend_metadata: Default::default(),
-                })
-                .collect(),
-        ),
+        ocr_elements: [20, 150]
+            .into_iter()
+            .map(|left| OcrElement {
+                text: "ក".into(),
+                geometry: OcrBoundingGeometry::Rectangle {
+                    left,
+                    top: 10,
+                    width: 10,
+                    height: 20,
+                },
+                confidence: OcrConfidence {
+                    detection: None,
+                    recognition: 0.9,
+                },
+                level: OcrElementLevel::Word,
+                rotation: None,
+                page_number: 1,
+                parent_id: None,
+                backend_metadata: Default::default(),
+            })
+            .collect(),
         ..Default::default()
     };
     apply_minority_khmer(&mut read, &[("ខ".into(), (40, 10, 10, 20))], None, &|| false);
@@ -932,7 +918,7 @@ fn same_height_columns_with_repeated_words_do_not_share_an_inline_anchor() {
         elements.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
         ["Right ក", "Left ក"]
     );
-    assert_eq!(read.ocr_elements.as_ref().unwrap().len(), 2);
+    assert_eq!(read.ocr_elements.len(), 2);
 }
 
 #[cfg(test)]

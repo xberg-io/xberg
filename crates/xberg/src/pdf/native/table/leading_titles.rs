@@ -102,8 +102,11 @@ pub(super) fn without_leading_titles(region: &[HocrWord], page_height: f32, rule
     let table_width = right.saturating_sub(left);
     let centred = titles.iter().all(|row| {
         extent(row.iter().copied()).is_some_and(|(start, end)| {
-            start.midpoint(end).abs_diff(table_centre) <= median_height.saturating_mul(CENTRE_TOLERANCE_HEIGHTS)
-                && end.saturating_sub(start).saturating_mul(100) >= table_width.saturating_mul(MIN_TITLE_WIDTH_PERCENT)
+            let centred = start.midpoint(end).abs_diff(table_centre)
+                <= median_height.saturating_mul(CENTRE_TOLERANCE_HEIGHTS)
+                && end.saturating_sub(start).saturating_mul(100) >= table_width.saturating_mul(MIN_TITLE_WIDTH_PERCENT);
+            // Prose set full width above a narrow table extends beyond both of its edges.
+            centred || (start < left && end > right)
         })
     });
     if !centred || !title_stands_apart(titles, table) || split_titled_region(region, page_height).is_some() {
@@ -289,6 +292,36 @@ mod tests {
             word.left -= 60;
         }
         assert!(without_leading_titles(&words, 792.0, false).is_none());
+    }
+
+    #[test]
+    fn a_full_width_prose_paragraph_above_a_narrow_table_is_not_a_table_row() {
+        let mut words = vec![
+            word("The", 65, 80, 50),
+            word("sentence", 117, 80, 70),
+            word("above", 189, 80, 55),
+            word("the", 246, 80, 45),
+            word("table", 293, 80, 60),
+            word("continues", 77, 92, 78),
+            word("right", 157, 92, 50),
+            word("across", 209, 92, 60),
+            word("here.", 271, 92, 68),
+        ];
+        for (index, label) in ["Obs.", "X1", "X2", "X3", "Y"].iter().enumerate() {
+            words.push(word(label, 160 + index as u32 * 40, 140, 12));
+        }
+        for row in 0..4_u32 {
+            let top = 158 + row * 18;
+            for (index, value) in ["1", "0", "3", "2"].iter().enumerate() {
+                words.push(word(value, 160 + index as u32 * 40, top, 12));
+            }
+        }
+        let rest = without_leading_titles(&words, 792.0, false).expect("the sentence above the table is stripped");
+        let texts: Vec<&str> = rest.iter().map(|word| word.text.as_str()).collect();
+        for prose in ["The", "sentence", "above", "continues", "here."] {
+            assert!(!texts.contains(&prose), "{prose} stayed in the table: {texts:?}");
+        }
+        assert!(texts.contains(&"Obs.") && texts.contains(&"X3"), "{texts:?}");
     }
 
     #[test]

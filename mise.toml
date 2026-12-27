@@ -140,6 +140,13 @@ run = [
   "python3 scripts/ci/check-ffi-declaration-parity.py",
 ]
 
+[tasks."ffi:verify:header"]
+description = "Regenerate the C headers with cbindgen and fail when the committed copies differ"
+run = [
+  "python3 -m unittest scripts/ci/test_ffi_header_freshness.py",
+  "python3 scripts/ci/check-ffi-header-freshness.py",
+]
+
 [tasks."release:test:contracts"]
 description = "Verify release workflow and packaging contracts"
 run = [
@@ -164,6 +171,7 @@ run = [
   "uv run --frozen --only-dev python -m pytest -q scripts/test_sync_integration_versions.py",
   "node cli-proxy/npm/test.mjs",
   "uv run --no-project --with pytest --with hatchling python -m pytest -q cli-proxy/pypi/tests",
+  "uv run --no-project --with pytest python -m pytest -q scripts/dev/test_rename_cargo_features.py",
   "uv run --frozen --only-dev python -m pytest -q scripts/release/test_wait_npm_packages.py scripts/release/test_package_cli_npm_libc.py",
   "uv run --frozen --only-dev python -m pytest -q scripts/ci/verify-3152/test_replay.py",
   "python3 scripts/ci/ruby/test_vendor_xberg_core.py",
@@ -204,8 +212,13 @@ run = [
 ]
 
 [tasks."verify:feature-parity"]
-description = "Check per-target feature aggregates still match `full` (GH#1443)"
-run = "python3 scripts/ci/check-feature-parity.py crates/xberg/Cargo.toml"
+description = "Check feature aggregates match `full` and binding features and exclusions match alef.toml rules"
+run = [
+  "python3 scripts/ci/check-feature-parity.py crates/xberg/Cargo.toml",
+  "python3 -m unittest scripts/ci/test_check_feature_parity.py",
+  "python3 -m unittest scripts/ci/bindings_surface_test.py",
+  "python3 scripts/ci/bindings_surface.py alef.toml",
+]
 
 [tasks."verify:docker-crates"]
 description = "Check every workspace member is COPYd, real, and survives .dockerignore"
@@ -279,7 +292,10 @@ run = [{ task = "version:show" }, "python3 scripts/sync_integration_versions.py 
 [tasks."openapi:generate"]
 description = "Rewrite docs-site/public/openapi.json from the REST API types"
 env = { XBERG_WRITE_OPENAPI = "1" }
-run = "cargo test -p xberg --features full,api-compat --test openapi_spec"
+run = [
+  "cargo test -p xberg --features full,api-compat --test openapi_spec",
+  "poly fmt --fix docs-site/public/openapi.json",
+]
 
 [tasks."openapi:verify"]
 description = "Check docs-site/public/openapi.json matches the REST API types"

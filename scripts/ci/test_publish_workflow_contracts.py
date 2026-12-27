@@ -1388,6 +1388,45 @@ def test_native_asset_lists_match_the_build_matrices_and_the_dart_loader() -> No
         assert name in loader, name
 
 
+def nuget_inventory(template: dict) -> subprocess.CompletedProcess[str]:
+    """Run the workflow's NuGet RID inventory over `template` and one package per matrix RID."""
+    jobs = release_jobs(WORKFLOW)
+    built = [
+        leg["rid"]
+        for job in ("csharp-natives", "csharp-natives-musl")
+        for leg in jobs[job]["strategy"]["matrix"]["include"]
+    ]
+    step = next(step for job in jobs.values() for step in job.get("steps", []) if step.get("id") == "nuget-notices")
+    program = step["run"].split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "dist/nuget").mkdir(parents=True)
+        for rid in built:
+            (root / f"dist/nuget/XbergIo.Xberg.runtime.{rid}.2.0.0.nupkg").touch()
+        (root / "packages/csharp/Xberg").mkdir(parents=True)
+        (root / "packages/csharp/Xberg/runtime.json.template").write_text(json.dumps(template))
+        return subprocess.run(["python3", "-c", program], cwd=root, capture_output=True, text=True, check=False)
+
+
+def test_nuget_advertises_exactly_the_built_runtime_packages() -> None:
+    root = WORKFLOW.parents[2]
+    template = json.loads((root / "packages/csharp/Xberg/runtime.json.template").read_text())
+    committed = nuget_inventory(template)
+    assert (committed.returncode, committed.stdout) == (0, "7\n"), committed.stderr
+
+    unbuilt = copy.deepcopy(template)
+    unbuilt["runtimes"]["win-arm64"] = {"XbergIo.Xberg": {"XbergIo.Xberg.runtime.win-arm64": "{{VERSION}}"}}
+    result = nuget_inventory(unbuilt)
+    assert result.returncode == 1
+    assert "advertises RIDs the matrix does not build: win-arm64" in result.stderr, result.stderr
+
+    glibc_fallback = copy.deepcopy(template)
+    glibc_fallback["runtimes"]["linux-musl-x64"] = {"#import": ["linux-x64"]}
+    result = nuget_inventory(glibc_fallback)
+    assert result.returncode == 1
+    assert "built RIDs missing from runtime.json.template: linux-musl-x64" in result.stderr, result.stderr
+
+
 def test_the_dart_package_downloads_the_natives_of_its_own_version() -> None:
     # `version:sync` moves the pubspec, but only a regeneration moves the loader. ~keep
     root = WORKFLOW.parents[2]
@@ -2741,10 +2780,10 @@ def test_tract_parity_step_requires_the_saved_graph_bit_identity_test_by_name() 
     workflow = (WORKFLOW.parent / "ci-rust.yaml").read_text()
     step = workflow.split("- name: Run tract/ORT parity tests", 1)[1].split("\n      - ", 1)[0]
     test = "saved_layout_graphs_reproduce_online_outputs_bit_for_bit"
-    source = Path(__file__).parents[2] / "crates/xberg/src/inference/ort_optimized/tests.rs"
+    source = Path(__file__).parents[2] / "crates/xberg/src/inference/ort/optimized/tests.rs"
     assert f"fn {test}()" in source.read_text(), "the required test must exist under this name"
-    assert "inference::ort_optimized" in step, "the step must select the saved-graph tests"
-    required = f"grep -qxF 'test inference::ort_optimized::tests::{test} ... ok'"
+    assert "inference::ort::optimized" in step, "the step must select the saved-graph tests"
+    required = f"grep -qxF 'test inference::ort::optimized::tests::{test} ... ok'"
     assert required in step, "a passing count alone cannot show the bit-identity test ran"
 
 

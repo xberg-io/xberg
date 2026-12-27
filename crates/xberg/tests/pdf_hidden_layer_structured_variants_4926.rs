@@ -162,7 +162,7 @@ async fn a_scanned_page_without_text_does_not_stop_partial_hidden_layer_recovery
     let (document, reads) = probe_capture::count_events(extract(MIXED, &markdown), OCR_READ_EVENT).await;
     assert_eq!(reads, 2, "one OCR read for each page");
     assert!(document.metadata.ocr_used);
-    let pages = document.pages.as_deref().expect("page output requested");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 2);
     let recovered = &pages[1].content;
     assert!(
@@ -176,7 +176,7 @@ async fn a_scanned_page_without_text_does_not_stop_partial_hidden_layer_recovery
     assert!(recovered.contains("| Depot |  | 229 | 59 |"), "{recovered:?}");
 
     let plain = extract(MIXED, &config(OutputFormat::Plain)).await;
-    let plain_pages = plain.pages.as_deref().expect("page output requested");
+    let plain_pages = &plain.pages;
     assert_eq!(plain_pages.len(), 2);
     let plain_page_2 = &plain_pages[1].content;
     for word in ["Annual", "Water", "Report", "North", "Depot", "229"] {

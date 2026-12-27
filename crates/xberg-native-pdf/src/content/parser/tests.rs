@@ -1179,7 +1179,7 @@ fn test_parse_close_fill_stroke() {
 
 #[test]
 fn text_showing_operators_move_their_strings_out_of_the_operands() {
-    let operands = |items: Vec<Object>| items.into_iter().collect::<SmallVec<[Object; 6]>>();
+    let operands = |items: Vec<Object>| items.into_iter().collect::<SmallVec<Object, 6>>();
     assert_eq!(
         build_operator("Tj", operands(vec![Object::String(b"ab".to_vec())])),
         Operator::Tj { text: b"ab".to_vec() }

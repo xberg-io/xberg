@@ -507,10 +507,10 @@ fn run_blocking(
 ) -> Result<BlockingOutput> {
     #[cfg(not(auto_rotate))]
     let _ = rotation;
-    #[cfg(all(feature = "sceptre-ocr-ort", ort_dynamic_discovery))]
+    // Before the reader's first session, so Sceptre adopts xberg's environment and shared pool. ~keep
+    #[cfg(feature = "sceptre-ocr-ort")]
     if config.model.backend == Backend::Ort {
-        crate::ort_discovery::preload_ort_runtime()
-            .map_err(|error| XbergError::ocr_with_source(format!("Could not load ONNX Runtime: {error}"), error))?;
+        prepare_ort_environment()?;
     }
     let decoded = decode_sceptre_image(image_bytes, security_limits)?;
     #[cfg(auto_rotate)]
@@ -541,6 +541,24 @@ fn run_blocking(
         #[cfg(auto_rotate)]
         orientation_failed,
     })
+}
+
+#[cfg(feature = "sceptre-ocr-ort")]
+fn prepare_ort_environment() -> Result<()> {
+    use crate::inference::discovery::OrtSessionError;
+
+    match crate::inference::discovery::ort_environment() {
+        Ok(_) => Ok(()),
+        #[cfg(ort_dynamic_discovery)]
+        Err(OrtSessionError::Runtime(error)) => Err(XbergError::ocr_with_source(
+            format!("Could not load ONNX Runtime: {error}"),
+            error,
+        )),
+        Err(OrtSessionError::Ort(error)) => Err(XbergError::ocr_with_source(
+            format!("Could not create the ONNX Runtime environment: {error}"),
+            error,
+        )),
+    }
 }
 
 fn decode_sceptre_image(image_bytes: &[u8], security_limits: Option<&SecurityLimits>) -> Result<image::RgbImage> {
@@ -634,7 +652,7 @@ fn build_document(output: BlockingOutput, languages: Vec<String>, config: &OcrCo
         mime_type: Cow::Borrowed("text/plain"),
         metadata,
         detected_languages: to_iso639_3(&languages),
-        ocr_elements,
+        ocr_elements: ocr_elements.unwrap_or_default(),
         ocr_internal_document: Some(internal_document),
         processing_warnings,
         ..Default::default()

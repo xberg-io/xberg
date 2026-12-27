@@ -243,11 +243,7 @@ pub(crate) fn decode_markup_source(content: &[u8]) -> DecodeOutcome {
     outcome
 }
 
-#[cfg(any(
-    all(feature = "layout-detection", feature = "pdf"),
-    feature = "office",
-    feature = "markdown-footnotes"
-))]
+#[cfg(any(all(feature = "layout-detection", feature = "pdf"), feature = "markdown-footnotes"))]
 use std::borrow::Cow;
 
 /// Escape `&`, `<`, and `>` in text destined for markdown/HTML output.
@@ -283,7 +279,7 @@ pub(crate) fn escape_html_entities(text: &str) -> Cow<'_, str> {
 
 /// Normalizes whitespace by collapsing multiple whitespace characters into single spaces.
 /// Returns Cow::Borrowed if no normalization needed.
-#[cfg(any(feature = "office", feature = "markdown-footnotes"))]
+#[cfg(feature = "markdown-footnotes")]
 #[inline]
 #[cfg_attr(alef, alef(skip))]
 pub(crate) fn normalize_whitespace(s: &str) -> Cow<'_, str> {
@@ -302,7 +298,7 @@ pub(crate) fn normalize_whitespace(s: &str) -> Cow<'_, str> {
     }
 }
 
-#[cfg(all(test, any(feature = "office", feature = "markdown-footnotes")))]
+#[cfg(all(test, feature = "markdown-footnotes"))]
 mod normalize_whitespace_tests {
     use super::*;
 

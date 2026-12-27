@@ -153,20 +153,6 @@ pub(crate) fn convert_html_to_markdown_with_metadata(
     convert_html_to_text(html, options, output_format)
 }
 
-/// Convert HTML to Markdown text alone, without the document structure or inline images.
-///
-/// `check_images` has the converter validate inline images while it walks the page, which reports
-/// the ones it cannot decode in the warnings; the decoded images are dropped with the pass.
-#[cfg(feature = "office")]
-pub(crate) fn convert_html_to_markdown_text(
-    html: &str,
-    options: Option<ConversionOptions>,
-    check_images: bool,
-) -> Result<(String, Vec<ConversionWarning>)> {
-    let (content, _, warnings) = convert_html_to_text_impl(html, options, None, check_images)?;
-    Ok((content, warnings))
-}
-
 /// Convert HTML to text and metadata for callers that keep neither structure, tables nor images.
 ///
 /// Pinned to Tier-2, where `convert_html_to_markdown_with_tables` always converts since

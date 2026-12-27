@@ -59,8 +59,6 @@ async fn test_scanned_pdf_read_by_four_workers_returns_its_pages_inside_the_grac
             Ok(result) => {
                 let read = result
                     .pages
-                    .as_deref()
-                    .expect("page contents were requested")
                     .iter()
                     .filter(|page| !page.content.trim().is_empty())
                     .count();

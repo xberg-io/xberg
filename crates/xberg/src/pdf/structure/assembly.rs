@@ -930,24 +930,32 @@ fn paragraph_is_covered_and_carried_by_table(
         && table_carries_every_token(text, &coverage.table)
         && paragraph_line_texts(paragraph, text, hyphen_witnesses)
             .iter()
-            .all(|line| line_is_carried_by_rows(line, &coverage.rows))
+            .all(|line| line_is_carried_by_rows(line, &coverage.rows, &coverage.row_cells, &coverage.row_cell_tokens))
 }
 
 type TokenCounts = std::collections::HashMap<String, usize>;
 
-/// The token multisets a table carries, as a whole and per row.
+/// The token multisets a table carries, as a whole, per row and per cell.
 struct TableTokenCoverage {
     table: TokenCounts,
     rows: Vec<TokenCounts>,
+    /// Each row's cells, empty for a table that only holds rendered Markdown. ~keep
+    row_cells: Vec<Vec<TokenCounts>>,
+    /// Each row's cells' words in order. ~keep
+    row_cell_tokens: Vec<Vec<Vec<String>>>,
     /// A closed box formed a cell of the table. ~keep
     closed_box: bool,
 }
 
 impl TableTokenCoverage {
     fn new(table: &crate::types::Table, closed_box: bool) -> Self {
+        let (rows, row_cells) = table_row_tokens(table);
+        let row_cell_tokens = table_row_cell_tokens(table);
         Self {
             table: table_coverage_token_counts(table),
-            rows: table_row_tokens(table),
+            rows,
+            row_cells,
+            row_cell_tokens,
             closed_box,
         }
     }
@@ -961,24 +969,88 @@ fn token_counts<'a>(texts: impl IntoIterator<Item = &'a str>) -> TokenCounts {
     counts
 }
 
-/// Token multiset of each row of `table` that holds a token, in row order: the cells when
-/// populated, otherwise the lines of the rendered markdown.
-fn table_row_tokens(table: &crate::types::Table) -> Vec<TokenCounts> {
+/// Token multisets of each non-empty row of `table`, and of its cells when cells are populated.
+fn table_row_tokens(table: &crate::types::Table) -> (Vec<TokenCounts>, Vec<Vec<TokenCounts>>) {
     if table.cells.iter().any(|row| !row.is_empty()) {
-        table
-            .cells
-            .iter()
-            .map(|row| token_counts(row.iter().map(String::as_str)))
-            .filter(|counts| !counts.is_empty())
-            .collect()
+        let mut rows = Vec::new();
+        let mut row_cells = Vec::new();
+        for row in &table.cells {
+            let counts = token_counts(row.iter().map(String::as_str));
+            if counts.is_empty() {
+                continue;
+            }
+            rows.push(counts);
+            row_cells.push(
+                row.iter()
+                    .map(|cell| token_counts([cell.as_str()]))
+                    .filter(|counts| !counts.is_empty())
+                    .collect(),
+            );
+        }
+        (rows, row_cells)
     } else {
         let markdown = crate::table_to_markdown(table);
-        markdown
+        let rows = markdown
             .lines()
             .map(|line| token_counts([line]))
             .filter(|counts| !counts.is_empty())
-            .collect()
+            .collect::<Vec<_>>();
+        (rows, Vec::new())
     }
+}
+
+/// Each row's cells' words in order, in the same row order as [`table_row_tokens`].
+fn table_row_cell_tokens(table: &crate::types::Table) -> Vec<Vec<Vec<String>>> {
+    if table.cells.iter().any(|row| !row.is_empty()) {
+        let mut rows = Vec::new();
+        for row in &table.cells {
+            let tokens = row.iter().map(|cell| table_coverage_tokens(cell)).collect::<Vec<_>>();
+            if tokens.iter().all(Vec::is_empty) {
+                continue;
+            }
+            rows.push(tokens);
+        }
+        rows
+    } else {
+        Vec::new()
+    }
+}
+
+/// Whether `line` runs in order through contiguous word slices of at least two cells of one row.
+/// A cell may carry extra words around its slice; a line wholly inside one cell that does not
+/// match it, or one that skips words inside a cell, is not carried.
+fn line_spans_cells(line: &[String], cells: &[Vec<String>]) -> bool {
+    if line.is_empty() {
+        return false;
+    }
+    let mut states = vec![(0usize, false, 0usize)];
+    for cell in cells {
+        let mut next = states.clone();
+        for &(position, previous_partial, consumed) in &states {
+            if position == line.len() || cell.is_empty() {
+                continue;
+            }
+            let remaining = line.len() - position;
+            for start in 0..cell.len() {
+                let leading = start > 0;
+                if leading && consumed > 0 && !previous_partial {
+                    continue;
+                }
+                for length in 1..=remaining.min(cell.len() - start) {
+                    if cell[start..start + length] != line[position..position + length] {
+                        break;
+                    }
+                    let trailing = start + length < cell.len();
+                    let whole = !leading && !trailing;
+                    next.push((position + length, !whole, consumed + 1));
+                }
+            }
+        }
+        states = next;
+    }
+    states
+        .iter()
+        .any(|&(position, _, consumed)| position == line.len() && consumed >= 2)
 }
 
 /// The text of each line of `paragraph` as it renders, or `text` alone when it has no lines.
@@ -1009,27 +1081,43 @@ fn token_counts_within(inner: &TokenCounts, outer: &TokenCounts) -> bool {
 /// flattened onto one line). A line with no token is carried. A cell spanning rows printed
 /// level with another row is not carried and its line is kept: a duplicated line is harmless
 /// where a line suppressed on another row's cell can be lost. ~keep
-fn line_is_carried_by_rows(line: &str, rows: &[TokenCounts]) -> bool {
+fn line_is_carried_by_rows(
+    line: &str,
+    rows: &[TokenCounts],
+    row_cells: &[Vec<TokenCounts>],
+    row_cell_tokens: &[Vec<Vec<String>>],
+) -> bool {
+    let line_tokens = table_coverage_tokens(line);
     let line_counts = token_counts([line]);
     if line_counts.is_empty() {
         return true;
     }
-    rows.iter().any(|row| token_counts_within(&line_counts, row))
-        || (0..rows.len()).any(|start| {
-            let mut joined = TokenCounts::new();
-            for row in &rows[start..] {
-                for (token, count) in row {
-                    *joined.entry(token.clone()).or_insert(0) += count;
-                }
-                if !token_counts_within(&joined, &line_counts) {
-                    return false;
-                }
-                if joined == line_counts {
-                    return true;
-                }
+    rows.iter().enumerate().any(|(index, row)| {
+        token_counts_within(&line_counts, row)
+            && (row_cells.get(index).is_none_or(|cells| {
+                cells.contains(&line_counts)
+                    || cells.iter().all(|cell| {
+                        !cell.keys().any(|token| line_counts.contains_key(token))
+                            || token_counts_within(cell, &line_counts)
+                    })
+            }) || row_cell_tokens
+                .get(index)
+                .is_some_and(|cells| line_spans_cells(&line_tokens, cells)))
+    }) || (0..rows.len()).any(|start| {
+        let mut joined = TokenCounts::new();
+        for row in &rows[start..] {
+            for (token, count) in row {
+                *joined.entry(token.clone()).or_insert(0) += count;
             }
-            false
-        })
+            if !token_counts_within(&joined, &line_counts) {
+                return false;
+            }
+            if joined == line_counts {
+                return true;
+            }
+        }
+        false
+    })
 }
 
 fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
@@ -8893,16 +8981,60 @@ mod tests {
 
     #[test]
     fn a_line_with_no_token_is_carried_by_a_table_with_no_rows() {
-        assert!(line_is_carried_by_rows("-- ..", &[]));
-        assert!(!line_is_carried_by_rows("Alpha", &[]));
+        assert!(line_is_carried_by_rows("-- ..", &[], &[], &[]));
+        assert!(!line_is_carried_by_rows("Alpha", &[], &[], &[]));
     }
 
     #[test]
     fn a_line_is_carried_as_whole_rows_read_across_only_when_it_holds_no_other_word() {
         let rows = rows_of(&[&["a1", "b1"], &["c1", "d1"]]);
 
-        assert!(line_is_carried_by_rows("a1 b1 c1 d1", &rows));
-        assert!(!line_is_carried_by_rows("a1 b1 c1 d1 e1", &rows));
+        assert!(line_is_carried_by_rows("a1 b1 c1 d1", &rows, &[], &[]));
+        assert!(!line_is_carried_by_rows("a1 b1 c1 d1 e1", &rows, &[], &[]));
+    }
+
+    #[test]
+    fn a_line_that_takes_only_part_of_a_cell_is_not_carried_by_the_row() {
+        let row = token_counts(["TOTAL", "NON", "GOODS"]);
+        let cells = vec![vec![token_counts(["TOTAL"]), token_counts(["NON", "GOODS"])]];
+        assert!(!line_is_carried_by_rows(
+            "TOTAL GooDS",
+            std::slice::from_ref(&row),
+            &cells,
+            &[]
+        ));
+        assert!(line_is_carried_by_rows("TOTAL NON GOODS", &[row], &cells, &[]));
+    }
+
+    /// A line the table splits across two cells is carried when its words run in order through
+    /// contiguous slices of both cells, while a line taking only part of one cell is not.
+    #[test]
+    fn a_line_split_across_two_cells_is_carried_but_a_partial_cell_is_not() {
+        let cells = vec![vec![
+            token_counts(["for the byte xy (in"]),
+            token_counts(["y"]),
+            token_counts(["hexadecimal format)"]),
+        ]];
+        let row = token_counts(["for the byte xy (in", "y", "hexadecimal format)"]);
+        let tokens = vec![vec![
+            vec![
+                "for".to_string(),
+                "the".to_string(),
+                "byte".to_string(),
+                "xy".to_string(),
+                "in".to_string(),
+            ],
+            vec!["y".to_string()],
+            vec!["hexadecimal".to_string(), "format".to_string()],
+        ]];
+        assert!(line_is_carried_by_rows(
+            "(in hexadecimal format)",
+            std::slice::from_ref(&row),
+            &cells,
+            &tokens
+        ));
+        let single = vec![vec![vec!["hexadecimal".to_string(), "format".to_string()]]];
+        assert!(!line_is_carried_by_rows("hexadecimal", &[row], &cells, &single));
     }
 
     /// Text-only match is not sufficient: a paragraph carrying the same words as a table but

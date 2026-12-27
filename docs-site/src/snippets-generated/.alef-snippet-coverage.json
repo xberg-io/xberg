@@ -17,6 +17,8 @@
     "c/config/ocr_dpi_config.md",
     "c/config/pdf_hierarchy_config.md",
     "c/configuration/config_cache_quality.md",
+    "c/contract/api_classify_chunks_owned.md",
+    "c/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
     "c/contract/api_extract_batch_bytes.md",
     "c/contract/api_extract_batch_bytes_with_config.md",
     "c/contract/api_extract_batch_uri.md",
@@ -26,6 +28,14 @@
     "c/contract/api_extract_with_external_redaction.md",
     "c/contract/api_extract_with_external_redaction_default_encoding.md",
     "c/contract/api_extract_with_external_redaction_invalid_encoding.md",
+    "c/contract/api_extract_with_layout_pages.md",
+    "c/contract/api_find_unmarked_claims.md",
+    "c/contract/api_map_url_sitemap.md",
+    "c/contract/api_max_sim_rank.md",
+    "c/contract/api_max_sim_score.md",
+    "c/contract/api_redact_external.md",
+    "c/contract/api_table_to_markdown.md",
+    "c/contract/api_verify_excerpt.md",
     "c/contract/config_document_structure_with_headings.md",
     "c/contract/config_element_types.md",
     "c/contract/config_embedding_plugin.md",
@@ -108,6 +118,7 @@
     "c/registry/list_ocr_backends.md",
     "c/registry/list_post_processors.md",
     "c/registry/list_renderers.md",
+    "c/registry/list_supported_formats.md",
     "c/registry/list_validators.md",
     "c/smoke/ocr_image_png.md",
     "c/smoke/smoke_docx_basic.md",
@@ -142,6 +153,10 @@
     "csharp/config/ocr_dpi_config.md",
     "csharp/config/pdf_hierarchy_config.md",
     "csharp/configuration/config_cache_quality.md",
+    "csharp/contract/api_append_polygon_annotation.md",
+    "csharp/contract/api_append_polygon_annotations.md",
+    "csharp/contract/api_classify_chunks_owned.md",
+    "csharp/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
     "csharp/contract/api_extract_batch_bytes.md",
     "csharp/contract/api_extract_batch_bytes_with_config.md",
     "csharp/contract/api_extract_batch_uri.md",
@@ -151,6 +166,14 @@
     "csharp/contract/api_extract_with_external_redaction.md",
     "csharp/contract/api_extract_with_external_redaction_default_encoding.md",
     "csharp/contract/api_extract_with_external_redaction_invalid_encoding.md",
+    "csharp/contract/api_extract_with_layout_pages.md",
+    "csharp/contract/api_find_unmarked_claims.md",
+    "csharp/contract/api_map_url_sitemap.md",
+    "csharp/contract/api_max_sim_rank.md",
+    "csharp/contract/api_max_sim_score.md",
+    "csharp/contract/api_redact_external.md",
+    "csharp/contract/api_table_to_markdown.md",
+    "csharp/contract/api_verify_excerpt.md",
     "csharp/contract/config_document_structure_with_headings.md",
     "csharp/contract/config_element_types.md",
     "csharp/contract/config_embedding_plugin.md",
@@ -233,6 +256,7 @@
     "csharp/registry/list_ocr_backends.md",
     "csharp/registry/list_post_processors.md",
     "csharp/registry/list_renderers.md",
+    "csharp/registry/list_supported_formats.md",
     "csharp/registry/list_validators.md",
     "csharp/smoke/ocr_image_png.md",
     "csharp/smoke/smoke_docx_basic.md",
@@ -267,6 +291,10 @@
     "dart/config/ocr_dpi_config.md",
     "dart/config/pdf_hierarchy_config.md",
     "dart/configuration/config_cache_quality.md",
+    "dart/contract/api_append_polygon_annotation.md",
+    "dart/contract/api_append_polygon_annotations.md",
+    "dart/contract/api_classify_chunks_owned.md",
+    "dart/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
     "dart/contract/api_extract_batch_bytes.md",
     "dart/contract/api_extract_batch_bytes_with_config.md",
     "dart/contract/api_extract_batch_uri.md",
@@ -276,6 +304,13 @@
     "dart/contract/api_extract_with_external_redaction.md",
     "dart/contract/api_extract_with_external_redaction_default_encoding.md",
     "dart/contract/api_extract_with_external_redaction_invalid_encoding.md",
+    "dart/contract/api_find_unmarked_claims.md",
+    "dart/contract/api_map_url_sitemap.md",
+    "dart/contract/api_max_sim_rank.md",
+    "dart/contract/api_max_sim_score.md",
+    "dart/contract/api_redact_external.md",
+    "dart/contract/api_table_to_markdown.md",
+    "dart/contract/api_verify_excerpt.md",
     "dart/contract/config_document_structure_with_headings.md",
     "dart/contract/config_element_types.md",
     "dart/contract/config_embedding_plugin.md",
@@ -356,6 +391,7 @@
     "dart/registry/list_ocr_backends.md",
     "dart/registry/list_post_processors.md",
     "dart/registry/list_renderers.md",
+    "dart/registry/list_supported_formats.md",
     "dart/registry/list_validators.md",
     "dart/smoke/ocr_image_png.md",
     "dart/smoke/smoke_docx_basic.md",
@@ -390,6 +426,10 @@
     "elixir/config/ocr_dpi_config.md",
     "elixir/config/pdf_hierarchy_config.md",
     "elixir/configuration/config_cache_quality.md",
+    "elixir/contract/api_append_polygon_annotation.md",
+    "elixir/contract/api_append_polygon_annotations.md",
+    "elixir/contract/api_classify_chunks_owned.md",
+    "elixir/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
     "elixir/contract/api_extract_batch_bytes.md",
     "elixir/contract/api_extract_batch_bytes_with_config.md",
     "elixir/contract/api_extract_batch_uri.md",
@@ -399,6 +439,14 @@
     "elixir/contract/api_extract_with_external_redaction.md",
     "elixir/contract/api_extract_with_external_redaction_default_encoding.md",
     "elixir/contract/api_extract_with_external_redaction_invalid_encoding.md",
+    "elixir/contract/api_extract_with_layout_pages.md",
+    "elixir/contract/api_find_unmarked_claims.md",
+    "elixir/contract/api_map_url_sitemap.md",
+    "elixir/contract/api_max_sim_rank.md",
+    "elixir/contract/api_max_sim_score.md",
+    "elixir/contract/api_redact_external.md",
+    "elixir/contract/api_table_to_markdown.md",
+    "elixir/contract/api_verify_excerpt.md",
     "elixir/contract/config_document_structure_with_headings.md",
     "elixir/contract/config_element_types.md",
     "elixir/contract/config_embedding_plugin.md",
@@ -481,6 +529,7 @@
     "elixir/registry/list_ocr_backends.md",
     "elixir/registry/list_post_processors.md",
     "elixir/registry/list_renderers.md",
+    "elixir/registry/list_supported_formats.md",
     "elixir/registry/list_validators.md",
     "elixir/smoke/ocr_image_png.md",
     "elixir/smoke/smoke_docx_basic.md",
@@ -515,6 +564,10 @@
     "go/config/ocr_dpi_config.md",
     "go/config/pdf_hierarchy_config.md",
     "go/configuration/config_cache_quality.md",
+    "go/contract/api_append_polygon_annotation.md",
+    "go/contract/api_append_polygon_annotations.md",
+    "go/contract/api_classify_chunks_owned.md",
+    "go/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
     "go/contract/api_extract_batch_bytes.md",
     "go/contract/api_extract_batch_bytes_with_config.md",
     "go/contract/api_extract_batch_uri.md",
@@ -524,6 +577,14 @@
     "go/contract/api_extract_with_external_redaction.md",
     "go/contract/api_extract_with_external_redaction_default_encoding.md",
     "go/contract/api_extract_with_external_redaction_invalid_encoding.md",
+    "go/contract/api_extract_with_layout_pages.md",
+    "go/contract/api_find_unmarked_claims.md",
+    "go/contract/api_map_url_sitemap.md",
+    "go/contract/api_max_sim_rank.md",
+    "go/contract/api_max_sim_score.md",
+    "go/contract/api_redact_external.md",
+    "go/contract/api_table_to_markdown.md",
+    "go/contract/api_verify_excerpt.md",
     "go/contract/config_document_structure_with_headings.md",
     "go/contract/config_element_types.md",
     "go/contract/config_embedding_plugin.md",
@@ -606,6 +667,7 @@
     "go/registry/list_ocr_backends.md",
     "go/registry/list_post_processors.md",
     "go/registry/list_renderers.md",
+    "go/registry/list_supported_formats.md",
     "go/registry/list_validators.md",
     "go/smoke/ocr_image_png.md",
     "go/smoke/smoke_docx_basic.md",
@@ -640,6 +702,10 @@
     "java/config/ocr_dpi_config.md",
     "java/config/pdf_hierarchy_config.md",
     "java/configuration/config_cache_quality.md",
+    "java/contract/api_append_polygon_annotation.md",
+    "java/contract/api_append_polygon_annotations.md",
+    "java/contract/api_classify_chunks_owned.md",
+    "java/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
     "java/contract/api_extract_batch_bytes.md",
     "java/contract/api_extract_batch_bytes_with_config.md",
     "java/contract/api_extract_batch_uri.md",
@@ -649,6 +715,14 @@
     "java/contract/api_extract_with_external_redaction.md",
     "java/contract/api_extract_with_external_redaction_default_encoding.md",
     "java/contract/api_extract_with_external_redaction_invalid_encoding.md",
+    "java/contract/api_extract_with_layout_pages.md",
+    "java/contract/api_find_unmarked_claims.md",
+    "java/contract/api_map_url_sitemap.md",
+    "java/contract/api_max_sim_rank.md",
+    "java/contract/api_max_sim_score.md",
+    "java/contract/api_redact_external.md",
+    "java/contract/api_table_to_markdown.md",
+    "java/contract/api_verify_excerpt.md",
     "java/contract/config_document_structure_with_headings.md",
     "java/contract/config_element_types.md",
     "java/contract/config_embedding_plugin.md",
@@ -731,6 +805,7 @@
     "java/registry/list_ocr_backends.md",
     "java/registry/list_post_processors.md",
     "java/registry/list_renderers.md",
+    "java/registry/list_supported_formats.md",
     "java/registry/list_validators.md",
     "java/smoke/ocr_image_png.md",
     "java/smoke/smoke_docx_basic.md",
@@ -765,6 +840,10 @@
     "kotlin-android/config/ocr_dpi_config.md",
     "kotlin-android/config/pdf_hierarchy_config.md",
     "kotlin-android/configuration/config_cache_quality.md",
+    "kotlin-android/contract/api_append_polygon_annotation.md",
+    "kotlin-android/contract/api_append_polygon_annotations.md",
+    "kotlin-android/contract/api_classify_chunks_owned.md",
+    "kotlin-android/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
     "kotlin-android/contract/api_extract_batch_bytes.md",
     "kotlin-android/contract/api_extract_batch_bytes_with_config.md",
     "kotlin-android/contract/api_extract_batch_uri.md",
@@ -774,6 +853,14 @@
     "kotlin-android/contract/api_extract_with_external_redaction.md",
     "kotlin-android/contract/api_extract_with_external_redaction_default_encoding.md",
     "kotlin-android/contract/api_extract_with_external_redaction_invalid_encoding.md",
+    "kotlin-android/contract/api_extract_with_layout_pages.md",
+    "kotlin-android/contract/api_find_unmarked_claims.md",
+    "kotlin-android/contract/api_map_url_sitemap.md",
+    "kotlin-android/contract/api_max_sim_rank.md",
+    "kotlin-android/contract/api_max_sim_score.md",
+    "kotlin-android/contract/api_redact_external.md",
+    "kotlin-android/contract/api_table_to_markdown.md",
+    "kotlin-android/contract/api_verify_excerpt.md",
     "kotlin-android/contract/config_document_structure_with_headings.md",
     "kotlin-android/contract/config_element_types.md",
     "kotlin-android/contract/config_embedding_plugin.md",
@@ -854,6 +941,7 @@
     "kotlin-android/registry/list_ocr_backends.md",
     "kotlin-android/registry/list_post_processors.md",
     "kotlin-android/registry/list_renderers.md",
+    "kotlin-android/registry/list_supported_formats.md",
     "kotlin-android/registry/list_validators.md",
     "kotlin-android/smoke/ocr_image_png.md",
     "kotlin-android/smoke/smoke_docx_basic.md",
@@ -888,6 +976,10 @@
     "php/config/ocr_dpi_config.md",
     "php/config/pdf_hierarchy_config.md",
     "php/configuration/config_cache_quality.md",
+    "php/contract/api_append_polygon_annotation.md",
+    "php/contract/api_append_polygon_annotations.md",
+    "php/contract/api_classify_chunks_owned.md",
+    "php/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
     "php/contract/api_extract_batch_bytes.md",
     "php/contract/api_extract_batch_bytes_with_config.md",
     "php/contract/api_extract_batch_uri.md",
@@ -897,6 +989,14 @@
     "php/contract/api_extract_with_external_redaction.md",
     "php/contract/api_extract_with_external_redaction_default_encoding.md",
     "php/contract/api_extract_with_external_redaction_invalid_encoding.md",
+    "php/contract/api_extract_with_layout_pages.md",
+    "php/contract/api_find_unmarked_claims.md",
+    "php/contract/api_map_url_sitemap.md",
+    "php/contract/api_max_sim_rank.md",
+    "php/contract/api_max_sim_score.md",
+    "php/contract/api_redact_external.md",
+    "php/contract/api_table_to_markdown.md",
+    "php/contract/api_verify_excerpt.md",
     "php/contract/config_document_structure_with_headings.md",
     "php/contract/config_element_types.md",
     "php/contract/config_embedding_plugin.md",
@@ -979,6 +1079,7 @@
     "php/registry/list_ocr_backends.md",
     "php/registry/list_post_processors.md",
     "php/registry/list_renderers.md",
+    "php/registry/list_supported_formats.md",
     "php/registry/list_validators.md",
     "php/smoke/ocr_image_png.md",
     "php/smoke/smoke_docx_basic.md",
@@ -1013,6 +1114,10 @@
     "python/config/ocr_dpi_config.md",
     "python/config/pdf_hierarchy_config.md",
     "python/configuration/config_cache_quality.md",
+    "python/contract/api_append_polygon_annotation.md",
+    "python/contract/api_append_polygon_annotations.md",
+    "python/contract/api_classify_chunks_owned.md",
+    "python/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
     "python/contract/api_extract_batch_bytes.md",
     "python/contract/api_extract_batch_bytes_with_config.md",
     "python/contract/api_extract_batch_uri.md",
@@ -1022,6 +1127,14 @@
     "python/contract/api_extract_with_external_redaction.md",
     "python/contract/api_extract_with_external_redaction_default_encoding.md",
     "python/contract/api_extract_with_external_redaction_invalid_encoding.md",
+    "python/contract/api_extract_with_layout_pages.md",
+    "python/contract/api_find_unmarked_claims.md",
+    "python/contract/api_map_url_sitemap.md",
+    "python/contract/api_max_sim_rank.md",
+    "python/contract/api_max_sim_score.md",
+    "python/contract/api_redact_external.md",
+    "python/contract/api_table_to_markdown.md",
+    "python/contract/api_verify_excerpt.md",
     "python/contract/config_document_structure_with_headings.md",
     "python/contract/config_element_types.md",
     "python/contract/config_embedding_plugin.md",
@@ -1104,6 +1217,7 @@
     "python/registry/list_ocr_backends.md",
     "python/registry/list_post_processors.md",
     "python/registry/list_renderers.md",
+    "python/registry/list_supported_formats.md",
     "python/registry/list_validators.md",
     "python/smoke/ocr_image_png.md",
     "python/smoke/smoke_docx_basic.md",
@@ -1138,6 +1252,10 @@
     "ruby/config/ocr_dpi_config.md",
     "ruby/config/pdf_hierarchy_config.md",
     "ruby/configuration/config_cache_quality.md",
+    "ruby/contract/api_append_polygon_annotation.md",
+    "ruby/contract/api_append_polygon_annotations.md",
+    "ruby/contract/api_classify_chunks_owned.md",
+    "ruby/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
     "ruby/contract/api_extract_batch_bytes.md",
     "ruby/contract/api_extract_batch_bytes_with_config.md",
     "ruby/contract/api_extract_batch_uri.md",
@@ -1147,6 +1265,14 @@
     "ruby/contract/api_extract_with_external_redaction.md",
     "ruby/contract/api_extract_with_external_redaction_default_encoding.md",
     "ruby/contract/api_extract_with_external_redaction_invalid_encoding.md",
+    "ruby/contract/api_extract_with_layout_pages.md",
+    "ruby/contract/api_find_unmarked_claims.md",
+    "ruby/contract/api_map_url_sitemap.md",
+    "ruby/contract/api_max_sim_rank.md",
+    "ruby/contract/api_max_sim_score.md",
+    "ruby/contract/api_redact_external.md",
+    "ruby/contract/api_table_to_markdown.md",
+    "ruby/contract/api_verify_excerpt.md",
     "ruby/contract/config_document_structure_with_headings.md",
     "ruby/contract/config_element_types.md",
     "ruby/contract/config_embedding_plugin.md",
@@ -1229,6 +1355,7 @@
     "ruby/registry/list_ocr_backends.md",
     "ruby/registry/list_post_processors.md",
     "ruby/registry/list_renderers.md",
+    "ruby/registry/list_supported_formats.md",
     "ruby/registry/list_validators.md",
     "ruby/smoke/ocr_image_png.md",
     "ruby/smoke/smoke_docx_basic.md",
@@ -1263,6 +1390,10 @@
     "rust/config/ocr_dpi_config.md",
     "rust/config/pdf_hierarchy_config.md",
     "rust/configuration/config_cache_quality.md",
+    "rust/contract/api_append_polygon_annotation.md",
+    "rust/contract/api_append_polygon_annotations.md",
+    "rust/contract/api_classify_chunks_owned.md",
+    "rust/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
     "rust/contract/api_extract_batch_bytes.md",
     "rust/contract/api_extract_batch_bytes_with_config.md",
     "rust/contract/api_extract_batch_uri.md",
@@ -1272,6 +1403,14 @@
     "rust/contract/api_extract_with_external_redaction.md",
     "rust/contract/api_extract_with_external_redaction_default_encoding.md",
     "rust/contract/api_extract_with_external_redaction_invalid_encoding.md",
+    "rust/contract/api_extract_with_layout_pages.md",
+    "rust/contract/api_find_unmarked_claims.md",
+    "rust/contract/api_map_url_sitemap.md",
+    "rust/contract/api_max_sim_rank.md",
+    "rust/contract/api_max_sim_score.md",
+    "rust/contract/api_redact_external.md",
+    "rust/contract/api_table_to_markdown.md",
+    "rust/contract/api_verify_excerpt.md",
     "rust/contract/config_document_structure_with_headings.md",
     "rust/contract/config_element_types.md",
     "rust/contract/config_embedding_plugin.md",
@@ -1366,6 +1505,7 @@
     "rust/registry/list_ocr_backends.md",
     "rust/registry/list_post_processors.md",
     "rust/registry/list_renderers.md",
+    "rust/registry/list_supported_formats.md",
     "rust/registry/list_validators.md",
     "rust/smoke/ocr_image_png.md",
     "rust/smoke/smoke_docx_basic.md",
@@ -1400,6 +1540,8 @@
     "swift/config/ocr_dpi_config.md",
     "swift/config/pdf_hierarchy_config.md",
     "swift/configuration/config_cache_quality.md",
+    "swift/contract/api_classify_chunks_owned.md",
+    "swift/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
     "swift/contract/api_extract_batch_bytes.md",
     "swift/contract/api_extract_batch_bytes_with_config.md",
     "swift/contract/api_extract_batch_uri.md",
@@ -1409,6 +1551,14 @@
     "swift/contract/api_extract_with_external_redaction.md",
     "swift/contract/api_extract_with_external_redaction_default_encoding.md",
     "swift/contract/api_extract_with_external_redaction_invalid_encoding.md",
+    "swift/contract/api_extract_with_layout_pages.md",
+    "swift/contract/api_find_unmarked_claims.md",
+    "swift/contract/api_map_url_sitemap.md",
+    "swift/contract/api_max_sim_rank.md",
+    "swift/contract/api_max_sim_score.md",
+    "swift/contract/api_redact_external.md",
+    "swift/contract/api_table_to_markdown.md",
+    "swift/contract/api_verify_excerpt.md",
     "swift/contract/config_document_structure_with_headings.md",
     "swift/contract/config_element_types.md",
     "swift/contract/config_embedding_plugin.md",
@@ -1489,6 +1639,7 @@
     "swift/registry/list_ocr_backends.md",
     "swift/registry/list_post_processors.md",
     "swift/registry/list_renderers.md",
+    "swift/registry/list_supported_formats.md",
     "swift/registry/list_validators.md",
     "swift/smoke/ocr_image_png.md",
     "swift/smoke/smoke_docx_basic.md",
@@ -1523,6 +1674,10 @@
     "typescript/config/ocr_dpi_config.md",
     "typescript/config/pdf_hierarchy_config.md",
     "typescript/configuration/config_cache_quality.md",
+    "typescript/contract/api_append_polygon_annotation.md",
+    "typescript/contract/api_append_polygon_annotations.md",
+    "typescript/contract/api_classify_chunks_owned.md",
+    "typescript/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
     "typescript/contract/api_extract_batch_bytes.md",
     "typescript/contract/api_extract_batch_bytes_with_config.md",
     "typescript/contract/api_extract_batch_uri.md",
@@ -1532,6 +1687,14 @@
     "typescript/contract/api_extract_with_external_redaction.md",
     "typescript/contract/api_extract_with_external_redaction_default_encoding.md",
     "typescript/contract/api_extract_with_external_redaction_invalid_encoding.md",
+    "typescript/contract/api_extract_with_layout_pages.md",
+    "typescript/contract/api_find_unmarked_claims.md",
+    "typescript/contract/api_map_url_sitemap.md",
+    "typescript/contract/api_max_sim_rank.md",
+    "typescript/contract/api_max_sim_score.md",
+    "typescript/contract/api_redact_external.md",
+    "typescript/contract/api_table_to_markdown.md",
+    "typescript/contract/api_verify_excerpt.md",
     "typescript/contract/config_document_structure_with_headings.md",
     "typescript/contract/config_element_types.md",
     "typescript/contract/config_embedding_plugin.md",
@@ -1614,6 +1777,7 @@
     "typescript/registry/list_ocr_backends.md",
     "typescript/registry/list_post_processors.md",
     "typescript/registry/list_renderers.md",
+    "typescript/registry/list_supported_formats.md",
     "typescript/registry/list_validators.md",
     "typescript/smoke/ocr_image_png.md",
     "typescript/smoke/smoke_docx_basic.md",
@@ -1648,12 +1812,19 @@
     "wasm/config/ocr_dpi_config.md",
     "wasm/config/pdf_hierarchy_config.md",
     "wasm/configuration/config_cache_quality.md",
+    "wasm/contract/api_append_polygon_annotation.md",
+    "wasm/contract/api_append_polygon_annotations.md",
     "wasm/contract/api_extract_batch_bytes.md",
     "wasm/contract/api_extract_batch_bytes_with_config.md",
     "wasm/contract/api_extract_batch_uri.md",
     "wasm/contract/api_extract_batch_uri_with_config.md",
     "wasm/contract/api_extract_bytes_input.md",
     "wasm/contract/api_extract_uri.md",
+    "wasm/contract/api_find_unmarked_claims.md",
+    "wasm/contract/api_map_url_sitemap.md",
+    "wasm/contract/api_redact_external.md",
+    "wasm/contract/api_table_to_markdown.md",
+    "wasm/contract/api_verify_excerpt.md",
     "wasm/contract/config_document_structure_with_headings.md",
     "wasm/contract/config_element_types.md",
     "wasm/contract/config_embedding_plugin.md",
@@ -1734,6 +1905,7 @@
     "wasm/registry/list_ocr_backends.md",
     "wasm/registry/list_post_processors.md",
     "wasm/registry/list_renderers.md",
+    "wasm/registry/list_supported_formats.md",
     "wasm/registry/list_validators.md",
     "wasm/smoke/ocr_image_png.md",
     "wasm/smoke/smoke_docx_basic.md",
@@ -1768,6 +1940,10 @@
     "zig/config/ocr_dpi_config.md",
     "zig/config/pdf_hierarchy_config.md",
     "zig/configuration/config_cache_quality.md",
+    "zig/contract/api_append_polygon_annotation.md",
+    "zig/contract/api_append_polygon_annotations.md",
+    "zig/contract/api_classify_chunks_owned.md",
+    "zig/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
     "zig/contract/api_extract_batch_bytes.md",
     "zig/contract/api_extract_batch_bytes_with_config.md",
     "zig/contract/api_extract_batch_uri.md",
@@ -1777,6 +1953,14 @@
     "zig/contract/api_extract_with_external_redaction.md",
     "zig/contract/api_extract_with_external_redaction_default_encoding.md",
     "zig/contract/api_extract_with_external_redaction_invalid_encoding.md",
+    "zig/contract/api_extract_with_layout_pages.md",
+    "zig/contract/api_find_unmarked_claims.md",
+    "zig/contract/api_map_url_sitemap.md",
+    "zig/contract/api_max_sim_rank.md",
+    "zig/contract/api_max_sim_score.md",
+    "zig/contract/api_redact_external.md",
+    "zig/contract/api_table_to_markdown.md",
+    "zig/contract/api_verify_excerpt.md",
     "zig/contract/config_document_structure_with_headings.md",
     "zig/contract/config_element_types.md",
     "zig/contract/config_embedding_plugin.md",
@@ -1859,6 +2043,7 @@
     "zig/registry/list_ocr_backends.md",
     "zig/registry/list_post_processors.md",
     "zig/registry/list_renderers.md",
+    "zig/registry/list_supported_formats.md",
     "zig/registry/list_validators.md",
     "zig/smoke/ocr_image_png.md",
     "zig/smoke/smoke_docx_basic.md",
@@ -2073,6 +2258,30 @@
     },
     {
       "key": {
+        "fixture_id": "api_classify_chunks_owned",
+        "language": "c"
+      },
+      "path": "c/contract/api_classify_chunks_owned.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+        "language": "c"
+      },
+      "path": "c/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_extract_batch_bytes",
         "language": "c"
       },
@@ -2173,6 +2382,102 @@
         "language": "c"
       },
       "path": "c/contract/api_extract_with_external_redaction_invalid_encoding.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_extract_with_layout_pages",
+        "language": "c"
+      },
+      "path": "c/contract/api_extract_with_layout_pages.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_find_unmarked_claims",
+        "language": "c"
+      },
+      "path": "c/contract/api_find_unmarked_claims.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_map_url_sitemap",
+        "language": "c"
+      },
+      "path": "c/contract/api_map_url_sitemap.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_rank",
+        "language": "c"
+      },
+      "path": "c/contract/api_max_sim_rank.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_score",
+        "language": "c"
+      },
+      "path": "c/contract/api_max_sim_score.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_redact_external",
+        "language": "c"
+      },
+      "path": "c/contract/api_redact_external.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_table_to_markdown",
+        "language": "c"
+      },
+      "path": "c/contract/api_table_to_markdown.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_verify_excerpt",
+        "language": "c"
+      },
+      "path": "c/contract/api_verify_excerpt.md",
       "language": "c",
       "target": "c",
       "session": "c",
@@ -3165,6 +3470,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "c"
+      },
+      "path": "c/registry/list_supported_formats.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "c"
       },
@@ -3573,6 +3890,54 @@
     },
     {
       "key": {
+        "fixture_id": "api_append_polygon_annotation",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/api_append_polygon_annotation.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_append_polygon_annotations",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/api_append_polygon_annotations.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_classify_chunks_owned",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/api_classify_chunks_owned.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_extract_batch_bytes",
         "language": "csharp"
       },
@@ -3673,6 +4038,102 @@
         "language": "csharp"
       },
       "path": "csharp/contract/api_extract_with_external_redaction_invalid_encoding.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_extract_with_layout_pages",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/api_extract_with_layout_pages.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_find_unmarked_claims",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/api_find_unmarked_claims.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_map_url_sitemap",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/api_map_url_sitemap.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_rank",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/api_max_sim_rank.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_score",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/api_max_sim_score.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_redact_external",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/api_redact_external.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_table_to_markdown",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/api_table_to_markdown.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_verify_excerpt",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/api_verify_excerpt.md",
       "language": "csharp",
       "target": "csharp",
       "session": "csharp",
@@ -4665,6 +5126,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "csharp"
+      },
+      "path": "csharp/registry/list_supported_formats.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "csharp"
       },
@@ -5073,6 +5546,54 @@
     },
     {
       "key": {
+        "fixture_id": "api_append_polygon_annotation",
+        "language": "dart"
+      },
+      "path": "dart/contract/api_append_polygon_annotation.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_append_polygon_annotations",
+        "language": "dart"
+      },
+      "path": "dart/contract/api_append_polygon_annotations.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_classify_chunks_owned",
+        "language": "dart"
+      },
+      "path": "dart/contract/api_classify_chunks_owned.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+        "language": "dart"
+      },
+      "path": "dart/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_extract_batch_bytes",
         "language": "dart"
       },
@@ -5173,6 +5694,90 @@
         "language": "dart"
       },
       "path": "dart/contract/api_extract_with_external_redaction_invalid_encoding.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_find_unmarked_claims",
+        "language": "dart"
+      },
+      "path": "dart/contract/api_find_unmarked_claims.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_map_url_sitemap",
+        "language": "dart"
+      },
+      "path": "dart/contract/api_map_url_sitemap.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_rank",
+        "language": "dart"
+      },
+      "path": "dart/contract/api_max_sim_rank.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_score",
+        "language": "dart"
+      },
+      "path": "dart/contract/api_max_sim_score.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_redact_external",
+        "language": "dart"
+      },
+      "path": "dart/contract/api_redact_external.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_table_to_markdown",
+        "language": "dart"
+      },
+      "path": "dart/contract/api_table_to_markdown.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_verify_excerpt",
+        "language": "dart"
+      },
+      "path": "dart/contract/api_verify_excerpt.md",
       "language": "dart",
       "target": "dart",
       "session": "dart",
@@ -6141,6 +6746,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "dart"
+      },
+      "path": "dart/registry/list_supported_formats.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "dart"
       },
@@ -6549,6 +7166,54 @@
     },
     {
       "key": {
+        "fixture_id": "api_append_polygon_annotation",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/api_append_polygon_annotation.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_append_polygon_annotations",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/api_append_polygon_annotations.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_classify_chunks_owned",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/api_classify_chunks_owned.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_extract_batch_bytes",
         "language": "elixir"
       },
@@ -6649,6 +7314,102 @@
         "language": "elixir"
       },
       "path": "elixir/contract/api_extract_with_external_redaction_invalid_encoding.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_extract_with_layout_pages",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/api_extract_with_layout_pages.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_find_unmarked_claims",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/api_find_unmarked_claims.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_map_url_sitemap",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/api_map_url_sitemap.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_rank",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/api_max_sim_rank.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_score",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/api_max_sim_score.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_redact_external",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/api_redact_external.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_table_to_markdown",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/api_table_to_markdown.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_verify_excerpt",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/api_verify_excerpt.md",
       "language": "elixir",
       "target": "elixir",
       "session": "elixir",
@@ -7641,6 +8402,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "elixir"
+      },
+      "path": "elixir/registry/list_supported_formats.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "elixir"
       },
@@ -8049,6 +8822,54 @@
     },
     {
       "key": {
+        "fixture_id": "api_append_polygon_annotation",
+        "language": "go"
+      },
+      "path": "go/contract/api_append_polygon_annotation.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_append_polygon_annotations",
+        "language": "go"
+      },
+      "path": "go/contract/api_append_polygon_annotations.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_classify_chunks_owned",
+        "language": "go"
+      },
+      "path": "go/contract/api_classify_chunks_owned.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+        "language": "go"
+      },
+      "path": "go/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_extract_batch_bytes",
         "language": "go"
       },
@@ -8149,6 +8970,102 @@
         "language": "go"
       },
       "path": "go/contract/api_extract_with_external_redaction_invalid_encoding.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_extract_with_layout_pages",
+        "language": "go"
+      },
+      "path": "go/contract/api_extract_with_layout_pages.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_find_unmarked_claims",
+        "language": "go"
+      },
+      "path": "go/contract/api_find_unmarked_claims.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_map_url_sitemap",
+        "language": "go"
+      },
+      "path": "go/contract/api_map_url_sitemap.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_rank",
+        "language": "go"
+      },
+      "path": "go/contract/api_max_sim_rank.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_score",
+        "language": "go"
+      },
+      "path": "go/contract/api_max_sim_score.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_redact_external",
+        "language": "go"
+      },
+      "path": "go/contract/api_redact_external.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_table_to_markdown",
+        "language": "go"
+      },
+      "path": "go/contract/api_table_to_markdown.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_verify_excerpt",
+        "language": "go"
+      },
+      "path": "go/contract/api_verify_excerpt.md",
       "language": "go",
       "target": "go",
       "session": "go",
@@ -9141,6 +10058,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "go"
+      },
+      "path": "go/registry/list_supported_formats.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "go"
       },
@@ -9549,6 +10478,54 @@
     },
     {
       "key": {
+        "fixture_id": "api_append_polygon_annotation",
+        "language": "java"
+      },
+      "path": "java/contract/api_append_polygon_annotation.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_append_polygon_annotations",
+        "language": "java"
+      },
+      "path": "java/contract/api_append_polygon_annotations.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_classify_chunks_owned",
+        "language": "java"
+      },
+      "path": "java/contract/api_classify_chunks_owned.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+        "language": "java"
+      },
+      "path": "java/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_extract_batch_bytes",
         "language": "java"
       },
@@ -9649,6 +10626,102 @@
         "language": "java"
       },
       "path": "java/contract/api_extract_with_external_redaction_invalid_encoding.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_extract_with_layout_pages",
+        "language": "java"
+      },
+      "path": "java/contract/api_extract_with_layout_pages.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_find_unmarked_claims",
+        "language": "java"
+      },
+      "path": "java/contract/api_find_unmarked_claims.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_map_url_sitemap",
+        "language": "java"
+      },
+      "path": "java/contract/api_map_url_sitemap.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_rank",
+        "language": "java"
+      },
+      "path": "java/contract/api_max_sim_rank.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_score",
+        "language": "java"
+      },
+      "path": "java/contract/api_max_sim_score.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_redact_external",
+        "language": "java"
+      },
+      "path": "java/contract/api_redact_external.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_table_to_markdown",
+        "language": "java"
+      },
+      "path": "java/contract/api_table_to_markdown.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_verify_excerpt",
+        "language": "java"
+      },
+      "path": "java/contract/api_verify_excerpt.md",
       "language": "java",
       "target": "java",
       "session": "java",
@@ -10641,6 +11714,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "java"
+      },
+      "path": "java/registry/list_supported_formats.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "java"
       },
@@ -11049,6 +12134,54 @@
     },
     {
       "key": {
+        "fixture_id": "api_append_polygon_annotation",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/contract/api_append_polygon_annotation.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_append_polygon_annotations",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/contract/api_append_polygon_annotations.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_classify_chunks_owned",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/contract/api_classify_chunks_owned.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_extract_batch_bytes",
         "language": "kotlin_android"
       },
@@ -11149,6 +12282,102 @@
         "language": "kotlin_android"
       },
       "path": "kotlin-android/contract/api_extract_with_external_redaction_invalid_encoding.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_extract_with_layout_pages",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/contract/api_extract_with_layout_pages.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_find_unmarked_claims",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/contract/api_find_unmarked_claims.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_map_url_sitemap",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/contract/api_map_url_sitemap.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_rank",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/contract/api_max_sim_rank.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_score",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/contract/api_max_sim_score.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_redact_external",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/contract/api_redact_external.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_table_to_markdown",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/contract/api_table_to_markdown.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_verify_excerpt",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/contract/api_verify_excerpt.md",
       "language": "kotlin",
       "target": "kotlin_android",
       "session": "kotlin_android",
@@ -12117,6 +13346,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/registry/list_supported_formats.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "kotlin_android"
       },
@@ -12525,6 +13766,54 @@
     },
     {
       "key": {
+        "fixture_id": "api_append_polygon_annotation",
+        "language": "php"
+      },
+      "path": "php/contract/api_append_polygon_annotation.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_append_polygon_annotations",
+        "language": "php"
+      },
+      "path": "php/contract/api_append_polygon_annotations.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_classify_chunks_owned",
+        "language": "php"
+      },
+      "path": "php/contract/api_classify_chunks_owned.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+        "language": "php"
+      },
+      "path": "php/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_extract_batch_bytes",
         "language": "php"
       },
@@ -12625,6 +13914,102 @@
         "language": "php"
       },
       "path": "php/contract/api_extract_with_external_redaction_invalid_encoding.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_extract_with_layout_pages",
+        "language": "php"
+      },
+      "path": "php/contract/api_extract_with_layout_pages.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_find_unmarked_claims",
+        "language": "php"
+      },
+      "path": "php/contract/api_find_unmarked_claims.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_map_url_sitemap",
+        "language": "php"
+      },
+      "path": "php/contract/api_map_url_sitemap.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_rank",
+        "language": "php"
+      },
+      "path": "php/contract/api_max_sim_rank.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_score",
+        "language": "php"
+      },
+      "path": "php/contract/api_max_sim_score.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_redact_external",
+        "language": "php"
+      },
+      "path": "php/contract/api_redact_external.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_table_to_markdown",
+        "language": "php"
+      },
+      "path": "php/contract/api_table_to_markdown.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_verify_excerpt",
+        "language": "php"
+      },
+      "path": "php/contract/api_verify_excerpt.md",
       "language": "php",
       "target": "php",
       "session": "php",
@@ -13617,6 +15002,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "php"
+      },
+      "path": "php/registry/list_supported_formats.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "php"
       },
@@ -14025,6 +15422,54 @@
     },
     {
       "key": {
+        "fixture_id": "api_append_polygon_annotation",
+        "language": "python"
+      },
+      "path": "python/contract/api_append_polygon_annotation.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_append_polygon_annotations",
+        "language": "python"
+      },
+      "path": "python/contract/api_append_polygon_annotations.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_classify_chunks_owned",
+        "language": "python"
+      },
+      "path": "python/contract/api_classify_chunks_owned.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+        "language": "python"
+      },
+      "path": "python/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_extract_batch_bytes",
         "language": "python"
       },
@@ -14125,6 +15570,102 @@
         "language": "python"
       },
       "path": "python/contract/api_extract_with_external_redaction_invalid_encoding.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_extract_with_layout_pages",
+        "language": "python"
+      },
+      "path": "python/contract/api_extract_with_layout_pages.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_find_unmarked_claims",
+        "language": "python"
+      },
+      "path": "python/contract/api_find_unmarked_claims.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_map_url_sitemap",
+        "language": "python"
+      },
+      "path": "python/contract/api_map_url_sitemap.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_rank",
+        "language": "python"
+      },
+      "path": "python/contract/api_max_sim_rank.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_score",
+        "language": "python"
+      },
+      "path": "python/contract/api_max_sim_score.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_redact_external",
+        "language": "python"
+      },
+      "path": "python/contract/api_redact_external.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_table_to_markdown",
+        "language": "python"
+      },
+      "path": "python/contract/api_table_to_markdown.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_verify_excerpt",
+        "language": "python"
+      },
+      "path": "python/contract/api_verify_excerpt.md",
       "language": "python",
       "target": "python",
       "session": "python",
@@ -15117,6 +16658,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "python"
+      },
+      "path": "python/registry/list_supported_formats.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "python"
       },
@@ -15525,6 +17078,54 @@
     },
     {
       "key": {
+        "fixture_id": "api_append_polygon_annotation",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/api_append_polygon_annotation.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_append_polygon_annotations",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/api_append_polygon_annotations.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_classify_chunks_owned",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/api_classify_chunks_owned.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_extract_batch_bytes",
         "language": "ruby"
       },
@@ -15625,6 +17226,102 @@
         "language": "ruby"
       },
       "path": "ruby/contract/api_extract_with_external_redaction_invalid_encoding.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_extract_with_layout_pages",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/api_extract_with_layout_pages.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_find_unmarked_claims",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/api_find_unmarked_claims.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_map_url_sitemap",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/api_map_url_sitemap.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_rank",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/api_max_sim_rank.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_score",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/api_max_sim_score.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_redact_external",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/api_redact_external.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_table_to_markdown",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/api_table_to_markdown.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_verify_excerpt",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/api_verify_excerpt.md",
       "language": "ruby",
       "target": "ruby",
       "session": "ruby",
@@ -16617,6 +18314,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "ruby"
+      },
+      "path": "ruby/registry/list_supported_formats.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "ruby"
       },
@@ -17073,6 +18782,63 @@
     },
     {
       "key": {
+        "fixture_id": "api_append_polygon_annotation",
+        "language": "rust"
+      },
+      "path": "rust/contract/api_append_polygon_annotation.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_append_polygon_annotations",
+        "language": "rust"
+      },
+      "path": "rust/contract/api_append_polygon_annotations.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_classify_chunks_owned",
+        "language": "rust"
+      },
+      "path": "rust/contract/api_classify_chunks_owned.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+        "language": "rust"
+      },
+      "path": "rust/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_extract_batch_bytes",
         "language": "rust"
       },
@@ -17204,6 +18970,117 @@
         "crate:serde_json",
         "crate:tokio"
       ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_extract_with_layout_pages",
+        "language": "rust"
+      },
+      "path": "rust/contract/api_extract_with_layout_pages.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_find_unmarked_claims",
+        "language": "rust"
+      },
+      "path": "rust/contract/api_find_unmarked_claims.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_map_url_sitemap",
+        "language": "rust"
+      },
+      "path": "rust/contract/api_map_url_sitemap.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_rank",
+        "language": "rust"
+      },
+      "path": "rust/contract/api_max_sim_rank.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_score",
+        "language": "rust"
+      },
+      "path": "rust/contract/api_max_sim_score.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_redact_external",
+        "language": "rust"
+      },
+      "path": "rust/contract/api_redact_external.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_table_to_markdown",
+        "language": "rust"
+      },
+      "path": "rust/contract/api_table_to_markdown.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_verify_excerpt",
+        "language": "rust"
+      },
+      "path": "rust/contract/api_verify_excerpt.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [],
       "side_effect": "safe"
     },
     {
@@ -18504,6 +20381,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "rust"
+      },
+      "path": "rust/registry/list_supported_formats.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "rust"
       },
@@ -18963,6 +20852,30 @@
     },
     {
       "key": {
+        "fixture_id": "api_classify_chunks_owned",
+        "language": "swift"
+      },
+      "path": "swift/contract/api_classify_chunks_owned.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+        "language": "swift"
+      },
+      "path": "swift/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_extract_batch_bytes",
         "language": "swift"
       },
@@ -19063,6 +20976,102 @@
         "language": "swift"
       },
       "path": "swift/contract/api_extract_with_external_redaction_invalid_encoding.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_extract_with_layout_pages",
+        "language": "swift"
+      },
+      "path": "swift/contract/api_extract_with_layout_pages.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_find_unmarked_claims",
+        "language": "swift"
+      },
+      "path": "swift/contract/api_find_unmarked_claims.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_map_url_sitemap",
+        "language": "swift"
+      },
+      "path": "swift/contract/api_map_url_sitemap.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_rank",
+        "language": "swift"
+      },
+      "path": "swift/contract/api_max_sim_rank.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_score",
+        "language": "swift"
+      },
+      "path": "swift/contract/api_max_sim_score.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_redact_external",
+        "language": "swift"
+      },
+      "path": "swift/contract/api_redact_external.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_table_to_markdown",
+        "language": "swift"
+      },
+      "path": "swift/contract/api_table_to_markdown.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_verify_excerpt",
+        "language": "swift"
+      },
+      "path": "swift/contract/api_verify_excerpt.md",
       "language": "swift",
       "target": "swift",
       "session": "swift",
@@ -20031,6 +22040,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "swift"
+      },
+      "path": "swift/registry/list_supported_formats.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "swift"
       },
@@ -20439,6 +22460,54 @@
     },
     {
       "key": {
+        "fixture_id": "api_append_polygon_annotation",
+        "language": "node"
+      },
+      "path": "typescript/contract/api_append_polygon_annotation.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_append_polygon_annotations",
+        "language": "node"
+      },
+      "path": "typescript/contract/api_append_polygon_annotations.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_classify_chunks_owned",
+        "language": "node"
+      },
+      "path": "typescript/contract/api_classify_chunks_owned.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+        "language": "node"
+      },
+      "path": "typescript/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_extract_batch_bytes",
         "language": "node"
       },
@@ -20539,6 +22608,102 @@
         "language": "node"
       },
       "path": "typescript/contract/api_extract_with_external_redaction_invalid_encoding.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_extract_with_layout_pages",
+        "language": "node"
+      },
+      "path": "typescript/contract/api_extract_with_layout_pages.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_find_unmarked_claims",
+        "language": "node"
+      },
+      "path": "typescript/contract/api_find_unmarked_claims.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_map_url_sitemap",
+        "language": "node"
+      },
+      "path": "typescript/contract/api_map_url_sitemap.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_rank",
+        "language": "node"
+      },
+      "path": "typescript/contract/api_max_sim_rank.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_score",
+        "language": "node"
+      },
+      "path": "typescript/contract/api_max_sim_score.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_redact_external",
+        "language": "node"
+      },
+      "path": "typescript/contract/api_redact_external.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_table_to_markdown",
+        "language": "node"
+      },
+      "path": "typescript/contract/api_table_to_markdown.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_verify_excerpt",
+        "language": "node"
+      },
+      "path": "typescript/contract/api_verify_excerpt.md",
       "language": "typescript",
       "target": "node",
       "session": "node",
@@ -21531,6 +23696,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "node"
+      },
+      "path": "typescript/registry/list_supported_formats.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "node"
       },
@@ -21939,6 +24116,30 @@
     },
     {
       "key": {
+        "fixture_id": "api_append_polygon_annotation",
+        "language": "wasm"
+      },
+      "path": "wasm/contract/api_append_polygon_annotation.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_append_polygon_annotations",
+        "language": "wasm"
+      },
+      "path": "wasm/contract/api_append_polygon_annotations.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_extract_batch_bytes",
         "language": "wasm"
       },
@@ -22008,6 +24209,66 @@
       "session": "wasm",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_find_unmarked_claims",
+        "language": "wasm"
+      },
+      "path": "wasm/contract/api_find_unmarked_claims.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_map_url_sitemap",
+        "language": "wasm"
+      },
+      "path": "wasm/contract/api_map_url_sitemap.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_redact_external",
+        "language": "wasm"
+      },
+      "path": "wasm/contract/api_redact_external.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_table_to_markdown",
+        "language": "wasm"
+      },
+      "path": "wasm/contract/api_table_to_markdown.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_verify_excerpt",
+        "language": "wasm"
+      },
+      "path": "wasm/contract/api_verify_excerpt.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -22971,6 +25232,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "wasm"
+      },
+      "path": "wasm/registry/list_supported_formats.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "wasm"
       },
@@ -23379,6 +25652,54 @@
     },
     {
       "key": {
+        "fixture_id": "api_append_polygon_annotation",
+        "language": "zig"
+      },
+      "path": "zig/contract/api_append_polygon_annotation.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_append_polygon_annotations",
+        "language": "zig"
+      },
+      "path": "zig/contract/api_append_polygon_annotations.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_classify_chunks_owned",
+        "language": "zig"
+      },
+      "path": "zig/contract/api_classify_chunks_owned.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+        "language": "zig"
+      },
+      "path": "zig/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_extract_batch_bytes",
         "language": "zig"
       },
@@ -23479,6 +25800,102 @@
         "language": "zig"
       },
       "path": "zig/contract/api_extract_with_external_redaction_invalid_encoding.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_extract_with_layout_pages",
+        "language": "zig"
+      },
+      "path": "zig/contract/api_extract_with_layout_pages.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_find_unmarked_claims",
+        "language": "zig"
+      },
+      "path": "zig/contract/api_find_unmarked_claims.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_map_url_sitemap",
+        "language": "zig"
+      },
+      "path": "zig/contract/api_map_url_sitemap.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_rank",
+        "language": "zig"
+      },
+      "path": "zig/contract/api_max_sim_rank.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_max_sim_score",
+        "language": "zig"
+      },
+      "path": "zig/contract/api_max_sim_score.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_redact_external",
+        "language": "zig"
+      },
+      "path": "zig/contract/api_redact_external.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_table_to_markdown",
+        "language": "zig"
+      },
+      "path": "zig/contract/api_table_to_markdown.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "api_verify_excerpt",
+        "language": "zig"
+      },
+      "path": "zig/contract/api_verify_excerpt.md",
       "language": "zig",
       "target": "zig",
       "session": "zig",
@@ -24471,6 +26888,18 @@
     },
     {
       "key": {
+        "fixture_id": "list_supported_formats",
+        "language": "zig"
+      },
+      "path": "zig/registry/list_supported_formats.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "list_validators",
         "language": "zig"
       },
@@ -24688,6 +27117,230 @@
   ],
   "expected": [
     {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "zig"
+    },
+    {
       "fixture_id": "api_extract_batch_bytes",
       "language": "c"
     },
@@ -25213,6 +27866,474 @@
     },
     {
       "fixture_id": "api_extract_with_external_redaction_invalid_encoding",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
       "language": "zig"
     },
     {
@@ -29341,6 +32462,66 @@
     },
     {
       "fixture_id": "list_reranker_backends",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "c"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "go"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "java"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "node"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "php"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "python"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "list_supported_formats",
       "language": "zig"
     },
     {
@@ -32202,6 +35383,222 @@
   ],
   "generated": [
     {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotation",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_append_polygon_annotations",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_classify_chunks_owned",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_doctor_forced_ocr_with_ocr_disabled",
+      "language": "zig"
+    },
+    {
       "fixture_id": "api_extract_batch_bytes",
       "language": "c"
     },
@@ -32727,6 +36124,470 @@
     },
     {
       "fixture_id": "api_extract_with_external_redaction_invalid_encoding",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_extract_with_layout_pages",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_map_url_sitemap",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_max_sim_rank",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_max_sim_score",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_redact_external",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_table_to_markdown",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_verify_excerpt",
       "language": "zig"
     },
     {
@@ -36851,6 +40712,66 @@
     },
     {
       "fixture_id": "list_reranker_backends",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "c"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "go"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "java"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "node"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "php"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "python"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "list_supported_formats",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "list_supported_formats",
       "language": "zig"
     },
     {
@@ -39708,6 +43629,30 @@
   ],
   "missing": [],
   "documented_exceptions": [
+    {
+      "key": {
+        "fixture_id": "api_append_polygon_annotation",
+        "language": "c"
+      },
+      "reason": "The generator cannot write a C example for a function that returns bytes through output parameters",
+      "reference": "docs-site/src/content/docs/features.mdx"
+    },
+    {
+      "key": {
+        "fixture_id": "api_append_polygon_annotations",
+        "language": "c"
+      },
+      "reason": "The generator cannot write a C example for a function that returns bytes through output parameters",
+      "reference": "docs-site/src/content/docs/features.mdx"
+    },
+    {
+      "key": {
+        "fixture_id": "api_extract_with_layout_pages",
+        "language": "wasm"
+      },
+      "reason": "Browser and mobile bindings leave out layout detection; the C# generator types an empty u32 page list as a class list",
+      "reference": "docs-site/src/content/docs/features.mdx"
+    },
     {
       "key": {
         "fixture_id": "embed_multi_vector",

@@ -1326,8 +1326,6 @@ const MSOFBT_CHILD_ANCHOR: u16 = 0xF00F;
 const MSO_PROPERTY_TABLE_PROPERTIES: u16 = 0x039F;
 /// `msosptLine`, the shape type of a table's border lines.
 const MSOSPT_LINE: u16 = 20;
-/// Bounds the grid of one table read from an untrusted stream.
-const MAX_TABLE_GRID_CELLS: usize = 10_000;
 
 /// One table cell: the top-left corner of its rectangle in the group, and its text.
 struct TableCell {
@@ -1346,7 +1344,10 @@ struct TableCell {
 /// distinct top edge a row. A cell spanning several columns or rows is written once at its
 /// top-left position and the positions it covers stay empty, as `grid_flatten` lays out a
 /// spanned cell for the other formats. Columns and rows empty throughout (such as a narrow
-/// spacer column) are left out, so a table with no text reads as empty. ~keep
+/// spacer column) are left out, so a table with no text reads as empty.
+///
+/// The grid is charged to `max_table_cells` before it is allocated, spacer columns included,
+/// and a grid past the limit is a security error. ~keep
 fn read_table(data: &[u8], start: usize, end: usize, budget: &mut SecurityBudget) -> Result<Option<Vec<Vec<String>>>> {
     let children = child_records(data, start, end);
     let Some((group_shape, shapes)) = children.split_first() else {
@@ -1386,9 +1387,6 @@ fn read_table(data: &[u8], start: usize, end: usize, budget: &mut SecurityBudget
             top,
             text: table_cell_text(data, &records),
         });
-        if cells.len() > MAX_TABLE_GRID_CELLS {
-            return Ok(None);
-        }
     }
     if cells.is_empty() {
         return Ok(None);
@@ -1402,13 +1400,7 @@ fn read_table(data: &[u8], start: usize, end: usize, budget: &mut SecurityBudget
     };
     let columns = edges(|c| c.left);
     let rows = edges(|c| c.top);
-    if columns
-        .len()
-        .checked_mul(rows.len())
-        .is_none_or(|grid_cells| grid_cells > MAX_TABLE_GRID_CELLS)
-    {
-        return Ok(None);
-    }
+    budget.add_cells(columns.len().saturating_mul(rows.len()))?;
     let mut grid = vec![vec![String::new(); columns.len()]; rows.len()];
     for cell in &cells {
         // The edges are taken from the cells, so both lookups find the cell's own corner.

@@ -406,7 +406,7 @@ async fn read_tiles(
         if !accepted_raw_read(&result) || processed_frame(&result)? != frame || !result.tables.is_empty() {
             return None;
         }
-        let elements = result.ocr_elements.as_ref()?;
+        let elements = Some(result.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
         if metadata_u32(&result, "word_count")? as usize
             != elements
                 .iter()

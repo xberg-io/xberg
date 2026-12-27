@@ -49,8 +49,6 @@ impl Snapshot {
             formatted: document.formatted_content.clone(),
             pages: document
                 .pages
-                .as_deref()
-                .unwrap_or_default()
                 .iter()
                 .map(|page| (page.page_number, page.content.clone()))
                 .collect(),
@@ -80,7 +78,7 @@ impl PostProcessor for Mutation {
                 .expect("actual generated pre-redaction rendering")
                 .push_str(FORMAT_SUFFIX),
             Edit::PageOnly | Edit::PageAndContent => {
-                let pages = document.pages.as_mut().expect("retained real DOCX page");
+                let pages = &mut document.pages;
                 assert_eq!(pages.len(), 1);
                 assert_eq!(pages[0].page_number, 1);
                 pages[0].content.push_str(PAGE_SUFFIX);
@@ -279,7 +277,7 @@ fn assert_edited_output(result: &ExtractedDocument, edit: Edit, redacted: bool) 
             }
         }
         Edit::PageOnly | Edit::PageAndContent => {
-            let pages = result.pages.as_ref().expect("edited page must remain present");
+            let pages = &result.pages;
             assert_eq!(pages.len(), 1);
             assert_eq!(pages[0].page_number, 1);
             assert!(markdown_text(&pages[0].content).contains(&format!("page edit {token} ready")));
@@ -335,6 +333,12 @@ async fn formatted_only_docx_to_markdown_preserves_added_text_with_redaction() {
 #[serial_test::serial]
 async fn formatted_only_html_to_docx_preserves_added_text_with_redaction() {
     route_case(Edit::FormattedOnly, OutputFormat::Custom("docx".to_string()), false).await;
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn formatted_only_html_to_pdf_preserves_added_text_with_redaction() {
+    route_case(Edit::FormattedOnly, OutputFormat::Custom("pdf".to_string()), false).await;
 }
 
 #[tokio::test]

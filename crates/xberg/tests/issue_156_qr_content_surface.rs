@@ -37,11 +37,11 @@ async fn decoded_qr_payload_reaches_document_content() {
     let mut result = ExtractedDocument::default();
     result.mime_type = Cow::Borrowed("application/octet-stream");
     result.content = "Original document text.".to_string();
-    result.images = Some(vec![ExtractedImage {
+    result.images = vec![ExtractedImage {
         data: Bytes::from(png),
         format: Cow::Borrowed("png"),
         ..Default::default()
-    }]);
+    }];
     let config = ExtractionConfig {
         qr_codes: Some(true),
         ..Default::default()
@@ -70,11 +70,11 @@ async fn no_qr_codes_leaves_content_unchanged() {
     let mut result = ExtractedDocument::default();
     result.mime_type = Cow::Borrowed("application/octet-stream");
     result.content = "Original document text.".to_string();
-    result.images = Some(vec![ExtractedImage {
+    result.images = vec![ExtractedImage {
         data: Bytes::from_static(&[]),
         format: Cow::Borrowed("png"),
         ..Default::default()
-    }]);
+    }];
     let config = ExtractionConfig {
         qr_codes: Some(true),
         ..Default::default()

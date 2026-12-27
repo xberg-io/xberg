@@ -1,13 +1,13 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:353a7a05cbe84a2af1d053c8173d2154f418972a2bbfc2846dbb2c17a8a46197
-Source-Hash: blake3:b92770c541d93508be81f4e504ec549be3c875f8c5604bf9c16d6572566131a2
+Content-Hash: blake3:5f90ec95956def1debe6306f7dcc2ba9e87b2505d2776c391fa3b047f1a7df3b
+Source-Hash: blake3:9130668e69ea2e55d7beac650df7bb82662cf4a556ecf448b459bec5a0a779f0
 Schema-Version: v1
 -->
 
 # Advanced Features Reference
 
-Xberg provides advanced features for customization, semantic processing, and integration with external systems. All library examples use the 1.0 unified API: `extract(input, config)` returns an `ExtractionResult` envelope, and per-document data lives in `result.results[i]`.
+Xberg provides advanced features for customization, semantic processing, and integration with external systems. All library examples use the unified API: `extract(input, config)` returns an `ExtractionResult` envelope, and per-document data lives in `result.results[i]`.
 
 ## Plugin System
 
@@ -15,7 +15,7 @@ The plugin system extends Xberg's extraction pipeline with custom post-processor
 
 ### Custom Post-Processors
 
-Post-processors enrich extraction results after document parsing. They run non-destructively — if a post-processor fails, the extraction still succeeds (errors are logged).
+Post-processors enrich extraction results after document parsing. A post-processor failure is recorded in `processing_warnings` and the extraction still succeeds, unless the processor declares `FailurePolicy::Fatal` (built-in redaction does), which fails the extraction.
 
 === "Python"
 
@@ -28,7 +28,7 @@ Post-processors enrich extraction results after document parsing. They run non-d
             return "metadata_enricher"
 
         def version(self) -> str:
-            return "1.1.0"
+            return "1.0.0"
 
         def process(self, result: ExtractedDocument, config: ExtractionConfig) -> ExtractedDocument:
             result.metadata.additional["processed_by"] = "metadata_enricher"
@@ -86,7 +86,7 @@ Validators perform quality checks. Unlike post-processors, a validator that rais
             return "min_content_validator"
 
         def version(self) -> str:
-            return "1.1.0"
+            return "1.0.0"
 
         def validate(self, result: ExtractedDocument, config: ExtractionConfig) -> None:
             if len(result.content) < 100:
@@ -210,7 +210,7 @@ Override extraction settings for individual inputs by setting `config` on each `
             kind="uri",
             uri="scan.tiff",
             config=FileExtractionConfig(
-                force_ocr=True,
+                ocr_mode="force",
                 ocr=OcrConfig(backend="tesseract", language=["deu"]),
             ),
         )
@@ -233,7 +233,7 @@ Override extraction settings for individual inputs by setting `config` on each `
         {
           kind: "uri",
           uri: "scan.tiff",
-          config: { forceOcr: true, ocr: { backend: "tesseract", language: ["deu"] } },
+          config: { ocrMode: { mode: "force" }, ocr: { backend: "tesseract", language: ["deu"] } },
         },
       ],
       { outputFormat: "markdown" },
@@ -257,7 +257,7 @@ Generate vector embeddings for text chunks using ONNX models. Embeddings enable 
     # Preset model (recommended)
     config = ExtractionConfig(
         chunking=ChunkingConfig(
-            max_characters=512,
+            max_size=512,
             overlap=100,
             embedding=EmbeddingConfig(
                 model=EmbeddingModelType.preset("balanced"),
@@ -291,7 +291,7 @@ Generate vector embeddings for text chunks using ONNX models. Embeddings enable 
 
     const config = {
       chunking: {
-        maxCharacters: 512,
+        maxSize: 512,
         overlap: 100,
         embedding: { model: { type: "preset", name: "balanced" } },
       },
@@ -574,17 +574,17 @@ Cap resource consumption for untrusted input (especially archives).
 
 ## Caching
 
-Extraction results are cached by default (content-hash keyed) to speed up repeated extractions of identical documents.
+Caching is off by default. With `use_cache` on, results are cached (content-hash keyed) to speed up repeated extractions of identical documents. The CLI `extract` and `batch` commands turn it on.
 
 === "Python"
 
     ```python
     from xberg import ExtractInput, extract, ExtractionConfig
 
-    # Caching on (default)
+    # Caching on
     result = await extract(ExtractInput(uri="document.pdf"), ExtractionConfig(use_cache=True))
 
-    # Disable caching
+    # Caching off (default)
     result = await extract(ExtractInput(uri="document.pdf"), ExtractionConfig(use_cache=False))
     ```
 
@@ -603,17 +603,20 @@ Extraction results are cached by default (content-hash keyed) to speed up repeat
 
 ## API Server
 
-Run Xberg as an HTTP API server.
+Run Xberg as an HTTP API server. The routes are under `/v2`, the cache and metrics routes under `/admin`.
 
-    # Default port 8000
+    # Loopback, port 8000
     xberg serve
 
-    # Custom host and port
-    xberg serve --host 0.0.0.0 --port 9000
+    # Other hosts need a token
+    XBERG_API_TOKEN="$TOKEN" xberg serve --host 0.0.0.0 --port 9000
 
 **Example:**
 
-    curl -X POST -F "files=@document.pdf" http://localhost:8000/extract
+    curl -X POST -F "files=@document.pdf" http://localhost:8000/v2/extract
+
+With `XBERG_API_TOKEN` set, send `Authorization: Bearer <token>`. The `/admin` routes need `XBERG_ADMIN_TOKEN`.
+See the [CLI Reference](cli-reference.md) for the route list.
 
 ## MCP Server
 
@@ -622,7 +625,8 @@ Run Xberg as a Model Context Protocol server for AI integrations.
     # stdio transport
     xberg mcp
 
-    # HTTP transport
+    # HTTP transport, served at /mcp
     xberg mcp --transport http --host 127.0.0.1 --port 8001
 
-The MCP server exposes extraction tools (extract, extract_batch, detect_mime_type, cache management, and more) to AI models.
+The MCP server exposes extraction tools (extract, extract_batch, detect_mime_type, cache management, and more) to AI
+models. Over HTTP, `cache_clear` and `cache_warm` need the admin token.

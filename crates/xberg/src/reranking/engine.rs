@@ -90,7 +90,7 @@ const QWEN3_DOCUMENT_SUFFIX: &str = "<|im_end|>\n<|im_start|>assistant\n<think>\
 #[cfg_attr(alef, alef(skip))]
 pub struct RerankerEngine {
     tokenizer: Tokenizer,
-    sessions: crate::onnx::SessionPool,
+    sessions: crate::inference::ort::onnx::SessionPool,
     need_token_type_ids: bool,
     head: RerankerHead,
     /// Token id for "yes" (relevant). Only set/used for [`RerankerHead::Qwen3Generative`].
@@ -117,7 +117,7 @@ impl RerankerEngine {
     ) -> Self {
         Self::pooled(
             tokenizer,
-            crate::onnx::SessionPool::new(vec![session]),
+            crate::inference::ort::onnx::SessionPool::new(vec![session]),
             head,
             true_token_id,
             false_token_id,
@@ -127,7 +127,7 @@ impl RerankerEngine {
     /// Create an engine served by several sessions of one model.
     pub(crate) fn pooled(
         tokenizer: Tokenizer,
-        sessions: crate::onnx::SessionPool,
+        sessions: crate::inference::ort::onnx::SessionPool,
         head: RerankerHead,
         true_token_id: Option<u32>,
         false_token_id: Option<u32>,
@@ -165,12 +165,12 @@ impl RerankerEngine {
         let max_length = self.tokenizer.get_truncation().map(|t| t.max_length);
         let batch_size = effective_batch_size(self.head, batch_size, max_length);
 
-        crate::onnx::run_in_length_order(
+        crate::inference::ort::onnx::run_in_length_order(
             documents,
             batch_size,
             |batch| {
                 self.encode_documents(query, batch)
-                    .map(|encodings| crate::onnx::token_counts(&encodings))
+                    .map(|encodings| crate::inference::ort::onnx::token_counts(&encodings))
             },
             |batch| {
                 deadline.check().map_err(RerankError::Deadline)?;
@@ -236,11 +236,11 @@ impl RerankerEngine {
     fn rerank_batch(&self, query: &str, documents: &[&str]) -> Result<Vec<f32>, RerankError> {
         let encodings = self.encode_documents(query, documents)?;
 
-        let crate::onnx::BatchTensors {
+        let crate::inference::ort::onnx::BatchTensors {
             input_ids,
             attention_mask: mask_tensor,
             token_type_ids,
-        } = crate::onnx::encoding_tensors(&encodings, self.need_token_type_ids)
+        } = crate::inference::ort::onnx::encoding_tensors(&encodings, self.need_token_type_ids)
             .map_err(|e| RerankError::Shape(e.to_string()))?;
         let encoding_length = mask_tensor.ncols();
 
@@ -266,7 +266,8 @@ impl RerankerEngine {
             let mut session = self.sessions.acquire();
             let mut outputs = session.run(session_inputs).map_err(RerankError::Ort)?;
             let names: Vec<&str> = outputs.keys().collect();
-            let selected = crate::onnx::select_output_name(&names, RERANK_OUTPUT_PRECEDENCE).map(str::to_owned);
+            let selected =
+                crate::inference::ort::onnx::select_output_name(&names, RERANK_OUTPUT_PRECEDENCE).map(str::to_owned);
             selected.and_then(|name| outputs.remove(name))
         }
         .ok_or(RerankError::NoOutput)?;
@@ -557,7 +558,9 @@ mod tests {
 
     #[test]
     fn rerank_batches_documents_by_length_and_returns_scores_in_caller_order() {
-        use crate::onnx::test_models::{LENGTH_ORDER_TEXTS, padded_word_tokenizer, row_id_sum_model, session};
+        use crate::inference::ort::onnx::test_models::{
+            LENGTH_ORDER_TEXTS, padded_word_tokenizer, row_id_sum_model, session,
+        };
 
         let name = "rerank_batches_documents_by_length_and_returns_scores_in_caller_order";
         let Some(session) = session(name, &row_id_sum_model()) else {
@@ -576,7 +579,7 @@ mod tests {
     #[test]
     #[ignore = "needs the default reranker model and ONNX Runtime; prints timings"]
     fn length_order_keeps_default_model_scores_and_prints_timings() {
-        use crate::onnx::test_models::{assert_close, mixed_length_texts, time_both_paths};
+        use crate::inference::ort::onnx::test_models::{assert_close, mixed_length_texts, time_both_paths};
 
         let config = crate::core::config::RerankerConfig::default();
         let (repo, model_file, additional_files, max_length, head) =
@@ -745,7 +748,7 @@ mod tests {
 
     #[test]
     fn rerank_rejects_logits_without_one_score_per_document() {
-        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+        use crate::inference::ort::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
 
         let model = constant_outputs_model(&[("logits", &[3], &[0.5, -1.0, 2.0])]);
         let Some(session) = session("rerank_rejects_logits_without_one_score_per_document", &model) else {
@@ -765,7 +768,7 @@ mod tests {
 
     #[test]
     fn rerank_reads_the_logits_output_when_it_is_not_first() {
-        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+        use crate::inference::ort::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
 
         let model = constant_outputs_model(&[
             ("hidden_states", &[2, 1], &[9.0, 9.0]),
@@ -788,7 +791,7 @@ mod tests {
     fn rerank_output_precedence_reads_logits_before_the_first_output() {
         let names = ["hidden_states", "logits"];
         assert_eq!(
-            crate::onnx::select_output_name(&names, RERANK_OUTPUT_PRECEDENCE),
+            crate::inference::ort::onnx::select_output_name(&names, RERANK_OUTPUT_PRECEDENCE),
             Some("logits")
         );
     }
@@ -832,7 +835,7 @@ mod tests {
 
     #[test]
     fn rerank_stops_at_an_expired_deadline() {
-        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+        use crate::inference::ort::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
 
         let model = constant_outputs_model(&[("logits", &[1], &[0.5])]);
         let Some(session) = session("rerank_stops_at_an_expired_deadline", &model) else {
@@ -867,7 +870,7 @@ mod tests {
     }
 
     fn timed_engine(test: &str) -> Option<std::sync::Arc<RerankerEngine>> {
-        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+        use crate::inference::ort::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
 
         let session = session(test, &constant_outputs_model(&[("logits", &[1], &[0.5])]))?;
         let engine = RerankerEngine::new(word_tokenizer(), session, RerankerHead::CrossEncoder, None, None);

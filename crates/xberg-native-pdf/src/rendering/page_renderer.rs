@@ -16,6 +16,7 @@
 use crate::content::graphics_state::{GraphicsState, GraphicsStateStack, Matrix};
 use crate::content::operators::Operator;
 use crate::content::parser::parse_content_stream_for;
+use crate::content::walk::{ContentVisitor, ContentWalk, UnmatchedRestore};
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::object::{Object, ObjectRef};
@@ -59,6 +60,9 @@ mod page_renderer_ops_text;
 #[path = "page_renderer_ops_xobject.rs"]
 mod page_renderer_ops_xobject;
 use page_renderer_ops_state::{OpEnv, OpLoopState};
+#[path = "page_renderer_clip_budget.rs"]
+pub(super) mod page_renderer_clip_budget;
+use page_renderer_clip_budget::{SavedClipBudget, SavedClipLevels};
 #[path = "page_renderer_image_mask_ccitt.rs"]
 mod page_renderer_image_mask_ccitt;
 #[path = "page_renderer_images.rs"]
@@ -410,6 +414,8 @@ pub struct PageRenderer {
     #[cfg(test)]
     type3_clip_shares: Vec<(Arc<tiny_skia::Mask>, Arc<tiny_skia::Mask>)>,
     form_depth: u32,
+    /// Bytes of the clip masks the current page's open `q` levels saved.
+    saved_clips: SavedClipBudget,
     /// State a form XObject's operator run starts from; consumed by the next run.
     pub(super) form_entry: Option<FormEntry>,
     pattern_depth: u32,
@@ -673,7 +679,7 @@ fn resolve_generic_fill_color(
             let ctx = ResolutionContext::new(doc, &spaces).with_icc_transform_cache(icc_cache);
             let logical = LogicalColor::Spaced {
                 space: rs,
-                components: smallvec::SmallVec::from_slice(components),
+                components: smallvec::SmallVec::from(components),
             };
             match crate::rendering::resolution::color::ColorResolver::new().resolve(&logical, &ctx, 1.0) {
                 Ok(ResolvedColor::Rgba { r, g, b, .. }) => FillColorSpaceResolution::Rgb(r, g, b),
@@ -816,6 +822,7 @@ impl PageRenderer {
         self.reported_source_budget_exceeded = false;
         self.masked_widened_bytes = 0;
         self.masked_fallback_draws = 0;
+        self.saved_clips = SavedClipBudget::new(doc.limits().max_saved_clip_bytes);
         self.source_image_budget = png_budget.map(|budget| {
             if self.omit_over_budget_images {
                 image_budget::ImageBudget::omitting_over_budget(budget.max_working_bytes)
@@ -959,6 +966,7 @@ impl PageRenderer {
             annotations?;
         }
         self.check_source_image_budget()?;
+        self.saved_clips.check()?;
         // Recovery along the way may have skipped content that was only cancelled. ~keep
         doc.limits().check_interrupt()?;
 
@@ -1183,7 +1191,7 @@ impl PageRenderer {
         let ctx = ResolutionContext::new(doc, &spaces).with_icc_transform_cache(Some(&self.icc_transform_cache));
         let logical = LogicalColor::Spaced {
             space,
-            components: smallvec::SmallVec::from_slice(components),
+            components: smallvec::SmallVec::from(components),
         };
         match crate::rendering::resolution::color::ColorResolver::new().resolve(&logical, &ctx, 1.0) {
             Ok(ResolvedColor::Rgba { r, g, b, .. }) => Some((r, g, b)),
@@ -1306,7 +1314,7 @@ impl PageRenderer {
         doc: &PdfDocument,
         page_num: usize,
         resources: &Object,
-        mut knockout: Option<&mut KnockoutGroup>,
+        knockout: Option<&mut KnockoutGroup>,
     ) -> Result<()> {
         // Per-render snapshot lives on `self.excluded_layers_snapshot` (filled
         // by `render_page_with_options`). Recursive calls into this function
@@ -1357,59 +1365,261 @@ impl PageRenderer {
             resources,
         };
         let mut st = OpLoopState::new(gs_stack, excluded_layers, ext_g_states);
-        // Depth 0 carries the caller's clip; `Q` never pops below it.
-        if let Some(clip) = entry.and_then(|e| e.clip) {
-            st.clip_stack[0] = Some(clip);
-        }
+        // Depth 0 carries the caller's clip.
+        st.clip = entry.and_then(|e| e.clip);
+        st.saved_clips = SavedClipLevels::new(self.saved_clips.clone());
         let interrupt = doc.limits().interrupt();
+        let mut walk = ContentWalk::new(st);
+        let mut page = PageOperators {
+            renderer: self,
+            pixmap,
+            env,
+            knockout,
+            result: Ok(()),
+        };
         for (index, op) in operators.iter().enumerate() {
             crate::limits::check_interrupt_at(interrupt, index)?;
-            if self.image_selection.is_some_and(|(_, include)| include) {
-                if knockout::is_path_paint(op) {
-                    apply_pending_clip(
-                        &mut st.pending_clip,
-                        &mut st.clip_stack,
-                        pixmap,
-                        base_transform,
-                        &st.gs_stack,
-                    );
-                    st.current_path = PathBuilder::new();
-                    continue;
-                }
-                if matches!(op, Operator::PaintShading { .. }) {
-                    continue;
-                }
+            if !walk.step(&mut page, op) {
+                break;
             }
-            if matches!(op, Operator::Do { .. }) {
-                self.knockout_resources.check_forms()?;
+        }
+        page.result?;
+        if let Some(group) = page.knockout {
+            group.finish_paint(page.renderer, page.pixmap);
+        }
+
+        Ok(())
+    }
+
+    /// Runs one operator of a content stream; the walk has already applied `q` and `Q` to `st`.
+    fn execute_operator(
+        &mut self,
+        pixmap: &mut Pixmap,
+        st: &mut OpLoopState<'_>,
+        env: OpEnv<'_>,
+        knockout: Option<&mut KnockoutGroup>,
+        op: &Operator,
+    ) -> Result<()> {
+        let OpEnv {
+            base_transform, doc, ..
+        } = env;
+        if matches!(op, Operator::SaveState) {
+            self.saved_clips.check()?;
+        }
+        if self.image_selection.is_some_and(|(_, include)| include) {
+            if knockout::is_path_paint(op) {
+                apply_pending_clip(&mut st.pending_clip, &mut st.clip, pixmap, base_transform, &st.gs_stack);
+                st.current_path = PathBuilder::new();
+                return Ok(());
             }
-            if is_paint_operator(op) && (self.form_depth > 0 || self.knockout_resources.active()) {
-                let pixels = if knockout::is_path_paint(op) {
-                    0
-                } else {
-                    pixmap.data().len() / 4
+            if matches!(op, Operator::PaintShading { .. }) {
+                return Ok(());
+            }
+        }
+        if matches!(op, Operator::Do { .. }) {
+            self.knockout_resources.check_forms()?;
+        }
+        if is_paint_operator(op) && (self.form_depth > 0 || self.knockout_resources.active()) {
+            let pixels = if knockout::is_path_paint(op) {
+                0
+            } else {
+                pixmap.data().len() / 4
+            };
+            self.knockout_resources.paint(pixels)?;
+        }
+        if let Some(group) = knockout {
+            group.before_operator(self, pixmap, op);
+        }
+        let _raster_workspace = self.reserve_operator_workspace(pixmap, st.gs_stack.current(), op)?;
+        #[cfg(test)]
+        if is_paint_operator(op) {
+            self.paint_operator_calls += 1;
+        }
+        // While a Type 3 `d1` glyph stencil is being painted, colour-
+        // setting operators are ignored so the glyph keeps the current
+        // fill colour (ISO 32000-1:2008 §9.6.5.2). ~keep
+        if self.type3_fill_lock.is_some() && op.is_color_setting() {
+            return Ok(());
+        }
+        match op {
+            Operator::Cm { a, b, c, d, e, f } => {
+                let matrix = Matrix {
+                    a: *a,
+                    b: *b,
+                    c: *c,
+                    d: *d,
+                    e: *e,
+                    f: *f,
                 };
-                self.knockout_resources.paint(pixels)?;
+                let current = st.gs_stack.current_mut();
+                // PDF spec ISO 32000-1:2008 §8.3.4: cm concatenates as M_cm × CTM ~keep
+                current.ctm = matrix.multiply(&current.ctm);
+                tracing::trace!(
+                    "cm: [{}, {}, {}, {}, {}, {}], CTM now: {:?}",
+                    a,
+                    b,
+                    c,
+                    d,
+                    e,
+                    f,
+                    current.ctm
+                );
             }
-            if let Some(group) = knockout.as_deref_mut() {
-                group.before_operator(self, pixmap, op);
+
+            Operator::SetFillRgb { r, g, b } => {
+                color_operators::set_fill_rgb(st.gs_stack.current_mut(), *r, *g, *b);
             }
-            let _raster_workspace = self.reserve_operator_workspace(pixmap, st.gs_stack.current(), op)?;
-            #[cfg(test)]
-            if is_paint_operator(op) {
-                self.paint_operator_calls += 1;
+            Operator::SetStrokeRgb { r, g, b } => {
+                color_operators::set_stroke_rgb(st.gs_stack.current_mut(), *r, *g, *b);
             }
-            // While a Type 3 `d1` glyph stencil is being painted, colour-
-            // setting operators are ignored so the glyph keeps the current
-            // fill colour (ISO 32000-1:2008 §9.6.5.2). ~keep
-            if self.type3_fill_lock.is_some() && op.is_color_setting() {
-                continue;
+            Operator::SetFillGray { gray } => {
+                color_operators::set_fill_gray(st.gs_stack.current_mut(), *gray);
             }
-            match op {
-                Operator::SaveState => self.op_save_state(&mut st),
-                Operator::RestoreState => self.op_restore_state(&mut st),
-                Operator::Cm { a, b, c, d, e, f } => {
-                    let matrix = Matrix {
+            Operator::SetStrokeGray { gray } => {
+                color_operators::set_stroke_gray(st.gs_stack.current_mut(), *gray);
+            }
+            Operator::SetFillCmyk { c, m, y, k } => {
+                color_operators::set_fill_cmyk(st.gs_stack.current_mut(), *c, *m, *y, *k);
+            }
+            Operator::SetStrokeCmyk { c, m, y, k } => {
+                color_operators::set_stroke_cmyk(st.gs_stack.current_mut(), *c, *m, *y, *k);
+            }
+
+            Operator::SetFillColorSpace { name } => color_operators::set_fill_color_space(
+                st.gs_stack.current_mut(),
+                name,
+                color_operators::ColorSpaceContext {
+                    spaces: &self.color_spaces,
+                    doc,
+                    transforms: &self.icc_transform_cache,
+                },
+            ),
+            Operator::SetStrokeColorSpace { name } => color_operators::set_stroke_color_space(
+                st.gs_stack.current_mut(),
+                name,
+                color_operators::ColorSpaceContext {
+                    spaces: &self.color_spaces,
+                    doc,
+                    transforms: &self.icc_transform_cache,
+                },
+            ),
+            Operator::SetFillColor { components } => self.op_set_fill_color(st, env, components),
+            Operator::SetStrokeColor { components } => self.op_set_stroke_color(st, env, components),
+            Operator::SetFillColorN { components, name } => {
+                self.op_set_fill_color_n(st, env, components, name.as_deref().map(String::as_str))
+            }
+            Operator::SetStrokeColorN { components, .. } => self.op_set_stroke_color_n(st, env, components),
+
+            Operator::SetLineWidth { width } => {
+                st.gs_stack.current_mut().line_width = *width;
+            }
+            Operator::SetLineCap { cap_style } => {
+                st.gs_stack.current_mut().line_cap = *cap_style;
+            }
+            Operator::SetLineJoin { join_style } => {
+                st.gs_stack.current_mut().line_join = *join_style;
+            }
+            Operator::SetMiterLimit { limit } => {
+                st.gs_stack.current_mut().miter_limit = *limit;
+            }
+            Operator::SetDash { array, phase } => {
+                st.gs_stack.current_mut().dash_pattern = (array.clone(), *phase);
+            }
+            Operator::SetRenderingIntent { intent } => {
+                // ISO 32000-1:2008 §10.7.3 `/RI` operator. Updates
+                // the graphics-state rendering-intent string; the
+                // colour stage reads `gs.rendering_intent` and
+                // dispatches qcms with the matching intent
+                // (`crate::color::RenderingIntent::from_pdf_name`
+                // maps unknown names back to /RelativeColorimetric
+                // per the spec's "unrecognised → relative" rule).
+                // Without this dispatch the parser would update
+                // the operator stream but the gs.rendering_intent
+                // field would stay at its default forever; the
+                // CMYK transform cache would collapse every
+                // intent's paint into a single shared entry. ~keep
+                st.gs_stack.current_mut().rendering_intent = intent.clone();
+            }
+
+            Operator::MoveTo { .. }
+            | Operator::LineTo { .. }
+            | Operator::CurveTo { .. }
+            | Operator::CurveToV { .. }
+            | Operator::CurveToY { .. }
+            | Operator::Rectangle { .. }
+            | Operator::ClosePath => {
+                let handled = path_operators::construct(&mut st.current_path, op);
+                debug_assert!(handled, "only path construction operators are dispatched here");
+            }
+
+            Operator::Stroke | Operator::CloseStroke => self.op_stroke(pixmap, st, env, op)?,
+            Operator::Fill => self.op_fill(pixmap, st, env, op)?,
+            Operator::FillStroke | Operator::CloseFillStroke | Operator::CloseFillStrokeEvenOdd => {
+                self.op_fill_stroke(pixmap, st, env, op)?
+            }
+            Operator::FillEvenOdd | Operator::FillStrokeEvenOdd => self.op_fill_even_odd(pixmap, st, env, op)?,
+
+            // Clipping — suppressed inside an excluded OCG scope. Per PDF
+            // spec the clip is a graphics-state side-effect; without
+            // gating it, a `W n` issued inside an excluded BDC scope that
+            // is not bracketed by `q/Q` would silently restrict subsequent
+            // visible content. ~keep
+            Operator::ClipNonZero => self.op_clip_non_zero(st),
+            Operator::ClipEvenOdd => self.op_clip_even_odd(st),
+
+            Operator::BeginText => self.op_begin_text(st),
+            Operator::EndText => self.op_end_text(st),
+
+            Operator::Tc { char_space } => {
+                st.gs_stack.current_mut().char_space = *char_space;
+            }
+            Operator::Tw { word_space } => {
+                st.gs_stack.current_mut().word_space = *word_space;
+            }
+            Operator::Tz { scale } => {
+                st.gs_stack.current_mut().horizontal_scaling = *scale;
+            }
+            Operator::TL { leading } => {
+                st.gs_stack.current_mut().leading = *leading;
+            }
+            Operator::Ts { rise } => {
+                st.gs_stack.current_mut().text_rise = *rise;
+            }
+            Operator::Tr { render } => {
+                st.gs_stack.current_mut().render_mode = *render;
+            }
+
+            // Text showing — glyphs suppressed inside an excluded OCG layer,
+            // but the text matrix still advances so that subsequent visible
+            // text inside the same BT/ET paints at the correct X position. ~keep
+            Operator::Tj { text } => self.op_tj(pixmap, st, env, text)?,
+            Operator::Quote { text } => self.op_quote(pixmap, st, env, text)?,
+            Operator::TJ { array } => self.op_tj_array(pixmap, st, env, array)?,
+            Operator::DoubleQuote {
+                word_space,
+                char_space,
+                text,
+            } => self.op_double_quote(pixmap, st, env, *word_space, *char_space, text)?,
+
+            Operator::Do { name } => self.op_do(pixmap, st, env, name)?,
+
+            // Inline image (`BI ... ID <data> EI`) — §8.9.7. Unlike a
+            // `Do`-invoked image XObject, the pixel data sits directly in
+            // the content stream (no indirect object, so no encryption
+            // and no `/SMask` or `/Mask`, both of which the spec only
+            // allows as indirect references). Expand the abbreviated
+            // dictionary keys/values into the same shape
+            // `extract_image_from_xobject` expects, wrap it in a
+            // synthetic `Object::Stream`, and paint it through the same
+            // `render_image`/`render_image_mask` used for `Do` images. ~keep
+            Operator::InlineImage { dict, data } => self.op_inline_image(pixmap, st, env, dict, data)?,
+
+            Operator::Td { tx, ty } => self.op_td(st, *tx, *ty),
+            Operator::TD { tx, ty } => self.op_td_set_leading(st, *tx, *ty),
+            Operator::Tm { a, b, c, d, e, f } => {
+                if st.in_text_object {
+                    let gs = st.gs_stack.current_mut();
+                    gs.text_matrix = Matrix {
                         a: *a,
                         b: *b,
                         c: *c,
@@ -1417,226 +1627,43 @@ impl PageRenderer {
                         e: *e,
                         f: *f,
                     };
-                    let current = st.gs_stack.current_mut();
-                    // PDF spec ISO 32000-1:2008 §8.3.4: cm concatenates as M_cm × CTM ~keep
-                    current.ctm = matrix.multiply(&current.ctm);
+                    gs.text_line_matrix = gs.text_matrix;
                     tracing::trace!(
-                        "cm: [{}, {}, {}, {}, {}, {}], CTM now: {:?}",
+                        "Tm: [{}, {}, {}, {}, {}, {}], text_matrix now: {:?}",
                         a,
                         b,
                         c,
                         d,
                         e,
                         f,
-                        current.ctm
+                        gs.text_matrix
                     );
                 }
-
-                Operator::SetFillRgb { r, g, b } => {
-                    color_operators::set_fill_rgb(st.gs_stack.current_mut(), *r, *g, *b);
-                }
-                Operator::SetStrokeRgb { r, g, b } => {
-                    color_operators::set_stroke_rgb(st.gs_stack.current_mut(), *r, *g, *b);
-                }
-                Operator::SetFillGray { gray } => {
-                    color_operators::set_fill_gray(st.gs_stack.current_mut(), *gray);
-                }
-                Operator::SetStrokeGray { gray } => {
-                    color_operators::set_stroke_gray(st.gs_stack.current_mut(), *gray);
-                }
-                Operator::SetFillCmyk { c, m, y, k } => {
-                    color_operators::set_fill_cmyk(st.gs_stack.current_mut(), *c, *m, *y, *k);
-                }
-                Operator::SetStrokeCmyk { c, m, y, k } => {
-                    color_operators::set_stroke_cmyk(st.gs_stack.current_mut(), *c, *m, *y, *k);
-                }
-
-                Operator::SetFillColorSpace { name } => color_operators::set_fill_color_space(
-                    st.gs_stack.current_mut(),
-                    name,
-                    color_operators::ColorSpaceContext {
-                        spaces: &self.color_spaces,
-                        doc,
-                        transforms: &self.icc_transform_cache,
-                    },
-                ),
-                Operator::SetStrokeColorSpace { name } => color_operators::set_stroke_color_space(
-                    st.gs_stack.current_mut(),
-                    name,
-                    color_operators::ColorSpaceContext {
-                        spaces: &self.color_spaces,
-                        doc,
-                        transforms: &self.icc_transform_cache,
-                    },
-                ),
-                Operator::SetFillColor { components } => self.op_set_fill_color(&mut st, env, components),
-                Operator::SetStrokeColor { components } => self.op_set_stroke_color(&mut st, env, components),
-                Operator::SetFillColorN { components, name } => {
-                    self.op_set_fill_color_n(&mut st, env, components, name.as_deref().map(String::as_str))
-                }
-                Operator::SetStrokeColorN { components, .. } => self.op_set_stroke_color_n(&mut st, env, components),
-
-                Operator::SetLineWidth { width } => {
-                    st.gs_stack.current_mut().line_width = *width;
-                }
-                Operator::SetLineCap { cap_style } => {
-                    st.gs_stack.current_mut().line_cap = *cap_style;
-                }
-                Operator::SetLineJoin { join_style } => {
-                    st.gs_stack.current_mut().line_join = *join_style;
-                }
-                Operator::SetMiterLimit { limit } => {
-                    st.gs_stack.current_mut().miter_limit = *limit;
-                }
-                Operator::SetDash { array, phase } => {
-                    st.gs_stack.current_mut().dash_pattern = (array.clone(), *phase);
-                }
-                Operator::SetRenderingIntent { intent } => {
-                    // ISO 32000-1:2008 §10.7.3 `/RI` operator. Updates
-                    // the graphics-state rendering-intent string; the
-                    // colour stage reads `gs.rendering_intent` and
-                    // dispatches qcms with the matching intent
-                    // (`crate::color::RenderingIntent::from_pdf_name`
-                    // maps unknown names back to /RelativeColorimetric
-                    // per the spec's "unrecognised → relative" rule).
-                    // Without this dispatch the parser would update
-                    // the operator stream but the gs.rendering_intent
-                    // field would stay at its default forever; the
-                    // CMYK transform cache would collapse every
-                    // intent's paint into a single shared entry. ~keep
-                    st.gs_stack.current_mut().rendering_intent = intent.clone();
-                }
-
-                Operator::MoveTo { .. }
-                | Operator::LineTo { .. }
-                | Operator::CurveTo { .. }
-                | Operator::CurveToV { .. }
-                | Operator::CurveToY { .. }
-                | Operator::Rectangle { .. }
-                | Operator::ClosePath => {
-                    let handled = path_operators::construct(&mut st.current_path, op);
-                    debug_assert!(handled, "only path construction operators are dispatched here");
-                }
-
-                Operator::Stroke | Operator::CloseStroke => self.op_stroke(pixmap, &mut st, env, op)?,
-                Operator::Fill => self.op_fill(pixmap, &mut st, env, op)?,
-                Operator::FillStroke | Operator::CloseFillStroke | Operator::CloseFillStrokeEvenOdd => {
-                    self.op_fill_stroke(pixmap, &mut st, env, op)?
-                }
-                Operator::FillEvenOdd | Operator::FillStrokeEvenOdd => {
-                    self.op_fill_even_odd(pixmap, &mut st, env, op)?
-                }
-
-                // Clipping — suppressed inside an excluded OCG scope. Per PDF
-                // spec the clip is a graphics-state side-effect; without
-                // gating it, a `W n` issued inside an excluded BDC scope that
-                // is not bracketed by `q/Q` would silently restrict subsequent
-                // visible content. ~keep
-                Operator::ClipNonZero => self.op_clip_non_zero(&mut st),
-                Operator::ClipEvenOdd => self.op_clip_even_odd(&mut st),
-
-                Operator::BeginText => self.op_begin_text(&mut st),
-                Operator::EndText => self.op_end_text(&mut st),
-
-                Operator::Tc { char_space } => {
-                    st.gs_stack.current_mut().char_space = *char_space;
-                }
-                Operator::Tw { word_space } => {
-                    st.gs_stack.current_mut().word_space = *word_space;
-                }
-                Operator::Tz { scale } => {
-                    st.gs_stack.current_mut().horizontal_scaling = *scale;
-                }
-                Operator::TL { leading } => {
-                    st.gs_stack.current_mut().leading = *leading;
-                }
-                Operator::Ts { rise } => {
-                    st.gs_stack.current_mut().text_rise = *rise;
-                }
-                Operator::Tr { render } => {
-                    st.gs_stack.current_mut().render_mode = *render;
-                }
-
-                // Text showing — glyphs suppressed inside an excluded OCG layer,
-                // but the text matrix still advances so that subsequent visible
-                // text inside the same BT/ET paints at the correct X position. ~keep
-                Operator::Tj { text } => self.op_tj(pixmap, &mut st, env, text)?,
-                Operator::Quote { text } => self.op_quote(pixmap, &mut st, env, text)?,
-                Operator::TJ { array } => self.op_tj_array(pixmap, &mut st, env, array)?,
-                Operator::DoubleQuote {
-                    word_space,
-                    char_space,
-                    text,
-                } => self.op_double_quote(pixmap, &mut st, env, *word_space, *char_space, text)?,
-
-                Operator::Do { name } => self.op_do(pixmap, &mut st, env, name)?,
-
-                // Inline image (`BI ... ID <data> EI`) — §8.9.7. Unlike a
-                // `Do`-invoked image XObject, the pixel data sits directly in
-                // the content stream (no indirect object, so no encryption
-                // and no `/SMask` or `/Mask`, both of which the spec only
-                // allows as indirect references). Expand the abbreviated
-                // dictionary keys/values into the same shape
-                // `extract_image_from_xobject` expects, wrap it in a
-                // synthetic `Object::Stream`, and paint it through the same
-                // `render_image`/`render_image_mask` used for `Do` images. ~keep
-                Operator::InlineImage { dict, data } => self.op_inline_image(pixmap, &mut st, env, dict, data)?,
-
-                Operator::Td { tx, ty } => self.op_td(&mut st, *tx, *ty),
-                Operator::TD { tx, ty } => self.op_td_set_leading(&mut st, *tx, *ty),
-                Operator::Tm { a, b, c, d, e, f } => {
-                    if st.in_text_object {
-                        let gs = st.gs_stack.current_mut();
-                        gs.text_matrix = Matrix {
-                            a: *a,
-                            b: *b,
-                            c: *c,
-                            d: *d,
-                            e: *e,
-                            f: *f,
-                        };
-                        gs.text_line_matrix = gs.text_matrix;
-                        tracing::trace!(
-                            "Tm: [{}, {}, {}, {}, {}, {}], text_matrix now: {:?}",
-                            a,
-                            b,
-                            c,
-                            d,
-                            e,
-                            f,
-                            gs.text_matrix
-                        );
-                    }
-                }
-                Operator::TStar => self.op_t_star(&mut st),
-                Operator::Tf { font, size } => self.op_tf(&mut st, font, *size),
-
-                Operator::SetExtGState { dict_name } => self.op_set_ext_g_state(&mut st, env, dict_name),
-
-                // EndPath (n operator): discard current path without painting,
-                // but apply any pending clip. Per PDF spec, W n is the standard
-                // way to set a clipping path without filling or stroking.
-                // Suppress the clip application inside an excluded OCG scope so
-                // the clip doesn't leak past EMC into visible content. ~keep
-                Operator::EndPath => self.op_end_path(pixmap, &mut st, env),
-
-                Operator::PaintShading { name } => self.op_paint_shading(pixmap, &mut st, env, name)?,
-
-                Operator::BeginMarkedContent { .. } => {
-                    st.marked_content_is_excluded.push(false);
-                }
-                Operator::BeginMarkedContentDict { tag, properties } => {
-                    self.op_begin_marked_content_dict(&mut st, env, tag, properties)
-                }
-                Operator::EndMarkedContent => self.op_end_marked_content(&mut st),
-
-                _ => {}
             }
-        }
-        if let Some(group) = knockout {
-            group.finish_paint(self, pixmap);
-        }
+            Operator::TStar => self.op_t_star(st),
+            Operator::Tf { font, size } => self.op_tf(st, font, *size),
 
+            Operator::SetExtGState { dict_name } => self.op_set_ext_g_state(st, env, dict_name),
+
+            // EndPath (n operator): discard current path without painting,
+            // but apply any pending clip. Per PDF spec, W n is the standard
+            // way to set a clipping path without filling or stroking.
+            // Suppress the clip application inside an excluded OCG scope so
+            // the clip doesn't leak past EMC into visible content. ~keep
+            Operator::EndPath => self.op_end_path(pixmap, st, env),
+
+            Operator::PaintShading { name } => self.op_paint_shading(pixmap, st, env, name)?,
+
+            Operator::BeginMarkedContent { .. } => {
+                st.marked_content_is_excluded.push(false);
+            }
+            Operator::BeginMarkedContentDict { tag, properties } => {
+                self.op_begin_marked_content_dict(st, env, tag, properties)
+            }
+            Operator::EndMarkedContent => self.op_end_marked_content(st),
+
+            _ => {}
+        }
         Ok(())
     }
 
@@ -5766,7 +5793,10 @@ fn appearance_fit_matrix(dict: &HashMap<String, Object>, rect: &[f64; 4]) -> Opt
 }
 
 /// A form's own `/BBox` clip combined with the clip in force at its `Do` (§8.10.2 step c, §8.5.4).
-fn intersect_clips(own: Option<tiny_skia::Mask>, caller: Option<&tiny_skia::Mask>) -> Option<tiny_skia::Mask> {
+pub(in crate::rendering) fn intersect_clips(
+    own: Option<tiny_skia::Mask>,
+    caller: Option<&tiny_skia::Mask>,
+) -> Option<tiny_skia::Mask> {
     match (own, caller) {
         (Some(mut mask), Some(caller)) => {
             for (value, bound) in mask.data_mut().iter_mut().zip(caller.data().iter()) {
@@ -5882,7 +5912,7 @@ fn form_bbox_rect(dict: &HashMap<String, Object>, doc: &PdfDocument, transform: 
 ///
 /// Returns `None` when there is nothing usable to clip to: no box, a zero-extent box (honouring it
 /// would erase the form) or a box that cannot be rasterised.
-fn form_bbox_clip(
+pub(in crate::rendering) fn form_bbox_clip(
     dict: &HashMap<String, Object>,
     doc: &PdfDocument,
     pixmap: &Pixmap,
@@ -5905,9 +5935,30 @@ fn form_bbox_clip(
     Some(mask)
 }
 
+/// The operators of one content stream, painted onto `pixmap`.
+struct PageOperators<'a, 'p> {
+    renderer: &'p mut PageRenderer,
+    pixmap: &'p mut Pixmap,
+    env: OpEnv<'a>,
+    knockout: Option<&'p mut KnockoutGroup>,
+    result: Result<()>,
+}
+
+impl<'a, 'op> ContentVisitor<&'op Operator> for PageOperators<'a, '_> {
+    type State = OpLoopState<'a>;
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Ignore;
+
+    fn operator(&mut self, state: &mut OpLoopState<'a>, _depth: usize, operator: &'op Operator) -> bool {
+        self.result =
+            self.renderer
+                .execute_operator(self.pixmap, state, self.env, self.knockout.as_deref_mut(), operator);
+        self.result.is_ok()
+    }
+}
+
 fn apply_pending_clip(
     pending_clip: &mut Option<(tiny_skia::Path, tiny_skia::FillRule)>,
-    clip_stack: &mut Vec<Option<Arc<tiny_skia::Mask>>>,
+    clip: &mut Option<Arc<tiny_skia::Mask>>,
     pixmap: &Pixmap,
     base_transform: Transform,
     gs_stack: &GraphicsStateStack,
@@ -5931,9 +5982,7 @@ fn apply_pending_clip(
                     path.bounds()
                 );
                 if let Some(empty) = tiny_skia::Mask::new(pixmap.width(), pixmap.height()) {
-                    if let Some(slot) = clip_stack.last_mut() {
-                        *slot = Some(Arc::new(empty));
-                    }
+                    *clip = Some(Arc::new(empty));
                 }
                 return;
             }
@@ -5941,10 +5990,7 @@ fn apply_pending_clip(
             return;
         }
 
-        let Some(slot) = clip_stack.last_mut() else {
-            return;
-        };
-        match slot {
+        match clip {
             // Intersect the new clip path into the current scope's mask.
             // tiny_skia::Mask::intersect_path allocates one submask,
             // rasterizes the path into it, then folds it into `self` via the
@@ -5957,7 +6003,7 @@ fn apply_pending_clip(
             None => {
                 let mut new_mask = tiny_skia::Mask::new(pixmap.width(), pixmap.height()).unwrap();
                 new_mask.fill_path(&path, fill_rule, true, transform);
-                *slot = Some(Arc::new(new_mask));
+                *clip = Some(Arc::new(new_mask));
             }
         }
     }

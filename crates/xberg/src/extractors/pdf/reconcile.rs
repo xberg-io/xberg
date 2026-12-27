@@ -45,11 +45,13 @@ mod table_replacement;
 use representation::inject_unrepresented_form_field_elements;
 #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
 pub(super) use representation::take_if_represented;
-#[cfg(all(test, feature = "liter-llm", feature = "layout-detection"))]
+#[cfg(any(
+    feature = "ocr",
+    feature = "ocr-pipeline",
+    all(test, feature = "liter-llm", feature = "layout-detection")
+))]
 pub(super) use representation::token_multiset;
 pub(super) use representation::{attach_unrepresented_tables, inject_unrepresented_table_elements};
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-pub(super) use representation::{element_token_buckets, table_is_represented};
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use table_replacement::merge_structured_pages_replacing_tables;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -220,6 +222,18 @@ pub(super) async fn build_document(
     let final_pages = assign_page_tables(&mut state);
     let lost_glyphs = remap_boundaries(&mut state, &mut pdf_metadata, config);
     let mut selected = select_document(&mut state, mime_type, config, &coordinate_frames);
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    let rejected_text_layer_pages: ahash::AHashSet<u32> = {
+        let specific = &pdf_metadata.pdf_specific;
+        specific
+            .fabricated_text_pages
+            .iter()
+            .flatten()
+            .chain(specific.implausible_text_pages.iter().flatten())
+            .chain(state.routing.refused_layer_pages.iter())
+            .copied()
+            .collect()
+    };
     finalize_metadata(
         &mut selected.doc,
         config,
@@ -264,6 +278,8 @@ pub(super) async fn build_document(
         &ocr_tables,
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
         &state.routing,
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        &rejected_text_layer_pages,
     );
 
     let mut doc = selected.doc;
@@ -566,6 +582,27 @@ fn assign_page_tables(state: &mut PageContentState) -> Option<Vec<crate::types::
         merge_mixed_ocr_tables(&mut state.tables, accepted_pages);
     }
 
+    // OCR tables are numbered from one on their own page. Restore that after the page tables
+    // have been merged and deduplicated, so a layout table and a backend table on one page do
+    // not leave the survivor with `table-2`. ~keep
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    if state.extraction_method.used_ocr() {
+        let mut per_page: ahash::AHashMap<u32, usize> = ahash::AHashMap::new();
+        let ocr_pages = state.routing.structured_pages.as_ref();
+        for table in &mut state.tables {
+            if table.table_id.is_none() {
+                continue;
+            }
+            let ocr_page = state.extraction_method == ExtractionMethod::Ocr
+                || ocr_pages.is_some_and(|pages| pages.contains_key(&table.page_number));
+            if ocr_page {
+                let next = per_page.entry(table.page_number).or_default();
+                *next += 1;
+                table.table_id = Some(format!("table-{next}"));
+            }
+        }
+    }
+
     assign_tables_and_images_to_pages(
         state.page_contents.take(),
         &state.tables,
@@ -622,13 +659,13 @@ fn remap_boundaries(
     };
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     if let Some(ref mut page_structure) = pdf_metadata.page_structure {
-        page_structure.boundaries = state.selector_boundaries.clone();
+        page_structure.boundaries = state.selector_boundaries.clone().unwrap_or_default();
     }
     #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
     if lost_glyphs > 0
         && let Some(ref mut page_structure) = pdf_metadata.page_structure
     {
-        page_structure.boundaries = state.boundaries.clone();
+        page_structure.boundaries = state.boundaries.clone().unwrap_or_default();
     }
     lost_glyphs
 }
@@ -750,6 +787,7 @@ fn finalize_metadata(
     native_finalize::apply_document_metadata(doc, config, metadata);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn attach_unrepresented_content(
     selected: &mut SelectedDocument,
     tables: Vec<crate::types::Table>,
@@ -758,6 +796,7 @@ fn attach_unrepresented_content(
     config: &ExtractionConfig,
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] ocr_tables: &OcrTables,
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] routing: &OcrRoutingState,
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] rejected_text_layer_pages: &ahash::AHashSet<u32>,
 ) {
     let SelectedDocument { doc, is_structured, .. } = selected;
     let document_is_structured = *is_structured;
@@ -780,15 +819,48 @@ fn attach_unrepresented_content(
     let table_source = |table: &crate::types::Table| ocr_tables.source_of(table.page_number);
     #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
     let table_source = |_: &crate::types::Table| ElementSource::Native;
-    inject_unrepresented_table_elements(doc, allow_table_injection, table_source);
+    // Before the injection, which appends at the end and leaves the read's lines of the table in place. ~keep
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    if routing.reads_every_page
-        && selected.origin == PdfDocumentOrigin::Mixed
-        && config.output_format != crate::core::config::OutputFormat::Plain
-        && let Some(read_pages) = routing.results_map.as_ref()
+    let mut withheld = match selected.origin {
+        PdfDocumentOrigin::Mixed => match routing.results_map.as_ref() {
+            Some(read_pages) => super::read_page_tables::print_tables_of_read_pages(doc, &|page| {
+                !rejected_text_layer_pages.contains(&page)
+                    && read_pages.get(&page).is_some_and(|text| !text.trim().is_empty())
+            }),
+            None => ahash::AHashSet::new(),
+        },
+        PdfDocumentOrigin::Ocr if !ocr_tables.every_table => {
+            super::read_page_tables::print_tables_of_read_pages(doc, &|page| {
+                page > 0 && !rejected_text_layer_pages.contains(&page)
+            })
+        }
+        PdfDocumentOrigin::Ocr | PdfDocumentOrigin::Native => ahash::AHashSet::new(),
+    };
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     {
-        super::read_page_tables::print_tables_of_read_pages(doc, read_pages);
+        let read_page = |page: u32| match selected.origin {
+            PdfDocumentOrigin::Mixed => routing
+                .results_map
+                .as_ref()
+                .is_some_and(|read| read.get(&page).is_some_and(|text| !text.trim().is_empty())),
+            PdfDocumentOrigin::Ocr => true,
+            PdfDocumentOrigin::Native => false,
+        };
+        withheld.extend(
+            doc.tables
+                .iter()
+                .enumerate()
+                .filter(|(_, table)| {
+                    read_page(table.page_number)
+                        && rejected_text_layer_pages.contains(&table.page_number)
+                        && table_source(table) == ElementSource::Native
+                })
+                .map(|(index, _)| index as u32),
+        );
     }
+    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    let withheld = ahash::AHashSet::new();
+    inject_unrepresented_table_elements(doc, allow_table_injection, &withheld, table_source);
 }
 
 /// Attaches images, page rasters, annotations, links, embedded files, pages, OCR elements, formulas

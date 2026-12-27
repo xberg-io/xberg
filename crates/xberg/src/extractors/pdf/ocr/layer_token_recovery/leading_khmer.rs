@@ -79,7 +79,7 @@ pub(super) fn insert(
     source: String,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<LeadingKhmerRows> {
-    let words = read.ocr_elements.as_ref()?;
+    let words = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     if cancelled()
         || read.content.chars().any(is_khmer)
         || !read.tables.is_empty()
@@ -111,7 +111,8 @@ pub(super) fn insert(
             ),
         );
     }
-    if let Some(words) = read.ocr_elements.as_mut() {
+    if !read.ocr_elements.is_empty() {
+        let words = &mut read.ocr_elements;
         words[original_word_count..].reverse();
         words.rotate_left(original_word_count);
     }

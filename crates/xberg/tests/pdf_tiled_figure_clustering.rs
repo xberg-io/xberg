@@ -68,7 +68,7 @@ async fn should_give_the_tiles_of_one_pdf_figure_one_cluster_id() {
 
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     let document = result.results.first().expect("one extracted document");
-    let images = document.images.as_ref().expect("requested embedded images");
+    let images = &document.images;
     let cluster_ids: Vec<Option<u32>> = images.iter().map(|image| image.cluster_id).collect();
     assert_eq!(cluster_ids, [Some(1), Some(1), Some(1), Some(1), None]);
 }

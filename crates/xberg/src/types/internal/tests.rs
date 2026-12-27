@@ -483,7 +483,7 @@ fn a_plugin_result_marks_its_ocr_pages_from_the_extraction_method_or_a_page_conf
     };
     let native = crate::types::ExtractedDocument {
         mime_type: "application/pdf".into(),
-        pages: Some(vec![page(1, false), page(2, true)]),
+        pages: vec![page(1, false), page(2, true)],
         ..Default::default()
     };
     assert_eq!(InternalDocument::from(native).ocr_text_pages, vec![2]);
@@ -491,7 +491,7 @@ fn a_plugin_result_marks_its_ocr_pages_from_the_extraction_method_or_a_page_conf
     let ocr = crate::types::ExtractedDocument {
         mime_type: "application/pdf".into(),
         extraction_method: Some(crate::types::ExtractionMethod::Ocr),
-        pages: Some(vec![page(1, false), page(2, false)]),
+        pages: vec![page(1, false), page(2, false)],
         ..Default::default()
     };
     assert_eq!(InternalDocument::from(ocr).ocr_text_pages, vec![1, 2]);

@@ -100,7 +100,7 @@ pub(crate) fn take_cell_script_markup(cells: &mut [Vec<String>]) -> Vec<TableCel
 
 /// Whether `annotation` is an inline mark a table cell can render and its byte range fits `text`.
 pub(crate) fn is_renderable_annotation(text: &str, annotation: &TextAnnotation) -> bool {
-    matches!(
+    (matches!(
         annotation.kind,
         AnnotationKind::Bold
             | AnnotationKind::Italic
@@ -111,7 +111,10 @@ pub(crate) fn is_renderable_annotation(text: &str, annotation: &TextAnnotation) 
             | AnnotationKind::Strikethrough
             | AnnotationKind::Subscript
             | AnnotationKind::Superscript
-    ) && annotation.start < annotation.end
+    ) || crate::types::internal::annotated_picture(&annotation.kind).is_some()
+        || crate::types::internal::is_raw_inline_annotation(&annotation.kind)
+        || crate::types::internal::is_inserted_annotation(&annotation.kind))
+        && annotation.start < annotation.end
         && text.get(annotation.start as usize..annotation.end as usize).is_some()
 }
 

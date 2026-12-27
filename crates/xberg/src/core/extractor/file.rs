@@ -755,6 +755,7 @@ mod tests {
         );
     }
 
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     #[tokio::test]
     async fn file_cache_publication_waits_for_request_model_validation() {
         use crate::core::config::ExtractInput;
@@ -1045,14 +1046,14 @@ mod tests {
         let expected = ExtractedDocument {
             content: "page 1 text\n\npage 2 text".to_string(),
             mime_type: Cow::Borrowed("application/pdf"),
-            pages: Some(vec![page(1, Some("Ref KX-204")), page(2, None)]),
+            pages: vec![page(1, Some("Ref KX-204")), page(2, None)],
             ..Default::default()
         };
 
         let encoded = serialize_extraction_cache_entry(&expected).unwrap();
         let actual = deserialize_extraction_cache_entry(&encoded).expect("the written entry reads back");
 
-        let pages = actual.result.pages.expect("the cached result has pages");
+        let pages = actual.result.pages;
         assert_eq!(pages[0].native_content.as_deref(), Some("Ref KX-204"));
         assert_eq!(pages[1].native_content, None);
         assert_eq!(pages[1].content, "page 2 text");

@@ -189,7 +189,7 @@ fn custom_backend_reads_each_encoded_input_and_keeps_words_and_confidence() {
     for (source, pages, expected_calls) in [(ARABIC, 1, 2), (TWO, 2, 4), (THEN_SCANNED, 2, 3)] {
         let registered = backend(0, PROSE.repeat(4), None);
         let result = extract(source, &config(&registered)).unwrap();
-        let output = result.pages.as_ref().unwrap();
+        let output = &result.pages;
         assert_eq!(output.len(), pages);
         for page in output {
             assert_eq!(
@@ -355,10 +355,7 @@ fn a_quality_retry_still_runs_and_keeps_the_confident_fallback() {
     registered.0.low_quality.store(true, Ordering::SeqCst);
     let result = extract(ARABIC, &retry_config(&registered)).unwrap();
     assert!(result.content.contains("committee met on Tuesday"));
-    assert_eq!(
-        result.pages.as_ref().unwrap()[0].ocr_confidence.as_ref().unwrap().score,
-        Some(0.95)
-    );
+    assert_eq!(result.pages[0].ocr_confidence.as_ref().unwrap().score, Some(0.95));
     let inputs = registered.0.inputs.lock().unwrap();
     let modes: Vec<_> = inputs
         .iter()

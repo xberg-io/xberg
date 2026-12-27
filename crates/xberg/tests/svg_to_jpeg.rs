@@ -51,10 +51,7 @@ fn svg_inline_in_html_rasterised_to_jpeg() {
     let result =
         extract_bytes_document_blocking(HTML_WITH_INLINE_SVG, "text/html", &config).expect("extraction must succeed");
 
-    let images = result
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
+    let images = &result.images;
 
     assert!(
         !images.is_empty(),
@@ -102,14 +99,8 @@ fn svg_to_jpeg_quality_parameter_affects_output_size() {
     let result_low = extract_bytes_document_blocking(HTML_WITH_INLINE_SVG, "text/html", &config_low)
         .expect("low-quality extraction must succeed");
 
-    let images_high = result_high
-        .images
-        .as_ref()
-        .expect("images must be present in high-quality run");
-    let images_low = result_low
-        .images
-        .as_ref()
-        .expect("images must be present in low-quality run");
+    let images_high = &result_high.images;
+    let images_low = &result_low.images;
 
     assert_eq!(
         images_high.len(),

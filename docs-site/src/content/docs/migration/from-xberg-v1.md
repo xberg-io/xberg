@@ -57,7 +57,7 @@ you use.
 | [ODT and ODP images](#odt-and-odp-image-bytes)                                | Code that reads image bytes from ODT or ODP files                                                                            | `data` is empty unless image data was requested                                                                        |
 | [Structured formats](#structured-formats-no-longer-repeat-the-document)       | Code that reads `flattened_fields` or per-path keys                                                                          | The metadata keys are gone                                                                                             |
 | [Keyword limits](#keyword-extraction-limits)                                  | Keyword extraction from more than 4 MiB of text                                                                              | Keywords are scored from a sample                                                                                      |
-| [Image bytes in JSON](#image-bytes-in-json)                                   | JSON clients that read `images[].data` as an integer array or use `data_base64`                                              | `data` is a Base64 string; `data_base64` and `include_data_base64` are removed                                         |
+| [Image bytes in JSON](#image-bytes-in-json)                                   | JSON clients that read `images[].data` or an input's `bytes` as an integer array, or use `data_base64`                       | `data` is a Base64 string; `data_base64` and `include_data_base64` are removed                                         |
 | [Table header rows](#tables)                                                  | Tables without a header row                                                                                                  | Markdown has an empty header row                                                                                       |
 | [Configuration overrides](#configuration-overrides-merge)                     | `--config-json`, REST, MCP and per-input overrides given as JSON                                                             | Keys of a section that the override does not name are kept                                                             |
 | [Object merge](#structured-extraction-and-split)                              | Structured extraction with `MergeMode::ObjectMerge`                                                                          | A field keeps its first non-null value, not the last                                                                   |
@@ -410,6 +410,10 @@ let result = xberg::extract_with_options(input, &config, &options).await?;
 CLI flags and the `[concurrency]` section of CLI and server config files keep working. `ExtractionConfig::from_file`,
 the other `from_*_file` loaders and `discover` reject that section.
 
+On ONNX Runtime, every session in the process now computes on one shared thread pool sized by
+`OrtSessionOptions::max_threads` at the first model load. The Sceptre backend option `concurrency.max_threads` no longer
+caps Sceptre's inference threads; set `OrtSessionOptions::max_threads` before the first model load instead.
+
 ## OCR mode
 
 One `ocr_mode` on `ExtractionConfig` and `FileExtractionConfig` replaces four switches:
@@ -585,7 +589,7 @@ Other changes to results:
 - MIME types are canonical: a declared alias such as `text/xml` or `video/webm` is returned as `application/xml` or
   `audio/webm`, and `supported_mime_types()` lists canonical types only. Compare with `canonical_mime_type(value)`.
   `SupportedFormat` has a new `aliases` field, and a type without a file extension has an empty `extension`.
-- `created_at` and `modified_at` from office, RTF, HWPX, email, MSG, PST, markup, e-book and audio files are RFC 3339 or
+- `created_at` and `modified_at` from PDF, office, RTF, HWPX, email, MSG, PST, markup, e-book and audio files are RFC 3339 or
   absent. Text that names no date is in `metadata.additional["source_date"]` or `["source_modified_date"]`.
 - The GeoJSON summary moved from `metadata.additional.geojson_summary` to `metadata.format` (`format_type` `geojson`).
 - `extraction_method` and keys that start with `xberg:` are no longer copied from a document into `metadata.additional`.
@@ -600,9 +604,12 @@ Other changes to results:
   characters.
 - `detected_languages`, `chunks`, `elements`, `annotations`, `children`, `uris`, `revisions`, `llm_usage`, `entities`,
   `ocr_page_failures`, `detected_language_confidences`, `pdf_page_coordinate_frames`, `ocr_page_coordinate_frames`,
-  `extracted_keywords`, `page_classifications`, `layout_regions`, `viewports` and `qr_codes` are plain lists: replace
-  `Option` handling with an empty check. JSON omits an empty list, `tables` included, and `null` for one of these fields
+  `extracted_keywords`, `page_classifications`, `layout_regions`, `viewports`, `qr_codes`, `images`, `pages`,
+  `ocr_elements` and the `boundaries` and `pages` of `PageStructure` are plain lists: replace `Option` handling with an
+  empty check. JSON omits an empty list, `tables` included, and `null` for one of these fields
   no longer deserializes. A result no longer tells a step that found nothing from a step that did not run.
+- The `metadata` of an element omits unset keys and an empty `additional` instead of writing `null` or `{}`. Treat an
+  absent key as unset.
 - Table cells of EPUB files and HTML emails have their white space collapsed and trimmed, and the tables carry
   `cell_annotations`.
 - Two 1.x JSON keys are no longer read: `cleaned_text` of email results (use `content`) and `class` of layout regions
@@ -716,6 +723,9 @@ when the result is JSON. Rust code and the bindings keep `data` as bytes.
 
 A 1.x config file that still sets `images.include_data_base64` is read with the key ignored.
 
+`ExtractInput.bytes` is written as a Base64 string too. The integer array is still accepted on input; a client that
+reads the field from serialized input must decode Base64.
+
 ## ODT and ODP image bytes
 
 ODT and ODP return the bytes of embedded images only when image data is requested: with `images.extract_images`, OCR of
@@ -732,7 +742,23 @@ JSON, JSONL, YAML and TOML extraction no longer copies the document into `metada
 the text key for each path are gone. Read the values from `content`. `field_count`, `data_format` and the GeoJSON keys
 are unchanged.
 
-In Rust, `StructuredDataResult.text_fields` became the count `text_field_count`, and `flattened` is removed.
+```python
+# Before
+name = doc.metadata.additional["user.name"]
+
+# After: the value is in the text of the document
+text = doc.content
+```
+
+In Rust, `StructuredDataResult.text_fields` became the count `text_field_count`, and `flattened` is removed:
+
+```rust
+// Before
+let count = result.text_fields.len();
+
+// After
+let count = result.text_field_count;
+```
 
 ## PDF annotations and form fields
 
@@ -977,7 +1003,53 @@ the model or endpoint, set `ExtractionConfig::cache_namespace`, because the clie
 - Aggressive token reduction and extractive summaries can differ from 1.x: sentences are no longer split inside numbers
   or URLs and keep their punctuation.
 
+```rust
+// Before: with OCR requested as "en"
+let english = doc.detected_languages.as_ref().is_some_and(|codes| codes.iter().any(|code| code == "en"));
+
+// After
+let english = doc.detected_languages.iter().any(|code| code == "eng");
+```
+
+To use language detection or token reduction from Rust, set them on the extraction config:
+
+```rust
+use xberg::{ExtractionConfig, LanguageDetectionConfig, ReductionLevel, TokenReductionOptions};
+
+let config = ExtractionConfig {
+    language_detection: Some(LanguageDetectionConfig::default()),
+    token_reduction: Some(TokenReductionOptions { mode: ReductionLevel::Light, preserve_important_words: true }),
+    ..Default::default()
+};
+```
+
 ## Models
+
+```rust
+// Before
+let engine = WhisperEngine::load(&paths)?;
+let backend = xberg::text::ner::gline::get_or_init_backend(None).await?;
+xberg::embeddings::warm_model(&config.model, config.cache_dir.clone())?;
+
+// After
+let engine = WhisperEngine::load(&paths, None)?;
+let backend = xberg::text::ner::get_or_init_backend(None, None, None).await?;
+xberg::models::warm(xberg::models::WarmTarget::Embedding(&config))?;
+```
+
+A manifest entry names the upstream repository and revision beside the path:
+
+```rust
+// Before: `relative_path` was a path in the model cache
+for entry in xberg::text::ner::manifest() {
+    println!("{}", entry.relative_path);
+}
+
+// After
+for entry in xberg::text::ner::manifest() {
+    println!("{}@{}: {}", entry.repo, entry.revision, entry.relative_path);
+}
+```
 
 - `XBERG_OFFLINE`, `HF_HUB_OFFLINE` and `HUGGINGFACE_HUB_OFFLINE` also stop Tesseract language data and formula model
   downloads. Download the files beforehand (`xberg cache warm` on a connected host).
@@ -1156,6 +1228,8 @@ A build without OCR support rejects a request that forces OCR with a validation 
 
 `--vlm-model`, or an `--ocr-backend` that a configured `ocr.pipeline` does not use exclusively, replaces the pipeline.
 
+`--layout-table-model` and `--layout-formula-model` reject an unknown value instead of ignoring it or using a default.
+
 ## Server and MCP
 
 ### Routes
@@ -1277,6 +1351,8 @@ server-forced OCR mode, and an unsupported setting is an error.
   ```
 
 - `response_format` accepts only `json` or `toon`, in lower case.
+- `extract` and `extract_batch` are no longer annotated read-only. In Rust, `ExtractParams` and `ExtractBatchParams`
+  have a new `max_output_chars` field, and `response_format` is `Option<ResponseFormat>`.
 - Over HTTP, `/mcp` has the REST limits: body size, request timeout and concurrent requests. Under load a call can get
   `server is busy; try again later` and should be retried.
 
@@ -1347,6 +1423,9 @@ The JSON form moves from `extract_batch_with_input_options_json` to `extract_bat
 
 In Node.js, replace `extractBatchWithInputOptions([{ input, pdfPageLimit }], config)` with
 `extractBatch([{ ...input, pdfPageLimit }], config)`, and `extractBatchWithInputOptionsJson` with `extractBatchJson`.
+
+In Go, replace `ExtractBatchWithPageLimits` and `ExtractBatchWithInputOptions` with `ExtractBatch`, and set
+`PdfPageLimit` and `UseLayoutForMarkdown` on `ExtractInput`.
 
 **Cancellation and other per-call state.** `ExtractionConfig::cancel_token` is removed. Pass the token with the call:
 
@@ -1490,6 +1569,8 @@ batch. Pass `NoopCache` to keep an engine from caching.
 | `xberg::presets`, including the `generic_document` preset                                                                                      | Nothing: pass the schema and prompt to structured extraction                                                                                                                                                                           |
 | The chunk-plan functions and types of `xberg::heuristics` (`analyze_document`, `calculate_chunk_plan`, `HeuristicsConfig` and related)         | Nothing: keep your own copy                                                                                                                                                                                                            |
 | `StructuredInput::{text_coverage, embedded_image_count}`                                                                                       | Nothing                                                                                                                                                                                                                                |
+| `xberg::model_cache`                                                                                                                           | `xberg::models::cache`                                                                                                                                                                                                                 |
+| `xberg::ort_discovery`                                                                                                                         | `xberg::inference::discovery`                                                                                                                                                                                                          |
 | `xberg::enrichment`                                                                                                                            | `xberg::enrich`                                                                                                                                                                                                                        |
 | `PostProcessorConfig::{enabled_set, disabled_set}`                                                                                             | `enabled_processors`, `disabled_processors`                                                                                                                                                                                            |
 | `Plugin::description`, `Plugin::author`, `PostProcessor::estimated_duration_ms`                                                                | Nothing                                                                                                                                                                                                                                |
@@ -1548,7 +1629,8 @@ The crate root exports an explicit list of types.
   `PiiCategory`, `EntityCategory`, `UriKind`, `RevisionKind`, `OutputFormat`, `TableModel`, `LayoutDetectionModel` or
   `OcrBackendType` needs a wildcard arm.
 - In `xberg-native-pdf`, an exhaustive `match` on `ArtifactType` needs `UnpaintedLayout`, and `TextSpan` literals need
-  the new fields, among them `style`.
+  the new fields `inferred_space_offsets`, `sheared` and `style`. Literals of its `Table` need `closed_box`, and
+  literals of `FontInfo` need `has_explicit_base_encoding`.
 - `SceptreWasmEngine::recognize` returns `SceptreOcrOutput`.
 
 ## Helper crates
@@ -1572,15 +1654,15 @@ These crates serve `xberg`; change code only if you depend on them directly.
   `init_models*` functions, `init_models_with_dict`, `init_models_custom`, `init_models_with_dict_custom`,
   `init_models_from_memory` and `init_models_from_memory_custom` are removed: use `init_models`,
   `init_models_with_dict_on` or the `init_models_with_optional_classifier_*` loaders. `OcrError::Ort` is
-  `OcrError::Inference`, `OcrError::Cancelled` is new, the enum is non-exhaustive and the `load-dynamic` feature is
-  removed.
+  `OcrError::Inference`, `OcrError::Cancelled` is new, the enum is non-exhaustive, `DetailedOcrResult` has a new
+  `omitted_regions` field and the `load-dynamic` feature is removed.
 - `xberg-candle-ocr`: model internals and `ModelKind` are private or removed, `CandleOcrError` is non-exhaustive,
   `TrocrEngine` and `GlmOcrEngine` are built with `load`, which takes an artifact resolver that returns
   `Result<PathBuf, xberg_candle_ocr::artifacts::ResolveError>`; convert a `String` error with `.into()`.
   `CandleOcrOutput` has a new field, `truncated`.
-- `xberg-gliner`: the ONNX `Gliner2` engine and the `cuda` and `metal` features are removed, `GlinerError::Ort` is
-  `Runtime`, and `Gliner2Candle::extract_ner`
-  returns `InputTooLong` for input over the encoder limit.
+- `xberg-gliner`: the ONNX `Gliner2` engine, its input and output name constants, the `decode` module,
+  `from_local_with_device` and the `cuda` and `metal` features are removed, `GlinerError::Ort` is `Runtime`, the error
+  enum is non-exhaustive, and `Gliner2Candle::extract_ner` returns `InputTooLong` for input over the encoder limit.
 - `xberg-libwpd`: `WpdError` is non-exhaustive.
 - `model2vec-rs`: `xberg` uses a vendored copy, `xberg-model2vec`. If you used the upstream crate directly and switch to
   the copy, import `xberg_model2vec`, pass a local directory to `StaticModel::from_pretrained` without a token, and do
@@ -1654,8 +1736,19 @@ go run github.com/xberg-io/xberg/packages/go/v2/cmd/setup
 | Elixir  | `Xberg.classify_chunks_owned(result, config)` | `Xberg.classify_chunks_owned(result: result, config: config)` |
 | Dart    | `classifyChunksOwned(result, config)`         | `classifyChunksOwned(result, config: config)`                 |
 
-In Python, the positional order of `ChunkClassificationConfig` and `StructuredExtractionConfig` follows the declared
-field order, so pass their arguments by keyword. Several fields of these configs are now optional: in TypeScript `llm`,
+In Python, the option classes take keyword arguments only: write `OcrConfig(backend="tesseract")`, not
+`OcrConfig("tesseract")`.
+
+In Node, Rust `u64` values such as byte counts are returned as `bigint`. Inputs take a `bigint` or a safe-integer
+`number`.
+
+In PHP and Dart, a negative value for an unsigned limit such as `max_archive_size` is an error. Omit the field to keep
+the default.
+
+In Go, `ExtractInput.Kind` is a pointer, and nil means the default. `ExtractInputFromBytes` and `ExtractInputFromURI`
+set it.
+
+Several fields of these configs are now optional: in TypeScript `llm`,
 `minImageArea`, `definitions`, `batchSize`, `maxConcurrency`, `schema`, `schemaName` and `strict`; in Python `llm` and
 `schema` can be `None`. `StructuredExtractionConfig.Schema` is `JsonElement?` in C#. In WebAssembly, the constructors of
 `CaptioningConfig`, `ChunkClassificationConfig`, `ImageClassificationConfig` and `StructuredExtractionConfig` take
@@ -1675,7 +1768,11 @@ item; the metadata moved from the third item into `data`.
 - **ONNX Runtime 1.24 or newer** is required if you load your own, through the `ort-dynamic` feature or
   `ORT_DYLIB_PATH`. The runtimes bundled with the packages, CLI archives and Docker images already fit.
 - **HEIC, HEIF and AVIF** are decoded without a native library. `XBERG_LIBHEIF_PATH` is gone, the `heic-dynamic` feature
-  is an alias of `heic` and the `xberg-libheif` crate is no longer published.
+  is removed (use `heic`) and the `xberg-libheif` crate is no longer published.
+- **`tree-sitter-wasm`, `enrichment`, `bedrock` and `coreml`** are removed from the features of the `xberg` crate. Use
+  `tree-sitter` for `tree-sitter-wasm`, and drop the others: Bedrock routing is part of `liter-llm` on native targets, and
+  CoreML is compiled in on macOS.
+- **`xberg-cli` features:** replace `heic-dynamic` with `heic`, and `legacy-base` with `cli-base`.
 - **`paddle-ocr-types`** is removed from the features of the `xberg` crate. It did nothing since 1.x, so delete it from your
   `features` list.
 - **Rust 1.100** is the minimum supported Rust version.

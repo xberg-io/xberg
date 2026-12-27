@@ -124,10 +124,9 @@ async fn should_render_resolved_footnote_text_in_markdown_output() {
         .await
         .expect("extraction should succeed");
 
-    let markdown = doc
-        .pre_rendered_content
-        .clone()
-        .expect("markdown output should have been pre-rendered");
+    let markdown = xberg::extraction::derive::derive_extraction_result(doc, false, OutputFormat::Markdown)
+        .formatted_content
+        .expect("markdown output should have been rendered");
     assert!(
         markdown.contains("A resolvable footnote body."),
         "resolved footnote text missing from rendered markdown output: {markdown}"

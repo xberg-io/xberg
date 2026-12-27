@@ -27,7 +27,7 @@ fn word(text: &str, recognition: f64) -> OcrElement {
 fn tesseract_words(words: &[(&str, f64)]) -> ExtractedDocument {
     ExtractedDocument {
         content: words.iter().map(|(text, _)| *text).collect::<Vec<_>>().join(" "),
-        ocr_elements: Some(words.iter().map(|(text, conf)| word(text, *conf)).collect()),
+        ocr_elements: words.iter().map(|(text, conf)| word(text, *conf)).collect(),
         ..Default::default()
     }
 }
@@ -154,6 +154,14 @@ fn the_word_bound_is_inclusive_at_80() {
         let primary = tesseract_read(words, words / 2);
         assert!(!has_robust_word_confidence_distribution(&primary), "{words}");
         assert_eq!(sparse_unreliable_read(&primary), eligible, "{words}");
+    }
+}
+
+#[test]
+fn one_or_two_stray_characters_above_the_confidence_floor_still_consult_paddle() {
+    for words in [vec![("i", 0.34)], vec![(">", 0.85), ("i", 0.34)]] {
+        let primary = tesseract_words(&words);
+        assert!(sparse_unreliable_read(&primary), "{words:?}");
     }
 }
 
@@ -1054,7 +1062,7 @@ async fn a_real_receipt_photo_is_read_by_paddle() {
     let result = crate::core::extractor::extract_bytes(&bytes, "image/jpeg", &config)
         .await
         .expect("extraction");
-    let page = result.pages.as_ref().and_then(|pages| pages.first()).expect("one page");
+    let page = result.pages.first().expect("one page");
     assert_eq!(
         page.ocr_confidence
             .as_ref()

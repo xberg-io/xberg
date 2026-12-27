@@ -1598,21 +1598,19 @@ impl DocxExtractor {
             Some(PageStructure {
                 total_count: total_count as u32,
                 unit_type: PageUnitType::Page,
-                boundaries: Some(boundaries),
-                pages: Some(
-                    (1..=total_count)
-                        .map(|page_num| PageInfo {
-                            number: page_num as u32,
-                            title: None,
-                            dimensions: None,
-                            image_count: None,
-                            table_count: None,
-                            hidden: None,
-                            is_blank: None,
-                            has_vector_graphics: false,
-                        })
-                        .collect(),
-                ),
+                boundaries,
+                pages: (1..=total_count)
+                    .map(|page_num| PageInfo {
+                        number: page_num as u32,
+                        title: None,
+                        dimensions: None,
+                        image_count: None,
+                        table_count: None,
+                        hidden: None,
+                        is_blank: None,
+                        has_vector_graphics: false,
+                    })
+                    .collect(),
             })
         } else {
             None
@@ -1694,9 +1692,9 @@ impl DocxExtractor {
             };
 
             if let Some(ref ps) = page_structure
-                && let Some(ref boundaries) = ps.boundaries
-                && !boundaries.is_empty()
+                && !ps.boundaries.is_empty()
             {
+                let boundaries = &ps.boundaries;
                 let mut pages = Vec::with_capacity(boundaries.len());
                 for boundary in boundaries {
                     let page_num = boundary.page_number;
@@ -4781,8 +4779,8 @@ mod tests {
             .as_ref()
             .expect("non-empty DOCX should report its one-page structure");
         assert_eq!(page_structure.total_count, 1);
-        assert_eq!(page_structure.boundaries.as_ref().map(Vec::len), Some(1));
-        assert_eq!(result.pages.as_ref().map(Vec::len), Some(1));
+        assert_eq!(page_structure.boundaries.len(), 1);
+        assert_eq!(result.pages.len(), 1);
         let elements = crate::extraction::transform::transform_extraction_result_to_elements(&result);
         assert_eq!(elements.len(), 1);
         assert_eq!(elements[0].metadata.page_number, Some(1));
@@ -4842,7 +4840,7 @@ mod tests {
                 "Page three body text"
             ]
         );
-        assert_eq!(result.pages.as_ref().map(Vec::len), Some(3));
+        assert_eq!(result.pages.len(), 3);
         assert_eq!(result.metadata.pages.as_ref().map(|pages| pages.total_count), Some(3));
     }
 
@@ -5102,7 +5100,7 @@ mod tests {
             crate::extraction::derive::derive_extraction_result(result, true, crate::core::config::OutputFormat::Plain);
 
         assert!(
-            result.images.is_none(),
+            result.images.is_empty(),
             "Images should be None when extraction is disabled"
         );
     }
@@ -7030,10 +7028,7 @@ mod tests {
             crate::core::config::OutputFormat::Plain,
         );
 
-        let images = result
-            .images
-            .as_ref()
-            .expect("image extraction is enabled, so images must be populated");
+        let images = &result.images;
         let page_numbers: Vec<Option<u32>> = images.iter().map(|image| image.page_number).collect();
         assert_eq!(
             page_numbers,
@@ -7239,7 +7234,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let pages = result.pages.expect("pages requested");
+        let pages = result.pages;
         assert!(
             pages[0].content.contains("Let $\\alpha$b hold."),
             "{:?}",
@@ -7298,7 +7293,7 @@ mod tests {
                 "a description of punctuation only holds no text: {format:?}: {content:?}"
             );
             if matches!(format, F::Plain) {
-                let pages = result.pages.expect("pages requested");
+                let pages = result.pages;
                 assert!(pages[0].content.contains("Flow from intake to review"), "{pages:?}");
             }
         }
@@ -7553,7 +7548,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let pages = result.pages.as_ref().unwrap();
+        let pages = &result.pages;
         assert_eq!(pages.len(), 1);
         assert_eq!(pages[0].tables.len(), 1);
         assert_eq!(
@@ -7963,7 +7958,7 @@ mod tests {
             .unwrap();
         let result =
             crate::extraction::derive::derive_extraction_result(result, true, crate::core::config::OutputFormat::Plain);
-        let page = &result.pages.as_ref().expect("page content")[0].content;
+        let page = &result.pages[0].content;
         assert!(page.starts_with("Body text.[^1][^2]\n\ncell\n\n[^3]"), "{page:?}");
         assert!(page.contains("[^1]: Note B."), "{page:?}");
         assert!(page.contains("[^2]: THE ENDNOTE"), "{page:?}");
@@ -7992,12 +7987,12 @@ mod tests {
             .unwrap();
         let result =
             crate::extraction::derive::derive_extraction_result(result, true, crate::core::config::OutputFormat::Plain);
-        let pages = result.pages.expect("page content");
+        let pages = result.pages;
         assert_eq!(pages.len(), 3);
         assert!(pages[0].content.starts_with("Body[^1]"), "{pages:?}");
         assert!(pages[0].content.contains("[^1]: Note A."), "{pages:?}");
         assert!(pages[1..].iter().all(|page| page.content.is_empty()), "{pages:?}");
-        let boundaries = result.metadata.pages.unwrap().boundaries.unwrap();
+        let boundaries = result.metadata.pages.unwrap().boundaries;
         assert_eq!(boundaries.len(), 1);
         let boundary = &boundaries[0];
         assert_eq!(boundary.page_number, 1);
@@ -8016,7 +8011,7 @@ mod tests {
             .unwrap();
         let result =
             crate::extraction::derive::derive_extraction_result(result, true, crate::core::config::OutputFormat::Plain);
-        result.pages.as_ref().expect("page content")[0].content.clone()
+        result.pages[0].content.clone()
     }
 
     /// Footnote 1 and endnote 1 share a Word id; in page content they must not share a label.

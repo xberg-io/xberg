@@ -576,12 +576,12 @@ mod tests {
     fn two_line_primary() -> ExtractedDocument {
         let mut doc = ExtractedDocument {
             content: "a\nb\n".to_string(),
-            ocr_elements: Some(vec![
+            ocr_elements: vec![
                 tesseract_element("a", OcrElementLevel::Line, rectangle(0, 0, 10, 2)),
                 tesseract_element("a", OcrElementLevel::Word, rectangle(0, 0, 4, 2)),
                 tesseract_element("b", OcrElementLevel::Line, rectangle(0, 5, 10, 2)),
                 tesseract_element("b", OcrElementLevel::Word, rectangle(0, 5, 4, 2)),
-            ]),
+            ],
             ..Default::default()
         };
         doc.metadata.format = Some(FormatMetadata::Ocr(OcrMetadata {

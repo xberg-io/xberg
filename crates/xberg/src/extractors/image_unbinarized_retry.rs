@@ -87,10 +87,7 @@ pub(super) fn applies(
         && config.effective_tessdata_model() == crate::core::config::ocr::TessdataModel::Fast
         && config.preprocessing.is_none()
         && matches!(format, "markdown" | "text")
-        && primary
-            .ocr_elements
-            .as_ref()
-            .is_some_and(|elements| has_word_elements(elements))
+        && has_word_elements(&primary.ocr_elements)
 }
 
 fn has_word_elements(elements: &[OcrElement]) -> bool {
@@ -1501,16 +1498,23 @@ fn keeps_first_read(config: &OcrConfig) -> bool {
     keep
 }
 
+/// Whether the page was turned before it was read. There the second read of a number is wrong far more often
+/// than the first (19 of 20 on a scanned table turned by a quarter), so only its missing words count.
+fn was_turned(primary: &ExtractedDocument) -> bool {
+    primary
+        .metadata
+        .additional
+        .get(crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY)
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+}
+
 /// Merge the candidate's words that the primary read lacks into `primary`. Returns whether any
 /// word was added; when it returns false `primary` is unchanged. With `keep_first` a changed `primary`
 /// holds a copy of itself as it was.
 fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument, keep_first: bool) -> bool {
-    let Some(primary_elements) = primary.ocr_elements.as_deref() else {
-        return false;
-    };
-    let Some(candidate_elements) = candidate.ocr_elements.as_deref() else {
-        return false;
-    };
+    let primary_elements = primary.ocr_elements.as_slice();
+    let candidate_elements = candidate.ocr_elements.as_slice();
     let primary_lines = build_lines(primary_elements, false);
     let candidate_lines = build_lines(candidate_elements, true);
     if primary_lines.is_empty() || candidate_lines.is_empty() {
@@ -1561,6 +1565,9 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument, keep_fi
         }
     }
     merge_replacements(&primary_lines, &table_cells, &mut changes, replacements);
+    if was_turned(primary) {
+        second_readings.clear();
+    }
     place_second_readings(
         &primary_lines,
         &table_cells,

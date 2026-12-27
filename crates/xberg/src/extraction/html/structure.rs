@@ -7,15 +7,100 @@
 
 use ahash::AHashMap;
 
-use super::{decode_attribute, named_entity_char};
+use super::{decode_attribute, is_void_element, named_entity_char};
 use crate::cancellation::CancellationToken;
 use crate::extractors::security::SecurityLimits;
 use crate::types::TableCellAnnotation;
 use crate::types::builder::{self, DocumentStructureBuilder};
 use crate::types::document_structure::{AnnotationKind, DocumentStructure, NodeIndex, TextAnnotation};
+use crate::types::internal::INLINE_IMAGE_MARK;
 
+/// Nesting depth, `data-as` and pictures that stand in a line.
+mod lines;
+/// What `ConversionOptions` change in the walk.
+#[cfg_attr(not(feature = "office"), allow(dead_code))]
+mod selection;
 /// `<tag>` open/close dispatch, split out to keep this file under the line-count limit.
 mod tag_handlers;
+
+use selection::ContentSelection;
+
+/// The `RawBlock` format that stands for a thematic break, which `DocumentStructure` has no node
+/// for. Only [`build_document_structure_for_tree`] writes it.
+#[cfg(feature = "office")]
+pub(crate) const THEMATIC_BREAK_FORMAT: &str = "xberg.thematic-break";
+
+#[cfg(not(feature = "office"))]
+use lines::InlineLine;
+#[cfg(feature = "office")]
+pub(crate) use lines::{InlineLine, resolve_address};
+
+/// What an element tree asks of the walk beyond the default.
+#[cfg(feature = "office")]
+pub(crate) struct TreeOptions<'a> {
+    /// Leave out the elements that a conversion under these options would not write.
+    pub selection: Option<&'a html_to_markdown_rs::ConversionOptions>,
+    /// Keep what Markdown and Djot write: rules, task checkboxes, heading formatting and picture
+    /// titles.
+    pub markup: bool,
+    /// Write equations in the text they stand in, as `$...$`.
+    pub inline_math: bool,
+}
+
+/// The walk of a page for an element tree.
+#[cfg(feature = "office")]
+pub(crate) struct TreeWalk {
+    pub structure: DocumentStructure,
+    pub cell_marks: CellMarks,
+    /// The LaTeX of each equation written into text, in document order.
+    pub inline_formulas: Vec<String>,
+    /// Whether `selection` left anything out.
+    pub excluded: bool,
+    /// The depth limit, when the page nests past it and only the text below it was kept.
+    pub depth_limit: Option<usize>,
+    /// The address that pictures are resolved against.
+    pub base_url: Option<url::Url>,
+    /// The paragraphs and list items that hold pictures in their line.
+    pub inline_lines: Vec<InlineLine>,
+}
+
+/// The structure and cell formatting of `html`, walked under `options`.
+#[cfg(feature = "office")]
+pub(crate) fn build_document_structure_for_tree(
+    html: &str,
+    limits: &SecurityLimits,
+    cancel: Option<&CancellationToken>,
+    options: &TreeOptions<'_>,
+) -> TreeWalk {
+    let mut builder = DocumentStructureBuilder::new().source_format("html");
+    let mut walker = HtmlWalker::new(html, &mut builder);
+    walker.limits = limits.clone();
+    walker.cancel = cancel.cloned();
+    walker.selection = options.selection.map(ContentSelection::new);
+    walker.markup = options.markup;
+    walker.inline_math = options.inline_math;
+    walker.inline_images = true;
+    walker.base_url = walker
+        .selection
+        .as_ref()
+        .and_then(|selection| selection.base_url().cloned());
+    walker.walk();
+    let cell_marks = std::mem::take(&mut walker.cell_marks);
+    let inline_formulas = std::mem::take(&mut walker.inline_formulas);
+    let excluded = walker.excluded;
+    let depth_limit = walker.depth_limit;
+    let base_url = walker.base_url.take();
+    let inline_lines = std::mem::take(&mut walker.inline_lines);
+    TreeWalk {
+        structure: builder.build(),
+        cell_marks,
+        inline_formulas,
+        excluded,
+        depth_limit,
+        base_url,
+        inline_lines,
+    }
+}
 
 /// The inline formatting of table cells, which a `GridCell` cannot hold: for each table node
 /// that has any, one list per cell in the order of the grid's cells.
@@ -59,6 +144,7 @@ pub(crate) fn build_document_structure_within(
 /// Build a `DocumentStructure` and the formatting of its table cells from raw HTML. A table whose
 /// spans imply more than `limits.max_table_cells` cells keeps its text and drops the spans.
 /// Equations are converted under `limits` and are left out once `cancel` is cancelled.
+#[cfg(any(feature = "email", test))]
 pub(crate) fn build_document_structure_with_cells(
     html: &str,
     limits: &SecurityLimits,
@@ -229,6 +315,7 @@ struct DefListContext {
 #[derive(Debug)]
 struct FigureContext {
     img_alt: Option<String>,
+    img_title: Option<String>,
     img_src: Option<String>,
     img_width: Option<String>,
     img_height: Option<String>,
@@ -276,10 +363,45 @@ struct HtmlWalker<'a, 'b> {
     head_end: Option<usize>,
 
     pending_classes: Option<String>,
+    selection: Option<ContentSelection>,
+    #[cfg_attr(not(feature = "office"), allow(dead_code))]
+    excluded: bool,
+    markup: bool,
+    inline_math: bool,
+    #[cfg_attr(not(feature = "office"), allow(dead_code))]
+    inline_formulas: Vec<String>,
+    /// Whether `<body>` is open, and how many `<article>`, `<section>` and `<main>` are: a
+    /// `<header>` in the body and outside all three is the page's own.
+    in_body: bool,
+    sectioning_depth: usize,
+    /// The checkbox of the open list item.
+    task: Option<bool>,
     limits: SecurityLimits,
     /// Read by the equation conversion only.
     #[cfg_attr(not(feature = "office"), allow(dead_code))]
     cancel: Option<CancellationToken>,
+
+    /// Each open element whose content is walked: its name as written and as handled.
+    open_elements: Vec<(String, String)>,
+    #[cfg_attr(not(feature = "office"), allow(dead_code))]
+    depth_limit: Option<usize>,
+    base_url: Option<url::Url>,
+    /// Whether a `<base href>` has been read; only the first one counts.
+    base_read: bool,
+    /// Whether a picture keeps its place in the line it stands in.
+    inline_images: bool,
+    paragraph_images: Vec<lines::PendingImage>,
+    item_images: Vec<lines::PendingImage>,
+    /// Pictures of the open heading, written after it.
+    heading_images: Vec<lines::PendingImage>,
+    in_heading: bool,
+    #[cfg_attr(not(feature = "office"), allow(dead_code))]
+    inline_lines: Vec<InlineLine>,
+    /// Set once a `<math>` start tag has no end outside its quoted values, so that the rest of the
+    /// page is not searched again.
+    unbalanced_quote: bool,
+    /// The bytes read so far to find where hidden elements end.
+    hidden_searched: usize,
 }
 
 impl<'a, 'b> HtmlWalker<'a, 'b> {
@@ -311,8 +433,28 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             missing_close_tags: Vec::new(),
             head_end: None,
             pending_classes: None,
+            selection: None,
+            excluded: false,
+            markup: false,
+            inline_math: false,
+            inline_formulas: Vec::new(),
+            in_body: false,
+            sectioning_depth: 0,
+            task: None,
             limits: SecurityLimits::default(),
             cancel: None,
+            open_elements: Vec::new(),
+            depth_limit: None,
+            base_url: None,
+            base_read: false,
+            inline_images: false,
+            paragraph_images: Vec::new(),
+            item_images: Vec::new(),
+            heading_images: Vec::new(),
+            in_heading: false,
+            inline_lines: Vec::new(),
+            unbalanced_quote: false,
+            hidden_searched: 0,
         }
     }
 
@@ -334,6 +476,7 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             }
         }
         self.flush_paragraph();
+        self.flush_heading_images();
     }
 
     fn handle_text(&mut self) {
@@ -342,36 +485,44 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             self.pos += 1;
         }
         let raw = &self.src[start..self.pos];
-        let decoded = decode_entities(raw);
+        let mut decoded = decode_entities(raw);
+        // The page's own text cannot stand for a picture. ~keep
+        if self.inline_images && decoded.contains(INLINE_IMAGE_MARK) {
+            decoded = decoded.replace(INLINE_IMAGE_MARK, "");
+        }
+        self.push_decoded(&decoded);
+    }
 
+    /// Add `decoded` to whichever text is being read.
+    fn push_decoded(&mut self, decoded: &str) {
         if let Some(ref mut table) = self.table {
             // A cell's whitespace is collapsed when it closes. These stand-ins keep the lines and
             // indentation of code, each one byte so that annotation offsets hold.
             if self.in_pre {
                 table.push_text(&decoded.replace('\n', "\x01").replace(' ', "\x02").replace('\t', "\x03"));
             } else {
-                table.push_text(&decoded);
+                table.push_text(decoded);
             }
             return;
         }
 
         if let Some(ref mut pre) = self.pre_block {
-            pre.text.push_str(&decoded);
+            pre.text.push_str(decoded);
             return;
         }
 
         if self.in_list_item {
-            self.list_item_text.push_str(&decoded);
+            self.list_item_text.push_str(decoded);
             return;
         }
 
         if self.in_dt {
-            self.dt_text.push_str(&decoded);
+            self.dt_text.push_str(decoded);
             return;
         }
 
         if self.in_dd {
-            self.dd_text.push_str(&decoded);
+            self.dd_text.push_str(decoded);
             return;
         }
 
@@ -379,16 +530,16 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             && fig.in_caption
         {
             let cap = fig.caption.get_or_insert_with(String::new);
-            cap.push_str(&decoded);
+            cap.push_str(decoded);
             return;
         }
 
-        self.text_buf.push_str(&decoded);
+        self.text_buf.push_str(decoded);
     }
 
     fn handle_tag(&mut self) {
         let tag_start = self.pos;
-        let Some(end) = self.src[self.pos..].find('>') else {
+        let Some(end) = self.find_tag_end() else {
             self.pos = self.src.len();
             return;
         };
@@ -405,14 +556,147 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         let content = content.trim_end_matches('/').trim();
 
         let (tag_name, attrs_str) = split_tag_name(content);
-        let tag_lower = tag_name.to_ascii_lowercase();
+        let written = tag_name.to_ascii_lowercase();
+        let tag_lower = self.effective_name(&written, attrs_str, is_closing);
+
+        let is_self_closing = tag_content.ends_with('/');
+        if !is_closing && self.leaves_out(&tag_lower, &written, attrs_str, is_self_closing) {
+            return;
+        }
+        if !is_closing && self.flattens(&tag_lower, &written, is_self_closing) {
+            return;
+        }
+        match tag_lower.as_str() {
+            "body" => self.in_body = !is_closing,
+            "article" | "section" | "main" if is_closing => {
+                self.sectioning_depth = self.sectioning_depth.saturating_sub(1);
+            }
+            "article" | "section" | "main" if !is_self_closing => self.sectioning_depth += 1,
+            "base" if !is_closing => self.read_base(attrs_str),
+            _ => {}
+        }
+        if !is_closing && self.preserve(&tag_lower, &written, is_self_closing, tag_start) {
+            return;
+        }
+        let content_start = self.pos;
+        self.dispatch(&tag_lower, attrs_str, is_closing, is_self_closing, tag_start);
+        // A handler that read past the end tag leaves no element open. ~keep
+        if !is_closing && !is_self_closing && self.pos == content_start {
+            self.open_element(written, tag_lower);
+        }
+    }
+
+    fn dispatch(&mut self, tag: &str, attrs: &str, is_closing: bool, is_self_closing: bool, tag_start: usize) {
+        // The tags that only end a paragraph still do when they are stripped. ~keep
+        if self.selection.as_ref().is_some_and(|selection| selection.strips(tag))
+            && !matches!(
+                tag,
+                "div" | "section" | "article" | "main" | "aside" | "header" | "footer" | "nav" | "details" | "summary"
+            )
+        {
+            return;
+        }
 
         if is_closing {
-            self.handle_close_tag(&tag_lower, tag_start);
+            self.handle_close_tag(tag, tag_start);
         } else {
-            let is_self_closing = tag_content.ends_with('/');
-            self.handle_open_tag(&tag_lower, attrs_str, is_self_closing);
+            self.handle_open_tag(tag, attrs, is_self_closing);
         }
+    }
+
+    /// Skip the element whose start tag was just read when the selection leaves it out. `written`
+    /// is its name in the source, which its end tag repeats.
+    fn leaves_out(&mut self, tag: &str, written: &str, attrs: &str, is_self_closing: bool) -> bool {
+        let page_header = self.in_body && self.sectioning_depth == 0;
+        let Some(selection) = self.selection.as_ref() else {
+            return false;
+        };
+        let has_content = !is_self_closing && !is_void_element(written);
+        let rest = &self.src[self.pos..];
+        let dropped =
+            selection.drops(tag, attrs, page_header) || (self.in_head && matches!(tag, "template" | "noscript"));
+        // A hidden element that never ends loses its start tag only, as in the conversion. Each
+        // such element is searched to the end of the page, so the searches are bounded. ~keep
+        let search_limit = self.src.len().saturating_mul(HIDDEN_SEARCH_PASSES);
+        let searched = &mut self.hidden_searched;
+        let mut found = None;
+        let mut hidden_end = || {
+            *found.get_or_insert_with(|| {
+                if !has_content || *searched > search_limit {
+                    return 0;
+                }
+                let end = closing_end(rest, written);
+                *searched = searched.saturating_add(end.unwrap_or(rest.len()));
+                end.unwrap_or(0)
+            })
+        };
+        if !dropped && !selection.hides(tag, attrs, || &rest[..hidden_end()]) {
+            return false;
+        }
+        let skipped = if dropped && has_content {
+            element_end(rest, written)
+        } else {
+            hidden_end()
+        };
+        self.excluded = true;
+        self.pos += skipped;
+        true
+    }
+
+    /// Keep a preserved element as the HTML it is: in the text of a code block or code span, as raw
+    /// inline HTML in a list item or table cell, or as a block of its own.
+    fn preserve(&mut self, tag: &str, written: &str, is_self_closing: bool, tag_start: usize) -> bool {
+        if !self.markup
+            || !self
+                .selection
+                .as_ref()
+                .is_some_and(|selection| selection.preserves(tag))
+        {
+            return false;
+        }
+        let code_block = self.pre_block.is_some() && self.table.is_none();
+        let code_span = self
+            .inline_target()
+            .0
+            .iter()
+            .any(|span| matches!(span.kind, InlineKind::Code));
+        // The `<code>` of a `<pre>` delimits the block and is not part of its text. ~keep
+        if code_block && tag == "code" {
+            return false;
+        }
+        let inline = !code_block && !code_span && self.table.as_ref().map_or(self.in_list_item, |table| table.in_cell);
+        if !code_block && !code_span && !inline {
+            if self.table.is_some() {
+                return false;
+            }
+            self.flush_paragraph();
+        }
+        if !is_self_closing && !is_void_element(written) {
+            self.pos += element_end(&self.src[self.pos..], written);
+        }
+        let src: &'a str = self.src;
+        let html = &src[tag_start..self.pos];
+        if code_block {
+            if let Some(pre) = self.pre_block.as_mut() {
+                pre.text.push_str(html);
+            }
+        } else if code_span {
+            self.push_decoded(html);
+        } else if inline {
+            let start = self.inline_target().2;
+            self.push_decoded(html);
+            let (_, annotations, end) = self.inline_target();
+            if end > start {
+                annotations.push(TextAnnotation {
+                    start,
+                    end,
+                    kind: crate::types::internal::raw_inline_annotation(),
+                });
+            }
+        } else {
+            self.builder.push_raw_block("html", html, None);
+        }
+        true
     }
 
     /// Build a `TableGrid` from accumulated rows with colspan/rowspan support.
@@ -585,14 +869,19 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
     fn flush_paragraph(&mut self) {
         let mut annotations = std::mem::take(&mut self.annotations);
         let text = normalize_annotated_whitespace(&self.text_buf, &mut annotations);
-        if !text.is_empty() {
-            let idx = self.builder.push_paragraph(&text, annotations, None, None);
+        let images = std::mem::take(&mut self.paragraph_images);
+        let line = lines::Line::read(text, annotations, images);
+        let mut paragraph = None;
+        if !line.text.is_empty() {
+            let idx = self.builder.push_paragraph(&line.text, line.annotations, None, None);
             if let Some(classes) = self.pending_classes.take() {
                 let mut attrs = AHashMap::new();
                 attrs.insert("class".to_string(), classes);
                 self.builder.set_attributes(idx, attrs);
             }
+            paragraph = Some(idx);
         }
+        self.push_line_images(paragraph, line.marked, line.images);
         self.text_buf.clear();
         self.inline_stack.clear();
     }
@@ -644,14 +933,33 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         self.in_list_item = false;
         let mut annotations = std::mem::take(&mut self.annotations);
         let text = normalize_annotated_whitespace(&self.list_item_text, &mut annotations);
-        if !text.is_empty()
+        let task = self.task.take();
+        let images = std::mem::take(&mut self.item_images);
+        let line = lines::Line::read(text, annotations, images);
+        let mut element = None;
+        if (!line.text.is_empty() || !line.images.is_empty())
             && let Some(list_idx) = self.list_stack.last().map(|ctx| ctx.node_idx)
         {
-            let item_idx = self.builder.push_list_item(list_idx, &text, annotations, None);
+            let item_idx = self
+                .builder
+                .push_list_item(list_idx, &line.text, line.annotations, None);
+            element = Some(item_idx);
+            if let Some(checked) = task {
+                let state = if checked { "checked" } else { "unchecked" };
+                let attributes = AHashMap::from_iter([(
+                    crate::types::internal::TASK_STATE_ATTRIBUTE.to_string(),
+                    state.to_string(),
+                )]);
+                self.builder.set_attributes(item_idx, attributes);
+            }
             if let Some(ctx) = self.list_stack.last_mut() {
                 ctx.last_item_idx = Some(item_idx);
             }
+        } else if self.inline_images && !line.text.is_empty() {
+            // An item outside a list, such as one `data-as` names, keeps its text. ~keep
+            element = Some(self.builder.push_paragraph(&line.text, line.annotations, None, None));
         }
+        self.push_line_images(element, line.marked, line.images);
         self.list_item_text.clear();
         self.inline_stack.clear();
     }
@@ -680,6 +988,50 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
     }
 }
 
+/// The offset in `html`, which follows a start tag of `tag`, just past the end tag that closes it,
+/// or `html.len()` when none does.
+fn element_end(html: &str, tag: &str) -> usize {
+    closing_end(html, tag).unwrap_or(html.len())
+}
+
+/// How many times the length of a page may be read to find where its hidden elements end.
+const HIDDEN_SEARCH_PASSES: usize = 8;
+
+/// [`element_end`], or `None` when no end tag closes the element.
+fn closing_end(html: &str, tag: &str) -> Option<usize> {
+    let mut depth = 1usize;
+    let mut from = 0;
+    while let Some(offset) = html[from..].find('<') {
+        let start = from + offset;
+        if html[start..].starts_with("<!--") {
+            let Some(end) = html[start..].find("-->") else {
+                break;
+            };
+            from = start + end + 3;
+            continue;
+        }
+        let Some(end) = html[start..].find('>') else {
+            break;
+        };
+        let raw = &html[start + 1..start + end];
+        from = start + end + 1;
+        let closing = raw.starts_with('/');
+        let content = raw.strip_prefix('/').unwrap_or(raw).trim_end_matches('/').trim();
+        if !split_tag_name(content).0.eq_ignore_ascii_case(tag) {
+            continue;
+        }
+        if closing {
+            depth -= 1;
+            if depth == 0 {
+                return Some(from);
+            }
+        } else if !raw.ends_with('/') {
+            depth += 1;
+        }
+    }
+    None
+}
+
 /// Split a tag body into (name, rest-of-attributes).
 /// Convert a raw `<math>...</math>` XHTML subtree to LaTeX via the shared
 /// MathML converter (`crate::extraction::mathml`, gated by the `office`
@@ -692,7 +1044,9 @@ fn convert_math_subtree_to_latex(
     cancel: Option<&CancellationToken>,
 ) -> Option<String> {
     let mut budget = crate::extractors::security::SecurityBudget::from_limits(limits).with_cancel(cancel);
-    crate::extraction::mathml::convert_mathml_str_to_latex(raw_xml, &mut budget)
+    // XML knows none of the HTML entity names that XHTML equations use.
+    let raw_xml = crate::extractors::epub::expand_named_entities(raw_xml);
+    crate::extraction::mathml::convert_mathml_str_to_latex(&raw_xml, &mut budget)
         .ok()
         .filter(|latex| !latex.trim().is_empty())
 }
@@ -809,6 +1163,16 @@ fn push_decoded_entity(entity: &str, out: &mut String) {
     if let Some(ch) = named_entity_char(entity) {
         out.push(ch);
         return;
+    }
+    // XHTML may use any HTML entity name.
+    #[cfg(feature = "office")]
+    if !entity.starts_with('#') {
+        let reference = format!("&{entity};");
+        let decoded = html_escape::decode_html_entities(&reference);
+        if decoded != reference {
+            out.push_str(&decoded);
+            return;
+        }
     }
     push_numeric_entity_or_literal(entity, out);
 }

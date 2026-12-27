@@ -39,7 +39,7 @@ fn floating_picture_is_extracted_between_its_surrounding_paragraphs() {
         "{:?}",
         document.processing_warnings
     );
-    let images = document.images.as_deref().unwrap_or_default();
+    let images = document.images.as_slice();
     assert_eq!(images.len(), 1);
     assert_eq!(images[0].format, "png");
     assert!(images[0].data.starts_with(b"\x89PNG\r\n\x1a\n"));

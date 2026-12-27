@@ -184,10 +184,7 @@ async fn read_document(bytes: &[u8], config: &ExtractionConfig, expected_pages: 
     let document = helpers::extract_bytes_document(bytes, "application/pdf", config)
         .await
         .expect("extract the public excerpt");
-    assert_eq!(
-        document.pages.as_ref().expect("requested page text").len(),
-        expected_pages
-    );
+    assert_eq!(document.pages.len(), expected_pages);
     document
 }
 
@@ -196,8 +193,8 @@ fn page_tables_json(page: &xberg::types::PageContent) -> serde_json::Value {
 }
 
 fn assert_kept_native_page(actual: &xberg::ExtractedDocument, native: &xberg::ExtractedDocument, index: usize) {
-    let actual_page = &actual.pages.as_ref().unwrap()[index];
-    let native_page = &native.pages.as_ref().unwrap()[index];
+    let actual_page = &actual.pages[index];
+    let native_page = &native.pages[index];
     assert_eq!(native_page.content.split_whitespace().count(), SOURCE_WORDS);
     assert_eq!(actual_page.content, native_page.content);
     assert!(

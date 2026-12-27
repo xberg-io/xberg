@@ -34,7 +34,7 @@ fn paragraph(text: &str, annotations: Vec<TextAnnotation>) -> DerivedResult {
     builder.push_paragraph(text, annotations, None, None);
     let result = prepare(builder.build());
     assert_eq!(result.content, text);
-    assert!(result.pages.is_none());
+    assert!(result.pages.is_empty());
     result
 }
 
@@ -333,7 +333,7 @@ fn pages() -> DerivedResult {
     builder.push_paragraph("RIGHT Jane Doe and Jane Doe", vec![underline(24, 27)], Some(2), None);
     let result = prepare(builder.build());
     assert_eq!(result.content, "LEFT Jane Doe\n\nRIGHT Jane Doe and Jane Doe");
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages.len(), 2);
     assert_eq!(pages.iter().map(|page| page.page_number).collect::<Vec<_>>(), [1, 2]);
     let context = result.context.as_ref().unwrap();
@@ -345,7 +345,7 @@ fn pages() -> DerivedResult {
 #[tokio::test]
 async fn each_page_uses_only_its_own_plain_backup_and_original_selected_offsets() {
     let mut result = pages();
-    let original_pages = result.pages.as_ref().unwrap();
+    let original_pages = &result.pages;
     assert_eq!(visible(&original_pages[0].content), "LEFT Jane Doe");
     assert_eq!(visible(&original_pages[1].content), "RIGHT Jane Doe and Jane Doe");
     assert_eq!(
@@ -359,7 +359,7 @@ async fn each_page_uses_only_its_own_plain_backup_and_original_selected_offsets(
         .unwrap();
     let result = finish(result);
     assert_plain(&result, "LEFT [REDACTED]\n\nRIGHT [REDACTED] and [REDACTED]");
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages[0].content, "LEFT [REDACTED]\n");
     assert_eq!(pages[1].content, r"RIGHT \[REDACTED\] and \[REDACTED\]");
     let report = result.redaction_report.as_ref().unwrap();
@@ -539,7 +539,7 @@ fn source_code_block(text: &str) -> DerivedResult {
     assert_eq!(document.elements[0].text, text);
     let result = prepare(document);
     assert_eq!(result.content, text);
-    assert!(result.pages.is_none());
+    assert!(result.pages.is_empty());
     let markdown = result.formatted_content.as_ref().unwrap();
     let arena = comrak::Arena::new();
     let root = comrak::parse_document(&arena, markdown, &comrak::Options::default());

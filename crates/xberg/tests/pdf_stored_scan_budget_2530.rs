@@ -41,7 +41,7 @@ fn certified_stored_scan_recovers_source_words_under_the_default_ocr_budget() {
         helpers::extract_bytes_document_blocking(&bytes, "application/pdf", config).unwrap()
     };
     let result = run(&config);
-    let pages = result.pages.as_deref().expect("requested page output");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 9);
     // These literals are independently present on the matching pages of pdf/docling.pdf.
     // The constrained 146-DPI read loses them before the compressed-source retry.
@@ -90,7 +90,7 @@ fn certified_stored_scan_recovers_source_words_under_the_default_ocr_budget() {
     let mut explicit = config;
     explicit.ocr.as_mut().unwrap().tesseract_config = Some(TesseractConfig::default());
     let control = run(&explicit);
-    let control_pages = control.pages.as_ref().unwrap();
+    let control_pages = &control.pages;
     for index in [0, 1, 2, 3, 4, 5] {
         assert_eq!(
             pages[index].content, control_pages[index].content,
@@ -114,8 +114,6 @@ fn certified_stored_scan_recovers_source_words_under_the_default_ocr_budget() {
 fn assert_birgit_render_geometry(result: &xberg::ExtractedDocument) {
     let word = result
         .ocr_elements
-        .as_ref()
-        .unwrap()
         .iter()
         .find(|word| {
             word.page_number == 8 && word.level == OcrElementLevel::Word && word.text.eq_ignore_ascii_case("birgit")

@@ -135,7 +135,7 @@ fn backend_result(content: &str, tables: Vec<Table>) -> ExtractedDocument {
 fn derive_case(document: InternalDocument, expected_tables: usize) -> ExtractedDocument {
     let result = crate::extraction::derive::derive_extraction_result(document, true, OutputFormat::Markdown);
     assert_eq!(result.tables.len(), expected_tables);
-    let pages = result.pages.as_ref().expect("standalone image page");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].tables.len(), expected_tables);
     assert_eq!(
@@ -148,7 +148,7 @@ fn derive_case(document: InternalDocument, expected_tables: usize) -> ExtractedD
 
 fn assert_marker_count(result: &ExtractedDocument, marker: &str, expected: usize) {
     assert_eq!(result.content.matches(marker).count(), expected, "{}", result.content);
-    let page = &result.pages.as_ref().expect("standalone image page")[0];
+    let page = &result.pages[0];
     assert_eq!(page.content.matches(marker).count(), expected, "{}", page.content);
 }
 
@@ -217,7 +217,7 @@ async fn image_pipeline_uses_canonical_geometric_table_order() {
         serde_json::to_value(result.tables.iter().map(Arc::as_ref).collect::<Vec<_>>()).unwrap(),
         serde_json::to_value(&expected).unwrap()
     );
-    for content in [&result.content, &result.pages.as_ref().unwrap()[0].content] {
+    for content in [&result.content, &result.pages[0].content] {
         assert!(
             content.find("SECOND2144").unwrap() < content.find("ITEM2144").unwrap(),
             "{content}"
@@ -543,7 +543,7 @@ async fn image_pipeline_does_not_restore_rejected_table_payload() {
         1
     );
     assert!(
-        result.pages.is_none(),
+        result.pages.is_empty(),
         "a rejected standalone image has no accepted page content"
     );
 }

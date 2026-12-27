@@ -19,7 +19,7 @@ use std::hash::{Hash as _, Hasher as _};
 use std::sync::{Arc, LazyLock};
 
 use crate::XbergError;
-use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
+use crate::models::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 
 /// Default model used by [`count_tokens`] when no model is specified.
 ///
@@ -102,7 +102,7 @@ fn pretrained_revision(model: &str) -> Option<&'static str> {
 /// Whether the file a [`TokenizerSource::Pretrained`] load resolves is cached. Reads no network.
 #[cfg(all(feature = "chunking-tokenizers", not(target_arch = "wasm32")))]
 pub(crate) fn pretrained_cached(model: &str, cache_dir: Option<&std::path::Path>) -> crate::Result<bool> {
-    crate::model_download::hf_files_cached(model, &["tokenizer.json"], pretrained_revision(model), cache_dir)
+    crate::models::download::hf_files_cached(model, &["tokenizer.json"], pretrained_revision(model), cache_dir)
         .map_err(|e| XbergError::validation(format!("Failed to resolve tokenizer '{model}': {e}")))
 }
 
@@ -112,7 +112,7 @@ fn load_tokenizer(source: &TokenizerSource<'_>) -> crate::Result<tokenizers::Tok
         #[cfg(not(target_arch = "wasm32"))]
         TokenizerSource::Pretrained(model) => {
             let revision = pretrained_revision(model);
-            let path = crate::model_download::hf_resolve_file(model, "tokenizer.json", revision, None, None)
+            let path = crate::models::download::hf_resolve_file(model, "tokenizer.json", revision, None, None)
                 .map_err(|e| XbergError::validation(format!("Failed to resolve tokenizer '{model}': {e}")))?;
             tokenizers::Tokenizer::from_file(&path).map_err(|e| {
                 XbergError::validation(format!(
@@ -124,7 +124,7 @@ fn load_tokenizer(source: &TokenizerSource<'_>) -> crate::Result<tokenizers::Tok
         }
         #[cfg(not(target_arch = "wasm32"))]
         TokenizerSource::PretrainedRevision { model, revision } => {
-            let path = crate::model_download::hf_resolve_file(model, "tokenizer.json", Some(revision), None, None)
+            let path = crate::models::download::hf_resolve_file(model, "tokenizer.json", Some(revision), None, None)
                 .map_err(|e| {
                     XbergError::validation(format!("Failed to resolve tokenizer '{model}@{revision}': {e}"))
                 })?;

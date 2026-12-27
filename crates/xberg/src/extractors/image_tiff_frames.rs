@@ -37,8 +37,8 @@ pub(super) fn page_count_metadata(total: usize) -> PageStructure {
     PageStructure {
         total_count: u32::try_from(total).unwrap_or(u32::MAX),
         unit_type: PageUnitType::Page,
-        boundaries: None,
-        pages: None,
+        boundaries: Vec::new(),
+        pages: Vec::new(),
     }
 }
 

@@ -49,7 +49,7 @@ impl PostProcessor for Probe {
                 Ok(())
             }
             Action::MiddleDropPage => {
-                assert_eq!(result.pages.as_mut().unwrap().pop().unwrap().page_number, 1);
+                assert_eq!(result.pages.pop().unwrap().page_number, 1);
                 Ok(())
             }
             Action::Record => Ok(()),
@@ -257,7 +257,7 @@ async fn observed_formatted_edit_returns_redacted_current_literal_with_plain_fal
     assert_eq!(log.lock().as_slice(), [("rewrite".into(), "secret".into())]);
     assert_eq!(result.content, "unproved <u>[REDACTED]</u>");
     assert!(result.formatted_content.is_none());
-    assert_eq!(result.pages.as_ref().unwrap()[0].content, "<sup>[REDACTED]</sup>\n");
+    assert_eq!(result.pages[0].content, "<sup>[REDACTED]</sup>\n");
     assert_eq!(result.redaction_report.as_ref().unwrap().total_redacted, 2);
     assert!(
         result
@@ -365,7 +365,7 @@ async fn processor_that_drops_a_page_gets_an_actionable_redaction_error() {
     let mut result = document();
     let error = execute(&registry, &mut result).await.unwrap_err();
     assert_eq!(log.lock().as_slice(), [("drop-page".into(), "secret".into())]);
-    assert_eq!(result.pages.as_ref().unwrap().len(), 0);
+    assert_eq!(result.pages.len(), 0);
     assert!(result.redaction_report.is_none());
     let XbergError::Plugin { plugin_name, message } = error else {
         panic!("expected redaction to reject the changed page shape: {error}");
@@ -402,7 +402,7 @@ async fn content_edit_after_formatted_edit_clears_the_kept_literal_before_redact
     outcome.unwrap();
     assert_eq!(result.content, "updated [REDACTED]");
     assert!(result.formatted_content.is_none());
-    assert_eq!(result.pages.as_ref().unwrap()[0].content, "<sup>[REDACTED]</sup>\n");
+    assert_eq!(result.pages[0].content, "<sup>[REDACTED]</sup>\n");
     assert_eq!(result.redaction_report.as_ref().unwrap().total_redacted, 2);
     let (document, format) = result.into_output(OutputFormat::Markdown);
     assert_eq!(format, OutputFormat::Plain);

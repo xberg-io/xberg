@@ -267,7 +267,7 @@ async fn automatic_ocr_reads_a_repeated_native_image_once() {
         1,
         "one image XObject painted on three pages is one OCR read, not three"
     );
-    let pages = document.pages.as_deref().expect("page text requested");
+    let pages = &document.pages;
     assert_eq!(pages.len(), NATIVE_SENTENCES.len());
     for (page, native) in pages.iter().zip(NATIVE_SENTENCES) {
         assert!(
@@ -283,7 +283,7 @@ async fn automatic_ocr_reads_a_repeated_native_image_once() {
 async fn automatic_ocr_still_reads_a_scanned_page_in_a_mixed_document() {
     let document = extract(&mixed_bytes(), &config(OcrConfig::default())).await;
 
-    let pages = document.pages.as_deref().expect("page text requested");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 2);
     assert!(
         pages[0].content.contains("Native page keeps its extracted prose."),

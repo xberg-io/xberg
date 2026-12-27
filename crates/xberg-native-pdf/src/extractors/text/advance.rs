@@ -1368,7 +1368,7 @@ const MAX_GLYPH_CHARS: usize = 8;
 
 /// The decoded text of one glyph, held inline so the glyph path allocates nothing per glyph.
 struct GlyphText {
-    chars: SmallVec<[char; MAX_GLYPH_CHARS]>,
+    chars: SmallVec<char, MAX_GLYPH_CHARS>,
 }
 
 impl GlyphText {

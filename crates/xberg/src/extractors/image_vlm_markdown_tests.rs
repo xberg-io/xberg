@@ -213,7 +213,7 @@ async fn vlm_gfm_table_is_listed_on_its_page() {
     let document = extract(GFM_TABLE_PAGE, &OutputFormat::Markdown).await;
     let result = crate::extraction::derive::derive_extraction_result(document, true, OutputFormat::Markdown);
     assert_eq!(result.tables.len(), 1);
-    let pages = result.pages.as_ref().expect("standalone image page");
+    let pages = &result.pages;
     assert_eq!(pages[0].tables.len(), 1);
     assert_eq!(pages[0].tables[0].cells[0], ["Item", "For", "Against", "Decision"]);
 }
@@ -294,7 +294,7 @@ async fn vlm_html_table_is_on_page_one() {
     let document = extract(HTML_TABLE_PAGE, &OutputFormat::Markdown).await;
     let result = crate::extraction::derive::derive_extraction_result(document, true, OutputFormat::Markdown);
     assert_eq!(result.tables[0].page_number, 1);
-    assert_eq!(result.pages.as_ref().expect("page")[0].tables[0].page_number, 1);
+    assert_eq!(result.pages[0].tables[0].page_number, 1);
 }
 
 #[tokio::test]

@@ -89,7 +89,7 @@ async fn small_and_large_pdf_paths_preserve_native_text_and_page_limit() {
             panic!("expected one document");
         };
         assert_eq!(document.content.trim(), "Path source");
-        let [page] = document.pages.as_deref().unwrap() else {
+        let [page] = document.pages.as_slice() else {
             panic!("expected one page");
         };
         assert_eq!(page.content.trim(), "Path source");

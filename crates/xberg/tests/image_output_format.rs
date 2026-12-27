@@ -88,14 +88,8 @@ fn pdf_native_passthrough() {
     let result_default =
         extract_uri_document_blocking(&path, None, &config_default).expect("default extraction must succeed");
 
-    let images_native = result_native
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
-    let images_default = result_default
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
+    let images_native = &result_native.images;
+    let images_default = &result_default.images;
 
     assert!(
         !images_native.is_empty(),
@@ -129,10 +123,7 @@ fn pdf_force_png() {
     let config = config_with_output_format(ImageOutputFormat::Png);
     let result = extract_uri_document_blocking(&path, None, &config).expect("PNG extraction must succeed");
 
-    let images = result
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
+    let images = &result.images;
 
     assert!(
         !images.is_empty(),
@@ -171,10 +162,7 @@ fn pdf_force_jpeg() {
     let config = config_with_output_format(ImageOutputFormat::Jpeg { quality: 85 });
     let result = extract_uri_document_blocking(&path, None, &config).expect("JPEG extraction must succeed");
 
-    let images = result
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
+    let images = &result.images;
 
     assert!(
         !images.is_empty(),
@@ -213,10 +201,7 @@ fn pdf_force_webp() {
     let config = config_with_output_format(ImageOutputFormat::Webp { quality: 80 });
     let result = extract_uri_document_blocking(&path, None, &config).expect("WebP extraction must succeed");
 
-    let images = result
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
+    let images = &result.images;
 
     assert!(
         !images.is_empty(),
@@ -257,11 +242,11 @@ fn office_mixed_to_png() {
     let config = config_with_output_format(ImageOutputFormat::Png);
     let result = extract_uri_document_blocking(&path, None, &config).expect("DOCX PNG extraction must succeed");
 
-    let images = result
-        .images
-        .as_ref()
-        .filter(|v| !v.is_empty())
-        .expect("word_image_anchors.docx embeds two PNGs, so images must be extracted");
+    let images = &result.images;
+    assert!(
+        !images.is_empty(),
+        "word_image_anchors.docx embeds two PNGs, so images must be extracted"
+    );
 
     for img in images {
         let undecodable = result
@@ -327,10 +312,7 @@ fn image_extractor_jpeg_to_png() {
     let png_config = config_with_output_format(ImageOutputFormat::Png);
     let png_result = extract_uri_document_blocking(&path, None, &png_config).expect("PNG JPEG extraction must succeed");
 
-    let images = png_result
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
+    let images = &png_result.images;
 
     assert!(
         !images.is_empty(),
@@ -350,9 +332,8 @@ fn image_extractor_jpeg_to_png() {
         &img.data[..8.min(img.data.len())]
     );
 
-    if let Some(native_images) = native_result.images.as_ref()
-        && !native_images.is_empty()
-    {
+    if !native_result.images.is_empty() {
+        let native_images = &native_result.images;
         let native_img = &native_images[0];
         if let (Some(src_w), Some(src_h), Some(dst_w), Some(dst_h)) =
             (native_img.width, native_img.height, img.width, img.height)
@@ -411,10 +392,7 @@ fn ocr_runs_before_reencode() {
         "OCR must populate result.content even when output_format=Jpeg; got empty content"
     );
 
-    let images = result
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
+    let images = &result.images;
 
     assert!(
         !images.is_empty(),
@@ -461,14 +439,8 @@ fn quality_change_alters_byte_size() {
     let result_low =
         extract_uri_document_blocking(&path, None, &config_low).expect("low-quality JPEG extraction must succeed");
 
-    let images_high = result_high
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
-    let images_low = result_low
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
+    let images_high = &result_high.images;
+    let images_low = &result_low.images;
 
     assert!(
         !images_high.is_empty(),
@@ -539,14 +511,12 @@ fn unsupported_source_format_warns_and_preserves() {
         );
     }
 
-    if let Some(images) = result.images.as_ref() {
-        for img in images {
-            assert!(
-                !img.data.is_empty(),
-                "image at index {} must retain non-empty data even when re-encode was skipped",
-                img.image_index
-            );
-        }
+    for img in &result.images {
+        assert!(
+            !img.data.is_empty(),
+            "image at index {} must retain non-empty data even when re-encode was skipped",
+            img.image_index
+        );
     }
 }
 
@@ -568,10 +538,7 @@ fn heif_output() {
     let config = config_with_output_format(ImageOutputFormat::Heif { quality: 80 });
     let result = extract_uri_document_blocking(&path, None, &config).expect("HEIF extraction must succeed");
 
-    let images = result
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
+    let images = &result.images;
 
     assert!(
         !images.is_empty(),

@@ -101,7 +101,7 @@ struct StandardImageProbe {
     ))]
     color_type: ColorType,
     decoded_bytes: u64,
-    #[cfg(any(test, feature = "image-encode", all(feature = "heuristics", feature = "pdf")))]
+    #[cfg(any(feature = "image-encode", all(feature = "heuristics", feature = "pdf")))]
     orientation: image::metadata::Orientation,
 }
 
@@ -143,7 +143,7 @@ fn probe_standard_image_with_decoder_budget(
         .ok_or_else(|| XbergError::parsing("Could not determine image format".to_string()))?;
     reader.limits(image_decode_limits(decoder_budget));
     #[cfg_attr(
-        not(any(test, feature = "image-encode", all(feature = "heuristics", feature = "pdf"))),
+        not(any(feature = "image-encode", all(feature = "heuristics", feature = "pdf"))),
         allow(unused_mut)
     )]
     let mut decoder = reader.into_decoder().map_err(map_image_decode_error)?;
@@ -168,7 +168,7 @@ fn probe_standard_image_with_decoder_budget(
         color_type: decoder.color_type(),
         decoded_bytes,
         // A tag that cannot be read leaves the pixels as stored. ~keep
-        #[cfg(any(test, feature = "image-encode", all(feature = "heuristics", feature = "pdf")))]
+        #[cfg(any(feature = "image-encode", all(feature = "heuristics", feature = "pdf")))]
         orientation: decoder
             .orientation()
             .unwrap_or(image::metadata::Orientation::NoTransforms),
@@ -238,7 +238,7 @@ pub(crate) fn tiff_has_more_frames(bytes: &[u8]) -> bool {
 
 /// The image turned as its EXIF orientation says, for pixels that are encoded again and so lose
 /// the tag. `format` of `None` is read from the bytes.
-#[cfg(any(test, feature = "image-encode", all(feature = "heuristics", feature = "pdf")))]
+#[cfg(any(feature = "image-encode", all(feature = "heuristics", feature = "pdf")))]
 pub(crate) fn decode_upright_image(
     bytes: &[u8],
     limits: &SecurityLimits,

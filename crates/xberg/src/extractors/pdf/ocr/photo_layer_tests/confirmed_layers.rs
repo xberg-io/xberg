@@ -631,8 +631,7 @@ async fn should_keep_every_layer_word_of_a_page_the_language_check_sends_to_ocr(
 
     let page = result
         .pages
-        .as_ref()
-        .and_then(|pages| pages.first())
+        .first()
         .map(|page| page.content.clone())
         .unwrap_or_default();
     for (output, text) in [("content", &result.content), ("page", &page)] {

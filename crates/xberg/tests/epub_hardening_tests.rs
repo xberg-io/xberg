@@ -83,9 +83,6 @@ async fn extract(bytes: &[u8], config: &ExtractionConfig) -> InternalDocument {
 }
 
 fn plain_text(document: &InternalDocument) -> String {
-    if let Some(content) = &document.pre_rendered_content {
-        return content.clone();
-    }
     document
         .elements
         .iter()

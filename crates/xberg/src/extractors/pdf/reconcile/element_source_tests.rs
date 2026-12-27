@@ -135,6 +135,62 @@ fn should_replace_the_native_tables_only_of_pages_where_ocr_found_tables() {
     }
 }
 
+/// Specks at the edge of a scan can read as a table; the native tables elsewhere on the page stay.
+#[test]
+fn a_read_table_replaces_only_the_native_tables_whose_place_it_covers() {
+    let table = |cell: &str, y0: f64, y1: f64| crate::types::Table {
+        cells: vec![vec![cell.to_string()]],
+        page_number: 1,
+        bounding_box: Some(ocr_box(y0, y1)),
+        ..Default::default()
+    };
+    let tables_after = |read_table: crate::types::Table| {
+        let mut native = InternalDocument::new("pdf");
+        for (index, (cell, y0, y1)) in [("upper", 400.0, 700.0), ("lower", 50.0, 350.0)]
+            .into_iter()
+            .enumerate()
+        {
+            native.push_table(table(cell, y0, y1));
+            let table_index = index as u32;
+            native.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0));
+        }
+        let mut read = InternalDocument::new("pdf");
+        read.push_table(read_table);
+        read.push_element(InternalElement::text(ElementKind::Table { table_index: 0 }, "", 0).with_page(1));
+        let (doc, _, _) = select_pdf_document(
+            ExtractionMethod::Mixed,
+            "read",
+            "application/pdf",
+            Some(native),
+            None,
+            Some(&ahash::AHashMap::from([(1, "read".to_string())])),
+            Some(&ahash::AHashMap::from([(1, read)])),
+            None,
+            &crate::core::config::OutputFormat::Markdown,
+        );
+        let cells: Vec<String> = doc.tables.iter().map(|table| table.cells[0][0].clone()).collect();
+        let mut printed: Vec<String> = doc
+            .elements
+            .iter()
+            .filter_map(|element| match element.kind {
+                ElementKind::Table { table_index } => Some(cells[table_index as usize].clone()),
+                _ => None,
+            })
+            .collect();
+        printed.sort();
+        (cells.join(" "), printed.join(" "))
+    };
+    let expected = |tables: &str, printed: &str| (tables.to_string(), printed.to_string());
+    assert_eq!(
+        tables_after(table("specks", 720.0, 725.0)),
+        expected("upper lower specks", "lower specks upper")
+    );
+    assert_eq!(
+        tables_after(table("ocr", 395.0, 690.0)),
+        expected("lower ocr", "lower ocr")
+    );
+}
+
 #[test]
 fn should_tag_an_appended_form_field_paragraph_as_native() {
     let mut doc = InternalDocument::new("pdf");
@@ -215,6 +271,7 @@ fn should_match_each_table_against_the_text_of_its_own_read() {
                 source: ElementSource::Ocr,
             },
             &OcrRoutingState::default(),
+            &Default::default(),
         );
 
         let table_elements = selected
@@ -225,6 +282,155 @@ fn should_match_each_table_against_the_text_of_its_own_read() {
             .count();
         assert_eq!(table_elements, added, "every_table: {every_table}");
     }
+}
+
+#[test]
+fn should_print_the_native_table_of_the_one_page_of_a_mixed_document_that_ocr_read() {
+    use crate::core::config::OutputFormat;
+
+    for output_format in [OutputFormat::Markdown, OutputFormat::Plain] {
+        let mut doc = InternalDocument::new("pdf");
+        for (page, text) in [(1, "native words"), (2, WORDS)] {
+            doc.push_element(InternalElement::text(ElementKind::Paragraph, text, 0).with_page(page));
+        }
+        doc.elements[0].source = Some(ElementSource::Native);
+        doc.elements[1].source = Some(ElementSource::Ocr);
+        doc.push_table(crate::types::Table {
+            cells: vec![WORDS.split(' ').map(str::to_string).collect()],
+            page_number: 2,
+            ..Default::default()
+        });
+        let mut selected = SelectedDocument {
+            doc,
+            is_structured: true,
+            origin: PdfDocumentOrigin::Mixed,
+            backend_metadata: Default::default(),
+        };
+        let routing = OcrRoutingState {
+            results_map: Some(ahash::AHashMap::from([(2, WORDS.to_string())])),
+            ..Default::default()
+        };
+
+        attach_unrepresented_content(
+            &mut selected,
+            Vec::new(),
+            Vec::new(),
+            &Default::default(),
+            &ExtractionConfig {
+                output_format: output_format.clone(),
+                ..Default::default()
+            },
+            &OcrTables {
+                every_table: false,
+                pages: Default::default(),
+                source: ElementSource::Ocr,
+            },
+            &routing,
+            &Default::default(),
+        );
+
+        let printed: Vec<_> = selected
+            .doc
+            .elements
+            .iter()
+            .map(|element| (element.kind, element.text.as_str(), element.page))
+            .collect();
+        assert_eq!(
+            printed,
+            [
+                (ElementKind::Paragraph, "native words", Some(1)),
+                (ElementKind::Table { table_index: 0 }, "", Some(2)),
+            ],
+            "{output_format:?}"
+        );
+    }
+}
+
+#[test]
+fn should_not_inject_the_native_table_of_a_rejected_text_layer() {
+    let mut doc = InternalDocument::new("pdf");
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "read text", 0).with_page(2));
+    doc.push_table(crate::types::Table {
+        cells: vec![WORDS.split(' ').map(str::to_string).collect()],
+        page_number: 2,
+        ..Default::default()
+    });
+    let mut selected = SelectedDocument {
+        doc,
+        is_structured: false,
+        origin: PdfDocumentOrigin::Ocr,
+        backend_metadata: Default::default(),
+    };
+
+    attach_unrepresented_content(
+        &mut selected,
+        Vec::new(),
+        Vec::new(),
+        &Default::default(),
+        &ExtractionConfig::default(),
+        &OcrTables {
+            every_table: false,
+            pages: Default::default(),
+            source: ElementSource::Ocr,
+        },
+        &OcrRoutingState::default(),
+        &ahash::AHashSet::from([2]),
+    );
+
+    assert!(
+        selected
+            .doc
+            .elements
+            .iter()
+            .all(|element| !matches!(element.kind, ElementKind::Table { .. }))
+    );
+}
+
+#[test]
+fn should_not_print_the_native_table_of_a_page_whose_text_layer_was_rejected() {
+    let mut doc = InternalDocument::new("pdf");
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "native words", 0).with_page(1));
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, WORDS, 0).with_page(2));
+    doc.elements[0].source = Some(ElementSource::Native);
+    doc.elements[1].source = Some(ElementSource::Ocr);
+    doc.push_table(crate::types::Table {
+        cells: vec![WORDS.split(' ').map(str::to_string).collect()],
+        page_number: 2,
+        ..Default::default()
+    });
+    let mut selected = SelectedDocument {
+        doc,
+        is_structured: true,
+        origin: PdfDocumentOrigin::Mixed,
+        backend_metadata: Default::default(),
+    };
+    let routing = OcrRoutingState {
+        results_map: Some(ahash::AHashMap::from([(2, WORDS.to_string())])),
+        ..Default::default()
+    };
+
+    attach_unrepresented_content(
+        &mut selected,
+        Vec::new(),
+        Vec::new(),
+        &Default::default(),
+        &ExtractionConfig::default(),
+        &OcrTables {
+            every_table: false,
+            pages: Default::default(),
+            source: ElementSource::Ocr,
+        },
+        &routing,
+        &ahash::AHashSet::from([2]),
+    );
+
+    assert!(
+        selected
+            .doc
+            .elements
+            .iter()
+            .all(|element| !matches!(element.kind, ElementKind::Table { .. }))
+    );
 }
 
 /// The sources of the elements that hold text, with the text.

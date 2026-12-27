@@ -194,14 +194,14 @@ run_pdf_cases() {
     single_merged_title_accepts_overhang_at_exactly_the_upper_metric_allowance; do
     run_exact "$single_title::$single_title_case" --native-pdf --lib
   done
-  run_exact 'extractors::warnings::tests::nested_warning_scope_restores_the_outer_sink' --native-pdf --lib
-  run_exact 'extractors::warnings::tests::unwinding_restores_the_outer_warning_scope' --native-pdf --lib
-  run_exact 'extractors::warnings::tests::automatic_warning_outside_a_scope_is_not_retained' --native-pdf --lib
+  run_exact 'diagnostics::warnings::tests::nested_warning_scope_restores_the_outer_sink' --native-pdf --lib
+  run_exact 'diagnostics::warnings::tests::unwinding_restores_the_outer_warning_scope' --native-pdf --lib
+  run_exact 'diagnostics::warnings::tests::automatic_warning_outside_a_scope_is_not_retained' --native-pdf --lib
   run_exact explicit_global_warnings_round_trip_with_a_bounded_backlog --native-pdf --test extraction_api_regression
   run_exact shared_type0_font_replays_only_the_missing_tounicode_warning_once_per_document \
     --native-pdf --test extraction_api_regression
   run_exact concurrent_renderers_keep_their_own_dropped_glyph_warnings --native-pdf --test test_glyph_drop_reporting
-  run_exact 'extractors::warnings::tests::overlapping_warning_scopes_keep_each_threads_warnings' --native-pdf --lib
+  run_exact 'diagnostics::warnings::tests::overlapping_warning_scopes_keep_each_threads_warnings' --native-pdf --lib
   run_exact a_dropped_glyph_warns_on_every_page_it_paints --native-pdf --test test_glyph_drop_reporting
   run_exact 'rendering::text_rasterizer::tests::glyph_drop_warning_hides_font_and_preserves_details' --native-pdf --lib
   run_exact 'render_parity::fully_mapped_fonts_render_without_drop_warnings' --native-pdf --test test_decoder_characterization
@@ -519,7 +519,7 @@ run_office_page_cases() {
   done
   run_exact 'extractors::docx::tests::direct_docx_reads_from_the_only_foreign_blocking_worker_complete' --lib
   run_exact 'extractors::docx::tests::should_parse_inline_without_tokio_and_check_cancellation_before_parsing' --lib
-  run_exact 'extractors::docx::tests::should_resume_a_blocking_docx_worker_panic' --lib
+  run_exact 'extractors::docx::tests::should_return_an_error_when_a_blocking_docx_worker_panics' --lib
   run_exact 'extractors::docx::tests::should_report_docx_worker_shutdown_as_cancellation' --lib
   run_exact 'extractors::docx::tests::should_match_single_extraction_in_batch_mode' --lib
   run_exact 'extractors::excel::tests::a_plain_sheet_page_starts_with_its_sheet_name' --lib
@@ -528,7 +528,7 @@ run_office_page_cases() {
   run_exact 'extractors::excel::tests::direct_excel_reads_from_the_only_foreign_blocking_worker_complete' --lib
   run_exact 'extractors::excel::tests::single_and_batch_excel_outputs_match_for_bytes_and_paths' --lib
   run_exact 'extractors::excel::tests::cancelled_excel_worker_does_not_call_the_parser' --lib
-  run_exact 'extractors::excel::tests::single_excel_read_resumes_the_worker_panic' --lib
+  run_exact 'extractors::excel::tests::single_excel_read_returns_an_error_when_the_worker_panics' --lib
   run_exact 'extractors::excel::tests::pre_cancelled_excel_path_returns_cancellation_inline' --lib
   run_exact 'extractors::docx::tests::docx_queues_on_a_shared_worker_and_honors_typed_cancellation' --lib
   run_exact 'engine::extract_impl::tests::a_panicking_excel_read_leaves_sibling_batch_results_intact' --lib

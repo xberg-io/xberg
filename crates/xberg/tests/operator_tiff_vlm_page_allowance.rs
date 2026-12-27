@@ -335,11 +335,7 @@ fn skipped_pages(result: &ExtractedDocument) -> BTreeSet<usize> {
 }
 
 fn page_texts(result: &ExtractedDocument) -> Vec<String> {
-    result
-        .pages
-        .as_ref()
-        .map(|pages| pages.iter().map(|page| page.content.clone()).collect())
-        .unwrap_or_default()
+    result.pages.iter().map(|page| page.content.clone()).collect()
 }
 
 /// Rows of the operator route for a file of `n` frames and an allowance.
@@ -391,8 +387,10 @@ async fn operator_cell(rows: &mut Rows, n: usize, route: Route, allowance: usize
         && out
             .result
             .pages
-            .as_ref()
-            .is_some_and(|p| p.iter().enumerate().all(|(i, page)| page.page_number as usize == i + 1))
+            .iter()
+            .enumerate()
+            .all(|(i, page)| page.page_number as usize == i + 1)
+        && !out.result.pages.is_empty()
         && pages.iter().enumerate().all(|(i, text)| {
             (1..=n)
                 .filter(|j| *j != i + 1)

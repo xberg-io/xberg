@@ -139,6 +139,7 @@ fn meets_representation(matched: usize, total: usize) -> bool {
 /// Takes `tokens` out of `pool` when the pool holds at least
 /// `OCR_MERGE_POLICY.min_table_token_representation` of them, so two texts cannot claim the same tokens.
 /// Without verifiable tokens, preserve the original content. ~keep
+#[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
 pub(in crate::extractors::pdf) fn take_if_represented(
     tokens: ahash::AHashMap<String, usize>,
     pool: &mut ahash::AHashMap<String, usize>,
@@ -162,9 +163,12 @@ pub(in crate::extractors::pdf) fn take_if_represented(
     true
 }
 
+/// Appends an element for each table whose text the element stream lacks, when the document prints no table
+/// yet. The `withheld` tables get none: their text is known to print in the lines of a read. ~keep
 pub(in crate::extractors::pdf) fn inject_unrepresented_table_elements(
     doc: &mut InternalDocument,
     allow_injection: bool,
+    withheld: &ahash::AHashSet<u32>,
     table_source: impl Fn(&crate::types::Table) -> ElementSource,
 ) {
     if !allow_injection
@@ -185,7 +189,7 @@ pub(in crate::extractors::pdf) fn inject_unrepresented_table_elements(
     let unrepresented = (0..doc.tables.len() as u32)
         .filter(|table_index| {
             let table = &doc.tables[*table_index as usize];
-            !table_is_represented(table, table_source(table), &mut represented)
+            !withheld.contains(table_index) && !table_is_represented(table, table_source(table), &mut represented)
         })
         .collect::<Vec<_>>();
     for table_index in unrepresented {

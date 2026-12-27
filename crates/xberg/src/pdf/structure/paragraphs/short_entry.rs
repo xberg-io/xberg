@@ -135,20 +135,19 @@ pub(super) fn entries_not_continued(paragraphs: &[PdfParagraph], wrapped: &[Wrap
 
 /// How much wider than the line pitch of the paragraph below the gap above it must be, for a line
 /// over the gap to stand apart from it.
-const APART_PITCH_FACTOR: f32 = 1.4;
+pub(in crate::pdf::structure) const APART_PITCH_FACTOR: f32 = 1.4;
 /// How far right of the paragraph below, in font sizes, a line must start to be set apart: a
 /// first-line indent is narrower.
-const APART_INDENT_FONT_FACTOR: f32 = 5.0;
+pub(in crate::pdf::structure) const APART_INDENT_FONT_FACTOR: f32 = 5.0;
 /// Average advance of a character, in font sizes.
 const AVERAGE_CHAR_WIDTH_EM: f32 = 0.5;
 
 /// Whether `current` is one line set apart above the paragraph `next`, such as a title that is not
 /// marked as one, and not text that `next` goes on with.
 ///
-/// `next` opens with a capital, and the gap above it is clearly wider than its own line pitch. A
-/// line that goes on below ends where the next word does not fit and starts at the column's left
-/// edge or a first-line indent. This one starts far right of that edge, or leaves room for the
-/// first word of `next` (#5160).
+/// The gap above `next` is clearly wider than its own line pitch. A line that goes on below ends
+/// where the next word does not fit and starts at the column's left edge or a first-line indent.
+/// This one starts far right of that edge, or leaves room for the first word of `next` (#5160).
 pub(super) fn line_stands_apart(current: &PdfParagraph, next: &PdfParagraph) -> bool {
     let ([line], [first, second, ..]) = (current.lines.as_slice(), next.lines.as_slice()) else {
         return false;
@@ -178,8 +177,7 @@ pub(super) fn line_stands_apart(current: &PdfParagraph, next: &PdfParagraph) -> 
     let pitch = first_baseline - second_baseline;
     let size = next.dominant_font_size;
     let word_width = size * (AVERAGE_CHAR_WIDTH_EM * word.chars().count() as f32 + SHORT_OF_EDGE_FONT_FACTOR);
-    word.starts_with(char::is_uppercase)
-        && pitch > 0.0
+    pitch > 0.0
         && baseline - first_baseline >= pitch * APART_PITCH_FACTOR
         && (left - next_left >= size * APART_INDENT_FONT_FACTOR || right + word_width <= first_right.max(second_right))
 }

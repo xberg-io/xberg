@@ -2699,9 +2699,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DocumentRevision>? dco_decode_opt_list_document_revision(dynamic raw);
 
   @protected
-  List<ExtractedImage>? dco_decode_opt_list_extracted_image(dynamic raw);
-
-  @protected
   List<List<String>>? dco_decode_opt_list_list_String(dynamic raw);
 
   @protected
@@ -2723,15 +2720,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<OcrElement>? dco_decode_opt_list_ocr_element(dynamic raw);
-
-  @protected
-  List<PageBoundary>? dco_decode_opt_list_page_boundary(dynamic raw);
-
-  @protected
-  List<PageContent>? dco_decode_opt_list_page_content(dynamic raw);
-
-  @protected
-  List<PageInfo>? dco_decode_opt_list_page_info(dynamic raw);
 
   @protected
   List<Point2D>? dco_decode_opt_list_point_2_d(dynamic raw);
@@ -6302,11 +6290,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  List<ExtractedImage>? sse_decode_opt_list_extracted_image(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   List<List<String>>? sse_decode_opt_list_list_String(
     SseDeserializer deserializer,
   );
@@ -6340,19 +6323,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OcrElement>? sse_decode_opt_list_ocr_element(
     SseDeserializer deserializer,
   );
-
-  @protected
-  List<PageBoundary>? sse_decode_opt_list_page_boundary(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  List<PageContent>? sse_decode_opt_list_page_content(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  List<PageInfo>? sse_decode_opt_list_page_info(SseDeserializer deserializer);
 
   @protected
   List<Point2D>? sse_decode_opt_list_point_2_d(SseDeserializer deserializer);
@@ -10934,12 +10904,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_list_extracted_image(
-    List<ExtractedImage>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_opt_list_list_String(
     List<List<String>>? self,
     SseSerializer serializer,
@@ -10978,24 +10942,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_list_ocr_element(
     List<OcrElement>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_list_page_boundary(
-    List<PageBoundary>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_list_page_content(
-    List<PageContent>? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_list_page_info(
-    List<PageInfo>? self,
     SseSerializer serializer,
   );
 

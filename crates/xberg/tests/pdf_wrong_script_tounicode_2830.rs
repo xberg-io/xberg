@@ -188,7 +188,7 @@ fn a_wrong_mapped_page_with_a_correctly_mapped_english_footer_stays_native() {
 fn a_contradicted_page_is_read_next_to_a_scan_page() {
     let models = models();
     let result = extract(THEN_SCANNED, models.path());
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages.len(), 2);
     for phrase in PHRASES {
         assert!(
@@ -210,7 +210,7 @@ fn a_contradicted_page_is_read_next_to_a_scan_page() {
 fn a_document_of_wrong_script_pages_is_read_whole() {
     let models = models();
     let result = extract(TWO_WRONG_SCRIPTS, models.path());
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages.len(), 2);
     for page in pages {
         for phrase in PHRASES {

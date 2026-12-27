@@ -250,13 +250,18 @@ impl TesseractAPI {
     /// created from the result about to be replaced. The post-call probe keeps the flag equal to
     /// the native recognition state, including after an empty or failed recognition. The caller
     /// holds the handle lock.
-    fn with_lazy_recognition<T>(&self, handle: *mut c_void, get: impl FnOnce() -> Result<T>) -> Result<T> {
-        if !self.recognized.swap(true, Ordering::SeqCst) {
+    pub(crate) fn with_lazy_recognition<T>(&self, handle: *mut c_void, get: impl FnOnce() -> Result<T>) -> Result<T> {
+        let was_recognized = self.recognized.swap(true, Ordering::SeqCst);
+        if !was_recognized {
             self.results_epoch.fetch_add(1, Ordering::SeqCst);
         }
         let outcome = get();
-        self.recognized
-            .store(native_result_has_blocks(handle), Ordering::SeqCst);
+        let has_blocks = native_result_has_blocks(handle);
+        self.recognized.store(has_blocks, Ordering::SeqCst);
+        // The shim discards the results after a C++ exception, which ends their iterators. ~keep
+        if was_recognized && !has_blocks {
+            self.results_epoch.fetch_add(1, Ordering::SeqCst);
+        }
         outcome
     }
 
@@ -395,7 +400,11 @@ impl TesseractAPI {
             let _call = NativeCall::start().ok_or(TesseractError::OcrError)?;
             // SAFETY: The call only reads the engine's confidence accumulator.
             // The held handle lock keeps the engine live and unchanged for the call.
-            Ok(unsafe { TessBaseAPIMeanTextConf(*handle) })
+            match unsafe { TessBaseAPIMeanTextConf(*handle) } {
+                // The shim's answer for a C++ exception; real confidences are 0 to 100. ~keep
+                -1 => Err(TesseractError::OcrError),
+                confidence => Ok(confidence),
+            }
         })
     }
 
@@ -799,8 +808,19 @@ impl TesseractAPI {
         self.invalidate_results();
         // SAFETY: The engine is initialized; the call only resets its layout state.
         // The held handle lock keeps the engine live and unchanged for the call.
-        unsafe { TessBaseAPIInitForAnalysePage(*handle) };
-        Ok(())
+        #[cfg(all(feature = "build-tesseract", not(target_arch = "wasm32")))]
+        let result = unsafe { shim::xberg_tess_init_for_analyse_page(*handle) };
+        // SAFETY: Same contract as the shim call above.
+        #[cfg(not(all(feature = "build-tesseract", not(target_arch = "wasm32"))))]
+        let result = {
+            unsafe { TessBaseAPIInitForAnalysePage(*handle) };
+            0
+        };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(TesseractError::OcrError)
+        }
     }
     /// Gets the available languages as a vector of strings.
     ///
@@ -1044,17 +1064,37 @@ impl TesseractAPI {
         // validate_image_buffer checked that `image_data` holds `height` rows of
         // `bytes_per_line` bytes, each at least `width * bytes_per_pixel` wide. The
         // thresholder copies the buffer into its own PIX and keeps no pointer to it.
-        unsafe {
-            TessBaseAPISetImage(
+        #[cfg(all(feature = "build-tesseract", not(target_arch = "wasm32")))]
+        let result = unsafe {
+            shim::xberg_tess_set_image(
                 *handle,
                 image_data.as_ptr(),
                 width,
                 height,
                 bytes_per_pixel,
                 bytes_per_line,
-            );
+            )
+        };
+        // SAFETY: Same contract as the shim call above.
+        #[cfg(not(all(feature = "build-tesseract", not(target_arch = "wasm32"))))]
+        let result = {
+            unsafe {
+                TessBaseAPISetImage(
+                    *handle,
+                    image_data.as_ptr(),
+                    width,
+                    height,
+                    bytes_per_pixel,
+                    bytes_per_line,
+                );
+            }
+            0
+        };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(TesseractError::OcrError)
         }
-        Ok(())
     }
 
     /// Sets a Leptonica image for OCR processing.
@@ -1067,8 +1107,19 @@ impl TesseractAPI {
         self.invalidate_results();
         // SAFETY: `pix` borrows a live, independently owned PIX for the whole call, and the held
         // handle lock keeps the engine live and unchanged.
-        unsafe { TessBaseAPISetImage2(*handle, pix.as_ptr()) };
-        Ok(())
+        #[cfg(all(feature = "build-tesseract", not(target_arch = "wasm32")))]
+        let result = unsafe { shim::xberg_tess_set_image_2(*handle, pix.as_ptr()) };
+        // SAFETY: Same contract as the shim call above.
+        #[cfg(not(all(feature = "build-tesseract", not(target_arch = "wasm32"))))]
+        let result = {
+            unsafe { TessBaseAPISetImage2(*handle, pix.as_ptr()) };
+            0
+        };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(TesseractError::OcrError)
+        }
     }
 
     /// Sets the source resolution for the image.
@@ -1470,6 +1521,7 @@ fn ensure_tesseract_cleanup_registered() {
 
 #[cfg(any(feature = "build-tesseract", feature = "build-tesseract-wasm"))]
 ffi_extern! {
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIMeanTextConf")]
     fn TessBaseAPIMeanTextConf(handle: *mut c_void) -> c_int;
     fn TessBaseAPISetVariable(handle: *mut c_void, name: *const c_char, value: *const c_char) -> c_int;
     fn TessBaseAPIGetStringVariable(handle: *mut c_void, name: *const c_char) -> *const c_char;
@@ -1485,8 +1537,11 @@ ffi_extern! {
     #[cfg(any(target_arch = "wasm32", not(feature = "build-tesseract")))]
     fn TessBaseAPIGetHOCRText(handle: *mut c_void, page: c_int) -> *mut c_char;
 
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIGetTsvText")]
     fn TessBaseAPIGetTsvText(handle: *mut c_void, page: c_int) -> *mut c_char;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIAllWordConfidences")]
     fn TessBaseAPIAllWordConfidences(handle: *mut c_void) -> *const c_int;
+
     #[cfg(any(target_arch = "wasm32", not(feature = "build-tesseract")))]
     fn TessBaseAPIDetectOrientationScript(
         handle: *mut c_void,
@@ -1497,6 +1552,7 @@ ffi_extern! {
     ) -> c_int;
     fn TessBaseAPISetMinOrientationMargin(handle: *mut c_void, margin: c_double);
     fn TessDeleteIntArray(arr: *const c_int);
+    #[cfg(any(target_arch = "wasm32", not(feature = "build-tesseract")))]
     fn TessBaseAPIInitForAnalysePage(handle: *mut c_void);
     fn TessBaseAPIGetAvailableLanguagesAsVector(handle: *mut c_void) -> *mut *mut c_char;
     fn TessBaseAPIClearAdaptiveClassifier(handle: *mut c_void);
@@ -1505,8 +1561,11 @@ ffi_extern! {
     fn TessVersion() -> *const c_char;
     fn TessBaseAPICreate() -> *mut c_void;
     fn TessBaseAPIDelete(handle: *mut c_void);
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIInit3")]
     fn TessBaseAPIInit3(handle: *mut c_void, datapath: *const c_char, language: *const c_char) -> c_int;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIInit2")]
     fn TessBaseAPIInit2(handle: *mut c_void, datapath: *const c_char, language: *const c_char, oem: c_int) -> c_int;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIInit5")]
     fn TessBaseAPIInit5(
         handle: *mut c_void,
         data: *const u8,
@@ -1520,6 +1579,7 @@ ffi_extern! {
         vars_vec_size: usize,
         set_only_non_debug_params: c_int,
     ) -> c_int;
+    #[cfg(any(target_arch = "wasm32", not(feature = "build-tesseract")))]
     fn TessBaseAPISetImage(
         handle: *mut c_void,
         imagedata: *const u8,
@@ -1528,6 +1588,7 @@ ffi_extern! {
         bytes_per_pixel: c_int,
         bytes_per_line: c_int,
     );
+    #[cfg(any(target_arch = "wasm32", not(feature = "build-tesseract")))]
     fn TessBaseAPISetImage2(handle: *mut c_void, pix: *mut c_void);
     fn TessBaseAPISetSourceResolution(handle: *mut c_void, ppi: c_int);
     fn TessBaseAPISetRectangle(handle: *mut c_void, left: c_int, top: c_int, width: c_int, height: c_int);
@@ -1536,9 +1597,11 @@ ffi_extern! {
     #[cfg(any(target_arch = "wasm32", not(feature = "build-tesseract")))]
     fn TessBaseAPIClear(handle: *mut c_void);
     fn TessBaseAPIEnd(handle: *mut c_void);
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIIsValidWord")]
     fn TessBaseAPIIsValidWord(handle: *mut c_void, word: *const c_char) -> c_int;
     pub fn TessDeleteText(text: *mut c_char);
 
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIGetThresholdedImage")]
     fn TessBaseAPIGetThresholdedImage(handle: *mut c_void) -> *mut c_void;
 }
 
@@ -1552,6 +1615,16 @@ mod shim {
         pub(super) fn xberg_tess_get_hocr_text(handle: *mut c_void, page: c_int) -> *mut c_char;
         pub(super) fn xberg_tess_get_utf8_text(handle: *mut c_void) -> *mut c_char;
         pub(super) fn xberg_tess_clear(handle: *mut c_void) -> c_int;
+        pub(super) fn xberg_tess_init_for_analyse_page(handle: *mut c_void) -> c_int;
+        pub(super) fn xberg_tess_set_image(
+            handle: *mut c_void,
+            imagedata: *const u8,
+            width: c_int,
+            height: c_int,
+            bytes_per_pixel: c_int,
+            bytes_per_line: c_int,
+        ) -> c_int;
+        pub(super) fn xberg_tess_set_image_2(handle: *mut c_void, pix: *mut c_void) -> c_int;
         pub(super) fn xberg_tess_is_valid_character(handle: *mut c_void, utf8_character: *const c_char) -> c_int;
         pub(super) fn xberg_tess_detect_orientation_script(
             handle: *mut c_void,
@@ -1573,6 +1646,12 @@ mod live_engine_tests {
 
     fn is_registered(handle: usize) -> bool {
         LIVE_ENGINES.lock().unwrap().iter().any(|engine| engine.addr == handle)
+    }
+
+    #[test]
+    fn should_report_an_error_when_word_confidences_cannot_be_read() {
+        let api = TesseractAPI::new().expect("create engine");
+        assert!(matches!(api.all_word_confidences(), Err(TesseractError::OcrError)));
     }
 
     #[test]

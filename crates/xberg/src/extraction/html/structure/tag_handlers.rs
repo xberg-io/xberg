@@ -7,7 +7,10 @@ impl HtmlWalker<'_, '_> {
     pub(super) fn handle_open_tag(&mut self, tag: &str, attrs_str: &str, is_self_closing: bool) {
         self.separate_cell_blocks(tag);
         match tag {
-            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => self.handle_open_heading(attrs_str),
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                self.handle_open_heading(attrs_str);
+                self.in_heading = !is_self_closing;
+            }
             "p" => self.handle_open_p(attrs_str),
             "br" => self.handle_open_br(),
             "strong" | "b" => self.push_inline(InlineKind::Bold),
@@ -19,7 +22,7 @@ impl HtmlWalker<'_, '_> {
             "sup" => self.push_inline(InlineKind::Superscript),
             "mark" => self.push_inline(InlineKind::Highlight),
             "a" => self.handle_open_a(attrs_str),
-            "pre" => self.handle_open_pre(),
+            "pre" => self.handle_open_pre(is_self_closing),
             // An empty XHTML element has no end tag to close a quote. ~keep
             "blockquote" if is_self_closing => self.flush_paragraph(),
             "blockquote" => self.handle_open_blockquote(attrs_str),
@@ -41,7 +44,8 @@ impl HtmlWalker<'_, '_> {
             "script" | "style" => self.handle_open_raw_block(tag),
             "video" | "audio" => self.handle_open_media(tag),
             "math" => self.handle_open_math(attrs_str, is_self_closing),
-            "hr" => self.flush_paragraph(),
+            "hr" => self.handle_open_hr(),
+            "input" if self.markup && self.in_list_item => self.handle_open_checkbox(attrs_str),
             "div" | "section" | "article" | "main" | "aside" | "header" | "footer" | "nav" | "details" | "summary" => {
                 self.flush_paragraph();
             }
@@ -63,6 +67,21 @@ impl HtmlWalker<'_, '_> {
     fn handle_open_p(&mut self, attrs_str: &str) {
         self.flush_paragraph();
         self.pending_classes = extract_attr(attrs_str, "class").map(|s| s.to_string());
+    }
+
+    fn handle_open_hr(&mut self) {
+        self.flush_paragraph();
+        #[cfg(feature = "office")]
+        if self.markup && self.table.is_none() && !self.in_list_item {
+            self.builder.push_raw_block(THEMATIC_BREAK_FORMAT, "", None);
+        }
+    }
+
+    fn handle_open_checkbox(&mut self, attrs_str: &str) {
+        let kind = selection::attribute(attrs_str, "type");
+        if kind.is_some_and(|kind| kind.eq_ignore_ascii_case("checkbox")) {
+            self.task = Some(selection::attribute(attrs_str, "checked").is_some());
+        }
     }
 
     fn handle_open_br(&mut self) {
@@ -92,13 +111,28 @@ impl HtmlWalker<'_, '_> {
     }
 
     fn handle_open_a(&mut self, attrs_str: &str) {
-        let href = decode_attribute(extract_attr(attrs_str, "href").unwrap_or("")).into_owned();
+        let written = extract_attr(attrs_str, "href");
+        let mut href = decode_attribute(written.unwrap_or("")).into_owned();
+        // An empty address is the page itself; a link without one has no address to resolve. ~keep
+        if written.is_some()
+            && let Some(base) = self.base_url.as_ref()
+        {
+            let resolved = if href.is_empty() {
+                Some(base.to_string())
+            } else {
+                selection::resolve_reference(base, &href)
+            };
+            href = resolved.unwrap_or(href);
+        }
         let title = extract_attr(attrs_str, "title").map(|s| decode_attribute(s).into_owned());
         self.push_inline(InlineKind::Link { href, title });
     }
 
-    fn handle_open_pre(&mut self) {
+    fn handle_open_pre(&mut self, is_self_closing: bool) {
         self.flush_paragraph();
+        if is_self_closing {
+            return;
+        }
         self.in_pre = true;
         self.pre_block = Some(PreBlock {
             language: None,
@@ -172,6 +206,7 @@ impl HtmlWalker<'_, '_> {
     fn handle_open_li(&mut self) {
         self.flush_list_item();
         self.in_list_item = true;
+        self.task = None;
         self.list_item_text.clear();
         if let Some(ctx) = self.list_stack.last_mut() {
             ctx.item_open = true;
@@ -230,29 +265,30 @@ impl HtmlWalker<'_, '_> {
     }
 
     fn handle_open_img(&mut self, attrs_str: &str) {
-        let alt = extract_attr(attrs_str, "alt");
+        let alt = extract_attr(attrs_str, "alt").map(|s| decode_attribute(s).into_owned());
         let src = extract_attr(attrs_str, "src").map(|s| decode_attribute(s).into_owned());
         let width = extract_attr(attrs_str, "width").map(|s| s.to_string());
         let height = extract_attr(attrs_str, "height").map(|s| s.to_string());
+        let title = self
+            .markup
+            .then(|| extract_attr(attrs_str, "title"))
+            .flatten()
+            .map(|s| decode_attribute(s).into_owned());
 
         if let Some(ref mut fig) = self.figure {
-            fig.img_alt = alt.map(|s| s.to_string());
+            fig.img_alt = alt;
             fig.img_src = src;
+            fig.img_title = title;
             fig.img_width = width;
             fig.img_height = height;
         } else {
-            self.flush_paragraph();
-            let idx = self.builder.push_image_with_src(alt, src.as_deref(), None, None, None);
-            if width.is_some() || height.is_some() {
-                let mut attrs = AHashMap::new();
-                if let Some(w) = width {
-                    attrs.insert("width".to_string(), w);
-                }
-                if let Some(h) = height {
-                    attrs.insert("height".to_string(), h);
-                }
-                self.builder.set_attributes(idx, attrs);
-            }
+            self.place_image(lines::PendingImage {
+                alt,
+                src,
+                title,
+                width,
+                height,
+            });
         }
     }
 
@@ -260,6 +296,7 @@ impl HtmlWalker<'_, '_> {
         self.flush_paragraph();
         self.figure = Some(FigureContext {
             img_alt: None,
+            img_title: None,
             img_src: None,
             img_width: None,
             img_height: None,
@@ -365,7 +402,7 @@ impl HtmlWalker<'_, '_> {
         if let Some((close_start, close_end)) = self.find_close_tag(tag) {
             let block_content = &self.src[self.pos..self.pos + close_start];
             self.pos += close_end;
-            if !block_content.trim().is_empty() {
+            if self.selection.is_none() && !block_content.trim().is_empty() {
                 self.builder.push_raw_block(tag, block_content.trim(), None);
             }
         }
@@ -378,7 +415,10 @@ impl HtmlWalker<'_, '_> {
     }
 
     fn handle_open_math(&mut self, attrs_str: &str, is_self_closing: bool) {
-        self.flush_paragraph();
+        let in_text = self.writes_math_in_text();
+        if !in_text {
+            self.flush_paragraph();
+        }
         if is_self_closing {
             return;
         }
@@ -393,8 +433,101 @@ impl HtmlWalker<'_, '_> {
         };
         self.pos += close_end;
         if let Some(latex) = convert_math_subtree_to_latex(&raw_xml, &self.limits, self.cancel.as_ref()) {
+            #[cfg(feature = "office")]
+            if in_text && !self.math_is_a_block_of_its_own() {
+                self.write_math(&latex, crate::extractors::html::is_display_math(attrs_str));
+                return;
+            }
             self.builder.push_formula(&latex, None);
         }
+    }
+
+    /// Whether an equation here goes into the text being read. A definition, a caption, a code
+    /// block and a table outside its cells hold no annotations, so it stays a block there.
+    fn writes_math_in_text(&self) -> bool {
+        self.inline_math
+            && !self.in_dt
+            && !self.in_dd
+            && self.pre_block.is_none()
+            && !self.figure.as_ref().is_some_and(|figure| figure.in_caption)
+            && self.table.as_ref().is_none_or(|table| table.in_cell)
+    }
+
+    /// Whether the equation that ends here has no text of its own block around it, so that it
+    /// stays a formula element. One alone in its `<p>` stays a paragraph.
+    #[cfg(feature = "office")]
+    fn math_is_a_block_of_its_own(&self) -> bool {
+        if self.table.is_some() || self.in_list_item || !self.text_buf.trim().is_empty() {
+            return false;
+        }
+        let rest = self.src[self.pos..].trim_start();
+        if rest.is_empty() {
+            return true;
+        }
+        if !rest.starts_with('<') || rest.starts_with("</p>") {
+            return false;
+        }
+        let name: String = rest
+            .trim_start_matches(['<', '/'])
+            .chars()
+            .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == ':')
+            .collect();
+        name.starts_with("epub:")
+            || matches!(
+                name.as_str(),
+                "p" | "div"
+                    | "section"
+                    | "article"
+                    | "main"
+                    | "aside"
+                    | "header"
+                    | "footer"
+                    | "nav"
+                    | "blockquote"
+                    | "pre"
+                    | "ul"
+                    | "ol"
+                    | "table"
+                    | "figure"
+                    | "h1"
+                    | "h2"
+                    | "h3"
+                    | "h4"
+                    | "h5"
+                    | "h6"
+                    | "hr"
+                    | "body"
+            )
+    }
+
+    #[cfg(feature = "office")]
+    fn write_math(&mut self, latex: &str, display: bool) {
+        let joined = crate::rendering::common::join_tex_lines(latex);
+        if joined.is_empty() {
+            return;
+        }
+        // `$$` where single-dollar math cannot close before what follows. ~keep
+        let next = self.src[self.pos..].chars().next();
+        let display = display || !crate::rendering::inline_math_closes(&joined, next);
+        let delimiter = if display { "$$" } else { "$" };
+        let (text, annotations) = match self.table.as_mut() {
+            Some(table) => (&mut table.current_cell, &mut table.annotations),
+            None if self.in_list_item => (&mut self.list_item_text, &mut self.annotations),
+            None => (&mut self.text_buf, &mut self.annotations),
+        };
+        if text.ends_with('$') {
+            text.push(' ');
+        }
+        let start = text.len() as u32;
+        text.push_str(delimiter);
+        text.push_str(&joined);
+        text.push_str(delimiter);
+        annotations.push(TextAnnotation {
+            start,
+            end: text.len() as u32,
+            kind: AnnotationKind::math(display),
+        });
+        self.inline_formulas.push(latex.to_string());
     }
 
     /// A nested table's `</thead>` leaves the enclosing table's head open.
@@ -487,9 +620,15 @@ impl HtmlWalker<'_, '_> {
 
     fn handle_close_heading(&mut self, tag: &str) {
         let level: u8 = tag[1..].parse().unwrap_or(1);
-        let text = normalize_whitespace(&self.text_buf).trim().to_string();
+        let mut annotations = std::mem::take(&mut self.annotations);
+        let normalized = normalize_annotated_whitespace(&self.text_buf, &mut annotations);
+        let (text, annotations) = builder::trim_text_and_annotations(&normalized, annotations);
         if !text.is_empty() {
-            let idx = self.builder.push_heading(level, &text, None, None);
+            let idx = self.builder.push_heading(level, text, None, None);
+            if self.markup {
+                // The heading node follows the group node that `push_heading` returns. ~keep
+                self.builder.set_annotations(NodeIndex(idx.0 + 1), annotations);
+            }
             if let Some(classes) = self.pending_classes.take() {
                 let mut attrs = AHashMap::new();
                 attrs.insert("class".to_string(), classes);
@@ -497,8 +636,9 @@ impl HtmlWalker<'_, '_> {
             }
         }
         self.text_buf.clear();
-        self.annotations.clear();
         self.inline_stack.clear();
+        self.in_heading = false;
+        self.flush_heading_images();
     }
 
     fn handle_close_pre(&mut self) {
@@ -564,8 +704,11 @@ impl HtmlWalker<'_, '_> {
             .builder
             .push_image_with_src(desc, fig.img_src.as_deref(), None, None, None);
         let has_dims = fig.img_width.is_some() || fig.img_height.is_some();
-        if has_dims {
+        if has_dims || fig.img_title.is_some() {
             let mut attrs = AHashMap::new();
+            if let Some(title) = fig.img_title {
+                attrs.insert("title".to_string(), title);
+            }
             if let Some(w) = fig.img_width {
                 attrs.insert("width".to_string(), w);
             }

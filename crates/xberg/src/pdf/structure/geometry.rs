@@ -9,6 +9,10 @@
 ///
 /// Fields use the naming convention `left/right` for X and `y_min/y_max`
 /// for Y to remain agnostic about coordinate system direction.
+///
+/// The crate's other rectangle types are deliberately not unified with this one or converted to
+/// `xberg_native_pdf::geometry::Rect`: they differ in Y direction, units and public visibility, and
+/// some are compiled in builds without the optional `xberg-native-pdf` dependency. ~keep
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Rect {
     pub left: f32,

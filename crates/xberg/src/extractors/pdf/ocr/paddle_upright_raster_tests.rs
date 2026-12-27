@@ -55,7 +55,7 @@ impl OcrBackend for PaddleLikeBackend {
         // (150, 40)-(180, 100) once that raster is turned 90 degrees clockwise.
         Ok(ExtractedDocument {
             content: "FIRST".to_string(),
-            ocr_elements: Some(vec![OcrElement {
+            ocr_elements: vec![OcrElement {
                 text: "FIRST".into(),
                 level: OcrElementLevel::Word,
                 geometry: OcrBoundingGeometry::Quadrilateral {
@@ -69,7 +69,7 @@ impl OcrBackend for PaddleLikeBackend {
                     recognition: 0.99,
                 },
                 ..Default::default()
-            }]),
+            }],
             ..Default::default()
         })
     }

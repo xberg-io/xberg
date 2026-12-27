@@ -33,7 +33,7 @@ fn test_tagged_pdf_alt_text_reaches_extracted_image_description() {
     let result = extract_bytes_document_blocking(&bytes, "application/pdf", &config)
         .expect("fixture must extract without error");
 
-    let images = result.images.expect("extract_images=true must populate result.images");
+    let images = result.images;
     let page_one_images: Vec<_> = images.iter().filter(|img| img.page_number == Some(1)).collect();
     assert!(
         !page_one_images.is_empty(),

@@ -141,7 +141,7 @@ fn strict_cells(read_twice: bool) -> Vec<Vec<Vec<String>>> {
 #[track_caller]
 fn assert_tables(document: &ExtractedDocument, expected: &[Vec<Vec<String>>], frame: (f64, f64)) {
     assert_eq!(document.tables.len(), 2, "two independently owned tables");
-    let [page] = document.pages.as_deref().unwrap() else {
+    let [page] = document.pages.as_slice() else {
         panic!("one extracted page")
     };
     assert_eq!(page.tables.len(), document.tables.len());
@@ -164,7 +164,7 @@ fn assert_tables(document: &ExtractedDocument, expected: &[Vec<Vec<String>>], fr
     assert!(matches!(words.len(), 200 | 201), "{} words", words.len());
     assert_eq!(page_words(document), words);
     assert_eq!(page.content.trim(), document.content.trim());
-    assert!(document.ocr_elements.is_none());
+    assert!(document.ocr_elements.is_empty());
     assert!(
         document
             .processing_warnings
@@ -215,9 +215,24 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
         assert_tables(&structured, &expected, (612.48, 792.));
         assert_detached_upright_structure(&structured);
     }
-    for rotated in [
-        include_bytes!("fixtures/ocr/multitable_orientation_2497/two-tables-90.pdf").as_slice(),
-        include_bytes!("fixtures/ocr/multitable_orientation_2497/two-tables-270.pdf").as_slice(),
+    // A half turn leaves the topmost table of the supplied page first in the recovered array. ~keep
+    let upside_down: Vec<Vec<Vec<String>>> = expected.iter().rev().cloned().collect();
+    for (rotated, frame, expected) in [
+        (
+            include_bytes!("fixtures/ocr/multitable_orientation_2497/two-tables-90.pdf").as_slice(),
+            (792., 612.48),
+            &expected,
+        ),
+        (
+            include_bytes!("fixtures/ocr/multitable_orientation_2497/two-tables-270.pdf").as_slice(),
+            (792., 612.48),
+            &expected,
+        ),
+        (
+            include_bytes!("fixtures/ocr/multitable_orientation_2497/two-tables-180.pdf").as_slice(),
+            (612.48, 792.),
+            &upside_down,
+        ),
     ] {
         let forced = extract(
             rotated,
@@ -227,7 +242,7 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
             }),
         )
         .await;
-        assert_tables(&forced, &expected, (792., 612.48));
+        assert_tables(&forced, expected, frame);
         let disabled = extract(
             rotated,
             Some(OcrConfig {
@@ -237,7 +252,7 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
         )
         .await;
         assert!(disabled.tables.is_empty(), "an explicit false rotation keeps its read");
-        assert!(disabled.ocr_elements.is_none());
+        assert!(disabled.ocr_elements.is_empty());
         assert_ne!(disabled.content, forced.content);
         assert!(
             disabled
@@ -246,7 +261,7 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
                 .any(|warning| warning.message.contains("recognition noise"))
         );
         let implicit = extract(rotated, None).await;
-        assert_tables(&implicit, &expected, (792., 612.48));
+        assert_tables(&implicit, expected, frame);
         for (actual, control) in implicit.tables.iter().zip(&forced.tables) {
             assert_eq!(actual.bounding_box, control.bounding_box);
         }
@@ -266,7 +281,7 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
         }),
     )
     .await;
-    assert_tables(&forced, &both_readings, (792., 612.48));
+    assert_tables(&forced, &expected, (792., 612.48));
     let implicit = extract(rotated, None).await;
     assert_tables(&implicit, &expected, (792., 612.48));
     for (actual, control) in implicit.tables.iter().zip(forced.tables) {
@@ -301,7 +316,7 @@ async fn implicit_sideways_heading_recovers_exact_source_and_table_bounds() {
     assert_heading_and_table(&forced, &expected);
     assert_heading_and_table(&implicit, &expected);
     assert_eq!(implicit.tables[0].bounding_box, forced.tables[0].bounding_box);
-    assert!(implicit.ocr_elements.is_none());
+    assert!(implicit.ocr_elements.is_empty());
 }
 
 #[track_caller]
@@ -312,7 +327,7 @@ fn assert_heading_and_table(document: &ExtractedDocument, expected: &[Vec<String
     };
     assert_eq!(table.cells.as_slice(), expected);
     assert_eq!(table.page_number, 1);
-    let [page] = document.pages.as_deref().unwrap() else {
+    let [page] = document.pages.as_slice() else {
         panic!("expected one extracted page");
     };
     let [page_table] = page.tables.as_slice() else {
@@ -427,7 +442,7 @@ async fn implicit_rotation_keeps_a_noise_read_when_no_tables_are_recovered() {
     .await;
     assert!(!implicit.content.trim().is_empty());
     assert!(implicit.tables.is_empty());
-    assert!(implicit.ocr_elements.is_none());
+    assert!(implicit.ocr_elements.is_empty());
     assert_eq!(implicit.content, disabled.content);
     assert!(
         implicit
@@ -473,7 +488,7 @@ async fn a_number_that_only_the_sideways_read_finds_prints_beside_the_recovered_
         assert_eq!(numbers, 1, "a number {name} prints once: {}", document.content);
         printed.retain(|word| *word != "482");
         assert_eq!(printed, expected.concat().concat(), "a number {name}");
-        let [page] = document.pages.as_deref().unwrap() else {
+        let [page] = document.pages.as_slice() else {
             panic!("one page");
         };
         assert_eq!(page.content.trim(), document.content.trim());

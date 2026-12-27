@@ -22,7 +22,7 @@ use crate::Result;
 #[cfg(feature = "office")]
 use crate::core::config::ExtractionConfig;
 #[cfg(feature = "office")]
-use crate::extraction::typst_math::convert_typst_math_to_latex;
+use crate::extraction::typst_math::{convert_typst_math_to_latex, parse_escape};
 #[cfg(feature = "office")]
 use crate::extractors::security::SecurityBudget;
 #[cfg(feature = "office")]
@@ -825,7 +825,7 @@ impl TypstExtractor {
 
             match c {
                 // `\#`, `\*` and the like are the character itself; `\u{1F600}` names one ~keep
-                '\\' if let Some((escaped, consumed)) = Self::parse_escape(&raw[byte_pos..]) => {
+                '\\' if let Some((escaped, consumed)) = parse_escape(&raw[byte_pos..]) => {
                     text.push(escaped);
                     byte_pos += consumed;
                 }
@@ -844,9 +844,11 @@ impl TypstExtractor {
                         byte_pos += c_len;
                         continue;
                     };
-                    // Math stays as written ~keep
+                    // Math stays as written, except the escaped characters it names ~keep
                     if c == '$' {
-                        text.push_str(&raw[byte_pos..=close_byte]);
+                        text.push('$');
+                        text.push_str(&Self::decode_typst_escapes(&raw[byte_pos + c_len..close_byte]));
+                        text.push('$');
                     } else {
                         let start = text.len() as u32;
                         text.push_str(&raw[byte_pos + c_len..close_byte]);
@@ -871,21 +873,23 @@ impl TypstExtractor {
         (text, annotations)
     }
 
-    /// The character a Typst escape at the start of `s` stands for, and its length in bytes:
-    /// `\` and an ASCII punctuation character, or `\u{...}` with a hexadecimal code point.
-    fn parse_escape(s: &str) -> Option<(char, usize)> {
-        let rest = s.strip_prefix('\\')?;
-        if let Some(hex) = rest.strip_prefix("u{") {
-            // The hex digits, then the closing brace right after them ~keep
-            let digits = hex.bytes().take_while(u8::is_ascii_hexdigit).count();
-            if hex.as_bytes().get(digits) != Some(&b'}') {
-                return None;
+    /// Decode Typst escapes in inline math while keeping its source spelling for everything else.
+    fn decode_typst_escapes(raw: &str) -> String {
+        let mut out = String::with_capacity(raw.len());
+        let mut byte_pos = 0;
+        while byte_pos < raw.len() {
+            if raw.as_bytes()[byte_pos] == b'\\'
+                && let Some((escaped, consumed)) = parse_escape(&raw[byte_pos..])
+            {
+                out.push(escaped);
+                byte_pos += consumed;
+            } else {
+                let ch = raw[byte_pos..].chars().next().expect("valid char boundary");
+                out.push(ch);
+                byte_pos += ch.len_utf8();
             }
-            let escaped = char::from_u32(u32::from_str_radix(&hex[..digits], 16).ok()?)?;
-            return Some((escaped, 1 + "u{".len() + digits + 1));
         }
-        let escaped = rest.chars().next().filter(char::is_ascii_punctuation)?;
-        Some((escaped, 2))
+        out
     }
 
     /// Find the byte index of a closing ASCII marker character starting from byte position `start`.
@@ -1805,6 +1809,14 @@ Actual content"#;
         let warnings: Vec<_> = doc.processing_warnings.iter().filter(|w| w.source == "typst").collect();
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].message.contains("not valid UTF-8"), "{warnings:?}");
+    }
+
+    #[test]
+    fn should_decode_escapes_inside_inline_math() {
+        assert_eq!(
+            typst_paragraphs("The letter $\\u{03C2}$ is a sigma, and $arrow(\\u{1D6A4})$ has no dot. `\\u{03C2}`"),
+            ["The letter $\u{03C2}$ is a sigma, and $arrow(\u{1D6A4})$ has no dot. \\u{03C2}"]
+        );
     }
 
     #[test]

@@ -17,7 +17,7 @@ pub(super) fn set_fill_rgb(gs: &mut GraphicsState, r: f32, g: f32, b: f32) {
     gs.fill_color_rgb = (r, g, b);
     gs.fill_color_space = "DeviceRGB".to_string();
     gs.fill_color_components.clear();
-    gs.fill_color_components.extend_from_slice(&[r, g, b]);
+    gs.fill_color_components.extend(&[r, g, b]);
     // Device-family fill paint: per §11.7.3 the source
     // covers only the process channels, so any spot ink
     // identity recorded by a prior /Separation or
@@ -41,7 +41,7 @@ pub(super) fn set_stroke_rgb(gs: &mut GraphicsState, r: f32, g: f32, b: f32) {
     gs.stroke_color_rgb = (r, g, b);
     gs.stroke_color_space = "DeviceRGB".to_string();
     gs.stroke_color_components.clear();
-    gs.stroke_color_components.extend_from_slice(&[r, g, b]);
+    gs.stroke_color_components.extend(&[r, g, b]);
     gs.stroke_spot_inks.clear();
     gs.stroke_color_cmyk = None;
     tracing::trace!(target: COLOR_OPERATOR_TRACE_TARGET, "SetStrokeRgb: [{}, {}, {}]", r, g, b);
@@ -75,7 +75,7 @@ pub(super) fn set_fill_cmyk(gs: &mut GraphicsState, c: f32, m: f32, y: f32, k: f
     gs.fill_color_cmyk = Some((c, m, y, k));
     gs.fill_color_space = "DeviceCMYK".to_string();
     gs.fill_color_components.clear();
-    gs.fill_color_components.extend_from_slice(&[c, m, y, k]);
+    gs.fill_color_components.extend(&[c, m, y, k]);
     gs.fill_spot_inks.clear();
     tracing::trace!(target: COLOR_OPERATOR_TRACE_TARGET, "SetFillCmyk: [{}, {}, {}, {}] -> {:?}", c, m, y, k, (r, g, b));
 }
@@ -86,7 +86,7 @@ pub(super) fn set_stroke_cmyk(gs: &mut GraphicsState, c: f32, m: f32, y: f32, k:
     gs.stroke_color_cmyk = Some((c, m, y, k));
     gs.stroke_color_space = "DeviceCMYK".to_string();
     gs.stroke_color_components.clear();
-    gs.stroke_color_components.extend_from_slice(&[c, m, y, k]);
+    gs.stroke_color_components.extend(&[c, m, y, k]);
     gs.stroke_spot_inks.clear();
     tracing::trace!(target: COLOR_OPERATOR_TRACE_TARGET, "SetStrokeCmyk: [{}, {}, {}, {}] -> {:?}", c, m, y, k, (r, g, b));
 }
@@ -121,7 +121,7 @@ pub(super) fn set_fill_color_space(gs: &mut GraphicsState, name: &str, context: 
     gs.fill_color_rgb = initial.rgb;
     gs.fill_color_cmyk = initial.cmyk;
     gs.fill_color_components.clear();
-    gs.fill_color_components.extend_from_slice(&initial.components);
+    gs.fill_color_components.extend(&initial.components);
     gs.fill_spot_inks = initial.spot_inks;
     // Selecting a colour space clears any previously selected
     // fill pattern; a fresh scn must re-name it (§8.7.3). ~keep
@@ -143,6 +143,6 @@ pub(super) fn set_stroke_color_space(gs: &mut GraphicsState, name: &str, context
     gs.stroke_color_rgb = initial.rgb;
     gs.stroke_color_cmyk = initial.cmyk;
     gs.stroke_color_components.clear();
-    gs.stroke_color_components.extend_from_slice(&initial.components);
+    gs.stroke_color_components.extend(&initial.components);
     gs.stroke_spot_inks = initial.spot_inks;
 }

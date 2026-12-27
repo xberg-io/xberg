@@ -498,8 +498,8 @@ fn should_suppress_extracted_pdf_metadata_when_disabled() {
         page_structure: Some(crate::types::PageStructure {
             total_count: 2,
             unit_type: crate::types::PageUnitType::Page,
-            boundaries: None,
-            pages: None,
+            boundaries: Vec::new(),
+            pages: Vec::new(),
         }),
     };
 
@@ -836,7 +836,7 @@ fn should_add_a_table_whose_values_the_text_writes_as_inline_math() {
         ..Default::default()
     });
 
-    inject_unrepresented_table_elements(&mut doc, true, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut doc, true, &ahash::AHashSet::new(), |_| ElementSource::Native);
 
     let added = doc.elements.get(1).map(|element| &element.kind);
     assert!(
@@ -870,7 +870,7 @@ fn table_elements_added(
         ..Default::default()
     });
 
-    inject_unrepresented_table_elements(&mut doc, true, |_| table_source);
+    inject_unrepresented_table_elements(&mut doc, true, &ahash::AHashSet::new(), |_| table_source);
 
     doc.elements
         .iter()
@@ -1886,7 +1886,7 @@ fn should_preserve_tables_without_injecting_text_when_plain_mixed_skips_structur
 
     let tables = accepted_mixed_ocr_tables(&structured_pages);
     attach_unrepresented_tables(&mut plain, tables);
-    inject_unrepresented_table_elements(&mut plain, false, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut plain, false, &ahash::AHashSet::new(), |_| ElementSource::Native);
 
     assert_eq!(plain.tables.len(), 1);
     assert_eq!(plain.tables[0].page_number, 2);
@@ -2599,14 +2599,14 @@ fn assert_mixed_plain_public_page_ranges(
     document.metadata.pages = Some(PageStructure {
         total_count: 3,
         unit_type: PageUnitType::Page,
-        boundaries: Some(boundaries),
-        pages: None,
+        boundaries,
+        pages: Vec::new(),
     });
 
     let public = ExtractedDocument::from(document);
     assert_eq!(public.content, expected.join("\n\n"));
-    let public_pages = public.pages.as_ref().unwrap();
-    let ranges = public.metadata.pages.as_ref().unwrap().boundaries.as_ref().unwrap();
+    let public_pages = &public.pages;
+    let ranges = &public.metadata.pages.as_ref().unwrap().boundaries;
     assert_eq!(public_pages.len(), expected.len());
     assert_eq!(ranges.len(), expected.len());
     for ((page, range), expected_body) in public_pages.iter().zip(ranges).zip(expected) {
@@ -3981,7 +3981,7 @@ fn flat_plain_text_retains_table_asset_without_duplicate_rendering() {
     };
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, false, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut doc, false, &ahash::AHashSet::new(), |_| ElementSource::Native);
 
     assert_eq!(doc.tables.len(), 1, "table assets must remain available to callers");
     assert!(
@@ -4008,7 +4008,7 @@ fn table_element_injection_remains_available_for_structured_output() {
     };
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, true, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut doc, true, &ahash::AHashSet::new(), |_| ElementSource::Native);
 
     assert_eq!(doc.tables.len(), 1);
     assert_eq!(
@@ -4049,7 +4049,7 @@ fn structured_output_skips_tables_already_present_in_the_element_stream() {
     };
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, true, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut doc, true, &ahash::AHashSet::new(), |_| ElementSource::Native);
 
     assert_eq!(doc.tables.len(), 1, "table assets must remain available to callers");
     assert!(
@@ -4080,7 +4080,7 @@ fn structured_output_still_injects_tables_missing_from_the_element_stream() {
     };
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, true, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut doc, true, &ahash::AHashSet::new(), |_| ElementSource::Native);
 
     assert_eq!(
         doc.elements
@@ -4106,7 +4106,7 @@ fn short_tables_are_injected_even_when_their_tokens_appear_in_the_text() {
     };
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, true, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut doc, true, &ahash::AHashSet::new(), |_| ElementSource::Native);
 
     assert_eq!(
         doc.elements
@@ -4315,7 +4315,7 @@ fn mixed_origin_replaces_only_targeted_structured_page() {
     assert!(doc.elements.iter().any(|element| element.text == "OCR page two"));
     assert!(!doc.elements.iter().any(|element| element.text == "stale page two"));
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, false, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut doc, false, &ahash::AHashSet::new(), |_| ElementSource::Native);
     assert_eq!(doc.tables.len(), 1, "structured table data must remain available");
     assert!(
         !doc.elements
@@ -4415,7 +4415,9 @@ fn full_ocr_structured_without_ocr_tables_injects_native_fallback_once() {
     let allow_injection = !structured || (origin == PdfDocumentOrigin::Ocr && doc.tables.is_empty());
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, allow_injection, |_| ElementSource::Native);
+    inject_unrepresented_table_elements(&mut doc, allow_injection, &ahash::AHashSet::new(), |_| {
+        ElementSource::Native
+    });
 
     assert_eq!(doc.tables.len(), 1);
     assert_eq!(
@@ -4945,12 +4947,11 @@ async fn a_pdfs_ocr_text_page_list_is_not_built_and_changes_no_output() {
         "the OCR text page list must not change the derived content of a pdf source"
     );
     let page_bodies = |result: &crate::types::ExtractedDocument| {
-        result.pages.as_ref().map(|pages| {
-            pages
-                .iter()
-                .map(|page| (page.page_number, page.content.clone()))
-                .collect::<Vec<_>>()
-        })
+        result
+            .pages
+            .iter()
+            .map(|page| (page.page_number, page.content.clone()))
+            .collect::<Vec<_>>()
     };
     assert_eq!(
         page_bodies(&empty_list),
@@ -4962,7 +4963,7 @@ async fn a_pdfs_ocr_text_page_list_is_not_built_and_changes_no_output() {
             .metadata
             .pages
             .as_ref()
-            .and_then(|structure| structure.boundaries.clone())
+            .map(|structure| structure.boundaries.clone())
             .map(|boundaries| {
                 boundaries
                     .iter()
@@ -5088,13 +5089,12 @@ impl crate::plugins::OcrBackend for SizeSensitiveOcrBackend {
                 "{PLUGIN_PREAMBLE}\n{}\n{PLUGIN_EPILOGUE}",
                 self.document_pages.join("\n")
             ),
-            pages: Some(
-                self.document_pages
-                    .iter()
-                    .enumerate()
-                    .map(|(index, text)| text_layer_page((index + 1) as u32, text))
-                    .collect(),
-            ),
+            pages: self
+                .document_pages
+                .iter()
+                .enumerate()
+                .map(|(index, text)| text_layer_page((index + 1) as u32, text))
+                .collect(),
             ..Default::default()
         })
     }
@@ -5248,12 +5248,12 @@ fn assert_forced_ocr_restoration(
 
     if !extract_pages {
         assert!(
-            result.pages.is_none(),
+            result.pages.is_empty(),
             "pages are returned only when requested ({case})"
         );
         return;
     }
-    let pages = result.pages.as_ref().expect("the OCR route supplies page output");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 2, "the fixture has two pages ({case}): {pages:?}");
     assert_eq!(
         pages[0].content,
@@ -5309,13 +5309,13 @@ async fn assert_marker_body_collision_omits_public_ranges() {
         internal.metadata.pages = Some(crate::types::PageStructure {
             total_count: 2,
             unit_type: crate::types::PageUnitType::Page,
-            boundaries: Some(spans),
-            pages: None,
+            boundaries: spans,
+            pages: Vec::new(),
         });
         let result = crate::core::pipeline::run_pipeline(internal, &config)
             .await
             .expect("the marked PDF renders");
-        let pages = result.pages.as_deref().expect("both page bodies are retained");
+        let pages = &result.pages;
         assert_eq!(pages.len(), 2);
         assert_eq!(pages[0].content.trim(), FIRST_BODY);
         assert_eq!(result.content.matches(pages[0].content.as_str()).count(), 3);
@@ -5324,7 +5324,7 @@ async fn assert_marker_body_collision_omits_public_ranges() {
                 .metadata
                 .pages
                 .as_ref()
-                .is_some_and(|pages| pages.boundaries.is_none())
+                .is_some_and(|pages| pages.boundaries.is_empty())
         );
         assert!(
             result
@@ -5384,7 +5384,7 @@ async fn assert_blank_document_plugin_page_is_not_restored() {
             format!("{PLUGIN_PREAMBLE}\n\n{}\n\n{PLUGIN_EPILOGUE}", PAGE_TEXTS[0]),
             "the document plugin transcript is authoritative (force_ocr={force_ocr})"
         );
-        let pages = result.pages.as_deref().expect("the plugin supplies two pages");
+        let pages = &result.pages;
         assert_eq!(pages[1].is_blank, Some(true));
         assert_eq!(pages[1].native_content.as_deref(), Some(RESTORE_NATIVE_PAGE_TWO));
         assert_public_pdf_page_ranges(&result, &PAGE_TEXTS);
@@ -5513,12 +5513,13 @@ async fn assert_document_plugin_page_ranges(plugins: &std::sync::Arc<crate::plug
 
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 fn assert_public_pdf_page_ranges(result: &crate::types::ExtractedDocument, expected: &[&str]) {
-    let pages = result.pages.as_deref().expect("public pages");
+    let pages = &result.pages;
     let ranges = result
         .metadata
         .pages
         .as_ref()
-        .and_then(|pages| pages.boundaries.as_deref())
+        .map(|pages| pages.boundaries.as_slice())
+        .filter(|boundaries| !boundaries.is_empty())
         .expect("public page boundaries");
     assert_eq!(pages.len(), expected.len());
     assert_eq!(ranges.len(), expected.len());
@@ -5619,12 +5620,12 @@ fn an_adopted_hocr_document_keeps_the_extractors_marks_and_rerenders_its_pages()
     let boundaries_metadata = || crate::types::PageStructure {
         total_count: 1,
         unit_type: crate::types::PageUnitType::Page,
-        boundaries: Some(vec![crate::types::PageBoundary {
+        boundaries: vec![crate::types::PageBoundary {
             byte_start: 0,
             byte_end: 40,
             page_number: 1,
-        }]),
-        pages: None,
+        }],
+        pages: Vec::new(),
     };
 
     // The decision under test: the adopted hocr document is exactly the source the list's
@@ -5645,7 +5646,7 @@ fn an_adopted_hocr_document_keeps_the_extractors_marks_and_rerenders_its_pages()
     // #2902: the marked page is re-rendered from its element, and the boundary survives because
     // the re-rendered page is located in the content.
     let marked_result = crate::extraction::derive::derive_extraction_result(marked, false, OutputFormat::Plain);
-    let marked_pages = marked_result.pages.as_ref().expect("pages are derived");
+    let marked_pages = &marked_result.pages;
     assert_eq!(
         marked_pages[0].content, NODE_TEXT,
         "page 1 is re-rendered from its adopted element"
@@ -5654,7 +5655,8 @@ fn an_adopted_hocr_document_keeps_the_extractors_marks_and_rerenders_its_pages()
         .metadata
         .pages
         .as_ref()
-        .and_then(|structure| structure.boundaries.clone())
+        .map(|structure| structure.boundaries.clone())
+        .filter(|boundaries| !boundaries.is_empty())
         .expect("the boundary survives the re-render");
     assert_eq!(
         marked_boundaries
@@ -5677,7 +5679,7 @@ fn an_adopted_hocr_document_keeps_the_extractors_marks_and_rerenders_its_pages()
     // the prebuilt text and loses the boundary: the reader reports the page as diverging.
     for stale_end in [40, NODE_TEXT.len()] {
         let mut structure = boundaries_metadata();
-        structure.boundaries.as_mut().unwrap()[0].byte_end = stale_end;
+        structure.boundaries[0].byte_end = stale_end;
         assert_unmarked_hocr_transcript(adopted.clone(), structure, TRANSCRIPT, NODE_TEXT);
     }
 }
@@ -5693,7 +5695,7 @@ fn assert_unmarked_hocr_transcript(
     unmarked.metadata.pages = Some(structure);
     let result =
         crate::extraction::derive::derive_extraction_result(unmarked, false, crate::core::config::OutputFormat::Plain);
-    let pages = result.pages.as_ref().expect("pages are derived");
+    let pages = &result.pages;
     assert_eq!(result.content, node_text);
     assert_eq!(pages[0].content, transcript, "an unmarked page keeps its prebuilt text");
     assert!(
@@ -5701,7 +5703,7 @@ fn assert_unmarked_hocr_transcript(
             .metadata
             .pages
             .as_ref()
-            .is_some_and(|structure| structure.boundaries.is_none()),
+            .is_some_and(|structure| structure.boundaries.is_empty()),
         "the unmarked page's boundary is dropped even when it is in bounds"
     );
     assert!(
@@ -6893,7 +6895,7 @@ async fn test_pdf_batch_mode_derives_pages_with_page_config_absent() {
             crate::core::config::OutputFormat::Plain,
         );
         assert!(
-            extraction_result.pages.is_some(),
+            !extraction_result.pages.is_empty(),
             "Pages should always be derived: the default config leaves annotation extraction \
                  off, which forces per-page tracking for the annotation fallback regardless of an \
                  explicit pages config"
@@ -6935,7 +6937,7 @@ async fn test_pdf_hierarchy_enabled_populates_page_hierarchy_without_explicit_pa
     let result =
         crate::extraction::derive::derive_extraction_result(result, true, crate::core::config::OutputFormat::Plain);
 
-    let pages = result.pages.as_ref().expect("hierarchy request must produce pages");
+    let pages = &result.pages;
     let hierarchy = pages[0]
         .hierarchy
         .as_ref()
@@ -8043,10 +8045,7 @@ async fn images_config_does_not_suppress_scanned_page_ocr() {
             true,
             crate::core::config::OutputFormat::Plain,
         );
-        let pages = result
-            .pages
-            .as_ref()
-            .unwrap_or_else(|| panic!("{label}: pages must be present"));
+        let pages = &result.pages;
         assert!(!pages.is_empty(), "{label}: at least one page must be present");
         assert!(
             pages[0].content.contains(RECOVERED_TEXT),
@@ -8138,7 +8137,7 @@ async fn test_mixed_pdf_ocr_survives_full_postprocessing() {
         .expect("native PDF extraction should succeed");
     let native =
         crate::extraction::derive::derive_extraction_result(native, true, crate::core::config::OutputFormat::Plain);
-    let native_pages = native.pages.expect("native extraction must expose pages");
+    let native_pages = native.pages;
     let stale_page_one = native_pages[0].content.clone();
 
     let config = ExtractionConfig {
@@ -8177,7 +8176,7 @@ async fn test_mixed_pdf_ocr_survives_full_postprocessing() {
     // (chunking, document structure) rather than the substitution itself. The old form of this
     // check sliced `derived.content` with `metadata.pages.boundaries`, which index the raw
     // concatenated text and not the rendered string -- see `core::pipeline::features`. ~keep
-    let derived_pages = derived.pages.as_ref().expect("derived extraction must expose pages");
+    let derived_pages = &derived.pages;
     assert!(
         derived_pages[0].content.contains(OCR_TEXT),
         "page one must carry the accepted OCR replacement"
@@ -8204,7 +8203,7 @@ async fn test_mixed_pdf_ocr_survives_full_postprocessing() {
     assert!(!result.content.contains(&stale_page_one));
     assert!(result.content.contains(RETAINED_PAGE_TWO_MARKER));
 
-    let pages = result.pages.as_ref().expect("mixed extraction must expose pages");
+    let pages = &result.pages;
     assert_occurs_once(&pages[0].content, OCR_TEXT, "page one");
     assert!(!pages[0].content.contains(&stale_page_one));
     assert_occurs_once(&pages[1].content, RETAINED_PAGE_TWO_MARKER, "retained page two");
@@ -8288,10 +8287,7 @@ async fn test_scanned_page_strategy_automatically_routes_only_the_scan_to_ocr() 
     assert_eq!(extraction_method(&result), Some(ExtractionMethod::Mixed));
     assert_occurs_once(&result.content, NATIVE_TEXT, "automatic mixed Markdown content");
     assert_occurs_once(&result.content, OCR_TEXT, "automatic mixed Markdown content");
-    let pages = result
-        .pages
-        .as_ref()
-        .expect("automatic mixed extraction must expose pages");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 2);
     assert!(pages[0].content.contains(NATIVE_TEXT));
     assert!(!pages[0].content.contains(OCR_TEXT));
@@ -9412,7 +9408,7 @@ async fn test_force_ocr_sets_is_blank_from_ocr_content() {
     let result =
         crate::extraction::derive::derive_extraction_result(result, false, crate::core::config::OutputFormat::Plain);
 
-    let pages = result.pages.expect("pages must be present when extract_pages=true");
+    let pages = result.pages;
     assert!(!pages.is_empty(), "must have at least one page");
     for page in &pages {
         assert_eq!(
@@ -9461,15 +9457,12 @@ async fn test_metadata_page_info_is_blank_matches_page_content_after_ocr() {
     let result =
         crate::extraction::derive::derive_extraction_result(result, false, crate::core::config::OutputFormat::Plain);
 
-    let pages = result
-        .pages
-        .clone()
-        .expect("pages must be present when extract_pages=true");
+    let pages = result.pages.clone();
     let metadata_pages = result
         .metadata
         .pages
         .as_ref()
-        .and_then(|structure| structure.pages.as_ref())
+        .map(|structure| &structure.pages)
         .expect("metadata.pages.pages must be present when extract_pages=true");
 
     assert!(!pages.is_empty(), "must have at least one page");
@@ -9654,7 +9647,7 @@ async fn test_inject_placeholders_present_on_force_ocr_path() {
 
     let result = crate::extraction::derive::derive_extraction_result(result, true, OutputFormat::Markdown);
 
-    if result.images.as_ref().is_some_and(|imgs| !imgs.is_empty()) {
+    if !result.images.is_empty() {
         assert!(
             result.formatted_content.as_deref().unwrap_or("").contains("![") || result.content.contains("!["),
             "Markdown must contain image placeholders on the force_ocr path when inject_placeholders=true"
@@ -10220,11 +10213,11 @@ impl crate::plugins::OcrBackend for ConfigCapturingBackend {
         Ok(crate::types::ExtractedDocument {
             content: self.sentinel.to_string(),
             mime_type: std::borrow::Cow::Borrowed("text/plain"),
-            ocr_elements: Some(vec![crate::types::OcrElement {
+            ocr_elements: vec![crate::types::OcrElement {
                 text: "backend element".to_string(),
                 page_number: 1,
                 ..Default::default()
-            }]),
+            }],
             ..Default::default()
         })
     }
@@ -10454,7 +10447,7 @@ async fn test_ocr_inline_images_uses_configured_backend() {
                  backend routing is still going through hardcoded Tesseract"
         );
         assert!(
-            nested.ocr_elements.is_none(),
+            nested.ocr_elements.is_empty(),
             "a custom inline-image backend must not bypass the caller's absent element policy"
         );
     }
@@ -12016,22 +12009,20 @@ mod unread_page_blank_flag_tests {
         PageStructure {
             total_count: flags.len() as u32,
             unit_type: PageUnitType::Page,
-            boundaries: None,
-            pages: Some(
-                flags
-                    .iter()
-                    .map(|&(number, is_blank)| PageInfo {
-                        number,
-                        title: None,
-                        dimensions: None,
-                        image_count: None,
-                        table_count: None,
-                        hidden: None,
-                        has_vector_graphics: false,
-                        is_blank,
-                    })
-                    .collect(),
-            ),
+            boundaries: Vec::new(),
+            pages: flags
+                .iter()
+                .map(|&(number, is_blank)| PageInfo {
+                    number,
+                    title: None,
+                    dimensions: None,
+                    image_count: None,
+                    table_count: None,
+                    hidden: None,
+                    has_vector_graphics: false,
+                    is_blank,
+                })
+                .collect(),
         }
     }
 
@@ -12061,13 +12052,7 @@ mod unread_page_blank_flag_tests {
             [Some(false), Some(true), None],
             "only the unread page loses the flag"
         );
-        let info: Vec<_> = structure
-            .unwrap()
-            .pages
-            .unwrap()
-            .iter()
-            .map(|page| page.is_blank)
-            .collect();
+        let info: Vec<_> = structure.unwrap().pages.iter().map(|page| page.is_blank).collect();
         assert_eq!(info, [Some(false), Some(true), None]);
     }
 
@@ -12181,12 +12166,12 @@ mod unread_page_blank_flag_tests {
             .collect();
         assert_eq!(unread, [3, 4], "the pages after the stop are listed as unread");
 
-        let pages = result.pages.as_deref().expect("page contents were requested");
+        let pages = &result.pages;
         let structure = result
             .metadata
             .pages
             .as_ref()
-            .and_then(|structure| structure.pages.as_ref())
+            .map(|structure| &structure.pages)
             .expect("page structure");
         for page in [3u32, 4] {
             let content = pages.iter().find(|p| p.page_number == page).expect("page content");
@@ -12521,7 +12506,7 @@ mod formula_provider_and_warnings {
         }
         Some(Err(format!(
             "stub {} load failed",
-            crate::ort_discovery::provider_name(&provider)
+            crate::inference::discovery::provider_name(&provider)
         )))
     }
 
@@ -13917,14 +13902,14 @@ async fn the_configured_content_size_limit_bounds_the_extracted_images() {
 
     let pdf = image_pages_pdf(&[10, 20], &[&[0, 1]]);
     let control = extract(&pdf, SecurityLimits::default().max_content_size).await;
-    let images = control.images.as_deref().unwrap_or_default();
+    let images = control.images.as_slice();
     assert_eq!(images.len(), 2, "control: both images extract");
     assert!(image_warnings(&control).is_empty());
     let budget = images[0].data.len() * 3 / 2;
 
     let limited = extract(&pdf, budget).await;
 
-    assert_eq!(limited.images.as_ref().map(Vec::len), Some(1));
+    assert_eq!(limited.images.len(), 1);
     assert_eq!(
         image_warnings(&limited),
         vec![format!(

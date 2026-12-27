@@ -151,8 +151,6 @@ fn a_slow_trial_does_not_hold_the_pages_without_one_and_a_declined_trial_is_read
         let read = |document: &ExtractedDocument| {
             document
                 .pages
-                .as_deref()
-                .unwrap()
                 .iter()
                 .map(|page| page.content.clone())
                 .collect::<Vec<_>>()

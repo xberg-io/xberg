@@ -1527,7 +1527,7 @@ fn reject_wrapped_prose(processed: &[Vec<String>], definition_grid: bool, record
             );
             return None;
         }
-        if is_short_paragraph(&processed) {
+        if is_short_paragraph(processed) {
             tracing::debug!(
                 target: "xberg::table_reconstruct",
                 reason = "short_paragraph",
@@ -1698,6 +1698,28 @@ fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {
         && !first_row.is_empty()
         && first_row.iter().all(|cell| !cell.trim().is_empty())
         && digit_cell_count(first_row) == 0
+        && table.get(1).is_some_and(|row| digit_cell_count(row) > 0)
+    {
+        return 1;
+    }
+    if let Some(first_row) = table.first()
+        && first_row.len() >= 2
+        && first_row.iter().all(|cell| {
+            let cell = cell.trim();
+            !cell.is_empty() && cell.chars().any(char::is_alphabetic) && !cell_has_amount_syntax(cell)
+        })
+        && first_row
+            .iter()
+            .filter(|cell| cell.chars().any(|character| character.is_ascii_digit()))
+            .count()
+            >= 2
+        && first_row
+            .iter()
+            .filter(|cell| {
+                cell.chars().any(char::is_alphabetic) && !cell.chars().any(|character| character.is_ascii_digit())
+            })
+            .count()
+            >= 1
         && table.get(1).is_some_and(|row| digit_cell_count(row) > 0)
     {
         return 1;
@@ -4179,14 +4201,13 @@ fn normalize_data_cell(cell: &mut String) {
         return;
     }
 
-    let mut text = normalize_dash_glyphs_and_spacing(trimmed);
-    text = text.replace("E-", "e-").replace("E+", "e+");
-
-    if text == "-" {
-        text.clear();
+    let text = normalize_dash_glyphs_and_spacing(trimmed);
+    if !looks_like_numeric_literal(&text) {
+        *cell = trimmed.to_string();
+        return;
     }
 
-    *cell = text;
+    *cell = text.replace("E-", "e-").replace("E+", "e+");
 }
 
 /// Rewrites em-dash, en-dash and minus-sign glyphs to an ASCII hyphen and collapses the
@@ -7679,11 +7700,11 @@ mod tests {
         );
     }
 
-    /// Regression: a genuine numeric/financial table must keep getting the full
-    /// normalisation — an em-dash nil cell emptied, `"- 3"` joined to `"-3"`, and a
-    /// scientific-notation exponent lowercased — exactly as before #1582.
+    /// A genuine numeric/financial table still normalises its numeric literals — `"- 3"`
+    /// joined to `"-3"` and a scientific-notation exponent lowercased — while a nil dash cell
+    /// keeps the dash the document printed.
     #[test]
-    fn test_numeric_column_normalization_is_unchanged_by_prose_gate() {
+    fn test_numeric_column_normalization_keeps_nil_dashes_and_normalizes_numbers() {
         let table = vec![
             vec!["Item".to_string(), "2024".to_string(), "2023".to_string()],
             vec!["Omzet".to_string(), "1234".to_string(), "1100".to_string()],
@@ -7698,7 +7719,7 @@ mod tests {
         let processed = post_process_table(table, true, false).expect("financial table must be accepted");
         assert_eq!(
             processed[2],
-            vec!["Bijzondere baten".to_string(), String::new(), "-3".to_string()]
+            vec!["Bijzondere baten".to_string(), "\u{2014}".to_string(), "-3".to_string()]
         );
         assert_eq!(
             processed[3],
@@ -7711,7 +7732,7 @@ mod tests {
     }
 
     /// A column of thousands-separated amounts gets the same normalisation as a column of
-    /// plain digits: its nil dashes are emptied and `"- 5,000"` is joined to `"-5,000"`
+    /// plain digits: `"- 5,000"` is joined to `"-5,000"` while nil dashes stay as printed
     /// (xberg-io/xberg#1914).
     #[test]
     fn comma_grouped_amount_column_is_normalized_like_plain_digits() {
@@ -7725,12 +7746,32 @@ mod tests {
         let processed = post_process_table(table, true, false).expect("amount table must be accepted");
         assert_eq!(
             processed[2],
-            vec!["Bravo".to_string(), String::new(), "-5,000".to_string()]
+            vec!["Bravo".to_string(), "-".to_string(), "-5,000".to_string()]
         );
         assert_eq!(
             processed[4],
-            vec!["Delta".to_string(), "7,450".to_string(), String::new()]
+            vec!["Delta".to_string(), "7,450".to_string(), "\u{2014}".to_string()]
         );
+    }
+
+    /// A text cell that lands in a numeric column keeps its own em dash rather than becoming a
+    /// hyphen, and a dash-only marker keeps every glyph it was read with.
+    #[test]
+    fn a_text_or_dash_marker_in_a_numeric_column_keeps_its_signs() {
+        let table = vec![
+            vec!["Item".to_string(), "Amount".to_string(), "Marker".to_string()],
+            vec!["Alpha".to_string(), "1,200".to_string(), "\u{2014}".to_string()],
+            vec![
+                "Bravo".to_string(),
+                "Your credit is\u{2014}".to_string(),
+                "\u{2014}_\u{2014}".to_string(),
+            ],
+            vec!["Charlie".to_string(), "1,300".to_string(), "\u{2014}".to_string()],
+        ];
+        let processed = post_process_table(table, true, false).expect("numeric table must be accepted");
+        assert_eq!(processed[2][1], "Your credit is\u{2014}");
+        assert_eq!(processed[2][2], "\u{2014}_\u{2014}");
+        assert_eq!(processed[1][2], "\u{2014}");
     }
 
     #[test]
@@ -7748,7 +7789,7 @@ mod tests {
         let processed = post_process_table(table, false, false).expect("amount table must be accepted");
         assert_eq!(processed[1], row(["Harbour", "2.29", "2.16", "-", "2.45"]));
         assert_eq!(processed[3], row(["Quarry", "5.55", "5.42", "-", "8.71"]));
-        assert_eq!(processed[5], row(["Lighthouse", "8.81", "8.68", "", ""]));
+        assert_eq!(processed[5], row(["Lighthouse", "8.81", "8.68", "-", ""]));
         assert_eq!(processed[6], row(["Windmill", "1.04", "4.10", "", "5.97"]));
     }
 
@@ -8148,6 +8189,19 @@ mod tests {
             };
             assert_eq!(processed[1], expected);
         }
+    }
+
+    #[test]
+    fn subscripted_column_labels_are_a_header_row() {
+        let table = vec![
+            vec!["Obs.".into(), "X1".into(), "X2".into(), "X3".into(), "Y".into()],
+            vec!["1".into(), "0".into(), "3".into(), "0".into(), "Red".into()],
+            vec!["2".into(), "2".into(), "0".into(), "0".into(), "Red".into()],
+        ];
+        assert_eq!(find_data_start(&table, false), 1);
+        let split = split_header_rows(&table, false).expect("header split");
+        assert!(split.has_header);
+        assert_eq!(split.header_rows, vec![table[0].clone()]);
     }
 
     #[test]

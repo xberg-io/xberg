@@ -151,7 +151,7 @@ fn cell_annotations_reach_the_table_and_its_page_copy_with_cells_left_plain() {
 
     assert_eq!(result.tables[0].cells, [["x2", "y"]]);
     assert_eq!(result.tables[0].cell_annotations.len(), 1);
-    let pages = result.pages.expect("a page of the table element");
+    let pages = result.pages;
     assert_eq!(pages[0].tables[0].cell_annotations, result.tables[0].cell_annotations);
 }
 

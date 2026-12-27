@@ -351,7 +351,7 @@ fn a_scan_the_whole_read_read_blank_does_not_drop_the_retry_nor_warn_of_an_unrea
         "the marked page must keep its native text: {:?}",
         automatic.content
     );
-    let pages = automatic.pages.as_ref().unwrap();
+    let pages = &automatic.pages;
     assert!(
         pages[1].content.trim().is_empty(),
         "the scan stays unread: {:?}",
@@ -521,7 +521,7 @@ fn a_whole_read_that_keeps_the_marked_script_arms_no_retry_and_stands_on_its_own
         automatic.processing_warnings
     );
     assert_eq!(
-        automatic.ocr_page_failures.iter().count(),
+        automatic.ocr_page_failures.len(),
         0,
         "every read succeeded: {:?}",
         automatic.ocr_page_failures

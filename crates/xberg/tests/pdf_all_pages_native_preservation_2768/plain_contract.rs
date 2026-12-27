@@ -11,9 +11,9 @@ pub(super) fn assert_page_ranges(document: &ExtractedDocument) {
         !document.content.contains("| --- |"),
         "Plain document has no table separator"
     );
-    let pages = document.pages.as_ref().expect("requested page payload");
+    let pages = &document.pages;
     let structure = document.metadata.pages.as_ref().expect("page structure");
-    let boundaries = structure.boundaries.as_ref().expect("Plain page byte ranges");
+    let boundaries = &structure.boundaries;
     assert!(!pages.is_empty());
     assert_eq!(usize::try_from(structure.total_count).unwrap(), pages.len());
     assert_eq!(boundaries.len(), pages.len());
@@ -78,13 +78,39 @@ fn words_outside_table<'a>(page: &'a PageContent, table: &str) -> Vec<&'a str> {
     words
 }
 
+/// The words outside the table after dropping one copy of each word of the table block.
+/// Whole-document OCR also emits the cell text as paragraphs beside the table, which the mixed
+/// page prints inside the table only. Comparing the remaining words still finds a missing line
+/// such as `TOTAL GooDS`, whose `GooDS` is not a table word. ~keep
+fn words_outside_table_without_table_words<'a>(page: &'a PageContent, table: &str) -> Vec<&'a str> {
+    let mut emitted: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for word in table
+        .split_whitespace()
+        .filter(|word| word.chars().filter(|character| character.is_alphanumeric()).count() >= 2)
+    {
+        *emitted.entry(word).or_default() += 1;
+    }
+    let mut words = Vec::new();
+    for word in words_outside_table(page, table) {
+        if let Some(count) = emitted.get_mut(word)
+            && *count > 0
+        {
+            *count -= 1;
+            continue;
+        }
+        words.push(word);
+    }
+    words
+}
+
 pub(super) fn scanned_table_body_is_complete(actual: &PageContent, recognized: &PageContent) -> bool {
     let table = forced_table_block(recognized);
     actual
         .content
         .strip_prefix(table)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with("\n\n"))
-        && words_outside_table(actual, table) == words_outside_table(recognized, table)
+        && words_outside_table_without_table_words(actual, table)
+            == words_outside_table_without_table_words(recognized, table)
 }
 
 pub(super) fn assert_scanned_table_body(actual: &PageContent, recognized: &PageContent) {

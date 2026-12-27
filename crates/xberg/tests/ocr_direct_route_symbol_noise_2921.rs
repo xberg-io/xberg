@@ -175,7 +175,7 @@ async fn the_direct_route_prunes_content_pages_and_elements_with_one_warning() {
     )
     .await;
     assert_eq!(document.content.trim(), TITLE, "{:?}", document.content);
-    let pages = document.pages.as_ref().expect("pages");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].content.trim(), TITLE, "{:?}", pages[0].content);
     let elements = document.elements.as_slice();
@@ -232,10 +232,7 @@ async fn the_flag_off_keeps_every_line_on_the_direct_route() {
     )
     .await;
     assert_eq!(lines(&document.content), NOISE_LINES + 1, "{:?}", document.content);
-    assert_eq!(
-        lines(&document.pages.as_ref().expect("pages")[0].content),
-        NOISE_LINES + 1
-    );
+    assert_eq!(lines(&document.pages[0].content), NOISE_LINES + 1);
     assert!(prune_warnings(&document).is_empty());
 }
 

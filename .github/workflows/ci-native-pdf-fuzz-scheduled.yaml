@@ -56,7 +56,8 @@ jobs:
           RUSTFLAGS: ""
         run: cargo +nightly fuzz build --fuzz-dir crates/xberg-native-pdf/fuzz "$TARGET"
       # The fuzzer's output and artifacts can hold document bytes, and job logs and uploaded artifacts
-      # of this repository are public. Neither is published: rerun a failed target locally.
+      # of this repository are public. Neither is published: a failed leg puts the seed and the command
+      # that reruns it in the job summary.
       - name: Fuzz for ten minutes
         env:
           TARGET: ${{ matrix.target }}
@@ -65,13 +66,32 @@ jobs:
           set -euo pipefail
           fuzz=crates/xberg-native-pdf/fuzz
           mkdir -p "$fuzz/corpus/$TARGET"
+          # libFuzzer takes 0 as "pick a seed", which the summary could not name.
+          seed=$((GITHUB_RUN_ID % 2147483647 + 1))
           status=0
           cargo +nightly fuzz run --fuzz-dir "$fuzz" "$TARGET" \
             "$fuzz/corpus/$TARGET" crates/xberg-native-pdf/tests/fixtures \
-            -- -max_total_time=600 -timeout=60 >"$RUNNER_TEMP/fuzz.log" 2>&1 || status=$?
+            -- -max_total_time=600 -timeout=60 -seed="$seed" >"$RUNNER_TEMP/fuzz.log" 2>&1 || status=$?
           if [ "$status" -eq 0 ]; then
             echo "$TARGET: passed"
           else
             echo "$TARGET: failed (exit $status)"
+            cat >>"$GITHUB_STEP_SUMMARY" <<EOF
+          ### Fuzz target \`$TARGET\` failed (exit $status)
+
+          Seed \`$seed\`, commit \`$GITHUB_SHA\`, $(rustc +nightly --version).
+
+          To reproduce, check out that commit on Linux with an empty corpus directory and run:
+
+          \`\`\`sh
+          mkdir -p $fuzz/corpus/$TARGET
+          cargo +nightly fuzz run --fuzz-dir $fuzz $TARGET \\
+            $fuzz/corpus/$TARGET crates/xberg-native-pdf/tests/fixtures \\
+            -- -max_total_time=600 -timeout=60 -seed=$seed
+          \`\`\`
+
+          The same seed replays the same mutations only as far as timing allows, so a run may need repeating.
+          The input that failed is written under \`$fuzz/artifacts/$TARGET/\`; keep it private.
+          EOF
           fi
           exit "$status"

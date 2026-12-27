@@ -163,7 +163,7 @@ impl OcrBackend for TesseractWasmBackend {
             content: recognition.text,
             mime_type: Cow::Borrowed("text/plain"),
             metadata,
-            ocr_elements,
+            ocr_elements: ocr_elements.unwrap_or_default(),
             ..Default::default()
         })
     }

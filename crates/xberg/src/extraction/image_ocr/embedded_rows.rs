@@ -61,9 +61,10 @@ fn owns_stock_table_lines(document: &ExtractedDocument) -> bool {
     let Some(bounds) = &table.bounding_box else {
         return false;
     };
-    let Some(elements) = &document.ocr_elements else {
+    let elements = &document.ocr_elements;
+    if elements.is_empty() {
         return false;
-    };
+    }
     let Some((header, body)) = table.cells.split_first() else {
         return false;
     };
@@ -152,7 +153,6 @@ fn assemble_words(document: &ExtractedDocument, max_words: usize) -> Option<Stri
     }
     let words = document
         .ocr_elements
-        .as_ref()?
         .iter()
         .filter(|element| element.level == OcrElementLevel::Word)
         .take(max_words.saturating_add(1))
@@ -362,7 +362,7 @@ mod tests {
             .join(" ");
         assemble(&ExtractedDocument {
             content,
-            ocr_elements: Some(words),
+            ocr_elements: words,
             ..Default::default()
         })
     }
@@ -386,7 +386,7 @@ mod tests {
             .join(" ");
         let warned = |message: &'static str| ExtractedDocument {
             content: content.clone(),
-            ocr_elements: Some(words.clone()),
+            ocr_elements: words.clone(),
             processing_warnings: vec![crate::types::ProcessingWarning {
                 source: "tesseract".into(),
                 message: message.into(),
