@@ -1074,6 +1074,7 @@ async fn run_pipeline_impl(
                     let mut embedded_ocr_positions = Vec::new();
                     for ((had_read, position), image) in had_read.into_iter().zip(image_positions).zip(processed) {
                         if !had_read
+                            && crate::extraction::metafile::kind(&image.data, &image.format).is_none()
                             && image
                                 .ocr_result
                                 .as_deref()
