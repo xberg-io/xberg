@@ -1060,6 +1060,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** lines larger than the body size but set in the same size as the running text of their page are no longer headings, such as the notation list of a page that is mostly a small-type table (#5009).
 - **ci:** The word check fails when a number loses or gets a sign or changes its separator, and when a document prints much of its text twice. A scan with no other reading fails when it loses a word that Tesseract reads with a confidence of 90 or more (#5147).
 - **ci:** The word check stops reading scans after a set time, names each scan that it did not read, and fails. It keeps the pages that it read, and the next run goes on from there (#5154).
+- **ci:** The word check counts a lost word of a Word or PowerPoint file with pictures when the text of the file or a sure Tesseract reading of a picture holds the word, when it has a digit, or when the check cannot read the whole file. Any other lost word gives only a note: an earlier build can have misread it, or it is a real loss on a picture.
 - **ocr:** a slightly tilted scan no longer prints words and table cells twice (#5153).
 - **pdf:** Markdown keeps the figures at the foot of a page when their labels repeat on each page (#5157).
 - **pdf:** a run of four or more short lines that each end in an end mark keeps each line on its own (#4609).
