@@ -4,7 +4,7 @@
 
 3.5
 
-*L*<sub>*x*</sub>= *L*<sub>*y*</sub>=10, $t =4$ CDW ED, $L=6$ ED, $L=8$
+*L*<sub>*x*</sub>= *L*<sub>*y*</sub>= $10, t = 4$ CDW ED, $L=6$ ED, $L=8$
 
 3.0
 
@@ -48,7 +48,7 @@ bility operators in two dimensions.
 
 7
 
-=4.0
+= 4.0
 
 6
 

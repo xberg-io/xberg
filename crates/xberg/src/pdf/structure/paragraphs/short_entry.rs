@@ -180,7 +180,20 @@ pub(super) fn line_stands_apart(current: &PdfParagraph, next: &PdfParagraph) -> 
     let pitch = first_baseline - second_baseline;
     let size = next.dominant_font_size;
     let word_width = size * (AVERAGE_CHAR_WIDTH_EM * word.chars().count() as f32 + SHORT_OF_EDGE_FONT_FACTOR);
+    let line_words: usize = line
+        .segments
+        .iter()
+        .map(|segment| segment.text.split_whitespace().count())
+        .sum();
+    let line_has_letter = line
+        .segments
+        .iter()
+        .any(|segment| segment.text.chars().any(char::is_alphabetic));
+    let next_opens_with_letter = word.chars().next().is_some_and(char::is_alphabetic);
     pitch > 0.0
         && baseline - first_baseline >= pitch * APART_PITCH_FACTOR
+        && line_words >= 2
+        && line_has_letter
+        && next_opens_with_letter
         && (left - next_left >= size * APART_INDENT_FONT_FACTOR || right + word_width <= first_right.max(second_right))
 }
