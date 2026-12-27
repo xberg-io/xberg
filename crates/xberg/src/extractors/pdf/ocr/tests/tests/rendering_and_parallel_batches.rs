@@ -1334,6 +1334,7 @@ fn recognition_sessions_bound_only_the_direct_route() {
         in_flight: Default::default(),
         peak: Default::default(),
         calls: Default::default(),
+        hold_until: None,
     });
     let pipeline = crate::core::config::OcrPipelineConfig {
         stages: Vec::new(),
@@ -1403,6 +1404,7 @@ fn pipeline_route_is_bounded_only_by_builtin_tesseract_stages() {
         in_flight: Default::default(),
         peak: Default::default(),
         calls: Default::default(),
+        hold_until: None,
     });
     let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::clone(&probe)]);
     let tesseract = plugins
@@ -1517,11 +1519,13 @@ async fn mixed_ocr_holds_no_more_rasters_than_recognition_reads() {
     let in_flight = Arc::new(AtomicUsize::new(0));
     let peak = Arc::new(AtomicUsize::new(0));
     let calls = Arc::new(AtomicUsize::new(0));
+    let hold_until = Arc::new(AtomicUsize::new(0));
     let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(RasterWidthProbeBackend {
         name: BACKEND,
         in_flight: Arc::clone(&in_flight),
         peak: Arc::clone(&peak),
         calls: Arc::clone(&calls),
+        hold_until: Some(Arc::clone(&hold_until)),
     })]);
     let _memory = PinnedAvailableMemory::set(8 * 1024 * 1024 * 1024);
 
@@ -1577,6 +1581,7 @@ async fn mixed_ocr_holds_no_more_rasters_than_recognition_reads() {
     let bounded_peak = peak.swap(0, Ordering::SeqCst);
     let bounded_calls = calls.swap(0, Ordering::SeqCst);
 
+    hold_until.store(BUDGET, Ordering::SeqCst);
     let unbounded = extract_mixed_ocr_native(
         &native_text,
         &boundaries,
