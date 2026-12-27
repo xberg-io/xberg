@@ -975,6 +975,8 @@ pub(super) struct TableCoverage {
 /// lines 43 and 44). ~keep
 pub(super) const MIN_CROSS_CELL_RUN_GLYPHS: usize = 8;
 
+type RowCells<'a> = (&'a [Vec<ahash::AHashSet<String>>], &'a [Vec<Vec<String>>]);
+
 impl TableCoverage {
     pub(super) fn from_rows<'a>(bbox: crate::types::BoundingBox, rows: impl IntoIterator<Item = Vec<&'a str>>) -> Self {
         let mut row_texts = Vec::new();
@@ -1247,7 +1249,7 @@ impl TableCoverage {
         as_word: fn(&str) -> String,
         word_rows: &ahash::AHashMap<String, Vec<u32>>,
         row_holds: impl FnOnce(&str) -> bool,
-        row_cells: Option<(&[Vec<ahash::AHashSet<String>>], &[Vec<Vec<String>>])>,
+        row_cells: Option<RowCells<'_>>,
     ) -> bool {
         let normalized = normalize_for_table_coverage(text);
         if normalized.is_empty() {
