@@ -746,6 +746,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **ocr:** a line above a scanned table that the grid reads as a caption row stays in the document instead of being dropped as a copy of a row below, and the table box no longer covers that caption (#5250).
 - **ocr:** a scanned page whose list markers the sparse first read drops or splits off reads the page a second time and prints each marker in front of its item, so `a.`, `1.` and `(a)` stay beside the item text and no word of the first read is lost (#5233).
 - **html:** a line break at the end of a link whose text is its address stays, and bold, italic or struck-through text that touches a letter or punctuation no longer prints its Markdown marks in plain text (#5202).
+- **html:** elements nested inside bold, italic or struck-through text render as text, links and pictures again instead of raw HTML in Plain and Markdown (#5271).
 - **ci:** the nightly and pushed word checks download the tree-sitter grammars before reading files offline, so source files in the corpus read again (#5201).
 - **epub:** a self-closing `<pre/>` no longer opens a code block that swallows the rest of the chapter (#5190).
 
