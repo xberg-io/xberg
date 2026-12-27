@@ -820,6 +820,13 @@ fn insert(numbers: Vec<Number>, paragraphs: &mut [PdfParagraph], scale: (f32, f3
     insert_into_read(numbers, paragraphs, &mut read, scale, max_work)
 }
 
+/// Geometric ownership in source order. Splice positions are resolved while applying
+/// because earlier insertions change the text and segment offsets for later numbers.
+struct NumberInsertPlan {
+    numbers: Vec<(usize, usize, Number, Rect)>,
+    scale: (f32, f32),
+}
+
 fn insert_into_read(
     numbers: Vec<Number>,
     paragraphs: &mut [PdfParagraph],
@@ -827,6 +834,15 @@ fn insert_into_read(
     scale: (f32, f32),
     max_work: usize,
 ) -> bool {
+    plan_insert(numbers, paragraphs, scale, max_work).is_some_and(|plan| plan.apply(paragraphs, read))
+}
+
+fn plan_insert(
+    numbers: Vec<Number>,
+    paragraphs: &[PdfParagraph],
+    scale: (f32, f32),
+    max_work: usize,
+) -> Option<NumberInsertPlan> {
     if !scale.0.is_finite()
         || !scale.1.is_finite()
         || scale.0 <= 0.0
@@ -835,11 +851,11 @@ fn insert_into_read(
             .iter()
             .any(|paragraph| !located_text_covers_paragraph(paragraph))
     {
-        return false;
+        return None;
     }
     let lines = paragraphs.iter().map(|paragraph| paragraph.lines.len()).sum::<usize>();
     if !bounded_unique_crops(&numbers, lines, max_work) {
-        return false;
+        return None;
     }
     let planned = numbers
         .into_iter()
@@ -863,28 +879,38 @@ fn insert_into_read(
             Some((paragraph, line, number, bbox))
         })
         .collect::<Vec<_>>();
-    let mut changed = false;
-    for (paragraph, line, number, bbox) in planned {
-        let preceding = paragraphs[..paragraph]
-            .iter()
-            .flat_map(|paragraph| &paragraph.lines)
-            .flat_map(|line| &line.segments)
-            .map(|segment| segment.text.split_whitespace().count())
-            .sum::<usize>();
-        let paragraph = &mut paragraphs[paragraph];
-        let position = paragraph.lines[line]
-            .segments
-            .partition_point(|existing| existing.x <= bbox.x);
-        if !splice_paragraph_number(paragraph, line, position, &number.text, (read, preceding)) {
-            continue;
+    Some(NumberInsertPlan {
+        numbers: planned,
+        scale,
+    })
+}
+
+impl NumberInsertPlan {
+    fn apply(self, paragraphs: &mut [PdfParagraph], read: &mut String) -> bool {
+        let scale = self.scale;
+        let mut changed = false;
+        for (paragraph, line, number, bbox) in self.numbers {
+            let preceding = paragraphs[..paragraph]
+                .iter()
+                .flat_map(|paragraph| &paragraph.lines)
+                .flat_map(|line| &line.segments)
+                .map(|segment| segment.text.split_whitespace().count())
+                .sum::<usize>();
+            let paragraph = &mut paragraphs[paragraph];
+            let position = paragraph.lines[line]
+                .segments
+                .partition_point(|existing| existing.x <= bbox.x);
+            if !splice_paragraph_number(paragraph, line, position, &number.text, (read, preceding)) {
+                continue;
+            }
+            let line = &mut paragraph.lines[line];
+            let segment = numeric_segment(number, bbox, scale.1, line.dominant_font_size);
+            line.segments.insert(position, segment);
+            paragraph.word_count = PdfParagraph::compute_word_count(&paragraph.text, &paragraph.lines);
+            changed = true;
         }
-        let line = &mut paragraph.lines[line];
-        let segment = numeric_segment(number, bbox, scale.1, line.dominant_font_size);
-        line.segments.insert(position, segment);
-        paragraph.word_count = PdfParagraph::compute_word_count(&paragraph.text, &paragraph.lines);
-        changed = true;
+        changed
     }
-    changed
 }
 
 fn splice_paragraph_number(

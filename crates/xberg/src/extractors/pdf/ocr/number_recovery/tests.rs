@@ -159,6 +159,20 @@ fn should_keep_two_independently_verified_occurrences_on_one_line() {
 }
 
 #[test]
+fn should_plan_numeric_ownership_without_changing_the_read() {
+    let mut paragraphs = [paragraph("VOU", "VOU")];
+    let mut read = "VOU".to_owned();
+    let plan = plan_insert(vec![number("១", 60.0), number("០", 30.0)], &paragraphs, (1.0, 1.0), 100)
+        .expect("valid geometry should produce a plan");
+    assert_eq!(paragraphs[0].text, "VOU");
+    assert_eq!(paragraphs[0].lines[0].segments.len(), 1);
+    assert_eq!(read, "VOU");
+    assert!(plan.apply(&mut paragraphs, &mut read));
+    assert_eq!(paragraphs[0].text, "VOU ០ ១");
+    assert_eq!(read, "VOU ០ ១");
+}
+
+#[test]
 fn should_refuse_overlapping_claims_for_one_painted_occurrence() {
     let mut paragraphs = [paragraph("VOU", "VOU")];
     let mut shifted = number("០", 30.0);
