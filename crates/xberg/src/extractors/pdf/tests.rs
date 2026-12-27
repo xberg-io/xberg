@@ -784,10 +784,7 @@ fn gate_decision(run_layout: bool) -> crate::pdf::layout_gate::PageGateDecision 
 
 /// Gate-skipped pages carry placeholder rasters; any skip must refuse
 /// raster reuse so OCR never reads a blank square.
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[test]
 fn markdown_layout_rasters_are_reusable_only_when_ungated_and_unrotated() {
     assert!(markdown_layout_reusable_for_ocr(None, &[]));
@@ -804,10 +801,7 @@ fn markdown_layout_rasters_are_reusable_only_when_ungated_and_unrotated() {
     }
 }
 
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[test]
 fn gated_markdown_layout_pages_stay_usable_for_native_unless_rotated() {
     let gated = [gate_decision(true), gate_decision(false)];
@@ -822,10 +816,7 @@ fn gated_markdown_layout_pages_stay_usable_for_native_unless_rotated() {
 
 /// #4300: the structure render ignores the `images` block, while OCR renders at the DPI that
 /// block asks for (#1577), so OCR reuses the structure rasters only without one.
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[test]
 fn markdown_layout_rasters_are_withheld_from_ocr_under_an_images_config_gh4300() {
     let content = bytes::Bytes::from(crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0));
@@ -863,10 +854,7 @@ fn markdown_layout_rasters_are_withheld_from_ocr_under_an_images_config_gh4300()
 }
 
 /// A structure raster that left out an over-budget image is not OCR input: OCR renders its own.
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[test]
 fn degraded_markdown_layout_rasters_are_withheld_from_ocr() {
     let content = bytes::Bytes::from(crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0));
@@ -1225,10 +1213,7 @@ fn the_held_copy_of_the_markdown_inputs_keeps_the_provider_of_its_layout_run() {
     );
 }
 
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[test]
 fn cpu_layout_retry_override_controls_downstream_ocr_models() {
     use crate::core::config::{
@@ -5389,15 +5374,24 @@ fn png_height(bytes: &[u8]) -> Option<u32> {
 /// A two-page PDF whose every page carries a healthy native text layer, and whose pages have
 /// clearly different heights so a page render identifies its page by size: page 1 is a small
 /// (200x300 pt) page, page 2 a tall (1224x1584 pt) one.
-#[cfg(any(feature = "ocr", all(feature = "ocr-pipeline", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+#[cfg(any(
+    feature = "ocr",
+    all(feature = "ocr-pipeline", feature = "tokio-runtime", not(target_arch = "wasm32"))
+))]
 pub(super) fn two_page_native_text_pdf() -> Vec<u8> {
     native_text_pdf_with_optional_annotation(false)
 }
 
-#[cfg(any(feature = "ocr", all(feature = "ocr-pipeline", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+#[cfg(any(
+    feature = "ocr",
+    all(feature = "ocr-pipeline", feature = "tokio-runtime", not(target_arch = "wasm32"))
+))]
 const OCR_RESTORE_ANNOTATION: &str = "Recovered annotation on the third page";
 
-#[cfg(any(feature = "ocr", all(feature = "ocr-pipeline", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+#[cfg(any(
+    feature = "ocr",
+    all(feature = "ocr-pipeline", feature = "tokio-runtime", not(target_arch = "wasm32"))
+))]
 fn native_text_pdf_with_optional_annotation(add_annotation_page: bool) -> Vec<u8> {
     use lopdf::content::{Content, Operation};
     use lopdf::{Document, Object, Stream, dictionary};
@@ -6937,11 +6931,7 @@ async fn a_selected_page_ocr_extraction_parses_the_document_once() {
 /// The layout pass of forced OCR shares the native read's parse. No page is selected, so it loads
 /// no model.
 #[tokio::test]
-#[cfg(all(
-    feature = "ocr",
-    feature = "layout-detection",
-    feature = "tokio-runtime"
-))]
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "tokio-runtime"))]
 async fn a_forced_ocr_extraction_with_a_layout_pass_parses_the_document_once() {
     use crate::core::config::OcrConfig;
 
@@ -6981,11 +6971,7 @@ async fn a_forced_ocr_extraction_with_a_layout_pass_parses_the_document_once() {
 }
 
 /// One page set in a font resource that is not a dictionary, which the page render reports.
-#[cfg(all(
-    feature = "ocr",
-    feature = "layout-detection",
-    feature = "tokio-runtime"
-))]
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "tokio-runtime"))]
 fn unreadable_font_pdf() -> Vec<u8> {
     use lopdf::{Document, Object, Stream, dictionary};
 
@@ -7015,11 +7001,7 @@ fn unreadable_font_pdf() -> Vec<u8> {
 /// The explicit layout-page route reports each document's render warnings on that document only,
 /// also when two extractions of one configuration run at once.
 #[tokio::test]
-#[cfg(all(
-    feature = "ocr",
-    feature = "layout-detection",
-    feature = "tokio-runtime"
-))]
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "tokio-runtime"))]
 async fn a_layout_page_extraction_reports_only_its_own_render_warnings() {
     use crate::core::config::OcrConfig;
     use crate::core::layout_pages::{LayoutPageSelection, LayoutPagesExtractor};
@@ -9973,11 +9955,7 @@ async fn test_ocr_inline_images_uses_configured_backend() {
     }
 }
 
-#[cfg(all(
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[tokio::test]
 async fn inline_image_ocr_backend_cancellation_stops_pdf_extraction() {
     use std::sync::Arc;

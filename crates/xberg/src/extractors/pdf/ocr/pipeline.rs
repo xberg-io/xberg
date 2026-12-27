@@ -65,10 +65,7 @@ use super::document::{
     public_ocr_elements_for_pdf_page, rescale_ocr_bboxes_to_page_box, should_use_document_processing,
     split_document_global_ocr_structure_by_page, undo_auto_rotate_point,
 };
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "layout-detection"
-))]
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
 use super::document::{detection_for_mixed_route_page, single_stage_pipeline_for_layout};
 // Same two blocks as `apply_ocr_layout_content_filter` above, but their uses sit inside
 // the blocks' nested `` margin-filter scopes. ~keep
@@ -1044,10 +1041,7 @@ pub(crate) struct MixedOcrRun {
 
 /// The layout inputs of a mixed run's replaced pages, with the provider that this run's own layout pass ended on.
 /// The provider travels with the pages it produced, so the formula stage reads each batch on its own provider. ~keep
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "formula-recognition"
-))]
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "formula-recognition"))]
 pub(crate) struct MixedFormulaLayout {
     pub(crate) images: Vec<image::DynamicImage>,
     pub(crate) detections: Vec<crate::layout::DetectionResult>,
@@ -1061,10 +1055,7 @@ enum AllPagesFailedPolicy {
     ReturnError,
 }
 
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "layout-detection"
-))]
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
 // ~keep `Prepared` is only constructed by the paddle-OCR-gated whole-document route, so the
 // variant is dead on a `layout-detection + ocr-pipeline` leg without `paddle_ocr`; a
 // union-of-consumers `cfg` here is what drifted and failed the 1.3.0 publish (GH#1951).
@@ -1077,10 +1068,7 @@ enum MixedLayoutInputs<'a> {
     Prepared(Option<&'a PreparedLayoutInputs>, Option<&'a [bool]>),
 }
 
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "layout-detection"
-))]
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
 pub(crate) type PreparedLayoutInputs = (Vec<image::DynamicImage>, Vec<crate::layout::DetectionResult>);
 
 /// Prepares layout inputs for the pages a selected-page read or hidden-layer probe will OCR.
@@ -1147,10 +1135,7 @@ pub(crate) fn prepare_layout_inputs_for_pages(
     ))
 }
 
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "layout-detection"
-))]
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
 type MixedLayoutOutcome = (
     Option<PreparedLayoutInputs>,
     Option<crate::types::ProcessingWarning>,
@@ -1673,10 +1658,7 @@ struct SelectedMixedOcrPages {
     probing_hidden_layer: bool,
 }
 
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "layout-detection"
-))]
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
 struct ResolvedMixedLayout {
     raster_dpis: crate::pdf::render::OcrRasterDpis,
     inputs: Option<PreparedLayoutInputs>,
@@ -2085,11 +2067,7 @@ impl<'a> MixedOcrContext<'a> {
         let _ = raster;
         let whole_page_raster = crate::pdf::scan_detect::full_page_raster_density(&self.render_doc, idx).is_some();
         PageOcrHints {
-            #[cfg(all(
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             number_source: (!self.probing_hidden_layer
                 && !self.mixed_route_layout_active
                 && self
@@ -2298,10 +2276,7 @@ async fn select_mixed_ocr_pages(
 
 /// Run the layout pass for a selected-page mixed OCR call, or reuse the inputs a whole-document
 /// caller prepared (#665).
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "layout-detection"
-))]
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
 async fn resolve_mixed_ocr_layout(
     layout_inputs: MixedLayoutInputs<'_>,
     content: &bytes::Bytes,
@@ -3785,12 +3760,7 @@ impl MixedOcrContext<'_> {
             noise_verdicts,
             read_evidence,
         ) = result;
-        #[cfg(all(
-            test,
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         record_region_replay(&read_evidence);
         self.accumulated_llm_usage.extend(usage);
         self.ocr_confidence_by_page.extend(page_ocr_confidences);
@@ -4514,17 +4484,9 @@ impl MixedOcrContext<'_> {
             observed_scale_only,
             retry_dpi,
         } = read;
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let tall_source_candidate = self.config.plugins().ocr().read().is_builtin_tesseract(backend);
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let tall_source_unsupported = tall_source_candidate
             .then(|| {
                 self.mixed_route_layout_active
@@ -4538,17 +4500,9 @@ impl MixedOcrContext<'_> {
                     })
             })
             .flatten();
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let try_tall_source = tall_source_candidate && tall_source_unsupported.is_none();
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         if try_tall_source
             && correction_degrees == 0
             && let Ok(extraction_result) = &mut result
@@ -4586,11 +4540,7 @@ impl MixedOcrContext<'_> {
                 return Ok(());
             }
         };
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         if correction_degrees == 0
             && !self.alternative_raster_pages.contains(&((page_idx + 1) as u32))
             && let Some(raster) = encoded.iter().find(|(index, ..)| *index == page_idx)
@@ -6690,10 +6640,7 @@ impl MixedOcrRun {
 
 /// Clones the layout inputs of the replaced pages that hold a formula region from borrowed
 /// `Prepared` layout inputs. Other pages keep an empty placeholder raster and detection.
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "formula-recognition"
-))]
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "formula-recognition"))]
 pub(super) fn formula_layout_inputs_for_prepared_replaced_pages(
     inputs: Option<&PreparedLayoutInputs>,
     replaced_pages: &ahash::AHashMap<u32, String>,
@@ -6729,10 +6676,7 @@ pub(super) fn formula_layout_inputs_for_prepared_replaced_pages(
 /// Keeps the layout inputs of the replaced pages that hold a formula region, so the formula pass
 /// leaves native pages and rejected OCR pages as they were. Other pages keep an empty raster to
 /// hold the page index without holding its memory.
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "formula-recognition"
-))]
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "formula-recognition"))]
 pub(super) fn formula_layout_inputs_for_replaced_pages(
     inputs: Option<PreparedLayoutInputs>,
     replaced_pages: &ahash::AHashMap<u32, String>,
@@ -6781,12 +6725,7 @@ fn full_document_page_seed(page_count: usize, config: &ExtractionConfig) -> (Str
 /// Whether the render budget alone lowers the DPI the page is rendered at, by the same plan
 /// the render uses. An unbounded page gains nothing from the single-backend route, so it is
 /// decided before any OCR runs; a page the plan misses only loses the recovery. ~keep
-#[cfg(all(
-    paddle_ocr,
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 fn render_budget_bounds_first_page(document: &xberg_native_pdf::PdfDocument, config: &ExtractionConfig) -> bool {
     let default_limits = crate::extractors::security::SecurityLimits::default();
     let limits = config.security_limits.as_ref().unwrap_or(&default_limits);
@@ -6809,12 +6748,7 @@ fn render_budget_bounds_first_page(document: &xberg_native_pdf::PdfDocument, con
 /// automatic fallback stage. So does a read whose scale the budget did not bound: it gains
 /// nothing from this route, and the per-page route carries the frame metadata and point
 /// placement of detached rasters that this one does not.
-#[cfg(all(
-    paddle_ocr,
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) async fn accepted_single_page_first_pass(
     content: &bytes::Bytes,
     config: &ExtractionConfig,
@@ -7231,11 +7165,7 @@ async fn extract_with_ocr_with_unpruned_text(
         None,
     ))
     .await;
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     if images.is_none()
         && let Err(failed) = &run
         && let Some(output) = try_gray_jpeg_render_recovery(content, config, failed).await?
@@ -7270,12 +7200,7 @@ async fn extract_with_ocr_with_unpruned_text(
         recognition_noise_verdicts,
         read_evidence,
     ) = run?;
-    #[cfg(all(
-        test,
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     record_region_replay(&read_evidence);
     let (text, page_texts, doc) = with_run_layers_first(
         run_layers,
@@ -7312,11 +7237,7 @@ async fn extract_with_ocr_with_unpruned_text(
     ))
 }
 
-#[cfg(all(
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 fn budget_retry_backend(
     config: &ExtractionConfig,
     ocr: &crate::core::config::OcrConfig,
@@ -7343,11 +7264,7 @@ fn budget_retry_backend(
     super::tall_source::supports_for(config, ocr, backend.as_ref()).then_some(backend)
 }
 
-#[cfg(all(
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 async fn try_gray_jpeg_render_recovery(
     content: Option<&bytes::Bytes>,
     config: &ExtractionConfig,
@@ -7402,11 +7319,7 @@ async fn tall_source_rejects_an_unrelated_image_error_even_with_a_certifiable_jp
     );
 }
 
-#[cfg(all(
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 fn gray_jpeg_recovery_output(
     mut result: crate::types::ExtractedDocument,
     psm: i32,
@@ -7454,11 +7367,7 @@ pub(super) struct DetachedOcrPage<'a> {
 pub(crate) struct PageOcrHints {
     #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
     pub(crate) sparse_glyph_trial: Option<sparse_glyph_read::MarkedWords>,
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     pub(crate) number_source: Option<super::number_recovery::DetachedSource>,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     pub(crate) probe_reads: Option<std::sync::Arc<super::read_reuse::ProbeReads>>,
@@ -7561,22 +7470,13 @@ pub(super) struct OcrReadEvidence {
     /// The page text joined as it was before symbol-noise pruning, when any page was pruned, so
     /// pipeline stage scoring judges the same text as without pruning (#2312).
     pub(super) unpruned_text: Option<String>,
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     matched_layer_occurrences: Option<super::document::MatchedLayerOccurrences>,
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     number_primary_text: Option<String>,
     // A fresh selected read, kept separate from aggregate or rerendered text. ~keep
     retained_hocr_read: Option<crate::types::formats::RetainedHocrRead>,
-    #[cfg(all(
-        test,
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     region_replay_raster: Option<(u32, u32, usize)>,
     original_tesseract_raster: bool,
     discarded_visible_native_page: bool,
@@ -7595,12 +7495,7 @@ pub(super) struct OcrReadEvidence {
     hidden_layer_alignment: Option<f64>,
 }
 
-#[cfg(all(
-    test,
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 fn record_region_replay(evidence: &OcrReadEvidence) {
     tracing::trace!(receipt = evidence.retained_hocr_read.is_some(), raster = ?evidence.region_replay_raster,
         "final selected OCR replay receipt");
@@ -8619,11 +8514,7 @@ impl<'a> XObjectRecoveryContext<'a> {
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[derive(Clone, Copy)]
 pub(super) enum XObjectProjection {
-    #[cfg(all(
-        test,
-        feature = "tokio-runtime",
-        any(feature = "ocr", feature = "ocr-pipeline")
-    ))]
+    #[cfg(all(test, feature = "tokio-runtime", any(feature = "ocr", feature = "ocr-pipeline")))]
     RawPayloads,
     CompletePage,
 }
@@ -9007,12 +8898,7 @@ pub(crate) async fn run_ocr_pipeline(
         None,
     ))
     .await?;
-    #[cfg(all(
-        test,
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     record_region_replay(&_read_evidence);
     Ok((
         text,
@@ -9179,11 +9065,7 @@ fn with_run_layers_first(
     if let Some(layers) = layers {
         let boxes = run_merge_geometry(&layers, &run, &page_texts, config)?;
         let remaining = |page: u32, layer: &str, flat: &str| {
-            #[cfg(all(
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             {
                 (page as usize)
                     .checked_sub(run.page_index_offset + 1)
@@ -9359,11 +9241,7 @@ pub(super) struct RunPageParagraphs {
     pub(super) detached_ocr_scale: Option<(f32, f32)>,
     /// Raster dimensions used to assemble paragraphs, after undoing any backend rotation.
     pub(super) raster_px: Option<(u32, u32)>,
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     pub(super) leading_khmer_rows: Option<super::layer_token_recovery::LeadingKhmerRows>,
 }
 
@@ -9376,7 +9254,7 @@ pub(super) struct RunPageParagraphs {
     any(not(feature = "layout-detection"), feature = "ocr", feature = "ocr-wasm")
 ))]
 fn run_page_ocr_scale(
-     lazy_pdf_render_state: Option<&super::rendering::FullPdfRenderState>,
+    lazy_pdf_render_state: Option<&super::rendering::FullPdfRenderState>,
     page_idx: usize,
     raster_px: (u32, u32),
 ) -> Option<(f32, f32)> {
@@ -9995,11 +9873,7 @@ async fn run_ocr_pipeline_stages(
         );
 
         let page_ocr_hints = inputs.page_ocr_hints.clone();
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let page_ocr_hints = page_ocr_hints.map(|mut hints| {
             if !automatic_paddle
                 || !crate::plugins::registry::backend_is(&stage.backend, crate::plugins::registry::TESSERACT)
@@ -10117,23 +9991,14 @@ async fn run_ocr_pipeline_stages(
                     read_evidence
                 } else {
                     OcrReadEvidence {
-                        #[cfg(all(
-                            feature = "ocr",
-                            feature = "tokio-runtime",
-                            not(target_arch = "wasm32")
-                        ))]
+                        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                         matched_layer_occurrences: read_evidence.matched_layer_occurrences,
                         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                         number_primary_text: read_evidence.number_primary_text,
                         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                         hidden_layer_alignment: read_evidence.hidden_layer_alignment,
                         retained_hocr_read: read_evidence.retained_hocr_read,
-                        #[cfg(all(
-                            test,
-                            feature = "ocr",
-                            feature = "tokio-runtime",
-                            not(target_arch = "wasm32")
-                        ))]
+                        #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                         region_replay_raster: read_evidence.region_replay_raster,
                         band_redrawn_rows: read_evidence.band_redrawn_rows,
                         ..Default::default()
@@ -11168,12 +11033,7 @@ pub(super) fn inject_layout_config_to_backend(
     config
 }
 
-#[cfg(all(
-    test,
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "tracing_tests.rs"]
 mod tracing_tests;
 
@@ -11256,19 +11116,11 @@ fn append_recognized_tables(
 #[path = "pipeline/recognized_table_grid_tests.rs"]
 mod recognized_table_grid_tests;
 
-#[cfg(all(
-    test,
-    feature = "tokio-runtime",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(test, feature = "tokio-runtime", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[path = "memory_recovery_tests.rs"]
 mod memory_recovery_tests;
 
-#[cfg(all(
-    test,
-    feature = "tokio-runtime",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(test, feature = "tokio-runtime", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[path = "paddle_upright_raster_tests.rs"]
 mod paddle_upright_raster_tests;
 
@@ -11342,19 +11194,10 @@ mod low_confidence_retry_tests;
 #[path = "pipeline/retry_warning_tests.rs"]
 mod retry_warning_tests;
 
-#[cfg(all(
-    test,
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), not(target_arch = "wasm32")))]
 #[path = "pipeline/count_reopen_tests.rs"]
 mod count_reopen_tests;
-#[cfg(all(
-    test,
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "pipeline/gray_jpeg_reopen_tests.rs"]
 mod gray_jpeg_reopen_tests;
 
@@ -11362,11 +11205,7 @@ mod gray_jpeg_reopen_tests;
 #[path = "pipeline/layer_lost_glyph_tests.rs"]
 mod layer_lost_glyph_tests;
 
-#[cfg(all(
-    test,
-    feature = "tokio-runtime",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(test, feature = "tokio-runtime", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[path = "xobject_raw_collection_test_support.rs"]
 mod raw_collection_test_support;
 
@@ -11490,10 +11329,7 @@ mod time_limit_run_error_tests;
 #[path = "pipeline/in_flight_page_tests.rs"]
 mod in_flight_page_tests;
 /// The frame flag of page `page_index` for a run that reads that page alone, as its page 0.
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "layout-detection"
-))]
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
 fn detached_page_frame(frames: Option<&[bool]>, page_index: usize) -> Option<std::sync::Arc<[bool]>> {
     frames?.get(page_index).map(|&in_page_frame| [in_page_frame].into())
 }
@@ -11509,13 +11345,7 @@ fn a_detached_page_gets_its_own_frame_flag() {
 }
 
 // ~keep Without PaddleOCR the default config has no pipeline, and only a pipeline takes this retry.
-#[cfg(all(
-    test,
-    paddle_ocr,
-    auto_rotate,
-    feature = "ocr",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(test, paddle_ocr, auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
 #[test]
 fn layout_pages_get_an_orientation_retry_only_when_their_frames_are_known() {
     let config = ExtractionConfig::default();

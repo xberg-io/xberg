@@ -101,17 +101,9 @@ pub(super) async fn prepare<'a>(
     // means legibility; anything else (`Uncalibrated`, `None`) must never be turned into a
     // normalized confidence, or a page-rejection gate downstream would compare it against an
     // absolute floor it was never calibrated against (see `resolve_confidence_semantics`).
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let tall_source_candidate = !has_stored_scan && config.plugins().ocr().read().is_builtin_tesseract(&backend);
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let tall_source_unsupported = tall_source_candidate
         .then(|| {
             has_layout_detections
@@ -119,17 +111,9 @@ pub(super) async fn prepare<'a>(
                 .or_else(|| super::tall_source::unsupported_reason_for(config, base_ocr_config, backend.as_ref()))
         })
         .flatten();
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let try_tall_source = tall_source_candidate && tall_source_unsupported.is_none();
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let tall_ordered_primary = None;
     let backend_confidence_semantics = backend.capabilities().confidence_semantics;
     // Owned up front: the per-page summaries below outlive the borrow-heavy OCR loop, and
@@ -344,11 +328,7 @@ pub(super) async fn prepare<'a>(
         None
     };
 
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let leading_khmer_rows = ahash::AHashMap::new();
     let page_texts = vec![String::new(); total_pages];
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -365,11 +345,7 @@ pub(super) async fn prepare<'a>(
     // empty string is ambiguous -- a blank page produces one too -- and the structured
     // paragraphs of a rejected page must be dropped along with its text.
     let rejected_pages = vec![false; total_pages];
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let owned_scan_rows = None;
     let all_page_paragraphs: Vec<Option<Vec<crate::pdf::structure::types::PdfParagraph>>> = vec![None; total_pages];
     #[cfg(all(
@@ -482,11 +458,7 @@ pub(super) async fn prepare<'a>(
     let native_placed_words = std::collections::HashSet::new();
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let hidden_layer_alignment = None;
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let matched_layer_occurrences = None;
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let tall_source_used = false;
@@ -516,39 +488,18 @@ pub(super) async fn prepare<'a>(
         allow(unused_mut, reason = "only the TATR availability warning writes here")
     )]
     let mut backend_page_warnings: Vec<crate::types::ProcessingWarning> = Vec::new();
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let detached_number_source = page_ocr_hints.as_ref().and_then(|hints| hints.number_source.as_ref());
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let number_recovery = detached_number_source
         .map(|source| Arc::clone(&source.run))
         .unwrap_or_else(|| Arc::new(super::number_recovery::Run::default()));
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let number_primary_text = None;
     let retained_hocr_read = None;
-    #[cfg(all(
-        test,
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let region_replay_raster = None;
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let number_recovered_pages = vec![false; total_pages];
     let backend_additional_metadata: Option<ahash::AHashMap<std::borrow::Cow<'static, str>, serde_json::Value>> = None;
     let page_segmentation_modes = std::collections::BTreeMap::<u32, i32>::new();
@@ -643,23 +594,11 @@ pub(super) async fn prepare<'a>(
         backend_confidence_scale,
         orientation_handling,
         page_margins,
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         tall_source_unsupported,
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         try_tall_source,
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         tall_ordered_primary,
         preprocessing_render_dpi,
         capture_rasters,
@@ -671,11 +610,7 @@ pub(super) async fn prepare<'a>(
         external_image_page_geometry,
         fallback_pdf_state,
         page_reopen,
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         leading_khmer_rows,
         page_texts,
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -687,11 +622,7 @@ pub(super) async fn prepare<'a>(
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         paint_work,
         rejected_pages,
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         owned_scan_rows,
         all_page_paragraphs,
         #[cfg(all(
@@ -739,30 +670,13 @@ pub(super) async fn prepare<'a>(
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         tall_source_used,
         retained_hocr_read,
-        #[cfg(all(
-            test,
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         region_replay_raster,
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         number_recovered_pages,
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         number_recovery,
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         number_primary_text,
         page_segmentation_modes,
         backend_additional_metadata,

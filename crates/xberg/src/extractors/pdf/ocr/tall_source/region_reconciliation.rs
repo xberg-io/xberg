@@ -268,11 +268,6 @@ pub(super) fn plan_line_edits<'a>(
 #[path = "region_reconciliation_tests.rs"]
 mod tests;
 
-#[cfg(all(
-    test,
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "region_serializer.rs"]
 mod serializer;

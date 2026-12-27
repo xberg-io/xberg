@@ -110,12 +110,7 @@ impl PageOcrContext<'_> {
     }
 }
 
-#[cfg(all(
-    test,
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod tests {
     use crate::cancellation::CancellationToken;
     use crate::core::config::{ExtractionConfig, ExtractionRuntime, OcrConfig};

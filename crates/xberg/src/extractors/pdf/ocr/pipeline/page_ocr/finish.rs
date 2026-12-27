@@ -42,25 +42,13 @@ impl PageOcrContext<'_> {
             backend_confidence_semantics: _,
             backend_name: _,
             mut backend_confidence_scale,
-                orientation_handling: _,
-                page_margins: _,
-            #[cfg(all(
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            orientation_handling: _,
+            page_margins: _,
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 tall_source_unsupported: _,
-            #[cfg(all(
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 try_tall_source: _,
-            #[cfg(all(
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             mut tall_ordered_primary,
             preprocessing_render_dpi: _,
             mut capture_rasters,
@@ -70,13 +58,9 @@ impl PageOcrContext<'_> {
             mut total_pages,
             progress_total_pages: _,
             mut external_image_page_geometry,
-                fallback_pdf_state: _,
-                page_reopen: _,
-            #[cfg(all(
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            fallback_pdf_state: _,
+            page_reopen: _,
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             mut leading_khmer_rows,
             mut page_texts,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -88,11 +72,7 @@ impl PageOcrContext<'_> {
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 paint_work: _,
             mut rejected_pages,
-            #[cfg(all(
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             mut owned_scan_rows,
             mut all_page_paragraphs,
             #[cfg(all(
@@ -140,30 +120,13 @@ impl PageOcrContext<'_> {
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             mut tall_source_used,
             mut retained_hocr_read,
-            #[cfg(all(
-                test,
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             mut region_replay_raster,
-            #[cfg(all(
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             mut number_recovered_pages,
-            #[cfg(all(
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 number_recovery: _,
-            #[cfg(all(
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             mut number_primary_text,
             mut page_segmentation_modes,
             mut backend_additional_metadata,
@@ -177,7 +140,7 @@ impl PageOcrContext<'_> {
             mut captured_rasters,
             mut preprocessing_by_page,
             mut image_fallback_warnings,
-                xobject_recovery_budget: _,
+            xobject_recovery_budget: _,
             mut page_backend_errors,
             mut page_failure_warnings,
             mut pending_page_failure_warnings,
@@ -338,20 +301,12 @@ impl PageOcrContext<'_> {
         let marker_format = super::super::super::super::ocr_page_marker_format(config);
         let join_pages = |texts: &[String]| super::document::join_run_pages(texts, marker_format, page_index_offset);
         #[cfg_attr(
-            not(all(
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            )),
+            not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))),
             allow(unused_mut)
         )]
         let mut result = join_pages(&page_texts);
         #[cfg_attr(
-            not(all(
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            )),
+            not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))),
             allow(unused_mut)
         )]
         let mut unpruned_text = (!unpruned_page_texts.is_empty()).then(|| {
@@ -362,11 +317,7 @@ impl PageOcrContext<'_> {
             join_pages(&texts)
         });
 
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         if let Some(primary) = &number_primary_text {
             unpruned_text = Some(join_pages(std::slice::from_ref(primary)));
         }
@@ -661,11 +612,7 @@ impl PageOcrContext<'_> {
                         .map(
                             |(_page_index, ((paragraphs, ocr_scale), detached_ocr_scale))| RunPageParagraphs {
                                 raster_px: paragraph_rasters[_page_index],
-                                #[cfg(all(
-                                    feature = "ocr",
-                                    feature = "tokio-runtime",
-                                    not(target_arch = "wasm32")
-                                ))]
+                                #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                                 leading_khmer_rows: leading_khmer_rows.remove(&_page_index),
                                 #[cfg(all(
                                     feature = "ocr",
@@ -706,11 +653,7 @@ impl PageOcrContext<'_> {
                 }
             };
 
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let ocr_doc = {
             let mut ocr_doc = ocr_doc;
             if rejected_pages == [false]
@@ -774,11 +717,7 @@ impl PageOcrContext<'_> {
             None => None,
         };
 
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let ocr_doc = {
             let mut ocr_doc = ocr_doc;
             if let (Some(proof), Some(document), [page], Some((pdf, _, _))) = (
@@ -894,11 +833,7 @@ impl PageOcrContext<'_> {
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         let discarded_visible_native_page = false;
 
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         if let Some(document) = ocr_doc.as_ref()
             && super::number_recovery::synchronize_plain_pages(
                 document,
@@ -999,22 +934,13 @@ impl PageOcrContext<'_> {
                 band_redrawn_rows,
                 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                 hidden_layer_alignment,
-                #[cfg(all(
-                    feature = "ocr",
-                    feature = "tokio-runtime",
-                    not(target_arch = "wasm32")
-                ))]
+                #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 matched_layer_occurrences: matched_layer_occurrences
                     .filter(|_| !tall_source_used && pages_with_recovered_xobject_payload == [false]),
                 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 number_primary_text,
                 retained_hocr_read,
-                #[cfg(all(
-                    test,
-                    feature = "ocr",
-                    feature = "tokio-runtime",
-                    not(target_arch = "wasm32")
-                ))]
+                #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 region_replay_raster,
                 original_tesseract_raster: {
                     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]

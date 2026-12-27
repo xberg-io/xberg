@@ -539,11 +539,7 @@ struct NativeBlockingOutput {
     #[cfg(feature = "tokio-runtime")]
     attachments: crate::pdf::embedded_files::AttachmentSources,
     extraction: NativeExtraction,
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     image_gap: crate::extraction::image_ocr::pdf_gap::Published,
     bookmark_uris: Vec<crate::types::ExtractedUri>,
     pdf_revisions: Option<Vec<crate::types::DocumentRevision>>,
@@ -900,11 +896,7 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
     } else {
         Vec::new()
     };
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let mut image_gap = crate::extraction::image_ocr::pdf_gap::Published::default();
     native_document.doc.begin_page_passes();
     let extraction = extract_all_from_native_document(
@@ -912,11 +904,7 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
         &config,
         &outline_entries,
         truncated_pages.is_some(),
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         &mut image_gap,
         #[cfg(feature = "layout-detection")]
         extraction::NativeLayoutInput {
@@ -941,11 +929,7 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
         #[cfg(feature = "tokio-runtime")]
         attachments,
         extraction,
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         image_gap,
         bookmark_uris,
         pdf_revisions,
@@ -1633,10 +1617,7 @@ type OcrLayoutGateDecisions = (Option<Vec<u32>>, Option<Vec<String>>);
 /// Reuse is therefore allowed only when every page ran the model and no page
 /// has an effective `/Rotate`; otherwise OCR reruns layout with normalized
 /// rasters. ~keep
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 fn markdown_layout_reusable_for_ocr(
     decisions: Option<&[crate::pdf::layout_gate::PageGateDecision]>,
     page_rotations: &[u32],
@@ -1652,10 +1633,7 @@ fn markdown_layout_reusable_for_ocr(
 /// recognition maps them against the MediaBox (`page_box_pt`). Its layout hints are in the
 /// displayed frame too (`displayed_page_dimensions`), so region VLM would match a region against
 /// native text in the unrotated one.
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 fn markdown_layout_page_usable_for_native(rotation: u32) -> bool {
     rotation.is_multiple_of(360)
 }
@@ -1739,10 +1717,7 @@ struct PageOcrLayoutContext<'a> {
 
 /// What the layout pass ahead of OCR found. A field that is `None` leaves the caller's value as it
 /// was.
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[derive(Default)]
 struct OcrLayoutPass {
     layout: Option<(
@@ -1760,10 +1735,7 @@ struct OcrLayoutPass {
 }
 
 /// Run layout detection for OCR. A failure is logged and reported as a warning.
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 async fn run_layout_pass_for_ocr(
     content: &bytes::Bytes,
     config: &ExtractionConfig,
@@ -2101,12 +2073,7 @@ async fn run_ocr_with_layout_pages(
 
     let default_ocr_config = config.ocr_or_default();
     let ocr_config: &crate::core::config::OcrConfig = &default_ocr_config;
-    #[cfg(all(
-        paddle_ocr,
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let ocr_images_absent = {
         #[cfg(feature = "layout-detection")]
         let absent = ocr_images.is_none();
@@ -2115,19 +2082,9 @@ async fn run_ocr_with_layout_pages(
         absent
     };
 
-    #[cfg(all(
-        paddle_ocr,
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let mut accepted_first_pass = None;
-    #[cfg(all(
-        paddle_ocr,
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     // ~keep Names, not capabilities: the synthesized pipeline exists only for the built-in Tesseract.
     if ocr::uses_default_ocr_pipeline(ocr_config)
         && crate::plugins::registry::backend_is(&ocr_config.backend, crate::plugins::registry::TESSERACT)
@@ -2144,12 +2101,7 @@ async fn run_ocr_with_layout_pages(
         .await;
     }
 
-    #[cfg(all(
-        paddle_ocr,
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let has_accepted_first_pass = accepted_first_pass.is_some();
     #[cfg(not(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
     let has_accepted_first_pass = false;
@@ -2187,12 +2139,7 @@ async fn run_ocr_with_layout_pages(
         ),
         discarded_visible_native_page,
     ) = {
-        #[cfg(all(
-            paddle_ocr,
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let first_pass = accepted_first_pass;
         #[cfg(not(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
         let first_pass: Option<_> = None;
@@ -4443,10 +4390,7 @@ mod tests;
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod thin_layer_scan_tests;
 
-#[cfg(all(
-    test,
-    any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
-))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")))]
 #[test]
 fn a_reopen_of_the_source_keeps_the_limits_of_the_extraction() {
     let token = crate::cancellation::CancellationToken::new();

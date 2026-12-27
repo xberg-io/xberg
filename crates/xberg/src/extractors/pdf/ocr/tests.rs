@@ -17,18 +17,10 @@ pub(super) mod tests {
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     mod retry_timeout_stop_tests;
 
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     mod mixed_cell_only_tables;
 
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     mod mixed_table_page_number;
 
     mod layout_page_frame;

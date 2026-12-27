@@ -1559,10 +1559,7 @@ pub(crate) fn build_minimal_pdf_with_mediabox(w: f32, h: f32) -> Vec<u8> {
 /// scan with a stamp; with many it is a figure on a text page.
 // GH#1835: every caller of this fixture builder lives behind the OCR or layout-detection
 // feature sets, so `all(test, pdf)` left it unused on a `pdf`-only test build. ~keep
-#[cfg(all(
-    test,
-    any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
-))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")))]
 pub(crate) fn build_full_page_raster_pdf(
     page_pt: (f32, f32),
     image_px: (u32, u32),

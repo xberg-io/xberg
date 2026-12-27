@@ -1296,11 +1296,7 @@ pub(in crate::extractors::pdf) fn native_preservation_is_automatic(config: &Extr
 /// section, which runs the same default Tesseract settings on an automatic scan page. The absent
 /// section counts only while the automatic backend is registered, matching the automatic fallback
 /// gate that selected the page for OCR. ~keep
-#[cfg(all(
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(in crate::extractors::pdf) fn budget_recovery_preserves_native(config: &ExtractionConfig, page: u32) -> bool {
     match config.ocr.as_ref() {
         Some(ocr) => ocr.element_config.is_none() && automatic_tesseract_page_settings(config, ocr, page),
@@ -2554,18 +2550,10 @@ impl KeyCounts {
     }
 }
 
-#[cfg(all(
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(super) use matched_layer_occurrences::MatchedLayerOccurrences;
 
-#[cfg(all(
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "document/matched_layer_occurrences.rs"]
 mod matched_layer_occurrences;
 
@@ -3292,11 +3280,7 @@ pub(crate) fn merge_source_strip_frames(
     store_source_strip_frames(&mut doc.metadata, frames);
 }
 
-#[cfg(all(
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(super) fn certified_scan_html_rows<'a>(
     config: &ExtractionConfig,
     lazy_pdf_page_count: usize,
@@ -3998,10 +3982,7 @@ pub(super) fn build_pipeline_ocr_page_document_in_page_box(
 /// `layout_detections_for_mixed` in [`extract_mixed_ocr_native`]); the plain single-backend
 /// fast path is untouched when layout is off, so non-layout mixed-route output stays
 /// byte-identical.
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "layout-detection"
-))]
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
 pub(super) fn single_stage_pipeline_for_layout(
     ocr_config: &crate::core::config::OcrConfig,
 ) -> crate::core::config::OcrPipelineConfig {
@@ -4037,10 +4018,7 @@ pub(super) fn single_stage_pipeline_for_layout(
 /// pure index (rather than folding a rescale into it) means a page-alignment bug here shows up
 /// as a wrong page's detection landing on the wrong page, not as a subtly-wrong coordinate on
 /// the right one.
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "layout-detection"
-))]
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
 pub(super) fn detection_for_mixed_route_page(
     detections: Option<&[crate::layout::DetectionResult]>,
     page_idx: usize,
@@ -5126,7 +5104,7 @@ pub(super) fn transform_ocr_elements_to_render_space(
     allow(dead_code)
 )]
 pub(super) fn ocr_points_per_pixel(
-     lazy_pdf_render_state: Option<&super::rendering::FullPdfRenderState>,
+    lazy_pdf_render_state: Option<&super::rendering::FullPdfRenderState>,
     page_idx: usize,
     page_height_px: u32,
 ) -> f32 {
@@ -6570,11 +6548,7 @@ mod tests {
         builder.build()
     }
 
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     #[test]
     fn certified_scan_html_rows_require_each_admission_condition() {
         use crate::core::config::OutputFormat;

@@ -1,4 +1,3 @@
-
 use super::super::document::{LayerFirst, LineAt, put_layer_first_in_document};
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use crate::extractors::pdf::unmapped_glyphs::{LOST_SYMBOL_GLYPH_MARKER, is_lost_glyph};

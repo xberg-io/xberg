@@ -464,9 +464,7 @@ fn detection_scaling_targets_ocr_coordinate_space() {
 /// per-page alignment regresses to an off-by-one (e.g. reading `page_idx + 1` or
 /// `page_idx - 1`), the middle assertion below fails because it would return page 0's or
 /// page 2's very different `page_width`/`page_height`/bbox values instead of page 1's.
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[test]
 fn detection_for_mixed_route_page_selects_the_aligned_page_without_transforming_it() {
     let page0 = crate::layout::DetectionResult {
@@ -531,9 +529,7 @@ fn detection_for_mixed_route_page_selects_the_aligned_page_without_transforming_
 /// `language`, which the fix must copy from the real `OcrConfig` rather than defaulting)
 /// and the derived quality thresholds, since a wrong backend name here would silently
 /// route pages to the wrong OCR engine while still calling it "layout enabled".
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[test]
 fn single_stage_pipeline_for_layout_wraps_the_configured_backend() {
     let ocr_config = crate::core::config::OcrConfig {
@@ -560,9 +556,7 @@ fn single_stage_pipeline_for_layout_wraps_the_configured_backend() {
     );
 }
 
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[test]
 fn single_stage_pipeline_for_layout_leaves_an_english_alias_unset() {
     let ocr_config = crate::core::config::OcrConfig {
@@ -577,9 +571,7 @@ fn single_stage_pipeline_for_layout_leaves_an_english_alias_unset() {
 
 /// The pipeline runner replaces the OCR config's `vlm_config` with each stage's own, so a
 /// stage built without it fails every page with "VLM OCR requires vlm_config to be set".
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[test]
 fn single_stage_pipeline_for_layout_keeps_the_vlm_config() {
     let vlm_config = crate::core::config::LlmConfig {

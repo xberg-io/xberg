@@ -99,31 +99,15 @@ pub(crate) mod stage_model_inputs;
 mod symbol_noise_background;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) mod symbol_noise_lines;
-#[cfg(all(
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod tall_geometry;
-#[cfg(all(
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod tall_source;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 mod vlm_escalation;
-#[cfg(all(
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use tall_source::try_replace_standalone;
-#[cfg(all(
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(super) use tall_source::with_document_region_ocr_budget;
 
 #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
@@ -133,10 +117,7 @@ pub(super) use pipeline::probe_incomplete_hidden_layers;
 #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
 pub(in crate::extractors::pdf) use pipeline::{PreparedLayoutInputs, prepare_layout_inputs_for_pages};
 
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "formula-recognition"
-))]
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "formula-recognition"))]
 pub(super) use pipeline::MixedFormulaLayout;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) use pipeline::MixedOcrRun;
@@ -212,12 +193,7 @@ pub(crate) use pipeline::{
 // ~keep Must match the definition's own gate in `pipeline.rs`; `#[cfg(test)]` alone left
 // this import unresolved on every leg without an OCR feature (GH#1951). The definition is
 // dead on an `ocr-pipeline`-only test leg, so the re-export is unused there.
-#[cfg(all(
-    paddle_ocr,
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use pipeline::accepted_single_page_first_pass;
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 #[allow(unused_imports)]

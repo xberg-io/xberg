@@ -24,11 +24,7 @@ use super::super::column_retry;
 // `page_ocr` also compiles on the `ocr-pipeline`-only legs, where the `ocr`-gated helpers are
 // absent, so a single gate here would name modules that do not exist there. ~keep
 use super::super::half_turn;
-#[cfg(all(
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use super::super::tall_source;
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use super::super::{caption_conversion, layer_token_recovery, number_recovery, symbol_noise_background};
@@ -95,23 +91,11 @@ pub(super) struct PageOcrContext<'a> {
     backend_confidence_scale: Option<f64>,
     orientation_handling: crate::plugins::PageOrientationHandling,
     page_margins: crate::pdf::native::text::PageMarginFractions,
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     tall_source_unsupported: Option<&'static str>,
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     try_tall_source: bool,
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     tall_ordered_primary: Option<tall_source::augmentation::PrimaryProof>,
     preprocessing_render_dpi: Option<i32>,
     capture_rasters: bool,
@@ -127,11 +111,7 @@ pub(super) struct PageOcrContext<'a> {
     page_reopen: crate::pdf::native::PdfReopen,
 
     // Per-page OCR output and the evidence that decides whether to keep it.
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     leading_khmer_rows: ahash::AHashMap<usize, layer_token_recovery::LeadingKhmerRows>,
     page_texts: Vec<String>,
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -143,11 +123,7 @@ pub(super) struct PageOcrContext<'a> {
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     paint_work: hidden_layer::PreviewWorkBudget,
     rejected_pages: Vec<bool>,
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     owned_scan_rows: Option<String>,
     all_page_paragraphs: Vec<Option<Vec<crate::pdf::structure::types::PdfParagraph>>>,
     #[cfg(all(
@@ -197,30 +173,13 @@ pub(super) struct PageOcrContext<'a> {
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     tall_source_used: bool,
     retained_hocr_read: Option<crate::types::formats::RetainedHocrRead>,
-    #[cfg(all(
-        test,
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     region_replay_raster: Option<(u32, u32, usize)>,
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     number_recovered_pages: Vec<bool>,
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     number_recovery: std::sync::Arc<number_recovery::Run>,
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     number_primary_text: Option<String>,
     page_segmentation_modes: std::collections::BTreeMap<u32, i32>,
     backend_additional_metadata: Option<ahash::AHashMap<std::borrow::Cow<'static, str>, serde_json::Value>>,
@@ -318,10 +277,7 @@ pub(super) struct BatchReads {
     pub(super) errors: Vec<Option<(crate::XbergError, String)>>,
     /// Run positions of the pages whose read found no text and whose embedded images the time limit
     /// left unread.
-    #[cfg_attr(
-        not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))),
-        allow(dead_code)
-    )]
+    #[cfg_attr(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))), allow(dead_code))]
     pub(super) unrecovered_at_limit: Vec<usize>,
     #[cfg(all(
         feature = "ocr",
@@ -330,17 +286,9 @@ pub(super) struct BatchReads {
         not(target_arch = "wasm32")
     ))]
     pub(super) column_orders: Vec<Option<column_retry::LineOrder>>,
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     pub(super) detached_frames: Vec<bool>,
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     pub(super) number_frames: Vec<bool>,
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     pub(super) paint_frames: Vec<bool>,

@@ -138,11 +138,7 @@ struct DocumentTail<'a> {
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     #[cfg_attr(not(all(feature = "liter-llm", feature = "layout-detection")), allow(dead_code))]
     ocr_text_pages: &'a [u32],
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     image_gap: crate::extraction::image_ocr::pdf_gap::Published,
 }
 
@@ -162,11 +158,7 @@ pub(super) async fn build_document(
         #[cfg(feature = "tokio-runtime")]
         attachments,
         extraction: native,
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         image_gap,
         bookmark_uris,
         pdf_revisions,
@@ -324,11 +316,7 @@ pub(super) async fn build_document(
             truncated_pages,
             #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
             ocr_text_pages: &ocr_text_pages,
-            #[cfg(all(
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             image_gap,
         },
     )
@@ -390,11 +378,7 @@ async fn finish_document(
         doc.mark_retained_furniture_for_render(filter.include_headers, filter.include_footers);
     }
 
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     {
         // A page of a mixed document that OCR did not read still prints its layer beside its
         // pictures, so the layer words go out for that document too. ~keep

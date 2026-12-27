@@ -1363,11 +1363,7 @@ fn recognition_sessions_bound_only_the_direct_route() {
     );
 }
 
-#[cfg(all(
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[test]
 #[serial_test::serial]
 fn builtin_tesseract_batch_follows_the_process_recognition_limit() {
@@ -1386,11 +1382,7 @@ fn builtin_tesseract_batch_follows_the_process_recognition_limit() {
 /// The stages decide the pipeline route's bound through the registry: only a pipeline whose
 /// every stage resolves to the built-in Tesseract backend is bounded, and the direct backend
 /// plays no part once a pipeline is in effect.
-#[cfg(all(
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[test]
 #[serial_test::serial]
 fn pipeline_route_is_bounded_only_by_builtin_tesseract_stages() {
@@ -1461,11 +1453,7 @@ fn pipeline_route_is_bounded_only_by_builtin_tesseract_stages() {
 /// Batch sizing runs before any stage dispatch re-seeds the registry, so after the public
 /// `clear_ocr_backends()` a Tesseract-only pipeline must still read as bounded rather than
 /// keep the full thread-budget batch.
-#[cfg(all(
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[test]
 #[serial_test::serial]
 fn pipeline_route_bound_survives_cleared_registry() {

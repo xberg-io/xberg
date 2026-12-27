@@ -1984,10 +1984,7 @@ pub(super) fn ocr_layout_run_count() -> usize {
 /// The second element of the returned tuple carries any `xberg_native_pdf` glyph-drop
 /// warnings captured while this pass rendered its pages (#353); the caller must
 /// merge them into the document's `processing_warnings`.
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_layout_for_ocr_with_pages(
     content: &bytes::Bytes,

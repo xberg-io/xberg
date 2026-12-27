@@ -1551,12 +1551,7 @@ mod outlined_pages_tests {
     }
 }
 
-#[cfg(all(
-    test,
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "native_auto_route/band_route_tests.rs"]
 mod band_route_tests;
 

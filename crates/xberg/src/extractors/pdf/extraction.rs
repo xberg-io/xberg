@@ -828,11 +828,7 @@ pub(crate) fn extract_all_from_native_document(
     config: &ExtractionConfig,
     outline_entries: &[crate::pdf::bookmarks::PdfOutlineEntry],
     truncated: bool,
-    #[cfg(all(
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     gap: &mut crate::extraction::image_ocr::pdf_gap::Published,
     #[cfg(feature = "layout-detection")] layout: NativeLayoutInput<'_>,
 ) -> Result<NativeExtraction> {
@@ -1292,11 +1288,7 @@ pub(crate) fn extract_all_from_native_document(
         extraction_warnings.extend(image_warnings);
         // The pictures of a PDF page state the size they are painted at: the OCR read takes its
         // resolution from that size, so it is read here while the page handles are at hand. ~keep
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         if config.runs_ocr_on_embedded_images() {
             gap.dpis = crate::pdf::native::proven_dpi::placed_picture_dpis(
                 &doc.doc,
@@ -1305,11 +1297,7 @@ pub(crate) fn extract_all_from_native_document(
             );
             gap.layer_words = crate::extraction::image_ocr::layer_words::words_under_pictures(&doc.doc, &extracted);
         }
-        #[cfg(all(
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         if crate::extraction::image_ocr::pdf_gap::eligible(config)
             && let [image] = extracted.as_slice()
         {
@@ -2955,11 +2943,7 @@ mod tests {
             &config,
             &[],
             false,
-            #[cfg(all(
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             &mut Default::default(),
             super::NativeLayoutInput {
                 hints: Some(&hints),
