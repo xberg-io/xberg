@@ -19,6 +19,12 @@
       "pixels": [1650, 1276],
       "clockwise_degrees": 270
     },
+    "two-tables-180.pdf": {
+      "sha256": "465f11dfd9bc606ead7f35d44273bac17700d9c5eefebac79ee9475abd6c6576",
+      "bytes": 147695,
+      "pixels": [1276, 1650],
+      "clockwise_degrees": 180
+    },
     "strict-two-tables-0.pdf": {
       "sha256": "8450a0394b3b3c441448641d7de2df5937ed6985d7eb6c9c0325aa30e862abc0",
       "bytes": 106944

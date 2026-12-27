@@ -73,13 +73,23 @@ fn candidate_frame(result: &ExtractedDocument, original: &ExtractedDocument) -> 
     let dims = processed_ocr_layout_dimensions(&result.metadata)?;
     let original_dims = processed_ocr_layout_dimensions(&original.metadata)?;
     let correction = resolved_ocr_correction_degrees(&result.metadata)?;
-    if !matches!(correction, 90 | 270)
-        || original_dims != (dims.1, dims.0)
+    if !matches!(correction, 90 | 180 | 270)
+        || original_dims != original_dimensions(dims, correction)
         || resolved_ocr_correction_degrees(&original.metadata).is_some_and(|angle| angle != 0)
     {
         return None;
     }
     Some((dims, correction))
+}
+
+/// The dimensions of the raster before a correction: a quarter turn swaps width and height,
+/// while a half turn keeps them.
+fn original_dimensions(dims: (u32, u32), correction: u16) -> (u32, u32) {
+    if matches!(correction, 90 | 270) {
+        (dims.1, dims.0)
+    } else {
+        dims
+    }
 }
 
 fn plain_page_payload(result: &ExtractedDocument) -> bool {
@@ -303,6 +313,7 @@ fn primary_inside_tables(
     thresholds: &OcrQualityThresholds,
 ) -> bool {
     let rotated = boxes.map(|bbox| original_frame(bbox, dims, correction));
+    let original_dims = original_dimensions(dims, correction);
     let mut used = std::collections::HashSet::new();
     let mut words = elements
         .iter()
@@ -310,7 +321,7 @@ fn primary_inside_tables(
         .peekable();
     words.peek().is_some()
         && words.all(|word| {
-            let Some(rect) = iterator_rect(word, (dims.1, dims.0)) else {
+            let Some(rect) = iterator_rect(word, original_dims) else {
                 return false;
             };
             if !super::recognition::protected(word, thresholds, minimum_protected_length(thresholds)) {
@@ -397,6 +408,7 @@ fn unread_words(
     thresholds: &OcrQualityThresholds,
 ) -> Option<((u32, u32), PlacedWords)> {
     let (dims, correction) = candidate_frame(result, original)?;
+    let original_dims = original_dimensions(dims, correction);
     let minimum_length = minimum_protected_length(thresholds);
     let words = |read: &ExtractedDocument| {
         let words = read.ocr_elements.iter();
@@ -414,11 +426,11 @@ fn unread_words(
         if !super::recognition::protected(&word, thresholds, minimum_length) {
             continue;
         }
-        let Some(rect) = iterator_rect(&word, (dims.1, dims.0)) else {
+        let Some(rect) = iterator_rect(&word, original_dims) else {
             continue;
         };
         // The turn that takes the page's frame to the frame of the turned read undoes the opposite turn.
-        let rect = original_frame(rect, (dims.1, dims.0), 360 - correction);
+        let rect = original_frame(rect, original_dims, 360 - correction);
         if read.iter().any(|other| overlaps(rect, *other)) {
             continue;
         }
@@ -633,6 +645,39 @@ mod tests {
             .insert(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(), 200.into());
         primary.metadata.additional.insert("word_count".into(), 1.into());
         (candidate, primary)
+    }
+
+    #[test]
+    fn half_turn_two_table_pages_use_their_unswapped_original_dimensions() {
+        let (mut candidate, mut primary) = two_table_candidate();
+        candidate.metadata.additional.insert(
+            crate::ocr_metadata_keys::OCR_ORIENTATION_DEGREES_METADATA_KEY.into(),
+            180.into(),
+        );
+        for table in &mut primary.metadata.additional {
+            let _ = table;
+        }
+        primary
+            .metadata
+            .additional
+            .insert(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), 200.into());
+        primary
+            .metadata
+            .additional
+            .insert(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(), 400.into());
+        primary.ocr_elements[0].geometry = OcrBoundingGeometry::Rectangle {
+            left: 30,
+            top: 300,
+            width: 10,
+            height: 10,
+        };
+        assert_eq!(candidate_frame(&candidate, &primary), Some(((200, 400), 180)));
+        assert_eq!(original_dimensions((200, 400), 180), (200, 400));
+        assert_eq!(original_dimensions((200, 400), 90), (400, 200));
+        assert_eq!(
+            complete_text(&candidate, &primary, &Default::default(), &Default::default(), 0.5).as_deref(),
+            Some(candidate.content.as_str())
+        );
     }
 
     #[test]
