@@ -917,6 +917,7 @@ pdf/regression_pages/nasa-naca-report-1135-p12.pdf	aboveseries	1	0	the OCR text 
 pdf/regression_pages/nasa-naca-report-1135-p12.pdf	nearlyinsentropic	1	0	the OCR text layer words are now spaced: above series, nearly insentropic, retaining termsup
 pdf/regression_pages/nasa-naca-report-1135-p12.pdf	retainingtermsup	1	0	the OCR text layer words are now spaced: above series, nearly insentropic, retaining termsup
 pdf/regression_pages/nasa-naca-report-1135-p23.pdf	16_	1	0	OCR table noise: the row label 16_*_ is split as 1 and 6_*_
+pdf/regression_pages/nasa-naca-report-1135-p25.pdf	_3	2	1	OCR table noise: one stray underscore-number token is dropped
 pdf/regression_pages/nist-sp800-22r1a-p34.pdf	2	10	9	a subscript is joined to its symbol: ε 1 is now ε1
 pdf/regression_pages/nist-sp800-22r1a-p49.pdf	Ψ22	1	0	the superscript 2 stands apart from the subscript: Ψ32 is now Ψ3 2
 pdf/regression_pages/nist-sp800-22r1a-p49.pdf	Ψ32	1	0	the superscript 2 stands apart from the subscript: Ψ32 is now Ψ3 2
