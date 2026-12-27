@@ -2283,7 +2283,7 @@ fn embedded_image_ocr_is_rendered(doc: &InternalDocument, positions: &[usize]) -
         .tables
         .iter()
         .flat_map(|table| &table.cells)
-        .flat_map(|row| row)
+        .flatten()
         .filter(|cell| is_markdown_image_reference(cell))
         .count();
     inline.iter().any(|&position| has_ocr(position)) && placeholder_paragraphs + placeholder_cells > 0
