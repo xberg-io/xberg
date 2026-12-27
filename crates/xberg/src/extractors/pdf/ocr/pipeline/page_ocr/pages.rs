@@ -495,16 +495,19 @@ impl PageOcrContext<'_> {
                 .map(|source| source.document)
                 .or_else(|| lazy_pdf_render_state.as_ref().map(|(pdf, _, _)| pdf.as_ref()))
         {
-            recover_automatic_latin_rows(
+            if let Some(edits) = plan_automatic_latin_rows(
                 pdf,
                 (document_page_idx, document_page_number),
-                &mut ocr_result,
+                &ocr_result,
                 page_ocr_hints
                     .as_ref()
                     .and_then(|hints| hints.decision_layer(document_page_number)),
                 config,
                 &ocr_output_thresholds,
-            );
+            ) {
+                use crate::extractors::pdf::reconcile::span_edit;
+                span_edit::apply(span_edit::ReadSurfaces::of(&mut ocr_result), edits);
+            }
         }
         #[cfg(all(
             feature = "pdf",
