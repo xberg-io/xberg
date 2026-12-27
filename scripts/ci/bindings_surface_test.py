@@ -33,6 +33,35 @@ class BindingSurface(unittest.TestCase):
             "[crates.zig].features adds heic",
         ]
 
+    def test_dart_bridge_features_use_the_dart_manifest(self) -> None:
+        manifest = {"features": {"dart-only": [], "pdf": []}}
+        bridge = """
+            // For example, #[cfg(feature = "not-a-guard")]
+            #[cfg(all(
+                feature = "pdf",
+                any(feature = "dart-only", not(target_arch = "wasm32")),
+            ))]
+            fn supported() {}
+        """
+        assert bindings_surface.dart_feature_problems(manifest, bridge) == []
+        stale = bridge.replace('feature = "dart-only"', 'feature = "old-name"')
+        assert bindings_surface.dart_feature_problems(manifest, stale) == [
+            "Dart Rust bridge uses undeclared Cargo feature: old-name"
+        ]
+
+    def test_dart_bridge_checks_nested_and_conditional_guards(self) -> None:
+        manifest = {"features": {"pdf": []}}
+        bridge = """
+            #[cfg_attr(feature = "pdf", cfg(any(feature = "old", feature = "older")))]
+            fn conditional() {}
+        """
+        assert bindings_surface.dart_feature_problems(manifest, bridge) == [
+            "Dart Rust bridge uses undeclared Cargo feature: old",
+            "Dart Rust bridge uses undeclared Cargo feature: older",
+        ]
+        with self.assertRaises(ValueError):
+            bindings_surface.dart_feature_problems(manifest, '#[cfg(all(feature = "pdf")')
+
     def test_an_exclusion_without_an_allowlist_entry_fails(self) -> None:
         surface = config(go={"exclude_functions": ["rerank"]})
         assert bindings_surface.check(surface, {}) == ["unreviewed exclusion [crates.go].exclude_functions: rerank"]

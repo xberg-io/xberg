@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Guard the per-language binding surface declared in `alef.toml`.
 
-Two rules:
+Rules:
 
 * Go, Java, C# and Zig link the C library built from `[crates.ffi].features`, and alef filters
   their glue by each language's own literal `features` list, so the lists must name the same set.
@@ -9,18 +9,22 @@ Two rules:
   is listed with a reason in `bindings-exclusions.toml`. A name that `[crates.exclude]` already
   covers belongs there alone. A function excluded in every binding also belongs there unless
   a single reviewed row keeps it in the Rust reference with `keep_in_rust_reference = true`.
+* The generated Dart bridge can only name features declared by its own Cargo manifest.
 
 Exit codes: 0 = holds, 1 = violated, 2 = unreadable input.
 """
 
 from __future__ import annotations
 
+import re
 import sys
 import tomllib
 from pathlib import Path
 
 CONFIG = Path("alef.toml")
 ALLOWLIST = Path(__file__).with_name("bindings-exclusions.toml")
+DART_MANIFEST = Path("packages/dart/rust/Cargo.toml")
+DART_BRIDGE = Path("packages/dart/rust/src/frb_generated.rs")
 
 FFI_HOSTS = ("go", "java", "csharp", "zig")
 GLOBAL_KEYS = {"exclude_functions": "functions", "exclude_types": "types"}
@@ -56,6 +60,30 @@ def feature_problems(crate: dict) -> list[str]:
             if names:
                 problems.append(f"[crates.{language}].features {label} {', '.join(sorted(names))}")
     return problems
+
+
+def dart_feature_problems(manifest: dict, bridge: str) -> list[str]:
+    """Check Rust bridge cfg feature names against the Dart crate's own features."""
+    declared = set(manifest.get("features", {}))
+    used = set()
+    # Read balanced cfg attributes, including multiline and nested any/all/not.
+    # String tokens are consumed whole so parentheses in them do not affect depth.
+    token = re.compile(r'"(?:\\.|[^"\\])*"|[()]')
+    feature = re.compile(r'\bfeature\s*=\s*"([^"]+)"')
+    for start in re.finditer(r"^[ \t]*#\s*\[\s*cfg(?:_attr)?\s*\(", bridge, re.MULTILINE):
+        depth = 1
+        for match in token.finditer(bridge, start.end()):
+            value = match.group()
+            if value == "(":
+                depth += 1
+            elif value == ")":
+                depth -= 1
+                if depth == 0:
+                    used.update(feature.findall(bridge[start.end() : match.start()]))
+                    break
+        else:
+            raise ValueError("unclosed cfg attribute in Dart Rust bridge")
+    return [f"Dart Rust bridge uses undeclared Cargo feature: {name}" for name in sorted(used - declared)]
 
 
 def redundancy_problems(
@@ -145,7 +173,12 @@ def main(argv: list[str]) -> int:
         config = tomllib.loads(config_path.read_text(encoding="utf-8"))
         allowlist = tomllib.loads(ALLOWLIST.read_text(encoding="utf-8"))
         problems = check(config, allowlist)
-    except (OSError, KeyError, tomllib.TOMLDecodeError) as error:
+        if any("dart" in crate for crate in config["crates"]):
+            root = config_path.parent
+            manifest = tomllib.loads((root / DART_MANIFEST).read_text(encoding="utf-8"))
+            bridge = (root / DART_BRIDGE).read_text(encoding="utf-8")
+            problems += dart_feature_problems(manifest, bridge)
+    except (OSError, KeyError, ValueError) as error:
         print(f"FAIL: {error!r}", file=sys.stderr)
         return 2
     for problem in problems:
@@ -153,7 +186,7 @@ def main(argv: list[str]) -> int:
     if problems:
         return 1
     reviewed = len(allowed(allowlist["allow"])[0])
-    print(f"OK: {', '.join(FFI_HOSTS)} features match ffi; {reviewed} reviewed exclusion(s).")
+    print(f"OK: {', '.join(FFI_HOSTS)} features match ffi; Dart guards checked; {reviewed} reviewed exclusion(s).")
     return 0
 
 
