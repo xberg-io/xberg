@@ -1067,8 +1067,27 @@ async fn run_pipeline_impl(
                     if config.output_format != crate::core::config::OutputFormat::Plain {
                         mark_embedded_image_rows(&mut doc, &image_positions, &repaired_rows);
                     }
-                    for (position, image) in image_positions.into_iter().zip(processed) {
+                    let had_read: Vec<bool> = image_positions
+                        .iter()
+                        .map(|&position| doc.images[position].ocr_result.is_some())
+                        .collect();
+                    let mut embedded_ocr_positions = Vec::new();
+                    for ((had_read, position), image) in had_read.into_iter().zip(image_positions).zip(processed) {
+                        if !had_read
+                            && image
+                                .ocr_result
+                                .as_deref()
+                                .is_some_and(|result| !result.content.trim().is_empty())
+                        {
+                            embedded_ocr_positions.push(position);
+                        }
                         doc.images[position] = image;
+                    }
+                    if doc.source_format != "pdf"
+                        && !embedded_ocr_positions.is_empty()
+                        && embedded_image_ocr_is_rendered(&doc, &embedded_ocr_positions)
+                    {
+                        mark_embedded_image_ocr(&mut doc);
                     }
                 }
                 Err(e @ crate::XbergError::Cancelled) => return Err(e),
@@ -2226,6 +2245,83 @@ fn take_unlisted_annotations(
 fn image_ocr_text_rendering(config: &ExtractionConfig) -> (bool, bool) {
     let images = config.images.clone().unwrap_or_default();
     (images.ocr_text_only, images.append_ocr_text)
+}
+
+/// Whether any of `positions` has OCR text that the document's current elements actually render.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+fn embedded_image_ocr_is_rendered(doc: &InternalDocument, positions: &[usize]) -> bool {
+    use crate::types::internal::ElementKind;
+    let has_ocr = |index: usize| {
+        positions.contains(&index)
+            && doc.images.get(index).is_some_and(|image| {
+                image
+                    .ocr_result
+                    .as_deref()
+                    .is_some_and(|result| !result.content.trim().is_empty())
+            })
+    };
+    let element_shows = doc.elements.iter().any(|element| match element.kind {
+        ElementKind::Image { image_index } => element.should_render_image_ocr() && has_ocr(image_index as usize),
+        _ => element
+            .image_ocr_text_anchor_index()
+            .is_some_and(|index| has_ocr(index as usize)),
+    });
+    if element_shows {
+        return true;
+    }
+    if !doc.ocr_text_only && !doc.append_ocr_text {
+        return false;
+    }
+    let inline = images_without_an_element(doc);
+    let placeholder_paragraphs = doc
+        .elements
+        .iter()
+        .filter(|element| matches!(element.kind, ElementKind::Paragraph) && is_markdown_image_reference(&element.text))
+        .count();
+    let placeholder_cells = doc
+        .tables
+        .iter()
+        .flat_map(|table| &table.cells)
+        .flat_map(|row| row)
+        .filter(|cell| is_markdown_image_reference(cell))
+        .count();
+    inline.iter().any(|&position| has_ocr(position)) && placeholder_paragraphs + placeholder_cells > 0
+}
+
+/// Record on the document that embedded pictures supplied OCR text.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+fn mark_embedded_image_ocr(doc: &mut InternalDocument) {
+    use crate::types::ExtractionMethod;
+    doc.metadata.ocr_used = true;
+    let current = doc
+        .metadata
+        .additional
+        .get(crate::types::metadata_keys::EXTRACTION_METHOD)
+        .and_then(serde_json::Value::as_str);
+    if current.is_some_and(|method| method != ExtractionMethod::Native.as_str()) {
+        return;
+    }
+    let has_native_text = !doc.tables.is_empty()
+        || doc.elements.iter().any(|element| {
+            let text = element.text.trim();
+            !text.is_empty()
+                && !matches!(
+                    element.kind,
+                    crate::types::internal::ElementKind::Image { .. }
+                        | crate::types::internal::ElementKind::Slide { .. }
+                )
+                && element.image_ocr_text_anchor_index().is_none()
+                && !is_markdown_image_reference(text)
+        });
+    let method = if has_native_text {
+        ExtractionMethod::Mixed
+    } else {
+        ExtractionMethod::Ocr
+    };
+    doc.metadata.additional.insert(
+        std::borrow::Cow::Borrowed(crate::types::metadata_keys::EXTRACTION_METHOD),
+        serde_json::Value::String(method.as_str().to_string()),
+    );
 }
 
 /// Positions in `doc.images` of the pictures that no image element and no OCR text anchor

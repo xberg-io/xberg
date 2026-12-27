@@ -337,6 +337,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### PDF
 
+- **ocr:** a picture-only ODP, DOCX or other container whose text comes from OCR now reports `ocr_used: true` and `extraction_method: ocr`, or `mixed` when native text is beside it (#5234).
 - **msg:** Windows FILETIME metadata keeps fractional seconds instead of truncating to whole seconds, so MSG and HWP timestamps keep the subsecond part of the document time (#5203).
 - **md:** an ordered Markdown list that starts at a number other than one keeps its literal list number in Plain and structured output (#5207).
 - **pdf:** fonts a Form XObject loads stay available for span merging, so text inside the form keeps the same word spacing as the page, including the space after `+` before a number (#5187).
