@@ -13,11 +13,11 @@ The annual average COMEX copper price was projected to be about $3.90 per pound 
 | Chile | 5,330 | 5,000 | 2,150 | 2,000 | 190,000 |
 | China | 1,940 | 1,700 | 11,100 | 12,000 | 41,000 |
 | Congo (Kinshasa) | 2,350 | 2,500 | 1,770 | 1,900 | 80,000 |
-| Germany |  |  | 609 | 610 |  |
+| Germany | — | — | 609 | 610 | — |
 | Indonesia | 941 | 840 | 310 | 200 | 24,000 |
-| Japan |  |  | 1,550 | 1,500 |  |
+| Japan | — | — | 1,550 | 1,500 | — |
 | Kazakhstan | 593 | 600 | 494 | 440 | 20,000 |
-| Korea, Republic of |  |  | 638 | 620 |  |
+| Korea, Republic of | — | — | 638 | 620 | — |
 | Mexico | 754 | 750 | 486 | 480 | 53,000 |
 | Peru | 2,450 | 2,600 | 391 | 400 | 120,000 |
 | Poland | 393 | 400 | 586 | 590 | 34,000 |

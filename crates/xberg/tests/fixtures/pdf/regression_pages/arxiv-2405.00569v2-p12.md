@@ -16,7 +16,9 @@
 | TDCCS-TE-2 | 0.407 | 0.1294 | 0.854 | 0.2718 | 1.231 | 0.3917 | 1.585 |  | 0.5046 |
 | TDCCS-TE-3 | 0.407 | 0.1294 | 0.854 | 0.2718 | 1.234 | 0.3928 | 1.515 |  | 0.4823 |
 
-be expressed as ˆ ˆ ˆ (5.1) `\alpha_{F}f_{j-1}+f`${}&#95;{j}+\alpha_{F}f_{j+1}=\frac{X_{a_{n}}^{N}}{n=0}&#95;{2}(f_{j+n}+f_{j-n})$
+be expressed as
+
+ˆ ˆ ˆ (5.1) `\alpha_{F}f_{j-1}+f`${}&#95;{j}+\alpha_{F}f_{j+1}=\frac{X_{a_{n}}^{N}}{n=0}&#95;{2}(f_{j+n}+f_{j-n})$
 
 where $f_{j}$ denotes the given value at point j, and $f_{j}$ˆ denotes the value after filtering. The most natural formulation of the problem involves the transfer function associated with the equation (5.1).
 
@@ -34,15 +36,14 @@ To determine the unknown coefficients, we require the exclusion of the highest-f
 
 Table 7. Coefficients for the filter formula.
 
-|  |  |  |  |  |  |  |  |  |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Scheme | a<sub>0</sub> | a<sub>1</sub> | a<sub>2</sub> | a<sub>3</sub> | a<sub>4</sub> | a<sub>5</sub> | a<sub>6</sub> | Order |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
 |  | (93+70α F ) | (7+18α F ) | ( − 7+14α F ) | (1 − 2α F ) | ( − 1+2α F ) |  |  |  |
 | F-8 |  |  |  |  |  | 0 | 0 | 8 |
 |  | 128 | 16 | 32 | 16 | 128 |  |  |  |
-| F-10 | (193+126α F ) | (105+302α F ) | 15( − 1+2α F ) | 45(1 − 2α F ) | 5( − 1+2α F ) | (1-2α F ) | 0 | 10 |
+| F-10 | (193+126α F ) | (105+302α F ) | 15( − 1+2α F ) | 45(1 − 2α F ) | 5( − 1+2α F ) | (1 − 2α F ) | 0 | 10 |
 |  | 256 | 256 | 64 | 512 | 256 | 512 |  |  |
-|  | (793+462α F ) | (99+314α F ) | 495( − 1+2α F ) | 55(1 − 2α F ) | 33( − 1+2α F ) | 3(1-2α F ) | (-1+2α F ) |  |
+|  | (793+462α F ) | (99+314α F ) | 495( − 1+2α F ) | 55(1 − 2α F ) | 33( − 1+2α F ) | 3(1 − 2α F ) | ( − 1+2α F ) |  |
 | F-12 |  |  |  |  |  |  |  | 12 |
 |  | 1024 | 256 | 2048 | 512 | 1024 | 512 | 2048 |  |
 
