@@ -188,6 +188,7 @@ fn word_garbage_counts(text: &str) -> (usize, usize) {
                 whole_word += markers;
             } else if !line_readable
                 || (index > 0 && index + 1 < words.len())
+                || word.chars().count() > 1
                 || word
                     .chars()
                     .all(|c| c == super::super::unmapped_glyphs::LOST_SYMBOL_GLYPH_MARKER)

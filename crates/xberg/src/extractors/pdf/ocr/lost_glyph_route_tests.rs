@@ -219,6 +219,19 @@ fn should_send_a_page_with_marker_only_rows_to_ocr() {
     assert!(decision.fallback, "marker-only rows are unreadable text");
 }
 
+/// A punctuated single lost glyph is still a lost glyph, even at a line edge. ~keep
+#[test]
+fn should_count_punctuated_single_markers_as_isolated_losses() {
+    let thresholds = OcrQualityThresholds::default();
+    let row = "Okafor Willow 8:07 15:11 22.1\n";
+    let text = format!("{}{}", "(\u{FFFD}) ".repeat(6), row.repeat(15));
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.isolated_garbage_char_count, 6);
+    assert_eq!(stats.whole_word_garbage_char_count, 0);
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(decision.fallback, "punctuated single markers are lost text");
+}
+
 /// Lost symbol glyphs outside every page do not replace readable pages whose own text
 /// is clean and long enough to weigh the markers against it. ~keep
 #[test]
