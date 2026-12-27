@@ -270,12 +270,12 @@ SCAN_EXT = frozenset(
     "pdf png jpg jpeg jpe tif tiff bmp gif webp jp2 jpg2 jpx jpm j2k j2c jpc mj2 "
     "jb2 jbig2 pnm pbm pgm ppm heic heics heif heifs hif avif avcs".split()
 )
-# A Word or PowerPoint file with pictures: OCR reads the pictures, and `ocr_used` can be false for it. ~keep
+# A Word, PowerPoint or OpenDocument file with pictures: OCR reads the pictures, and `ocr_used` can be false. ~keep
 OFFICE = "office"
-OFFICE_EXT = frozenset("docx docm dotx dotm pptx pptm ppsx ppsm potx potm".split())
-OFFICE_PICTURE = re.compile(r"(?:word|ppt)/media/[^/]+\.(?:png|jpe?g|tiff?|bmp|gif|webp)", re.IGNORECASE)
-OFFICE_TEXT = re.compile(r"(?:word|ppt)/.+\.xml", re.IGNORECASE)
-OFFICE_BREAKS = frozenset({"p", "tab", "ptab", "br", "cr"})  # the elements that end a word, however its runs are split
+OFFICE_EXT = frozenset("docx docm dotx dotm pptx pptm ppsx ppsm potx potm odt ott odp otp".split())
+OFFICE_PICTURE = re.compile(r"(?:(?:word|ppt)/media/|Pictures/)[^/]+\.(?:png|jpe?g|tiff?|bmp|gif|webp)", re.IGNORECASE)
+OFFICE_TEXT = re.compile(r"(?:(?:word|ppt)/.+|content|styles)\.xml", re.IGNORECASE)
+OFFICE_BREAKS = frozenset({"p", "h", "tab", "ptab", "br", "cr", "line-break"})  # the elements that end a word, however its runs are split
 OFFICE_SIGNS = {"noBreakHyphen": "-", "softHyphen": "\u00ad"}
 OFFICE_LIMIT = 256 * 2**20  # bytes, unpacked: of all text parts, and of one picture
 # What the zipfile module raises for a file that it cannot read; RuntimeError holds NotImplementedError, and a damaged
@@ -574,7 +574,7 @@ def is_office(path: Path) -> bool:
 
 
 def office_pictures(path: Path) -> list[str]:
-    """The pictures of a Word or PowerPoint file that Tesseract can read, sorted by name.
+    """The pictures of a Word, PowerPoint or OpenDocument file that Tesseract can read, sorted by name.
 
     A file has none here when it embeds another document or when its media folder holds any other file: the product
     can read text from those (it reads an EMF without OCR) and no reading holds it, so each lost word of the file counts.
@@ -588,7 +588,11 @@ def office_pictures(path: Path) -> list[str]:
         return []
     if any("/embeddings/" in f"/{name.lower()}" for name in names):
         return []
-    media = [name for name in names if "/media/" in f"/{name.lower()}" and not name.endswith("/")]
+    odf = path.suffix.lower().removeprefix(".") in {"odt", "ott", "odp", "otp"}
+    if odf:
+        media = [name for name in names if name.lower().startswith("pictures/") and not name.endswith("/")]
+    else:
+        media = [name for name in names if "/media/" in f"/{name.lower()}" and not name.endswith("/")]
     return media if all(OFFICE_PICTURE.fullmatch(name) for name in media) else []
 
 
@@ -633,7 +637,7 @@ def office_symbol(attrs: dict[str, str]) -> str:
 
 
 def office_words(path: Path) -> Counter[str] | None:
-    """The words of every XML part of a Word or PowerPoint file, and of the text that describes a picture.
+    """The words of every XML part of a Word, PowerPoint or OpenDocument file and of the text describing a picture.
 
     Two readings, and the larger count of each word. One joins the runs of a word, which a change of format splits. The
     other ends a word at every element, as the product does in a formula and at a symbol. They hold more than the
@@ -649,6 +653,11 @@ def office_words(path: Path) -> Counter[str] | None:
         joined.append("\n" if local in OFFICE_BREAKS else OFFICE_SIGNS.get(local, ""))
         if local == "sym":
             joined.append(office_symbol(attrs))
+        if local == "s":
+            count = next((value for key, value in attrs.items() if key.rpartition(":")[2] == "c"), "1")
+            spaces = " " * min(int(count), 1024) if count.isdigit() and int(count) > 0 else " "
+            joined.append(spaces)
+            apart.append(spaces)
         joined.extend(f"\n{attrs[key]}\n" for key in ("descr", "title") if key in attrs)
 
     def end(name: str) -> None:
@@ -1873,7 +1882,7 @@ def beyond_target_lines(
 
 
 class Office(NamedTuple):
-    """The two readings of a Word or PowerPoint file with pictures: its text parts, and its pictures by Tesseract."""
+    """The two readings of an Office or OpenDocument file with pictures: its text parts, and its pictures by Tesseract."""
 
     typed: Callable[[], Counter[str] | None]
     pictures: Callable[[], ScanReading]
