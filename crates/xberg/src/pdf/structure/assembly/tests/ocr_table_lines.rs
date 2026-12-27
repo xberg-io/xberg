@@ -1643,12 +1643,12 @@ fn a_part_of_a_cell_leaves_when_the_table_prints_each_word_that_ocr_read_there()
     }
 }
 
-/// A line is the only print when the table dropped it, when OCR did not read it in the box, or when its sign is
-/// not the sign that OCR read. ~keep
+/// A line is the only print when the table dropped it, when OCR did not read it in the box, or when its order or
+/// its sign is not what OCR read. ~keep
 #[test]
 fn a_part_of_a_cell_stays_when_the_read_does_not_show_that_the_cell_printed_it() {
     let rows = ["Family name Pay", "Lindqvist 21.0"];
-    let cases: [(&str, &str, &[&str], &[&str]); 4] = [
+    let cases: [(&str, &str, &[&str], &[&str]); 5] = [
         (
             "Early crew",
             "Early crew total",
@@ -1656,6 +1656,8 @@ fn a_part_of_a_cell_stays_when_the_read_does_not_show_that_the_cell_printed_it()
             &[],
         ),
         ("Early crew", "Early crew total", &["Early crew total 43.1"], &[]),
+        // The same words in another order are another line. ~keep
+        ("Early crew", "Early crew total", &["crew Early", "total 43.1"], &[]),
         (
             "Early crew",
             "Early crew total",
