@@ -3514,9 +3514,16 @@ fn a_symbol_dot_leader_row_the_table_holds_is_printed_once() {
         .unwrap();
         assert_eq!(result.tables.len(), 1, "the table holds the rows");
         let markdown = &result.tables[0].markdown;
-        for word in ["Field lights", "$640", "2.7%", "-9"] {
-            assert!(markdown.contains(word), "{word} in {markdown}");
-        }
+        let symbol_rows = markdown
+            .lines()
+            .filter(|line| {
+                let row = line.replace('|', " ");
+                let words: Vec<_> = row.split_whitespace().collect();
+                words.join(" ").contains("Field lights")
+                    && ["$640", "2.7%", "-9"].iter().all(|value| words.contains(value))
+            })
+            .count();
+        assert_eq!(symbol_rows, 1, "the table holds the whole symbol row: {markdown}");
         result
             .internal_document
             .as_ref()
