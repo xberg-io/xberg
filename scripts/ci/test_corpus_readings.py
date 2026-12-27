@@ -14,6 +14,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -529,6 +530,21 @@ class StoredTests(Scans):
         with mock.patch.object(CORPUS, "tesseract_version", return_value="5.0.0") as version:
             assert readings.text(SCANS[0]) == ("", "the reading failed or timed out on its only page")
         assert version.call_count == 0
+
+    def test_should_end_at_the_limit_when_a_stored_reading_claims_too_many_pages(self) -> None:
+        good = json.loads(self.file.read_text())
+        self.file.write_text(json.dumps({**good, "pages": 10**9}))
+
+        def few(*bounds: int) -> Iterator[int]:
+            for number in range(*bounds):
+                assert number < 10, "the run goes through all pages after the limit or before it"
+                yield number
+
+        readings = CORPUS.Readings(self.root, self.held, self.tmp / "far", limit=1e-9)
+        counted = mock.patch.object(CORPUS, "range", few, create=True)
+        with counted, mock.patch.object(CORPUS, "read_page", return_value="a word") as read:
+            missing = readings.text(SCANS[0]).missing
+        assert (missing, read.call_count) == ("the time for scans ended before page 3 of 1000000000", 1)
 
     def test_should_leave_the_last_page_when_the_run_is_stopped_while_it_writes(self) -> None:
         readings = CORPUS.Readings(self.root, None, self.held)

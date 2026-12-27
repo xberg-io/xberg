@@ -686,8 +686,9 @@ class Readings:
         if reading is None or not (reading["pages"] or "0" in reading["failed"]):
             return ScanReading(None, "the time for scans ended before its first page")
         numbers = range(1, reading["pages"] + 1)
-        if untried := [page for page in numbers if not {str(page)} & {*reading["texts"], *reading["failed"]}]:
-            return ScanReading(None, f"the time for scans ended before page {untried[0]} of {reading['pages']}")
+        tried = {*reading["texts"], *reading["failed"]}
+        if untried := next((page for page in numbers if str(page) not in tried), None):
+            return ScanReading(None, f"the time for scans ended before page {untried} of {reading['pages']}")
         return ScanReading("\n".join(reading["texts"].get(str(page), "") for page in numbers), failed_pages(reading))
 
     def read_on(self, rel: str, reading: Record | None) -> Record:
@@ -721,7 +722,9 @@ class Readings:
             else:
                 reading["failed"]["0"] = reading["failed"].get("0", 0) + 1
                 self.save(rel, reading)
-        for page in [n for n in range(1, reading["pages"] + 1) if not page_settled(reading, n)]:
+        for page in range(1, reading["pages"] + 1):  # no list: a damaged file can claim any number of pages
+            if page_settled(reading, page):
+                continue
             text = read_page(path, page, self.language)
             if text is None:
                 reading["failed"][str(page)] = reading["failed"].get(str(page), 0) + 1
