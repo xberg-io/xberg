@@ -744,6 +744,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **ci:** the nightly and pushed word checks download the tree-sitter grammars before reading files offline, so source files in the corpus read again (#5201).
 - **epub:** a self-closing `<pre/>` no longer opens a code block that swallows the rest of the chapter (#5190).
 
 #### PDF
