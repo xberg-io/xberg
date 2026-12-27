@@ -30,6 +30,7 @@ The step that joins the shards stops when a shard holds fewer rows than its head
 | `numbers/<path>.tsv` | the numbers of the document as they are printed, in the form of `words/`; `unsigned ` stands before one with no sign and no separator, and `open ` before the second entry of one that follows a dash that is no sign |
 | `since/` | the lists of a later run, for the rules that the lists above do not serve; most references have none |
 | `commit.txt` | the commit of the run that wrote the lists |
+| `readings/<path>.json` | what Tesseract read on a scan that lost words or grew. Only the folder of a run has it, not the reference: the next run takes it with `--readings` (`scripts/ci/README.md`, "Stored readings") |
 
 `mime` is the `mime_type` that the CLI reports for the document, or `-` when the document does not read.
 A manifest of six cells, written before `mime` existed, still loads.
@@ -57,6 +58,7 @@ the text option values that the extractor prints (`scripts/ci/README.md`, "Which
 | `NOTCOMPARED ...` | no | the word lists of the reference are of an older format: no word is graded, and every other finding stays |
 | `NOTGRADED ...` | no | the reference has no lists for the numbers, the repeated text and the scans that only Tesseract reads: the words alone are graded |
 | `UNCONFIRMED <path> reading=<source>: ...` | no | the document lost words and none of them counts: the reading holds none of them, or an OCR document has no reading (`none`) |
+| `UNREAD-SCAN <path> <n> lost tokens not confirmed: ...` or `UNREAD-SCAN <path> new text not confirmed: ...` | yes           | the scan changed, and `n` lost words, or a growth of more than 30%, are not confirmed because the time for scans (`--scan-limit`) ended or Tesseract failed on a page; the line says which. The next run goes on after the time limit. A person accepts a failed page with ledger lines or a new reference |
 | `STATUS <path> baseline=ok now=<b>` | yes | the document read `ok` before and ends in `error` or `timeout` now |
 | `STALE <path>` | yes | the reference lists a document that the run does not read any more, for example a path added to `tooling.json` |
 | `MISSING <path>` | yes | a listed file is not on disk |
