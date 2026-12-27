@@ -229,6 +229,23 @@ volumes:
   cache-data:
 ```
 
+### Render JavaScript pages with an external browser
+
+The Core and Full images, including their `-best` twins, can render pages in a browser that runs in another container. They contain no browser themselves, and the CLI image does not support this. Add the browser service to the Compose file and point `url.crawl.browser.endpoint` at it:
+
+```toml title="config/xberg.toml"
+[url.crawl.browser]
+mode = "always"
+endpoint = "ws://browser:3000/?token=change-me"
+
+[url.crawl.ssrf]
+deny_private = false
+```
+
+`deny_private = false` is required with an external browser and turns off the block on private addresses, so restrict the network of both containers. Do not publish the browser's port. See [Connect to an external browser](/guides/url-extraction/#connect-to-an-external-browser) for the endpoint format, isolation between requests and the checks that still apply.
+
+Without an `endpoint`, `mode = "always"` fails in these images because there is no browser to start.
+
 ## Security
 
 Every image (Core, Full, CLI and their `-best` twins) runs as the non-root user `10001:10001`. An arbitrary non-root UID with group 0 can write to the pre-created `/app`, `/app/.xberg` and `/app/.xberg/huggingface` directories in a fresh CLI container.
