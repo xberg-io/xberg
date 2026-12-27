@@ -3325,6 +3325,9 @@ jobs:
             exit 1
           fi
           cp crates/xberg-ffi/include/xberg.h "$STAGE/include/"
+          if [[ "$TARGET" == *-linux-gnu ]] && grep -q '^#define XBERG_ABI_VERSION ' "$STAGE/include/xberg.h"; then
+            bash scripts/ci/stage-ffi-soname.sh "$STAGE"
+          fi
           python3 scripts/ci/package-notices.py stage "$STAGE"
           if [[ "$TARGET" == *-pc-windows-msvc ]]; then
             ORT_RUNTIME_DLL="$(cygpath -u "${ORT_DYLIB_PATH:?}")"

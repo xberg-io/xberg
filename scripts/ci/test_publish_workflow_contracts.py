@@ -1571,6 +1571,46 @@ def test_go_release_packaging_matches_static_and_musl_setup_contracts() -> None:
     musl_script = GO_MUSL_RELEASE_SCRIPT.read_text()
     assert "xberg-go-v$VERSION-$PLATFORM.tar.gz" in musl_script
     assert 'grep -q "/lib/libxberg_ffi.so$"' in musl_script
+    assert "stage-ffi-soname.sh" in musl_script
+
+
+def test_linux_ffi_staging_requires_the_versioned_soname_from_the_header() -> None:
+    script = Path(__file__).with_name("stage-ffi-soname.sh").resolve()
+    c_ffi_job = job_block(WORKFLOW.read_text(), "c-ffi-libraries")
+    assert 'bash scripts/ci/stage-ffi-soname.sh "$STAGE"' in c_ffi_job
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "include").mkdir()
+        (root / "lib").mkdir()
+        library = root / "lib/libxberg_ffi.so"
+        library.write_bytes(b"fixture FFI library")
+        header = root / "include/xberg.h"
+        header.write_text("")
+        alias = library.with_name("libxberg_ffi.so.1")
+        readelf = root / "readelf"
+        readelf.write_text(
+            "#!/bin/sh\nprintf ' 0x000000000000000e (SONAME) Library soname: [%s]\\n' \"$FIXTURE_SONAME\"\n"
+        )
+        readelf.chmod(0o755)
+        env = dict(os.environ, PATH=f"{root}{os.pathsep}{os.environ['PATH']}", FIXTURE_SONAME="libxberg_ffi.so")
+        command = ["bash", str(script), str(root)]
+
+        assert run(command, root, env).returncode == 0
+        assert not alias.is_symlink()
+
+        header.write_text("#define XBERG_ABI_VERSION 1\n")
+        mismatch = run(command, root, env)
+        assert mismatch.returncode != 0
+        assert "Expected FFI SONAME libxberg_ffi.so.1, found libxberg_ffi.so" in mismatch.stderr
+        assert not alias.is_symlink()
+
+        env["FIXTURE_SONAME"] = "libxberg_ffi.so.1"
+        result = run(command, root, env)
+        assert result.returncode == 0, result.stderr
+        assert alias.is_symlink()
+        assert alias.readlink() == Path(library.name)
+        assert alias.read_bytes() == library.read_bytes()
 
 
 @contextmanager

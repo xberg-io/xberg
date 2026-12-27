@@ -1972,6 +1972,89 @@ functions = ["progress::extract_with_progress", "progress::extract_batch_with_pr
 prefix = "xberg"
 header_name = "xberg.h"
 lib_name = "xberg_ffi"
+# ADR 0121 sets the initial ABI version. Alef versions the Linux SONAME. Its Android
+# SONAME remains unversioned for APK packaging, tracked in #5081. ~keep
+abi_version = 1
+# The stable C function subset from ADR 0121. The error, handle, and vtable types
+# are covered by the ADR separately because this list contains function symbols. ~keep
+stable_exports = [
+  # Extraction and cancellation
+  "xberg_extract",
+  "xberg_extract_cancellable",
+  "xberg_extract_owned",
+  "xberg_extract_batch",
+  "xberg_extract_batch_cancellable",
+  "xberg_extract_batch_owned",
+  "xberg_extract_batch_json",
+  "xberg_extract_batch_json_cancellable",
+  "xberg_cancel_token_new",
+  "xberg_cancel_token_cancel",
+  "xberg_cancel_token_free",
+  # Inputs, configuration, and results
+  "xberg_extract_input_from_bytes",
+  "xberg_extract_input_from_uri",
+  "xberg_extract_input_from_json",
+  "xberg_extract_input_from_json_with_bytes",
+  "xberg_extract_input_free",
+  "xberg_extraction_config_from_json",
+  "xberg_extraction_config_to_json",
+  "xberg_extraction_config_free",
+  "xberg_extraction_result_from_json",
+  "xberg_extraction_result_to_json",
+  "xberg_extraction_result_free",
+  # Embeddings and MIME types
+  "xberg_embed_texts",
+  "xberg_embed_texts_len",
+  "xberg_embedding_config_from_json",
+  "xberg_embedding_config_to_json",
+  "xberg_embedding_config_free",
+  "xberg_detect_file_mime_type",
+  "xberg_detect_file_mime_type_len",
+  "xberg_canonical_mime_type",
+  "xberg_canonical_mime_type_len",
+  # Plugin registries
+  "xberg_register_document_extractor",
+  "xberg_unregister_document_extractor",
+  "xberg_clear_document_extractor",
+  "xberg_list_document_extractors",
+  "xberg_register_embedding_backend",
+  "xberg_unregister_embedding_backend",
+  "xberg_clear_embedding_backend",
+  "xberg_list_embedding_backends",
+  "xberg_register_ocr_backend",
+  "xberg_unregister_ocr_backend",
+  "xberg_clear_ocr_backend",
+  "xberg_list_ocr_backends",
+  "xberg_register_post_processor",
+  "xberg_unregister_post_processor",
+  "xberg_clear_post_processor",
+  "xberg_list_post_processors",
+  "xberg_register_renderer",
+  "xberg_unregister_renderer",
+  "xberg_clear_renderer",
+  "xberg_list_renderers",
+  "xberg_register_reranker_backend",
+  "xberg_unregister_reranker_backend",
+  "xberg_clear_reranker_backend",
+  "xberg_list_reranker_backends",
+  "xberg_register_tokenizer_backend",
+  "xberg_unregister_tokenizer_backend",
+  "xberg_clear_tokenizer_backend",
+  "xberg_list_tokenizer_backends",
+  "xberg_register_validator",
+  "xberg_unregister_validator",
+  "xberg_clear_validator",
+  "xberg_list_validators",
+  # Errors, memory, and versions
+  "xberg_last_error_code",
+  "xberg_last_error_context",
+  "xberg_last_error_error_type",
+  "xberg_last_error_variant",
+  "xberg_free_string",
+  "xberg_free_bytes",
+  "xberg_version",
+  "xberg_abi_version",
+]
 visitor_callbacks = false
 # Declare `full-no-candle` as an opt-in passthrough (kept out of `default`) so the
 # swift-bridge shim can depend on `xberg-ffi` with that feature (candle stays off

@@ -238,6 +238,24 @@ jobs:
       # dereferenced as a pointer. Go is exempt -- cgo type-checks against the header. ~keep
       - name: Verify FFI declaration checker and compare surfaces
         run: mise run ffi:verify:declarations
+      - name: Test the stable ABI checker
+        run: python3 -m unittest scripts/ci/test_ffi_stable_abi.py
+      - name: Compare the stable C ABI with the previous main tip
+        if: ${{ github.event_name == 'push' }}
+        env:
+          BASE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ || "$BASE_SHA" == 0000000000000000000000000000000000000000 ]]; then
+            echo 'Previous main commit is missing from the push event' >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git show "$BASE_SHA:crates/xberg-ffi/include/xberg.h" > "$RUNNER_TEMP/ffi-baseline.h"
+          git show "$BASE_SHA:alef.toml" > "$RUNNER_TEMP/ffi-baseline.toml"
+          python3 scripts/ci/check-ffi-stable-abi.py \
+            --baseline-header "$RUNNER_TEMP/ffi-baseline.h" --baseline-config "$RUNNER_TEMP/ffi-baseline.toml" \
+            --current-header crates/xberg-ffi/include/xberg.h --current-config alef.toml
 
   ffi-header-freshness:
     if: >-

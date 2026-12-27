@@ -3,6 +3,7 @@ import importlib.util
 import io
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 SCRIPT = Path(__file__).with_name("check-ffi-declaration-parity.py")
 SPEC = importlib.util.spec_from_file_location("ffi_declaration_parity", SCRIPT)
@@ -125,6 +126,30 @@ class DeclarationParityTests(unittest.TestCase):
                 assert len(result[1]) == 1
                 assert f"xberg_test: {expected}" in result[1][0]
                 assert result[2] == []
+
+    def test_should_parse_internal_declarations_without_the_annotation(self) -> None:
+        header = "XBERG_INTERNAL\nvoid xberg_internal(void);\nuint32_t xberg_abi_version(void);"
+        assert CHECKER.parse_header(header) == {
+            "xberg_internal": ("void", []),
+            "xberg_abi_version": ("uint32_t", []),
+        }
+
+    def test_should_read_the_csharp_abi_version_from_its_generated_file(self) -> None:
+        with TemporaryDirectory() as directory:
+            native_methods = Path(directory) / "NativeMethods.cs"
+            native_methods.write_text(
+                '[DllImport(LibName, EntryPoint = "xberg_version")] private static extern IntPtr Version();'
+            )
+            assert CHECKER.parse_csharp(CHECKER.read_csharp_source(native_methods)) == {
+                "xberg_version": ("IntPtr", []),
+            }
+            native_methods.with_name("NativeAbiCheck.cs").write_text(
+                '[DllImport(LibName, EntryPoint = "xberg_abi_version")] private static extern uint NativeAbiVersion();'
+            )
+            assert CHECKER.parse_csharp(CHECKER.read_csharp_source(native_methods)) == {
+                "xberg_version": ("IntPtr", []),
+                "xberg_abi_version": ("uint", []),
+            }
 
     def test_should_read_private_exports_from_the_rust_source(self) -> None:
         cbindgen = '[export]\nexclude = ["Hidden", "xberg_private", "xberg_gone"]\n'

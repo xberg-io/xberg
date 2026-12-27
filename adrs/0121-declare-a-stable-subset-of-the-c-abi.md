@@ -80,6 +80,7 @@ returns 0.
 ### Confirmation
 
 `mise run ffi:verify:header` fails when the committed header differs from cbindgen output, and
-`mise run ffi:verify:declarations` compares the hand-written declarations with the header. No check yet compares the
-signatures of the stable subset between releases. The vtable rules are covered by
+`mise run ffi:verify:declarations` compares the hand-written declarations with the header. On pushes to `main`, the
+FFI lint job compares stable declarations with the previous tip and requires a version increment for incompatible
+changes. The vtable rules are covered by
 `crates/xberg-ffi/tests/vtable_struct_size.rs`.
