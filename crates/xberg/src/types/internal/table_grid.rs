@@ -1,4 +1,4 @@
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 use crate::types::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, NATIVE_TABLE_GRID_ATTRIBUTE};
 use crate::types::{Table, TableGrid};
@@ -137,7 +137,7 @@ fn synchronize_headers(document: &mut InternalDocument, updates: Vec<HeaderUpdat
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 pub(crate) fn transform_retained_grid_bboxes(
     document: &mut InternalDocument,
     external_tables: &[impl std::borrow::Borrow<Table>],

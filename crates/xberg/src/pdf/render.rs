@@ -818,7 +818,7 @@ pub(crate) fn render_pdf_ocr_page_with_budget_evidence(
 
 /// [`render_pdf_ocr_page_with_budget_evidence`] as the straight RGB8 pixels its PNG decodes to,
 /// without the PNG encode and decode.
-#[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(crate) fn render_pdf_ocr_rgb8_page_with_budget_evidence(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
