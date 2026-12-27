@@ -371,8 +371,7 @@ fn has_excessive_garbage(
     let whole_word_losses = stats.whole_word_garbage_char_count > min_garbage
         && stats.whole_word_garbage_char_count.saturating_mul(100)
             >= stats.non_whitespace * MIN_WHOLE_WORD_GARBAGE_PERCENT;
-    let broken_words = stats.broken_word_count >= min_garbage
-        && stats.broken_word_count.saturating_mul(100) >= stats.word_count * MIN_BROKEN_WORD_PERCENT;
+    let broken_words = stats.broken_word_count.saturating_mul(100) >= stats.word_count * MIN_BROKEN_WORD_PERCENT;
     apply_absolute_garbage_threshold
         && stats.garbage_char_count >= min_garbage
         && (stats.garbage_char_count.saturating_mul(5) >= stats.non_whitespace

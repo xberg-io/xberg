@@ -237,9 +237,9 @@ fn should_count_punctuated_single_markers_as_isolated_losses() {
 fn should_send_a_page_with_damaged_words_to_ocr() {
     let thresholds = OcrQualityThresholds::default();
     let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(20);
-    let damaged = prose.replacen("committee", "comm\u{FFFD}\u{FFFD}ttee", 5);
+    let damaged = prose.replacen("committee", "comm\u{FFFD}\u{FFFD}ttee", 3);
     let stats = NativeTextStats::compute(&damaged, &thresholds);
-    assert_eq!(stats.broken_word_count, 5);
+    assert_eq!(stats.broken_word_count, 3);
     assert_eq!(stats.isolated_garbage_char_count, 0);
     assert_eq!(stats.whole_word_garbage_char_count, 0);
     assert!(
