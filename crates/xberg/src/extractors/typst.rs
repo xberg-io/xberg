@@ -282,7 +282,8 @@ impl TypstExtractor {
                         active_list = Some(ordered);
                     }
                 }
-                builder.push_list_item(trimmed[1..].trim(), ordered, vec![], None, None);
+                let item_text = Self::decode_math_escapes_in_text(trimmed[1..].trim());
+                builder.push_list_item(&item_text, ordered, vec![], None, None);
                 continue;
             }
 
@@ -296,7 +297,8 @@ impl TypstExtractor {
                 let heading_text = trimmed[heading_level..].trim();
                 if !heading_text.is_empty() {
                     Self::flush_paragraph_internal(&mut paragraph_buf, &mut builder);
-                    builder.push_heading(heading_level as u8, heading_text, None, None);
+                    let heading_text = Self::decode_math_escapes_in_text(heading_text);
+                    builder.push_heading(heading_level as u8, &heading_text, None, None);
                 }
                 continue;
             }
@@ -563,7 +565,7 @@ impl TypstExtractor {
                     cell.clear();
                 }
                 ']' if in_bracket => {
-                    cells.push((cell.trim().to_string(), cell_start));
+                    cells.push((Self::decode_math_escapes_in_text(cell.trim()), cell_start));
                     in_bracket = false;
                     cell.clear();
                 }
@@ -844,14 +846,19 @@ impl TypstExtractor {
                         byte_pos += c_len;
                         continue;
                     };
-                    // Math stays as written, except the escaped characters it names ~keep
+                    // Math stays as written, except a `\u{...}` escape it names. ~keep
                     if c == '$' {
                         text.push('$');
-                        text.push_str(&Self::decode_typst_escapes(&raw[byte_pos + c_len..close_byte]));
+                        text.push_str(&Self::decode_math_unicode_escapes(&raw[byte_pos + c_len..close_byte]));
                         text.push('$');
                     } else {
                         let start = text.len() as u32;
-                        text.push_str(&raw[byte_pos + c_len..close_byte]);
+                        let inner = &raw[byte_pos + c_len..close_byte];
+                        if c == '`' {
+                            text.push_str(inner);
+                        } else {
+                            text.push_str(&Self::decode_math_escapes_in_text(inner));
+                        }
                         let end = text.len() as u32;
                         if end > start {
                             annotations.push(match c {
@@ -873,15 +880,48 @@ impl TypstExtractor {
         (text, annotations)
     }
 
-    /// Decode Typst escapes in inline math while keeping its source spelling for everything else.
-    fn decode_typst_escapes(raw: &str) -> String {
+    /// Decode `\u{...}` escapes in inline math in `raw`, leaving other Typst escapes and
+    /// code spans as written.
+    fn decode_math_escapes_in_text(raw: &str) -> String {
+        let mut out = String::with_capacity(raw.len());
+        let mut byte_pos = 0;
+        while byte_pos < raw.len() {
+            let rest = &raw[byte_pos..];
+            let ch = rest.chars().next().expect("valid char boundary");
+            if ch == '`' {
+                if let Some(close) = Self::find_closing_marker_byte(raw, byte_pos + 1, b'`') {
+                    out.push_str(&raw[byte_pos..=close]);
+                    byte_pos = close + 1;
+                    continue;
+                }
+            } else if ch == '$'
+                && let Some(close) = Self::find_closing_marker_byte(raw, byte_pos + 1, b'$')
+            {
+                out.push('$');
+                out.push_str(&Self::decode_math_unicode_escapes(&raw[byte_pos + 1..close]));
+                out.push('$');
+                byte_pos = close + 1;
+                continue;
+            }
+            out.push(ch);
+            byte_pos += ch.len_utf8();
+        }
+        out
+    }
+
+    /// Decode only the `\u{...}` escapes of inline math; other backslashes stay as typed.
+    fn decode_math_unicode_escapes(raw: &str) -> String {
         let mut out = String::with_capacity(raw.len());
         let mut byte_pos = 0;
         while byte_pos < raw.len() {
             if raw.as_bytes()[byte_pos] == b'\\'
                 && let Some((escaped, consumed)) = parse_escape(&raw[byte_pos..])
             {
-                out.push(escaped);
+                if raw[byte_pos..].starts_with("\\u{") {
+                    out.push(escaped);
+                } else {
+                    out.push_str(&raw[byte_pos..byte_pos + consumed]);
+                }
                 byte_pos += consumed;
             } else {
                 let ch = raw[byte_pos..].chars().next().expect("valid char boundary");
@@ -1817,6 +1857,36 @@ Actual content"#;
             typst_paragraphs("The letter $\\u{03C2}$ is a sigma, and $arrow(\\u{1D6A4})$ has no dot. `\\u{03C2}`"),
             ["The letter $\u{03C2}$ is a sigma, and $arrow(\u{1D6A4})$ has no dot. \\u{03C2}"]
         );
+    }
+
+    #[test]
+    fn should_keep_math_backslashes_except_unicode_escapes() {
+        for written in [
+            r"$\{ x \}$",
+            r"$a\_b$",
+            r"$a\^b$",
+            r"$a \/ b$",
+            r"$\#S$",
+            r"$a \\ b$",
+            r"$a \ b$",
+            r#"$"cost \" q"$"#,
+        ] {
+            let source = format!("Set {written} and $\\u{{03C2}}$.");
+            let expected = format!("Set {written} and $ς$.");
+            assert_eq!(typst_paragraphs(&source), [expected], "written: {written}");
+        }
+    }
+
+    #[test]
+    fn should_decode_math_unicode_escapes_in_headings_lists_tables_and_emphasis() {
+        let content = "= Head $\\u{03C2}$\n- item $\\u{03C2}$\n#table(columns: 2, [$\\u{03C2}$], [b])\n\n*bold $\\u{03C2}$* _em $\\u{03C2}$_\n";
+        let document = build(content);
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        assert!(texts.contains(&"Head $ς$"), "{texts:?}");
+        assert!(texts.contains(&"item $ς$"), "{texts:?}");
+        assert_eq!(document.tables[0].cells, [["$ς$", "b"]]);
+        let paragraph = texts.last().copied().unwrap_or_default();
+        assert_eq!(paragraph, "bold $ς$ em $ς$");
     }
 
     #[test]
