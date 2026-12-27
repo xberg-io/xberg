@@ -23,7 +23,14 @@ APIs. Note that `crates/xberg-wasm/src/lib.rs` is Alef-generated — do not hand
 
 ```toml
 # crates/xberg/Cargo.toml
-wasm-target = ["no-ort-target", "excel-wasm", "ocr-wasm", "layout-detection-tract", "auto-rotate-tract", "ner-candle-wasm"]
+wasm-target = [
+  "no-ort-target",
+  "excel-wasm",
+  "ocr-wasm",
+  "layout-detection-tract",
+  "auto-rotate-tract",
+  "ner-candle-wasm",
+]
 ```
 
 RT-DETR layout detection and PP-LCNet document orientation run through the pure-Rust `tract`

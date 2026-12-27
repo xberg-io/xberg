@@ -1,7 +1,10 @@
 #![cfg(all(
     feature = "pdf",
     feature = "ocr",
-    any(feature = "ocr-tesseract-bundled-eng", all(feature = "ocr-tesseract-dynamic", paddle_ocr))
+    any(
+        feature = "ocr-tesseract-bundled-eng",
+        all(feature = "ocr-tesseract-dynamic", paddle_ocr)
+    )
 ))]
 
 use sha2::{Digest, Sha256};

@@ -7,7 +7,8 @@ Two rules:
   their glue by each language's own literal `features` list, so the lists must name the same set.
 * Every exclusion in a `[crates.<language>]` table, and every trait bridge's `exclude_languages`,
   is listed with a reason in `bindings-exclusions.toml`. A name that `[crates.exclude]` already
-  covers, or that every binding language excludes, belongs there alone.
+  covers belongs there alone. A function excluded in every binding also belongs there unless
+  a single reviewed row keeps it in the Rust reference with `keep_in_rust_reference = true`.
 
 Exit codes: 0 = holds, 1 = violated, 2 = unreadable input.
 """
@@ -57,18 +58,17 @@ def feature_problems(crate: dict) -> list[str]:
     return problems
 
 
-def redundancy_problems(crate: dict, declared: set[Exclusion], languages: list[str]) -> list[str]:
+def redundancy_problems(
+    crate: dict, declared: set[Exclusion], languages: frozenset[str], rust_reference: set[str]
+) -> list[str]:
     problems = []
     shared = crate.get("exclude", {})
     for language, key, name in sorted(declared):
         if name in shared.get(GLOBAL_KEYS.get(key, ""), []):
             problems.append(f"[crates.{language}].{key}: {name} is already in [crates.exclude]")
-    lists = [
-        set(crate.get(language, {}).get("exclude_functions", []))
-        for language in languages
-        if language not in NO_OWN_SURFACE
-    ]
-    for name in sorted(set.intersection(*lists)):
+    lists = [set(crate.get(language, {}).get("exclude_functions", [])) for language in languages]
+    universal = set.intersection(*lists) if lists else set()
+    for name in sorted(universal - rust_reference):
         problems.append(f"every binding language excludes {name}: move it to [crates.exclude].functions")
     return problems
 
@@ -88,14 +88,52 @@ def allowed(entries: list[dict]) -> tuple[set[Exclusion], list[str]]:
     return listed, problems
 
 
+def rust_reference_exclusions(
+    entries: list[dict], language_groups: set[frozenset[str]]
+) -> tuple[dict[frozenset[str], set[str]], list[str]]:
+    """Accept an exception only when one reviewed function row covers a complete binding surface."""
+    retained: dict[frozenset[str], set[str]] = {}
+    problems = []
+    for entry in entries:
+        keep = entry.get("keep_in_rust_reference", False)
+        if not isinstance(keep, bool):
+            problems.append("allowlist: keep_in_rust_reference must be a boolean")
+            continue
+        if not keep:
+            continue
+        languages = frozenset(entry["languages"])
+        if (
+            entry["key"] != "exclude_functions"
+            or not entry["names"]
+            or not languages
+            or len(languages) != len(entry["languages"])
+            or languages not in language_groups
+        ):
+            problems.append(
+                "allowlist: keep_in_rust_reference requires a nonempty exclude_functions row "
+                "with exactly the binding languages that have their own surface"
+            )
+            continue
+        if entry.get("reason", "").strip():
+            retained.setdefault(languages, set()).update(entry["names"])
+    return retained, problems
+
+
 def check(config: dict, allowlist: dict) -> list[str]:
-    listed, problems = allowed(allowlist.get("allow", []))
+    entries = allowlist.get("allow", [])
+    listed, problems = allowed(entries)
+    crate_surfaces = [
+        (crate, frozenset(crate.get("languages") or config["workspace"]["languages"]) - NO_OWN_SURFACE)
+        for crate in config["crates"]
+    ]
+    retained, reference_problems = rust_reference_exclusions(entries, {languages for _, languages in crate_surfaces})
+    problems += reference_problems
     declared: set[Exclusion] = set()
-    for crate in config["crates"]:
+    for crate, languages in crate_surfaces:
         found = exclusions(crate)
         declared |= found
-        languages = crate.get("languages") or config["workspace"]["languages"]
-        problems += feature_problems(crate) + redundancy_problems(crate, found, languages)
+        problems += feature_problems(crate)
+        problems += redundancy_problems(crate, found, languages, retained.get(languages, set()))
     problems += [f"unreviewed exclusion [crates.{lang}].{key}: {name}" for lang, key, name in sorted(declared - listed)]
     problems += [f"stale allowlist entry {lang}.{key}: {name}" for lang, key, name in sorted(listed - declared)]
     return problems

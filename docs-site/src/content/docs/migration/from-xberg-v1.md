@@ -1553,44 +1553,44 @@ batch. Pass `NoopCache` to keep an engine from caching.
 Update the feature names in Cargo manifests and build commands. The old names have no Cargo aliases.
 The table covers `xberg` and the matching features forwarded by the CLI and binding crates.
 
-| 1.x feature | 2.0 feature |
-| --- | --- |
-| `paddle-ocr` | `ocr-paddle` |
-| `paddle-ocr-ort` | `ocr-paddle-ort` |
-| `paddle-ocr-tract` | `ocr-paddle-tract` |
-| `sceptre-ocr` | `ocr-sceptre` |
-| `sceptre-ocr-ort` | `ocr-sceptre-ort` |
-| `sceptre-ocr-tract` | `ocr-sceptre-tract` |
-| `sceptre-ocr-candle` | `ocr-sceptre-candle` |
-| `sceptre-ocr-candle-metal` | `ocr-sceptre-candle-metal` |
-| `sceptre-ocr-candle-cuda` | `ocr-sceptre-candle-cuda` |
-| `sceptre-wasm` | `ocr-sceptre-wasm` |
-| `tesseract-dynamic` | `ocr-tesseract-dynamic` |
-| `bundle-tessdata-eng` | `ocr-tesseract-bundled-eng` |
-| `candle-ocr` | `ocr-candle` |
-| `candle-trocr` | `ocr-candle-trocr` |
-| `candle-paddleocr-vl` | `ocr-candle-paddleocr-vl` |
-| `candle-glm-ocr` | `ocr-candle-glm` |
-| `candle-deepseek-ocr` | `ocr-candle-deepseek` |
-| `candle-vlm-ocr` | `ocr-candle-vlm` |
-| `candle-cuda` | `ocr-candle-cuda` |
-| `candle-metal` | `ocr-candle-metal` |
-| `candle-accelerate` | `ocr-candle-accelerate` |
-| `candle-mkl` | `ocr-candle-mkl` |
-| `cuda` | `ort-cuda` |
-| `tensorrt` | `ort-tensorrt` |
-| `onnx-runtime` | `ort-models` |
-| `layout-tract` | `layout-detection-tract` |
-| `layout-types` | `layout-detection-types` |
-| `ner-onnx` | `ner-ort` |
-| `classification-onnx` | `classification-ort` |
-| `classification-onnx-types` | `classification-ort-types` |
-| `captioning-onnx` | `captioning-ort` |
-| `captioning-onnx-types` | `captioning-ort-types` |
-| `static-embeddings` | `embeddings-static` |
-| `embedding-presets` | `embeddings-presets` |
-| `sparse-embedding-presets` | `sparse-embeddings-presets` |
-| `url-config-types` | `url-ingestion-types` |
+| 1.x feature                 | 2.0 feature                 |
+| --------------------------- | --------------------------- |
+| `paddle-ocr`                | `ocr-paddle`                |
+| `paddle-ocr-ort`            | `ocr-paddle-ort`            |
+| `paddle-ocr-tract`          | `ocr-paddle-tract`          |
+| `sceptre-ocr`               | `ocr-sceptre`               |
+| `sceptre-ocr-ort`           | `ocr-sceptre-ort`           |
+| `sceptre-ocr-tract`         | `ocr-sceptre-tract`         |
+| `sceptre-ocr-candle`        | `ocr-sceptre-candle`        |
+| `sceptre-ocr-candle-metal`  | `ocr-sceptre-candle-metal`  |
+| `sceptre-ocr-candle-cuda`   | `ocr-sceptre-candle-cuda`   |
+| `sceptre-wasm`              | `ocr-sceptre-wasm`          |
+| `tesseract-dynamic`         | `ocr-tesseract-dynamic`     |
+| `bundle-tessdata-eng`       | `ocr-tesseract-bundled-eng` |
+| `candle-ocr`                | `ocr-candle`                |
+| `candle-trocr`              | `ocr-candle-trocr`          |
+| `candle-paddleocr-vl`       | `ocr-candle-paddleocr-vl`   |
+| `candle-glm-ocr`            | `ocr-candle-glm`            |
+| `candle-deepseek-ocr`       | `ocr-candle-deepseek`       |
+| `candle-vlm-ocr`            | `ocr-candle-vlm`            |
+| `candle-cuda`               | `ocr-candle-cuda`           |
+| `candle-metal`              | `ocr-candle-metal`          |
+| `candle-accelerate`         | `ocr-candle-accelerate`     |
+| `candle-mkl`                | `ocr-candle-mkl`            |
+| `cuda`                      | `ort-cuda`                  |
+| `tensorrt`                  | `ort-tensorrt`              |
+| `onnx-runtime`              | `ort-models`                |
+| `layout-tract`              | `layout-detection-tract`    |
+| `layout-types`              | `layout-detection-types`    |
+| `ner-onnx`                  | `ner-ort`                   |
+| `classification-onnx`       | `classification-ort`        |
+| `classification-onnx-types` | `classification-ort-types`  |
+| `captioning-onnx`           | `captioning-ort`            |
+| `captioning-onnx-types`     | `captioning-ort-types`      |
+| `static-embeddings`         | `embeddings-static`         |
+| `embedding-presets`         | `embeddings-presets`        |
+| `sparse-embedding-presets`  | `sparse-embeddings-presets` |
+| `url-config-types`          | `url-ingestion-types`       |
 
 `ort-models` enables ONNX model-loading support. If your build previously obtained ONNX Runtime through
 `onnx-runtime` or a model capability that enabled it, add `ort-bundled` to retain the build-time download.

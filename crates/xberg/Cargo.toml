@@ -298,7 +298,7 @@ wordperfect = ["dep:xberg-libwpd"]
 # multiple OCR backends can be registered side-by-side.
 #
 # Per-model sub-features live in xberg-candle-ocr; enable them via
-# `--features candle-ocr,xberg-candle-ocr/trocr` or by depending on
+# `--features ocr-candle,xberg-candle-ocr/trocr` or by depending on
 # xberg-candle-ocr directly with the sub-feature.
 ocr-candle = [
     "dep:xberg-candle-ocr",
@@ -311,13 +311,13 @@ ocr-candle = [
     "ocr-pipeline",
     "tokio-runtime",
 ]
-# TrOCR backend: aggregate feature enabling candle-ocr with trocr sub-feature
+# TrOCR backend: aggregate feature enabling ocr-candle with trocr sub-feature
 ocr-candle-trocr = ["ocr-candle", "xberg-candle-ocr/trocr"]
-# PaddleOCR-VL backend: aggregate feature enabling candle-ocr with paddleocr-vl sub-feature
+# PaddleOCR-VL backend: aggregate feature enabling ocr-candle with paddleocr-vl sub-feature
 ocr-candle-paddleocr-vl = ["ocr-candle", "xberg-candle-ocr/paddleocr-vl"]
-# GLM-OCR backend: aggregate feature enabling candle-ocr with glm-ocr sub-feature; requires layout-detection for paired dispatch
+# GLM-OCR backend: aggregate feature enabling ocr-candle with glm-ocr sub-feature; requires layout-detection for paired dispatch
 ocr-candle-glm = ["ocr-candle", "xberg-candle-ocr/glm-ocr", "layout-detection"]
-# DeepSeek-OCR backend: aggregate feature enabling candle-ocr with deepseek-ocr sub-feature
+# DeepSeek-OCR backend: aggregate feature enabling ocr-candle with deepseek-ocr sub-feature
 ocr-candle-deepseek = ["ocr-candle", "xberg-candle-ocr/deepseek-ocr"]
 # Umbrella aggregate for all candle VLM OCR backends. Included in `full` + `windows-target`
 # (and the xberg-cli default) so published packages ship these backends and `ocr.backend =
@@ -406,14 +406,14 @@ ocr-sceptre-tract = ["dep:sceptre", "sceptre/tract", "sceptre/download", "ocr-pi
 # `inference::load_backend` seam compiles all three side by side with no conflict.
 # Deliberately NOT named `ocr-candle-metal`/`ocr-candle-cuda`: those top-level feature names
 # already belong to the unrelated `xberg-candle-ocr` VLM backend (see `ocr-candle-vlm`
-# above); the `sceptre-ocr-` prefix keeps the two candle integrations distinct.
+# above); the `ocr-sceptre-` prefix keeps the two candle integrations distinct.
 ocr-sceptre-candle = ["dep:sceptre", "sceptre/candle", "sceptre/download", "ocr-pipeline", "tokio-runtime"]
 # Opt-in Apple Metal acceleration for the sceptre candle backend. Sceptre
 # forwards `sceptre/candle-metal` to `candle-core?/metal` / `candle-nn?/metal`.
 # UNTESTED: no CI leg builds or runs this combination yet.
 ocr-sceptre-candle-metal = ["ocr-sceptre-candle", "sceptre/candle-metal"]
 # Opt-in NVIDIA CUDA acceleration for the sceptre candle backend (sceptre's own
-# `ocr-candle-cuda` feature, forwarded to `candle-core?/cuda` / `candle-nn?/cuda`).
+# `candle-cuda` feature, forwarded to `candle-core?/cuda` / `candle-nn?/cuda`).
 # UNTESTED: no CI leg builds or runs this combination yet.
 ocr-sceptre-candle-cuda = ["ocr-sceptre-candle", "sceptre/candle-cuda"]
 # Opt-in browser engine used by the separate worker-backed WASM build. It

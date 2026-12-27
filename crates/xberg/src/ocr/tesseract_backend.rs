@@ -540,7 +540,12 @@ impl Plugin for TesseractBackend {
 
 /// Counts reads per `security_limits.max_archive_size`, a field no scan read uses, so a test
 /// picks a value of its own and concurrent tests never see each other's reads.
-#[cfg(all(test, feature = "pdf", feature = "tokio-runtime", feature = "ocr-tesseract-bundled-eng"))]
+#[cfg(all(
+    test,
+    feature = "pdf",
+    feature = "tokio-runtime",
+    feature = "ocr-tesseract-bundled-eng"
+))]
 pub(crate) mod read_counter {
     use super::OcrConfig;
     use std::collections::HashMap;
@@ -744,7 +749,12 @@ impl TesseractBackend {
         policy: ImageOcrPolicy,
         defer_element_selection: bool,
     ) -> Result<ExtractedDocument> {
-        #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", feature = "ocr-tesseract-bundled-eng"))]
+        #[cfg(all(
+            test,
+            feature = "pdf",
+            feature = "tokio-runtime",
+            feature = "ocr-tesseract-bundled-eng"
+        ))]
         read_counter::record(config);
         Self::typed_options(config)?;
         let request = Self::read_request(config);

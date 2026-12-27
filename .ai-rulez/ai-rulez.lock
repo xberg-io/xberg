@@ -4,7 +4,7 @@
 version = 1
 ai_rulez_version = '5.20.0'
 scope = 'all'
-tree = 'sha256:68ea71b9ce59dbaf1d2a8ea4504b39d89de1d7f9fa48609a98cdaacea800278d'
+tree = 'sha256:fc55b7d0349274e4aad2bbfa01a13b9a10c3b6c44adf2d7f5c99eb36abed3d59'
 
 [[include]]
 name = 'xberg-bindings'
@@ -143,7 +143,7 @@ digest = 'sha256:ab529dd0b7133c43697f12c9285b314f7098ec1f9f9db4c8ef1d9c86b272955
 name = 'chunking-embeddings'
 source = '.ai-rulez/skills/chunking-embeddings/SKILL.md'
 commit = ''
-digest = 'sha256:aa12726989bd2bdbf5034530f160a801bb6334659e3a51ee65f31d1a1202468f'
+digest = 'sha256:f54e6834198746962cd60338bd47cb2c17c4cdfcbc77064fcfc9624e16ce79f4'
 
 [[served]]
 name = 'code-quality-standards'
@@ -215,13 +215,13 @@ digest = 'sha256:fbc7d452c7171e71341578b6c7a56fc2c87031c0ce15d35884bc3260e04ff68
 name = 'extraction-pipeline-patterns'
 source = '.ai-rulez/skills/extraction-pipeline-patterns/SKILL.md'
 commit = ''
-digest = 'sha256:722901df35b1243ccdb3a63246f833e08d501e0345bc18d2df269ceee6b70307'
+digest = 'sha256:c262ee82fef2199c6c341a47965d05e1bcb3c8a763532bfffae6ea37308a1367'
 
 [[served]]
 name = 'feature-flag-conventions'
 source = '.ai-rulez/skills/feature-flag-conventions/SKILL.md'
 commit = ''
-digest = 'sha256:c48a5656c348b16f5cc6bb5b306c424ef92e613710021a779f6c606db5e86243'
+digest = 'sha256:88c09ec3994686170055580ab7c312ecde05da11cf3043c990062ccadf40fefd'
 
 [[served]]
 name = 'ffi-and-language-interop'
@@ -545,7 +545,7 @@ digest = 'sha256:517c67f45363ed00d4a5ff0b04b8271cb48e0771d2c11b374dec0fad11f403e
 name = 'wasm-constraints'
 source = '.ai-rulez/skills/wasm-constraints/SKILL.md'
 commit = ''
-digest = 'sha256:21bcc4e051f7f55ddf3b59993ee65620a38116315c1238a6c707f025c9c8431a'
+digest = 'sha256:686b8bd8ba62ba45af42386b1b847527850da52ebaaab16ad475b91438d2bf61'
 
 [[served]]
 name = 'xberg'
@@ -688,7 +688,7 @@ digest = 'sha256:cffbee23cab369d77d5e30fba0899386679bda05272487129b5d11c5e2ea4c3
 kind = 'skill'
 id = 'chunking-embeddings'
 path = 'skills/chunking-embeddings'
-digest = 'sha256:181a199470b1a7daa4bf99156c543386d6bda042f86aa51eebb910f0bbbafa22'
+digest = 'sha256:4186b6677df13e53f77be8297f425ec78928471c347987be81602cbf704e0c9f'
 
 [[item]]
 kind = 'skill'
@@ -712,13 +712,13 @@ digest = 'sha256:816d9e036b0ee4fbe759d361cbfc9c117e690ef5041ef72801383e2ec97aed5
 kind = 'skill'
 id = 'extraction-pipeline-patterns'
 path = 'skills/extraction-pipeline-patterns'
-digest = 'sha256:0c93bd372315355cf38eacf284968ed1117aafd0cfc35944bbf637dc17f01d98'
+digest = 'sha256:22a22defe3efddde177cb8c3f49213606a41afdd7c8bb1f959ce1b8726502632'
 
 [[item]]
 kind = 'skill'
 id = 'feature-flag-conventions'
 path = 'skills/feature-flag-conventions'
-digest = 'sha256:ca971363d296cfca926c11a49e3854b8e85a1294d3848a983562608a66521076'
+digest = 'sha256:1d74fccd012a6a5fa9c6cc261d1dc034946877935df50254a8102387d9333847'
 
 [[item]]
 kind = 'skill'
@@ -766,7 +766,7 @@ digest = 'sha256:334e48666655680c3bc56afe661c8fb3dc7e92d49143ae1ddb602e452e45ffc
 kind = 'skill'
 id = 'wasm-constraints'
 path = 'skills/wasm-constraints'
-digest = 'sha256:1251ad3eb3197643774698fbf9120d6d09ddb6986b79df2e76837e628228e1b0'
+digest = 'sha256:1dd68fad5251ef3146491691662dcd276dff3efcfa1c2f63ad2f615f02c00ce2'
 
 [[item]]
 kind = 'skill'

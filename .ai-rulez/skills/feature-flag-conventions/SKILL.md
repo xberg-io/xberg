@@ -106,7 +106,7 @@ Config value, not feature: `PdfConfig.backend` (`core/config/pdf.rs`) parses exa
 | `formats-no-heic`    | `formats` minus `heic`, for the xberg-cli default and `binstall` profiles                                                                                                       |
 | `full-no-candle`     | `full` minus candle, for targets with no aarch64 `fullfp16` and the Swift cross-builds                                                                                          |
 | `no-ort-target`      | Pure-Rust base: every capability that does not depend on ONNX Runtime (includes `heic`)                                                                                         |
-| `wasm-target`        | `no-ort-target` + excel-wasm + ocr-wasm + layout-detection-tract + auto-rotate-tract + ner-candle-wasm (no tree-sitter — grammar pack exceeds the CDN 50 MB cap)                          |
+| `wasm-target`        | `no-ort-target` + excel-wasm + ocr-wasm + layout-detection-tract + auto-rotate-tract + ner-candle-wasm (no tree-sitter — grammar pack exceeds the CDN 50 MB cap)                |
 | `android-target`     | `no-ort-target` + the native-Linux/tract set (see above); for the x86_64-linux-android emulator                                                                                 |
 | `windows-target`     | Curated Windows host set: everything `full` has                                                                                                                                 |
 | `windows-gnu-target` | `windows-target` minus everything reaching ORT — pyke ships no gnu-ABI prebuilt                                                                                                 |

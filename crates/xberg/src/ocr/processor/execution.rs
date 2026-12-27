@@ -1443,7 +1443,12 @@ impl OcrRequest<'_> {
     /// Recognize the page and report what the read and its optional script retry produced.
     fn recognize(&self, api: &TesseractAPI, source_dpi: i32) -> Result<Recognition, OcrError> {
         let config = self.config;
-        #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", feature = "ocr-tesseract-bundled-eng"))]
+        #[cfg(all(
+            test,
+            feature = "pdf",
+            feature = "tokio-runtime",
+            feature = "ocr-tesseract-bundled-eng"
+        ))]
         crate::ocr::tesseract_backend::read_counter::record_recognition(config);
         recognize_until_stop(api)
             .map_err(|e| OcrError::ProcessingFailed(format!("Failed to recognize text: {}", e)))?;
