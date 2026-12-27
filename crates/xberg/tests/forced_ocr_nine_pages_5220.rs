@@ -95,11 +95,11 @@ fn forced_ocr_nine_pages_do_not_repeat_table_numbers() {
                 .iter()
                 .map(|(number, count)| count.saturating_sub(counts.get(number).copied().unwrap_or(0)))
                 .sum();
-            eprintln!(
-                "PAGE {path} {format:?} source={} extra={extra} missing={missing}",
+            assert!(
+                extra <= 3,
+                "{path} {format:?}: extra {extra} missing {missing} of {}",
                 source.values().sum::<usize>()
             );
-            assert!(extra <= 3, "{path} {format:?}: extra {extra}");
         }
     }
 }

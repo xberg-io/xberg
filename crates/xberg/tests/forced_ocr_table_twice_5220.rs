@@ -1,4 +1,9 @@
-#![cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
+#![cfg(all(
+    feature = "pdf",
+    feature = "ocr",
+    feature = "tokio-runtime",
+    feature = "bundle-tessdata-eng"
+))]
 
 mod helpers;
 
@@ -32,7 +37,6 @@ fn count_in(path: &str, format: OutputFormat, needle: &str) -> usize {
 fn forced_ocr_prints_table_value_once() {
     for format in [OutputFormat::Markdown, OutputFormat::Plain] {
         let count = count_in("pdf/regression_pages/irs-p946--2024-p75.pdf", format.clone(), "1.887%");
-        eprintln!("COUNTS {format:?}: {count}");
         assert_eq!(count, 1, "{format:?}");
     }
 }
