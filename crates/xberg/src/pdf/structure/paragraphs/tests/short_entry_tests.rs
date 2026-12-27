@@ -205,6 +205,19 @@ fn a_short_line_set_apart_above_a_paragraph_stays_apart() {
         merge_continuation_paragraphs_with_gaps(&mut paragraphs, &[]);
         assert_eq!(paragraphs.len(), 2, "{x}");
     }
+    for below_first in [
+        "In arriving at these formulae",
+        "for the first harbour and the best lamps",
+    ] {
+        for gap in [17.0, 20.0] {
+            let line = at("Summary of results", 432.0, 76.0, 10.0, 342.0);
+            let next = paragraph_below(below_first, 315.0, 515.0, 342.0 - gap);
+            assert!(
+                line_stands_apart(&line, &next),
+                "{below_first:?} at {gap} pt must stay apart"
+            );
+        }
+    }
 }
 
 #[test]
@@ -222,7 +235,7 @@ fn a_line_that_the_paragraph_below_goes_on_with_does_not_stand_apart() {
     let indented = at("In the report of the year before that,", 330.0, 180.0, 10.0, 342.0);
 
     assert!(
-        !apart(full, paragraph_below(upper, 315.0, 515.0, 322.0)),
+        !apart(full.clone(), paragraph_below(upper, 315.0, 515.0, 322.0)),
         "no room for the next word"
     );
     assert!(
@@ -234,8 +247,8 @@ fn a_line_that_the_paragraph_below_goes_on_with_does_not_stand_apart() {
         "one line pitch above"
     );
     assert!(
-        !apart(short(342.0), paragraph_below("arriving at these", 315.0, 515.0, 322.0)),
-        "goes on in lowercase"
+        !apart(full.clone(), paragraph_below("arriving at these", 315.0, 515.0, 322.0)),
+        "a wrapped line at the column edge goes on in lowercase"
     );
     assert!(
         !apart(short(342.0), at(upper, 315.0, 200.0, 10.0, 322.0)),
