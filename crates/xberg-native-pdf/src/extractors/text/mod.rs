@@ -2746,6 +2746,10 @@ pub struct TextExtractor<'doc> {
     /// How much wider than high the glyphs of a span are drawn, by sequence number, where `Tz` or the
     /// text rendering matrix stretches them. The font size does not show it. ~keep
     stretched_spans: std::collections::HashMap<usize, f32>,
+    /// The spacing that `Tc` adds after each glyph, in page units, by the sequence number of the
+    /// span it was drawn with. Another string can draw its glyphs in that room (see
+    /// `span_gaps::split_spans_around_ink`). Reset with `span_sequence_counter`. ~keep
+    added_char_spacing: AHashMap<usize, f32>,
     /// The seam the last operator left, if it was a `TJ` array or a `Td` right after one.
     pen_seam: Option<PenSeam>,
     /// The spans that start where the previous `TJ` array left the pen. The merge reads their gap
