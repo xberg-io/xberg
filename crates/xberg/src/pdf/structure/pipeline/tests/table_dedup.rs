@@ -698,6 +698,23 @@ fn a_line_that_takes_part_of_a_row_cell_is_not_carried() {
     assert_eq!(kept, ["TOTAL GooDS"]);
 }
 
+/// A line the grid splits across cells that carry other words around their slices is still the
+/// row's copy and prints once.
+#[test]
+fn a_line_split_across_two_cells_with_extra_words_is_carried() {
+    let table = table_coverage(&cell_table(
+        1,
+        (0.0, 0.0, 400.0, 200.0),
+        &[&["for the byte xy (in", "y", "hexadecimal format)"]],
+    ))
+    .expect("box");
+    let filtered = filter_segments_by_table_bboxes(
+        vec![printed_at("(in hexadecimal format)", 10.0, 10.0)],
+        std::slice::from_ref(&table),
+    );
+    assert!(filtered.is_empty(), "the split line must be carried by the row");
+}
+
 /// A turned heading whose words are only the digits of a cell inside the table box is kept, while
 /// a copy of the cell's printed time is still dropped.
 #[test]
