@@ -271,9 +271,10 @@ pub fn ensure_models_in(dir: Option<&std::path::Path>) -> crate::Result<FormulaM
         }
         if crate::cache_dir::offline_mode() {
             return Err(load_error(format!(
-                "{}: formula model '{name}' is not cached at {}. Run `xberg cache warm` with \
-                 a formula-recognition-enabled CLI where downloads are allowed, \
-                 then put the formula model files in {}",
+                "{}: formula model '{name}' is missing or invalid at {}. With a formula-recognition-enabled \
+                 CLI where downloads are allowed, run `xberg cache warm --cache-dir ./formula-model-staging` \
+                 using a fresh staging directory. Copy the files from `./formula-model-staging/formula-recognition` \
+                 to {}, replacing any invalid formula model files.",
                 crate::cache_dir::OFFLINE_MODE_MESSAGE,
                 target.display(),
                 dir.display()
@@ -1043,17 +1044,31 @@ mod tests {
             return;
         };
 
-        let error = ensure_models_in(Some(&directory)).expect_err("offline mode must not download");
+        let invalid_cache = tempfile::tempdir().unwrap();
+        let initial_model = "image_resizer.onnx";
+        let invalid_model = invalid_cache.path().join(initial_model);
+        let invalid_contents = b"invalid formula model";
+        for (name, ..) in MODEL_FILES {
+            std::fs::write(invalid_cache.path().join(name), invalid_contents).unwrap();
+        }
+        assert!(models_cached_in(Some(invalid_cache.path())));
 
-        let expected = format!(
-            "Inference error in 'formula-recognition': offline mode is enabled (XBERG_OFFLINE or HF_HUB_OFFLINE): \
-             formula model 'image_resizer.onnx' is not cached at {}. Run `xberg cache warm` with \
-             a formula-recognition-enabled CLI where downloads are allowed, \
-             then put the formula model files in {}",
-            directory.join("image_resizer.onnx").display(),
-            directory.display()
-        );
-        assert_eq!(error.to_string(), expected);
+        for dir in [directory.as_path(), invalid_cache.path()] {
+            let error = ensure_models_in(Some(dir)).expect_err("offline mode must not download");
+
+            let expected = format!(
+                "Inference error in 'formula-recognition': offline mode is enabled (XBERG_OFFLINE or HF_HUB_OFFLINE): \
+                 formula model '{initial_model}' is missing or invalid at {}. With a formula-recognition-enabled \
+                 CLI where downloads are allowed, run `xberg cache warm --cache-dir ./formula-model-staging` \
+                 using a fresh staging directory. Copy the files from `./formula-model-staging/formula-recognition` \
+                 to {}, replacing any invalid formula model files.",
+                dir.join(initial_model).display(),
+                dir.display()
+            );
+            assert_eq!(error.to_string(), expected);
+        }
+
+        assert_eq!(std::fs::read(&invalid_model).unwrap().as_slice(), invalid_contents);
     }
 
     #[test]
