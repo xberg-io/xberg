@@ -964,7 +964,14 @@ fn a_line_leaves_only_when_its_row_has_its_dashes_at_the_same_places() {
 /// page shows it. ~keep
 #[test]
 fn a_line_leaves_without_a_mark_that_changes_no_value() {
-    for line in ["Ada; early", "Ada: early", "Ada / early", "Ada & early", "Ada = early"] {
+    for line in [
+        "Ada; early",
+        "Ada: early",
+        "Ada / early",
+        "Ada & early",
+        "Ada = early",
+        "Ada ” early",
+    ] {
         let printed = table(&[&["Name", "Shift"], &["Ada", "early"]], &["Name Shift", line], &[NOTE]);
         let page = vec![block(&["Name Shift", line, NOTE])];
         assert_eq!(text_beside(page, &[printed]), NOTE, "line {line:?}");
@@ -1564,6 +1571,40 @@ fn each_cell_stands_for_one_block() {
     assert!(kept.is_none() && gone == HashSet::from([0]));
     let (kept, gone) = checked(&page, &printed, HashSet::new());
     assert!(kept.is_some() && gone == HashSet::from([1]));
+}
+
+#[test]
+fn a_block_that_holds_a_title_twice_stays_when_the_table_prints_it_once() {
+    let twice = [block_in_box(&["Start", "time", "Start", "time"])];
+    let (kept, gone) = checked(&twice, &[table(CREW, &[], &[NOTE])], HashSet::new());
+    assert!(kept.is_none() && gone.is_empty());
+}
+
+/// The words of the short cell stand in the long cell as well, and the short cell comes first in the row.
+#[test]
+fn a_block_leaves_for_the_long_cell_when_a_short_cell_holds_a_part_of_it() {
+    let titles = table(&[&["Start", "Start time"], &["6:00", "7:15"]], &[], &[NOTE]);
+    let (kept, gone) = checked(&[block_in_box(&["Start time"])], &[titles], HashSet::new());
+    assert!(kept.is_some() && gone == HashSet::from([0]));
+}
+
+/// Two tables with the same cells: the block that left beside one of them uses no cell of the other.
+#[test]
+fn a_block_that_left_beside_one_table_leaves_the_cells_of_its_twin() {
+    let title = block_in_box(&["Start", "time"]);
+    let mut lower_title = title.clone();
+    for line in &mut lower_title.lines {
+        line.baseline_y = line.baseline_y.map(|y| y - 400.0);
+        let segment = &mut line.segments[0];
+        (segment.y, segment.baseline_y) = (segment.y - 400.0, segment.baseline_y - 400.0);
+    }
+    lower_title.block_bbox = Some((40.0, 375.0, 560.0, 385.0));
+    let upper = table(CREW, &[], &[NOTE]);
+    let mut lower = upper.clone();
+    let bbox = lower.bounding_box.as_mut().expect("the table has a box");
+    (bbox.y0, bbox.y1) = (bbox.y0 - 400.0, bbox.y1 - 400.0);
+    let (kept, gone) = checked(&[title, lower_title], &[upper, lower], HashSet::from([0]));
+    assert!(kept.is_some() && gone == HashSet::from([0, 1]));
 }
 
 #[test]
