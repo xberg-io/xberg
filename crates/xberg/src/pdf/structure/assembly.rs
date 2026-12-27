@@ -1106,7 +1106,7 @@ fn line_is_carried_by_rows(
     rows.iter().enumerate().any(|(index, row)| {
         token_counts_within(&line_counts, row)
             && (row_cells.get(index).is_none_or(|cells| {
-                cells.iter().any(|cell| *cell == line_counts)
+                cells.contains(&line_counts)
                     || cells.iter().all(|cell| {
                         !cell.keys().any(|token| line_counts.contains_key(token))
                             || token_counts_within(cell, &line_counts)
@@ -9100,7 +9100,7 @@ mod tests {
         ]];
         assert!(line_is_carried_by_rows(
             "(in hexadecimal format)",
-            &[row.clone()],
+            std::slice::from_ref(&row),
             &cells,
             &tokens
         ));

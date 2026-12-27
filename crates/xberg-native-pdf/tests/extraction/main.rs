@@ -17,6 +17,7 @@ mod continuing_tm_word_gap;
 mod core_parity;
 mod degenerate_path_device_coords;
 mod fixed_pitch_word_gap;
+mod form_xobject_space_5187;
 mod gh1632_whitespace_inferred_glyph;
 mod gh1774_objstm_after_reconstruction;
 mod gh2664_gsub_ligature_letters;

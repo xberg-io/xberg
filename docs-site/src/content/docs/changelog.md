@@ -339,6 +339,15 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### PDF
 
+- **ocr:** the mixed OCR raster-bound test waits for its expected concurrent batch instead of racing a fixed sleep, so a busy test machine no longer flakes the control (#5232).
+- **ocr:** a picture-only ODP, DOCX or other container whose text comes from OCR now reports `ocr_used: true` and `extraction_method: ocr`, or `mixed` when native text is beside it (#5234).
+- **typ:** inline Typst math decodes `\u{...}` escapes to their characters while keeping other source spelling (#5210).
+- **msg:** Windows FILETIME metadata keeps fractional seconds instead of truncating to whole seconds, so MSG and HWP timestamps keep the subsecond part of the document time (#5203).
+- **md:** an ordered Markdown list that starts at a number other than one keeps its literal list number in Plain and structured output (#5207).
+- **pdf:** fonts a Form XObject loads stay available for span merging, so text inside the form keeps the same word spacing as the page, including the space after `+` before a number (#5187).
+- **pdf:** an Identity-ordered embedded CIDFontType2 without a glyph map no longer turns glyph IDs into unrelated printable characters, so a typed text-layer row with a sign is restored beside its OCR read instead of dropped (#5185).
+- **pdf:** prose above a table stays a paragraph instead of becoming its first row, and subscripted column labels such as X1 keep the header row instead of rendering an empty header (#5226).
+- **ocr:** a page read by OCR no longer prints a native table twice: the table words are removed from the read paragraph while surrounding text stays, a paragraph inside the table box gives way whole, and the native table prints in their place (#5220).
 - **ocr:** a two-table page scanned upside down now passes the half-turn frame check and restores unread primary words in the page frame, so both tables print instead of noise (#5219).
 - **pdf:** a short line set apart above a lower-case paragraph or across a 17 pt gap stays its own paragraph in Markdown instead of joining the paragraph below (#5218).
 - **pdf:** a line below a table whose words occur in one cell but not as the whole cell (`TOTAL GooDS` against `TOTAL NON GOODS`) no longer disappears when it overlaps the table, and OCR tables keep their per-page `table_id` on every route (#5188).
@@ -735,6 +744,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **ci:** the nightly and pushed word checks download the tree-sitter grammars before reading files offline, so source files in the corpus read again (#5201).
 - **epub:** a self-closing `<pre/>` no longer opens a code block that swallows the rest of the chapter (#5190).
 
 #### PDF
@@ -1041,6 +1051,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** whole numbers set as separate runs a narrow gap apart, such as the bit numbers of a register diagram, are no longer joined into one number (#4623).
 - **pdf:** lines larger than the body size but set in the same size as the running text of their page are no longer headings, such as the notation list of a page that is mostly a small-type table (#5009).
 - **ci:** The word check fails when a number loses or gets a sign or changes its separator, and when a document prints much of its text twice. A scan with no other reading fails when it loses a word that Tesseract reads with a confidence of 90 or more (#5147).
+- **ci:** The word check stops reading scans after a set time, names each scan that it did not read, and fails. It keeps the pages that it read, and the next run goes on from there (#5154).
 - **ocr:** a slightly tilted scan no longer prints words and table cells twice (#5153).
 - **pdf:** Markdown keeps the figures at the foot of a page when their labels repeat on each page (#5157).
 - **pdf:** a run of four or more short lines that each end in an end mark keeps each line on its own (#4609).

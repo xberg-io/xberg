@@ -105,19 +105,26 @@ mime = "image/tiff" if path.endswith(".scan") else "text/plain"
 print(json.dumps({"result": {"content": text, "mime_type": mime, "metadata": {"ocr_used": ocr}}}))
 """
 
-# The stand-in for `tesseract`: it prints the words of `<image>.ocr` as the TSV of the real one, and fails with no such
-# file. `word~40` gives the word a confidence of 40, else it is 96. A page that pdftoppm made is looked up by its name
-# in the folder FAKE_TESSERACT_PAGES. ~keep
+# The stand-in for `tesseract`: it prints the words of `<image>.ocr` as the TSV of the real one, and no word with no such
+# file. It fails when `<image>.fail` exists. `word~40` gives the word a confidence of 40, else it is 96. A page that pdftoppm made is looked up by its name
+# in the folder FAKE_TESSERACT_PAGES. FAKE_TESSERACT_VERSION is the version that it names, FAKE_TESSERACT_CALLS a file
+# that receives the path of each page, and FAKE_TESSERACT_SLEEP the seconds that a page takes. ~keep
 FAKE_TESSERACT = """#!/usr/bin/env python3
-import os, sys
+import os, sys, time
+if sys.argv[1] == "--version":
+    print("tesseract " + os.environ.get("FAKE_TESSERACT_VERSION", "5.0.0"))
+    sys.exit(0)
 image = sys.argv[1]
+if os.environ.get("FAKE_TESSERACT_CALLS"):
+    open(os.environ["FAKE_TESSERACT_CALLS"], "a").write(image + "\\n")
+time.sleep(float(os.environ.get("FAKE_TESSERACT_SLEEP", "0")))
 pages = os.environ.get("FAKE_TESSERACT_PAGES")
 if pages and image.endswith(".pgm"):
     image = os.path.join(pages, os.path.basename(image))
-if "tessedit_create_tsv=1" not in sys.argv or not os.path.exists(image + ".ocr"):
+if "tessedit_create_tsv=1" not in sys.argv or os.path.exists(image + ".fail"):
     sys.exit(1)
 print("\\t".join("level page_num block_num par_num line_num word_num left top width height conf text".split()))
-for n, line in enumerate(open(image + ".ocr", encoding="utf-8"), 1):
+for n, line in enumerate(open(image + ".ocr", encoding="utf-8") if os.path.exists(image + ".ocr") else [], 1):
     print("\\t".join(["4", "1", "1", "1", str(n), "0", "0", "0", "0", "0", "-1", ""]))
     for word in line.split():
         text, _, sure = word.partition("~")

@@ -1702,6 +1702,28 @@ fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {
     {
         return 1;
     }
+    if let Some(first_row) = table.first()
+        && first_row.len() >= 2
+        && first_row.iter().all(|cell| {
+            let cell = cell.trim();
+            !cell.is_empty() && cell.chars().any(char::is_alphabetic) && !cell_has_amount_syntax(cell)
+        })
+        && first_row
+            .iter()
+            .filter(|cell| cell.chars().any(|character| character.is_ascii_digit()))
+            .count()
+            >= 2
+        && first_row
+            .iter()
+            .filter(|cell| {
+                cell.chars().any(char::is_alphabetic) && !cell.chars().any(|character| character.is_ascii_digit())
+            })
+            .count()
+            >= 1
+        && table.get(1).is_some_and(|row| digit_cell_count(row) > 0)
+    {
+        return 1;
+    }
 
     let col_count = table.first().map_or(0, Vec::len);
     let required_digit_cells = DEFAULT_MIN_DATA_ROW_DIGIT_CELLS.min(col_count.max(1));
@@ -8167,6 +8189,19 @@ mod tests {
             };
             assert_eq!(processed[1], expected);
         }
+    }
+
+    #[test]
+    fn subscripted_column_labels_are_a_header_row() {
+        let table = vec![
+            vec!["Obs.".into(), "X1".into(), "X2".into(), "X3".into(), "Y".into()],
+            vec!["1".into(), "0".into(), "3".into(), "0".into(), "Red".into()],
+            vec!["2".into(), "2".into(), "0".into(), "0".into(), "Red".into()],
+        ];
+        assert_eq!(find_data_start(&table, false), 1);
+        let split = split_header_rows(&table, false).expect("header split");
+        assert!(split.has_header);
+        assert_eq!(split.header_rows, vec![table[0].clone()]);
     }
 
     #[test]

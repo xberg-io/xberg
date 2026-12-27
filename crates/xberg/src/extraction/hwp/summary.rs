@@ -157,11 +157,11 @@ mod tests {
         // timedelta(microseconds=filetime // 10). ~keep
         assert_eq!(
             filetime_to_rfc3339(133_642_875_584_630_000),
-            Some("2024-07-01T06:05:58Z".to_string())
+            Some("2024-07-01T06:05:58.463Z".to_string())
         );
         assert_eq!(
             filetime_to_rfc3339(133_643_667_597_550_000),
-            Some("2024-07-02T04:05:59Z".to_string())
+            Some("2024-07-02T04:05:59.755Z".to_string())
         );
     }
 
@@ -177,8 +177,8 @@ mod tests {
             (PIDSI_LASTSAVE_DTM, filetime_value(133_643_667_597_550_000)),
         ]);
         let info = parse_summary_information(&stream).expect("must parse");
-        assert_eq!(info.created.as_deref(), Some("2024-07-01T06:05:58Z"));
-        assert_eq!(info.modified.as_deref(), Some("2024-07-02T04:05:59Z"));
+        assert_eq!(info.created.as_deref(), Some("2024-07-01T06:05:58.463Z"));
+        assert_eq!(info.modified.as_deref(), Some("2024-07-02T04:05:59.755Z"));
     }
 
     #[test]
