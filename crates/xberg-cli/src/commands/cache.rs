@@ -256,7 +256,7 @@ pub fn manifest_command(format: WireFormat) -> Result<()> {
         anyhow::bail!(
             "manifest command unavailable: no model family with pinned files is compiled in; build xberg-cli with \
              at least one of --features \"ocr\", \"ocr-paddle\", \"layout-detection\", \"ner-ort\", \"embeddings\", \
-             \"transcription\", \"classification-ort\", \"captioning-ort\" or a \"candle-*\" OCR model"
+             \"transcription\", \"classification-ort\", \"captioning-ort\" or a \"ocr-candle-*\" feature"
         );
     }
     print_manifest(format, &entries)
@@ -416,7 +416,7 @@ pub struct WarmOptions {
 }
 
 /// Resolve the Hugging Face cache label shown in the warm summary: `Some` only when at
-/// least one requested model source actually reads the HF cache (paddle-ocr always does;
+/// least one requested model source actually reads the HF cache (ocr-paddle always does;
 /// embeddings/ner-ort depend on what was requested). `--tessdata-only` skips every other
 /// family, so it never reads the HF cache.
 #[cfg(any(

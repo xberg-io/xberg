@@ -412,8 +412,8 @@ ocr-sceptre-candle = ["dep:sceptre", "sceptre/candle", "sceptre/download", "ocr-
 # forwards `sceptre/candle-metal` to `candle-core?/metal` / `candle-nn?/metal`.
 # UNTESTED: no CI leg builds or runs this combination yet.
 ocr-sceptre-candle-metal = ["ocr-sceptre-candle", "sceptre/candle-metal"]
-# Opt-in NVIDIA CUDA acceleration for the sceptre candle backend (sceptre's own
-# `candle-cuda` feature, forwarded to `candle-core?/cuda` / `candle-nn?/cuda`).
+# Opt-in NVIDIA CUDA acceleration for the sceptre candle backend. Sceptre
+# forwards `sceptre/candle-cuda` to `candle-core?/cuda` / `candle-nn?/cuda`.
 # UNTESTED: no CI leg builds or runs this combination yet.
 ocr-sceptre-candle-cuda = ["ocr-sceptre-candle", "sceptre/candle-cuda"]
 # Opt-in browser engine used by the separate worker-backed WASM build. It
@@ -1075,7 +1075,7 @@ windows-target = [
 # public types unconditionally still compile. `ocr-candle-vlm` is also
 # dropped even though it is itself ORT-free: its `candle-glm-ocr`
 # sub-feature requires `layout-detection` for paired dispatch, reintroducing
-# the same `dep:ort`/`ort-bundled` chain. `sceptre-ocr` has no *-types-only
+# the same `dep:ort`/`ort-bundled` chain. `ocr-sceptre` has no *-types-only
 # sibling, so it is dropped outright rather than partially substituted.
 # Everything else mirrors `windows-target` 1:1 — see its per-item comments
 # above for the individual pure-Rust-on-Windows rationale. ~keep
@@ -1191,7 +1191,7 @@ analysis = [
 services = ["api", "mcp", "otel"]
 # Everything — all formats, analysis, services, OCR, ML, and code intelligence.
 # Candle pure-Rust VLM OCR backends (TrOCR, PaddleOCR-VL, GLM-OCR, DeepSeek-OCR) run CPU inference
-# (candle-core is default-features=false; GPU is opt-in via candle-cuda/metal/mkl/accelerate), so
+# (candle-core is default-features=false; GPU is opt-in via ocr-candle-cuda/metal/mkl/accelerate), so
 # published packages ship them and `ocr.backend = "candle-glm-ocr"` (etc.) works without a source
 # rebuild.
 full = ["full-no-candle", "ocr-candle-vlm"]
@@ -1528,7 +1528,7 @@ tokenizers = { version = "0.23", default-features = false, features = ["fancy-re
 # candle-core is pinned default-features=false (workspace Cargo.toml), so it links NO GPU deps
 # by default — CPU inference links cleanly on every native target (Linux/macOS/Windows), which is
 # why `ocr-candle-vlm` is safe in `full`/`windows-target`. GPU acceleration (cudarc / metal) is
-# strictly opt-in via candle-cuda/metal/mkl/accelerate and must be enabled with platform awareness.
+# strictly opt-in via ocr-candle-cuda/metal/mkl/accelerate and must be enabled with platform awareness.
 # CI uses `--features full` which keeps GPU accel off.
 xberg-candle-ocr = { path = "../xberg-candle-ocr", version = "2.0.0-rc.1", optional = true }
 # PaddleOCR via ONNX Runtime or tract (vendored from paddle-ocr-rs). The backend is selected
