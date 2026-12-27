@@ -156,7 +156,7 @@ fn should_keep_a_long_readable_page_with_unreadable_picture_words() {
     let thresholds = OcrQualityThresholds::default();
     let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(80);
     let labels = format!("{}\n{}", "\u{FFFD}".repeat(6), "\u{FFFD}".repeat(6));
-    let text = format!("{prose}{labels}");
+    let text = format!("{prose}\n{labels}");
     let stats = NativeTextStats::compute(&text, &thresholds);
     assert_eq!(stats.whole_word_garbage_char_count, 12);
     assert!(stats.garbage_char_count * 5 < stats.non_whitespace);
@@ -197,10 +197,13 @@ fn should_keep_a_readable_page_with_six_unreadable_bullets_native() {
 fn should_count_punctuated_unreadable_cells_as_whole_word_losses() {
     let thresholds = OcrQualityThresholds::default();
     let row = "Okafor Willow 8:07 15:11 22.1\n";
-    let lost = format!("({})", "\u{FFFD}".repeat(6));
-    let text = format!("Name Post Start Finish Hours\n{}{lost}", row.repeat(15));
+    let lost = format!("({})", "\u{FFFD}".repeat(29));
+    let text = format!(
+        "Name Post Start Finish Hours\n{}Name Post Start Finish {lost}",
+        row.repeat(15)
+    );
     let stats = NativeTextStats::compute(&text, &thresholds);
-    assert_eq!(stats.whole_word_garbage_char_count, 6);
+    assert_eq!(stats.whole_word_garbage_char_count, 29);
     assert_eq!(stats.isolated_garbage_char_count, 0);
     let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
     assert!(decision.fallback, "a punctuated unreadable cell must reach OCR");
@@ -230,6 +233,171 @@ fn should_count_punctuated_single_markers_as_isolated_losses() {
     assert_eq!(stats.whole_word_garbage_char_count, 0);
     let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
     assert!(decision.fallback, "punctuated single markers are lost text");
+}
+
+/// A lost single-digit count at the end of a table row is content when other rows carry values
+/// in that column. ~keep
+#[test]
+fn should_send_a_table_with_lost_count_digits_to_ocr() {
+    let thresholds = OcrQualityThresholds::default();
+    for lost in [6usize, 24] {
+        let mut text = String::from("Item Shelf Team Count\n");
+        for row in 0..24 {
+            let count = if row < lost {
+                "\u{FFFD}".to_string()
+            } else {
+                (row + 1).to_string()
+            };
+            text.push_str(&format!("valves B{} Harbour {count}\n", 10 + row));
+        }
+        let stats = NativeTextStats::compute(&text, &thresholds);
+        assert_eq!(stats.isolated_garbage_char_count, lost);
+        let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+        assert!(decision.fallback, "lost count digits must reach OCR ({lost})");
+    }
+}
+
+/// Edge markers on bullets are decoration even when clean rows carry text there, while a clean
+/// numeric column at the same edge marks a lost table value. ~keep
+#[test]
+fn should_keep_leading_and_trailing_bullets_native() {
+    let thresholds = OcrQualityThresholds::default();
+    for leading in [true, false] {
+        let mut text = String::from("Alpha beta gamma delta\n");
+        for _ in 0..6 {
+            if leading {
+                text.push_str("\u{FFFD} Alpha beta gamma\n");
+            } else {
+                text.push_str("Alpha beta gamma \u{FFFD}\n");
+            }
+        }
+        let stats = NativeTextStats::compute(&text, &thresholds);
+        assert_eq!(stats.isolated_garbage_char_count, 0, "leading={leading}");
+        assert_eq!(stats.whole_word_garbage_char_count, 0, "leading={leading}");
+        let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+        assert!(!decision.fallback, "edge bullets stay native (leading={leading})");
+    }
+}
+
+/// A lost count at the end of a row with a variable-length item name still matches the numeric
+/// column of the clean rows. ~keep
+#[test]
+fn should_send_a_table_with_variable_width_rows_to_ocr() {
+    let thresholds = OcrQualityThresholds::default();
+    let mut text = String::from("Item Shelf Team Count\n");
+    for row in 0..24 {
+        let name = if row < 6 { "extra long item name" } else { "valves" };
+        let count = if row < 6 {
+            "\u{FFFD}".to_string()
+        } else {
+            (row + 1).to_string()
+        };
+        text.push_str(&format!("{name} B{} Harbour {count}\n", 10 + row));
+    }
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.isolated_garbage_char_count, 6);
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(decision.fallback, "variable-width count rows must reach OCR");
+}
+
+/// A bullet or degree sign touching a word is a sign at the word edge, not a damaged word. ~keep
+#[test]
+fn should_keep_touching_signs_native() {
+    let thresholds = OcrQualityThresholds::default();
+    for count in [5usize, 6] {
+        let mut bullet = String::new();
+        let mut degree = String::new();
+        for row in 0..45 {
+            let row_text = format!("Part Il{:05}O-{}l valves B{}O", row * 7919 % 10007, row % 9, 10 + row);
+            if row < count {
+                bullet.push_str(&format!("\u{FFFD}{row_text}\n"));
+                degree.push_str(&format!("{row_text} 10\u{FFFD}\n"));
+            } else {
+                bullet.push_str(&format!("{row_text}\n"));
+                degree.push_str(&format!("{row_text} 10\n"));
+            }
+        }
+        for (kind, text) in [("bullet", bullet), ("degree", degree)] {
+            let stats = NativeTextStats::compute(&text, &thresholds);
+            assert_eq!(stats.isolated_garbage_char_count, 0, "{kind} {count}");
+            assert_eq!(stats.broken_word_count, 0, "{kind} {count}");
+            let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+            assert!(!decision.fallback, "touching {kind} signs stay native for {count} rows");
+        }
+    }
+}
+
+/// A punctuated unreadable cell is a lost word, even when a number follows it at line end. ~keep
+#[test]
+fn should_send_a_page_with_a_punctuated_cell_before_a_number_to_ocr() {
+    let thresholds = OcrQualityThresholds::default();
+    let row = "Okafor Willow 8:07 15:11 22.1\n";
+    let lost = format!("({})", "\u{FFFD}".repeat(12));
+    let text = format!("Name Post Start Finish Hours\n{}Okafor {lost} 22\n", row.repeat(6));
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.decorative_garbage_char_count, 0);
+    assert_eq!(stats.whole_word_garbage_char_count, 12);
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(decision.fallback, "a punctuated cell must reach OCR");
+}
+
+/// A table cell after which another field follows is no contents dot leader. ~keep
+#[test]
+fn should_send_a_table_with_an_unreadable_cell_before_a_unit_to_ocr() {
+    let thresholds = OcrQualityThresholds::default();
+    let text = format!(
+        "Item Warehouse location Quantity Unit\n{}",
+        "Widget \u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD} 10 units\n".repeat(6)
+    );
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.decorative_garbage_char_count, 0);
+    assert_eq!(stats.whole_word_garbage_char_count, 36);
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(decision.fallback, "a lost warehouse cell must reach OCR");
+}
+
+/// Decorative dot leaders do not count as undecodable characters on a leader-heavy contents page. ~keep
+#[test]
+fn should_keep_a_leader_heavy_contents_page_native() {
+    let thresholds = OcrQualityThresholds::default();
+    let mut text = String::new();
+    for _ in 0..10 {
+        text.push_str(&format!("entry {} 12\n", "\u{FFFD}".repeat(40)));
+    }
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.decorative_garbage_char_count, 400);
+    assert_eq!(stats.undecodable_ratio, 0.0);
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(!decision.fallback, "a leader-heavy contents page stays native");
+}
+
+/// Dot leaders that lost their Unicode mapping are not missing words on a readable contents page. ~keep
+#[test]
+fn should_keep_a_contents_page_with_unreadable_dot_leaders_native() {
+    let thresholds = OcrQualityThresholds::default();
+    for dotted in [1usize, 3, 45] {
+        let mut text = String::new();
+        for row in 0..45 {
+            let leader = if row < dotted {
+                format!(" {} ", "\u{FFFD}".repeat(12))
+            } else {
+                String::from(" ")
+            };
+            text.push_str(&format!(
+                "Part Il{:05}O-{}l valves B{}O{leader}{}\n",
+                row * 7919 % 10007,
+                row % 9,
+                10 + row,
+                10 + row
+            ));
+        }
+        let stats = NativeTextStats::compute(&text, &thresholds);
+        assert_eq!(stats.whole_word_garbage_char_count, 0);
+        assert_eq!(stats.decorative_garbage_char_count, dotted * 12);
+        assert_eq!(stats.isolated_garbage_char_count, 0);
+        let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+        assert!(!decision.fallback, "unreadable dot leaders stay native ({dotted})");
+    }
 }
 
 /// Losses inside several words route to OCR even when they are not isolated single glyphs. ~keep
