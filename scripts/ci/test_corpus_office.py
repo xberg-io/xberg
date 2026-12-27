@@ -323,7 +323,7 @@ class PartTests(unittest.TestCase):
     def test_should_read_a_note_or_comment_apart_from_the_word_around_it(self) -> None:
         note = (
             '<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation>'
-            "<text:note-body><text:p>quarry</text:p></text:note-body></text:note>"
+            "<text:note-body><text:p>qua<text:span>rry</text:span></text:p></text:note-body></text:note>"
         )
         body = (
             f"<text:p>The gran<text:span>ite</text:span>{note} stands</text:p>"

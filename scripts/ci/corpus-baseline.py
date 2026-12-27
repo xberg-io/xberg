@@ -650,6 +650,7 @@ def office_words(path: Path) -> Counter[str] | None:
     """
     joined: list[str] = []
     apart: list[str] = []
+    noted: list[str] = []
     note_depth = 0
 
     def start(name: str, attrs: dict[str, str]) -> None:
@@ -657,34 +658,40 @@ def office_words(path: Path) -> Counter[str] | None:
         local = name.rpartition(":")[2]
         apart.append(" ")
         if local in OFFICE_NOTES:
+            if note_depth == 0:
+                noted.append("\n")
             note_depth += 1
-        if note_depth:
             return
-        joined.append("\n" if local in OFFICE_BREAKS or local in OFFICE_FORMULA_ATOMS else OFFICE_SIGNS.get(local, ""))
+        target = noted if note_depth else joined
+        if note_depth and local == "note-body":
+            return
+        target.append("\n" if local in OFFICE_BREAKS or local in OFFICE_FORMULA_ATOMS else OFFICE_SIGNS.get(local, ""))
         if local == "sym":
-            joined.append(office_symbol(attrs))
+            target.append(office_symbol(attrs))
         if local == "s":
             count = next((value for key, value in attrs.items() if key.rpartition(":")[2] == "c"), "1")
             spaces = " " * min(int(count), 1024) if count.isdigit() and int(count) > 0 else " "
-            joined.append(spaces)
+            target.append(spaces)
             apart.append(spaces)
-        joined.extend(f"\n{attrs[key]}\n" for key in ("descr", "title") if key in attrs)
+        target.extend(f"\n{attrs[key]}\n" for key in ("descr", "title") if key in attrs)
 
     def end(name: str) -> None:
         nonlocal note_depth
         local = name.rpartition(":")[2]
         apart.append(" ")
-        if note_depth:
-            if local in OFFICE_NOTES:
-                note_depth -= 1
+        if local in OFFICE_NOTES:
+            note_depth -= 1
+            if note_depth == 0:
+                noted.append("\n")
+            return
+        if note_depth and local == "note-body":
             return
         if local in OFFICE_BREAKS or local in OFFICE_FORMULA_ATOMS:
-            joined.append("\n")
+            (noted if note_depth else joined).append("\n")
 
     def characters(text: str) -> None:
         apart.append(text)
-        if not note_depth:
-            joined.append(text)
+        (noted if note_depth else joined).append(text)
 
     try:
         with zipfile.ZipFile(path) as book:
@@ -699,7 +706,7 @@ def office_words(path: Path) -> Counter[str] | None:
                 joined.append("\n")
     except (*ZIP_ERRORS, expat.ExpatError, LookupError, ValueError):
         return None
-    return words_of("".join(joined)) | words_of("".join(apart))
+    return words_of("".join(joined)) | words_of("".join(apart)) | words_of("".join(noted))
 
 
 def page_count(path: Path) -> int:
