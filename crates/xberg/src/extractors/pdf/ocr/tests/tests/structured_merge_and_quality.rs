@@ -922,6 +922,22 @@ fn test_mostly_unreadable_text_still_triggers_fallback() {
 
 #[cfg(feature = "ocr")]
 #[test]
+fn test_unreadable_quarter_of_a_page_triggers_fallback() {
+    let thresholds = t();
+    let prose = "The committee reviewed the measured values and the method in plain words. ".repeat(4);
+    let readable = prose.chars().filter(|c| !c.is_whitespace()).count();
+    let garbage = "\u{FFFD}".repeat(readable / 3);
+    let text = format!("{prose}{garbage}");
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(decision.stats.garbage_char_count >= thresholds.min_garbage_chars);
+    assert!(
+        decision.fallback,
+        "unreadable table rows that are a quarter of the page must reach OCR"
+    );
+}
+
+#[cfg(feature = "ocr")]
+#[test]
 fn test_definitive_failure_fragmented_few_meaningful() {
     let thresholds = t();
     let text = "I a b c d e f g h j k l m n o p q r s u";
