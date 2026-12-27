@@ -15,6 +15,10 @@ const MIN_RUN: usize = 3;
 /// How many copies of a word, the nearest ones, a run can go through.
 const NEAREST_COPIES: usize = 8;
 
+/// The least share of the narrower of two boxes that a word and its copy have in common along the row.
+/// Two words printed side by side share almost nothing, though their boxes can meet. ~keep
+const MIN_SHARE_ALONG: f64 = 0.25;
+
 /// How many words back in the read a run looks for its last word. Misread words lie between them.
 const REACH: usize = 64;
 
@@ -347,12 +351,15 @@ fn share_a_row(one: &LayerWord, other: &LayerWord) -> bool {
 ///
 /// The engine can give a sign a box that reaches over the next row, so boxes that only touch are no
 /// evidence. The copy must hold the middle of the read across its row. A box that spans two rows has
-/// its middle in neither of them, so its word stays. Along the row, the boxes have only to overlap: a
-/// layer can give a word narrower than its print, and an engine can report one box for a whole line.
-/// The layer gives the direction of the row: an engine can read a raster whose rows run down and
-/// report no turn. ~keep
+/// its middle in neither of them, so its word stays. Along the row, the boxes must have
+/// [`MIN_SHARE_ALONG`] of the narrower one in common. Neither box needs to hold the middle of the
+/// other, because a layer can give a word narrower than its print. The layer gives the direction of
+/// the row: an engine can read a raster whose rows run down and report no turn. ~keep
 fn lies_at(copy: &LayerWord, read: &Extent) -> bool {
-    holds_middle(&copy.place, read, 1 - copy.along) && overlaps(&copy.place, read)
+    let (layer, along) = (&copy.place, copy.along);
+    let shared = layer[along + 2].min(read[along + 2]) - layer[along].max(read[along]);
+    let narrower = (layer[along + 2] - layer[along]).min(read[along + 2] - read[along]);
+    holds_middle(layer, read, 1 - along) && shared > 0.0 && shared >= MIN_SHARE_ALONG * narrower
 }
 
 fn holds_middle(one: &Extent, other: &Extent, axis: usize) -> bool {

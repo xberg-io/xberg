@@ -1336,6 +1336,56 @@ mod tests {
         new_text(text, &elements, &layer, &printed)
     }
 
+    /// What `text`, read as one line box that spans `read` along the row, adds to a layer that holds
+    /// `line`, whose first word spans `copy`, all in thousandths of the raster.
+    fn new_in_line_box(text: &str, line: &str, copy: (u32, u32), read: (u32, u32)) -> String {
+        let (mut layer, printed) = layer(&[line]);
+        layer.under_picture[0].place[0] = f64::from(copy.0) / 1000.0;
+        layer.under_picture[0].place[2] = f64::from(copy.1) / 1000.0;
+        let geometry = OcrBoundingGeometry::Rectangle {
+            left: read.0,
+            top: 20,
+            width: read.1 - read.0,
+            height: 60,
+        };
+        let element =
+            OcrElement::new(text, geometry, OcrConfidence::from_tesseract(95.0)).with_level(OcrElementLevel::Line);
+        new_text(text, &[element], &layer, &printed)
+    }
+
+    #[test]
+    fn a_word_that_barely_overlaps_a_copy_is_new() {
+        for token in ["40", "1", "<", "%", "$", "the"] {
+            assert_eq!(new_at(token, token, (366, 391), &[(390, 415)]), token);
+            assert_eq!(new_at(token, token, (366, 391), &[(342, 367)]), token);
+        }
+        // The layer's own print is misread, and an equal value stands beside it.
+        assert_eq!(new_at("4O 40", "40", (366, 400), &[(366, 391), (395, 420)]), "4O 40");
+        assert_eq!(new_in_line_box("Total 40", "40", (495, 520), (100, 500)), "Total 40");
+    }
+
+    #[test]
+    fn a_line_box_that_overlaps_a_narrow_copy_in_part_is_that_copy() {
+        assert_eq!(new_in_line_box("Total 40", "40", (485, 525), (100, 500)), "Total");
+        assert_eq!(new_in_line_box("B(I);", "B(I)", (366, 391), (381, 420)), "");
+    }
+
+    /// Boxes of equal width, on each side of the least share of a quarter.
+    #[test]
+    fn a_read_is_its_copy_from_a_quarter_of_the_narrower_box() {
+        assert_eq!(new_at("40", "40", (400, 500), &[(474, 574)]), "");
+        assert_eq!(new_at("40", "40", (400, 500), &[(476, 576)]), "40");
+        assert_eq!(new_at("40", "40", (400, 500), &[(326, 426)]), "");
+        assert_eq!(new_at("40", "40", (400, 500), &[(324, 424)]), "40");
+    }
+
+    /// The boxes of `B(I)` as measured on a public page: they share little more than a quarter of
+    /// the narrower one.
+    #[test]
+    fn a_wide_read_box_that_shares_a_part_of_its_copy_is_that_copy() {
+        assert_eq!(new_at("B(I);", "B(I)", (54, 417), &[(314, 963)]), "");
+    }
+
     /// The layer can give a word narrower than the print, so that neither box holds the middle of the
     /// other.
     #[test]
