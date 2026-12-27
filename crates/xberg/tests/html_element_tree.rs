@@ -314,6 +314,39 @@ fn should_keep_a_line_break_at_the_end_of_an_address_link() {
 }
 
 #[test]
+fn should_read_elements_inside_emphasized_text() {
+    let span = r#"<p><b><span class="x">Total</span></b> due</p>"#;
+    assert_eq!(content(span, OutputFormat::Plain), "Total due");
+    assert_eq!(content(span, OutputFormat::Markdown), "**Total** due\n");
+    let link = r#"<p>see <b><a href="https://example.com/">the report</a></b> now</p>"#;
+    assert_eq!(content(link, OutputFormat::Plain), "see the report now");
+    assert_eq!(
+        content(link, OutputFormat::Markdown),
+        "see [**the report**](https://example.com/) now\n"
+    );
+    let table = r#"<table><tr><td><b><a href="https://example.com/">cell link</a></b></td></tr></table>"#;
+    assert_eq!(content(table, OutputFormat::Plain), "cell link");
+    let markdown = content(table, OutputFormat::Markdown);
+    assert!(
+        markdown.contains("| [**cell link**](https://example.com/) |"),
+        "{markdown}"
+    );
+    assert!(!markdown.contains('<'), "{markdown}");
+    let list = r#"<ul><li><i><span class="x">first item</span></i></li><li>second item</li></ul>"#;
+    assert_eq!(content(list, OutputFormat::Plain), "first item\nsecond item");
+    assert_eq!(content(list, OutputFormat::Markdown), "- *first item*\n- second item\n");
+    let picture = r#"<p><b><img alt="dot" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="> paid</b></p>"#;
+    let plain = content(picture, OutputFormat::Plain);
+    assert_eq!(plain.chars().count(), 132, "{plain}");
+    assert!(plain.starts_with("paid"), "{plain}");
+    assert!(plain.contains("![dot](data:image/png;base64,"), "{plain}");
+    let markdown = content(picture, OutputFormat::Markdown);
+    assert_eq!(markdown.chars().count(), 135, "{markdown}");
+    assert!(markdown.contains("**paid**"), "{markdown}");
+    assert!(markdown.contains("![dot](data:image/png;base64,"), "{markdown}");
+}
+
+#[test]
 fn should_not_print_emphasis_markers_that_markdown_cannot_place_in_plain_text() {
     for (html, plain) in [
         (
