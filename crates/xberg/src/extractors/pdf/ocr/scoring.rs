@@ -1630,7 +1630,7 @@ pub(crate) fn evaluate_per_page_ocr(
                 .count();
     let page_ranges_cover_pages =
         boundary_count_matches_pages && all_boundaries_are_valid && boundaries_are_ordered && page_numbers_are_complete;
-    let can_evaluate_every_page = page_ranges_cover_pages && all_garbage_is_covered;
+    let can_evaluate_every_page = page_ranges_cover_pages;
     let can_defer_absolute_garbage_threshold = boundaries.len() > 1 && can_evaluate_every_page;
 
     let document_text = document_grade_text(native_text, boundaries, page_ranges_cover_pages, all_garbage_is_covered);

@@ -264,6 +264,31 @@ fn should_keep_a_long_readable_page_with_a_few_damaged_words() {
     assert!(!decision.fallback, "a few damaged words in long prose stay native");
 }
 
+/// A gap marker must not switch a document with two slightly damaged pages to whole-document OCR. ~keep
+#[test]
+fn should_judge_damaged_pages_individually_when_a_gap_marker_exists() {
+    let thresholds = OcrQualityThresholds::default();
+    let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(16);
+    let page = prose.replacen("committee", "comm\u{FFFD}\u{FFFD}ttee", 2);
+    let gap = LOST_SYMBOL_GLYPH_MARKER.to_string();
+    let text = format!("{page}{gap}{page}");
+    let boundaries = vec![
+        PageBoundary {
+            page_number: 1,
+            byte_start: 0,
+            byte_end: page.len(),
+        },
+        PageBoundary {
+            page_number: 2,
+            byte_start: page.len() + gap.len(),
+            byte_end: text.len(),
+        },
+    ];
+    let decision = evaluate_per_page_ocr(&text, Some(&boundaries), Some(2), &thresholds);
+    assert!(!decision.fallback);
+    assert!(decision.failing_pages.is_empty());
+}
+
 /// Lost symbol glyphs outside every page do not replace readable pages whose own text
 /// is clean and long enough to weigh the markers against it. ~keep
 #[test]
