@@ -201,6 +201,84 @@ fn vertical_form_pdf(turn: &str, whole: bool) -> Vec<u8> {
     pdf_from_objects(&objects)
 }
 
+fn form_letters_pdf(kind: &str) -> Vec<u8> {
+    let (bbox, form) = match kind {
+        "level" => (
+            "95 47 255 60",
+            "BT /F1 10 Tf 1 0 0 1 100 50 Tm (The ferry leaves at noon.) Tj ET",
+        ),
+        "negative-size" => (
+            "95 47 255 60",
+            "BT /F1 -10 Tf -1 0 0 -1 100 50 Tm (The ferry leaves at noon.) Tj ET",
+        ),
+        _ => (
+            "94 39 106 101",
+            "BT /F2 10 Tf 100 100 Td <004100420043004400450046> Tj ET",
+        ),
+    };
+    let page = "BT /F1 10 Tf 100 700 Td (Timetable) Tj ET q 1 0 0 1 100 300 cm /Fm0 Do Q";
+    let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <0000> <FFFF> \
+        endcodespacerange 1 beginbfrange <0041> <0046> <0041> endbfrange endcmap end end";
+    let stream = |head: &str, body: &str| format!("<< {head} /Length {} >>\nstream\n{body}\nendstream", body.len());
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> /XObject << /Fm0 9 0 R >> >> >>"
+            .to_string(),
+        stream("", page),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>".to_string(),
+        "<< /Type /Font /Subtype /Type0 /BaseFont /Courier /Encoding /Identity-V \
+         /DescendantFonts [7 0 R] /ToUnicode 8 0 R >>"
+            .to_string(),
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Courier /DW 1000 \
+         /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>"
+            .to_string(),
+        stream("", cmap),
+        stream(
+            &format!("/Type /XObject /Subtype /Form /BBox [{bbox}] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >>"),
+            form,
+        ),
+    ];
+    pdf_from_objects(&objects)
+}
+
+fn char_text(pdf: Vec<u8>) -> String {
+    let document = PdfDocument::from_bytes(pdf).expect("open form letters PDF");
+    document
+        .extract_chars(0)
+        .expect("extract characters")
+        .into_iter()
+        .map(|character| character.char)
+        .collect()
+}
+
+#[test]
+fn the_character_layer_keeps_lines_a_form_box_holds() {
+    assert_eq!(
+        char_text(form_letters_pdf("level")),
+        "TimetableThe ferry leaves at noon."
+    );
+    assert_eq!(
+        char_text(form_letters_pdf("negative-size")),
+        "TimetableThe ferry leaves at noon."
+    );
+    assert_eq!(char_text(form_letters_pdf("vertical")), "TimetableABCDEF");
+}
+
+#[test]
+fn turned_vertical_form_characters_all_survive() {
+    for turn in ["0", "90", "180", "270"] {
+        let chars = char_text(vertical_form_pdf(turn, true));
+        for expected in "ABCDEF".chars() {
+            assert!(
+                chars.contains(expected),
+                "turn {turn}: {expected} missing from {chars:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn vertical_lines_in_turned_forms_keep_the_boxed_letters() {
     for turn in ["0", "90", "180", "270"] {
