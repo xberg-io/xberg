@@ -369,12 +369,14 @@ impl TextStyles {
 /// It holds for the `bbox.x` and `bbox.width` it was measured against and for no other: a pass that
 /// moves or resizes the span and does not measure again leaves a range [`TextSpan::ink_x_range`]
 /// does not return, rather than one that no longer fits the span. ~keep
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InkExtent {
     start: f32,
     end: f32,
     bbox_x: f32,
     bbox_width: f32,
+    /// Width of each drawn glyph along the run without `Tc`, `Tw` or `TJ` offsets.
+    glyph_widths: Option<std::sync::Arc<[f32]>>,
 }
 
 impl InkExtent {
@@ -387,12 +389,28 @@ impl InkExtent {
             end,
             bbox_x: bbox.x,
             bbox_width: bbox.width,
+            glyph_widths: None,
         })
+    }
+
+    fn measured_with_glyphs(range: Option<(f32, f32)>, bbox: &Rect, glyph_widths: Vec<f32>) -> Option<Self> {
+        let mut extent = Self::measured(range, bbox)?;
+        let glyph_widths: Vec<f32> = glyph_widths.into_iter().map(|width| width.abs()).collect();
+        if !glyph_widths.is_empty() && glyph_widths.iter().all(|width| width.is_finite()) {
+            extent.glyph_widths = Some(glyph_widths.into());
+        }
+        Some(extent)
     }
 
     fn range_for(&self, bbox: &Rect) -> Option<(f32, f32)> {
         (self.bbox_x.to_bits() == bbox.x.to_bits() && self.bbox_width.to_bits() == bbox.width.to_bits())
             .then_some((self.start, self.end))
+    }
+
+    fn glyph_widths_for(&self, bbox: &Rect) -> Option<&[f32]> {
+        (self.bbox_x.to_bits() == bbox.x.to_bits() && self.bbox_width.to_bits() == bbox.width.to_bits())
+            .then_some(self.glyph_widths.as_deref())
+            .flatten()
     }
 }
 
@@ -476,12 +494,25 @@ impl TextSpan {
     /// The `(start, end)` x range of the span's visible glyphs (see [`InkExtent`]), when the
     /// extractor measured it for the span's current `bbox`.
     pub fn ink_x_range(&self) -> Option<(f32, f32)> {
-        self.ink_extent.and_then(|ink| ink.range_for(&self.bbox))
+        self.ink_extent.as_ref().and_then(|ink| ink.range_for(&self.bbox))
+    }
+
+    /// Width of each drawn glyph along the span's writing axis without spacing or kerning
+    /// adjustments, when the extractor recorded it for the current `bbox`.
+    pub fn glyph_widths(&self) -> Option<&[f32]> {
+        self.ink_extent
+            .as_ref()
+            .and_then(|ink| ink.glyph_widths_for(&self.bbox))
     }
 
     /// Records `range` as the x range of the span's visible glyphs for its current `bbox`.
     pub fn set_ink_x_range(&mut self, range: Option<(f32, f32)>) {
         self.ink_extent = InkExtent::measured(range, &self.bbox);
+    }
+
+    /// Records the visible ink range and each glyph's own width without spacing.
+    pub fn set_ink_and_glyph_widths(&mut self, range: Option<(f32, f32)>, glyph_widths: Vec<f32>) {
+        self.ink_extent = InkExtent::measured_with_glyphs(range, &self.bbox, glyph_widths);
     }
 
     /// Whether the span is still the one ligature glyph the decoder marked: `ligature_glyph` is set

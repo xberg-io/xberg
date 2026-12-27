@@ -200,8 +200,11 @@ impl<'doc> TextExtractor<'doc> {
                     {
                         let width_table = Self::simple_widths(self.cached_extraction_widths.as_deref(), font, true);
                         let mut w_sum = 0.0f32;
+                        let mut glyph_sum = 0.0f32;
                         for &byte in text {
-                            let mut w = width_table[byte as usize] * fs_factor * hs_factor;
+                            let glyph_w = width_table[byte as usize] * fs_factor * hs_factor;
+                            glyph_sum += glyph_w;
+                            let mut w = glyph_w;
                             w += cs_hs;
                             if byte == 0x20 {
                                 w += ws_hs;
@@ -212,9 +215,11 @@ impl<'doc> TextExtractor<'doc> {
                         let char_count = decoded.chars().count();
                         if char_count > 0 {
                             let per_char = w_sum / char_count as f32;
+                            let glyph_per_char = glyph_sum / char_count as f32;
                             for ch in decoded.chars() {
                                 buffer.unicode.push(ch);
                                 buffer.char_widths.push(per_char);
+                                buffer.glyph_widths.push(glyph_per_char);
                             }
                         }
                         buffer.ligature_tail = false;
@@ -260,10 +265,13 @@ impl<'doc> TextExtractor<'doc> {
                     buffer.ligature_tail = chars_added > 1;
                     if chars_added == 1 {
                         buffer.char_widths.push(w);
+                        buffer.glyph_widths.push(glyph_w);
                     } else if chars_added > 1 {
                         let per_char = w / chars_added as f32;
+                        let glyph_per_char = glyph_w / chars_added as f32;
                         for _ in 0..chars_added {
                             buffer.char_widths.push(per_char);
+                            buffer.glyph_widths.push(glyph_per_char);
                         }
                     }
                     buffer.record_glyph_tracking(char_space, font_size, cs_hs, two_letter_show && byte_index == 0);
@@ -298,6 +306,7 @@ impl<'doc> TextExtractor<'doc> {
                     // One width for each output letter, as in the string-array path. ~keep
                     buffer.ligature_tail = letter_count > 1;
                     buffer.push_letter_widths(letter_count, w);
+                    buffer.push_glyph_widths(letter_count, glyph_w);
                 }
                 w_sum
             } else {
@@ -315,7 +324,8 @@ impl<'doc> TextExtractor<'doc> {
                 for (code, nbytes) in shown_codes(text, Some(font)) {
                     let cid = font.code_to_cid(code);
                     let w1y = font.get_vertical_metrics(cid).w1y;
-                    let mut w = w1y * fs_factor;
+                    let glyph_w = w1y * fs_factor;
+                    let mut w = glyph_w;
                     w += char_space;
                     // Per ISO 32000-1:2008 §9.3.3: Tw applies only to the
                     // single-byte character code 32. ~keep
@@ -323,7 +333,9 @@ impl<'doc> TextExtractor<'doc> {
                         w += word_space;
                     }
                     w_sum += w;
-                    buffer.push_letter_widths(letter_count_of(font, code), w);
+                    let letters = letter_count_of(font, code);
+                    buffer.push_letter_widths(letters, w);
+                    buffer.push_glyph_widths(letters, glyph_w);
                 }
                 w_sum
             }
@@ -332,13 +344,15 @@ impl<'doc> TextExtractor<'doc> {
             if !text.is_empty() {
                 buffer.ink_unknown();
             }
-            let default_w = 500.0 * fs_factor * hs_factor + cs_hs;
+            let default_glyph = 500.0 * fs_factor * hs_factor;
+            let default_w = default_glyph + cs_hs;
             let space_w = default_w + ws_hs;
             let mut w_sum = 0.0f32;
             for &byte in text {
                 let w = if byte == 0x20 { space_w } else { default_w };
                 w_sum += w;
                 buffer.char_widths.push(w);
+                buffer.glyph_widths.push(default_glyph);
             }
             w_sum
         };
@@ -428,8 +442,11 @@ impl<'doc> TextExtractor<'doc> {
                                     repair_zero_widths,
                                 );
                                 let mut w_sum = 0.0f32;
+                                let mut glyph_sum = 0.0f32;
                                 for &byte in text {
-                                    let mut w = width_table[byte as usize] * fs_factor * hs_factor;
+                                    let glyph_w = width_table[byte as usize] * fs_factor * hs_factor;
+                                    glyph_sum += glyph_w;
+                                    let mut w = glyph_w;
                                     w += cs_hs;
                                     if byte == 0x20 {
                                         w += ws_hs;
@@ -440,9 +457,11 @@ impl<'doc> TextExtractor<'doc> {
                                 let char_count = decoded.chars().count();
                                 if char_count > 0 {
                                     let per_char = w_sum / char_count as f32;
+                                    let glyph_per_char = glyph_sum / char_count as f32;
                                     for ch in decoded.chars() {
                                         buffer.unicode.push(ch);
                                         buffer.char_widths.push(per_char);
+                                        buffer.glyph_widths.push(glyph_per_char);
                                     }
                                 }
                                 tracing::trace!(target: LOG_TARGET,
@@ -515,10 +534,13 @@ impl<'doc> TextExtractor<'doc> {
                     buffer.ligature_tail = chars_added > 1;
                     if chars_added == 1 {
                         buffer.char_widths.push(w);
+                        buffer.glyph_widths.push(glyph_w);
                     } else if chars_added > 1 {
                         let per_char = w / chars_added as f32;
+                        let glyph_per_char = glyph_w / chars_added as f32;
                         for _ in 0..chars_added {
                             buffer.char_widths.push(per_char);
+                            buffer.glyph_widths.push(glyph_per_char);
                         }
                     }
                     buffer.record_glyph_tracking(char_space, font_size, cs_hs, two_letter_show && byte_index == 0);
@@ -564,6 +586,7 @@ impl<'doc> TextExtractor<'doc> {
                     offset += nbytes;
                     w_sum += w;
                     buffer.push_letter_widths(letter_count, w);
+                    buffer.push_glyph_widths(letter_count, glyph_w);
                 }
                 buffer.append(&text[kept_from..])?;
                 w_sum
@@ -581,13 +604,16 @@ impl<'doc> TextExtractor<'doc> {
                 for (code, nbytes) in shown_codes(text, Some(font)) {
                     let cid = font.code_to_cid(code);
                     let w1y = font.get_vertical_metrics(cid).w1y;
-                    let mut w = w1y * fs_factor;
+                    let glyph_w = w1y * fs_factor;
+                    let mut w = glyph_w;
                     w += char_space;
                     if nbytes == 1 && code == 32 {
                         w += word_space;
                     }
                     w_sum += w;
-                    buffer.push_letter_widths(letter_count_of(font, code), w);
+                    let letters = letter_count_of(font, code);
+                    buffer.push_letter_widths(letters, w);
+                    buffer.push_glyph_widths(letters, glyph_w);
                 }
                 w_sum
             }
@@ -596,13 +622,15 @@ impl<'doc> TextExtractor<'doc> {
             if !text.is_empty() {
                 buffer.ink_unknown();
             }
-            let default_w = 500.0 * fs_factor * hs_factor + cs_hs;
+            let default_glyph = 500.0 * fs_factor * hs_factor;
+            let default_w = default_glyph + cs_hs;
             let space_w = default_w + ws_hs;
             let mut w_sum = 0.0f32;
             for &byte in text {
                 let w = if byte == 0x20 { space_w } else { default_w };
                 w_sum += w;
                 buffer.char_widths.push(w);
+                buffer.glyph_widths.push(default_glyph);
             }
             w_sum
         };
@@ -1088,6 +1116,7 @@ impl<'doc> TextExtractor<'doc> {
                     // list is the shape every consumer already tolerates. ~keep
                     if text != stream_text {
                         buffer.char_widths.clear();
+                        buffer.glyph_widths.clear();
                         inferred_space_offsets.clear();
                     }
                 }
@@ -1102,6 +1131,12 @@ impl<'doc> TextExtractor<'doc> {
             }
             if let Some(stretch) = buffer.stretch() {
                 self.stretched_spans.insert(self.span_sequence_counter, stretch);
+            }
+            let advance_scale = buffer.advance_scale();
+            let mut char_widths = std::mem::take(&mut buffer.char_widths);
+            let mut glyph_widths = std::mem::take(&mut buffer.glyph_widths);
+            for width in char_widths.iter_mut().chain(glyph_widths.iter_mut()) {
+                *width *= advance_scale;
             }
             let mut span = TextSpan {
                 provenance: None,
@@ -1120,21 +1155,14 @@ impl<'doc> TextExtractor<'doc> {
                 sequence: self.span_sequence_counter,
                 split_boundary_before: false,
                 offset_semantic: false,
-                char_spacing: 0.0,         // Tc - per ISO 32000-1:2008 Section 9.3.1 ~keep
-                word_spacing: 0.0,         // Tw - per ISO 32000-1:2008 Section 9.3.1 ~keep
-                horizontal_scaling: 100.0, // Tz - per ISO 32000-1:2008 Section 9.3.1 ~keep
+                char_spacing: buffer.char_space, // Tc - captured from PDF content stream ~keep
+                word_spacing: buffer.word_space, // Tw - captured from PDF content stream ~keep
+                horizontal_scaling: buffer.horizontal_scaling,
                 is_italic: is_italic_buf,
                 is_monospace: buffer.is_monospace,
                 primary_detected: false,
                 artifact_type: self.current_artifact_type(),
-                char_widths: {
-                    let mut cw = std::mem::take(&mut buffer.char_widths);
-                    let h = buffer.advance_scale();
-                    for w in &mut cw {
-                        *w *= h;
-                    }
-                    cw
-                },
+                char_widths,
                 char_x_offsets: Vec::new(),
                 heading_level: None,
                 rotation_degrees: buffer.rotation_degrees,
@@ -1149,7 +1177,7 @@ impl<'doc> TextExtractor<'doc> {
                 ink_extent: None,
                 style,
             };
-            span.set_ink_x_range(buffer.user_ink_range());
+            span.set_ink_and_glyph_widths(buffer.user_ink_range(), glyph_widths);
             self.capture_cmsy_witness(&span, &buffer, resource.as_deref());
             self.span_sequence_counter += 1;
 

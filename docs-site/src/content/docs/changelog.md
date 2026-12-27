@@ -774,7 +774,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 #### PDF
 
 - **pdf:** a line that a Form XObject's `/BBox` cuts keeps only the letters inside the box; its text, glyph widths and positions, inferred spaces, styles and box stay in step for upright, turned, mirrored and vertical runs, and plain, Markdown and the character layer agree (#5356).
-- **pdf:** a line inside a Form XObject whose `/BBox` cuts it no longer stops extraction when a trailing `TJ` offset moves the pen back; the clip measures the last glyph by its own width and keeps or drops it at the box edge (#5396).
+- **pdf:** a line inside a Form XObject whose `/BBox` cuts it no longer stops extraction when a trailing `TJ` offset moves the pen back; the clip measures every glyph by its own width without character spacing or a trailing offset, so cut and full lines keep the right letters (#5396).
 - **ocr:** table cells rebuilt from an OCR read keep the section sign before a number, nil dashes and dot leaders, and em dashes in text that numeric-column cleanup used to clear or turn into hyphens (#5191).
 - **pdf:** a line that a table splits across cells prints once again: each cell contributes the contiguous words of the line, and a whole cell equal to the line is carried even when another cell repeats one of its words. A line that takes only part of a cell (`TOTAL GooDS` against `TOTAL NON GOODS`) still stays (#5217).
 - **pdf:** a table read from OCR is left out of Plain output only when the remaining text holds every one of its values; a line in the table's place with an unaccounted word no longer hides the rest of the table (#5198).

@@ -97,13 +97,42 @@ fn cut_line_with_trailing_offset_pdf(bbox: &str, back: u32) -> Vec<u8> {
 
 #[test]
 fn a_trailing_tj_offset_cuts_the_line_without_failing_or_keeping_the_removed_glyph() {
-    let document = PdfDocument::from_bytes(cut_line_with_trailing_offset_pdf("[90 40 200 65]", 20000))
-        .expect("open trailing-offset PDF");
-    let text = document.extract_text(0).expect("extract page text");
-    let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
-    assert_eq!(lines, vec!["Timetable", "The ferry leaves"]);
-    assert_eq!(line_text_from_spans(&document, 0).trim_end(), "The ferry leaves");
-    assert_eq!(line_text_from_chars(&document, 0).trim_end(), "The ferry leaves");
+    for back in [20000, 11000] {
+        let document = PdfDocument::from_bytes(cut_line_with_trailing_offset_pdf("[90 40 200 65]", back))
+            .expect("open trailing-offset PDF");
+        let text = document.extract_text(0).expect("extract page text");
+        let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+        assert_eq!(lines, vec!["Timetable", "The ferry leaves"], "offset {back}");
+        assert_eq!(
+            line_text_from_spans(&document, 0).trim_end(),
+            "The ferry leaves",
+            "offset {back}"
+        );
+        assert_eq!(
+            line_text_from_chars(&document, 0).trim_end(),
+            "The ferry leaves",
+            "offset {back}"
+        );
+    }
+}
+
+fn cut_character_spaced_line_pdf(edge: u32) -> Vec<u8> {
+    let form = "BT /F2 10 Tf 100 50 Td 3 Tc (01) Tj ET";
+    let page = "BT /F2 10 Tf 100 700 Td (Timetable) Tj ET q 1 0 0 1 0 400 cm /Fm0 Do Q";
+    build_pages_pdf(
+        &[("[0 0 600 800]", page)],
+        &[("Fm0", &format!("[90 40 {edge} 65]"), form)],
+        "",
+        "",
+    )
+}
+
+#[test]
+fn character_spacing_is_left_out_of_the_glyph_clip() {
+    let cut = PdfDocument::from_bytes(cut_character_spaced_line_pdf(107)).expect("open spaced PDF");
+    assert_eq!(line_text_from_spans(&cut, 0).trim_end(), "0");
+    let whole = PdfDocument::from_bytes(cut_character_spaced_line_pdf(130)).expect("open spaced PDF");
+    assert_eq!(line_text_from_spans(&whole, 0).trim_end(), "01");
 }
 
 #[test]
