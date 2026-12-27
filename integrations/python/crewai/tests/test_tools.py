@@ -10,10 +10,12 @@ from xberg import (
     ExtractedDocument,
     ExtractInput,
     ExtractionErrorItem,
+    ExtractionErrorType,
     ExtractionResult,
     IoError,
     Table,
     extract,
+    xberg_error_info,
 )
 
 from crewai_xberg.tools import (
@@ -160,7 +162,7 @@ def test_format_batch_labels_successes_and_reports_errors() -> None:
     result = ExtractionResult(
         results=[ExtractedDocument(content="good content")],
         errors=[
-            ExtractionErrorItem(index=1, code=5, error_type="io", source="bad.pdf", message="boom"),
+            ExtractionErrorItem(index=1, code=5, error_type=ExtractionErrorType.IO, source="bad.pdf", message="boom"),
         ],
     )
     rendered = _format_batch(result, ["good.txt", "bad.pdf"])
@@ -251,8 +253,9 @@ def test_extract_tool_sync_run_bridge() -> None:
 async def test_extract_tool_file_not_found() -> None:
     """A missing file surfaces as the public IoError from xberg."""
     tool = XbergExtractTool()
-    with pytest.raises(IoError, match=r"^IO error:"):
+    with pytest.raises(IoError) as error:
         await tool.arun(file_path=MISSING_FILE)
+    assert xberg_error_info(error.value).error_type == "io"
 
 
 def test_batch_tool_name() -> None:
@@ -343,8 +346,9 @@ async def test_metadata_tool_includes_counts() -> None:
 async def test_metadata_tool_file_not_found() -> None:
     """A missing file surfaces as the public IoError from xberg."""
     tool = XbergExtractMetadataTool()
-    with pytest.raises(IoError, match=r"^IO error:"):
+    with pytest.raises(IoError) as error:
         await tool.arun(file_path=MISSING_FILE)
+    assert xberg_error_info(error.value).error_type == "io"
 
 
 def test_run_inside_a_running_event_loop() -> None:
