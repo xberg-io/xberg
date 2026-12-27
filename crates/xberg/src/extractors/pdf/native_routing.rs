@@ -59,6 +59,9 @@ pub(super) struct OcrRoutingState {
     pub(super) fallback_warnings: Vec<crate::types::ProcessingWarning>,
     pub(super) page_failures: Vec<crate::types::OcrPageFailure>,
     pub(super) layout_gate_audit: OcrLayoutGateDecisions,
+    /// Whether the pages that keep their layer print the native text and not the structure, as without the read of
+    /// the added pages (#4836).
+    pub(super) structure_omits_native_text: bool,
     #[cfg(feature = "formula-recognition")]
     pub(super) mixed_formula_layout_inputs: Option<ocr::MixedFormulaLayout>,
 }
@@ -166,7 +169,9 @@ pub(super) async fn route_native_pages(
     );
 
     let native_text = std::mem::take(&mut native.text);
-    route_native_text(
+    // A route replaces the text of the pages it reads. The structure is held against the text before that. ~keep
+    let original_text = (!native.outlined_ocr_pages.uncovered.is_empty()).then(|| native_text.clone());
+    let (text, extraction_method) = route_native_text(
         &mut OcrRouteInputs {
             content,
             config,
@@ -193,7 +198,17 @@ pub(super) async fn route_native_pages(
         routing,
         native_text,
     )
-    .await
+    .await?;
+    // Without its added pages such a document is not mixed, and its structure is held against its text. ~keep
+    let added = &native.outlined_ocr_pages.uncovered;
+    let only_added = |read: &ahash::AHashMap<u32, String>| read.keys().all(|page| added.contains(page));
+    if extraction_method == ExtractionMethod::Mixed
+        && routing.results_map.as_ref().is_some_and(only_added)
+        && let (Some(document), Some(original_text)) = (native.document.as_ref(), original_text)
+    {
+        routing.structure_omits_native_text = super::structure_omits_native_text(document, &original_text);
+    }
+    Ok((text, extraction_method))
 }
 
 pub(super) async fn route_native_text(

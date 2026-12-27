@@ -716,6 +716,11 @@ fn select_document(
     #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(unused_variables))]
     frames: &[crate::types::PdfPageCoordinateFrame],
 ) -> SelectedDocument {
+    // Before the pictures put their text into the structure: every read then goes into the flat text. ~keep
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    if state.routing.structure_omits_native_text {
+        state.native_document = None;
+    }
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     let selector_replacements = state.routing.results_map.as_ref();
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -755,6 +760,9 @@ fn select_document(
         state.selector_boundaries.as_deref(),
         &config.output_format,
     );
+    // The flat text holds no table, so the tables of the pages that keep their layer are put in. ~keep
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    let document_is_structured = document_is_structured && !state.routing.structure_omits_native_text;
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     move_ocr_boxes_to_user_space(&mut doc, frames);
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]

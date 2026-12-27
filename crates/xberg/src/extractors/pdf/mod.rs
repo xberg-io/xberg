@@ -1366,17 +1366,26 @@ fn select_native_pdf_document(
     };
     document.mime_type = mime_type.to_string();
 
-    let coverage = structured_native_token_coverage(&document, text);
-    if coverage.is_none_or(|coverage| coverage >= OCR_MERGE_POLICY.min_structured_native_token_coverage) {
-        return (document, true);
+    if structure_omits_native_text(&document, text) {
+        return (flat_pdf_document(text, mime_type, boundaries), false);
     }
+    (document, true)
+}
 
+/// Whether the structured document lacks so much of the native text that the text is printed instead.
+fn structure_omits_native_text(document: &InternalDocument, native_text: &str) -> bool {
+    let minimum_coverage = OCR_MERGE_POLICY.min_structured_native_token_coverage;
+    let Some(coverage) =
+        structured_native_token_coverage(document, native_text).filter(|coverage| *coverage < minimum_coverage)
+    else {
+        return false;
+    };
     tracing::warn!(
-        coverage = coverage.unwrap_or_default(),
-        minimum_coverage = OCR_MERGE_POLICY.min_structured_native_token_coverage,
+        coverage,
+        minimum_coverage,
         "PDF structure omitted substantial native text; using complete native text"
     );
-    (flat_pdf_document(text, mime_type, boundaries), false)
+    true
 }
 
 /// A page the extraction time limit left unread is neither blank nor not blank, as on the native
