@@ -1582,21 +1582,18 @@ struct MixedOcrContext<'a> {
     resolved_layout_inputs: Option<PreparedLayoutInputs>,
     #[cfg(feature = "formula-recognition")]
     resolved_layout_acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
-    #[cfg_attr(
-        not(any(feature = "ocr", all(feature = "tokio-runtime", not(target_arch = "wasm32")))),
-        allow(dead_code)
-    )]
+    #[cfg_attr(not(any(feature = "ocr", async_native)), allow(dead_code))]
     mixed_route_layout_active: bool,
     total: usize,
     raster_dpis: crate::pdf::render::OcrRasterDpis,
 
     // The batch in progress.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     page_hold: super::page_permits::PageHold,
     /// When the batch got its page permits: the wait for them says nothing about later batches.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     batch_started: web_time::Instant,
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     longest_batch: std::time::Duration,
 
     // Per-page evidence and verdicts.
@@ -1957,11 +1954,11 @@ impl<'a> MixedOcrContext<'a> {
             ocr_config_owned: routing.ocr_config_owned,
             preprocessing_render_dpi: routing.preprocessing_render_dpi,
             batch_size,
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             page_hold: None,
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             batch_started: web_time::Instant::now(),
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             longest_batch: std::time::Duration::ZERO,
             capture_rasters: routing.capture_rasters,
             effective_pipeline: routing.effective_pipeline,
@@ -2085,7 +2082,7 @@ impl<'a> MixedOcrContext<'a> {
             && !self.use_khmer_hint(page_idx, whole_page_raster)
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     fn hints_for_pipeline_page(&self, idx: usize, raster: Option<crate::pdf::render::OcrRasterDpi>) -> PageOcrHints {
         #[cfg(not(feature = "ocr"))]
         let _ = raster;
@@ -2651,7 +2648,7 @@ fn largest_page_working_set(
 /// One permit of the page raster pool covers one page, so no rendered batch is wider than the pool.
 #[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
 fn bound_batch_to_page_permits(batch_size: usize, config: &ExtractionConfig) -> usize {
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     {
         batch_size.min(super::page_permits::page_raster_pool(config).capacity())
     }
@@ -2793,19 +2790,19 @@ impl MixedOcrContext<'_> {
             .as_ref()
             .map(crate::cancellation::CancellationToken::enter_page_loop);
         for batch_start in (0..self.total).step_by(self.batch_size) {
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             if self.stop_before_batch(batch_start) {
                 break;
             }
             let proceed = self.run_page_batch(batch_start).await;
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             {
                 self.page_hold = None;
             }
             if !proceed? {
                 break;
             }
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             {
                 self.longest_batch = self.longest_batch.max(self.batch_started.elapsed());
             }
@@ -2817,7 +2814,7 @@ impl MixedOcrContext<'_> {
     /// For paced reads: whether the time left does not cover one more batch as long as the longest
     /// so far plus the work after the reads. The pages from `batch_start` on are then recorded as
     /// unread, and a warning says how many.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     fn stop_before_batch(&mut self, batch_start: usize) -> bool {
         let Some(token) = self.config.runtime.cancel_token.clone() else {
             return false;
@@ -2912,7 +2909,7 @@ impl MixedOcrContext<'_> {
         Vec<(usize, crate::XbergError)>,
         super::rendering::PageRasterDpis,
     )> {
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         {
             let render_doc = std::sync::Arc::clone(&self.render_doc);
             let page_rotations = self.page_rotations.clone();
@@ -2996,7 +2993,7 @@ impl MixedOcrContext<'_> {
         let Some(token) = time_limit else {
             return Err(error.into());
         };
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         token.request_stop();
         let pending: Vec<usize> = self.page_indices[batch_start..].to_vec();
         self.mark_pages_unread(Some(token), pending.into_iter());
@@ -3048,7 +3045,7 @@ impl MixedOcrContext<'_> {
         let render_pages: &[usize] = &batch_pages;
 
         // Prepared layout images are already in memory, so only the pages rendered here take permits. ~keep
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         {
             #[cfg(feature = "layout-detection")]
             let prepared = self.layout_images_for_mixed().is_some();
@@ -3116,7 +3113,7 @@ impl MixedOcrContext<'_> {
                 budget_refused,
                 #[cfg(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 trial_pages,
-                #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+                #[cfg(async_native)]
                 &security_limits,
             )
             .await?;
@@ -3136,8 +3133,7 @@ impl MixedOcrContext<'_> {
         budget_refused: Vec<(usize, crate::XbergError)>,
         #[cfg(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         trial_pages: Vec<usize>,
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        security_limits: &crate::extractors::security::SecurityLimits,
+        #[cfg(async_native)] security_limits: &crate::extractors::security::SecurityLimits,
     ) -> OcrRunResult<()> {
         self.recover_pipeline_budget_refused(budget_refused).await?;
         let pipeline = self.effective_pipeline.clone().ok_or_else(|| crate::XbergError::Ocr {
@@ -3148,7 +3144,7 @@ impl MixedOcrContext<'_> {
         // Rasters are released as each page task finishes; only an explicit capture keeps a
         // second reference for the batch to encode afterwards.
         let page_images_for_capture = self.capture_rasters.then(|| page_images.clone());
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         self.run_pipeline_pages_async(
             page_images,
             pipeline,
@@ -3308,7 +3304,7 @@ impl MixedOcrContext<'_> {
         Ok(())
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     async fn run_pipeline_pages_async(
         &mut self,
         page_images: Vec<(usize, std::sync::Arc<image::DynamicImage>)>,
@@ -3492,7 +3488,7 @@ impl MixedOcrContext<'_> {
 
     /// Drain the pipeline tasks of one batch. The spawn closure is the caller's, so a trial
     /// retry render uses the same page configuration.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     async fn collect_pipeline_reads<F>(
         &mut self,
         join_set: &mut tokio::task::JoinSet<PageTaskOutput>,
@@ -3991,7 +3987,7 @@ impl MixedOcrContext<'_> {
         let encoded = encode_selected_pages(page_images, security_limits)?;
         // A page whose backend call failed waits here for the embedded-image retry below.
         let mut failed_pages: ahash::AHashMap<usize, crate::XbergError> = ahash::AHashMap::new();
-        #[cfg_attr(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))), allow(unused_mut))]
+        #[cfg_attr(not(async_native), allow(unused_mut))]
         let mut abandoned_pages: ahash::AHashSet<usize> = ahash::AHashSet::new();
         let budget_refused_pages: Vec<usize> = budget_refused.iter().map(|(page_idx, _)| *page_idx).collect();
         failed_pages.extend(budget_refused);
@@ -4001,7 +3997,7 @@ impl MixedOcrContext<'_> {
         // wasm32 has no OS threads to run them on regardless. Fall back to the sequential path
         // there even though `tokio-runtime` is active (it's pulled in by
         // `chunking-tokenizers`/`static-embeddings`, not concurrency support). ~keep
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         self.run_single_backend_pages_async(
             &encoded,
             &backend,
@@ -4043,7 +4039,7 @@ impl MixedOcrContext<'_> {
         Ok(())
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[allow(clippy::too_many_arguments)]
     #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))]
     async fn run_single_backend_pages_async(
@@ -4318,7 +4314,7 @@ impl MixedOcrContext<'_> {
     }
 
     /// Drain the direct-backend tasks of one batch, recording failures and finishing each read.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     async fn collect_single_backend_reads(
         &mut self,
         join_set: &mut tokio::task::JoinSet<SingleBackendTaskOutput>,
@@ -4500,7 +4496,7 @@ impl MixedOcrContext<'_> {
 
     /// Apply the tall-source replacement (or record why it was declined) and hand a successful
     /// read to the page recorder.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[allow(clippy::too_many_arguments)]
     async fn finish_single_backend_read(
         &mut self,
@@ -5295,7 +5291,7 @@ fn encode_selected_pages(
     page_images: Vec<(usize, image::DynamicImage)>,
     security_limits: &crate::extractors::security::SecurityLimits,
 ) -> crate::Result<Vec<EncodedPage>> {
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     {
         page_images
             .into_par_iter()
@@ -5314,7 +5310,7 @@ fn encode_selected_pages(
 /// The batch's output PNGs (default compression), in parallel where OS threads exist.
 #[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
 fn encode_pages_for_output(encoded: &[EncodedPage]) -> crate::Result<Vec<std::sync::Arc<Vec<u8>>>> {
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     {
         encoded
             .par_iter()
@@ -7897,11 +7893,11 @@ async fn available_memory_off_executor() -> Option<usize> {
         }
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     {
         tokio::task::spawn_blocking(get_available_memory).await.ok().flatten()
     }
-    #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    #[cfg(not(async_native))]
     {
         get_available_memory()
     }

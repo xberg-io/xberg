@@ -108,7 +108,7 @@ fn build_doc_document(
 }
 
 /// Parse and build a `.doc` document on the calling thread, for a file read off a path.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn extract_doc_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
     crate::cancellation::check_cancelled(config.runtime.cancel_token.as_ref())?;
     let limits = config.security_limits.clone().unwrap_or_default();

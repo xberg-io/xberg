@@ -743,7 +743,7 @@ fn undeclared_mime_type(name: &str, data: &[u8], config: &crate::core::config::E
 }
 
 /// Run synchronous work on the blocking pool.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn run_blocking_work<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, tokio::task::JoinError> {

@@ -14,7 +14,7 @@ pub(super) mod tests {
     use crate::core::config::OcrQualityThresholds;
     use std::borrow::Cow;
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     mod retry_timeout_stop_tests;
 
     #[cfg(all(

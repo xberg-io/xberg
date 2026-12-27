@@ -169,9 +169,9 @@ async fn extract_bytes_impl(
     // is always left untouched. Gated identically to the timeout block below: on
     // wasm32 / without `tokio-runtime` there is no timeout to enforce, so no token
     // is ever needed.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     let owned_config_with_cancel_token = super::time_limit::for_entry_point(config);
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     let config: &ExtractionConfig = owned_config_with_cancel_token.as_deref().unwrap_or(config);
 
     let ungated = extract_bytes_ungated(content, shared, mime_type, config, pages, hooks);
