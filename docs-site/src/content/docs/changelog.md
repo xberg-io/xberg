@@ -341,7 +341,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 - **ocr:** the mixed OCR raster-bound test waits for its expected concurrent batch instead of racing a fixed sleep, so a busy test machine no longer flakes the control (#5232).
 - **ocr:** a picture-only ODP, DOCX or other container whose text comes from OCR now reports `ocr_used: true` and `extraction_method: ocr`, or `mixed` when native text is beside it (#5234).
-- **typ:** inline Typst math decodes `\u{...}` escapes to their characters while keeping other source spelling (#5210).
+- **typ:** inline Typst math decodes `\u{...}` escapes to their characters in paragraphs, headings, lists, table cells and emphasis, while keeping other source spelling and backslashes (#5210).
 - **msg:** Windows FILETIME metadata keeps fractional seconds instead of truncating to whole seconds, so MSG and HWP timestamps keep the subsecond part of the document time (#5203).
 - **md:** an ordered Markdown list that starts at a number other than one keeps its literal list number in Plain and structured output (#5207).
 - **pdf:** fonts a Form XObject loads stay available for span merging, so text inside the form keeps the same word spacing as the page, including the space after `+` before a number (#5187).
@@ -744,6 +744,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **typst:** escaped signs in inline Typst math keep their backslash instead of turning into another formula (#5277).
 - **ocr:** a line above a scanned table that the grid reads as a caption row stays in the document instead of being dropped as a copy of a row below, and the table box no longer covers that caption (#5250).
 - **ocr:** a scanned page whose list markers the sparse first read drops or splits off reads the page a second time and prints each marker in front of its item, so `a.`, `1.` and `(a)` stay beside the item text and no word of the first read is lost (#5233).
 - **html:** a line break at the end of a link whose text is its address stays, and bold, italic or struck-through text that touches a letter or punctuation no longer prints its Markdown marks in plain text (#5202).
