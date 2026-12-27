@@ -844,9 +844,11 @@ impl TypstExtractor {
                         byte_pos += c_len;
                         continue;
                     };
-                    // Math stays as written ~keep
+                    // Math stays as written, except the escaped characters it names ~keep
                     if c == '$' {
-                        text.push_str(&raw[byte_pos..=close_byte]);
+                        text.push('$');
+                        text.push_str(&Self::decode_typst_escapes(&raw[byte_pos + c_len..close_byte]));
+                        text.push('$');
                     } else {
                         let start = text.len() as u32;
                         text.push_str(&raw[byte_pos + c_len..close_byte]);
@@ -869,6 +871,25 @@ impl TypstExtractor {
         }
 
         (text, annotations)
+    }
+
+    /// Decode Typst escapes in inline math while keeping its source spelling for everything else.
+    fn decode_typst_escapes(raw: &str) -> String {
+        let mut out = String::with_capacity(raw.len());
+        let mut byte_pos = 0;
+        while byte_pos < raw.len() {
+            if raw.as_bytes()[byte_pos] == b'\\'
+                && let Some((escaped, consumed)) = parse_escape(&raw[byte_pos..])
+            {
+                out.push(escaped);
+                byte_pos += consumed;
+            } else {
+                let ch = raw[byte_pos..].chars().next().expect("valid char boundary");
+                out.push(ch);
+                byte_pos += ch.len_utf8();
+            }
+        }
+        out
     }
 
     /// Find the byte index of a closing ASCII marker character starting from byte position `start`.
@@ -1788,6 +1809,14 @@ Actual content"#;
         let warnings: Vec<_> = doc.processing_warnings.iter().filter(|w| w.source == "typst").collect();
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].message.contains("not valid UTF-8"), "{warnings:?}");
+    }
+
+    #[test]
+    fn should_decode_escapes_inside_inline_math() {
+        assert_eq!(
+            typst_paragraphs("The letter $\\u{03C2}$ is a sigma, and $arrow(\\u{1D6A4})$ has no dot. `\\u{03C2}`"),
+            ["The letter $\u{03C2}$ is a sigma, and $arrow(\u{1D6A4})$ has no dot. \\u{03C2}"]
+        );
     }
 
     #[test]

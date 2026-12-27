@@ -940,6 +940,9 @@ pub(super) struct TableCoverage {
     /// One entry per table row: each cell's normalized words. A long segment that matches only
     /// part of a cell is not that cell's copy, even when its words also occur in that row. ~keep
     pub(super) row_cell_words: Vec<Vec<ahash::AHashSet<String>>>,
+    /// One entry per table row: each cell's words in order, so a line spanning several cells is
+    /// still that row's copy. ~keep
+    pub(super) row_cell_tokens: Vec<Vec<Vec<String>>>,
     /// Every whitespace-separated word of every cell, normalized.
     pub(super) words: ahash::AHashSet<String>,
     /// How many times the cells print each normalized word, so the copies a page prints where the
@@ -972,11 +975,14 @@ pub(super) struct TableCoverage {
 /// lines 43 and 44). ~keep
 pub(super) const MIN_CROSS_CELL_RUN_GLYPHS: usize = 8;
 
+type RowCells<'a> = (&'a [Vec<ahash::AHashSet<String>>], &'a [Vec<Vec<String>>]);
+
 impl TableCoverage {
     pub(super) fn from_rows<'a>(bbox: crate::types::BoundingBox, rows: impl IntoIterator<Item = Vec<&'a str>>) -> Self {
         let mut row_texts = Vec::new();
         let mut row_words = Vec::new();
         let mut row_cell_words = Vec::new();
+        let mut row_cell_tokens = Vec::new();
         let mut words = ahash::AHashSet::new();
         let mut word_counts: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
         let mut cell_runs = Vec::new();
@@ -1012,6 +1018,16 @@ impl TableCoverage {
                     })
                     .collect(),
             );
+            row_cell_tokens.push(
+                row.iter()
+                    .map(|cell| {
+                        cell.split_whitespace()
+                            .map(table_coverage_word)
+                            .filter(|word| !word.is_empty())
+                            .collect()
+                    })
+                    .collect(),
+            );
         }
         let mut word_rows: ahash::AHashMap<String, Vec<u32>> = ahash::AHashMap::new();
         let mut glyph_rows: ahash::AHashMap<String, Vec<u32>> = ahash::AHashMap::new();
@@ -1038,6 +1054,7 @@ impl TableCoverage {
             rows: row_texts,
             row_words,
             row_cell_words,
+            row_cell_tokens,
             words,
             word_counts,
             cell_runs,
@@ -1081,6 +1098,13 @@ impl TableCoverage {
                     .and_then(|cells| cells.get_mut(record.col as usize))
                 {
                     cell.insert(word.clone());
+                }
+                if let Some(tokens) = self
+                    .row_cell_tokens
+                    .get_mut(row_index)
+                    .and_then(|cells| cells.get_mut(record.col as usize))
+                {
+                    tokens.push(word.clone());
                 }
                 let rows = self.word_rows.entry(word.clone()).or_default();
                 if rows.last() != Some(&record.row) {
@@ -1203,7 +1227,7 @@ impl TableCoverage {
             table_coverage_word,
             &self.word_rows,
             row_holds,
-            Some(&self.row_cell_words),
+            Some((&self.row_cell_words, &self.row_cell_tokens)),
         )
     }
 
@@ -1225,7 +1249,7 @@ impl TableCoverage {
         as_word: fn(&str) -> String,
         word_rows: &ahash::AHashMap<String, Vec<u32>>,
         row_holds: impl FnOnce(&str) -> bool,
-        row_cell_words: Option<&[Vec<ahash::AHashSet<String>>]>,
+        row_cells: Option<RowCells<'_>>,
     ) -> bool {
         let normalized = normalize_for_table_coverage(text);
         if normalized.is_empty() {
@@ -1243,8 +1267,10 @@ impl TableCoverage {
                 || self.cell_spells(&alphanumeric_runs(text));
         }
         row_holds(&normalized)
-            || match row_cell_words {
-                Some(cell_words) => one_row_holds_every_word_in_whole_cells(word_rows, cell_words, &text_words),
+            || match row_cells {
+                Some((cell_words, cell_tokens)) => {
+                    one_row_holds_every_word_in_whole_cells(word_rows, cell_words, cell_tokens, &text_words)
+                }
                 None => one_row_holds_every_word(word_rows, &text_words),
             }
     }
@@ -1352,6 +1378,7 @@ fn one_row_holds_every_word(word_rows: &ahash::AHashMap<String, Vec<u32>>, words
 fn one_row_holds_every_word_in_whole_cells(
     word_rows: &ahash::AHashMap<String, Vec<u32>>,
     row_cell_words: &[Vec<ahash::AHashSet<String>>],
+    row_cell_tokens: &[Vec<Vec<String>>],
     words: &[String],
 ) -> bool {
     let Some(lists) = words
@@ -1369,10 +1396,65 @@ fn one_row_holds_every_word_in_whole_cells(
                     cells.iter().all(|cell| {
                         let matched = cell.iter().filter(|word| wanted.contains(word.as_str())).count();
                         matched == 0 || matched == cell.len()
+                    }) || row_cell_tokens.get(*row as usize).is_some_and(|tokens| {
+                        tokens.iter().any(|cell| cell_matches_line_exactly(cell, words))
+                            || line_spans_cells(words, tokens)
                     })
                 })
         })
     })
+}
+
+/// Whether `cell` holds exactly the words of `line`, as often as it does.
+pub(super) fn cell_matches_line_exactly(cell: &[String], line: &[String]) -> bool {
+    if cell.len() != line.len() {
+        return false;
+    }
+    let mut used = vec![false; cell.len()];
+    line.iter().all(|word| {
+        let Some(index) = cell.iter().enumerate().position(|(at, own)| !used[at] && own == word) else {
+            return false;
+        };
+        used[index] = true;
+        true
+    })
+}
+
+/// Whether `line` runs in order through contiguous word slices of at least two cells of one row.
+/// A cell may carry extra words around its slice; a line wholly inside one cell that does not
+/// match it, or one that skips words inside a cell, is not carried.
+pub(super) fn line_spans_cells(line: &[String], cells: &[Vec<String>]) -> bool {
+    if line.is_empty() {
+        return false;
+    }
+    let mut states = vec![(0usize, false, 0usize)];
+    for cell in cells {
+        let mut next = states.clone();
+        for &(position, previous_partial, consumed) in &states {
+            if position == line.len() || cell.is_empty() {
+                continue;
+            }
+            let remaining = line.len() - position;
+            for start in 0..cell.len() {
+                let leading = start > 0;
+                if leading && consumed > 0 && !previous_partial {
+                    continue;
+                }
+                for length in 1..=remaining.min(cell.len() - start) {
+                    if cell[start..start + length] != line[position..position + length] {
+                        break;
+                    }
+                    let trailing = start + length < cell.len();
+                    let whole = !leading && !trailing;
+                    next.push((position + length, !whole, consumed + 1));
+                }
+            }
+        }
+        states = next;
+    }
+    states
+        .iter()
+        .any(|&(position, _, consumed)| position == line.len() && consumed >= 2)
 }
 
 /// A maximal run of letters or of digits with the separator that precedes it.

@@ -217,11 +217,9 @@ fn a_label_over_a_letter_spaced_word_does_not_cut_it() {
 
 #[test]
 fn a_cached_form_cuts_around_the_same_ink_as_its_first_read() {
-    // "+0.018Re" without the two spaces of the page is how main spaces a Form XObject: it prints
-    // "+0" there for the bytes that give "+ 0" on the page. ~keep
     let content = format!("BT /F1 1 Tf 10 0 0 10 378 395 Tm (D =) Tj {DIGITS} {POINTS} ET");
     let [cold, warm] = extract_from_a_shared_form(content.as_bytes());
-    assert_eq!(cold.trim(), "D = 0.0044 +0.018Re");
+    assert_eq!(cold.trim(), "D = 0.0044 + 0.018 Re");
     assert_eq!(warm, cold);
 }
 

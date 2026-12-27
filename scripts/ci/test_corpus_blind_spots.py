@@ -150,7 +150,7 @@ class ScanTests(BlindSpots):
         code, text = self.lose("Account", page)
         assert (code, f"UNCONFIRMED {SCAN} reading=none" in text) == (0, True), text
 
-    def test_should_pass_a_scan_that_tesseract_cannot_read(self) -> None:
+    def test_should_pass_a_scan_on_which_tesseract_finds_no_word(self) -> None:
         (self.root / f"{SCAN}.ocr").unlink()
         self.reads(SCAN, LINES[:-1])
         code, text, data = self.night()
@@ -206,14 +206,14 @@ class ScanTests(BlindSpots):
         (argv,), _ = run.call_args
         assert argv[-2:] == ["-c", "tessedit_create_tsv=1"]
 
-    def test_should_give_no_words_when_tesseract_fails_or_times_out(self) -> None:
+    def test_should_give_no_reading_when_tesseract_fails_or_times_out(self) -> None:
         for failure in (subprocess.TimeoutExpired("tesseract", 1), FileNotFoundError("tesseract")):
             with self.subTest(failure=failure), mock.patch.object(CORPUS.subprocess, "run", side_effect=failure):
-                assert CORPUS.scan_page(Path("a.png")) == ""
+                assert CORPUS.scan_page(Path("a.png")) is None
 
-    def test_should_give_no_words_when_tesseract_prints_a_table_and_exits_with_an_error(self) -> None:
+    def test_should_give_no_reading_when_tesseract_prints_a_table_and_exits_with_an_error(self) -> None:
         table = "\t".join(["5", *"1111", "1", *"0000", "96", "Account"]).encode()
-        for code, want in ((0, "Account"), (1, "")):
+        for code, want in ((0, "Account"), (1, None)):
             reply = subprocess.CompletedProcess(["tesseract"], code, table, b"")
             with self.subTest(code=code), mock.patch.object(CORPUS.subprocess, "run", return_value=reply):
                 assert CORPUS.scan_page(Path("a.png")) == want
@@ -270,6 +270,66 @@ class NumberTests(BlindSpots):
         self.reads(TEXT, LINES)
         self.night(commit=FLOW.H3)
         assert self.issue(number)["state"] == "closed"
+
+    def test_should_keep_the_issue_open_when_a_lost_number_comes_back_without_its_sign(self) -> None:
+        self.reads(TEXT, [LINES[0].replace("-1125.40 ", ""), *LINES[1:]])
+        self.night()
+        number = self.one_group()
+        assert self.cli(self.ref, "--noise-passes", "1")[0] == 0
+        (self.ref / "commit.txt").write_text(FLOW.NEWER_REF + "\n")
+        self.reads(TEXT, [LINES[0].replace("-", ""), *LINES[1:]])
+        self.night(commit=FLOW.H2)
+        assert self.issue(number)["state"] == "open"
+        self.reads(TEXT, LINES)
+        self.night(commit=FLOW.H3)
+        assert self.issue(number)["state"] == "closed"
+
+    def test_should_keep_the_issue_open_until_every_copy_of_a_number_has_its_sign(self) -> None:
+        tail = "\n" + "\n".join(LINES)
+        whole = f"amount -5.40 and -5.40 euro{tail}"
+        self.stage({"b/signs.txt": (whole, f"amount and 5.40 euro{tail}", whole)})
+        self.night()
+        number = self.one_group()
+        assert self.cli(self.ref, "--noise-passes", "1")[0] == 0
+        (self.ref / "commit.txt").write_text(FLOW.NEWER_REF + "\n")
+        for text, commit, state in (
+            (f"amount -5.40 and 5.40 euro{tail}", FLOW.H2, "open"),
+            (whole, FLOW.H3, "closed"),
+        ):
+            self.read_as("b/signs.txt", text)
+            self.night(commit=commit)
+            assert self.issue(number)["state"] == state
+
+    def test_should_ask_for_no_more_copies_of_a_number_than_the_reading_holds(self) -> None:
+        tail = "\n" + "\n".join(LINES)
+        whole = f"amount -5.40 and -5.40 and -5.40 euro{tail}"
+        true = f"amount -5.40 and -5.40 euro{tail}"
+        self.stage({"b/signs.txt": (whole, f"amount 5.40 euro{tail}", true)})
+        _, _, data = self.night()
+        assert ["-5.40", 2, 0] in self.rows(data)["b/signs.txt"]["back_at"]
+        number = self.one_group()
+        assert self.cli(self.ref, "--noise-passes", "1")[0] == 0
+        (self.ref / "commit.txt").write_text(FLOW.NEWER_REF + "\n")
+        for text, commit, state in (
+            (f"amount -5.40 and 5.40 euro{tail}", FLOW.H2, "open"),
+            (true, FLOW.H3, "closed"),
+        ):
+            self.read_as("b/signs.txt", text)
+            self.night(commit=commit)
+            assert self.issue(number)["state"] == state
+
+    def test_should_give_the_target_of_a_word_that_the_row_does_not_print(self) -> None:
+        words = {f"word{n}": 1 for n in range(CORPUS.WORDS_PER_ROW + 1)}
+        targets = {w: (1, 0) for w in (*words, "-5.40")}
+        row = CORPUS.regression_row(TEXT, {TEXT: {"mime": "text/plain", "words": 99}}, None, "lost", words, targets)
+        assert (len(row["real_words"]), row["real_distinct"]) == (CORPUS.WORDS_PER_ROW, len(words))
+        assert {t[0] for t in CORPUS.back_of([row])[TEXT]} == set(targets)
+
+    def test_should_give_the_target_of_every_number_beside_the_words(self) -> None:
+        numbers = {f"-{n}.5": (1, 0) for n in range(CORPUS.WORDS_PER_ROW + 1)}
+        ref = {TEXT: {"mime": "text/plain", "words": 9}}
+        row = CORPUS.regression_row(TEXT, ref, None, "lost", {"word": 1}, {"word": (1, 0), **numbers})
+        assert {t[0] for t in CORPUS.back_of([row])[TEXT]} == {"word", *numbers}
 
     def test_should_count_a_number_once_when_its_digits_are_lost_too(self) -> None:
         self.reads(TEXT, [LINES[0].replace("-1125.40 ", ""), *LINES[1:]])
@@ -467,6 +527,28 @@ class RepeatTests(BlindSpots):
                 assert self.issue(number)["state"] == "open"
                 assert "1 document prints text twice." in body, body
 
+    def test_should_not_close_a_repeat_of_a_scan_that_tesseract_cannot_read_that_night(self) -> None:
+        self.reads(SCAN, LINES + LINES[6:])
+        assert self.night()[0] == 1
+        number = self.one_group()
+        self.put(f"{SCAN}.fail", "")
+        code, text, data = self.night(commit=FLOW.H2)
+        assert (code, SCAN in data["ok"], self.issue(number)["state"]) == (0, False, "open"), text
+        (self.root / f"{SCAN}.fail").unlink()
+        self.reads(SCAN, LINES)
+        self.night(commit=FLOW.H3)
+        assert self.issue(number)["state"] == "closed"
+
+    def test_should_say_that_the_repeat_of_a_scan_is_open_when_a_page_fails(self) -> None:
+        env = ScanTests.scanned_pdf(self)
+        self.reads("b/two.pdf", LINES[1:] + LINES[7:])
+        for failing, want in ((False, None), (True, True)):
+            if failing:
+                (Path(env["FAKE_TESSERACT_PAGES"]) / "page-2.pgm.fail").write_text("")
+            _, text, data = self.night(env=env)
+            row = self.rows(data)["b/two.pdf"]
+            assert (row["kind"], row.get("repeat_open")) == ("lost", want), text
+
     def test_should_report_a_repeat_of_a_document_that_lost_words_before(self) -> None:
         self.reads(TEXT, LINES[:-1])
         self.night()
@@ -530,6 +612,16 @@ class RepeatIssueTests(FLOW.Base):
         text = self.change(before, [FLOW.lost(self.A, 1)], ok=[self.B])
         assert "- `b.epub` (printed its text twice before)" in text, text
 
+    def test_should_say_that_it_could_not_read_it(self) -> None:
+        fails = FLOW.row(self.A, kind="fails")
+        text = self.change([self.twice(self.A)], [fails])
+        assert "finds 1 document that it could not read.**" in text, text
+
+    def test_should_say_that_it_could_not_read_it_next_to_a_loss(self) -> None:
+        fails = FLOW.row(self.A, kind="fails")
+        text = self.change([self.twice(self.A), FLOW.lost(self.B, 2)], [fails, FLOW.lost(self.B, 2)])
+        assert ", and 1 document that it could not read.**" in text, text
+
     def test_should_not_take_it_for_a_failed_read(self) -> None:
         before = [FLOW.lost(self.A, 2), FLOW.lost(self.B, 2)]
         text = self.change(before, [FLOW.lost(self.A, 2), self.twice(self.B)])
@@ -550,6 +642,38 @@ class RepeatIssueTests(FLOW.Base):
         assert "### No longer prints its text twice: 1 document\n\n- `a.epub` (2)" in text, text
         assert "prints" not in self.issue(self.group_of())["body"]
 
+    def test_should_say_once_that_a_repeat_ended_when_the_count_changes_too(self) -> None:
+        both = {**FLOW.lost(self.A, 2), "twice": True}
+        cases = {
+            "worse": (both, 4, "### Worse: 1 document"),
+            "better": (both, 1, "### Better, but words are still lost: 1 document"),
+            "the repeat alone before": (self.twice(self.A), 3, ""),
+            "the same count": (both, 2, ""),
+        }
+        for case, (before, now, section) in cases.items():
+            with self.subTest(case=case):
+                self.seed(issues={}, parents={})
+                self.log_path.write_text("")
+                text = self.change([before], [FLOW.lost(self.A, now)])
+                line = f"### No longer prints its text twice: 1 document\n\n- `a.epub` ({now})"
+                assert (text.count(line), section in text) == (1, True), text
+                assert text.count("`a.epub`") == (1 if case == "the same count" else 2), text
+
+    def test_should_keep_a_repeat_while_a_run_cannot_say_whether_it_is_gone(self) -> None:
+        loss = {**FLOW.lost(self.A, 2), "repeat_open": True}
+        for before, twice in (
+            ({**FLOW.lost(self.A, 2), "twice": True}, [self.A]),
+            (self.twice(self.A), [self.A]),
+            (FLOW.lost(self.A, 2), []),
+        ):
+            with self.subTest(before=before["kind"], twice=twice):
+                self.seed(issues={}, parents={})
+                self.ok(FLOW.part([before]))
+                self.ok(FLOW.part([loss]), commit=FLOW.H2)
+                issue = self.issue(self.group_of())
+                assert CORPUS.decode_state(issue["body"])["twice"] == twice
+                assert ("prints text twice" in issue["body"]) == bool(twice), issue["body"]
+
     def rebaseline_after(self, *unread: dict) -> str:
         """The state of the issue when a document that loses words and prints its text twice is not read in the second
         night, and a new reference then finds every lost word again.
@@ -566,6 +690,23 @@ class RepeatIssueTests(FLOW.Base):
 
     def test_should_keep_the_repeat_beside_a_loss_through_a_run_without_the_document(self) -> None:
         assert self.rebaseline_after() == "open"
+
+    def test_should_keep_a_repeat_with_no_loss_through_a_failed_read(self) -> None:
+        self.ok(FLOW.part([self.twice(self.B)]))
+        self.ok(FLOW.part([FLOW.row(self.B, kind="fails")]), commit=FLOW.H2)
+        issue = self.issue(self.group_of())
+        state = CORPUS.decode_state(issue["body"])
+        assert (state["docs"], state["unread"]) == ({self.B: "repeated"}, {self.B: "fails"})
+        assert "prints text twice" not in issue["body"].split("\n\n")[0], issue["body"]
+        self.ok(FLOW.part([], ok=[self.B], ref=FLOW.NEWER_REF, _words={self.B: {"alpha": 9}}), commit=FLOW.H3)
+        assert self.issue(self.group_of())["state"] == "open"
+
+    def test_should_close_a_repeat_that_is_gone_after_a_failed_read(self) -> None:
+        self.ok(FLOW.part([self.twice(self.B)]))
+        number = self.group_of()
+        self.ok(FLOW.part([FLOW.row(self.B, kind="fails")]), commit=FLOW.H2)
+        self.ok(FLOW.part([], ok=[self.B]), commit=FLOW.H3)
+        assert self.issue(number)["state"] == "closed"
 
     def test_should_count_an_unread_document_beside_one_with_both_faults(self) -> None:
         both = {**FLOW.lost(self.A, 2), "twice": True}
