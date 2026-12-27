@@ -965,6 +965,21 @@ fn test_extractor_prepare_for_span_extraction() {
     );
 }
 
+/// The glyph centres kept for the form clip do not outlive the extraction they were set in.
+#[test]
+fn each_span_extraction_starts_without_glyph_centres() {
+    let mut extractor = TextExtractor::new();
+    let centre = (7, Point { x: 1.0, y: 2.0 });
+
+    extractor.span_centres.push(centre);
+    extractor.prepare_for_span_extraction();
+    assert!(extractor.span_centres.is_empty(), "prepared for extraction");
+
+    extractor.span_centres.push(centre);
+    extractor.extract_text_spans(b"BT ET").unwrap();
+    assert!(extractor.span_centres.is_empty(), "a second stream");
+}
+
 #[test]
 fn span_key_tells_two_spans_apart_that_differ_only_in_y() {
     // A cached form replays spans with the sequence numbers of an earlier extraction, so a later

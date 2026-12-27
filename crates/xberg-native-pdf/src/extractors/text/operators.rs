@@ -827,7 +827,7 @@ impl<'doc> TextExtractor<'doc> {
                     };
                     let advance = -offset / 1000.0 * state.font_size * scale;
                     if measure_replacement && let Some(buffer) = replacement.as_mut().or(self.tj_span_buffer.as_mut()) {
-                        buffer.add_width(advance);
+                        buffer.add_offset_width(advance);
                     }
                 }
             }
@@ -964,7 +964,14 @@ impl<'doc> TextExtractor<'doc> {
                 .char_drop_regions()
                 .is_some_and(|painted| !painted.iter().any(|region| region.intersects(&space_char.bbox)));
         if !unpainted_white {
-            self.push_char(space_char);
+            let centre = xobjects::glyph_box_centre(
+                pos,
+                &final_matrix,
+                tx * final_matrix.advance_scale(),
+                effective_font_size,
+                self.state_stack.current().text_wmode,
+            );
+            self.push_char(space_char, centre);
         }
     }
 

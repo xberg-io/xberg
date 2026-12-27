@@ -20,7 +20,7 @@ fn space_span_after_a_turned_run_is_as_high_as_the_run() {
     extractor
         .run_content_stream(format!("BT /F1 1 Tf {TURNED_270}").as_bytes())
         .unwrap();
-    extractor.insert_space_as_span(true).unwrap();
+    extractor.insert_space_as_span(true, 0.25).unwrap();
     let space = extractor.spans.last().expect("space span");
     assert_eq!(space.text, " ");
     assert!(
@@ -165,7 +165,7 @@ fn space_span_after_a_split_turned_and_flipped_matrix_keeps_the_rendered_frame()
     extractor
         .run_content_stream(b"q 0 1 1 0 300 60 cm BT /F1 10 Tf 1 0 0 -1 0 0 Tm")
         .unwrap();
-    extractor.insert_space_as_span(true).unwrap();
+    extractor.insert_space_as_span(true, 0.0).unwrap();
     let space = extractor.spans.last().expect("space span");
     assert_eq!(space.text, " ");
     assert_eq!(space.rotation_degrees, 90.0);
@@ -182,7 +182,7 @@ fn space_span_after_a_turned_tm_under_swapped_ctm_keeps_its_mirror_and_rotation(
     extractor
         .run_content_stream(b"q 0 1 1 0 300 60 cm BT /F1 10 Tf 0 1 -1 0 0 0 Tm")
         .unwrap();
-    extractor.insert_space_as_span(true).unwrap();
+    extractor.insert_space_as_span(true, 0.0).unwrap();
     let space = extractor.spans.last().expect("space span");
     assert_eq!(space.rotation_degrees, 0.0);
     assert!(
@@ -231,4 +231,22 @@ fn word_gap_space_under_a_split_turned_and_flipped_matrix_carries_the_rendered_f
     let matrix = gap.matrix.expect("composed gap matrix");
     assert!(matrix[0].abs() < 1e-4 && (matrix[1] - 1.0).abs() < 1e-4, "{matrix:?}");
     assert!((matrix[2] + 1.0).abs() < 1e-4 && matrix[3].abs() < 1e-4, "{matrix:?}");
+}
+
+/// A matrix that gives the glyphs no extent leaves the centre of their box at the pen.
+#[test]
+fn the_centre_of_a_glyph_box_without_extent_is_the_pen() {
+    let flat = Matrix {
+        a: 0.0,
+        b: 0.0,
+        c: 0.0,
+        d: 0.0,
+        e: 100.0,
+        f: 50.0,
+    };
+    let pen = Point { x: 100.0, y: 50.0 };
+    for wmode in [0, 1] {
+        let centre = xobjects::glyph_box_centre(pen, &flat, 18.0, 10.0, wmode);
+        assert_eq!((centre.x, centre.y), (100.0, 50.0), "writing mode {wmode}");
+    }
 }
