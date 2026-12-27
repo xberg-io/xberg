@@ -545,15 +545,17 @@ impl PageOcrContext<'_> {
             } else {
                 None
             };
-            super::layer_token_recovery::recover_page(
+            if let Some(plan) = super::layer_token_recovery::plan_page(
                 pdf,
                 document_page_idx,
-                &mut ocr_result,
+                &ocr_result,
                 page_ocr_hints
                     .as_ref()
                     .and_then(|hints| hints.decision_layer(document_page_number)),
                 super::native_word_coverage::InkProofLimits { ..limits },
-            );
+            ) {
+                plan.apply(&mut ocr_result, limits.cancelled);
+            }
             if let Some((additions, leading)) = additions {
                 let before = ocr_result.content.len();
                 if let Some(rows) = super::layer_token_recovery::apply_minority_khmer(

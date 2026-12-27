@@ -4990,7 +4990,7 @@ impl MixedOcrContext<'_> {
             && !self.native_words_covered_pages.contains(&page_number)
             && !self.native_ink_owned_pages.contains(&page_number)
         {
-            super::layer_token_recovery::recover_page(
+            if let Some(plan) = super::layer_token_recovery::plan_page(
                 &self.render_doc,
                 page_idx,
                 extraction_result,
@@ -4999,7 +4999,9 @@ impl MixedOcrContext<'_> {
                     .and_then(|layers| layers.get(&page_number))
                     .map(String::as_str),
                 super::native_word_coverage::InkProofLimits { ..limits },
-            );
+            ) {
+                plan.apply(extraction_result, limits.cancelled);
+            }
         }
         if let Some((additions, leading)) = khmer
             && let Some(rows) = super::layer_token_recovery::apply_minority_khmer(
