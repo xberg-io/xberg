@@ -1093,11 +1093,23 @@ fn structured_native_output_keeps_its_build_specific_table_injection() {
         &Default::default(),
     );
 
-    assert_eq!(selected.doc.tables.len(), 1);
-    let injected = selected
+    let [stored] = selected.doc.tables.as_slice() else {
+        panic!("expected one stored table");
+    };
+    assert_eq!(stored.cells, [["table text missing from the document"]]);
+    assert_eq!(stored.page_number, 1);
+    let table_indices: Vec<_> = selected
         .doc
         .elements
         .iter()
-        .any(|element| matches!(element.kind, crate::types::internal::ElementKind::Table { .. }));
-    assert_eq!(injected, !cfg!(feature = "ocr-pipeline"));
+        .filter_map(|element| match element.kind {
+            crate::types::internal::ElementKind::Table { table_index } => Some(table_index),
+            _ => None,
+        })
+        .collect();
+    if cfg!(feature = "ocr-pipeline") {
+        assert!(table_indices.is_empty());
+    } else {
+        assert_eq!(table_indices, [0]);
+    }
 }
