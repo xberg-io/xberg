@@ -268,7 +268,7 @@ impl DocOrientationDetector {
         self.detect_with_security_limits(image, &crate::extractors::security::SecurityLimits::default())
     }
 
-    fn detect_with_security_limits(
+    pub(crate) fn detect_with_security_limits(
         &self,
         image: &RgbImage,
         security_limits: &crate::extractors::security::SecurityLimits,

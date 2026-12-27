@@ -1465,6 +1465,7 @@ impl PaddleOcrBackend {
         image: Arc<image::RgbImage>,
         context: Arc<PaddleModelContext>,
         acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
+        security_limits: crate::extractors::security::SecurityLimits,
     ) -> Result<(RotationOutcome, Arc<image::RgbImage>)> {
         run_orientation_blocking(move || {
             let detector_cell = context
@@ -1490,7 +1491,7 @@ impl PaddleOcrBackend {
                 ))
             })?;
 
-            let orientation = detector.detect(&image)?;
+            let orientation = detector.detect_with_security_limits(&image, &security_limits)?;
             tracing::debug!(
                 degrees = orientation.degrees,
                 confidence = orientation.confidence,
@@ -2349,7 +2350,14 @@ impl PaddleOcrBackend {
             let decoded_image = Self::decode_for_orientation(input.clone(), security_limits.clone()).await?;
             let decoded_width = decoded_image.width();
             let decoded_height = decoded_image.height();
-            match Self::detect_and_rotate(decoded_image, Arc::clone(&model_context), effective_accel.clone()).await {
+            match Self::detect_and_rotate(
+                decoded_image,
+                Arc::clone(&model_context),
+                effective_accel.clone(),
+                security_limits.clone(),
+            )
+            .await
+            {
                 Ok((outcome, corrected)) => {
                     rotation_outcome = Some(outcome);
                     page = Some(PageInput::Decoded(corrected));
