@@ -71,6 +71,7 @@ pub(super) async fn route_auto_fallback(
     let flagged = [
         &route.outlined_ocr_pages.sparse_body[..],
         &route.outlined_ocr_pages.margin_only,
+        &route.outlined_ocr_pages.long_hidden_layer,
     ]
     .concat();
     let (decision, thresholds) = independent_gate_decision(route, &native_text, scope);
@@ -1385,7 +1386,8 @@ struct HiddenLayerJudgement {
 
 /// Lets the hidden-layer probe judge the pages whose text layer paints nothing before the band rule reads
 /// them. A page whose layer the probe completes or replaces leaves the margin-only list; the band rule
-/// reads the others: a font the probe cannot audit, or a layer that holds words the read lacks. A page
+/// reads the others: a font the probe cannot audit, or a layer that holds words the read lacks. A long
+/// hidden layer is judged only here, so the probe leaves it native when it does not replace it. A page
 /// that the quality gate sends to OCR is not probed: the fallback reads it. ~keep
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 async fn judge_hidden_layers_first(
@@ -1394,6 +1396,9 @@ async fn judge_hidden_layers_first(
     decision: &ocr::OcrFallbackDecision,
 ) -> Result<HiddenLayerJudgement> {
     let mut judged = std::mem::take(&mut route.outlined_ocr_pages.hidden_layer);
+    judged.extend(std::mem::take(&mut route.outlined_ocr_pages.long_hidden_layer));
+    judged.sort_unstable();
+    judged.dedup();
     judged.retain(|&page| !gate_reads_page(decision, page));
     let added = &route.outlined_ocr_pages.uncovered;
     let added: Vec<u32> = judged.iter().copied().filter(|page| added.contains(page)).collect();

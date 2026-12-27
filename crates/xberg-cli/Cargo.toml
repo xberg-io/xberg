@@ -138,6 +138,9 @@ layout-detection = ["cli-base", "xberg/layout-detection"]
 chunking-tokenizers = ["cli-base", "xberg/chunking-tokenizers"]
 html = ["cli-base", "xberg/html"]
 url-ingestion = ["cli-base", "url-surface", "xberg/url-ingestion"]
+# Browser rendering for URL ingestion (#5337). Not in `all`: only the Core and Full images enable it.
+# It bundles no browser: `url.crawl.browser.endpoint` names an external one. ~keep
+url-ingestion-browser = ["url-ingestion", "xberg/url-ingestion-browser"]
 liter-llm = ["cli-base", "ocr-surface", "xberg/liter-llm"]
 # Page classification (issue #1298): pulls only `xberg/classification` (which
 # depends on the already-enabled `liter-llm` HTTP path, no ORT/model deps), so

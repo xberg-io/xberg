@@ -50,6 +50,13 @@ pub struct NativeTextStats {
     /// Lost-glyph markers that fill an entire multi-character word, such as unreadable table
     /// cells, rather than markers embedded in a word with readable characters. ~keep
     pub whole_word_garbage_char_count: usize,
+    /// Markers in uncorroborated whole-token runs such as contents dot leaders: decoration, not
+    /// missing words, so they do not count toward the unreadable share. ~keep
+    pub decorative_garbage_char_count: usize,
+    /// Runs of decorative markers. ~keep
+    pub decorative_garbage_run_count: usize,
+    /// Words that hold lost-glyph markers beside readable letters or digits. ~keep
+    pub broken_word_count: usize,
     /// Fraction of whitespace-delimited words that are 1-2 characters (0.0-1.0).
     /// High values indicate fragmented/garbled text extraction.
     pub fragmented_word_ratio: f64,
@@ -140,64 +147,228 @@ pub(crate) fn evaluate_ocr_skip_gate(
         OcrGateOutcome::UseNative
     }
 }
-/// Count the single-marker runs, lost-glyph markers and readable letters or digits in one word. ~keep
+/// Whether a marker run at a word edge is a sign touching the word: a bullet before a capitalized
+/// word or a degree sign after a number. A lost letter at a word edge, such as `\u{FFFD}quiet` or
+/// `quie\u{FFFD}`, is content. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn word_marker_stats(word: &str) -> (usize, usize, bool) {
+fn edge_run_is_decoration(chars: &[char], start: usize, end: usize) -> bool {
+    if start == 0 && end < chars.len() {
+        return chars[end].is_uppercase();
+    }
+    if end == chars.len() && start > 0 {
+        return chars[start - 1].is_ascii_digit();
+    }
+    false
+}
+/// Count lost-glyph markers and marker runs in one word, whether it has readable letters or
+/// digits, and the content single-marker runs and content markers outside decorative word edges. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn word_marker_stats(word: &str) -> (usize, usize, bool, usize, bool) {
+    let chars: Vec<char> = word.chars().collect();
     let mut run = 0usize;
-    let mut singles = 0usize;
     let mut markers = 0usize;
+    let mut runs = 0usize;
     let mut readable = false;
-    for ch in word.chars() {
+    let mut content_singles = 0usize;
+    let mut content_markers = false;
+    for (at, &ch) in chars.iter().enumerate() {
         if super::super::unmapped_glyphs::is_lost_glyph(ch) {
+            if run == 0 {
+                runs += 1;
+            }
             run += 1;
             markers += 1;
         } else {
             readable |= ch.is_alphanumeric();
-            if run == 1 {
-                singles += 1;
+            if run > 0 && !edge_run_is_decoration(&chars, at - run, at) {
+                content_markers = true;
+                if run == 1 {
+                    content_singles += 1;
+                }
             }
             run = 0;
         }
     }
-    if run == 1 {
-        singles += 1;
+    if run > 0 && !edge_run_is_decoration(&chars, chars.len() - run, chars.len()) {
+        content_markers = true;
+        if run == 1 {
+            content_singles += 1;
+        }
     }
-    (singles, markers, readable)
+    (markers, runs, readable, content_singles, content_markers)
 }
 
-/// Count lost-glyph markers that isolate a readable word and those that fill a whole word.
+/// Whether a token is a whole number such as a table count or page number. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn is_digit_token(word: &str) -> bool {
+    !word.is_empty() && word.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Whether a clean line is a table header that names a numeric column at an edge: every word
+/// starts uppercase and holds no digit, and the edge word names a count-like column. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn header_names_numeric_column(words: &[&str], edge: usize) -> bool {
+    let Some(label) = words.get(edge) else {
+        return false;
+    };
+    let label = label.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let named = matches!(
+        label.as_str(),
+        "count"
+            | "counts"
+            | "total"
+            | "totals"
+            | "quantity"
+            | "qty"
+            | "amount"
+            | "number"
+            | "no"
+            | "value"
+            | "values"
+            | "score"
+            | "units"
+    );
+    named
+        && words.iter().all(|word| {
+            !word.chars().any(char::is_numeric)
+                && word.chars().any(char::is_alphabetic)
+                && word.chars().next().is_some_and(char::is_uppercase)
+        })
+}
+
+/// Evidence for the edge columns of a page where clean lines carry a value a lost marker at the
+/// same edge stands for. A table count column is numeric at its edge; variable-length item names
+/// do not change the edge column, so rows need not share a token count. A header naming a numeric
+/// column covers a table whose values are all lost. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+struct EdgeColumns<'a> {
+    leading_numeric: bool,
+    trailing_numeric: bool,
+    headers: Vec<Vec<&'a str>>,
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+impl<'a> EdgeColumns<'a> {
+    fn of(lines: &[Vec<&'a str>]) -> Self {
+        let mut leading_numeric = false;
+        let mut trailing_numeric = false;
+        let mut headers = Vec::new();
+        for words in lines {
+            if words
+                .iter()
+                .any(|word| word.chars().any(super::super::unmapped_glyphs::is_lost_glyph))
+            {
+                continue;
+            }
+            if words.len() >= 2 {
+                leading_numeric |= is_digit_token(words[0]);
+                trailing_numeric |= is_digit_token(words[words.len() - 1]);
+            }
+            if words.len() >= 2
+                && words.iter().all(|word| {
+                    !word.chars().any(char::is_numeric)
+                        && word.chars().any(char::is_alphabetic)
+                        && word.chars().next().is_some_and(char::is_uppercase)
+                })
+            {
+                headers.push(words.clone());
+            }
+        }
+        Self {
+            leading_numeric,
+            trailing_numeric,
+            headers,
+        }
+    }
+
+    fn corroborates(&self, line: &[&str], edge: usize) -> bool {
+        let numeric = if edge == 0 {
+            self.leading_numeric
+        } else {
+            self.trailing_numeric
+        };
+        numeric
+            || self
+                .headers
+                .iter()
+                .any(|header| header.len() == line.len() && header_names_numeric_column(header, edge))
+    }
+}
+
+/// Count lost-glyph markers that isolate a readable word, those that fill a whole word,
+/// readable words that carry lost glyphs, and uncorroborated whole-token markers that are
+/// decoration.
 ///
 /// A standalone type-0 marker at the edge of a line with readable text is an unreadable bullet or
-/// tick; one between words of such a line, a lost symbol glyph, or one on a marker-only row is a
-/// lost glyph in the text. A punctuated token with no readable letters or digits is a whole word. ~keep
+/// tick unless the edge is a numeric table column; one between words of such a line, a lost
+/// symbol glyph, or one on a marker-only row is a lost glyph in the text. A punctuated token with
+/// no readable letters or digits is a whole word. A bare whole-token marker run between a word and
+/// a final page number is a contents dot leader, decoration rather than a lost word. ~keep
+/// Whether a bare marker run between a readable word and the row's final number is a contents dot
+/// leader rather than a lost table cell. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn word_garbage_counts(text: &str) -> (usize, usize) {
+fn is_contents_dot_leader(words: &[&str], index: usize, line_readable: bool, markers: usize) -> bool {
+    line_readable
+        && index > 0
+        && index + 2 == words.len()
+        && markers >= MIN_DOT_LEADER_MARKERS
+        && words[index - 1].chars().any(char::is_alphanumeric)
+        && is_digit_token(words[index + 1])
+        && words[index].chars().all(super::super::unmapped_glyphs::is_lost_glyph)
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn word_garbage_counts(text: &str) -> (usize, usize, usize, usize, usize) {
+    let lines: Vec<Vec<&str>> = text.lines().map(|line| line.split_whitespace().collect()).collect();
+    let columns = EdgeColumns::of(&lines);
     let mut isolated = 0usize;
     let mut whole_word = 0usize;
-    for line in text.lines() {
-        let line_readable = line.chars().any(char::is_alphanumeric);
-        let words: Vec<&str> = line.split_whitespace().collect();
+    let mut broken_words = 0usize;
+    let mut decorative = 0usize;
+    let mut decorative_runs = 0usize;
+    for words in &lines {
+        let line_readable = words.iter().any(|word| word.chars().any(char::is_alphanumeric));
+        let shape = words.len();
         for (index, word) in words.iter().enumerate() {
-            let (singles, markers, readable) = word_marker_stats(word);
+            let (markers, runs, readable, content_singles, content_markers) = word_marker_stats(word);
             if markers == 0 {
                 continue;
             }
             if readable {
-                isolated += singles;
+                if content_markers {
+                    isolated += content_singles;
+                    broken_words += 1;
+                }
             } else if markers >= 2 {
-                whole_word += markers;
-            } else if !line_readable
-                || (index > 0 && index + 1 < words.len())
-                || word.chars().count() > 1
-                || word
-                    .chars()
-                    .all(|c| c == super::super::unmapped_glyphs::LOST_SYMBOL_GLYPH_MARKER)
-            {
-                isolated += 1;
+                if is_contents_dot_leader(words, index, line_readable, markers) {
+                    decorative += markers;
+                    decorative_runs += runs;
+                } else {
+                    whole_word += markers;
+                }
+            } else {
+                let edge = if index == 0 {
+                    Some(0)
+                } else if index + 1 == shape {
+                    Some(shape - 1)
+                } else {
+                    None
+                };
+                let edge_content = edge.is_some_and(|edge| columns.corroborates(words, edge));
+                if !line_readable
+                    || edge.is_none()
+                    || edge_content
+                    || word.chars().count() > 1
+                    || word
+                        .chars()
+                        .all(|c| c == super::super::unmapped_glyphs::LOST_SYMBOL_GLYPH_MARKER)
+                {
+                    isolated += 1;
+                }
             }
         }
     }
-    (isolated, whole_word)
+    (isolated, whole_word, broken_words, decorative, decorative_runs)
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -230,7 +401,14 @@ impl NativeTextStats {
                 }
             }
         }
-        let (isolated_garbage_char_count, whole_word_garbage_char_count) = word_garbage_counts(text);
+        let (
+            isolated_garbage_char_count,
+            whole_word_garbage_char_count,
+            broken_word_count,
+            decorative_garbage_char_count,
+            decorative_garbage_run_count,
+        ) = word_garbage_counts(text);
+        let undecodable_count = undecodable_count.saturating_sub(decorative_garbage_char_count);
 
         let undecodable_ratio = if non_whitespace == 0 {
             0.0
@@ -302,6 +480,9 @@ impl NativeTextStats {
             isolated_garbage_char_count,
             garbage_run_count,
             whole_word_garbage_char_count,
+            decorative_garbage_char_count,
+            decorative_garbage_run_count,
+            broken_word_count,
             fragmented_word_ratio,
             consecutive_repeat_ratio,
             avg_word_length,
@@ -334,18 +515,28 @@ pub(crate) fn evaluate_native_text_for_ocr(
 /// of the page's non-whitespace text; one unreadable picture label over long prose stays native. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 const MIN_ONE_RUN_GARBAGE_PERCENT: usize = 1;
-/// Unreadable whole words are missing content, not picture noise, even when they are a small share
-/// of a short page; one lost word in long prose stays native. ~keep
+/// Unreadable whole words are missing content, not picture noise, when they cover a noticeable
+/// share of a short page; one lost word or a contents dot leader in long prose stays native. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-const MIN_WHOLE_WORD_GARBAGE_PERCENT: usize = 1;
+const MIN_WHOLE_WORD_GARBAGE_PERCENT: usize = 5;
+/// A page with losses inside this share of its words is too damaged to keep native text. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+const MIN_BROKEN_WORD_PERCENT: usize = 1;
+/// A single damaged word is covered by the isolated, run and whole-word rules; the share rule
+/// needs at least two so a marker run outside the page boundaries does not trip it. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+const MIN_BROKEN_WORD_COUNT: usize = 2;
+/// A contents dot leader is a long run of missing dots, not a short table cell whose word is lost. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+const MIN_DOT_LEADER_MARKERS: usize = 8;
 
 /// Whether the page's lost-glyph markers make the text layer too broken to trust.
 ///
 /// A stray marker or two on readable text is not a broken layer: the absolute count fails a
 /// page when unreadable characters are at least a fifth of its non-whitespace text, when most
-/// losses are isolated single glyphs (a broken text layer), when whole words are unreadable, or
-/// when one run still covers a noticeable share. Long runs spread over a readable page, such as
-/// tiny text in pictures, stay native. ~keep
+/// losses are isolated single glyphs (a broken text layer), when whole words are unreadable, when
+/// losses sit inside a noticeable share of words, or when one run still covers a noticeable
+/// share. Long runs spread over a readable page, such as tiny text in pictures, stay native. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn has_excessive_garbage(
     stats: &NativeTextStats,
@@ -353,21 +544,30 @@ fn has_excessive_garbage(
     apply_absolute_garbage_threshold: bool,
 ) -> bool {
     let min_garbage = thresholds.min_garbage_chars;
-    let isolated_losses = stats.garbage_char_count > 0
-        && stats.isolated_garbage_char_count > min_garbage
-        && stats.isolated_garbage_char_count.saturating_mul(2) >= stats.garbage_char_count;
-    let one_run = stats.garbage_run_count == 1
-        && stats.garbage_char_count > min_garbage
-        && stats.garbage_char_count.saturating_mul(100) >= stats.non_whitespace * MIN_ONE_RUN_GARBAGE_PERCENT;
-    let whole_word_losses = stats.whole_word_garbage_char_count > min_garbage
+    let counted = stats
+        .garbage_char_count
+        .saturating_sub(stats.decorative_garbage_char_count);
+    let counted_runs = stats
+        .garbage_run_count
+        .saturating_sub(stats.decorative_garbage_run_count);
+    let isolated_losses = counted > 0
+        && stats.isolated_garbage_char_count >= min_garbage
+        && stats.isolated_garbage_char_count.saturating_mul(2) >= counted;
+    let one_run = counted_runs == 1
+        && counted >= min_garbage
+        && counted.saturating_mul(100) >= stats.non_whitespace * MIN_ONE_RUN_GARBAGE_PERCENT;
+    let whole_word_losses = stats.whole_word_garbage_char_count >= min_garbage
         && stats.whole_word_garbage_char_count.saturating_mul(100)
             >= stats.non_whitespace * MIN_WHOLE_WORD_GARBAGE_PERCENT;
+    let broken_words = stats.broken_word_count >= MIN_BROKEN_WORD_COUNT
+        && stats.broken_word_count.saturating_mul(100) >= stats.word_count * MIN_BROKEN_WORD_PERCENT;
     apply_absolute_garbage_threshold
-        && stats.garbage_char_count >= min_garbage
-        && (stats.garbage_char_count.saturating_mul(5) >= stats.non_whitespace
+        && counted >= min_garbage
+        && (counted.saturating_mul(5) >= stats.non_whitespace
             || isolated_losses
             || one_run
-            || whole_word_losses)
+            || whole_word_losses
+            || broken_words)
 }
 
 /// The clauses of the native-text gate that mark a text layer as unusable regardless of its
@@ -434,6 +634,9 @@ pub(super) fn evaluate_native_text_for_ocr_with_garbage_threshold(
             isolated_garbage_char_count: 0,
             garbage_run_count: 0,
             whole_word_garbage_char_count: 0,
+            decorative_garbage_char_count: 0,
+            decorative_garbage_run_count: 0,
+            broken_word_count: 0,
             fragmented_word_ratio: 0.0,
             consecutive_repeat_ratio: 0.0,
             avg_word_length: 0.0,
@@ -1554,6 +1757,28 @@ pub(super) fn pipeline_stage_score(text_score: f64, mean_conf: Option<f64>) -> f
         None => text_score,
     }
 }
+/// Markers in the gaps outside every page are not page text: judge the aggregate on the page
+/// ranges when they cover the pages, so markers outside them cannot trip the share rules. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn document_grade_text<'a>(
+    native_text: &'a str,
+    boundaries: &[crate::types::PageBoundary],
+    page_ranges_cover_pages: bool,
+    all_garbage_is_covered: bool,
+) -> std::borrow::Cow<'a, str> {
+    if !page_ranges_cover_pages || all_garbage_is_covered {
+        return std::borrow::Cow::Borrowed(native_text);
+    }
+    let mut joined = String::new();
+    for boundary in boundaries {
+        if !joined.is_empty() {
+            joined.push('\n');
+        }
+        joined.push_str(&native_text[boundary.byte_start..boundary.byte_end]);
+    }
+    std::borrow::Cow::Owned(joined)
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) fn evaluate_per_page_ocr(
     native_text: &str,
@@ -1589,17 +1814,16 @@ pub(crate) fn evaluate_per_page_ocr(
             == native_text
                 .matches(super::super::unmapped_glyphs::is_lost_glyph)
                 .count();
-    let can_evaluate_every_page = boundary_count_matches_pages
-        && all_boundaries_are_valid
-        && boundaries_are_ordered
-        && page_numbers_are_complete
-        && all_garbage_is_covered;
+    let page_ranges_cover_pages =
+        boundary_count_matches_pages && all_boundaries_are_valid && boundaries_are_ordered && page_numbers_are_complete;
+    let can_evaluate_every_page = page_ranges_cover_pages;
     let can_defer_absolute_garbage_threshold = boundaries.len() > 1 && can_evaluate_every_page;
 
+    let document_text = document_grade_text(native_text, boundaries, page_ranges_cover_pages, all_garbage_is_covered);
     // Defer the aggregate absolute count only when every page can be evaluated; otherwise
     // the document-level check is the only way to preserve the configured fallback threshold. ~keep
     let mut document_decision = evaluate_native_text_for_ocr_with_garbage_threshold(
-        native_text,
+        &document_text,
         page_count,
         thresholds,
         !can_defer_absolute_garbage_threshold,

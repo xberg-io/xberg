@@ -111,6 +111,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **input:** `ExtractInput` JSON (serde, `from_json_with_bytes`, MCP, batch JSON and the WebAssembly `XbergEngine`) rejects an unknown key instead of ignoring it. The keys are `kind`, `bytes`, `uri`, `mime_type`, `filename`, `config`, `use_layout_for_markdown` and `pdf_page_limit`. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#rust-inputs-and-calls))
 - **input:** removed 1.x read forms: the `cleaned_text` key of email results (use `content`), the `class` key of layout regions (use `class_name`), the array forms of djot attribute groups and presentation hyperlinks (send objects) and the dashed and `revision` spellings of candle OCR `backend_options` keys (use `cache_dir`, `hf_revision`, `model_path`, `model_id`, `full_page`, `layout_mode`, `enable_chart_understanding`). ([guide](https://docs.xberg.io/migration/from-xberg-v1/#stricter-values))
 - **images:** `images.min_dpi` above `images.max_dpi` is a validation error. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#stricter-values))
+- **url:** `url.crawl.browser.endpoint` in a build without the `url-ingestion-browser` feature is a validation error, so `serve` and `mcp` stop at startup instead of ignoring it (#5337). ([guide](https://docs.xberg.io/migration/from-xberg-v1/#stricter-values))
 - **redaction:** an extraction that sets `redaction` now fails with a validation error when the redaction post-processor will not run (`postprocessor.enabled = false`, `redaction` in `disabled_processors`, an `enabled_processors` list without it, or the processor unregistered), instead of returning the original text without a `redaction_report`. Leave `redaction` unset to turn redaction off (#4459). ([guide](https://docs.xberg.io/migration/from-xberg-v1/#redaction))
 - **redaction:** a `redaction` section in a build without the `redaction` feature, `redaction.ner` without `ner`, and selecting the person, organization or location category without `redaction.ner` are validation errors. A custom term or pattern that cannot be compiled is an error instead of being skipped. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#redaction))
 - **html:** an `html_output` configuration that cannot be used (an invalid `class_prefix`, a `css_file` that cannot be read or is too large, a stylesheet that contains `<`) is an error instead of a warning and a fallback to unstyled HTML. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#output-and-rendering))
@@ -486,6 +487,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 #### Build, packaging and deployment
 
 - **helm:** `xberg.config`, `xberg.existingConfigMap`, `extraArgs`, `extraVolumes`, `extraVolumeMounts` and `envFrom` values, and install notes.
+- **docker:** the core and full images, and their `best` twins, can render URLs in an external browser named by `url.crawl.browser.endpoint`. They ship no browser, so `browser.mode = "always"` without an endpoint is now an error in them instead of a plain HTTP fetch. The CLI has a matching `url-ingestion-browser` feature (#5337).
 - **docker:** published images are signed with cosign keyless signatures, by manifest digest.
 - **models, docker, helm:** the full image moves its warmed Tesseract `tessdata_fast` data into the read-only store `/usr/share/xberg/models/tessdata/fast` (world-readable), and tessdata resolution searches each `XBERG_MODEL_PATH` root's `tessdata/<model>` before the writable cache, so the Helm chart drops the `seed-cache` init container and `cache.seedFromImage` and `/app/.xberg` holds only writable cache (#3847).
 - **docker:** The full Docker images include the Fraktur model (`deu_latf`, also reached as `frk`) (#3723).
@@ -771,6 +773,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### PDF
 
+- **pdf:** a line that a Form XObject's `/BBox` cuts keeps only the letters inside the box; its text, glyph widths and positions, inferred spaces, styles and box stay in step for upright, turned, mirrored and vertical runs, and plain, Markdown and the character layer agree (#5356).
 - **ocr:** table cells rebuilt from an OCR read keep the section sign before a number, nil dashes and dot leaders, and em dashes in text that numeric-column cleanup used to clear or turn into hyphens (#5191).
 - **pdf:** a line that a table splits across cells prints once again: each cell contributes the contiguous words of the line, and a whole cell equal to the line is carried even when another cell repeats one of its words. A line that takes only part of a cell (`TOTAL GooDS` against `TOTAL NON GOODS`) still stays (#5217).
 - **pdf:** a table read from OCR is left out of Plain output only when the remaining text holds every one of its values; a line in the table's place with an unaccounted word no longer hides the rest of the table (#5198).
@@ -1597,12 +1600,22 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **ocr:** text that a table already holds is not printed again beside it when one of its words was read off a ruled line, or when a minus sign was read as `~`.
 - **pdf:** Markdown writes the raised and the lowered mark of one base without a space between them.
 - **pdf:** text whose letter spacing is as wide as its word gaps keeps its words apart, and a word drawn as several runs at kerned letter pairs (`T` + `o`) stays whole in text and in table cells (#4623).
+- **pdf:** a word gap that a producer draws with wider character spacing between letter-spaced glyphs now splits the two words instead of running them together (#4004).
 - **pdf:** two columns below a full-width table are read by their own gutter instead of the gaps of the table, so the lines of the columns no longer mix, and a heading centred above them stays whole (#5009).
 - **pdf:** a single-column page whose justified lines are split into fragments is no longer reordered as two columns, so the text stays in reading order and line-end compounds stay whole (#5110).
 - **pdf,ocr:** a page whose lost glyphs are mostly isolated single replacements still sends to OCR when they are a small share of the readable text, while long runs of markers over a readable page keep the native text (#5329).
 - **pdf,ocr:** a page with an unreadable table row or other lost whole words sends to OCR even when they are a small share of a short page, while picture labels or lost words over long readable prose keep the native text (#5336).
 - **pdf,ocr:** isolated lost glyphs mark a broken layer only when they stand inside a word; standalone unreadable bullets or ticks keep the native text instead of sending a readable page to OCR (#5340).
+- **pdf,ocr:** a lost single-digit count at a table row edge still routes to OCR when other rows hold a value there, contents dot leaders stay native, and whole lost words need a 5% share (#5354, #5355).
+- **pdf,ocr:** a bullet or degree sign that touches a word or number is decoration, not a damaged word, so a readable page keeps its native text (#5361).
+- **pdf,ocr:** a lost letter at the edge of a lowercase word still counts as a damaged word and routes to OCR, a loss run at the exact configured minimum still routes to OCR, and only a touching bullet before a capitalized word or a degree sign after a number is decoration (#5107, #5361).
+- **pdf,ocr:** a table column of lost short names still routes to OCR instead of being treated as a contents dot leader (#5366).
+- **pdf,ocr:** a minus sign before a number and repeated single letters before capitalized words stay content instead of being treated as list markers (#5371).
 - **pdf:** removing a running header or footer no longer leaves its page number printed alone when the numbering restarts or an outline names the running title (#5343).
+- **pdf:** splitting a page number off a running line now keeps only the split lines and their marks for undo instead of copying every page, so peak memory on a long PDF returns near its level before #5144 (#5346).
+- **pdf,ocr:** a page with lost glyphs inside a noticeable share of its words routes to OCR even when the letters are not isolated or the whole word is gone (#5344).
+- **pdf,ocr:** a bullet row that OCR reads with another bullet glyph stays in the OCR read instead of being restored again from the text layer, so a page keeps its list once below the repaired prose (#5341).
+- **pdf:** a scanned page whose invisible junk text layer is longer than the 200-character thin-layer limit is now read from its picture under the default config when the layer paints nothing and the picture shows rows of prose, so the junk layer is replaced by the picture words (#4720).
 - **pdf:** a hyphen at the end of a line no longer joins that line to the other column of the page.
 - **chunking:** the mark or number of a list item stays in the chunk of its text, so a chunk no longer ends in a bare `-` and takes the page of the next item (#5122).
 

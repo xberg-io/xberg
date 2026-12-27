@@ -816,7 +816,8 @@ fn marked_cases() -> Vec<(&'static str, Vec<String>, Vec<String>)> {
             )
         }),
         ("a whole word", |_, row| {
-            (row.replacen("approved", &"\u{FFFD}".repeat(8), 1), row.to_string())
+            // Ten marked rows out of forty need more than eight markers each to pass the 5% share. ~keep
+            (row.replacen("approved", &"\u{FFFD}".repeat(16), 1), row.to_string())
         }),
     ];
     cases
@@ -998,6 +999,168 @@ fn a_marked_row_is_judged_at_its_own_ocr_row_not_at_a_row_elsewhere() {
         format!("total 1 0 for the year\n\n{read}"),
         "the OCR row at the marked row misreads it, so the row is put first"
     );
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn bullet_rows_ocr_read_with_another_marker_are_not_put_first() {
+    let topics = [
+        "• Database speed and growth",
+        "• Advanced query training",
+        "• Business reports and charts",
+        "• Web forms for clerks",
+        "• Printing without delays",
+        "• Moving old programs",
+        "• Data models and design",
+        "• Very large archives",
+        "• Partner education",
+        "• Backup and recovery",
+    ];
+    let read = [
+        "Database speed and growth",
+        "e Advanced query training",
+        "¢ Business reports and charts",
+        "¢ Web forms for clerks",
+        "¢ Printing without delays",
+        "¢ Moving old programs",
+        "« Data models and design",
+        "¢ Very large archives",
+        "e Partner education",
+        "* Backup and recovery",
+    ];
+    let native: Vec<String> = topics.iter().map(|row| row.to_string()).collect();
+    let read_rows: Vec<String> = read.iter().map(|row| row.to_string()).collect();
+    let boxes = row_boxes(&native, &read_rows);
+    let read_text = read_rows.join("\n");
+    assert_eq!(
+        merged_page(&native.join("\n"), &read_text, Some(&boxes)),
+        read_text,
+        "a misread bullet keeps the OCR row in its place instead of restoring the native row"
+    );
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn rows_with_a_repeated_letter_bullet_and_another_marker_keep_the_ocr_row() {
+    let topics = [
+        "r Database performance and scalability",
+        "r Advanced SQL knowledge",
+        "r Business intelligence and analytics",
+        "r DB2 Web Query",
+    ];
+    let read = [
+        "¢ Database performance and scalability",
+        "e Advanced SQL knowledge",
+        "e Business intelligence and analytics",
+        "¢ DB2 Web Query",
+    ];
+    let native: Vec<String> = topics.iter().map(|row| row.to_string()).collect();
+    let read_rows: Vec<String> = read.iter().map(|row| row.to_string()).collect();
+    let boxes = row_boxes(&native, &read_rows);
+    let read_text = read_rows.join("\n");
+    assert_eq!(
+        merged_page(&native.join("\n"), &read_text, Some(&boxes)),
+        read_text,
+        "a repeated single-character bullet is a marker, not missing content"
+    );
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_misread_prose_row_does_not_let_a_bullet_claim_the_same_ocr_row() {
+    let bullet = "• Comprehensive annual planning committee report was published";
+    let prose = "A comprehensive annual planning committee report was published.";
+    let read = "A comprehensive annual planning committee report was published";
+    let boxes = super::super::document::PageLineBoxes {
+        layer: Vec::new(),
+        ocr: vec![super::super::document::LineAt::new(
+            read,
+            super::super::document::LineBox {
+                left: 0.0,
+                top: 0.0,
+                right: 500.0,
+                bottom: 10.0,
+            },
+        )],
+    };
+    for (first, second) in [(bullet, prose), (prose, bullet)] {
+        let layer = format!("{first}\n{second}");
+        let merged = merged_page(&layer, read, Some(&boxes));
+        assert_eq!(
+            merged.to_lowercase().matches("comprehensive annual planning").count(),
+            2,
+            "{merged}"
+        );
+        assert!(merged.contains(bullet), "{merged}");
+        assert!(merged.contains(prose), "{merged}");
+        assert_eq!(merged.lines().filter(|line| !line.is_empty()).count(), 2, "{merged}");
+    }
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_value_sign_before_a_number_is_not_a_list_marker() {
+    let layer = "≤ 100 units of stock remain in the warehouse today";
+    let read = "100 units of stock remain in the warehouse today";
+    assert_eq!(
+        merged_page(layer, read, None),
+        layer,
+        "the sign before a number is content, so the native row comes back"
+    );
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_marker_row_does_not_take_a_longer_prose_row_with_its_first_word() {
+    let filler = "The archive keeps the records in order.\n".repeat(8);
+    let layer = format!("• Backup\n{filler}Backup runs daily");
+    let read = format!("{filler}Backup runs daily with logging");
+    let merged = merged_page(&layer, &read, None);
+    assert!(merged.contains("• Backup"), "{merged}");
+    assert!(merged.contains("Backup runs daily with logging"), "{merged}");
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn repeated_uppercase_i_is_not_a_bullet_marker() {
+    let layer = "I approve the annual budget\nI support the library plans\nI recommend the revised schedule";
+    let read = "I approve the annual budget\nI support the library plans\nrecommend the revised schedule";
+    let merged = merged_page(layer, read, None);
+    assert!(merged.contains("I recommend the revised schedule"), "{merged}");
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_minus_sign_before_a_number_is_content_not_a_list_marker() {
+    let prose = "The harbour team checks the valves before the granite meeting in spring. ".repeat(4);
+    let layer = format!("{prose}\n- 12.50\n- 18.75\n- 40.00");
+    let read = format!("{prose}\n12.50\n18.75\n40.00");
+    let merged = merged_page(&layer, &read, None);
+    for row in ["- 12.50", "- 18.75", "- 40.00"] {
+        assert!(merged.contains(row), "{row} in {merged}");
+    }
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn repeated_lowercase_letters_before_capitalized_words_are_content_not_markers() {
+    let layer = "Notes\nx Invoice received\nx Goods inspected\nx Payment approved";
+    let read = "Notes\nInvoice received\nGoods inspected\nPayment approved";
+    let merged = merged_page(layer, read, None);
+    for row in ["x Invoice received", "x Goods inspected", "x Payment approved"] {
+        assert!(merged.contains(row), "{row} in {merged}");
+    }
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn repeated_uppercase_letters_before_names_are_content_not_markers() {
+    let layer = "Names\nI Smith\nI Jones\nI Brown\nA Smith\nA Jones\nA Brown";
+    let read = "Names\n| Smith\n| Jones\n| Brown\n/ Smith\n/ Jones\n/ Brown";
+    let merged = merged_page(layer, read, None);
+    for row in ["I Smith", "I Jones", "I Brown", "A Smith", "A Jones", "A Brown"] {
+        assert!(merged.contains(row), "{row} in {merged}");
+    }
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]

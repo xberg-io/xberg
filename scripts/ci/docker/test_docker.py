@@ -1034,6 +1034,25 @@ def test_mcp_server(t: TestRunner) -> None:
     t.docker_rm(name)
 
 
+def test_external_browser_endpoint(t: TestRunner) -> None:
+    """The image accepts `browser.endpoint` and tries to use it (#5337)."""
+    t.start("External browser endpoint")
+    # `.invalid` never resolves, so the browser connection fails before the page is requested. ~keep
+    crawl = {
+        "browser": {"mode": "always", "endpoint": "ws://browser.invalid:3000/?token=s3cret"},
+        "ssrf": {"deny_private": False},
+        "respect_robots_txt": False,
+    }
+    r = t.run_cli("extract", "http://127.0.0.1/", "--config-json", json.dumps({"url": {"crawl": crawl}}))
+    output = r.stdout + r.stderr
+    if r.returncode == 0 or "failed to connect to ws://browser.invalid:3000" not in output:
+        t.fail_test("External browser endpoint", f"exit {r.returncode}: {output[-500:]}")
+    elif "s3cret" in output:
+        t.fail_test("External browser endpoint", "the endpoint token was printed")
+    else:
+        t.pass_test()
+
+
 def test_cli_cache(t: TestRunner) -> None:
     t.start("CLI cache stats command")
     name = t.container_name()
@@ -1273,6 +1292,7 @@ def run_core_full_tests(t: TestRunner) -> None:
     test_api_openweb(t)
     test_cli_batch_json(t)
     test_mcp_server(t)
+    test_external_browser_endpoint(t)
     test_cli_cache(t)
     test_security_nonroot(t)
     test_security_readonly(t)

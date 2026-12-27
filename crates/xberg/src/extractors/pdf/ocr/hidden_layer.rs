@@ -49,7 +49,11 @@ const MIN_TRAILING_WIDTH_IN_LINE_HEIGHTS: usize = 3;
 // This lane recovers invisible scan layers. Caller-selected OCR and projection policies
 // retain their original routes. ~keep
 pub(super) fn stock_backend(config: &ExtractionConfig) -> Option<Arc<dyn OcrBackend>> {
-    let ocr = config.ocr.as_ref()?;
+    if config.ocr.is_none() && !crate::plugins::registry::automatic_ocr_backend_is_registered(config.plugins()) {
+        return None;
+    }
+    let resolved = config.ocr_or_default();
+    let ocr = &*resolved;
     // ~keep The name only, not the stock-profile capability: the route requires the built-in object below.
     if !preserves_requested_projection(config)
         || !crate::plugins::registry::backend_is(&ocr.backend, crate::plugins::registry::TESSERACT)

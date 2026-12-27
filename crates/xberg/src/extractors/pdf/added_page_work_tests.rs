@@ -29,7 +29,13 @@ async fn read_only(pdf: &[u8], format: &OutputFormat, read: &[usize]) -> Value {
 }
 
 async fn read_in(pdf: &[u8], format: &OutputFormat, ocr_mode: OcrMode, threads: Option<usize>) -> Value {
-    let mut config = ExtractionConfig {
+    let mut config = config_of(format, ocr_mode);
+    config.runtime.max_threads = threads;
+    read_by(pdf, &config).await
+}
+
+fn config_of(format: &OutputFormat, ocr_mode: OcrMode) -> ExtractionConfig {
+    ExtractionConfig {
         ocr_mode,
         ocr: Some(Default::default()),
         use_cache: false,
@@ -40,10 +46,12 @@ async fn read_in(pdf: &[u8], format: &OutputFormat, ocr_mode: OcrMode, threads: 
             ..Default::default()
         }),
         ..Default::default()
-    };
-    config.runtime.max_threads = threads;
+    }
+}
+
+async fn read_by(pdf: &[u8], config: &ExtractionConfig) -> Value {
     // The public entry points extract on another thread, where the limit of `work` is not set. ~keep
-    let result = crate::core::extractor::extract_bytes(pdf, "application/pdf", &config)
+    let result = crate::core::extractor::extract_bytes(pdf, "application/pdf", config)
         .await
         .expect("extract the file");
     let mut result = serde_json::to_value(result).unwrap();
@@ -272,5 +280,133 @@ async fn the_pages_after_the_work_of_the_document_keep_the_native_text_with_any_
                 }
             }
         }
+    }
+}
+
+const PROSE: [&str; 6] = [
+    "The coastal archive opened its wooden shutters before sunrise.",
+    "Volunteers carried maps into the reading room and recorded each label.",
+    "Beyond the courtyard, a pathway led toward the lighthouse.",
+    "The keeper inspected a brass compass and repaired a cracked window.",
+    "Across the quiet harbor, fishing boats arrived with silver baskets.",
+    "Neighbors delivered warm bread to the dock and counted lamps.",
+];
+
+/// Too few rows for a picture of prose, and enough words for the probe to judge the layer.
+const TWO_ROWS: [&str; 2] = [
+    "The old clerk of the port put all of his maps in a box",
+    "and then he went home to eat some warm bread with his son",
+];
+
+/// `rows` as text operators; hidden rows hold other letters than the visible ones.
+fn text_rows(rows: &[&str], hidden: bool) -> String {
+    let other = |c: char| match c {
+        'a'..='z' => char::from(b'a' + (c as u8 - b'a' + 13) % 26),
+        _ => c,
+    };
+    let mode = if hidden { 3 } else { 0 };
+    let row = |(at, text): (usize, &&str)| {
+        let text: String = text.chars().map(|c| if hidden { other(c) } else { c }).collect();
+        format!("BT /F1 13 Tf {mode} Tr 60 {} Td ({text}) Tj ET\n", 700 - 40 * at)
+    };
+    rows.iter().enumerate().map(row).collect()
+}
+
+/// `pdf` with a last page of `content`, which can use the font `F1` and paint `picture` as `Scan`.
+fn with_page(pdf: &[u8], content: String, picture: Option<image::RgbImage>) -> Vec<u8> {
+    use lopdf::{Object, Stream, dictionary};
+    let mut pdf = lopdf::Document::load_mem(pdf).unwrap();
+    let first = pdf.get_object(pdf.get_pages()[&1]).unwrap().as_dict().unwrap();
+    let parent = first.get(b"Parent").unwrap().as_reference().unwrap();
+    let font = pdf.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding",
+    });
+    let mut resources = dictionary! { "Font" => dictionary! { "F1" => font } };
+    if let Some(picture) = picture {
+        let dict = dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
+            "Width" => i64::from(picture.width()), "Height" => i64::from(picture.height()),
+        };
+        let scan = pdf.add_object(Stream::new(dict, picture.into_raw()));
+        resources.set("XObject", dictionary! { "Scan" => scan });
+    }
+    let content = pdf.add_object(Stream::new(dictionary! {}, content.into_bytes()));
+    let page = pdf.add_object(dictionary! {
+        "Type" => "Page", "Parent" => parent, "Contents" => content, "Resources" => resources,
+        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+    });
+    let pages = pdf.get_object_mut(parent).unwrap().as_dict_mut().unwrap();
+    let mut kids = pages.get(b"Kids").unwrap().as_array().unwrap().clone();
+    kids.push(Object::Reference(page));
+    pages.set("Count", kids.len() as i64);
+    pages.set("Kids", kids);
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+/// Reads a page of drawn letters with a scan of `rows` under a hidden layer behind it, with no OCR options: in full, with
+/// the drawn page refused by its check, and with the drawn page stopped in its read.
+async fn read_beside_a_scan(rows: &[&str], format: &OutputFormat) -> [Value; 3] {
+    use xberg_native_pdf::rendering::{RenderOptions, render_page};
+    let drawn = pages_of_drawn_letters(&[""]);
+    let source = with_page(&drawn, text_rows(rows, false), None);
+    let source = xberg_native_pdf::PdfDocument::from_bytes(source).unwrap();
+    let picture = render_page(&source, 1, &RenderOptions::with_dpi(150)).unwrap();
+    let picture = image::load_from_memory(&picture.data).unwrap().into_rgb8();
+    let scan = format!("q 612 0 0 792 0 0 cm /Scan Do Q\n{}", text_rows(rows, true));
+    let pdf = with_page(&drawn, scan, Some(picture));
+    // The probe of hidden layers does not run when the caller asks for the document structure. ~keep
+    let config = ExtractionConfig {
+        ocr: None,
+        include_document_structure: false,
+        ..config_of(format, OcrMode::Auto)
+    };
+    let work = limit_next(MAX_PAGE_WORK, MAX_PAGE_WORK);
+    let full = read_by(&pdf, &config).await;
+    let used: Vec<u64> = work
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Render(0, units) => Some(units),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        used.len() > 1,
+        "{format:?}: the first page is checked and read: {used:?}"
+    );
+    let _work = limit_next(used[0] / 2, used[0] / 2);
+    let refused = read_by(&pdf, &config).await;
+    let limit = used[0] + used[1] / 2;
+    let _work = limit_next(limit, limit);
+    let stopped = read_by(&pdf, &config).await;
+    assert_ne!(page(&full, 0), page(&refused, 0), "{format:?}: the drawn page is read");
+    [full, refused, stopped]
+}
+
+/// Whether the page after the drawn one prints each of `rows`.
+fn scan_is_read(result: &Value, rows: &[&str]) -> bool {
+    let printed = page(result, 1)["content"].as_str().expect("the page text");
+    rows.iter().all(|row| printed.contains(row))
+}
+
+#[tokio::test]
+async fn a_long_hidden_layer_is_replaced_beside_a_page_stopped_in_its_read() {
+    for format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let [full, refused, stopped] = read_beside_a_scan(&PROSE, &format).await;
+        assert!(scan_is_read(&full, &PROSE), "{format:?}: {}", page(&full, 1));
+        assert!(scan_is_read(&stopped, &PROSE), "{format:?}: {}", page(&stopped, 1));
+        assert_eq!(stopped, refused, "{format:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_scan_that_no_check_flags_keeps_its_layer_when_every_flagged_page_is_stopped() {
+    for format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let [full, refused, stopped] = read_beside_a_scan(&TWO_ROWS, &format).await;
+        assert!(scan_is_read(&full, &TWO_ROWS), "{format:?}: {}", page(&full, 1));
+        assert!(!scan_is_read(&stopped, &TWO_ROWS), "{format:?}: {}", page(&stopped, 1));
+        assert_eq!(stopped, refused, "{format:?}");
     }
 }

@@ -50,6 +50,10 @@ pub(crate) struct OutlinedPages {
     /// The added pages that the read left out, because they need more render work than the limit allows.
     #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
     pub(crate) stopped: Vec<u32>,
+    /// Pages whose text layer is longer than the thin-layer limit, paints nothing over a picture of prose, and
+    /// holds text: only the hidden-layer probe judges them, never the band rule.
+    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(dead_code))]
+    pub(crate) long_hidden_layer: Vec<u32>,
 }
 
 #[cfg(feature = "pdf")]
@@ -57,7 +61,7 @@ impl OutlinedPages {
     /// Whether the detector flagged any page.
     #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
     pub(crate) fn has_pages(&self) -> bool {
-        !(self.sparse_body.is_empty() && self.margin_only.is_empty())
+        !(self.sparse_body.is_empty() && self.margin_only.is_empty() && self.long_hidden_layer.is_empty())
     }
 
     /// Takes `pages` out of every list, so that each later step sees them as pages never added.

@@ -1,4 +1,4 @@
-"""The word check on Word and PowerPoint files with pictures: which lost words count.
+"""The word check on Word, PowerPoint and OpenDocument files with pictures: which lost words count.
 
 The files are generated here. The fake extractor prints `<document>.out`, and the fake `tesseract` reads each picture as
 the text that the test gives it, whatever its pixels are.
@@ -32,18 +32,27 @@ def load(name: str, file: str) -> Any:
 READINGS = load("office_readings", "test_corpus_readings.py")
 CORPUS, FIXTURE = READINGS.CORPUS, READINGS.FIXTURE
 DOCX, PPTX = "o/letter.docx", "o/slides.pptx"
+ODT, ODP = "o/notes.odt", "o/slides.odp"
 TYPED = ["The harbour ledger lists copper", "Payment is due in November"]
 SEEN = "Seventeen lanterns were delivered"
 NOISE = "lantcrns"  # how the product misreads a word of the picture
-MAIN = {".docx": "word/document.xml", ".pptx": "ppt/slides/slide1.xml"}
-MEDIA = {".docx": "word/media", ".pptx": "ppt/media"}
+MAIN = {".docx": "word/document.xml", ".pptx": "ppt/slides/slide1.xml", ".odt": "content.xml", ".odp": "content.xml"}
+MEDIA = {".docx": "word/media", ".pptx": "ppt/media", ".odt": "Pictures", ".odp": "Pictures"}
 
 
 def office_file(rel: str, body: str | None = None, **parts: bytes) -> bytes:
     """A file with the typed lines, or with `body` as its XML, and one picture. `parts` adds members by name."""
     ext = Path(rel).suffix
-    lines = "".join(f"<a:p><a:r><a:t>{line}</a:t></a:r></a:p>" for line in TYPED)
-    xml = f'<x xmlns:a="urn:a">{lines if body is None else body}</x>'
+    if ext in {".odt", ".odp"}:
+        lines = "".join(f"<text:p>{line}</text:p>" for line in TYPED)
+        xml = (
+            '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+            'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">'
+            f"{lines if body is None else body}</office:document-content>"
+        )
+    else:
+        lines = "".join(f"<a:p><a:r><a:t>{line}</a:t></a:r></a:p>" for line in TYPED)
+        xml = f'<x xmlns:a="urn:a">{lines if body is None else body}</x>'
     file = io.BytesIO()
     with zipfile.ZipFile(file, "w") as book:
         book.writestr(MAIN[ext], xml)
@@ -123,13 +132,13 @@ class Office(READINGS.Scans):
 
 class LossTests(Office):
     def test_should_fail_when_typed_text_is_lost_and_read_no_picture(self) -> None:
-        for rel in (DOCX, PPTX):
+        for rel in (DOCX, PPTX, ODT, ODP):
             with self.subTest(document=rel):
                 code, text, _ = self.lose(rel, [*TYPED, SEEN], [TYPED[0], SEEN])
                 assert (code, f"LOST {rel} November x1" in text, self.read_pages()) == (1, True, []), text
 
     def test_should_fail_when_a_word_is_lost_that_tesseract_is_sure_of_on_a_picture(self) -> None:
-        for rel in (DOCX, PPTX):
+        for rel in (DOCX, PPTX, ODT, ODP):
             with self.subTest(document=rel):
                 code, text, _ = self.lose(rel, [*TYPED, SEEN], TYPED)
                 assert (code, f"LOST {rel} lanterns x1" in text) == (1, True), text
@@ -148,7 +157,7 @@ class LossTests(Office):
                 assert (code, [f"LOST {DOCX} {w} x1" in text for w in ("alpha", "beta")]) == (1, [True, True]), text
 
     def test_should_only_note_a_misread_word_of_a_picture(self) -> None:
-        for rel in (DOCX, PPTX):
+        for rel in (DOCX, PPTX, ODT, ODP):
             with self.subTest(document=rel):
                 code, text, _ = self.lose(rel, [*TYPED, SEEN, NOISE], [*TYPED, SEEN])
                 assert (code, f"UNCONFIRMED {rel} reading=office: 1 lost token" in text) == (0, True), text
@@ -160,7 +169,7 @@ class LossTests(Office):
 
     def test_should_count_each_lost_copy_of_a_typed_word_that_also_stood_on_a_picture(self) -> None:
         self.picture("copper~40 lanterns")
-        for rel in (DOCX, PPTX):
+        for rel in (DOCX, PPTX, ODT, ODP):
             with self.subTest(document=rel):
                 before, after = [*TYPED, "copper copper lanterns"], [*TYPED, "lanterns"]
                 code, text, _ = self.lose(rel, before, after)
@@ -267,10 +276,10 @@ class LimitTests(Office):
 
 
 class PartTests(unittest.TestCase):
-    def read(self, body: str) -> dict[str, int] | None:
+    def read(self, body: str, rel: str = DOCX) -> dict[str, int] | None:
         with tempfile.TemporaryDirectory() as folder:
-            file = Path(folder, Path(DOCX).name)
-            file.write_bytes(office_file(DOCX, body))
+            file = Path(folder, Path(rel).name)
+            file.write_bytes(office_file(rel, body))
             return CORPUS.office_words(file)
 
     def test_should_join_the_runs_of_a_word_and_part_words_at_a_break(self) -> None:
@@ -301,6 +310,53 @@ class PartTests(unittest.TestCase):
         ):
             with self.subTest(body=body):
                 assert self.read(body) == dict.fromkeys(f"{whole} {pieces}".split(), 1)
+
+    def test_should_read_opendocument_spans_spaces_and_breaks(self) -> None:
+        body = (
+            "<text:p>The <text:span>copper</text:span> ledger"
+            '<text:s text:c="2"/>and<text:tab/>tables</text:p>'
+            "<text:h>Second<text:line-break/>heading</text:h>"
+        )
+        words = ["The", "copper", "ledger", "and", "tables", "Second", "heading"]
+        assert self.read(body, ODT) == dict.fromkeys(words, 1)
+
+    def test_should_read_a_note_or_comment_apart_from_the_word_around_it(self) -> None:
+        note = (
+            '<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation>'
+            "<text:note-body><text:p>qua<text:span>rry</text:span></text:p></text:note-body></text:note>"
+        )
+        body = (
+            f"<text:p>The gran<text:span>ite</text:span>{note} stands</text:p>"
+            f"<text:p>The gran{note}ite stands</text:p>"
+            "<text:p>The slate<office:annotation><text:p>quarry</text:p></office:annotation> stands</text:p>"
+        )
+        words = self.read(body, ODT)
+        assert {word: words[word] for word in ("The", "granite", "slate", "stands", "quarry")} == {
+            "The": 3,
+            "granite": 2,
+            "slate": 1,
+            "stands": 3,
+            "quarry": 3,
+        }
+
+    def test_should_read_an_embedded_opendocument_object(self) -> None:
+        formula = (
+            '<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mi>velocity</mi><mo>=</mo>'
+            "<mfrac><mi>distance</mi><mi>duration</mi></mfrac></mrow></math>"
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder, Path(ODT).name)
+            file.write_bytes(office_file(ODT, **{"Object 1/content.xml": formula.encode()}))
+            words = CORPUS.office_words(file)
+        typed = ["The", "harbour", "ledger", "lists", "copper", "Payment", "is", "due", "in", "November"]
+        assert words == dict.fromkeys([*typed, "velocity", "distance", "duration"], 1)
+
+    def test_should_read_an_opendocument_picture(self) -> None:
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(CORPUS, "scan_page", return_value=SEEN):
+            file = Path(folder, Path(ODT).name)
+            file.write_bytes(office_file(ODT))
+            assert CORPUS.office_pictures(file) == ["Pictures/image1.png"]
+            assert CORPUS.read_picture(file, 1, "eng") == SEEN
 
     def test_should_give_no_text_for_parts_above_the_size_limit(self) -> None:
         assert self.read("<a:t>word</a:t>") is not None
