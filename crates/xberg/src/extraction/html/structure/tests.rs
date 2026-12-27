@@ -836,6 +836,18 @@ fn a_self_closing_blockquote_quotes_nothing() {
     assert_eq!(doc.nodes[0].children, [NodeIndex(1), NodeIndex(2)]);
 }
 
+/// A self-closing `<pre/>` must not open a pre block that swallows the rest of the page.
+#[test]
+fn a_self_closing_pre_keeps_the_text_after_it() {
+    let doc = build_document_structure("<p>Before</p><pre/><h4>Alpha line.</h4><p>After words.</p>");
+
+    assert_eq!(paragraph_texts(&doc), ["Before", "After words."]);
+    assert!(doc.nodes.iter().any(|node| matches!(
+        &node.content,
+        NodeContent::Heading { level: 4, text } if text == "Alpha line."
+    )));
+}
+
 /// Each node's content and parent, in document order.
 fn contents_and_parents(doc: &DocumentStructure) -> Vec<(NodeContent, Option<NodeIndex>)> {
     doc.nodes

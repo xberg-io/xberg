@@ -171,6 +171,7 @@ run = [
   "uv run --frozen --only-dev python -m pytest -q scripts/test_sync_integration_versions.py",
   "node cli-proxy/npm/test.mjs",
   "uv run --no-project --with pytest --with hatchling python -m pytest -q cli-proxy/pypi/tests",
+  "uv run --no-project --with pytest python -m pytest -q scripts/dev/test_rename_cargo_features.py",
   "uv run --frozen --only-dev python -m pytest -q scripts/release/test_wait_npm_packages.py scripts/release/test_package_cli_npm_libc.py",
   "uv run --frozen --only-dev python -m pytest -q scripts/ci/verify-3152/test_replay.py",
   "python3 scripts/ci/ruby/test_vendor_xberg_core.py",

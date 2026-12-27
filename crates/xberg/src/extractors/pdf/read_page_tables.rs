@@ -85,7 +85,7 @@ fn claim_lines(missing: &[(u32, &Table)], elements: &[InternalElement]) -> (Vec<
     let mut claimed = vec![false; elements.len()];
     let mut claims: Vec<Option<Claim>> = missing
         .iter()
-        .map(|(_, table)| Some(claim_lines_of(table, elements, &mut claimed)))
+        .map(|(_, table)| claim_lines_of(table, elements, &mut claimed))
         .collect();
     // The words that already back a left-out table of a page, so that they back no second one. ~keep
     let mut spent = ahash::AHashMap::<u32, ahash::AHashMap<String, usize>>::new();
@@ -95,7 +95,8 @@ fn claim_lines(missing: &[(u32, &Table)], elements: &[InternalElement]) -> (Vec<
             continue;
         };
         let words = token_multiset(table.cells.iter().flatten().map(String::as_str));
-        let may_be_left_out = rows_stay_in_the_read(table, found, elements, &claimed)
+        let rows_stay = rows_stay_in_the_read(table, found, elements, &claimed);
+        let may_be_left_out = rows_stay
             || (found.lines.is_empty()
                 && words.values().sum::<usize>() >= OCR_MERGE_POLICY.min_table_tokens_for_containment);
         if may_be_left_out
@@ -159,7 +160,7 @@ fn is_read_text(element: &InternalElement, page: u32) -> bool {
 
 /// Claims the read elements that are lines of `table`. A line that holds a word that is no misread of a cell
 /// word left over is not claimed, as that word would go with the line.
-fn claim_lines_of(table: &Table, elements: &[InternalElement], claimed: &mut [bool]) -> Claim {
+fn claim_lines_of(table: &Table, elements: &[InternalElement], claimed: &mut [bool]) -> Option<Claim> {
     // The other lines are matched again without such a line, so that the cell words it took go back to them. ~keep
     let mut kept = ahash::AHashSet::new();
     loop {
@@ -168,7 +169,7 @@ fn claim_lines_of(table: &Table, elements: &[InternalElement], claimed: &mut [bo
             for &line in &claim.lines {
                 claimed[line] = true;
             }
-            return claim;
+            return Some(claim);
         }
         kept.extend(unaccounted);
     }
@@ -246,9 +247,21 @@ fn match_lines(
     (claim, unaccounted)
 }
 
+/// Whether `token` reads as a number, with the decimal separators a number may carry.
+fn is_number(token: &str) -> bool {
+    token.chars().any(char::is_numeric)
+        && token
+            .chars()
+            .all(|character| character.is_numeric() || matches!(character, '.' | ','))
+}
+
 /// The edit distance of `read` from `word` when it is small enough for `read` to be a misread of `word`:
-/// one edit, or a quarter of the longer word, and never all of it.
+/// one edit, or a quarter of the longer word, and never all of it. A number in the line stays beside the
+/// table, because the right number of a line can be the one the table misreads.
 fn misread_distance(read: &str, word: &str) -> Option<usize> {
+    if is_number(read) {
+        return None;
+    }
     let longest = read.chars().count().max(word.chars().count());
     let distance = strsim::levenshtein(read, word);
     (distance <= (longest / 4).max(1) && distance < longest).then_some(distance)
@@ -637,6 +650,40 @@ mod tests {
         print_tables_of_read_pages(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["table 0 on 1", "8.46 .7115 8.47 .7060"]);
+    }
+
+    #[test]
+    fn output_without_table_structure_keeps_the_table_and_the_line_with_an_unaccounted_word() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("8.45 .7170 2.367983", 435.0, 450.0));
+        doc.push_element(line("8.46 .7115 coat", 420.0, 435.0));
+        doc.tables = vec![placed_table(400.0, 450.0, "8.45 .7170 2.367983 8.46 .7115 2.368166")];
+
+        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+
+        assert_eq!(printed(&doc), ["table 0 on 1", "8.46 .7115 coat"]);
+    }
+
+    #[test]
+    fn a_line_with_a_right_number_stays_beside_a_table_that_misreads_it() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("8.55 3397 491", 420.0, 435.0));
+        doc.tables = vec![placed_table(400.0, 450.0, "8.55 .3307 491")];
+
+        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+
+        assert_eq!(printed(&doc), ["8.55 3397 491", "table 0 on 1"]);
+    }
+
+    #[test]
+    fn a_line_with_a_number_that_differs_from_a_numeric_cell_stays_beside_the_table() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("349.8 491", 420.0, 435.0));
+        doc.tables = vec![placed_table(400.0, 450.0, "340.8 491")];
+
+        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+
+        assert_eq!(printed(&doc), ["349.8 491", "table 0 on 1"]);
     }
 
     #[test]

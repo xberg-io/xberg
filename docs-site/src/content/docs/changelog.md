@@ -339,6 +339,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### PDF
 
+- **pdf:** a line below a table whose words occur in one cell but not as the whole cell (`TOTAL GooDS` against `TOTAL NON GOODS`) no longer disappears when it overlaps the table, and OCR tables keep their per-page `table_id` on every route (#5188).
 - **pdf:** a table that runs over a page break keeps one `tables[]` entry per page, and on pages read from the text layer those entries now share one `table_id` (not in a plain-text extraction that builds no page structure). They are linked only when position, columns, the page flow and the header or cell types show one table, so `table_id` is no longer unique per entry (#5138).
 - **pdf:** `xberg::pdf::render::render_pdf_page_to_png_with_limits` renders one page inside explicit input, native raster working-set and encoded-PNG byte limits, and the Rust-only `BoundedPdfRenderSession` adds a physical page census plus canvas edge and pixel bounds before allocation. Empty or oversized input, non-positive DPI and out-of-range page indices are rejected before rasterization; existing renderer functions keep their behavior. The caller owns the isolated, killable worker process and its memory and wall-clock limits, as documented on both entry points (#4423).
 - **pdf:** a Rust render-admission hook, set with `ExtractOptions::with_render_admission_hook`, runs before automatic mixed PDF OCR page rasterization with each page's planned width and height; returning `RenderAdmissionDecision::Skip` leaves the page unrendered and un-OCR'd, and an unset hook keeps existing behavior (#3791). A call with a hook neither reads nor writes the extraction cache.
@@ -732,7 +733,13 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **epub:** a self-closing `<pre/>` no longer opens a code block that swallows the rest of the chapter (#5190).
+
 #### PDF
+
+- **pdf:** a table read from OCR is left out of Plain output only when the remaining text holds every one of its values; a line in the table's place with an unaccounted word no longer hides the rest of the table (#5198).
+- **ocr:** a line of a read page that holds a right number prints beside a table cell that misreads it instead of giving way to the misread cell (#5197).
+- **pdf:** a table of the text layer no longer prints on a page whose text layer an OCR read rejected as fabricated or implausible (#5199).
 
 - **pdf:** Markdown output keeps `!`, `"`, `#` and `*` next to letters. They printed as `fi`, `ff`, `ffi` or `tt`, so `#summer` read `fisummer`, `SELECT*FROM` read `SELECTttFROM` and Chinese quotation marks were lost (#5166).
 - **ocr:** a text-layer line put above the OCR text of a page prints whole, or not at all when OCR read the same line. Contents lines and table rows no longer lose their number, title or code (#5152).
@@ -803,7 +810,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
   text, and a layout run does not join the text of another artifact on its line. Text cut off by a clip path is
   still printed, tagged or not. (#4796).
 - **pdf:** the words of a scan's invisible text layer are no longer glued together. A page that holds a few short strings out of order is rebuilt from string positions. When its strings are words and at least half of its text is invisible, the rebuild now writes a space between any two of them, except beside Chinese, Japanese and Korean characters, in scripts without spaces, before a combining mark, inside a number and at punctuation that attaches to its word. Every other page reads as before. A text layer inside a Form XObject counts too (#4803).
-- **pdf:** a page that prints its text layer no longer prints the words of its pictures a second time, as on a scan stored in several pieces. OCR of an embedded picture now leaves out the words that the page prints from the text layer under that picture. A line stays whole when the page prints only some of the copies of one of its words. A picture that the page paints several times at one place prints its text once. `images[].ocr_result` still holds the whole read (#4897).
+- **pdf:** a page that prints its text layer no longer prints the words of its pictures a second time, as on a scan stored in several pieces. OCR of an embedded picture now leaves out the words that the page prints from the text layer under that picture. A line stays whole when the page prints only some of the copies of one of its words, or when the page lacks a sign of the line that changes a value, such as `<`, `%`, `$` or a minus. So a line can still print twice, once from the text layer and once from the picture: when OCR reads some of its words in another way than the text layer has them, often beside a sign that stands alone, and for some lines of two words that both read alike. A picture that the page paints several times at one place prints its text once. `images[].ocr_result` still holds the whole read (#4897).
 - **pdf:** annotation contents, rectangles, flags, colours, quad points and link URIs given as indirect references are read, and text extraction reads referenced contents, flags and rectangles; a hidden annotation written that way is no longer treated as visible. Values copied through references, link addresses and parent-inherited values among them, are bounded to 16 MiB for each read of a page's annotations, and a popup of a hidden annotation adds no text.
 - **pdf:** an inline image keeps data bytes that are white space or spell `EI` when its length is stated or determined, so it is no longer truncated and the rest of the image is not parsed as page operators; LZW streams using the default `/EarlyChange 1` are no longer sometimes decoded to short, wrong bytes. A `/L` that reaches past the Flate, ASCIIHex or ASCII85 end-of-data is ignored when `EI` follows that end, so it no longer swallows the operators in between.
 - **pdf:** images whose colour space is a one-element array such as `[/DeviceRGB]` are rendered and extracted.
@@ -1054,6 +1061,9 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** on a page that is rebuilt from the positions of its pieces, turned labels no longer mix into the level lines or run into each other. They print after the level lines (#5117).
 
 #### OCR and layout
+
+- **ocr:** a sideways scanned page with two tables keeps both tables when the two reads together hold more words than one captured read may hold, so a scan lying on its side no longer prints only noise (#5189).
+- **ocr:** a camera photo whose Tesseract read is only one or two stray characters, even with word confidences above 0.30, is still handed to the PaddleOCR fallback, so a receipt no longer loses its text to a two-character first read (#5195).
 
 - **ocr:** on a scan that lies on its side, a word that stands upright inside or at the edge of a table is kept: it prints directly after the table (#5162).
 - **ocr:** a scanned page with two tables that lies on its side no longer loses its tables to the noise of a second read (#5114). The unbinarized second read adds words to the page, and no turned read could account for them. The check of the turned read now compares it with the page as the first read left it. When the turned read is accepted, a word that it has not read at its place, such as a number that stands upright beside the turned cells, is printed on a line of its own. A page whose turned read is refused keeps the words of its second read (#4679).
@@ -1425,6 +1435,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **structured-extraction:** every frame of a multi-frame TIFF is rendered.
 
 #### Redaction
+
+- **redaction:** HTML extraction to DOCX or PDF survives a post-processor editing the formatted text: the edited Markdown is redacted as literal data and returned as plain text instead of aborting (#5194).
 
 - **redaction:** national phone forms no longer redact the tail of hyphenated ISBN and DOI numbers, decimals, exponent tails, single-digit table lists or year/page ranges, including any four-digit-year date shape, while real North American and mixed dot/space international numbers keep their whole span (#4680).
 - **redaction:** driver-licence and VAT detection now uses only rules with a public specification: driver-licence sources are cited for GB, ES, IE, FR and BR, the unsourced BR check digits and Polish slash-layout detector are removed, BG VAT keeps the sourced nine-digit EIK and ten-digit EGN forms, and LV VAT follows the Register of Natural Persons personal-code format and the OECD legal-entity shape without an unpublished check digit (#4682).

@@ -71,6 +71,7 @@ pub(super) async fn route_auto_fallback(
     let mut hidden_layers = judge_hidden_layers_first(route, &native_text, &decision).await?;
     let independent = (decision, thresholds);
     let (outcome, gate) = evaluate_auto_gate(route, routing, &native_text, scope, independent, no_text).await?;
+    routing.refused_layer_pages = gate.refused_layer_pages.clone();
     let (total_chars, alnum_ws_chars, alnum_ws_ratio) = (gate.total_chars, gate.alnum_ws_chars, gate.alnum_ws_ratio);
     let routed = match outcome {
         ocr::OcrGateOutcome::SkipNonText => {

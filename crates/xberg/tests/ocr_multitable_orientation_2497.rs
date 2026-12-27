@@ -266,7 +266,7 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
         }),
     )
     .await;
-    assert_tables(&forced, &both_readings, (792., 612.48));
+    assert_tables(&forced, &expected, (792., 612.48));
     let implicit = extract(rotated, None).await;
     assert_tables(&implicit, &expected, (792., 612.48));
     for (actual, control) in implicit.tables.iter().zip(forced.tables) {
