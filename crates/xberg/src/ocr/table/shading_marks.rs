@@ -78,10 +78,29 @@ fn is_ruled_line(word: &HocrWord, row_median_height: u32, region_median_height: 
 }
 
 /// Whether `text` can be a mark: it holds no letter, it is not a value by the test the underscore
-/// mark cut uses (#1833), and it is not a lone cell symbol. ~keep
+/// mark cut uses (#1833), and it is not a lone cell symbol or a dash/dot marker a cell prints as
+/// content. ~keep
 fn is_mark_text(text: &str) -> bool {
     let chars: Vec<char> = text.chars().collect();
-    !chars.iter().any(|ch| ch.is_alphabetic()) && !is_value(&chars) && !is_lone_cell_symbol(text)
+    !chars.iter().any(|ch| ch.is_alphabetic())
+        && !is_value(&chars)
+        && !is_lone_cell_symbol(text)
+        && !is_dash_or_leader_marker(&chars)
+}
+
+/// Whether `chars` are a cell's nil dash or dot-leader marker rather than the edge of its shading:
+/// dashes and underscores holding at least one dash (`_—`, `—_—`), or a run of two or more dots
+/// (`..........`). A bare underscore run stays a mark. ~keep
+fn is_dash_or_leader_marker(chars: &[char]) -> bool {
+    let is_dash = |character: char| {
+        matches!(
+            character,
+            '-' | '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2014}' | '\u{2015}' | '\u{2212}'
+        )
+    };
+    let dashes = chars.iter().copied().any(is_dash) && chars.iter().all(|&character| is_dash(character) || character == '_');
+    let leader = chars.len() >= 2 && chars.iter().all(|&character| character == '.');
+    dashes || leader
 }
 
 #[cfg(test)]
@@ -215,6 +234,20 @@ mod tests {
         for (top, height) in [(184, 62), (211, 7)] {
             let kept = drop_shading_marks(row_with(word("22,636", 165, top, height, 20.0)), ROW_THRESHOLD_RATIO);
             assert_eq!(texts(&kept), ["7,812", "22,636", "7,968", "8,127"], "height {height}");
+        }
+    }
+
+    /// A nil dash marker read as `_—` and a dot leader row that the read carries are cell
+    /// content, not shading marks, while an underscore run stays a mark.
+    #[test]
+    fn keeps_dash_and_dot_markers_but_drops_underscore_marks() {
+        for marker in ["_\u{2014}", "\u{2014}_\u{2014}", ".........."] {
+            let kept = drop_shading_marks(row_with(word(marker, 165, 214, 4, 20.0)), ROW_THRESHOLD_RATIO);
+            assert!(kept.iter().any(|word| word.text == marker), "{marker:?} must stay");
+        }
+        for mark in ["_", "__"] {
+            let kept = drop_shading_marks(row_with(word(mark, 165, 214, 4, 20.0)), ROW_THRESHOLD_RATIO);
+            assert!(!kept.iter().any(|word| word.text == mark), "{mark:?} must drop");
         }
     }
 

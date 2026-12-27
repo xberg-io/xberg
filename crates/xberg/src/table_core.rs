@@ -2339,12 +2339,12 @@ fn has_no_alphanumeric(cell: &str) -> bool {
     !cell.chars().any(char::is_alphanumeric)
 }
 
-/// Whether `cell` is nothing but a sign that changes what the number behind it says.
+/// Whether `cell` is nothing but a sign or section mark that belongs in front of the value behind it.
 #[cfg(feature = "ocr")]
 fn is_lone_value_sign(cell: &str) -> bool {
     matches!(
         cell,
-        ">" | "<" | "+" | "~" | "\u{b1}" | "\u{2264}" | "\u{2265}" | "\u{2248}"
+        ">" | "<" | "+" | "~" | "\u{b1}" | "\u{2264}" | "\u{2265}" | "\u{2248}" | "\u{a7}"
     )
 }
 
@@ -4357,6 +4357,7 @@ mod tests {
             ["c", "+", "n/a"],
             ["d", "~", "\u{20b9}500"],
             ["e", ">", "\u{b1}0.5"],
+            ["f", "\u{a7}", "12"],
         ]
         .iter()
         .map(|row| row.iter().map(ToString::to_string).collect())
@@ -4373,6 +4374,7 @@ mod tests {
                 ["c", "n/a"],
                 ["d", "~ \u{20b9}500"],
                 ["e", "> \u{b1}0.5"],
+                ["f", "\u{a7} 12"],
             ]
         );
     }
