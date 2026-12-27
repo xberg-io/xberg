@@ -313,6 +313,7 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<BandPage<'_>
     }
     let rows: Vec<&str> = layer_source_rows(layer).collect();
     let keys: Vec<String> = rows.iter().map(|row| line_key(row)).collect();
+    let markers = list_marker_tokens(&rows);
     let structured = band.is_some_and(|band| band.structured);
     let table_shaped = |at: usize| {
         let row = raw[lines[at]].trim();
@@ -361,6 +362,13 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<BandPage<'_>
         RowPairing::Equal,
         |row| patterns[row].is_some(),
         |row, at| patterns[row].as_ref().is_some_and(|pattern| pattern.is_match(&ocr[at])),
+    );
+    pair_free_rows(
+        &mut pairs,
+        &mut used,
+        RowPairing::Equal,
+        |_| band.is_none(),
+        |row, at| list_marker_covers(&keys[row], &ocr[at], &markers),
     );
     if let Some(band) = band {
         let structured = band.structured;
@@ -1688,6 +1696,53 @@ pub(super) fn line_key(line: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+/// Leading tokens that open source rows as list markers: a lone punctuation character such as a
+/// bullet, or a single character repeated before consecutive rows (a bullet glyph mapped to a
+/// letter, such as `r` in a symbol font). ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn list_marker_tokens(rows: &[&str]) -> ahash::AHashSet<String> {
+    const MIN_REPEATED_MARKER_ROWS: usize = 3;
+    let mut markers = ahash::AHashSet::new();
+    let mut repeated: Option<(String, usize)> = None;
+    for row in rows {
+        let key = line_key(row);
+        let leading = key.split_once(' ').map(|(leading, _)| leading);
+        let single = leading.filter(|token| token.chars().count() == 1);
+        let Some(token) = single else {
+            repeated = None;
+            continue;
+        };
+        if !token.chars().all(char::is_alphanumeric) {
+            markers.insert(token.to_string());
+            repeated = None;
+        } else {
+            match &mut repeated {
+                Some((previous, count)) if previous == token => {
+                    *count += 1;
+                    if *count >= MIN_REPEATED_MARKER_ROWS {
+                        markers.insert(token.to_string());
+                    }
+                }
+                _ => repeated = Some((token.to_string(), 1)),
+            }
+        }
+    }
+    markers
+}
+/// Whether `read` holds the words of `source` after its list marker. The OCR row may omit the
+/// marker or read it as another short token, such as `¢` or `e` for a bullet. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn list_marker_covers(source: &str, read: &str, markers: &ahash::AHashSet<String>) -> bool {
+    let Some((leading, rest)) = source.split_once(' ') else {
+        return false;
+    };
+    if !markers.contains(leading) {
+        return false;
+    }
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let read: Vec<&str> = read.split_whitespace().collect();
+    !words.is_empty() && read.windows(words.len()).any(|window| window == words)
+}
 /// The box of one line on its page. Both sides of a merge give their boxes in one coordinate
 /// space, with `top` below `bottom` on the axis of reading order; the unit does not matter. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -1924,6 +1979,8 @@ fn layer_lines_missing_and_owned<'a>(
         key: boxes.ocr[at].key.clone(),
         native_key,
     };
+    let layer_rows: Vec<&str> = layer_source_rows(layer).collect();
+    let markers = list_marker_tokens(&layer_rows);
     let mut layer_boxes: ahash::AHashMap<&str, std::collections::VecDeque<usize>> = ahash::AHashMap::new();
     for (at, line) in boxes.layer.iter().enumerate() {
         layer_boxes.entry(line.key.as_str()).or_default().push_back(at);
@@ -1933,7 +1990,7 @@ fn layer_lines_missing_and_owned<'a>(
     let mut missing = Vec::new();
     let mut misread = Vec::new();
     let mut unplaced = Vec::new();
-    for (row, line) in layer_source_rows(layer).enumerate() {
+    for (row, line) in layer_rows.iter().copied().enumerate() {
         let key = line_key(line);
         // The native boxes are keyed on their readable text (see `segments_line_at`). ~keep
         let box_key = line_key(&super::super::unmapped_glyphs::readable_text(line));
@@ -1952,8 +2009,15 @@ fn layer_lines_missing_and_owned<'a>(
         match owned {
             Some(at) => {
                 ocr_used[at] = true;
-                if owned_row_covers_source(&key, &boxes.ocr[at].key) {
-                    read.spend(at, &key);
+                let covers = owned_row_covers_source(&key, &boxes.ocr[at].key);
+                let marker_covers = list_marker_covers(&key, &boxes.ocr[at].key, &markers);
+                if covers || marker_covers {
+                    let spend = if covers {
+                        key.as_str()
+                    } else {
+                        key.split_once(' ').map_or(key.as_str(), |(_, rest)| rest)
+                    };
+                    read.spend(at, spend);
                 } else {
                     missing.push((row, line));
                     if candidates.misreads(&NativeRow::new(&key, false), at) {
@@ -1975,6 +2039,13 @@ fn layer_lines_missing_and_owned<'a>(
     for (row, line) in unmarked.into_iter().chain(marked) {
         let key = line_key(line);
         if read.take_whole(&key) {
+            continue;
+        }
+        let marker_covers = key
+            .split_once(' ')
+            .filter(|(leading, _)| markers.contains(*leading))
+            .is_some_and(|(_, rest)| read.take_whole(rest));
+        if marker_covers {
             continue;
         }
         missing.push((row, line));

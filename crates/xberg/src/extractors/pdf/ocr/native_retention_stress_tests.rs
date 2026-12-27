@@ -1002,6 +1002,70 @@ fn a_marked_row_is_judged_at_its_own_ocr_row_not_at_a_row_elsewhere() {
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[test]
+fn bullet_rows_ocr_read_with_another_marker_are_not_put_first() {
+    let topics = [
+        "• Database speed and growth",
+        "• Advanced query training",
+        "• Business reports and charts",
+        "• Web forms for clerks",
+        "• Printing without delays",
+        "• Moving old programs",
+        "• Data models and design",
+        "• Very large archives",
+        "• Partner education",
+        "• Backup and recovery",
+    ];
+    let read = [
+        "Database speed and growth",
+        "e Advanced query training",
+        "¢ Business reports and charts",
+        "¢ Web forms for clerks",
+        "¢ Printing without delays",
+        "¢ Moving old programs",
+        "« Data models and design",
+        "¢ Very large archives",
+        "e Partner education",
+        "* Backup and recovery",
+    ];
+    let native: Vec<String> = topics.iter().map(|row| row.to_string()).collect();
+    let read_rows: Vec<String> = read.iter().map(|row| row.to_string()).collect();
+    let boxes = row_boxes(&native, &read_rows);
+    let read_text = read_rows.join("\n");
+    assert_eq!(
+        merged_page(&native.join("\n"), &read_text, Some(&boxes)),
+        read_text,
+        "a misread bullet keeps the OCR row in its place instead of restoring the native row"
+    );
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn rows_with_a_repeated_letter_bullet_and_another_marker_keep_the_ocr_row() {
+    let topics = [
+        "r Database performance and scalability",
+        "r Advanced SQL knowledge",
+        "r Business intelligence and analytics",
+        "r DB2 Web Query",
+    ];
+    let read = [
+        "¢ Database performance and scalability",
+        "e Advanced SQL knowledge",
+        "e Business intelligence and analytics",
+        "¢ DB2 Web Query",
+    ];
+    let native: Vec<String> = topics.iter().map(|row| row.to_string()).collect();
+    let read_rows: Vec<String> = read.iter().map(|row| row.to_string()).collect();
+    let boxes = row_boxes(&native, &read_rows);
+    let read_text = read_rows.join("\n");
+    assert_eq!(
+        merged_page(&native.join("\n"), &read_text, Some(&boxes)),
+        read_text,
+        "a repeated single-character bullet is a marker, not missing content"
+    );
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
 fn a_row_without_a_native_box_of_its_text_comes_from_the_ocr_row_that_holds_it_whole() {
     let native = forty_rows();
     let mut segments = native.clone();
