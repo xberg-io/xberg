@@ -560,7 +560,7 @@ subsets already covered by their parent feature above): `layout-detection-types`
 
 A build selecting only ORT model capabilities such as `embeddings` or `reranker` must select its runtime strategy.
 Use `ort-bundled` for the prebuilt download, `ort-dynamic` for runtime loading, or set `ORT_LIB_LOCATION` to link
-a supplied runtime.
+a supplied runtime. Set `ORT_PREFER_DYNAMIC_LINK=1` as well when the supplied library is shared.
 
 ### Package Installation
 

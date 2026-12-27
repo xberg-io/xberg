@@ -1596,7 +1596,8 @@ The table covers `xberg` and the matching features forwarded by the CLI and bind
 `onnx-runtime` or a model capability that enabled it, add `ort-bundled` to retain the build-time download.
 For example, build `xberg` with `features = ["embeddings", "ort-bundled"]`. Choose `ort-dynamic` to load a separately
 supplied runtime when the program starts using ONNX models. For builds that already link against a supplied
-runtime, keep the existing ONNX Runtime library settings, such as `ORT_LIB_LOCATION`.
+runtime, keep `ORT_LIB_LOCATION` set to the installed library directory. Set `ORT_PREFER_DYNAMIC_LINK=1` as well
+when linking against a shared library.
 
 ## Removed items
 

@@ -183,7 +183,7 @@ heic = ["cli-base", "formats", "xberg/heic"]
 # extraction (`formats-no-heic`), analysis, chunking, tree-sitter, URL ingestion,
 # and LLM-http post-processing. Deliberately EXCLUDES everything that needs a
 # shared native library binstall cannot place -- no ONNX (`embeddings`,
-# `layout-detection`, `paddle-ocr`, `ner-ort`) and no Tesseract `ocr` -- and
+# `layout-detection`, `ocr-paddle`, `ner-ort`) and no Tesseract `ocr` -- and
 # omits `heic` (`heifer`, pure Rust) to keep the static binstall binary slimmer.
 # Built with `--no-default-features --features binstall` on both musl arches.
 # `heic` ships in `default`, `cargo install xberg-cli`, Homebrew, and the bundled tarballs. ~keep

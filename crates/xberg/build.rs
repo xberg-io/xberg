@@ -37,7 +37,9 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(coverage)");
 
     println!("cargo::rustc-check-cfg=cfg(inference_ort)");
-    if std::env::var_os("CARGO_FEATURE_ORT_BUNDLED").is_some()
+    // The model feature can use a system runtime without enabling a link-mode feature.
+    if std::env::var_os("CARGO_FEATURE_ORT_MODELS").is_some()
+        || std::env::var_os("CARGO_FEATURE_ORT_BUNDLED").is_some()
         || std::env::var_os("CARGO_FEATURE_ORT_DYNAMIC").is_some()
     {
         println!("cargo::rustc-cfg=inference_ort");
