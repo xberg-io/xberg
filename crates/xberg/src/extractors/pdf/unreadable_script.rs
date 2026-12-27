@@ -981,9 +981,9 @@ mod tests {
     }
 
     const KHMER_MARKED: &str = concat!(
-        "ខ្ញុំ\u{FFFD}\u{FFFD} ស្រលាញ់\u{FFFD} ",
-        "ប្រទេស\u{FFFD}\u{FFFD} កម្ពុជា\u{FFFD} ",
-        "សួស្តី\u{FFFD} ភ្នំពេញ",
+        "ខ្ញុំ\u{FFFD}\u{FFFD}\u{FFFD} ស្រលាញ់\u{FFFD}\u{FFFD}\u{FFFD} ",
+        "ប្រទេស\u{FFFD}\u{FFFD}\u{FFFD} កម្ពុជា\u{FFFD}\u{FFFD}\u{FFFD} ",
+        "សួស្តី\u{FFFD}\u{FFFD}\u{FFFD} ភ្នំពេញ\u{FFFD}\u{FFFD}\u{FFFD}",
     );
 
     fn langs(codes: &[&str]) -> Vec<String> {
