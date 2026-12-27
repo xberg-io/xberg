@@ -139,6 +139,9 @@ pub(in crate::pdf::structure) const APART_PITCH_FACTOR: f32 = 1.4;
 /// How far right of the paragraph below, in font sizes, a line must start to be set apart: a
 /// first-line indent is narrower.
 pub(in crate::pdf::structure) const APART_INDENT_FONT_FACTOR: f32 = 5.0;
+/// How much narrower than the line below, as a share of its width, the short line must be for
+/// its indented gap to set it apart rather than split a normal line before a subscript.
+pub(in crate::pdf::structure) const APART_SHORT_LINE_WIDTH_FACTOR: f32 = 0.75;
 /// Average advance of a character, in font sizes.
 const AVERAGE_CHAR_WIDTH_EM: f32 = 0.5;
 
