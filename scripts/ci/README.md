@@ -307,10 +307,11 @@ is not read to its end, so its lists never become the reference. The report file
 not close its issue. When the pages that were read prove a part of the losses, the report files that part, and the
 issue keeps each lost word that it recorded before.
 
-A scan with a page that Tesseract cannot read fails in the same way while it has a lost word that nothing confirms. The
-line gives the reason: the time ended before a page, or the pages that failed or timed out. The next run goes on after
-the time limit by itself, and tries a failed page once more. A page that failed in two runs is tried again only with
-another version of Tesseract, so a person accepts the change with ledger lines or with a new reference. A scan that did not change is never read and never fails.
+A scan with a page that Tesseract cannot read fails in the same way while it has a lost word, or a growth of more than
+30%, that nothing confirms. The line gives the reason: the time ended before a page, or the pages that failed or timed
+out. The next run goes on after the time limit by itself, and tries a failed page once more. A page that failed in two
+runs is tried again only with another version of Tesseract, so a person accepts the change with ledger lines or with a
+new reference. A scan that did not change is never read and never fails.
 
 #### Stored readings
 
@@ -377,7 +378,8 @@ read the document does not change this. A scan that grew by more than the limit 
 read can hold a repeat on that page. Its issue stays open until every page is read, also when its lost words are back.
 That page can also hold the second copy itself. When the other pages show a repeat, the run therefore prints
 `UNREAD-SCAN <path> new text not confirmed` in place of `REPEATED`, and fails until a run reads the page or a
-ledger line accepts the repeat.
+ledger line accepts the repeat. It prints the same line when the text is more than 30% longer without the new words
+that the other pages hold. The same ledger line accepts that text.
 
 #### A reference from before a rule
 

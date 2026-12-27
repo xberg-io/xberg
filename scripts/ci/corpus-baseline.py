@@ -2514,7 +2514,8 @@ def grade_document(
 ) -> Grade:
     """Grade one document that reads ok against the reference (`old`) and the lists of the newer rules (`base`).
 
-    Growth that no reading can judge fails (`GREW`), because the text can stand there twice: a person compares it.
+    Growth that no reading can judge fails (`GREW`), because the text can stand there twice: a person compares it. In a
+    scan with an unread page, growth that the other pages do not hold fails too (`UNREAD-SCAN`).
 
     `read` makes the independent reading and `scan` the one of Tesseract, for a scan that has no other. Both cost time,
     so a document that lost nothing and did not grow is not read. A loss that only Tesseract can confirm is a newer
@@ -2583,6 +2584,7 @@ def grade_document(
     if base and grown and source != NO_READING:
         share = repeated_share(base.words, now.words, reading, partial=bool(missing))
         was, is_now = base.words.total(), now.words.total()
+        read_new = sum(max(0, min(n, reading[w]) - base.words[w]) for w, n in now.words.items())
         if share > REPEAT_LIMIT and (f, "*", was, is_now) in ledger:
             accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
         elif share > REPEAT_LIMIT and missing:  # the page that is not read can hold the second copy itself
@@ -2592,11 +2594,13 @@ def grade_document(
         elif share > REPEAT_LIMIT:
             found.append(f"REPEATED {f} prints {share:.0%} of its text twice: {was} words before, {is_now} now")
             row = {**row, "twice": True} if row else regression_row(f, ref, first, "repeated", {})
-        elif grown and missing:
+        # The rule of `GREW` below, less the new words that the pages that were read hold. ~keep
+        elif missing and is_now >= MIN_GROWN_WORDS and is_now - was - read_new > REPEAT_LIMIT * was:
             if (f, "*", was, is_now) in ledger:
                 accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
             else:
-                found += [] if unsure else [unread_scan(f, 0, missing)]
+                grew = f"{was} words before, {is_now} now, and no page that was read holds the new text"
+                found += [] if unsure else [unread_scan(f, 0, f"{missing}; {grew}")]
     # No reading can judge this text. `grown` is not enough: a text of the same length with other words has it too. ~keep
     elif base and now.words.total() - base.words.total() > REPEAT_LIMIT * base.words.total():
         was, is_now = base.words.total(), now.words.total()
