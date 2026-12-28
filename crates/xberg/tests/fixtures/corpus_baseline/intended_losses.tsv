@@ -1033,6 +1033,14 @@ vendored/docling/pdf/2206.01062.pdf	SSO	2	0	unmapped CID font glyph IDs are no l
 vendored/docling/pdf/2206.01062.pdf	SSURDFK	2	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
 vendored/markitdown/msg/test_outlook_msg.msg	00	3	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
 vendored/markitdown/test_outlook_msg.msg	00	3	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+vendored/pdfplumber/pdf/issue-982-example.pdf	bers	1	0	the page keeps its two columns and joins the line-end hyphen: num- + bers is numbers
+vendored/pdfplumber/pdf/issue-982-example.pdf	ence	1	0	the page keeps its two columns and joins the line-end hyphen: experi- + ence is experience
+vendored/pdfplumber/pdf/issue-982-example.pdf	experi	1	0	the page keeps its two columns and joins the line-end hyphen: experi- + ence is experience
+vendored/pdfplumber/pdf/issue-982-example.pdf	numlike	1	0	the page keeps its two columns, so the right-column num- joins bers and the left-column like stays whole
+vendored/pdfplumber/pdfs/issue-982-example.pdf	bers	1	0	the page keeps its two columns and joins the line-end hyphen: num- + bers is numbers
+vendored/pdfplumber/pdfs/issue-982-example.pdf	ence	1	0	the page keeps its two columns and joins the line-end hyphen: experi- + ence is experience
+vendored/pdfplumber/pdfs/issue-982-example.pdf	experi	1	0	the page keeps its two columns and joins the line-end hyphen: experi- + ence is experience
+vendored/pdfplumber/pdfs/issue-982-example.pdf	numlike	1	0	the page keeps its two columns, so the right-column num- joins bers and the left-column like stays whole
 vendored/unstructured/msg/fake-email-attachment.msg	00	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
 vendored/unstructured/msg/fake-email-attachment.msg	475	1	0	the date of the message keeps its fraction of a second and ends in Z: 31.9986382+00:00 is now 31.9986382Z
 vendored/unstructured/msg/fake-email-multiple-attachments.msg	00	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
