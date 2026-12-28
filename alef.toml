@@ -8,7 +8,7 @@
 # 1.0.0 maps bytes::Bytes across bindings (alef#1178) and emits Python to_json for eligible classes.
 # 1.0.1 emits Python to_json for ExtractedDocument/ExtractionResult with serde-skipped,
 # binding-excluded private fields (alef#1219, xberg#4358). ~keep
-alef_version = "1.3.1"
+alef_version = "1.4.0"
 # Alef 0.115.5 emits a redundant PathBuf conversion closure in the Dart bridge. ~keep
 # Alef 1.0.0 emits `b"...\0".as_ptr() as *const c_char` in napi carried-state
 # descriptors and `Clone::clone` for a copied bool in the Dart bridge, which current
