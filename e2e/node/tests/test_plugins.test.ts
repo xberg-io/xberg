@@ -18,6 +18,7 @@
  *   render(result): string
  */
 
+import { spawnSync } from "node:child_process";
 import { describe, it, expect } from "vitest";
 import { ExtractInputKind, extract, listDocumentExtractors, listRenderers } from "@xberg-io/xberg";
 import type { ExtractedDocument, ExtractInput, ExtractionConfig } from "@xberg-io/xberg";
@@ -34,17 +35,35 @@ function registerDocumentExtractor(obj: unknown): void {
 function unregisterDocumentExtractor(name: string): void {
   (native["unregisterDocumentExtractor"] as (n: string) => void)(name);
 }
-function clearDocumentExtractors(): void {
-  (native["clearDocumentExtractors"] as () => void)();
-}
 function registerRenderer(obj: unknown): void {
   (native["registerRenderer"] as (o: unknown) => void)(obj);
 }
 function unregisterRenderer(name: string): void {
   (native["unregisterRenderer"] as (n: string) => void)(name);
 }
-function clearRenderers(): void {
-  (native["clearRenderers"] as () => void)();
+
+// Clearing a registry also removes built-ins. Run this destructive check in
+// its own process so other E2E cases retain their initial native registry.
+function checkIsolatedClear(kind: "renderers" | "extractors"): void {
+  const script = `
+    import assert from "node:assert/strict";
+    import native, { extract, listRenderers, listDocumentExtractors } from "@xberg-io/xberg";
+    const renderers = ${kind === "renderers"};
+    const list = renderers ? listRenderers : listDocumentExtractors;
+    if (!renderers) {
+      // Built-in extractors are seeded on first extraction.
+      await extract({ kind: "bytes", bytes: new TextEncoder().encode("control"), mimeType: "text/plain" });
+    }
+    assert.ok(list().length > 0);
+    native[renderers ? "clearRenderers" : "clearDocumentExtractors"]();
+    assert.deepEqual(list(), []);
+  `;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stderr).toBe(0);
 }
 
 // ---------------------------------------------------------------------------
@@ -106,14 +125,27 @@ describe("plugins: document extractor registry", () => {
     expect(result).toEqual({ content: "plugin content", mimeType: "text/plain" });
   });
 
-  it("register_duplicate_extractor_replaces: second registration silently replaces first", () => {
+  it("rejects a duplicate extractor and retains the first registration", () => {
     const name = "_test_ts_dup_extractor";
+    const first = makeExtractor(name, "application/x-ts-dup1");
+    const second = makeExtractor(name, "application/x-ts-dup2");
+    let firstStopped = 0;
+    let secondStopped = 0;
+    first.shutdown = () => {
+      firstStopped++;
+    };
+    second.shutdown = () => {
+      secondStopped++;
+    };
     try {
-      registerDocumentExtractor(makeExtractor(name, "application/x-ts-dup1"));
-      registerDocumentExtractor(makeExtractor(name, "application/x-ts-dup2"));
+      registerDocumentExtractor(first);
+      expect(() => registerDocumentExtractor(second)).toThrow(/already registered/);
       const listed = listDocumentExtractors();
       const count = listed.filter((n) => n === name).length;
       expect(count).toBe(1);
+      unregisterDocumentExtractor(name);
+      expect(firstStopped).toBe(1);
+      expect(secondStopped).toBe(0);
     } finally {
       unregisterDocumentExtractor(name);
     }
@@ -126,17 +158,9 @@ describe("plugins: document extractor registry", () => {
     }).not.toThrow();
   });
 
-  it("clear_then_list_extractor_empty: list is empty after clear", async () => {
-    const extA = makeExtractor("_test_ts_clear_a", "application/x-ts-clear-a");
-    const extB = makeExtractor("_test_ts_clear_b", "application/x-ts-clear-b");
-    registerDocumentExtractor(extA);
-    registerDocumentExtractor(extB);
-    await extA.dispose();
-    await extB.dispose();
-    clearDocumentExtractors();
-    const listed = listDocumentExtractors();
-    expect(listed).toEqual([]);
-  });
+  it("clears extractors in an isolated process", () => {
+    checkIsolatedClear("extractors");
+  }, 15_000);
 
   it("extract_after_unregister_uses_builtin: built-in extractor is used after custom removed", async () => {
     const name = "_test_ts_unreg_plain";
@@ -155,14 +179,27 @@ describe("plugins: document extractor registry", () => {
 // ---------------------------------------------------------------------------
 
 describe("plugins: renderer registry", () => {
-  it("register_duplicate_renderer_replaces: second registration silently replaces first", () => {
+  it("rejects a duplicate renderer and retains the first registration", () => {
     const name = "_test_ts_dup_renderer";
+    const first = makeRenderer(name);
+    const second = makeRenderer(name);
+    let firstStopped = 0;
+    let secondStopped = 0;
+    first.shutdown = () => {
+      firstStopped++;
+    };
+    second.shutdown = () => {
+      secondStopped++;
+    };
     try {
-      registerRenderer(makeRenderer(name));
-      registerRenderer(makeRenderer(name));
+      registerRenderer(first);
+      expect(() => registerRenderer(second)).toThrow(/already registered/);
       const listed = listRenderers();
       const count = listed.filter((n) => n === name).length;
       expect(count).toBe(1);
+      unregisterRenderer(name);
+      expect(firstStopped).toBe(1);
+      expect(secondStopped).toBe(0);
     } finally {
       unregisterRenderer(name);
     }
@@ -174,17 +211,9 @@ describe("plugins: renderer registry", () => {
     }).not.toThrow();
   });
 
-  it("clear_then_list_renderer_empty: list is empty after clear", async () => {
-    const rendA = makeRenderer("_test_ts_renderer_clear_a");
-    const rendB = makeRenderer("_test_ts_renderer_clear_b");
-    registerRenderer(rendA);
-    registerRenderer(rendB);
-    await rendA.dispose();
-    await rendB.dispose();
-    clearRenderers();
-    const listed = listRenderers();
-    expect(listed).toEqual([]);
-  });
+  it("clears renderers in an isolated process", () => {
+    checkIsolatedClear("renderers");
+  }, 15_000);
 
   it("list_renderers_after_unregister_does_not_include_removed: name absent after unregister", () => {
     const name = "_test_ts_unregister_renderer_check";
