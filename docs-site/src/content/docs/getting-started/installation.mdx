@@ -229,7 +229,7 @@ macOS builds target Apple Silicon (arm64) only. No Intel (x86_64) macOS package,
 
   On glibc Linux, download the PHP archive from the matching [Xberg release](https://github.com/xberg-io/xberg/releases). Choose the archive for your PHP minor version and CPU architecture. The published Linux builds require non-thread-safe (NTS) PHP.
 
-  1. Extract the archive and place both `xberg.so` and `libonnxruntime.so.1` in the directory reported by `php-config --extension-dir`. The extension loads the runtime from the same directory. PIE copies only the extension binary.
+  1. Extract the archive and place both `xberg.so` and `libonnxruntime.so.1` in the directory reported by `php -r 'echo ini_get("extension_dir"), PHP_EOL;'`. The extension loads the runtime from the same directory. PIE copies only the extension binary.
   2. Add `extension=xberg.so` to the INI configuration for the PHP environment that will run Xberg. Use `php --ini` to locate the CLI configuration.
   3. Run `php --ri xberg` to verify the CLI can load the extension.
 
