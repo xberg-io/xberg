@@ -3,6 +3,8 @@
 //! space glyphs. The controls separate whole-string extraction from a single
 //! curved word with exact Courier pen advances.
 
+#![cfg(feature = "pdf")]
+
 use xberg::{ExtractInput, ExtractionConfig, OcrMode, OutputFormat, extract};
 
 const SENTENCES: [&str; 5] = [

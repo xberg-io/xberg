@@ -39,6 +39,10 @@ fn pdf(content: &str, font: &str) -> Vec<u8> {
 // Mirrors the issue's generator, including the absence of space glyphs and
 // rounding of the matrices and coordinates.
 fn concentric_sentences() -> Vec<u8> {
+    concentric_sentences_with_marked_content(false)
+}
+
+fn concentric_sentences_with_marked_content(marked: bool) -> Vec<u8> {
     let mut ops = String::new();
     let size = 12.0_f64;
     let advance = 0.52 * size;
@@ -58,6 +62,9 @@ fn concentric_sentences() -> Vec<u8> {
             }
             theta -= advance / radius;
         }
+    }
+    if marked {
+        ops = format!("/Span << /MCID 0 >> BDC\n{ops}EMC\n");
     }
     pdf(&ops, "Helvetica")
 }
@@ -162,4 +169,14 @@ fn issue_4522_curved_span_keeps_original_glyph_frames() {
         let last = glyphs.last().expect("nonempty sentence");
         assert!((first.rotation_degrees - last.rotation_degrees).abs() > 20.0);
     }
+}
+
+#[test]
+fn issue_4522_marked_content_keeps_existing_span_path() {
+    // MCIDs are present before curved recovery and may later identify tagged
+    // table cells. Do not synthesize geometry that the cell conversion loses.
+    let doc = PdfDocument::from_bytes(concentric_sentences_with_marked_content(true)).expect("parse marked PDF");
+    let spans = doc.extract_spans(0).expect("extract marked spans");
+    assert!(spans.iter().any(|span| span.mcid == Some(0)));
+    assert!(spans.iter().filter(|span| span.mcid == Some(0)).all(|span| span.glyph_geometry.is_none()));
 }

@@ -185,7 +185,11 @@ impl<'doc> TextExtractor<'doc> {
         let spans = &self.spans;
         // Placed-content holds have already been settled by the caller.
         let eligible = |span: &TextSpan| {
+            // Tagged table cells convert spans through TextBlock, which
+            // cannot carry the per-glyph frame. Leave marked content on its
+            // existing path until that conversion can preserve the frame.
             letter(span)
+                && span.mcid.is_none()
                 && self.offpage_bounds.is_none_or(|bounds| span.piece_is_on_page(bounds))
                 && !self.ocr_layer_spans.contains(&SpanKey::of(span))
         };
