@@ -832,28 +832,42 @@ impl RotationOutcome {
 fn rotate_for_detected_orientation(
     image: Arc<image::RgbImage>,
     orientation: crate::doc_orientation::OrientationResult,
-) -> (RotationOutcome, Arc<image::RgbImage>) {
-    let rotated = if orientation.confidence < crate::doc_orientation::MIN_CONFIDENCE {
-        None
+    limits: &crate::extractors::security::SecurityLimits,
+) -> Result<(RotationOutcome, Arc<image::RgbImage>)> {
+    let rotate: Option<fn(&image::RgbImage) -> image::RgbImage> =
+        if orientation.confidence < crate::doc_orientation::MIN_CONFIDENCE {
+            None
+        } else {
+            match orientation.degrees {
+                90 => Some(image::imageops::rotate270),
+                180 => Some(image::imageops::rotate180),
+                270 => Some(image::imageops::rotate90),
+                _ => None,
+            }
+        };
+    let page = if let Some(rotate) = rotate {
+        // A right-angle rotation preserves the pixel count while both buffers are live.
+        let bytes = u64::try_from(image.as_raw().len()).unwrap_or(u64::MAX);
+        crate::extraction::image_decode::validate_image_live_bytes(
+            image.width(),
+            image.height(),
+            bytes,
+            bytes,
+            limits,
+        )?;
+        Arc::new(rotate(image.as_ref()))
     } else {
-        match orientation.degrees {
-            90 => Some(image::imageops::rotate270(image.as_ref())),
-            180 => Some(image::imageops::rotate180(image.as_ref())),
-            270 => Some(image::imageops::rotate90(image.as_ref())),
-            _ => None,
-        }
+        image
     };
-    let rotated_page = rotated.is_some();
-    let page = rotated.map_or(image, Arc::new);
-    (
+    Ok((
         RotationOutcome {
-            rotated: rotated_page,
+            rotated: rotate.is_some(),
             processed_width: page.width(),
             processed_height: page.height(),
             orientation: Some(orientation),
         },
         page,
-    )
+    ))
 }
 
 fn image_metadata(outcome: &RotationOutcome) -> AHashMap<Cow<'static, str>, serde_json::Value> {
@@ -1497,7 +1511,7 @@ impl PaddleOcrBackend {
                 confidence = orientation.confidence,
                 "Document orientation detected for PaddleOCR"
             );
-            Ok(rotate_for_detected_orientation(image, orientation))
+            rotate_for_detected_orientation(image, orientation, &security_limits)
         })
         .await
     }
@@ -4442,7 +4456,12 @@ mod tests {
                 degrees: 0,
                 confidence: 1.0,
             },
-        );
+            &crate::extractors::security::SecurityLimits {
+                max_content_size: 18,
+                ..Default::default()
+            },
+        )
+        .unwrap();
 
         assert!(!outcome.rotated);
         assert!(Arc::ptr_eq(&page, &image));
@@ -4476,7 +4495,12 @@ mod tests {
                 degrees: 90,
                 confidence: 1.0,
             },
-        );
+            &crate::extractors::security::SecurityLimits {
+                max_content_size: 36,
+                ..Default::default()
+            },
+        )
+        .unwrap();
 
         assert!(outcome.rotated);
         assert_eq!((outcome.processed_width, outcome.processed_height), (2, 3));
@@ -4500,6 +4524,33 @@ mod tests {
             metadata.get(crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY),
             Some(&serde_json::json!(true))
         );
+    }
+
+    #[test]
+    fn paddle_rotation_requires_room_for_both_buffers_only_when_it_turns() {
+        let image = Arc::new(image::RgbImage::new(3, 2));
+        let limits = crate::extractors::security::SecurityLimits {
+            max_content_size: 35,
+            ..Default::default()
+        };
+        let orientation = crate::doc_orientation::OrientationResult {
+            degrees: 90,
+            confidence: 1.0,
+        };
+        let rejected = rotate_for_detected_orientation(Arc::clone(&image), orientation, &limits);
+        assert!(matches!(rejected, Err(crate::XbergError::Validation { .. })));
+
+        let (outcome, page) = rotate_for_detected_orientation(
+            Arc::clone(&image),
+            crate::doc_orientation::OrientationResult {
+                degrees: 90,
+                confidence: 0.0,
+            },
+            &limits,
+        )
+        .unwrap();
+        assert!(!outcome.rotated);
+        assert!(Arc::ptr_eq(&page, &image));
     }
 
     #[test]
