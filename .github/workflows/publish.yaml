@@ -1884,12 +1884,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       RB_SYS_CARGO_PROFILE: release
-      # Alef's target dependency override selects `windows-gnu-target`, but the generated
-      # binding crate's default forwarding features otherwise union ORT back into xberg.
-      # MinGW has no ORT prebuilt, so compile the wrapper with only the cfg-gated APIs that
-      # the Windows GNU surface supports. The target dependency still supplies the complete
-      # `windows-gnu-target` implementation feature set.
-      RB_SYS_EXTRA_CARGO_ARGS: ${{ matrix.ruby_cargo_args }}
     strategy:
       fail-fast: false
       matrix:
@@ -1911,30 +1905,13 @@ jobs:
             gem_platform: x64-mingw-ucrt
             ruby: "3.3"
             layout: pinned
-            # This leg's binding features and the core features actually compiled are two
-            # separate switches: `--no-default-features` here turns xberg-rb's OWN
-            # `#[cfg(feature = "...")]`-gated match arms/fields off, while the Windows target
-            # dep in packages/ruby/ext/xberg_rb/native/Cargo.toml unconditionally asks the core
-            # for the whole `windows-gnu-target` bundle (crates/xberg/Cargo.toml), regardless of
-            # what is listed here. Whenever a core feature inside that bundle also has a
-            # same-named xberg-rb feature (a pure forward, e.g. `office = ["xberg/office"]`),
-            # that xberg-rb feature MUST be listed below too, or the core keeps a variant/field
-            # the generated binding lost the match arm for (E0004 non-exhaustive match, E0063
-            # missing struct field, E0609 unknown field -- previously 827 E0004s on
-            # `From<KeywordAlgorithm>` alone, from `svg`/`keywords-yake`/`keywords-rake` missing
-            # here). This list is exactly xberg-rb's own `default` feature set (see the
-            # generated `packages/ruby/ext/xberg_rb/native/Cargo.toml`) minus the four entries
-            # `windows-gnu-target` deliberately excludes: `candle-ocr` and `ocr-wasm` (not part
-            # of the bundle -- native `ocr` is used instead) and `reranker`/`late-interaction`
-            # (the ORT-backed engines; `windows-gnu-target` keeps only their ORT-free
-            # `reranker-presets`/`late-interaction-presets` siblings, since MinGW has no ORT
-            # prebuilt). All four gem legs (linux x86_64/aarch64, macos arm64, windows x86_64)
-            # request `wordperfect` and include pure-Rust `heic` (`heifer`): the three
-            # non-Windows legs request `full`, while the Windows leg pulls `heic` through its
-            # `windows-gnu-target` dependency. Adding a
-            # new xberg-rb feature later means adding it here too whenever `windows-gnu-target`
-            # (or its core feature) also carries it. ~keep
-            ruby_cargo_args: --no-default-features --features api,api-types,auto-rotate-types,captioning,chunking,chunking-tokenizers,classification,diff,embedding-presets,heuristics,html,keywords-rake,keywords-yake,late-interaction-presets,layout-types,liter-llm,markdown-footnotes,mcp,ocr,office,pdf,presets,quality,redaction,redaction-rehydrate,reranker-presets,sparse-embedding-presets,static-embeddings,svg,tokio-runtime,transcription-types,tree-sitter,url-config-types,url-ingestion,xml
+            # The target dependency enables the core windows-gnu-target bundle, including
+            # wordperfect and heic. This list selects xberg-rb's declared feature gates
+            # for the APIs supported by that bundle. Keep the wrapper gates aligned with
+            # the core types so generated conversions retain the required match arms.
+            # Core-only features need no wrapper flag. Wrapper defaults that enable
+            # ORT-backed engines or WASM OCR are unsuitable for this MinGW leg. ~keep
+            ruby_required_features: api,api-types,auto-rotate-types,captioning,chunking,chunking-tokenizers,classification,diff,embedding-presets,heuristics,html,keywords-rake,keywords-yake,late-interaction-presets,layout-types,liter-llm,markdown-footnotes,mcp,ocr,pdf,redaction,redaction-rehydrate,svg,tokio-runtime,url-config-types,url-ingestion
     steps:
       - uses: actions/checkout@v7
         with:
@@ -2008,6 +1985,34 @@ jobs:
             end
           '
           grep -q "THIRD_PARTY_LICENSES.md" packages/ruby/xberg.gemspec
+
+      - name: Select Windows GNU Ruby wrapper features
+        if: runner.os == 'Windows'
+        shell: python
+        env:
+          REQUIRED_RUBY_FEATURES: ${{ matrix.ruby_required_features }}
+        run: |
+          import os
+          import tomllib
+          from pathlib import Path
+
+          manifest = Path("packages/ruby/ext/xberg_rb/native/Cargo.toml")
+          with manifest.open("rb") as source:
+              declared = tomllib.load(source)["features"]
+          required = os.environ["REQUIRED_RUBY_FEATURES"].split(",")
+          missing = sorted(set(required) - declared.keys())
+          if missing:
+              raise SystemExit(f"Required Windows Ruby wrapper features missing: {', '.join(missing)}")
+
+          # The installed wrapper gates changed between release source revisions.
+          version_specific = (
+              "static-embeddings", "office", "paddle-ocr-types", "presets", "quality",
+              "reranker-presets", "sparse-embedding-presets", "transcription-types",
+              "tree-sitter", "xml",
+          )
+          features = required + [feature for feature in version_specific if feature in declared]
+          with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as environment:
+              environment.write(f"RB_SYS_EXTRA_CARGO_ARGS=--no-default-features --features {','.join(features)}\n")
 
       - uses: xberg-io/actions/build-ruby-gem@v1
         with:

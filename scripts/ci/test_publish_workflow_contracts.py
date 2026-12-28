@@ -8,6 +8,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import tomllib
@@ -3326,6 +3327,65 @@ def test_ruby_source_gem_name_is_derived_from_the_gemspec() -> None:
             )
             assert result.returncode == 0, result.stderr
             assert result.stdout == "xberg-1.5.0.pre.rc.1.gem", result.stdout
+
+
+def test_windows_ruby_build_selects_wrapper_features_from_release_source() -> None:
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    job = jobs["ruby-gem"]
+    [windows] = [leg for leg in job["strategy"]["matrix"]["include"] if leg["gem_platform"] == "x64-mingw-ucrt"]
+    steps = job["steps"]
+    [checkout] = [
+        index
+        for index, step in enumerate(steps)
+        if "actions/checkout@" in step.get("uses", "")
+        and step["with"].get("ref") == "${{ needs.prepare.outputs.checkout_ref }}"
+    ]
+    [select] = [index for index, step in enumerate(steps) if step.get("name") == "Select Windows GNU Ruby wrapper features"]
+    [build] = [index for index, step in enumerate(steps) if "xberg-io/actions/build-ruby-gem@" in step.get("uses", "")]
+    assert checkout < select < build
+    assert steps[select]["if"] == "runner.os == 'Windows'"
+    assert steps[select]["shell"] == "python"
+    assert steps[select]["env"]["REQUIRED_RUBY_FEATURES"] == "${{ matrix.ruby_required_features }}"
+
+    relative_manifest = Path("packages/ruby/ext/xberg_rb/native/Cargo.toml")
+    current = (WORKFLOW.parents[2] / relative_manifest).read_text(encoding="utf-8")
+    with tempfile.TemporaryDirectory() as directory:
+        tmp_path = Path(directory)
+        manifest = tmp_path / relative_manifest
+        manifest.parent.mkdir(parents=True)
+        env_file = tmp_path / "github_env"
+        required = windows["ruby_required_features"].split(",")
+        legacy = [
+            "office", "paddle-ocr-types", "presets", "quality", "reranker-presets",
+            "sparse-embedding-presets", "transcription-types", "tree-sitter", "xml",
+        ]
+        declared = tomllib.loads(current)["features"]
+        historical_names = (declared.keys() - {"static-embeddings"}) | set(legacy)
+        historical = "[features]\n" + "".join(f"{name} = []\n" for name in sorted(historical_names))
+        cases = (
+            (current, required + ["static-embeddings"]),
+            (historical, required + legacy),
+            ("[features]\n", None),
+        )
+        for source, expected in cases:
+            manifest.write_text(source, encoding="utf-8")
+            env_file.write_text("", encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-c", steps[select]["run"]],
+                cwd=tmp_path,
+                env={**os.environ, "GITHUB_ENV": str(env_file), "REQUIRED_RUBY_FEATURES": ",".join(required)},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            output = env_file.read_text(encoding="utf-8")
+            if expected is None:
+                assert result.returncode != 0
+                assert "Required Windows Ruby wrapper features missing:" in result.stderr
+                assert not output
+            else:
+                assert result.returncode == 0, result.stderr
+                assert output == "RB_SYS_EXTRA_CARGO_ARGS=--no-default-features --features " + ",".join(expected) + "\n"
 
 
 def test_ruby_gems_ship_every_supported_ruby_abi_in_one_gem_per_platform() -> None:
