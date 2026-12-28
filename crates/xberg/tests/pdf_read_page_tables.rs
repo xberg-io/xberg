@@ -197,19 +197,29 @@ async fn an_automatic_read_prints_no_table_of_a_rejected_text_layer() {
 
 #[test]
 fn an_automatic_read_prints_no_table_of_a_junk_text_layer() {
-    let holds_a_value = |row: &&str| row.chars().any(char::is_alphanumeric);
     let (layer, _) = markdown(PAGE_25, OcrMode::Disabled);
-    let layer_rows: Vec<&str> = rows(&layer).into_iter().filter(holds_a_value).collect();
-    assert!(layer_rows.is_empty(), "the junk text layer gives no table row");
+    assert!(
+        !rows(&layer).iter().any(|row| row.chars().any(char::is_alphanumeric)),
+        "the junk text layer gives no table row",
+    );
+
+    // The hidden text on this page misreads the printed value as `L349` and
+    // the heading as `COMMI2rEE`. These cannot be valid OCR table values.
+    let has_junk = |row: &str| {
+        let normalized = alnum(row).to_ascii_lowercase();
+        ["l349", "commi2ree"].iter().any(|junk| normalized.contains(*junk))
+    };
+    assert!(has_junk("| 3 48 | L349 | 4_16 |"));
 
     let (content, ocr_used) = markdown(PAGE_25, OcrMode::Auto);
 
     assert!(ocr_used, "OCR reads the page");
-    let printed: Vec<&str> = rows(&content)
-        .into_iter()
-        .filter(|row| layer_rows.contains(row))
-        .collect();
-    assert_eq!(printed, Vec::<&str>::new());
+    assert!(!alnum(&content).is_empty(), "OCR recovers visible words from the page");
+    let printed: Vec<&str> = rows(&content).into_iter().filter(|row| has_junk(row)).collect();
+    assert!(
+        printed.is_empty(),
+        "junk table rows leaked into OCR output: {printed:?}\n{content}"
+    );
 }
 
 #[test]

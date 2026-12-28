@@ -133,14 +133,27 @@ fn claim_lines(
         };
         let words = token_multiset(table.cells.iter().flatten().map(String::as_str));
         if is_rejected(table.page_number) {
-            let aligned = !found.lines.is_empty() || !found.spans.is_empty();
-            if !aligned && !read_holds_table_words(&words, table.page_number, elements) {
-                for &line in &found.lines {
-                    claimed[line] = false;
+            if found.lines.is_empty() && found.spans.is_empty() {
+                if !read_holds_table_words(&words, table.page_number, elements) {
+                    *claim = None;
                 }
-                *claim = None;
+                continue;
             }
-            continue;
+
+            // A contained span can drop bare numbers outside its matched
+            // cells. Keep the read paragraph when it holds the full table
+            // and would otherwise lose an unrelated value.
+            let has_unmatched_value = found.spans.iter().any(|span| {
+                let text = &elements[span.element].text;
+                span.contained
+                    && [&text[..span.start], &text[span.end..]]
+                        .into_iter()
+                        .flat_map(alignment_tokens)
+                        .any(|token| is_number(&token) && !words.contains_key(&token))
+            });
+            if !has_unmatched_value {
+                continue;
+            }
         }
         let rows_stay = rows_stay_in_the_read(table, found, elements, &claimed);
         let may_be_left_out = rows_stay
@@ -965,6 +978,43 @@ mod tests {
         print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), [paragraph]);
+    }
+
+    #[test]
+    fn a_rejected_table_does_not_remove_numbers_from_a_read_paragraph() {
+        let paragraph = "Alpha 10 Beta 20 Gamma 30 Delta 40 Extra 900";
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line(paragraph, 420.0, 435.0));
+        doc.tables = vec![placed_table(400.0, 450.0, "Alpha 10 Beta 20 Gamma 30 Delta 40")];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+
+        assert!(withheld.contains(&0));
+        assert_eq!(printed(&doc), [paragraph]);
+    }
+
+    #[test]
+    fn a_rejected_table_keeps_its_structure_when_its_claim_preserves_other_words() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("Alpha 10 Beta 20 Gamma 30 Delta 40 Extra", 420.0, 435.0));
+        doc.tables = vec![placed_table(400.0, 450.0, "Alpha 10 Beta 20 Gamma 30 Delta 40")];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+
+        assert!(!withheld.contains(&0));
+        assert_eq!(printed(&doc), ["table 0 on 1", "Extra"]);
+    }
+
+    #[test]
+    fn an_unaligned_table_from_a_rejected_layer_requires_read_corroboration() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("Unrelated page text", 100.0, 115.0));
+        doc.tables = vec![placed_table(400.0, 450.0, "Alpha 10 Beta 20 Gamma 30 Delta 40")];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+
+        assert!(withheld.contains(&0));
+        assert_eq!(printed(&doc), ["Unrelated page text"]);
     }
 
     #[test]
