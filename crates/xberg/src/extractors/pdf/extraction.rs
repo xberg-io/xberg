@@ -1598,7 +1598,12 @@ pub(crate) fn extract_all_from_native_document(
         }
         OutlinedPages::default()
     } else {
-        super::outline_ocr::candidates(&doc.doc, config, &native_text, boundaries.as_deref().unwrap_or(&[]))
+        let mut pages =
+            super::outline_ocr::candidates(&doc.doc, config, &native_text, boundaries.as_deref().unwrap_or(&[]));
+        if !tables.is_empty() {
+            super::outline_ocr::mark_covered_table_pages(&mut pages, &doc.doc, config, &tables);
+        }
+        pages
     };
     #[cfg(not(ocr_native))]
     let outlined_ocr_pages = OutlinedPages::default();

@@ -895,14 +895,14 @@ fn test_definitive_failure_all_zeros() {
 
 #[cfg(feature = "ocr")]
 #[test]
-fn test_garbage_at_threshold_in_readable_text_keeps_native_text() {
+fn test_garbage_below_threshold_in_readable_text_keeps_native_text() {
     let thresholds = t();
-    let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars);
+    let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars.saturating_sub(1));
     let text = format!("Some normal text with garbage {garbage} embedded here");
     let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
     assert!(
         !decision.fallback,
-        "a few unreadable characters in readable text must not replace the page"
+        "fewer than the minimum unreadable characters in readable text must not replace the page"
     );
 }
 

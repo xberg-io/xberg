@@ -1401,15 +1401,15 @@ pub(super) fn whole_page_raster_for_ocr_page(
         .is_some_and(|doc| crate::pdf::scan_detect::full_page_raster_density(doc, page_idx).is_some())
 }
 
-/// Whether `page_idx` takes Tesseract block mode: automatic routing listed its one-indexed
+/// Whether `page_idx` takes Tesseract block mode: OCR routing listed its one-indexed
 /// `page_number` in `single_block_pages`, and the page carries no raster large enough to be a
 /// scan ([`crate::pdf::scan_detect::carries_scan_raster`]), read from the same document
 /// [`whole_page_raster_for_ocr_page`] reads. With no document at hand, the list decides.
 ///
-/// Automatic routing asks for block mode on a page whose text layer has no usable character
-/// map, because such a page is vector text that block mode keeps on its rows (#1896). A scan
-/// with an unmapped text layer is still a scan: block mode loses the table reconstruction the
-/// scan's own segmentation mode gives it, so such a page keeps that mode.
+/// Routing asks for block mode on a page whose text layer has no usable character map, because
+/// such a page is vector text that block mode keeps on its rows (#1896). A scan with an unmapped
+/// text layer is still a scan: block mode loses the table reconstruction the scan's own
+/// segmentation mode gives it, so such a page keeps that mode.
 #[cfg(pdf_ocr)]
 pub(super) fn single_block_for_ocr_page(
     single_block_pages: Option<&std::collections::HashSet<u32>>,

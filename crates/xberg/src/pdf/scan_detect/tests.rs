@@ -994,6 +994,26 @@ fn the_share_over_a_full_page_picture_excludes_nonpainting_glyphs() {
     assert_eq!(glyph_share_over_full_page_picture(&alone, 0), Some(1.0));
 }
 
+/// Text is under the covering picture when it was painted before the picture, painted or invisible. ~keep
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[test]
+fn text_painted_or_invisible_before_a_covering_picture_is_under_it() {
+    let picture = "q 100 0 0 100 0 0 cm /Im0 Do Q\n";
+    let text = "BT /F1 4 Tf 2 80 Td (Line of the native text) Tj ET\n";
+    let invisible = "3 Tr BT /F1 4 Tf 2 80 Td (Line of the native text) Tj ET\n";
+    let cases = [
+        ("picture then text", format!("{picture}{text}"), false),
+        ("text then picture", format!("{text}{picture}"), true),
+        ("picture then invisible text", format!("{picture}{invisible}"), false),
+        ("invisible text then picture", format!("{invisible}{picture}"), true),
+        ("text before and after picture", format!("{text}{picture}{text}"), false),
+    ];
+    for (name, content, under) in cases {
+        let doc = raster_page_with_content(&content);
+        assert_eq!(super::text_under_full_page_picture(&doc, 0), under, "{name}");
+    }
+}
+
 /// #2826: a picture and a text layer each drawn inside a form XObject, as a merged overlay is, are
 /// seen through the form, its matrix and its own graphics state.
 #[cfg(ocr_native)]
