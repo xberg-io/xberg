@@ -597,9 +597,13 @@ fn signed_alignment_tokens(text: &str) -> Vec<(String, Option<bool>)> {
 /// Whether a standalone numeric word is negative. An unsigned value and an
 /// explicit plus have the same sign. Do not assign a sign to ranges.
 fn numeric_word_sign(word: &str) -> Option<bool> {
-    let word = word.trim_matches(|c| matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\'' | ';' | ':'));
-    let (negative, digits) = match word.strip_prefix(['-', '−', '+']) {
-        Some(digits) => (word.starts_with(['-', '−']), digits),
+    let word = word
+        .trim_end_matches([',', '.'])
+        .trim_matches(|c| matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\'' | ';' | ':'))
+        .trim_end_matches([',', '.']);
+    let word = word.strip_suffix('%').unwrap_or(word);
+    let (negative, digits) = match word.strip_prefix(['-', '−', '–', '+']) {
+        Some(digits) => (word.starts_with(['-', '−', '–']), digits),
         None => (false, word),
     };
     (is_number(digits) && digits.chars().all(|c| c.is_numeric() || matches!(c, '.' | ','))).then_some(negative)
@@ -1156,6 +1160,33 @@ mod tests {
         ];
         assert!(!super::read_contradicts_table_numbers(&unsigned, &formatted));
         assert_eq!(super::numeric_word_sign("10-20"), None);
+    }
+
+    #[test]
+    fn signed_percentages_and_en_dash_negatives_contradict_positive_ocr() {
+        for (first, second, ocr_first, ocr_second) in [("-12%", "-13%", "12%", "13%"), ("–12", "–13", "12", "13")] {
+            let mut doc = InternalDocument::new("pdf");
+            let first_read = format!("blue crane {ocr_first}");
+            let second_read = format!("red crane {ocr_second}");
+            doc.push_element(line(&first_read, 430.0, 445.0));
+            doc.push_element(line(&second_read, 415.0, 430.0));
+            doc.tables = vec![Table {
+                cells: vec![
+                    vec!["blue crane".into(), first.into()],
+                    vec!["red crane".into(), second.into()],
+                ],
+                ..placed_table(400.0, 450.0, "")
+            }];
+
+            assert!(super::read_contradicts_table_numbers(&doc.tables[0], &doc.elements));
+            let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+            assert!(withheld.contains(&0));
+            assert_eq!(printed(&doc), [first_read, second_read]);
+        }
+        assert_eq!(super::numeric_word_sign("(-12%),"), Some(true));
+        assert_eq!(super::numeric_word_sign("–12%"), Some(true));
+        assert_eq!(super::numeric_word_sign("+12%"), Some(false));
+        assert_eq!(super::numeric_word_sign("10–20%"), None);
     }
 
     #[test]
