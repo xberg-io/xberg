@@ -17,6 +17,9 @@ const SAUVOLA_MAX_TILE_DIMENSION: i32 = 512;
 const SAUVOLA_WINDOW_HALF_SIZE: i32 = 15;
 const UNSHARP_FRACTION: f32 = 0.5;
 const UNSHARP_HALF_WIDTH: i32 = 3;
+/// Smaller skews are left unrotated: bilinear or shear resampling costs more glyph detail than
+/// the tiny angle returns. Matches the pure-Rust deskew floor in `crate::image::deskew`. ~keep
+const MIN_DESKEW_DEGREES: f32 = 0.5;
 
 pub(crate) fn should_invert_for_polarity(mean_gray: f64, light_fraction: f64, force_invert: bool) -> bool {
     force_invert
@@ -214,6 +217,14 @@ fn enhance_gray_steps(
 
 fn deskew_if_enabled(pix: Pix, enabled: bool) -> Pix {
     if !enabled || pix.depth() != 1 {
+        return pix;
+    }
+    if pix
+        .find_skew()
+        .is_ok_and(|(angle, _confidence)| angle.abs() < MIN_DESKEW_DEGREES)
+    {
+        #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        geometry_evidence::record(true);
         return pix;
     }
     apply_optional(pix, "deskew", |source| {
