@@ -1,13 +1,13 @@
 {
   "schema_version": "v1",
-  "source_hash": "blake3:92ebcc90580f71216231d2249d306f12643f21c602d6e1a019e3d17007ffe2a1",
+  "source_hash": "blake3:04c8a0b0489e2ff9a7c7e390cd672fd0f2fd6bc0422992d1dfd8879f3215e179",
   "outputs": {
     ".agents/plugins/marketplace.json": {
       "content_hash": "blake3:aba2ee097279e07151e48085987d89a62e71be383dc24e284f4098344b07b9df",
       "mode": "0644"
     },
     ".claude-plugin/marketplace.json": {
-      "content_hash": "blake3:f1f1a50c4cb7957fab89d6a54cc053d1fba82f5637b08d6c5793c819b017f702",
+      "content_hash": "blake3:061b768bd71f67b79d704205843be9fb4fb5a4d2db0231c240ef3c3155808bc1",
       "mode": "0644"
     }
   }
