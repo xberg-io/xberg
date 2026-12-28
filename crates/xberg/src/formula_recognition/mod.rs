@@ -1,6 +1,6 @@
 //! LaTeX recognition for rasterized formula regions.
 //!
-//! Wraps the RapidLaTeXOCR model set (MIT, derived from pix2tex/LaTeX-OCR):
+//! Wraps the RapidLaTeXOCR model set, derived from pix2tex/LaTeX-OCR:
 //! an image resizer, a ViT encoder, and an autoregressive transformer decoder,
 //! all ONNX. The decode loop runs in Rust: the decoder has no KV cache, so each
 //! step feeds the full token prefix, and sampling at the reference temperature
@@ -20,7 +20,8 @@ use crate::layout::error::LayoutError;
 use crate::layout::session::build_session;
 use crate::models::{ModelFamily, ModelManifestEntry};
 
-/// Upstream release that hosts the model files (MIT licensed).
+/// Upstream release that hosts the model files. See the model-sources reference
+/// for checkpoint provenance and licensing.
 const RELEASE_BASE_URL: &str = "https://github.com/RapidAI/RapidLaTeXOCR/releases/download/v0.0.0";
 const RELEASE_REPO: &str = "RapidAI/RapidLaTeXOCR";
 const RELEASE_TAG: &str = "v0.0.0";
