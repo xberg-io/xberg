@@ -9,6 +9,7 @@ import http.server
 import json
 import os
 import pathlib
+import re
 import shlex
 import subprocess
 import tempfile
@@ -17,12 +18,21 @@ import tomllib
 
 PROGRAM = r"""package main
 
+// #include <stdint.h>
 // const char *xberg_version(void);
+// uint32_t xberg_abi_version(void);
 import "C"
+import (
+	"fmt"
+	"os"
+)
 
 func main() {
 	if C.GoString(C.xberg_version()) == "" {
 		panic("empty Xberg version")
+	}
+	if abi := fmt.Sprint(C.xberg_abi_version()); abi != os.Args[1] {
+		panic(fmt.Sprintf("Xberg ABI version %s, expected %s", abi, os.Args[1]))
 	}
 }
 """
@@ -34,10 +44,17 @@ def smoke(archive: pathlib.Path, workspace: pathlib.Path, abi_version: int) -> N
         root = pathlib.Path(directory)
         assets = root / "assets"
         assets.mkdir()
-        (assets / archive.name).symlink_to(archive)
+        # Go setup requests the published filename. Dry runs append the build
+        # commit to the version, while the checked-out module keeps its version.
+        asset_name = re.sub(
+            r"-dryrun-[0-9a-f]{7}(?=-linux-(?:x86_64|aarch64)\.tar\.gz$)",
+            "",
+            archive.name,
+        )
+        (assets / asset_name).symlink_to(archive)
         with archive.open("rb") as stream:
             checksum = hashlib.file_digest(stream, "sha256").hexdigest()
-        (assets / f"{archive.name}.sha256").write_text(f"{checksum}  {archive.name}\n")
+        (assets / f"{asset_name}.sha256").write_text(f"{checksum}  {asset_name}\n")
 
         handler = functools.partial(
             http.server.SimpleHTTPRequestHandler, directory=assets
@@ -93,6 +110,12 @@ def smoke(archive: pathlib.Path, workspace: pathlib.Path, abi_version: int) -> N
             raise SystemExit(
                 f"Installed {soname} and {linker.name} refer to different libraries"
             )
+        library_dynamic = subprocess.check_output(["readelf", "-d", runtime], text=True)
+        if not any(
+            "(SONAME)" in line and f"[{soname}]" in line
+            for line in library_dynamic.splitlines()
+        ):
+            raise SystemExit(f"Installed library does not declare SONAME {soname}")
         env["CGO_LDFLAGS"] = shlex.join(flags)
         program = root / "main.go"
         program.write_text(PROGRAM)
@@ -106,7 +129,10 @@ def smoke(archive: pathlib.Path, workspace: pathlib.Path, abi_version: int) -> N
             for line in dynamic.splitlines()
         ):
             raise SystemExit(f"Go smoke executable does not need {soname}")
-        subprocess.run([binary], cwd=root, env=env, check=True)
+        subprocess.run([binary, str(abi_version)], cwd=root, env=env, check=True)
+        print(
+            f"Go startup passed with DT_NEEDED={soname} and ABI version {abi_version}"
+        )
 
 
 def main() -> None:
