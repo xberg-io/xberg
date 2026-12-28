@@ -81,7 +81,12 @@ pub(super) fn candidates(
         let (allowance, margin_only) = native_allowance(body, nonspace);
         let covered_picture = crate::pdf::scan_detect::text_under_full_page_picture(doc, index)
             && raster.has_prose_picture_covering_text(doc, index);
-        if covered_picture || covered_native_layer_candidate(doc, index, config, text_only_in_margins) {
+        if covered_picture {
+            pages.covered_layer.push(page);
+            continue;
+        }
+        let drawn = drawn_prose_rows(doc, index);
+        if drawn && native_layer_covered(doc, index, config, text_only_in_margins) {
             pages.covered_layer.push(page);
             continue;
         }
@@ -89,6 +94,14 @@ pub(super) fn candidates(
             continue;
         }
         if nonspace > MAX_NATIVE_NONSPACE {
+            if text_only_in_margins
+                && drawn
+                && let Some(visible) = visible_margin_lines(doc, index, config, page_text)
+            {
+                pages.margin_only.push(page);
+                pages.visible_margin_layers.insert(page, visible);
+                continue;
+            }
             // A long layer may still not be the text of the page: when it paints nothing and the page is one
             // picture of prose, only the hidden-layer probe judges it. The band rule would keep its lines
             // beside the picture's words, so those pages never enter the margin-only list. A layer of only
@@ -205,17 +218,12 @@ pub(super) fn mark_covered_table_pages(
 /// Whether the page's painted native text leaves no visible glyph ink while drawn prose stays on the
 /// page: the native layer was covered by later paint, so OCR must read the visible page and no route
 /// may print the layer. ~keep
-fn covered_native_layer_candidate(
+fn native_layer_covered(
     doc: &PdfDocument,
     index: usize,
     config: &ExtractionConfig,
     text_only_in_margins: bool,
 ) -> bool {
-    let drawn = visible_outline_rows(doc, index).is_some_and(|rows| rows >= MIN_PROSE_ROWS)
-        || visible_stroke_rows(doc, index).is_some_and(|rows| rows >= MIN_PROSE_ROWS);
-    if !drawn {
-        return false;
-    }
     let cancelled = || {
         config
             .runtime
@@ -230,6 +238,42 @@ fn covered_native_layer_candidate(
     } else {
         super::ocr::native_page_layer_covered(doc, index, limit, &cancelled)
     }
+}
+
+fn drawn_prose_rows(doc: &PdfDocument, index: usize) -> bool {
+    visible_outline_rows(doc, index).is_some_and(|rows| rows >= MIN_PROSE_ROWS)
+        || visible_stroke_rows(doc, index).is_some_and(|rows| rows >= MIN_PROSE_ROWS)
+}
+
+/// Preserve exact source rows only when the rendered evidence accounts for each
+/// original line exactly once and establishes both covered and visible rows.
+fn visible_margin_lines(doc: &PdfDocument, index: usize, config: &ExtractionConfig, page_text: &str) -> Option<String> {
+    let cancelled = || {
+        config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
+    };
+    let rows =
+        super::ocr::native_margin_row_visibility(doc, index, super::ocr::preview_byte_limit(config), &cancelled)?;
+    let mut visibility = ahash::AHashMap::with_capacity(rows.len());
+    for (row, visible) in &rows {
+        if visibility.insert(row.trim(), *visible).is_some() {
+            return None;
+        }
+    }
+
+    let mut kept = Vec::new();
+    let mut had_covered = false;
+    for row in page_text.lines().filter(|row| !row.trim().is_empty()) {
+        if visibility.remove(row.trim())? {
+            kept.push(row);
+        } else {
+            had_covered = true;
+        }
+    }
+    (had_covered && !kept.is_empty() && visibility.is_empty()).then(|| kept.join("\n"))
 }
 
 /// Rows of glyph-sized filled contours that lie on the page, regardless of where native glyphs stand:
@@ -1506,6 +1550,15 @@ mod tests {
         let pages = pages_of(&doc, &native_text);
         assert_eq!(pages.covered_layer, vec![1]);
         assert!(pages.margin_only.is_empty() && pages.sparse_body.is_empty());
+
+        let footer = "Visible footer";
+        content.push_str("0 g 0 0 612 64 re f 1 g\n");
+        content.push_str(&text_at(40, footer));
+        let page = page_with_content(&content);
+        let mixed = pages_of(&page, &format!("{native_text}\n{footer}"));
+        assert!(mixed.covered_layer.is_empty());
+        assert_eq!(mixed.margin_only, vec![1]);
+        assert_eq!(mixed.visible_margin_layers.get(&1).map(String::as_str), Some(footer));
     }
 
     #[test]

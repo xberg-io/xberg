@@ -1261,6 +1261,7 @@ pub(crate) struct NativeKeptPages<'a> {
     pub(crate) preserve_native: &'a [u32],
     pub(crate) native_script: &'a [u32],
     pub(crate) band_kept: &'a [u32],
+    pub(crate) visible_margin_layers: Option<&'a ahash::AHashMap<u32, String>>,
     pub(crate) refused_layer: &'a [u32],
 }
 
@@ -1284,11 +1285,38 @@ pub(crate) async fn extract_mixed_ocr_native_with_layout_pages(
         NativeKeptPages {
             preserve_native: preserved.0,
             native_script: preserved.1,
-            band_kept: &[],
-            refused_layer: &[],
+            ..Default::default()
         },
     )
     .await
+}
+
+/// Keep original fallback text and boundaries intact. Only the OCR merge
+/// receives a filtered native layer for a mixed-visibility margin page.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+fn selected_native_layers(
+    native_text: &str,
+    boundaries: &[crate::types::PageBoundary],
+    config: &ExtractionConfig,
+    selected: &[u32],
+    band_kept: &[u32],
+    visible_margin_layers: Option<&ahash::AHashMap<u32, String>>,
+) -> Option<std::sync::Arc<ahash::AHashMap<u32, String>>> {
+    let overrides = visible_margin_layers?
+        .iter()
+        .filter(|(page, _)| selected.contains(page) && band_kept.contains(page));
+    if overrides.clone().next().is_none() {
+        return None;
+    }
+    let pages = selected.iter().copied().collect();
+    let mut layers = super::document::clean_native_page_layers(
+        native_text,
+        boundaries,
+        Some(&pages),
+        &route_noise_thresholds(config),
+    );
+    layers.extend(overrides.map(|(page, text)| (*page, text.clone())));
+    Some(std::sync::Arc::new(layers))
 }
 
 /// The selected-page read, with the margin-only pages (`band_kept`) whose native band lines stay.
@@ -1307,8 +1335,17 @@ pub(crate) async fn extract_mixed_ocr_native_with_band_pages(
         preserve_native,
         native_script,
         band_kept,
+        visible_margin_layers,
         refused_layer,
     } = kept;
+    let native_layers = selected_native_layers(
+        native_text,
+        boundaries,
+        config,
+        selected_pages.0,
+        band_kept,
+        visible_margin_layers,
+    );
     let _ = &layout_pages;
     extract_mixed_ocr_native_with_layout_inputs(
         native_text,
@@ -1323,7 +1360,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_band_pages(
             native_script,
             band_kept,
             refused_layer,
-            native_layers: None,
+            native_layers,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             single_native_type0_page: None,
@@ -1361,8 +1398,17 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
         preserve_native,
         native_script,
         band_kept,
+        visible_margin_layers,
         refused_layer,
     } = kept;
+    let native_layers = selected_native_layers(
+        native_text,
+        boundaries,
+        config,
+        selected_pages.0,
+        band_kept,
+        visible_margin_layers,
+    );
     let _release_reads = probe_reads.as_ref().and_then(|reads| reads.release_after_final_read());
     let _ = &layout_pages;
     #[cfg(feature = "layout-detection")]
@@ -1381,7 +1427,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
             native_script,
             band_kept,
             refused_layer,
-            native_layers: None,
+            native_layers,
             hidden_layer_backend: None,
             single_native_type0_page: None,
             probe_reads,

@@ -499,7 +499,9 @@ fn apply_outlined_pages(
         .copied()
         .filter(|page| {
             !covered.contains(page)
-                && (!decision.failing_pages.contains(page) || (native_script.contains(page) && !misread.contains(page)))
+                && (outlined.visible_margin_layers.contains_key(page)
+                    || !decision.failing_pages.contains(page)
+                    || (native_script.contains(page) && !misread.contains(page)))
         })
         .collect();
     native_script.retain(|page| !outlined.band_kept.contains(page) && !covered.contains(page));
@@ -697,6 +699,27 @@ fn whole_read_hints(route: &OcrRouteInputs<'_>, gate: &AutoGate, native_text: &s
         route.config,
         &route.outlined_ocr_pages.band_kept,
     );
+    let outline = &*route.outlined_ocr_pages;
+    if let Some(hints) = &mut hints
+        && !outline.visible_margin_layers.is_empty()
+    {
+        let mut layers = hints
+            .native_page_layers
+            .take()
+            .map_or_else(Default::default, std::sync::Arc::unwrap_or_clone);
+        layers.extend(
+            outline
+                .visible_margin_layers
+                .iter()
+                .filter(|(page, _)| outline.band_kept.contains(page))
+                .map(|(page, layer)| (*page, layer.clone())),
+        );
+        hints.native_page_layers = Some(std::sync::Arc::new(layers));
+        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+        if outline.band_kept.contains(&1) && outline.visible_margin_layers.contains_key(&1) {
+            hints.single_native_type0_page = None;
+        }
+    }
     if !gate.refused_layer_pages.is_empty()
         && let Some(hints) = &mut hints
     {
@@ -855,6 +878,7 @@ async fn targeted_script_retry(
                     preserve_native: outlined_ocr_pages,
                     native_script: &gate.native_script_pages,
                     band_kept,
+                    visible_margin_layers: Some(&route.outlined_ocr_pages.visible_margin_layers),
                     refused_layer: &gate.refused_layer_pages,
                 },
             )
@@ -1137,6 +1161,7 @@ async fn run_targeted_pages_ocr(
                 preserve_native: outlined_ocr_pages,
                 native_script: &gate.native_script_pages,
                 band_kept,
+                visible_margin_layers: Some(&route.outlined_ocr_pages.visible_margin_layers),
                 refused_layer: &gate.refused_layer_pages,
             },
             gate.probe_reads.clone(),
@@ -1155,6 +1180,7 @@ async fn run_targeted_pages_ocr(
             preserve_native: outlined_ocr_pages,
             native_script: &gate.native_script_pages,
             band_kept,
+            visible_margin_layers: Some(&route.outlined_ocr_pages.visible_margin_layers),
             refused_layer: &gate.refused_layer_pages,
         },
     )

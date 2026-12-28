@@ -633,14 +633,38 @@ pub fn render_text_ink_rasters(
     max_working_bytes: usize,
     cancelled: impl Fn() -> bool,
 ) -> Result<Option<TextInkRasters>> {
+    render_text_ink_rasters_impl(doc, page_num, dpi, max_working_bytes, cancelled, false)
+}
+
+/// Render a margin proof with both outline and Type 3 glyph paint removed.
+#[doc(hidden)]
+pub fn render_margin_text_ink_rasters(
+    doc: &crate::document::PdfDocument,
+    page_num: usize,
+    dpi: u32,
+    max_working_bytes: usize,
+    cancelled: impl Fn() -> bool,
+) -> Result<Option<TextInkRasters>> {
+    render_text_ink_rasters_impl(doc, page_num, dpi, max_working_bytes, cancelled, true)
+}
+
+fn render_text_ink_rasters_impl(
+    doc: &crate::document::PdfDocument,
+    page_num: usize,
+    dpi: u32,
+    max_working_bytes: usize,
+    cancelled: impl Fn() -> bool,
+    suppress_type3: bool,
+) -> Result<Option<TextInkRasters>> {
     let render = |without_glyphs: bool| {
-        render_luminance(
+        render_luminance_mode(
             doc,
             page_num,
             dpi,
             max_working_bytes,
             (!without_glyphs, true, true),
             None,
+            suppress_type3,
         )
     };
     if cancelled() {
@@ -725,6 +749,26 @@ fn render_luminance(
     (glyphs, images, annotations): (bool, bool, bool),
     suppressed_font: Option<&str>,
 ) -> Result<(u32, u32, Vec<u8>)> {
+    render_luminance_mode(
+        doc,
+        page_num,
+        dpi,
+        max_working_bytes,
+        (glyphs, images, annotations),
+        suppressed_font,
+        false,
+    )
+}
+
+fn render_luminance_mode(
+    doc: &crate::document::PdfDocument,
+    page_num: usize,
+    dpi: u32,
+    max_working_bytes: usize,
+    (glyphs, images, annotations): (bool, bool, bool),
+    suppressed_font: Option<&str>,
+    suppress_type3: bool,
+) -> Result<(u32, u32, Vec<u8>)> {
     let budget = page_renderer::PngRenderBudget {
         max_working_bytes,
         minimum_dpi: dpi,
@@ -735,6 +779,9 @@ fn render_luminance(
     let mut renderer = PageRenderer::new(options);
     if !glyphs {
         renderer = renderer.without_text_ink();
+        if suppress_type3 {
+            renderer = renderer.without_type3_ink();
+        }
     }
     if let Some(font) = suppressed_font {
         renderer = renderer.without_font_ink(font);

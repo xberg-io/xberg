@@ -1,4 +1,4 @@
-use super::render_text_ink_rasters;
+use super::{render_margin_text_ink_rasters, render_text_ink_rasters};
 use crate::document::PdfDocument;
 
 const DARK: u8 = 128;
@@ -100,6 +100,53 @@ fn type3_glyph_ink_stays_in_the_glyph_free_raster() {
         dark(&rasters.without_glyphs) > 100,
         "Type3 paint is not treated as glyph ink"
     );
+}
+
+#[test]
+fn margin_proof_separates_faint_text_and_a_gray_cover() {
+    let faint = text_pdf("0.9 g BT /F1 60 Tf 20 80 Td (HHH) Tj ET");
+    let faint = render_margin_text_ink_rasters(&faint, 0, 72, 1 << 26, || false)
+        .unwrap()
+        .unwrap();
+    let differences: Vec<_> = faint
+        .drawn
+        .iter()
+        .zip(&faint.without_glyphs)
+        .map(|(a, b)| a.abs_diff(*b))
+        .collect();
+    assert!(differences.iter().any(|&delta| delta > 0));
+    assert!(differences.iter().all(|&delta| delta < 51));
+
+    let covered = text_pdf("0 g BT /F1 60 Tf 20 80 Td (HHH) Tj ET 0.5 g 0 0 200 200 re f");
+    let covered = render_margin_text_ink_rasters(&covered, 0, 72, 1 << 26, || false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(covered.drawn, covered.without_glyphs, "the gray cover is not glyph ink");
+    assert!(covered.without_glyphs.iter().any(|&pixel| pixel < 255));
+}
+
+#[test]
+fn margin_proof_removes_type3_glyphs_but_preserves_their_cover() {
+    let font = "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] \
+                /CharProcs << /a 7 0 R >> /Encoding << /Type /Encoding /Differences [97 /a] >> \
+                /FirstChar 97 /LastChar 97 /Widths [1000] >>";
+    let char_proc = "<< /Length 38 >>\nstream\n1000 0 0 0 800 800 d1 0 0 800 800 re f\nendstream";
+    let visible = pdf("BT /F1 60 Tf 20 80 Td [(a) 100 (a)] TJ ET", &[font, char_proc], "6 0 R");
+    let visible = render_margin_text_ink_rasters(&visible, 0, 72, 1 << 26, || false)
+        .unwrap()
+        .unwrap();
+    assert!(dark(&visible.drawn) > 100);
+    assert_eq!(dark(&visible.without_glyphs), 0);
+
+    let covered = pdf(
+        "BT /F1 60 Tf 20 80 Td (aaa) Tj ET 0.5 g 0 0 200 200 re f",
+        &[font, char_proc],
+        "6 0 R",
+    );
+    let covered = render_margin_text_ink_rasters(&covered, 0, 72, 1 << 26, || false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(covered.drawn, covered.without_glyphs);
 }
 
 #[test]

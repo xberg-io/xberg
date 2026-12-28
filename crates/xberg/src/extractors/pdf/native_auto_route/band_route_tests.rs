@@ -206,6 +206,35 @@ async fn the_targeted_page_read_keeps_the_band_lines_of_the_pages_the_route_list
     assert!(!unlisted.contains(HEADER), "{unlisted:?}");
 }
 
+#[tokio::test]
+async fn both_ocr_routes_use_the_visible_footer_without_restoring_the_covered_header() {
+    let footer = "Footnote words of the page";
+    on_route!(&[1u32], |route| {
+        route
+            .outlined_ocr_pages
+            .visible_margin_layers
+            .insert(1, footer.to_string());
+        let hints = whole_read_hints(&route, &gate(), BAND).expect("whole-document hints");
+        assert_eq!(
+            hints
+                .native_page_layers
+                .as_ref()
+                .and_then(|layers| layers.get(&1))
+                .map(String::as_str),
+            Some(footer),
+        );
+
+        let run = run_targeted_pages_ocr(&route, &gate(), BAND, &boundaries(), &[1])
+            .await
+            .unwrap_or_else(|failed| panic!("the page reads: {failed:?}"));
+        let text = run.pages.text;
+        assert!(text.contains("The committee met on Tuesday"), "{text:?}");
+        assert!(text.contains("the library needs new shelving"), "{text:?}");
+        assert_eq!(text.matches(footer).count(), 1, "{text:?}");
+        assert!(!text.contains(HEADER), "{text:?}");
+    });
+}
+
 /// A margin-only page that either text check flags keeps the native-script rule at the route's own union of the
 /// two lists; a margin-only page that no check flags takes the band rule.
 #[test]
