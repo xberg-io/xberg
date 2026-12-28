@@ -1,0 +1,35 @@
+{
+  "id": "format_ogg",
+  "category": "format_specific",
+  "description": "Bounded transcription of synthetic Ogg Opus audio",
+  "docs": {
+    "topic": "format_specific",
+    "title": "Ogg transcription duration limit",
+    "description": "Decode Ogg Opus audio and stop at the configured duration limit before loading a model.",
+    "side_effects": "safe"
+  },
+  "tags": ["format_specific", "ogg", "transcription"],
+  "call": "extract",
+  "skip": {
+    "languages": ["c", "python", "node", "go", "ruby", "elixir", "wasm", "java", "csharp", "php", "dart", "kotlin_android", "swift", "zig", "homebrew"],
+    "reason": "The fixture uses the Rust suite's local checkout and explicit transcription feature"
+  },
+  "input": {
+    "kind": "uri",
+    "uri": "../../crates/xberg/tests/fixtures/audio/silence-100ms.ogg",
+    "mime_type": "audio/ogg"
+  },
+  "config": {
+    "transcription": {
+      "enabled": true,
+      "allow_network": false,
+      "max_duration_ms": 50
+    }
+  },
+  "assertions": [
+    {
+      "type": "error",
+      "value": "Decoded audio duration exceeds transcription.max_duration_ms limit of 50"
+    }
+  ]
+}
