@@ -1305,9 +1305,7 @@ fn selected_native_layers(
     let overrides = visible_margin_layers?
         .iter()
         .filter(|(page, _)| selected.contains(page) && band_kept.contains(page));
-    if overrides.clone().next().is_none() {
-        return None;
-    }
+    overrides.clone().next()?;
     let pages = selected.iter().copied().collect();
     let mut layers = super::document::clean_native_page_layers(
         native_text,
