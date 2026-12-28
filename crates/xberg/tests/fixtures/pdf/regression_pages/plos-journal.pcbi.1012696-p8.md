@@ -25,7 +25,7 @@ we designed three different observations (Fig 6, Observation) with a known [E<su
 |  | 1.68 | 2.24 | 1.82 | 5.60 | 1.60 | 7.20 |
 |  | 2.16 | 2.08 | 0.78 | 2.40 | 1.92 | 2.25 |
 
-**1 6**
+**4**
 
 https://doi.org/10.1371/journal.pcbi.1012696.t001
 

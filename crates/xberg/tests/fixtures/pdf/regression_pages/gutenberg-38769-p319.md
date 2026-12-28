@@ -1,10 +1,8 @@
-[VI :
-
 | 145] |  | DERIVATIVES |
 | --- | --- | --- |
 |  |  | P |
 
-DERIVATIVES AND INTEGRALS 303
+[VI DERIVATIVES AND INTEGRALS 303
 
 R
 
