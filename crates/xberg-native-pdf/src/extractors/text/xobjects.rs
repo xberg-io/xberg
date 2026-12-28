@@ -651,80 +651,45 @@ impl<'doc> TextExtractor<'doc> {
                 // span cache so cached results are already clipped. Byte-identical
                 // on every form whose painted text lies inside its BBox (the
                 // conformant majority) — only out-of-BBox marks are dropped. ~keep
-                if let Some([bx0, by0, bx1, by1]) = form_bbox {
-                    let grew = self.spans.len() > spans_before || self.chars.len() > chars_before;
-                    if grew && bx1 > bx0 && by1 > by0 {
-                        // Map the BBox corners through the form CTM into page space
-                        // and take the axis-aligned bound (a superset for rotated
-                        // forms — conservative, never over-clips). ~keep
-                        let c = [
-                            form_ctm.transform_point(bx0, by0),
-                            form_ctm.transform_point(bx1, by0),
-                            form_ctm.transform_point(bx1, by1),
-                            form_ctm.transform_point(bx0, by1),
-                        ];
-                        let min_x = c.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
-                        let max_x = c.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max);
-                        let min_y = c.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
-                        let max_y = c.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
-                        if min_x.is_finite() && max_x.is_finite() && min_y.is_finite() && max_y.is_finite() {
-                            // Tolerance so glyphs sitting exactly on the clip edge
-                            // are kept (conformant clipping is exact; this only
-                            // guards float rounding, far below any real margin). ~keep
-                            const TOL: f32 = 1.0;
-                            let inside_bbox = |b: &crate::geometry::Rect| {
-                                let cx = b.x + b.width * 0.5;
-                                let cy = b.y + b.height * 0.5;
-                                cx >= min_x - TOL && cx <= max_x + TOL && cy >= min_y - TOL && cy <= max_y + TOL
-                            };
-                            // A turned run's `bbox` lies along its own baseline, so only `page_bbox`
-                            // says where it is on the page. ~keep
-                            let inside = |s: &TextSpan| inside_bbox(&s.page_bbox());
-                            // Fast path: when every span this form painted is
-                            // already inside its /BBox (the conformant majority —
-                            // and where this clip is a no-op anyway), skip the
-                            // split_off/extend allocation churn entirely. Only the
-                            // rare out-of-BBox case (the draft-galley underlay)
-                            // pays for the rebuild. Cheap O(form-spans) scan, no
-                            // allocation; keeps large form-heavy docs fast. ~keep
-                            let spans_stray = self.spans[spans_before..].iter().any(|s| !inside(s));
-                            let chars_stray = self.chars[chars_before..].iter().any(|c| !inside_bbox(&c.bbox));
-                            if spans_stray || chars_stray {
-                                // Out-of-BBox spans exist. Distinguish a real
-                                // figure form (whose stray out-of-BBox text is a
-                                // draft-galley underlay safe to drop) from a
-                                // full-page content-frame wrapper whose declared
-                                // BBox happens to exclude real body text. A
-                                // conformant *renderer* clips both, but every text
-                                // *extractor* (poppler/pdftotext, the common
-                                // reference) keeps a wrapper's body — and that body
-                                // may be its only copy. The discriminator is
-                                // coverage: a figure occupies a sub-region of the
-                                // page; a wrapper covers most of it. Only clip when
-                                // the form is figure-sized, so the galley-dedup win
-                                // stays while page-wrapper bodies are preserved. ~keep
-                                let clip_area = (max_x - min_x) * (max_y - min_y);
-                                // ≥60% of page area ⇒ content-frame wrapper, not a
-                                // figure (figures measured ≤27%; wrappers ≥82%). ~keep
-                                let is_page_wrapper = page_area.is_some_and(|pa| clip_area >= 0.6 * pa);
-                                if !is_page_wrapper {
-                                    if spans_stray {
-                                        super::marked_content::retain_held_from(
-                                            &mut self.spans,
-                                            &mut self.span_holds,
-                                            spans_before,
-                                            inside,
-                                        );
-                                    }
-                                    if chars_stray {
-                                        super::marked_content::retain_held_from(
-                                            &mut self.chars,
-                                            &mut self.char_holds,
-                                            chars_before,
-                                            |character| inside_bbox(&character.bbox),
-                                        );
-                                    }
-                                }
+                if let Some(bbox) = form_bbox
+                    && (self.spans.len() > spans_before || self.chars.len() > chars_before)
+                    && let Some(clip) = super::form_bbox_clip::FormBBoxClip::new(bbox, &form_ctm)
+                {
+                    // Cut every run and glyph at the box instead of keeping or
+                    // dropping the whole run by its centre. Fast paths inside the
+                    // clip skip all spans/glyphs already inside (the conformant
+                    // majority), so only boundary-crossing runs pay for the cut. ~keep
+                    let spans_stray = self.spans.len() > spans_before
+                        && self.spans[spans_before..].iter().any(|s| clip.span_needs_clip(s));
+                    let chars_stray = self.chars.len() > chars_before
+                        && self.chars[chars_before..].iter().any(|c| !clip.char_inside(c));
+                    if spans_stray || chars_stray {
+                        // Out-of-BBox text exists. Distinguish a real figure form
+                        // (whose stray text is a draft-galley underlay safe to
+                        // clip) from a full-page content-frame wrapper whose
+                        // declared BBox happens to exclude real body text. A
+                        // conformant *renderer* clips both, but every text
+                        // *extractor* (poppler/pdftotext, the common reference)
+                        // keeps a wrapper's body — and that body may be its only
+                        // copy. The discriminator is coverage: a figure occupies a
+                        // sub-region of the page; a wrapper covers most of it. Only
+                        // clip when the form is figure-sized, so the galley-dedup
+                        // win stays while page-wrapper bodies are preserved. ~keep
+                        let clip_area = clip.page_clip_area();
+                        // ≥60% of page area ⇒ content-frame wrapper, not a
+                        // figure (figures measured ≤27%; wrappers ≥82%). ~keep
+                        let is_page_wrapper = page_area.is_some_and(|pa| clip_area >= 0.6 * pa);
+                        if !is_page_wrapper {
+                            if spans_stray {
+                                self.clip_form_spans_to_bbox(spans_before, &clip);
+                            }
+                            if chars_stray {
+                                super::marked_content::retain_held_from(
+                                    &mut self.chars,
+                                    &mut self.char_holds,
+                                    chars_before,
+                                    |character| clip.char_inside(character),
+                                );
                             }
                         }
                     }

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import lzma
 import shutil
 import subprocess
 import sys
@@ -509,6 +510,14 @@ class RstSourceTests(Readings):
         for word in ["https", "example", "wien"]:
             assert word not in reading, word
 
+    def test_should_hide_a_multiline_target_title_of_an_rst_role(self) -> None:
+        source = "The cosine is :ref:`smeared <incoherent elastic\nangle>` over the bins.\n"
+        reading = CORPUS.words_of(CORPUS.rst_text(source))
+        for word in ["cosine", "smeared", "over", "bins"]:
+            assert word in reading, word
+        for word in ["incoherent", "elastic", "angle"]:
+            assert word not in reading, word
+
     def test_should_end_an_rst_comment_at_its_indent_across_a_blank_line(self) -> None:
         source = ".. comment\n\n   still comment\n\nTEXT\n"
         words = CORPUS.words_of(CORPUS.rst_text(source))
@@ -908,7 +917,14 @@ class EncryptedEpubTests(Readings):
     def test_should_give_no_text_for_an_epub_whose_member_is_corrupt_cut_short_or_of_an_unknown_method(self) -> None:
         book = self.tmp / "ok.epub"
         book.write_bytes(self.zip_of({"OEBPS/a.xhtml": "<p>alpha</p>"}))
-        for failure in (zlib.error("bad stream"), EOFError(), NotImplementedError("compression type 99")):
+        damaged_name = UnicodeDecodeError("utf-8", b"\xc3(", 0, 1, "invalid continuation byte")
+        for failure in (
+            zlib.error("bad stream"),
+            lzma.LZMAError("Corrupt input data"),
+            EOFError(),
+            NotImplementedError("compression type 99"),
+            damaged_name,
+        ):
             with mock.patch.object(zipfile.ZipFile, "read", side_effect=failure):
                 assert CORPUS.epub_text(book) == "", type(failure).__name__
 

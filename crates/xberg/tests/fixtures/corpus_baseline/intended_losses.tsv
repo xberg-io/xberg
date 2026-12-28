@@ -882,16 +882,52 @@ org/math/02_mcmc_246b17.org	tarea	1	0	the target of a link to a heading is not p
 org/math/02_mcmc_246b17.org	una	28	27	the target of a link to a heading is not printed; the text of the link stays
 org/math/02_mcmc_246b17.org	visto	3	2	the target of a link to a heading is not printed; the text of the link stays
 org/math/Org_Mode_885465.org	_underline_	2	1	Org underline marks are not printed as text
+pdf/a_catalogue_of_optimizing_transformations_1971_allen_catalog.pdf	able	6	3	page 5 now joins the line-end avail- + able into available; the layout layer printed the fragment as a standalone word
+pdf/nougat_048.pdf	1https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/nougat_048.pdf	2https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/nougat_048.pdf	3https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/nougat_048.pdf	4https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/nougat_048.pdf	5https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/nougat_048.pdf	6https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/nougat_048.pdf	7https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/nougat_048.pdf	8https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/nougat_048.pdf	9http	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/pdfa_023.pdf	1https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/pdfa_023.pdf	2https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/pdfa_023.pdf	3https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/pdfa_023.pdf	4https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/pdfa_023.pdf	5https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/pdfa_023.pdf	6https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/pdfa_023.pdf	7https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/pdfa_023.pdf	8https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/pdfa_023.pdf	9http	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
+pdf/pdfa_033.pdf	J	25	3	musical notation glyphs are now joined into one token: œ J is now œJ
+pdf/pdfa_033.pdf	_œ	2	0	musical notation glyphs are now joined into one token: œ J is now œJ
+pdf/pdfa_033.pdf	llœ	1	0	musical notation glyphs are now joined into one token: œ J is now œJ
+pdf/pdfa_033.pdf	œ	77	59	musical notation glyphs are now joined into one token: œ J is now œJ
+pdf/pdfa_033.pdf	œœ	1	0	musical notation glyphs are now joined into one token: œ J is now œJ
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	2B0	4	3	equation (33) is a formula block and writes the subscript as 2B_{0}
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	Q0	13	10	equation (33) is a formula block and writes the subscript as Q_{0}
+pdf/regression_pages/arxiv-2403.02894v1-p2.pdf	J	3	0	formula subscripts and function names stay attached to their base: J 2 is now J2, β n is now βn, βn sin is now βnsin
+pdf/regression_pages/arxiv-2403.02894v1-p2.pdf	n	20	17	formula subscripts and function names stay attached to their base: J 2 is now J2, β n is now βn, βn sin is now βnsin
+pdf/regression_pages/arxiv-2403.02894v1-p2.pdf	β	4	1	formula subscripts and function names stay attached to their base: J 2 is now J2, β n is now βn, βn sin is now βnsin
+pdf/regression_pages/arxiv-2403.02894v1-p2.pdf	sin	3	1	formula subscripts and function names stay attached to their base: J 2 is now J2, β n is now βn, βn sin is now βnsin
 pdf/regression_pages/gutenberg-36670-p133.pdf	12b	3	2	a grid of fractions is a formula block and writes 12b_{-}
 pdf/regression_pages/gutenberg-36670-p133.pdf	4c	11	10	a grid of fractions is a formula block and writes 4c_{+}
+pdf/regression_pages/nasa-naca-report-1135-p12.pdf	aboveseries	1	0	the OCR text layer words are now spaced: above series, nearly insentropic, retaining termsup
+pdf/regression_pages/nasa-naca-report-1135-p12.pdf	nearlyinsentropic	1	0	the OCR text layer words are now spaced: above series, nearly insentropic, retaining termsup
+pdf/regression_pages/nasa-naca-report-1135-p12.pdf	retainingtermsup	1	0	the OCR text layer words are now spaced: above series, nearly insentropic, retaining termsup
+pdf/regression_pages/nasa-naca-report-1135-p23.pdf	16_	1	0	OCR table noise: the row label 16_*_ is split as 1 and 6_*_
+pdf/regression_pages/nasa-naca-report-1135-p25.pdf	_3	2	1	OCR table noise: one stray underscore-number token is dropped
 pdf/regression_pages/nist-sp800-22r1a-p34.pdf	2	10	9	a subscript is joined to its symbol: ε 1 is now ε1
 pdf/regression_pages/nist-sp800-22r1a-p49.pdf	Ψ22	1	0	the superscript 2 stands apart from the subscript: Ψ32 is now Ψ3 2
 pdf/regression_pages/nist-sp800-22r1a-p49.pdf	Ψ32	1	0	the superscript 2 stands apart from the subscript: Ψ32 is now Ψ3 2
+pdf/regression_pages/ntrs-19940027557-p11.pdf	dCifa_	1	0	a subscript run is now separate from its base: dCi fa_
 pdf/regression_pages/openstax-introductory-business-statistics-1e-p362.pdf	2	7	6	an index is joined to its symbol: Zα 2 is now Zα2
 pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	F	7	0	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
-pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	T	3	0	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
+pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	H	3	2	a split heading letter is joined to its word after a kerning overlap across font aliases
+pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	Le	1	0	a split heading prefix is joined to its word after a kerning overlap across font aliases
+pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	T	3	1	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
 pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	f	14	10	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
 pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	o	2	1	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
 rst/math/fitting_71d4d8.rst	fit	51	50	the target of a role, link or label is not printed; the text that the page shows stays

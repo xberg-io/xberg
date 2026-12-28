@@ -31,6 +31,8 @@ pub(crate) mod test_recovery_model;
 pub(crate) mod validation;
 
 pub(crate) use api_pool::tesseract_api_capacity;
+#[cfg(all(test, feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+pub(crate) use execution::merged_page_without_table;
 #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use execution::render_inline_ocr_table_content;
 pub(crate) use execution::{OcrSource, RgbPixels};

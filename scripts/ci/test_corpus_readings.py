@@ -269,12 +269,13 @@ class FailedPageTests(Scans):
         assert (code, line in text.splitlines(), "UNCONFIRMED" in text) == (1, True, False), text
         assert (data["rows"], data["run"], SCANS[0] in data["ok"]) == ([], [], False)
 
-    def test_should_pass_a_scan_that_did_not_change_or_only_grew(self) -> None:
+    def test_should_pass_a_scan_that_did_not_change_and_name_one_that_only_grew(self) -> None:
         self.fail(SCANS[0])
-        for lines in (LINES, [*LINES, *(f"new{n} words{n}" for n in range(200))]):
-            self.reads(SCANS[0], lines)
-            code, text, _ = self.go()
-            assert (code, "UNREAD-SCAN" in text) == (0, False), text
+        for more, grew in ((0, False), (200, True)):
+            with self.subTest(more=more):
+                self.reads(SCANS[0], [*LINES, *(f"new{n} words{n}" for n in range(more))])
+                code, text, _ = self.go()
+                assert (code, f"GREW {SCANS[0]} " in text, "UNREAD-SCAN" in text) == (int(grew), grew, False), text
 
     def test_should_pass_when_ledger_lines_accept_every_lost_word(self) -> None:
         self.fail(SCANS[0])
@@ -323,6 +324,18 @@ class FailedPageTests(Scans):
         assert (data["rows"], "b/two.pdf" in data["ok"]) == ([], False)
         self.ledger(f"b/two.pdf\t*\t{want}\t{want + want // 2}\tthe page fails")
         assert self.go()[0] == 0
+
+    def test_should_fail_growth_when_a_page_fails_and_the_read_part_does_not_repeat(self) -> None:
+        failing = self.two_pages([*LINES[6:], *LINES[:6]])
+        failing.write_text("")
+        more = [f"new{n} words{n}" for n in range(50)]
+        self.reads("b/two.pdf", [*LINES, *more])
+        code, text, _ = self.go()
+        assert (
+            code,
+            "UNREAD-SCAN b/two.pdf new text not confirmed: the reading failed or timed out on page 2 of 2" in text,
+            "GREW" in text,
+        ) == (1, True, False), text
 
     def test_should_keep_the_issue_of_a_repeat_while_a_page_fails(self) -> None:
         failing = self.two_pages(LINES[6:])

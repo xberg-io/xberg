@@ -79,6 +79,14 @@ class CliDockerfileProfileTests(unittest.TestCase):
         assert "cp target/release-musl/xberg /build/xberg" in dockerfile
 
 
+class ExternalBrowserTests(unittest.TestCase):
+    def test_server_images_compile_the_browser_feature(self) -> None:
+        for name in ("Dockerfile.core", "Dockerfile.full"):
+            dockerfile = Path("docker", name).read_text(encoding="utf-8")
+
+            assert "--package xberg-cli --features all,ort-dynamic,url-ingestion-browser " in dockerfile
+
+
 class HealthcheckTests(unittest.TestCase):
     def test_server_images_probe_the_health_route(self) -> None:
         for name in ("Dockerfile.core", "Dockerfile.full"):
