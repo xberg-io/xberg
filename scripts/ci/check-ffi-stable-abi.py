@@ -43,6 +43,9 @@ RUST_COMMENT = r"//[^\n]*|/\*(?:(?!\*/)[\s\S])*\*/"
 RUST_PREFIX_TOKEN = re.compile(
     rf"(?P<attribute>{RUST_ATTRIBUTE})|(?:{RUST_COMMENT})|\s+"
 )
+RUST_EXPORT_NAME = re.compile(
+    r'#\[\s*(?:unsafe\(\s*export_name\s*=\s*"([a-zA-Z_]\w*)"\s*\)|export_name\s*=\s*"([a-zA-Z_]\w*)")\s*\]'
+)
 
 
 Signature = tuple[str, tuple[str, ...]]
@@ -126,15 +129,29 @@ def excluded_exports(cbindgen: dict, source: str, additional: tuple[str, ...] = 
             continue
         match = matches[0]
         attributes = [
-            token["attribute"]
-            for token in RUST_PREFIX_TOKEN.finditer(match["attrs"])
-            if token["attribute"] is not None
+            token["attribute"] for token in RUST_PREFIX_TOKEN.finditer(match["attrs"]) if token["attribute"] is not None
         ]
-        if not any(
-            re.fullmatch(r"#\[\s*(?:unsafe\(\s*no_mangle\s*\)|no_mangle)\s*\]", attr)
-            for attr in attributes
-        ):
+        export_names = []
+        for attr in attributes:
+            explicit = RUST_EXPORT_NAME.fullmatch(attr)
+            if explicit:
+                export_names.append(explicit[1] or explicit[2])
+            elif re.match(r"#\[\s*(?:unsafe\(\s*)?export_name\b", attr):
+                raise ValueError(f"unrecognized excluded Rust export name: {name}")
+            elif re.match(r"#\[\s*cfg_attr\s*\(", attr) and re.search(r"\b(?:export_name|no_mangle)\b", attr):
+                # Conditional symbol naming requires evaluating the target cfg.
+                # Refuse to silently assume either spelling is always exported.
+                raise ValueError(f"conditional excluded Rust export name: {name}")
+        if len(export_names) > 1:
+            raise ValueError(f"duplicate excluded Rust export name: {name}")
+        no_mangle = any(
+            re.fullmatch(r"#\[\s*(?:unsafe\(\s*no_mangle\s*\)|no_mangle)\s*\]", attr) for attr in attributes
+        )
+        if not no_mangle and not export_names:
             continue
+        exported_name = export_names[0] if export_names else name
+        if exported_name in result:
+            raise ValueError(f"duplicate excluded Rust export: {exported_name}")
         params = []
         for param in match["args"].split(","):
             if not param.strip():
@@ -146,12 +163,8 @@ def excluded_exports(cbindgen: dict, source: str, additional: tuple[str, ...] = 
                 raise ValueError(f"unrecognized excluded Rust parameter type: {name}")
             params.append(tokens(ty))
         # Conditional compilation attributes affect availability of the symbol.
-        guards = [
-            tokens(attr)
-            for attr in attributes
-            if re.match(r"#\[\s*cfg(?:_attr)?\s*\(", attr)
-        ]
-        result[name] = (tokens(match["ret"] or "()"), tuple(params + guards))
+        guards = [tokens(attr) for attr in attributes if re.match(r"#\[\s*cfg(?:_attr)?\s*\(", attr)]
+        result[exported_name] = (tokens(match["ret"] or "()"), tuple(params + guards))
     return result
 
 

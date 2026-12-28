@@ -17,6 +17,7 @@ func TestLinuxSetupRequiresMatchingRuntimeName(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux loader contract")
 	}
+	t.Run("rollback after publication failure", testLinuxDynamicPublicationRollback)
 	cc, err := exec.LookPath("cc")
 	if err != nil {
 		t.Skip("a native C compiler is required to make the ELF fixture")
@@ -71,8 +72,62 @@ func TestLinuxSetupRequiresMatchingRuntimeName(t *testing.T) {
 	if err := verifyNativeLibrary(dir, "dynamic"); err != nil {
 		t.Fatal(err)
 	}
-	if err := vendorMode(dir, t.TempDir(), "linux-fixture", "dynamic"); err != nil {
+	vendor := t.TempDir()
+	if err := vendorMode(dir, vendor, "linux-fixture", "dynamic"); err != nil {
 		t.Fatalf("a copied runtime library must also pass verification: %v", err)
+	}
+	vendoredPath := filepath.Join(vendor, "linux-fixture", lib)
+	previous, err := os.Stat(vendoredPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vendorMode(dir, vendor, "linux-fixture", "dynamic"); err != nil {
+		t.Fatalf("refresh a valid vendored library: %v", err)
+	}
+	refreshed, err := os.Stat(vendoredPath)
+	if err != nil || os.SameFile(previous, refreshed) {
+		t.Fatalf("vendored library was not replaced as a complete file: %v", err)
+	}
+}
+
+func testLinuxDynamicPublicationRollback(t *testing.T) {
+	root := t.TempDir()
+	stage := filepath.Join(root, "stage")
+	live := filepath.Join(root, "live")
+	backup := filepath.Join(root, "backup")
+	for _, dir := range []string{stage, live, backup} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linker := selectedLibFilename("dynamic")
+	runtimeName := linker + ".1"
+	for _, dir := range []string{stage, live} {
+		if err := os.WriteFile(filepath.Join(dir, runtimeName), []byte(filepath.Base(dir)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(runtimeName, filepath.Join(dir, linker)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newFile := "release-notes.txt"
+	if err := os.WriteFile(filepath.Join(stage, newFile), []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	publishErr, rollbackErr := publishLinuxDynamic(stage, live, backup, func(from, to string) error {
+		if from == filepath.Join(stage, linker) {
+			return os.ErrPermission
+		}
+		return os.Rename(from, to)
+	})
+	if publishErr == nil || rollbackErr != nil {
+		t.Fatalf("publication error = %v, rollback error = %v", publishErr, rollbackErr)
+	}
+	if data, err := os.ReadFile(filepath.Join(live, linker)); err != nil || string(data) != "live" {
+		t.Fatalf("previous runtime contents were not restored: got %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(live, newFile)); !os.IsNotExist(err) {
+		t.Fatalf("new release file remained after rollback: %v", err)
 	}
 }
 

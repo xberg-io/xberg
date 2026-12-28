@@ -67,6 +67,8 @@ user_owned = [
   "e2e/swift_e2e/Package.swift",
   "e2e/wasm/package.json",
   "e2e/zig/build.zig",
+  # Keep the split Cargo directory fix until the pinned Alef includes Alef #1308. ~keep
+  "crates/xberg-ffi/build.rs",
   # The wasm build script must keep forcing --allow-multiple-definition because CI's RUSTFLAGS
   # drops .cargo/config.toml rustflags; alef's generated build.rs only sets the stack size. ~keep
   "crates/xberg-wasm/build.rs",

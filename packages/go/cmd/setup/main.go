@@ -30,6 +30,7 @@ import (
 	"crypto/sha256"
 	"debug/elf"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"go/parser"
@@ -292,7 +293,21 @@ func readNativeSonames(object *elf.File) ([]string, error) {
 			return nil, fmt.Errorf("ELF dynamic section does not match the dynamic segment")
 		}
 	}
-	return object.DynString(elf.DT_SONAME)
+	declared, err := object.DynValue(elf.DT_SONAME)
+	if err != nil {
+		return nil, err
+	}
+	if len(declared) == 0 {
+		return nil, nil
+	}
+	names, err := object.DynString(elf.DT_SONAME)
+	if err != nil {
+		return nil, err
+	}
+	if len(names) != len(declared) {
+		return nil, fmt.Errorf("ELF declares %d SONAME entries but only %d could be read", len(declared), len(names))
+	}
+	return names, nil
 }
 
 func hashFile(path string) ([]byte, error) {
@@ -359,34 +374,120 @@ func downloadAndVerify(cacheDir, platform, link string) error {
 	return nil
 }
 
-// Validate the library and runtime alias in a private directory before publication.
-// Rename complete files into place and publish the linker name last.
 func installLinuxDynamic(src io.Reader, cacheDir string) error {
-	stage, err := os.MkdirTemp(cacheDir, ".install-")
+	return stageLinuxDynamic(cacheDir, func(stage string) error {
+		return extractTarGz(src, stage)
+	})
+}
+
+// Validate the library and runtime alias in a private directory before publication.
+func stageLinuxDynamic(dest string, populate func(string) error) error {
+	workspace, err := os.MkdirTemp(dest, ".install-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(stage)
-	if err := extractTarGz(src, stage); err != nil {
+	keepBackup := false
+	defer func() {
+		if !keepBackup {
+			os.RemoveAll(workspace)
+		}
+	}()
+	stage := filepath.Join(workspace, "stage")
+	if err := os.Mkdir(stage, 0o700); err != nil {
+		return err
+	}
+	if err := populate(stage); err != nil {
 		return err
 	}
 	if err := verifyNativeLibrary(stage, "dynamic"); err != nil {
 		return err
 	}
+	backup := filepath.Join(workspace, "backup")
+	if err := os.Mkdir(backup, 0o700); err != nil {
+		return err
+	}
+	publishErr, rollbackErr := publishLinuxDynamic(stage, dest, backup, os.Rename)
+	if rollbackErr != nil {
+		keepBackup = true
+		return errors.Join(publishErr, fmt.Errorf("restore native cache; remaining backups in %s: %w", backup, rollbackErr))
+	}
+	return publishErr
+}
+
+// Back up the entire set before replacing live entries, then publish the linker
+// name last. Renames are atomic per file, but readers can still observe a refresh
+// in progress. This rolls back a returned error, not process or machine failure.
+func publishLinuxDynamic(stage, cacheDir, backup string, rename func(string, string) error) (publishErr, rollbackErr error) {
 	entries, err := os.ReadDir(stage)
+	if err != nil {
+		return err, nil
+	}
+	linker := selectedLibFilename("dynamic")
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() && entry.Name() != linker {
+			names = append(names, entry.Name())
+		}
+	}
+	names = append(names, linker)
+
+	hadPrevious := make(map[string]bool, len(names))
+	for _, name := range names {
+		live := filepath.Join(cacheDir, name)
+		info, err := os.Lstat(live)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err, nil
+		}
+		if !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+			return fmt.Errorf("cannot replace non-library cache entry %s", live), nil
+		}
+		if err := backUpNativeCacheEntry(live, filepath.Join(backup, name), info.Mode()); err != nil {
+			return fmt.Errorf("back up cache entry: %w", err), nil
+		}
+		hadPrevious[name] = true
+	}
+
+	for index, name := range names {
+		if err := rename(filepath.Join(stage, name), filepath.Join(cacheDir, name)); err != nil {
+			for previous := index - 1; previous >= 0; previous-- {
+				name := names[previous]
+				live := filepath.Join(cacheDir, name)
+				var restoreErr error
+				if hadPrevious[name] {
+					restoreErr = rename(filepath.Join(backup, name), live)
+				} else {
+					restoreErr = os.Remove(live)
+				}
+				rollbackErr = errors.Join(rollbackErr, restoreErr)
+			}
+			return fmt.Errorf("publish cache entry: %w", err), rollbackErr
+		}
+	}
+	return nil, nil
+}
+
+// On Linux, Link preserves a symlink itself without following it. Copy the
+// entry when the filesystem or its permissions rule out hard links.
+func backUpNativeCacheEntry(live, backup string, mode os.FileMode) error {
+	if err := os.Link(live, backup); err == nil {
+		return nil
+	}
+	if mode&os.ModeSymlink != 0 {
+		target, err := os.Readlink(live)
+		if err != nil {
+			return err
+		}
+		return os.Symlink(target, backup)
+	}
+	file, err := os.Open(live)
 	if err != nil {
 		return err
 	}
-	linker := selectedLibFilename("dynamic")
-	for _, entry := range entries {
-		if entry.IsDir() || entry.Name() == linker {
-			continue
-		}
-		if err := os.Rename(filepath.Join(stage, entry.Name()), filepath.Join(cacheDir, entry.Name())); err != nil {
-			return err
-		}
-	}
-	return os.Rename(filepath.Join(stage, linker), filepath.Join(cacheDir, linker))
+	defer file.Close()
+	return writeExtractedFile(backup, file, int64(mode.Perm()))
 }
 
 func downloadChecksum(sumURL string) (string, error) {
@@ -512,9 +613,8 @@ func writeExtractedFile(targetPath string, r io.Reader, mode int64) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	_, err = io.Copy(f, r)
-	return err
+	_, copyErr := io.Copy(f, r)
+	return errors.Join(copyErr, f.Close())
 }
 
 // vendorMode extracts natives into <libDir>/<platform>/ for a writable
@@ -527,6 +627,25 @@ func vendorMode(cacheDir, libDir, platform, link string) error {
 		return fmt.Errorf("mkdir %s: %w", dest, err)
 	}
 
+	if runtime.GOOS == "linux" && link == "dynamic" {
+		if err := stageLinuxDynamic(dest, func(stage string) error {
+			return copyNativeFiles(cacheDir, stage, link)
+		}); err != nil {
+			return fmt.Errorf("refresh vendored native library: %w", err)
+		}
+	} else {
+		if err := copyNativeFiles(cacheDir, dest, link); err != nil {
+			return err
+		}
+		if err := verifyNativeLibrary(dest, link); err != nil {
+			return fmt.Errorf("verify vendored library: %w", err)
+		}
+	}
+	fmt.Printf("Vendored native library into %s\n", dest)
+	return nil
+}
+
+func copyNativeFiles(cacheDir, dest, link string) error {
 	entries, err := os.ReadDir(cacheDir)
 	if err != nil {
 		return fmt.Errorf("read cache dir %s: %w", cacheDir, err)
@@ -543,10 +662,6 @@ func vendorMode(cacheDir, libDir, platform, link string) error {
 		}
 	}
 
-	if err := verifyNativeLibrary(dest, link); err != nil {
-		return fmt.Errorf("verify vendored library: %w", err)
-	}
-	fmt.Printf("Vendored native library into %s\n", dest)
 	return nil
 }
 
@@ -561,10 +676,8 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer out.Close()
-
-	_, err = io.Copy(out, in)
-	return err
+	_, copyErr := io.Copy(out, in)
+	return errors.Join(copyErr, out.Close())
 }
 
 // printEnvMode prints shell export lines for CGO_CFLAGS/CGO_LDFLAGS pointing

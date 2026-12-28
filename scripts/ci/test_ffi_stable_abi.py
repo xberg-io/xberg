@@ -182,6 +182,43 @@ pub unsafe extern "C" fn xberg_hidden(data: *const u8, len: usize) -> *mut u8 {
             ["header-excluded function removed or signature/guard changed: xberg_hidden"],
         )
 
+    def test_should_compare_effective_excluded_export_names(self):
+        cbindgen = {"export": {"exclude": ["xberg_hidden"]}}
+        source = '#[unsafe(no_mangle)]\npub extern "C" fn xberg_hidden() -> u32 { 0 }'
+        baseline = read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=source)
+        for attribute in (
+            '#[export_name = "xberg_renamed"]',
+            '#[unsafe(export_name = "xberg_renamed")]',
+        ):
+            with self.subTest(attribute=attribute):
+                renamed = source.replace("#[unsafe(no_mangle)]", attribute)
+                current = read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=renamed)
+                self.assertEqual(
+                    incompatible_changes(baseline, current),
+                    ["header-excluded function removed or signature/guard changed: xberg_hidden"],
+                )
+                self.assertIn("xberg_renamed", current.excluded_functions)
+                same_name = renamed.replace("xberg_renamed", "xberg_hidden")
+                self.assertEqual(
+                    incompatible_changes(
+                        baseline, read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=same_name)
+                    ),
+                    [],
+                )
+
+    def test_should_reject_conditional_excluded_export_names(self):
+        source = (
+            '#[cfg_attr(feature = "pdf", unsafe(export_name = "xberg_renamed"))]\n'
+            '#[unsafe(no_mangle)]\npub extern "C" fn xberg_hidden() -> u32 { 0 }'
+        )
+        with self.assertRaisesRegex(ValueError, "conditional excluded Rust export name"):
+            read_abi(
+                HEADER,
+                config(),
+                cbindgen={"export": {"exclude": ["xberg_hidden"]}},
+                rust_source=source,
+            )
+
     def test_should_preserve_excluded_export_guards_across_rust_comments(self):
         cbindgen = {"export": {"exclude": ["xberg_hidden"]}}
         source = """
