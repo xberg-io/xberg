@@ -205,7 +205,7 @@ jobs:
     name: Ruby Windows feature agreement
     runs-on: ubuntu-latest
     steps:
-      # submodules: false -- this job reads three manifests and a workflow file, no fixtures. ~keep
+      # submodules: false -- the audit reads the local Cargo manifests and release feature policy. ~keep
       - uses: actions/checkout@v7
         with:
           submodules: false

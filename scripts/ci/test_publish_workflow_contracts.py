@@ -3342,10 +3342,19 @@ def test_windows_ruby_build_selects_wrapper_features_from_release_source() -> No
     ]
     [select] = [index for index, step in enumerate(steps) if step.get("name") == "Select Windows GNU Ruby wrapper features"]
     [build] = [index for index, step in enumerate(steps) if "xberg-io/actions/build-ruby-gem@" in step.get("uses", "")]
-    assert checkout < select < build
+    [tools] = [index for index, step in enumerate(steps) if step.get("name") == "Checkout Ruby release tools"]
+    helper = "scripts/ci/select-ruby-windows-features.py"
+    assert checkout < tools < select < build
+    assert steps[tools]["with"]["ref"] == "${{ github.workflow_sha }}"
+    assert steps[tools]["with"]["path"] == ".release-tools"
+    assert steps[tools]["with"]["sparse-checkout"].splitlines() == ["scripts/ci/package-ruby-native-gem.rb", helper]
     assert steps[select]["if"] == "runner.os == 'Windows'"
-    assert steps[select]["shell"] == "python"
+    assert steps[select]["shell"] == "bash"
     assert steps[select]["env"]["REQUIRED_RUBY_FEATURES"] == "${{ matrix.ruby_required_features }}"
+    assert steps[select]["run"].splitlines()[0] == f"python .release-tools/{helper} " + "\\"
+    assert steps[select]["run"].splitlines()[1].strip() == (
+        'packages/ruby/ext/xberg_rb/native/Cargo.toml "$REQUIRED_RUBY_FEATURES" --github-env'
+    )
 
     relative_manifest = Path("packages/ruby/ext/xberg_rb/native/Cargo.toml")
     current = (WORKFLOW.parents[2] / relative_manifest).read_text(encoding="utf-8")
@@ -3371,9 +3380,8 @@ def test_windows_ruby_build_selects_wrapper_features_from_release_source() -> No
             manifest.write_text(source, encoding="utf-8")
             env_file.write_text("", encoding="utf-8")
             result = subprocess.run(
-                [sys.executable, "-c", steps[select]["run"]],
-                cwd=tmp_path,
-                env={**os.environ, "GITHUB_ENV": str(env_file), "REQUIRED_RUBY_FEATURES": ",".join(required)},
+                [sys.executable, str(WORKFLOW.parents[2] / helper), str(manifest), ",".join(required), "--github-env"],
+                env={**os.environ, "GITHUB_ENV": str(env_file)},
                 capture_output=True,
                 text=True,
                 check=False,

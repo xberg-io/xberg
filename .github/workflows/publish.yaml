@@ -1986,47 +1986,30 @@ jobs:
           '
           grep -q "THIRD_PARTY_LICENSES.md" packages/ruby/xberg.gemspec
 
+      - name: Checkout Ruby release tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ci/package-ruby-native-gem.rb
+            scripts/ci/select-ruby-windows-features.py
+
       - name: Select Windows GNU Ruby wrapper features
         if: runner.os == 'Windows'
-        shell: python
+        shell: bash
         env:
           REQUIRED_RUBY_FEATURES: ${{ matrix.ruby_required_features }}
         run: |
-          import os
-          import tomllib
-          from pathlib import Path
-
-          manifest = Path("packages/ruby/ext/xberg_rb/native/Cargo.toml")
-          with manifest.open("rb") as source:
-              declared = tomllib.load(source)["features"]
-          required = os.environ["REQUIRED_RUBY_FEATURES"].split(",")
-          missing = sorted(set(required) - declared.keys())
-          if missing:
-              raise SystemExit(f"Required Windows Ruby wrapper features missing: {', '.join(missing)}")
-
-          # The installed wrapper gates changed between release source revisions.
-          version_specific = (
-              "static-embeddings", "office", "paddle-ocr-types", "presets", "quality",
-              "reranker-presets", "sparse-embedding-presets", "transcription-types",
-              "tree-sitter", "xml",
-          )
-          features = required + [feature for feature in version_specific if feature in declared]
-          with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as environment:
-              environment.write(f"RB_SYS_EXTRA_CARGO_ARGS=--no-default-features --features {','.join(features)}\n")
+          python .release-tools/scripts/ci/select-ruby-windows-features.py \
+            packages/ruby/ext/xberg_rb/native/Cargo.toml "$REQUIRED_RUBY_FEATURES" --github-env
 
       - uses: xberg-io/actions/build-ruby-gem@v1
         with:
           package-dir: packages/ruby
           dry-run: ${{ needs.prepare.outputs.dry_run }}
-
-      - name: Checkout Ruby packaging verifier
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          path: .release-tools
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: scripts/ci/package-ruby-native-gem.rb
 
       - name: Package and verify native gem
         working-directory: packages/ruby
