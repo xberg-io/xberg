@@ -5,6 +5,17 @@ use xberg_native_pdf::document::PdfDocument;
 
 /// A one-page document that shows `content` in Times-Roman.
 fn extract(content: &[u8]) -> String {
+    extract_in(content, b"/WinAnsiEncoding")
+}
+
+/// A one-page document that shows `content` in Times-Roman with `encoding`.
+fn extract_in(content: &[u8], encoding: &[u8]) -> String {
+    let font = [
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding ".as_slice(),
+        encoding,
+        b" >>",
+    ]
+    .concat();
     let objects: [&[u8]; 5] = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -16,7 +27,7 @@ fn extract(content: &[u8]) -> String {
             b"\nendstream",
         ]
         .concat(),
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>",
+        &font,
     ];
     let mut pdf = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
@@ -41,9 +52,14 @@ fn extract(content: &[u8]) -> String {
 /// The text of two pages that paint one Form XObject, which shows `content`. The second page reads
 /// the Form from the span cache.
 fn extract_from_a_shared_form(content: &[u8]) -> [String; 2] {
+    extract_from_a_shared_form_in(content, "0 0 612 792")
+}
+
+/// The same, with the Form's `/BBox` given, which cuts what the Form shows.
+fn extract_from_a_shared_form_in(content: &[u8], bbox: &str) -> [String; 2] {
     let form = [
         format!(
-            "<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] \
+            "<< /Type /XObject /Subtype /Form /BBox [{bbox}] \
              /Resources << /Font << /F1 7 0 R >> >> /Length {} >>\nstream\n",
             content.len()
         )
@@ -279,4 +295,75 @@ fn a_page_with_too_many_strings_to_cut_keeps_the_space_a_late_point_fills() {
         "{:?}",
         over.lines().next()
     );
+}
+
+#[test]
+fn a_point_over_a_digit_whose_spacing_a_tj_offset_takes_back_does_not_cut_it() {
+    for offset in ["1000", "500", "500 500"] {
+        let content =
+            format!("BT /F1 10 Tf 10 Tc 1 0 0 1 100 500 Tm [(1) {offset} (2)] TJ 0 Tc 1 0 0 1 102 500 Tm (.) Tj ET");
+        assert_eq!(extract(content.as_bytes()).trim(), "12.", "offset {offset}");
+    }
+}
+
+#[test]
+fn a_point_over_a_digit_drawn_before_a_wider_tm_does_not_cut_it() {
+    let text = extract(
+        b"BT /F1 10 Tf 1 Tc 1 0 0 1 100 500 Tm (12) Tj 10 0 0 1 112 500 Tm (A) Tj ET \
+          BT /F1 10 Tf 0 Tc 1 0 0 1 103 500 Tm (.) Tj ET",
+    );
+    assert_eq!(text.trim(), "12A\n.");
+}
+
+#[test]
+fn a_point_over_a_digit_drawn_back_by_a_tm_does_not_cut_it() {
+    let text = extract(
+        b"BT /F1 10 Tf 10 Tc 1 0 0 1 100 500 Tm (1) Tj 1 0 0 1 105 500 Tm (2) Tj ET \
+          BT /F1 10 Tf 0 Tc 1 0 0 1 107 500 Tm (.) Tj ET",
+    );
+    assert_eq!(text.trim(), "12.");
+}
+
+#[test]
+fn a_baseline_with_right_to_left_letters_is_not_cut() {
+    // Codes 129 to 132 are the Hebrew letters alef to dalet.
+    let hebrew = b"<< /BaseEncoding /WinAnsiEncoding /Differences [129 /uni05D0 /uni05D1 /uni05D2 /uni05D3] >>";
+    let content = format!(
+        "BT /F1 1 Tf 10 0 0 10 378 395 Tm (D =) Tj {DIGITS} {POINTS} \
+         10 0 0 10 500 395 Tm (\\201\\202\\203) Tj ET"
+    );
+    let text = extract_in(content.as_bytes(), hebrew);
+    assert!(text.contains("D = 0 .0044 + 0 018 .Re"), "{text:?}");
+}
+
+/// The `Tm` sets the pen back to the end of "1", so the digits after it stand left of where the
+/// run's widths put them. The point is drawn over the last digit, in no free room.
+#[test]
+fn a_point_over_a_digit_that_follows_a_set_back_tm_does_not_cut_the_number() {
+    for (digits, point, whole) in [("23", 121, "123 ."), ("234", 136, "1234 .")] {
+        let content = format!(
+            "BT /F1 10 Tf 10 Tc 1 0 0 1 100 500 Tm (1) Tj 1 0 0 1 105 500 Tm ({digits}) Tj ET \
+             BT /F1 10 Tf 0 Tc 1 0 0 1 {point} 500 Tm (.) Tj ET"
+        );
+        assert_eq!(extract(content.as_bytes()).trim(), whole, "digits {digits}");
+    }
+}
+
+/// The `Tm` sets the pen back by one glyph step, so "3" is drawn at the origin of "2" and the room
+/// after it has the places that the widths give to an earlier pair.
+#[test]
+fn a_tm_set_back_by_one_glyph_step_does_not_move_a_cut_to_an_earlier_glyph() {
+    let content = b"BT /F1 10 Tf 10 Tc 1 0 0 1 100 500 Tm (12) Tj 1 0 0 1 115 500 Tm (34) Tj ET \
+        BT /F1 10 Tf 0 Tc 1 0 0 1 123 500 Tm (.) Tj ET";
+    assert_eq!(extract(content).trim(), "1234 .");
+}
+
+/// The Form's box cuts the "1", so "2" is the first glyph of what is left. The point is drawn over
+/// the "2", whose spacing the `TJ` offset takes back.
+#[test]
+fn a_point_over_a_digit_of_a_form_cut_at_its_box_does_not_cut_the_number() {
+    let content = b"BT /F1 10 Tf 10 Tc 1 0 0 1 100 500 Tm [(1) (2) 1000 (3)] TJ 0 Tc 1 0 0 1 117 500 Tm (.) Tj ET";
+    let [cold, warm] = extract_from_a_shared_form_in(content, "110 490 300 520");
+    assert_eq!(cold.trim(), "23.");
+    assert_eq!(warm, cold);
 }

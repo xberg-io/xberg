@@ -199,9 +199,6 @@ pub(crate) struct CachedFormSpans {
     /// `paints_invisible_text`), relative to the Form's first sequence, so a hit drops the same
     /// unpainted white text as the walk that stored it.
     invisible: Vec<(usize, crate::geometry::Rect)>,
-    /// The spacing `Tc` added in each span among `spans` that has some, by sequence relative to the
-    /// Form's first, so a hit cuts around the same ink as the walk that stored it.
-    added_char_spacing: Vec<(usize, f32)>,
     sequence_len: usize,
     pub(crate) descendants: FormDescendantPlacements,
     /// Weak references retain allocation identity without retaining font data.
@@ -249,7 +246,6 @@ impl CachedFormSpans {
             spans,
             pen_continuations: Vec::new(),
             invisible: Vec::new(),
-            added_char_spacing: Vec::new(),
             sequence_len: sequence.len(),
             descendants,
             fonts,
@@ -307,30 +303,6 @@ impl CachedFormSpans {
             self.invisible
                 .iter()
                 .map(|&(sequence, bbox)| (sequence + sequence_start, bbox)),
-        );
-    }
-
-    pub(crate) fn with_added_char_spacing(
-        mut self,
-        spacing: &ahash::AHashMap<usize, f32>,
-        sequence: std::ops::Range<usize>,
-    ) -> Self {
-        self.added_char_spacing = sequence
-            .clone()
-            .filter_map(|drawn| Some((drawn - sequence.start, *spacing.get(&drawn)?)))
-            .collect();
-        self
-    }
-
-    pub(crate) fn replay_added_char_spacing(
-        &self,
-        destination: &mut ahash::AHashMap<usize, f32>,
-        sequence_start: usize,
-    ) {
-        destination.extend(
-            self.added_char_spacing
-                .iter()
-                .map(|&(sequence, spacing)| (sequence + sequence_start, spacing)),
         );
     }
 

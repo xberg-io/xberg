@@ -72,7 +72,6 @@ impl<'doc> TextExtractor<'doc> {
             span_sequence_counter: 0,
             word_spaced_spans: Default::default(),
             stretched_spans: Default::default(),
-            added_char_spacing: AHashMap::new(),
             pen_seam: None,
             pen_continuations: AHashSet::new(),
             ocr_layer_spans: AHashSet::new(),
@@ -295,7 +294,6 @@ impl<'doc> TextExtractor<'doc> {
         self.span_sequence_counter = 0;
         self.word_spaced_spans.clear();
         self.stretched_spans.clear();
-        self.added_char_spacing.clear();
         self.pen_seam = None;
         self.forget_drawn_end();
         self.pen_continuations.clear();

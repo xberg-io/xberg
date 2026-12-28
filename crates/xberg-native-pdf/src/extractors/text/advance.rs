@@ -1132,7 +1132,6 @@ impl<'doc> TextExtractor<'doc> {
             if let Some(stretch) = buffer.stretch() {
                 self.stretched_spans.insert(self.span_sequence_counter, stretch);
             }
-            self.note_added_char_spacing(&buffer);
             let advance_scale = buffer.advance_scale();
             let mut char_widths = std::mem::take(&mut buffer.char_widths);
             let mut glyph_widths = std::mem::take(&mut buffer.glyph_widths);
@@ -1179,6 +1178,7 @@ impl<'doc> TextExtractor<'doc> {
                 style,
             };
             span.set_ink_and_glyph_widths(buffer.user_ink_range(), glyph_widths);
+            span.set_ink_rooms(buffer.user_ink_rooms());
             self.capture_cmsy_witness(&span, &buffer, resource.as_deref());
             self.span_sequence_counter += 1;
 
