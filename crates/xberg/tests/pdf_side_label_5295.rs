@@ -4,7 +4,7 @@ mod helpers;
 
 use xberg::{ExtractionConfig, OutputFormat};
 
-fn side_label_pdf(last: &str) -> Vec<u8> {
+fn side_label_pdf(last: &str, with_label: bool) -> Vec<u8> {
     let rows = [
         ["Family name", "Start time", "Finish time", "Pay"],
         ["Lindqvist", "6:00", "14:00", "21.0"],
@@ -28,7 +28,9 @@ fn side_label_pdf(last: &str) -> Vec<u8> {
             ops.push(format!("BT /F1 10 Tf {} {} Td ({cell}) Tj ET", xs[c] + 6, 686 - 20 * r));
         }
     }
-    ops.push("BT /F1 10 Tf 0 1 -1 0 68 635 Tm (Early crew) Tj ET".to_string());
+    if with_label {
+        ops.push("BT /F1 10 Tf 0 1 -1 0 68 635 Tm (Early crew) Tj ET".to_string());
+    }
     let stream = ops.join("\n");
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
@@ -60,17 +62,38 @@ fn side_label_pdf(last: &str) -> Vec<u8> {
 
 #[test]
 fn a_turned_label_beside_a_table_whose_words_stand_in_a_cell_stays() {
-    let pdf = side_label_pdf("Early crew total");
     let config = ExtractionConfig {
         use_cache: false,
         output_format: OutputFormat::Markdown,
         ..Default::default()
     };
-    let doc = helpers::extract_bytes_document_blocking(&pdf, "application/pdf", &config).expect("extract");
-    assert!(doc.content.contains("| Early crew total |"), "{}", doc.content);
+    let with_label =
+        helpers::extract_bytes_document_blocking(&side_label_pdf("Early crew total", true), "application/pdf", &config)
+            .expect("extract");
     assert!(
-        doc.content.contains("Early crew"),
-        "the turned label must stay: {}",
-        doc.content
+        with_label.content.contains("| Early crew total |"),
+        "{}",
+        with_label.content
+    );
+    assert!(
+        with_label.content.contains("| Early crew |"),
+        "the turned label must stay as its own table cell: {}",
+        with_label.content
+    );
+    let without_label = helpers::extract_bytes_document_blocking(
+        &side_label_pdf("Early crew total", false),
+        "application/pdf",
+        &config,
+    )
+    .expect("extract");
+    assert!(
+        without_label.content.contains("| Early crew total |"),
+        "{}",
+        without_label.content
+    );
+    assert!(
+        !without_label.content.contains("| Early crew |"),
+        "the page without the label must not hold its cell: {}",
+        without_label.content
     );
 }
