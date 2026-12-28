@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 913f59ac08089ae5878820f7788a022036fb6d8c
+          ref: 8a885c6033cd35afb1bc70bcc95503e705ab6808
           persist-credentials: false
           submodules: recursive
 
