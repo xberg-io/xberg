@@ -1581,6 +1581,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 - **ci:** the Khmer number-recovery task requires its named controls and accepts further tests instead of an exact count (#5135).
 - **build:** the `full` feature set compiles again, both where `ExtractedDocument.tables` became `Vec<Arc<Table>>` and where another crate enables the `text` feature of `usvg` (#4753).
+- **build:** explicit layout-page extraction boxes its nested layout future, so the public entrypoint stays within the future size bound in narrow PDF builds (#5430).
 - **docs:** the Open WebUI guide uses the `:core` image tag, sets `XBERG_API_TOKEN` and `EXTERNAL_DOCUMENT_LOADER_API_KEY`, and recommends the External engine; the Docling engine works too (#4443, #4442).
 - **docs:** the Unstructured migration example opts in to per-page output with `PageConfig(extract_pages=True)`, and the `cache warm --tessdata-only` and ONNX Runtime 1.24 guidance is labelled 2.0 with the v1.5.5 equivalents (#4439, #4441).
 - **ci:** The word check report treats a GitHub issue without a body as empty instead of crashing (#4436).
@@ -1621,6 +1622,10 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf,ocr:** whole words lost inside prose route the page to OCR even when they are a small share of a long page, while standalone picture labels and contents dot leaders stay native (#5439).
 - **pdf,ocr:** a full-page prose picture painted over the text layer replaces the hidden text with the picture's words under the default and OCR routes, including invisible text layers and ASCII85-compressed content and images (#5456).
 - **pdf,ocr:** a native table under opaque paint is marked as a covered layer and no longer printed when OCR reads the page, including forced OCR (#5457).
+- **pdf,ocr:** forced OCR of a vector page with an unmapped text layer uses block segmentation, so decimal points in a numeric table stay dots instead of turning into commas (#5458).
+- **pdf,ocr:** a table with two-line cells whose last amount digit lost its Unicode value is repaired from the OCR read and prints its rows once with the full amounts, instead of printing the damaged table beside the OCR read (#5459).
+- **pdf,ocr:** OCR lines that repeat the words a table's OCR read printed stay out of the page text even when the cell holds an extra token, so a scanned number table no longer prints its numbers again below the table (#5460).
+- **ocr:** a page whose detected skew is below half a degree is left unrotated before OCR, matching the pure-Rust deskew floor, so a mixed vertical Japanese page keeps `出血` with Tesseract 5.5.6 (#5148).
 - **pdf:** removing a running header or footer no longer leaves its page number printed alone when the numbering restarts or an outline names the running title (#5343).
 - **pdf:** splitting a page number off a running line now keeps only the split lines and their marks for undo instead of copying every page, so peak memory on a long PDF returns near its level before #5144 (#5346).
 - **pdf,ocr:** a page with lost glyphs inside a noticeable share of its words routes to OCR even when the letters are not isolated or the whole word is gone (#5344).

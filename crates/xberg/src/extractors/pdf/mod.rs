@@ -3989,7 +3989,7 @@ fn attach_ocr_text_page_marks(doc: &mut InternalDocument, ocr_text_pages: Vec<u3
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn automatic_unmapped_text_hints(metadata: &crate::pdf::metadata::PdfExtractionMetadata) -> Option<ocr::PageOcrHints> {
+fn unmapped_text_hints(metadata: &crate::pdf::metadata::PdfExtractionMetadata) -> Option<ocr::PageOcrHints> {
     let pages = metadata.pdf_specific.fabricated_text_pages.as_ref()?;
     (!pages.is_empty()).then(|| ocr::PageOcrHints {
         source_dpi: None,
@@ -4020,7 +4020,7 @@ fn whole_document_ocr_hints(
         layers.entry(page).or_insert(layer);
     }
     let layers = (!layers.is_empty()).then(|| std::sync::Arc::new(layers));
-    let mut hints = automatic_unmapped_text_hints(metadata);
+    let mut hints = unmapped_text_hints(metadata);
     if !band_kept.is_empty() {
         hints.get_or_insert_with(Default::default).band_kept = band_kept.to_vec();
     }

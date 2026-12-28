@@ -203,8 +203,8 @@ impl Engine {
         options: &ExtractOptions,
     ) -> Result<ExtractionResult> {
         let selection = crate::core::layout_pages::LayoutPageSelection::new(pages);
-        self.extract_with_layout_selection(input, &*self.call_config(options, config)?, &selection)
-            .await
+        // ~keep Keep the native layout future off the public entrypoint's state machine.
+        Box::pin(self.extract_with_layout_selection(input, &*self.call_config(options, config)?, &selection)).await
     }
 
     /// Extract one PDF bytes input and collect source-proven text for explicitly selected layout pages.
@@ -224,9 +224,9 @@ impl Engine {
         let mut selection = crate::core::layout_pages::LayoutPageSelection::new(pages);
         let pending: layout_region_text::RegionTextCollector = Default::default();
         selection.region_text = Some(Arc::clone(&pending));
-        let extraction = self
-            .extract_with_layout_selection(input, &*self.call_config(options, config)?, &selection)
-            .await?;
+        let extraction =
+            Box::pin(self.extract_with_layout_selection(input, &*self.call_config(options, config)?, &selection))
+                .await?;
         let pending = std::mem::take(&mut *pending.lock());
         Ok(layout_region_text::finish(extraction, pending))
     }
