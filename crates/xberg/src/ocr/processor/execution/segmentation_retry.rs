@@ -75,11 +75,20 @@ pub(super) struct MergeInputs {
 /// Merges the second read into `output` when the first read is poor and the second read gives a
 /// better reading of at least one place. Any failure keeps the first read whole.
 pub(super) fn apply(source: &Source<'_>, output: &mut Output, mean_text_conf: i32) {
-    let poor = first_read_is_poor(&output.raw_content, mean_text_conf);
+    let (quality, poor) = assess_first_read(&output.raw_content, mean_text_conf);
+    tracing::debug!(
+        first_psm = source.config.psm,
+        mean_confidence = mean_text_conf,
+        quality,
+        quality_threshold = RETRY_BELOW_QUALITY,
+        poor,
+        "evaluated first read for segmentation retry"
+    );
     let markdown = source.config.output_format == "markdown";
     let first_filtered = output.dictionary_filtered_line_count > 0;
     match read_and_merge(source, &output.raw_content, markdown, first_filtered, poor) {
         Ok(Some((merged, inputs))) => {
+            tracing::debug!(accepted = true, "finished segmentation retry");
             output.raw_content = merged.text;
             output.merged_tsv = Some(merged.tsv);
             if markdown {
@@ -97,21 +106,20 @@ pub(super) fn apply(source: &Source<'_>, output: &mut Output, mean_text_conf: i3
             #[cfg(feature = "pdf")]
             let _ = output.dehyphenation_words.take();
         }
-        Ok(None) => {}
-        Err(error) => {
-            tracing::debug!(%error, "second read of a whole-page scan failed; the first is kept");
-        }
+        Ok(None) => tracing::debug!(accepted = false, "finished segmentation retry"),
+        Err(_) => tracing::debug!(accepted = false, failed = true, "finished segmentation retry"),
     }
 }
 
-/// Whether the first read scores under the bar, or holds so few words that the score has nothing
-/// to judge.
-fn first_read_is_poor(text: &str, mean_text_conf: i32) -> bool {
+/// The first read's quality score and whether it is below the bar or too short
+/// to judge reliably.
+fn assess_first_read(text: &str, mean_text_conf: i32) -> (f64, bool) {
     let words = text.split_whitespace().count() as u64;
     let confidence = (mean_text_conf >= 0).then(|| (f64::from(mean_text_conf) / 100.0, words));
     let cap = crate::text::quality_processor::confidence_cap(confidence);
     let quality = crate::text::quality_processor::capped_quality_score(text, None, cap);
-    quality < RETRY_BELOW_QUALITY || alphabetic_words(text) < MIN_FIRST_READ_WORDS
+    let poor = quality < RETRY_BELOW_QUALITY || alphabetic_words(text) < MIN_FIRST_READ_WORDS;
+    (quality, poor)
 }
 
 fn engine_error(step: &str, error: impl std::fmt::Display) -> OcrError {
@@ -132,7 +140,16 @@ fn read_and_merge(
         .api
         .get_hocr_text(0)
         .map_err(|error| engine_error("first hOCR", error))?;
-    if !poor && !first_read_may_lose_list_markers(&first_hocr) {
+    let marker_candidate = !poor && first_read_may_lose_list_markers(&first_hocr);
+    let retry = poor || marker_candidate;
+    tracing::debug!(
+        poor,
+        marker_checked = !poor,
+        marker_candidate,
+        retry,
+        "evaluated segmentation retry gate"
+    );
+    if !retry {
         return Ok(None);
     }
     let image = source
@@ -156,6 +173,10 @@ fn read_and_merge(
             retry
                 .set_source_resolution(source.source_dpi)
                 .map_err(|error| engine_error("resolution", error))?;
+            tracing::debug!(
+                attempted_psm = AUTOMATIC_SEGMENTATION_PSM,
+                "attempting segmentation retry"
+            );
             recognize_until_stop(retry).map_err(|error| engine_error("recognize", error))?;
             if crate::core::extractor::cacheability::ocr_stop_requested() {
                 return Ok(None);
@@ -865,12 +886,18 @@ fn merge_reads_claiming(
     let (mut keep_first, mut keep_second) = (HashSet::new(), HashSet::new());
     let mut replacements: HashMap<[u32; 4], Vec<WordReading>> = HashMap::new();
     let mut from_second = 0usize;
-    for place in places(&first, &second) {
-        match better_reading(&place, &first, &second) {
-            Reading::First => keep_first.extend(place.first.iter().map(|&id| first[id].key)),
+    let places = places(&first, &second);
+    let place_count = places.len();
+    for (place_index, place) in places.into_iter().enumerate() {
+        let action = match better_reading(&place, &first, &second) {
+            Reading::First => {
+                keep_first.extend(place.first.iter().map(|&id| first[id].key));
+                "kept_first"
+            }
             Reading::Second if place.first.is_empty() => {
                 from_second += 1;
                 keep_second.extend(place.second.iter().map(|&id| second[id].key));
+                "added_second_only"
             }
             Reading::Second => {
                 let mut reflowed = HashMap::new();
@@ -885,12 +912,30 @@ fn merge_reads_claiming(
                             .filter(|key| reflowed.contains_key(key)),
                     );
                     replacements.extend(reflowed);
+                    "reflowed_second"
                 } else {
                     keep_first.extend(place.first.iter().map(|&id| first[id].key));
+                    "kept_first_after_reflow"
                 }
             }
-        }
+        };
+        tracing::debug!(
+            place_index,
+            first_lines = place.first.len(),
+            second_lines = place.second.len(),
+            action,
+            "decided segmentation merge place"
+        );
     }
+    tracing::debug!(
+        place_count,
+        places_using_second = from_second,
+        retained_first_lines = keep_first.len(),
+        added_second_lines = keep_second.len(),
+        reflowed_first_lines = replacements.len(),
+        table_rebuild = table.is_some(),
+        "assembled segmentation merge choices"
+    );
     if from_second == 0 {
         return None;
     }
@@ -1150,7 +1195,7 @@ mod tests {
         };
         let first = "The clerk counted the wooden boxes before the rest of the crew carried                      the boxes to the warehouse on the other side of the river.";
         assert!(applies(&config));
-        assert!(first_read_is_poor(first, 35));
+        assert!(assess_first_read(first, 35).1);
         assert!(!applies(&TesseractConfig {
             automatic_segmentation_retry: false,
             ..config
