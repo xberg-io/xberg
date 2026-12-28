@@ -7,8 +7,8 @@ use crate::extractors::pdf::extraction::OutlinedPages;
 use crate::pdf::metadata::{PdfExtractionMetadata, PdfMetadata};
 use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 const BACKEND: &str = "band-route-backend";
 const PAGE: &[u8] = include_bytes!("../../../../tests/fixtures/ocr/detached_heading_frame_2497/heading-table-0.pdf");
@@ -22,6 +22,8 @@ struct RouteBackend {
     name: String,
     /// The images this backend has read.
     reads: Arc<AtomicUsize>,
+    /// The width and the height of each of them.
+    sizes: Arc<Mutex<Vec<(u32, u32)>>>,
 }
 
 impl Plugin for RouteBackend {
@@ -47,8 +49,10 @@ impl OcrBackend for RouteBackend {
     fn supports_language(&self, _: &str) -> bool {
         true
     }
-    async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
+    async fn process_image(&self, bytes: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
         self.reads.fetch_add(1, Ordering::SeqCst);
+        let image = image::load_from_memory(bytes).expect("the page image decodes");
+        self.sizes.lock().unwrap().push((image.width(), image.height()));
         Ok(crate::ExtractedDocument {
             content: format!("{TWIN}\n{BODY}"),
             ..Default::default()
@@ -62,6 +66,7 @@ fn stand_in_set(name: String) -> (Arc<PluginSet>, Arc<AtomicUsize>) {
     let backend = RouteBackend {
         name,
         reads: Arc::clone(&reads),
+        sizes: Arc::default(),
     };
     (PluginSet::with_only_ocr_backend(Arc::new(backend)), reads)
 }
@@ -421,6 +426,71 @@ async fn an_added_page_does_not_start_the_read_of_a_table_page() {
         });
         assert_eq!(reads.load(Ordering::SeqCst), images, "added: {added}");
     }
+}
+
+/// With an `ocr` block a page whose table lost a digit is read by itself, and also beside a page that only the
+/// check for unread text adds. Without that table the page keeps its text layer.
+#[tokio::test]
+async fn an_ocr_block_reads_a_table_page_alone_and_beside_an_added_page() {
+    let first = "The committee met on Tuesday to discuss the budget for the coming year and agreed on it. ".repeat(6);
+    let second = "Members asked the clerk for a list of the valves that stand in the old harbour store. ".repeat(6);
+    let text = format!("{first}{second}");
+    let pages = [
+        crate::types::PageBoundary {
+            byte_start: 0,
+            byte_end: first.len(),
+            page_number: 1,
+        },
+        crate::types::PageBoundary {
+            byte_start: first.len(),
+            byte_end: text.len(),
+            page_number: 2,
+        },
+    ];
+    let tables = table_with_a_lost_digit();
+    let mut two_pages = metadata();
+    two_pages.pdf_specific.page_count = Some(2);
+    let document = bytes::Bytes::from(super::super::tests::two_page_native_text_pdf());
+    let mut read = Vec::new();
+    for (added, tables) in [(false, &tables[..]), (false, &[]), (true, &tables[..]), (true, &[])] {
+        let backend = RouteBackend {
+            name: OcrConfig::default().backend,
+            reads: Arc::default(),
+            sizes: Arc::default(),
+        };
+        let sizes = Arc::clone(&backend.sizes);
+        let with_ocr_block = ExtractionConfig {
+            ocr: Some(OcrConfig::default()),
+            use_cache: false,
+            ..Default::default()
+        }
+        .with_plugin_set(PluginSet::with_only_ocr_backend(Arc::new(backend)));
+        on_route!(&[] as &[u32], |route| {
+            route.content = &document;
+            route.config = &with_ocr_block;
+            route.pdf_metadata = &two_pages;
+            route.boundaries = Some(&pages[..]);
+            route.tables = tables;
+            if added {
+                route.outlined_ocr_pages.margin_only = vec![1];
+                route.outlined_ocr_pages.uncovered = vec![1];
+            }
+            let mut routing = OcrRoutingState::default();
+            super::super::native_routing::route_native_text(&mut route, &mut routing, text.clone())
+                .await
+                .expect("the route reads the selected pages");
+        });
+        // Page 1 is 200 by 300 points and page 2 is 1224 by 1584, so the shape of an image names its page. ~keep
+        let page_of = |&(width, height): &(u32, u32)| if width * 4 < height * 3 { 1 } else { 2 };
+        let mut pages_read: Vec<u32> = sizes.lock().unwrap().iter().map(page_of).collect();
+        pages_read.sort_unstable();
+        read.push(pages_read);
+    }
+    assert_eq!(
+        read,
+        [vec![2], vec![], vec![1, 2], vec![1]],
+        "alone, alone without the table, beside an added page, the same without the table"
+    );
 }
 
 /// A page that a check of main sends still starts the read of a table page when an added page stands beside it.
