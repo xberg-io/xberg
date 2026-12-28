@@ -843,14 +843,13 @@ fn numeric_endpoint(endpoint: &str) -> Option<(Option<char>, String)> {
     if !is_number(magnitude) && !fraction {
         return None;
     }
-    // Without a locale, three digits after a separator can be a thousands group.
+    // Three trailing digits can denote a thousands group only when an integer part precedes them.
     let integer = magnitude.split_once(['.', ',']).and_then(|(whole, fraction)| {
-        (!whole.is_empty()
-            && whole.bytes().all(|c| c.is_ascii_digit())
+        (whole.bytes().all(|c| c.is_ascii_digit())
             && !fraction.is_empty()
-            && fraction.len() != 3
+            && (whole.is_empty() || fraction.len() != 3)
             && fraction.bytes().all(|c| c == b'0'))
-        .then_some(whole)
+        .then_some(if whole.is_empty() { "0" } else { whole })
     });
     let magnitude = if let Some(integer) = integer {
         integer.to_string()
@@ -941,6 +940,7 @@ fn rewrite_elements(
             let contained = edits.iter().any(|edit| edit.contained);
             let rejected = element.page.is_some_and(is_rejected);
             // Only tables that actually edit this paragraph may account for its numbers.
+            // Budget is spent in document order. Retain any number without available corroboration.
             let mut contributing = Vec::new();
             if rejected {
                 contributing.extend(edits.iter().map(|edit| edit.table_index));
@@ -1542,6 +1542,10 @@ mod tests {
         let identity = super::numeric_identity;
         assert_eq!(identity("10.0"), identity("10"));
         assert_eq!(identity("10,00"), identity("10"));
+        assert_eq!(identity(".0").as_deref(), Some("0"));
+        assert_eq!(identity(",00").as_deref(), Some("0"));
+        assert_eq!(identity(".000").as_deref(), Some("0"));
+        assert_eq!(identity("-.0").as_deref(), Some("-0"));
         assert_eq!(identity("-€10.0"), identity("€-10"));
         assert_eq!(identity("10.0–20,00%"), identity("10–20%"));
         assert_ne!(identity("1,000"), identity("1000"));
@@ -1552,11 +1556,11 @@ mod tests {
 
     #[test]
     fn overlap_rewrite_preserves_unrepresented_numeric_words_and_nonnumeric_components() {
-        let represented: ahash::AHashSet<String> = ["10-20", "40%", "50", "60%-70%", "10", "1", "1000"]
+        let represented: ahash::AHashSet<String> = ["10-20", "40%", "50", "60%-70%", "10", "1", "1000", "0"]
             .into_iter()
             .map(str::to_owned)
             .collect();
-        let text = "10–20 40% %50 60–70% 30€ 10.0 10,00 1,000 1.000 foo-bar";
+        let text = "10–20 40% %50 60–70% 30€ 10.0 10,00 .0 1,000 1.000 foo-bar";
         let tokens = super::tokens_with_ranges(text);
         let sequence = super::alignment_tokens("10–20 40% foo");
         assert_eq!(
