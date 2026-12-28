@@ -64,10 +64,7 @@ fn detects_and_decodes_quicktime_silence() {
     // ffmpeg -f lavfi -i anullsrc=r=16000:cl=mono -t 0.1 -c:a pcm_s16le \
     //   -map_metadata -1 -fflags +bitexact -f mov silence-100ms.mov
     let bytes = include_bytes!("../../../tests/fixtures/audio/silence-100ms.mov");
-    assert_eq!(
-        crate::detect_mime_type_from_bytes(bytes).unwrap(),
-        "video/quicktime"
-    );
+    assert_eq!(crate::detect_mime_type_from_bytes(bytes).unwrap(), "video/quicktime");
 
     let pcm = crate::transcription::decode::decode_audio_to_pcm(bytes, None).unwrap();
     assert_eq!(pcm.sample_rate_hz, 16_000);
