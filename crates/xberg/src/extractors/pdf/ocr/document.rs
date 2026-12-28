@@ -2521,7 +2521,6 @@ fn pair_confusable_band_rows(paired: &mut PairedRows<'_>, ocr_text: &str, boxes:
     let boxed_lines = boxed_row_lines(ocr_text, boxes);
     let read_at: ahash::AHashMap<usize, usize> =
         paired.lines.iter().enumerate().map(|(at, &line)| (line, at)).collect();
-    let index = OcrRowIndex::new(&boxes.ocr);
     let mut used = vec![false; paired.ocr.len()];
     for (at, _) in paired.pairs.iter().flatten() {
         used[*at] = true;
@@ -2536,9 +2535,12 @@ fn pair_confusable_band_rows(paired: &mut PairedRows<'_>, ocr_text: &str, boxes:
         if matching_native.next().is_some() {
             continue;
         }
-        let mut owned = index
-            .band(&native.bbox)
-            .filter(|&at| native.bbox.owns(&boxes.ocr[at].bbox));
+        let mut owned = boxes
+            .ocr
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| native.bbox.owns(&line.bbox))
+            .map(|(at, _)| at);
         let Some(at) = owned.next() else { continue };
         if owned.next().is_some()
             || boxes
