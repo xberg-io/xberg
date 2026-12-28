@@ -35,13 +35,25 @@ export PHP_INI_SCAN_DIR="$ini_dir"
 php -r 'if (!extension_loaded("pcov")) { fwrite(STDERR, "PCOV is required for PHP coverage.\n"); exit(1); }'
 
 mkdir -p coverage
-if [[ -f coverage/clover.xml ]]; then
-  unlink coverage/clover.xml
-fi
-test_outcome=0
-php run_tests.php --configuration phpunit-coverage.xml --coverage-clover "$PWD/coverage/clover.xml" || test_outcome=$?
+report="$PWD/coverage/clover.xml"
+probe_report="$PWD/coverage/clover-unverified.xml"
+for path in "$report" "$probe_report"; do
+  if [[ -f "$path" ]]; then
+    unlink "$path"
+  fi
+done
 
-if [[ -f coverage/clover.xml ]] || ((test_outcome == 0)); then
-  python3 "$root/scripts/ci/php/verify-coverage.py" "$PWD/coverage/clover.xml" "$root/crates/xberg-php/src/Xberg.php"
+test_outcome=0
+php run_tests.php --configuration phpunit-coverage.xml --coverage-clover "$probe_report" || test_outcome=$?
+coverage_outcome=0
+if [[ -f "$probe_report" ]] || (( test_outcome == 0 )); then
+  if python3 "$root/scripts/ci/php/verify-coverage.py" "$probe_report" "$root/crates/xberg-php/src/Xberg.php"; then
+    mv "$probe_report" "$report"
+  else
+    coverage_outcome=$?
+  fi
 fi
-exit "$test_outcome"
+if (( test_outcome != 0 )); then
+  exit "$test_outcome"
+fi
+exit "$coverage_outcome"
