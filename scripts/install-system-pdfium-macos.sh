@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #   ./scripts/install-system-pdfium-macos.sh                    # uses defaults: version=scripts/pdfium-version, prefix=/usr/local
-#   PDFIUM_VERSION=7678 PDFIUM_CHECKSUMS_FILE=/path/to/trusted.sha256 ./scripts/install-system-pdfium-macos.sh
+#   PDFIUM_VERSION=8179 PDFIUM_CHECKSUMS_FILE=/path/to/trusted.sha256 ./scripts/install-system-pdfium-macos.sh
 
 set -euo pipefail
 

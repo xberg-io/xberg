@@ -10,7 +10,7 @@ ARG RUST_TOOLCHAIN=1.100.1
 # dlopen()s this library at run time, so a mismatch is not a build error: a missing symbol
 # surfaces as MissingDependency at bind time, but a symbol whose signature or struct layout
 # changed is undetected. ~keep
-ARG PDFIUM_VERSION=7678
+ARG PDFIUM_VERSION=8179
 
 WORKDIR /build
 

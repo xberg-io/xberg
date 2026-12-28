@@ -56,8 +56,8 @@ url-ingestion = ["xberg/url-ingestion"]
 
 [dependencies]
 async-trait = "0.1"
-crawlberg = { default-features = false, version = "2.1.1" }
-html-to-markdown-rs = { default-features = false, version = "4.2.0" }
+crawlberg = { default-features = false, version = "2.2.0" }
+html-to-markdown-rs = { default-features = false, version = "4.2.1" }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
