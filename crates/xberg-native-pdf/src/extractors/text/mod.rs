@@ -2773,6 +2773,8 @@ pub struct TextExtractor<'doc> {
     /// Tracks nested marked content tags to enable artifact filtering.
     /// When content is marked as `/Artifact`, it should be excluded from text extraction.
     marked_content_stack: Vec<MarkedContentContext>,
+    /// Span offsets at entry to /ReversedChars scopes, including nested scopes.
+    reversed_chars_starts: Vec<usize>,
     /// Entries of `marked_content_stack` below this belong to an enclosing content stream, so
     /// `EMC` does not pop them. ~keep
     marked_content_floor: usize,

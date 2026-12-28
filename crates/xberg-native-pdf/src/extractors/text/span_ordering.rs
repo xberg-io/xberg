@@ -8,6 +8,101 @@
 use super::*;
 
 impl<'doc> TextExtractor<'doc> {
+    /// Repair a /ReversedChars scope made of individually positioned glyphs.
+    /// The scope and the raw, increasing-x draw sequence are both required.
+    /// Never reverse a whole page or infer table/column membership from text.
+    pub(super) fn repair_reversed_glyph_runs(&mut self, start: usize) {
+        use crate::text::rtl_detector::is_rtl_text;
+        if start >= self.spans.len() {
+            return;
+        }
+        let spans = self.spans.split_off(start);
+        let had_holds = !self.span_holds.is_empty();
+        let holds = if had_holds {
+            self.span_holds.split_off(start)
+        } else {
+            vec![0; spans.len()]
+        };
+        let single_glyph = |s: &TextSpan| {
+            let mut chars = s.text.chars();
+            let Some(c) = chars.next() else { return false };
+            chars.next().is_none()
+                && (is_rtl_text(c as u32) || c.is_ascii_digit() || c.is_whitespace() || c.is_ascii_punctuation())
+                // Presentation forms have their own normalization and reversal path.
+                && !((0xfb50..=0xfdff).contains(&(c as u32)) || (0xfe70..=0xfeff).contains(&(c as u32)))
+                && s.wmode == 0
+                && s.rotation_degrees == 0.0
+        };
+        let mut i = 0;
+        while i < spans.len() {
+            let mut end = i + 1;
+            if single_glyph(&spans[i]) {
+                while end < spans.len() && single_glyph(&spans[end]) {
+                    let a = &spans[end - 1];
+                    let b = &spans[end];
+                    let fs = a.font_size.max(b.font_size).max(1.0);
+                    let gap = b.bbox.x - (a.bbox.x + a.bbox.width);
+                    if holds[end] != holds[i]
+                        || a.mcid != b.mcid
+                        || a.font_name != b.font_name
+                        || (a.font_size - b.font_size).abs() > 0.01
+                        || (a.bbox.y - b.bbox.y).abs() > fs * 0.2
+                        || b.bbox.x <= a.bbox.x + 0.01
+                        || gap > fs * 0.6
+                        || gap < -fs * 0.5
+                    {
+                        break;
+                    }
+                    end += 1;
+                }
+            }
+            let run = &spans[i..end];
+            let chars: Vec<char> = run.iter().flat_map(|s| s.text.chars()).collect();
+            let rtl_count = chars.iter().filter(|&&c| is_rtl_text(c as u32)).count();
+            if run.len() >= 4 && rtl_count >= 4 {
+                let order = crate::text::bidi::reverse_rtl_indices(&chars);
+                let mut merged = run[0].clone();
+                let right = run.iter().map(|s| s.bbox.x + s.bbox.width).fold(f32::MIN, f32::max);
+                let bottom = run.iter().map(|s| s.bbox.y + s.bbox.height).fold(f32::MIN, f32::max);
+                merged.bbox.width = right - merged.bbox.x;
+                merged.bbox.height = bottom - merged.bbox.y;
+                merged.text = order.iter().map(|&j| chars[j]).collect();
+                merged.char_x_offsets = order.iter().map(|&j| run[j].bbox.x).collect();
+                merged.char_widths = order.iter().map(|&j| run[j].bbox.width).collect();
+                merged.inferred_space_offsets.clear();
+                merged.ink_extent = None;
+                merged.rtl_draw_logical = true;
+                merged.ligature_glyph = false;
+                let mut style: Option<crate::layout::TextStyles> = None;
+                for (pos, &j) in order.iter().enumerate() {
+                    let Some(next) = run[j].style.as_ref().and_then(|s| s.slice(0, 1)) else {
+                        style = None;
+                        break;
+                    };
+                    if let Some(current) = style.as_mut() {
+                        if !current.append(pos, pos, 1, &next) {
+                            style = None;
+                            break;
+                        }
+                    } else {
+                        style = Some(next);
+                    }
+                }
+                merged.style = style;
+                self.spans.push(merged);
+                if had_holds {
+                    self.span_holds.push(holds[i]);
+                }
+            } else {
+                self.spans.extend_from_slice(run);
+                if had_holds {
+                    self.span_holds.extend_from_slice(&holds[i..end]);
+                }
+            }
+            i = end;
+        }
+    }
+
     pub(super) fn sort_spans_preserving_script_geometry(&mut self) {
         // Use dense indices during sorting, then restore source sequence gaps
         // and raw baselines before deduplication or merging (GH#2275). ~keep

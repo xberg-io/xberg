@@ -214,3 +214,63 @@ fn rtl_interior_arabic_space_is_stripped_real_break_kept() {
         "interior Arabic space leaked into output: {text:?}"
     );
 }
+
+fn reversed_chars_pdf(visual: &str, per_glyph: bool, marked: bool) -> Vec<u8> {
+    use crate::common::build_pdf_from_objects;
+    use std::{collections::BTreeMap, fmt::Write as _};
+
+    let mut codes = BTreeMap::new();
+    let mut glyphs = Vec::new();
+    for ch in visual.chars() {
+        let next = u8::try_from(codes.len() + 1).unwrap();
+        glyphs.push(format!("{:02X}", *codes.entry(ch).or_insert(next)));
+    }
+    let shows = if per_glyph {
+        glyphs
+            .iter()
+            .map(|code| format!("<{code}> Tj"))
+            .collect::<Vec<_>>()
+            .join(" 0.5 0 Td ")
+    } else {
+        format!("<{}> Tj", glyphs.concat())
+    };
+    let (begin, end) = if marked {
+        ("/ReversedChars BMC", "EMC")
+    } else {
+        ("", "")
+    };
+    let stream = format!("BT {begin} /F1 1 Tf 18 0 0 18 72 700 Tm {shows} {end} ET");
+    let mut cmap = format!(
+        "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /T def /CMapType 2 def\n\
+         1 begincodespacerange <00> <FF> endcodespacerange\n{} beginbfchar\n",
+        codes.len()
+    );
+    for (ch, code) in &codes {
+        writeln!(cmap, "<{code:02X}> <{:04X}>", u32::from(*ch)).unwrap();
+    }
+    cmap.push_str("endbfchar endcmap CMapName currentdict /CMap defineresource pop end end");
+    let widths = vec!["500"; codes.len()].join(" ");
+    build_pdf_from_objects(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string()),
+        (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string()),
+        (4, format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len())),
+        (5, format!("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 1 /LastChar {} /Widths [{widths}] /ToUnicode 6 0 R >>", codes.len())),
+        (6, format!("<< /Length {} >>\nstream\n{cmap}\nendstream", cmap.len())),
+    ])
+}
+
+#[test]
+fn rtl_reversed_chars_per_glyph_matches_the_single_show() {
+    for (visual, logical) in [
+        ("1250 ةحفص يف 25 مقر لاؤس", "سؤال رقم 25 في صفحة 1250"),
+        ("תירבעב ךמסמ הז םלוע םולש", "שלום עולם זה מסמך בעברית"),
+    ] {
+        for per_glyph in [false, true] {
+            let pdf = PdfDocument::from_bytes(reversed_chars_pdf(visual, per_glyph, true)).unwrap();
+            assert_eq!(pdf.extract_text(0).unwrap().trim(), logical);
+        }
+        let unmarked = PdfDocument::from_bytes(reversed_chars_pdf(visual, true, false)).unwrap();
+        assert_eq!(unmarked.extract_text(0).unwrap().trim(), visual);
+    }
+}

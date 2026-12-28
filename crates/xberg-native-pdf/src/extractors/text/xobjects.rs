@@ -564,6 +564,7 @@ impl<'doc> TextExtractor<'doc> {
                 // `q`, `Q` and marked content must not change its caller's. ~keep
                 let state_frame = self.state_stack.enter_isolated();
                 let marked_depth = self.marked_content_stack.len();
+                let reversed_depth = self.reversed_chars_starts.len();
                 let enclosing_marked_floor = std::mem::replace(&mut self.marked_content_floor, marked_depth);
 
                 let state = self.state_stack.current_mut();
@@ -612,6 +613,7 @@ impl<'doc> TextExtractor<'doc> {
                 // A run the form left open belongs to the form's state and scope. ~keep
                 self.flush_tj_span_buffer()?;
                 self.marked_content_stack.truncate(marked_depth);
+                self.reversed_chars_starts.truncate(reversed_depth);
                 self.marked_content_floor = enclosing_marked_floor;
                 self.update_artifact_state();
                 self.update_layer_state();

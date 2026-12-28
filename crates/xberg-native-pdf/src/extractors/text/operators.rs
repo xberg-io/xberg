@@ -1018,6 +1018,7 @@ impl<'doc> TextExtractor<'doc> {
         self.flush_tj_span_buffer()?;
         if tag == "ReversedChars" {
             self.saw_reversed_chars = true;
+            self.reversed_chars_starts.push(self.spans.len());
         }
         // BMC doesn't have properties, but the tag can indicate artifacts ~keep
         let is_artifact = tag == "Artifact";
@@ -1111,6 +1112,10 @@ impl<'doc> TextExtractor<'doc> {
         // InDesign placed-PDF figure region (see MarkedContentContext::is_placed_pdf).
         // ~keep
         let is_placed_pdf = tag == "PlacedPDF";
+        if tag == "ReversedChars" {
+            self.saw_reversed_chars = true;
+            self.reversed_chars_starts.push(self.spans.len());
+        }
         self.marked_content_stack.push(MarkedContentContext {
             tag: tag.clone(),
             is_artifact,
@@ -1151,7 +1156,14 @@ impl<'doc> TextExtractor<'doc> {
         // `current_mcid` here would orphan that `Tj`'s span
         // (MAJOR-1 regression #...). ~keep
         if self.marked_content_stack.len() > self.marked_content_floor {
-            self.marked_content_stack.pop();
+            if self
+                .marked_content_stack
+                .pop()
+                .is_some_and(|scope| scope.tag == "ReversedChars")
+                && let Some(start) = self.reversed_chars_starts.pop()
+            {
+                self.repair_reversed_glyph_runs(start);
+            }
             self.update_artifact_state();
             self.update_layer_state();
         }
