@@ -4,7 +4,7 @@ title: "Format Support"
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-Xberg supports 134 file formats across 165 unique file extensions and accepts 66 compatibility MIME aliases.
+Xberg supports 135 file formats across 166 unique file extensions and accepts 67 compatibility MIME aliases.
 
 ## Overview
 
@@ -76,6 +76,7 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | Docling DocTags  | `.doctags`         | `text/vnd.docling.doctags`           | Native Rust                                                                      | No          | Explicit DocTags representation                                                   |
 | AsciiDoc         | `.adoc`, `.asciidoc` | `text/asciidoc`                    | Native (asciidoc parser)                                                         | No          | Titles, section levels, lists, tables, admonitions, source blocks, attribute substitution |
 | WebVTT           | `.vtt`             | `text/vtt`                           | Native (vtt parser)                                                              | No          | Cue text extraction, voice spans, timing metadata                               |
+| Advanced SubStation Alpha | `.ass` | `text/x-ass` | Native | No | Dialogue text, cue timing and speaker metadata |
 | SubRip           | `.srt`             | `application/x-subrip`               | Native (SubRip parser)                                                           | No          | Cue text extraction, timing metadata                                            |
 | iCalendar        | `.ics`             | `text/calendar`                      | Native (content-line parser)                                                     | No          | One section per component, one line per property                                |
 | vCard            | `.vcf`             | `text/vcard`                         | Native (content-line parser)                                                     | No          | One section per card; inline photos and other binary values omitted             |
