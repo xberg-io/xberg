@@ -2,9 +2,9 @@ name: CI Pdfium Scheduled
 
 # Weekly drift watch for the pdfium backend. The pin lives in scripts/pdfium-version; every leg
 # provisions through the same `mise run pdfium:*` tasks a developer runs locally. A newer upstream
-# build is tested here against the selected `pdfium-render` bindings and, on failure, reported as one
-# issue. It is never auto-bumped: a new pin moves with the `pdfium-render` binding set in Cargo.toml
-# (`mise run pdfium:bump <build>`).
+# build is tested against the selected `pdfium-render` bindings. Its failed checks are reported
+# as one issue only when the pinned baseline passes. It is never auto-bumped: a new pin moves with
+# the `pdfium-render` binding set in Cargo.toml (`mise run pdfium:bump <build>`).
 on:
   schedule:
     - cron: "23 5 * * 1"
@@ -139,8 +139,8 @@ jobs:
 
   report:
     name: Report drift
-    needs: [latest, newest]
-    if: ${{ github.ref == 'refs/heads/main' && always() && needs.latest.outputs.newer == 'true' && needs.newest.result != 'skipped' }}
+    needs: [latest, pinned, newest]
+    if: ${{ github.ref == 'refs/heads/main' && always() && needs.latest.outputs.newer == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -153,10 +153,15 @@ jobs:
           GH_REPO: ${{ github.repository }}
           BUILD: ${{ needs.latest.outputs.latest }}
           PINNED: ${{ needs.latest.outputs.pinned }}
+          PINNED_RESULT: ${{ needs.pinned.result }}
           RESULT: ${{ needs.newest.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
+          if [ "$PINNED_RESULT" != success ]; then
+            echo "Pinned PDFium build $PINNED finished with status $PINNED_RESULT. No drift conclusion." >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [ "$RESULT" = success ]; then
             {
               echo "pdfium build $BUILD passes the real-pdfium tests on every leg."
@@ -164,14 +169,24 @@ jobs:
             } >>"$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          title="pdfium drift: build $BUILD breaks tests"
-          body="The scheduled pdfium run found build $BUILD failing the real-pdfium tests while the pinned build ($PINNED) is the one the selected bindings target. Logs: $RUN_URL"
+          if [ "$RESULT" != failure ]; then
+            echo "Newest PDFium build $BUILD finished with status $RESULT. No drift conclusion." >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          title="ci(pdfium): upstream build $BUILD fails native PDF checks"
+          body="All native PDFium checks passed for the pinned build ($PINNED), but the checks for upstream build $BUILD failed. See the failed job logs: $RUN_URL"
           gh label create pdfium-drift --color D93F0B --description "Upstream pdfium build breaks tests" 2>/dev/null || true
           existing="$(gh issue list --state open --label pdfium-drift --json number --jq '.[0].number // empty')"
           if [ -n "$existing" ]; then
-            gh issue edit "$existing" --title "$title"
+            edit_args=(--title "$title" --add-label ci --add-label testing)
+            assignees="$(gh issue view "$existing" --json assignees --jq '.assignees | length')"
+            if [ "$assignees" = 0 ]; then
+              edit_args+=(--add-assignee Goldziher)
+            fi
+            gh issue edit "$existing" "${edit_args[@]}"
             gh issue comment "$existing" --body "$body"
           else
-            gh issue create --title "$title" --label pdfium-drift --body "$body"
+            gh issue create --title "$title" --label pdfium-drift --label ci --label testing \
+              --assignee Goldziher --body "$body"
           fi
           echo "$title" >>"$GITHUB_STEP_SUMMARY"

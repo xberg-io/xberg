@@ -105,3 +105,11 @@ fn should_keep_uniform_letter_spacing_whole_in_a_tj_show() {
         "abcdefspaced",
     );
 }
+
+#[test]
+fn tracked_header_digits_stay_separate_columns() {
+    for (digits, expected) in [("78", "7 8 9"), ("678", "6 7 8 9")] {
+        let stream = format!("BT /F1 1 Tf 8 0 0 8 60 700 Tm 4.544 Tc ({digits}) Tj 0 Tc (9) Tj ET");
+        assert_text(&stream, expected);
+    }
+}
