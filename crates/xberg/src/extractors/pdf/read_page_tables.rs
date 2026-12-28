@@ -468,18 +468,20 @@ fn unheld_tokens(
     let held: ahash::AHashSet<&str> = sequence.iter().map(String::as_str).collect();
     let mut keep = String::new();
     let mut kept_range: Option<&Range<usize>> = None;
+    let mut previous_range: Option<&Range<usize>> = None;
+    let mut numeric_retention = None;
+    let mut has_letters = false;
     for token in tokens.iter().take(range.end).skip(range.start) {
         let word = &text[token.range.clone()];
         if kept_range.is_some_and(|own| own == &token.range) {
             continue;
         }
-        let keep_word = if let Some(numbers) = represented
-            && let Some(number) = numeric_identity(word)
-        {
-            !numbers.contains(&number)
-        } else {
-            !held.contains(token.token.as_str()) && word.chars().any(char::is_alphabetic)
-        };
+        if previous_range != Some(&token.range) {
+            previous_range = Some(&token.range);
+            numeric_retention = represented.and_then(|numbers| numeric_identity(word).map(|id| !numbers.contains(&id)));
+            has_letters = numeric_retention.is_none() && word.chars().any(char::is_alphabetic);
+        }
+        let keep_word = numeric_retention.unwrap_or_else(|| has_letters && !held.contains(token.token.as_str()));
         if !keep_word {
             continue;
         }
@@ -743,7 +745,7 @@ fn text_outside_ranges(text: &str, ranges: &[Range<usize>]) -> String {
 fn numeric_identity(word: &str) -> Option<String> {
     let word = word
         .trim_start_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+' | '.' | ',' | '$'))
-        .trim_end_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+'));
+        .trim_end_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+' | '$' | '%'));
     if !word.chars().any(char::is_numeric) {
         return None;
     }
@@ -788,9 +790,20 @@ fn numeric_prefix(endpoint: &str) -> (Option<char>, Option<char>, &str) {
     (sign, currency, magnitude)
 }
 
-/// A currency and signed amount, accepting the sign on either side of the currency.
+/// A signed amount with optional currency or percent. Currency may precede or follow the amount.
 fn numeric_endpoint(endpoint: &str) -> Option<(Option<char>, String)> {
+    let (endpoint, percent) = endpoint
+        .strip_suffix('%')
+        .map_or((endpoint, false), |amount| (amount, true));
+    let (endpoint, trailing_currency) = match endpoint.strip_suffix(['€', '£', '$']) {
+        Some(amount) => (amount, endpoint.chars().last()),
+        None => (endpoint, None),
+    };
     let (sign, currency, magnitude) = numeric_prefix(endpoint);
+    if currency.is_some() && trailing_currency.is_some() {
+        return None;
+    }
+    let currency = currency.or(trailing_currency);
     let fraction = magnitude.split_once('/').is_some_and(|(numerator, denominator)| {
         !numerator.is_empty()
             && !denominator.is_empty()
@@ -813,6 +826,7 @@ fn numeric_endpoint(endpoint: &str) -> Option<(Option<char>, String)> {
     } else {
         magnitude
     };
+    let amount = if percent { format!("{amount}%") } else { amount };
     Some((currency, amount))
 }
 
@@ -1369,6 +1383,33 @@ mod tests {
         assert_ne!(identity("€40–£50"), identity("€40–€50"));
         assert_ne!(identity("€40–€50"), identity("40–50"));
         assert_ne!(identity("$40"), identity("40"));
+    }
+
+    #[test]
+    fn percentages_and_trailing_currencies_keep_their_numeric_identity() {
+        let identity = super::numeric_identity;
+        assert_eq!(identity("40%").as_deref(), Some("40%"));
+        assert_eq!(identity("40–50%").as_deref(), Some("40-50%"));
+        assert_ne!(identity("40%"), identity("40"));
+        assert_ne!(identity("40–50%"), identity("40–50"));
+        assert_eq!(identity("-40€"), identity("-€40"));
+        assert_eq!(identity("40£"), identity("£40"));
+        assert_eq!(identity("40$"), identity("$40"));
+        assert_eq!(identity("40€–50€"), identity("€40–€50"));
+        assert_eq!(identity("40–50€"), identity("€40–50"));
+        assert_ne!(identity("40€"), identity("40"));
+    }
+
+    #[test]
+    fn overlap_rewrite_preserves_unrepresented_numeric_words_and_nonnumeric_components() {
+        let represented = ["10-20", "40%"].into_iter().map(str::to_owned).collect();
+        let text = "10–20 40% 50% 30€ foo-bar";
+        let tokens = super::tokens_with_ranges(text);
+        let sequence = super::alignment_tokens("10–20 40% foo");
+        assert_eq!(
+            super::unheld_tokens(&sequence, &tokens, 0..tokens.len(), text, Some(&represented)),
+            "50% 30€ foo-bar",
+        );
     }
 
     #[test]
