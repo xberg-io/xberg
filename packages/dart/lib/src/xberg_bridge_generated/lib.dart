@@ -15527,9 +15527,9 @@ class OcrPipelineStage {
   /// own typed options. A registered custom backend receives the object
   /// unchanged.
   ///
-  /// Set `source_region_max_calls` in [`OcrConfig::backend_options`] to limit
-  /// source-region calls across the document. An explicit Tesseract stage cannot
-  /// set that document-wide budget.
+  /// Set the `source_region_max_calls` key in the document-level OCR backend
+  /// options to limit source-region calls across the document. An explicit
+  /// Tesseract stage rejects a non-null value for this key.
   ///
   /// Example (custom backend):
   /// ```json
