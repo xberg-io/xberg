@@ -83,7 +83,7 @@ pub(super) fn print_tables_of_read_pages(
                     table: None,
                     keep: span.keep.clone(),
                     contained: span.contained,
-                    keep_residual_numbers: span.keep_residual_numbers.clone(),
+                    table_index,
                 });
             }
         } else if let Some((first, rest)) = claim.spans.split_first() {
@@ -93,7 +93,7 @@ pub(super) fn print_tables_of_read_pages(
                 table: Some(element),
                 keep: first.keep.clone(),
                 contained: first.contained,
-                keep_residual_numbers: first.keep_residual_numbers.clone(),
+                table_index,
             });
             for span in rest {
                 partials.push(PartialEdit {
@@ -102,7 +102,7 @@ pub(super) fn print_tables_of_read_pages(
                     table: None,
                     keep: span.keep.clone(),
                     contained: span.contained,
-                    keep_residual_numbers: span.keep_residual_numbers.clone(),
+                    table_index,
                 });
             }
         } else {
@@ -111,7 +111,7 @@ pub(super) fn print_tables_of_read_pages(
         }
         withheld.remove(&table_index);
     }
-    rewrite_elements(doc, &claimed, inserted, partials);
+    rewrite_elements(doc, &claimed, inserted, partials, is_rejected);
     withheld
 }
 
@@ -146,15 +146,16 @@ fn claim_lines(
             // A contained span can drop bare numbers outside its matched
             // cells. Keep the read paragraph when it holds the full table
             // and would otherwise lose an unrelated value.
-            for span in found.spans.iter_mut().filter(|span| span.contained) {
+            let represented: ahash::AHashSet<_> = table_numbers(table).collect();
+            let has_unmatched_value = found.spans.iter().filter(|span| span.contained).any(|span| {
                 let text = &elements[span.element].text;
-                span.keep_residual_numbers = [&text[..span.start], &text[span.end..]]
+                [&text[..span.start], &text[span.end..]]
                     .into_iter()
-                    .flat_map(alignment_tokens)
-                    .filter(|token| is_number(token) && !words.contains_key(token))
-                    .collect();
-            }
-            if found.spans.iter().all(|span| span.keep_residual_numbers.is_empty()) {
+                    .flat_map(str::split_whitespace)
+                    .filter_map(numeric_identity)
+                    .any(|number| !represented.contains(&number))
+            });
+            if !has_unmatched_value {
                 continue;
             }
         }
@@ -248,7 +249,6 @@ struct SpanClaim {
     keep: String,
     /// Whether the whole read element lies inside the table's box.
     contained: bool,
-    keep_residual_numbers: Vec<String>,
 }
 
 /// A paragraph range a printing table removes, with the table element when it goes in that place.
@@ -258,7 +258,7 @@ struct PartialEdit {
     table: Option<InternalElement>,
     keep: String,
     contained: bool,
-    keep_residual_numbers: Vec<String>,
+    table_index: u32,
 }
 
 /// Whether `element` is text that a read found on `page`.
@@ -409,14 +409,13 @@ fn match_lines(
                 }
             }
             words.retain(|_, count| *count > 0);
-            let keep = unheld_tokens(&sequence, &tokens, start..end + 1, &element.text);
+            let keep = unheld_tokens(&sequence, &tokens, start..end + 1, &element.text, None);
             spans.push(SpanClaim {
                 element: index,
                 start: tokens[start].range.start,
                 end: tokens[end].range.end,
                 keep,
                 contained,
-                keep_residual_numbers: Vec::new(),
             });
         }
     }
@@ -433,16 +432,29 @@ fn match_lines(
 /// The words of `tokens[range]` that the table cells do not hold, in order and without duplicates
 /// from one source word. They stay beside the table, so a removed range loses no word that the
 /// table does not print. ~keep
-fn unheld_tokens(sequence: &[String], tokens: &[TextToken], range: std::ops::Range<usize>, text: &str) -> String {
+fn unheld_tokens(
+    sequence: &[String],
+    tokens: &[TextToken],
+    range: Range<usize>,
+    text: &str,
+    represented: Option<&ahash::AHashSet<String>>,
+) -> String {
     let held: ahash::AHashSet<&str> = sequence.iter().map(String::as_str).collect();
     let mut keep = String::new();
     let mut kept_range: Option<&Range<usize>> = None;
     for token in tokens.iter().take(range.end).skip(range.start) {
         let word = &text[token.range.clone()];
-        if held.contains(token.token.as_str())
-            || !word.chars().any(char::is_alphabetic)
-            || kept_range.is_some_and(|own| own == &token.range)
+        if kept_range.is_some_and(|own| own == &token.range) {
+            continue;
+        }
+        let keep_word = if let Some(numbers) = represented
+            && let Some(number) = numeric_identity(word)
         {
+            !numbers.contains(&number)
+        } else {
+            !held.contains(token.token.as_str()) && word.chars().any(char::is_alphabetic)
+        };
+        if !keep_word {
             continue;
         }
         if !keep.is_empty() {
@@ -700,13 +712,35 @@ fn text_outside_ranges(text: &str, ranges: &[Range<usize>]) -> String {
     kept
 }
 
+/// Keep a signed value or a complete range as a single identity, even though
+/// general word alignment splits on dashes.
+fn numeric_identity(word: &str) -> Option<String> {
+    let word = word.trim_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+'));
+    if !word.chars().any(char::is_numeric) {
+        return None;
+    }
+    let normalized = word.replace(['–', '—', '−'], "-");
+    let unsigned = |number: &str| is_number(number.strip_prefix(['-', '+']).unwrap_or(number));
+    let magnitude = normalized.strip_prefix(['-', '+']).unwrap_or(&normalized);
+    (is_number(magnitude)
+        || magnitude
+            .split_once('-')
+            .is_some_and(|(start, end)| is_number(start) && unsigned(end)))
+    .then_some(normalized)
+}
+
+fn table_numbers(table: &Table) -> impl Iterator<Item = String> + '_ {
+    table
+        .cells
+        .iter()
+        .flatten()
+        .flat_map(|cell| cell.split_whitespace())
+        .filter_map(numeric_identity)
+}
+
 /// The trimmed `piece`; inside a table block of the read, bare numbers and marks around the table
-/// cells are dropped unless a rejected-page claim marked a number as unrepresented. ~keep
-fn text_keeping_words(
-    piece: &str,
-    inside_table_block: bool,
-    keep_residual_numbers: &ahash::AHashSet<String>,
-) -> String {
+/// cells are dropped, except numbers not represented by any surviving table on a rejected paragraph. ~keep
+fn text_keeping_words(piece: &str, inside_table_block: bool, represented: Option<&ahash::AHashSet<String>>) -> String {
     let trimmed = piece.trim();
     if !inside_table_block {
         return trimmed.to_string();
@@ -715,10 +749,8 @@ fn text_keeping_words(
         .split_whitespace()
         .filter(|word| {
             word.chars().any(char::is_alphabetic)
-                || (!keep_residual_numbers.is_empty()
-                    && alignment_tokens(word)
-                        .iter()
-                        .any(|token| keep_residual_numbers.contains(token)))
+                || represented
+                    .is_some_and(|numbers| numeric_identity(word).is_some_and(|number| !numbers.contains(&number)))
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -732,6 +764,7 @@ fn rewrite_elements(
     removed: &[bool],
     mut inserted: Vec<(usize, InternalElement)>,
     mut partials: Vec<PartialEdit>,
+    is_rejected: &dyn Fn(u32) -> bool,
 ) {
     inserted.sort_by_key(|(at, _)| *at);
     partials.sort_by_key(|edit| (edit.element, edit.range.start));
@@ -750,20 +783,22 @@ fn rewrite_elements(
         if !removed[index] && !edits.is_empty() {
             let has_table = edits.iter().any(|edit| edit.table.is_some());
             let contained = edits.iter().any(|edit| edit.contained);
-            // A surviving rejected-page claim can share its evidence with a
-            // withheld table. That still cannot justify dropping residual numbers.
-            let keep_residual_numbers: ahash::AHashSet<_> = edits
-                .iter()
-                .flat_map(|edit| edit.keep_residual_numbers.iter().cloned())
-                .collect();
-            if has_table {
+            // Count only tables that survived selection and actually edit this paragraph.
+            let represented: Option<ahash::AHashSet<_>> = element.page.filter(|page| is_rejected(*page)).map(|_| {
+                edits
+                    .iter()
+                    .flat_map(|edit| table_numbers(&doc.tables[edit.table_index as usize]))
+                    .collect()
+            });
+            let first_fragment = doc.elements.len();
+            if has_table || represented.is_some() {
                 let mut cursor = 0usize;
                 let mut first_emitted = None;
                 for edit in edits {
                     let start = edit.range.start.min(element.text.len());
                     let end = edit.range.end.min(element.text.len());
                     if start > cursor {
-                        let piece = text_keeping_words(&element.text[cursor..start], contained, &keep_residual_numbers);
+                        let piece = text_keeping_words(&element.text[cursor..start], contained, represented.as_ref());
                         if !piece.is_empty() {
                             let mut fragment = element.clone();
                             fragment.text = piece.to_string();
@@ -779,9 +814,23 @@ fn rewrite_elements(
                         }
                         doc.elements.push(table);
                     }
-                    if !edit.keep.is_empty() {
+                    let keep = if let Some(represented) = &represented {
+                        // Earlier overlapping edits already accounted for their original words.
+                        let piece = &element.text[start.max(cursor).min(end)..end];
+                        let tokens = tokens_with_ranges(piece);
+                        let sequence: Vec<_> = doc.tables[edit.table_index as usize]
+                            .cells
+                            .iter()
+                            .flatten()
+                            .flat_map(|cell| alignment_tokens(cell))
+                            .collect();
+                        unheld_tokens(&sequence, &tokens, 0..tokens.len(), piece, Some(represented))
+                    } else {
+                        edit.keep
+                    };
+                    if !keep.is_empty() {
                         let mut fragment = element.clone();
-                        fragment.text = edit.keep;
+                        fragment.text = keep;
                         if first_emitted.is_none() {
                             first_emitted = Some(doc.elements.len() as u32);
                         }
@@ -792,7 +841,7 @@ fn rewrite_elements(
                 let piece = text_keeping_words(
                     &element.text[cursor.min(element.text.len())..],
                     contained,
-                    &keep_residual_numbers,
+                    represented.as_ref(),
                 );
                 if !piece.is_empty() {
                     let mut fragment = element.clone();
@@ -800,6 +849,17 @@ fn rewrite_elements(
                     if first_emitted.is_none() {
                         first_emitted = Some(doc.elements.len() as u32);
                     }
+                    doc.elements.push(fragment);
+                }
+                if !has_table && first_emitted.is_some() {
+                    let fragments: Vec<_> = doc.elements.drain(first_fragment..).collect();
+                    let text = fragments
+                        .iter()
+                        .flat_map(|fragment| fragment.text.split_whitespace())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let mut fragment = element;
+                    fragment.text = text;
                     doc.elements.push(fragment);
                 }
                 moved[index] = first_emitted;
@@ -814,7 +874,7 @@ fn rewrite_elements(
                         replaced.replace_range(start..end, &edit.keep);
                     }
                 }
-                let kept = text_keeping_words(&replaced, contained, &keep_residual_numbers);
+                let kept = text_keeping_words(&replaced, contained, represented.as_ref());
                 let kept = kept.split_whitespace().collect::<Vec<_>>().join(" ");
                 if !kept.is_empty() {
                     let mut fragment = element;
@@ -1033,6 +1093,77 @@ mod tests {
         assert!(withheld.contains(&0));
         assert!(!withheld.contains(&1));
         assert_eq!(printed(&doc), ["table 1 on 1", "Extra 900"]);
+    }
+
+    #[test]
+    fn rejected_span_numbers_keep_their_sign_and_range_identity() {
+        let table = placed_table(400.0, 450.0, "−10 20 30 40–50");
+        let represented = super::table_numbers(&table).collect();
+        let sequence = super::alignment_tokens("−10 20 30 40–50");
+        let text = "10 -10 20–30 40-50";
+        let tokens = super::tokens_with_ranges(text);
+        // General alignment sees the same components. Only the exact numbers
+        // and complete ranges already in the table are duplicates.
+        assert_eq!(
+            super::unheld_tokens(&sequence, &tokens, 0..tokens.len(), text, Some(&represented)),
+            "10 20–30",
+        );
+        assert_eq!(super::text_keeping_words(text, true, Some(&represented)), "10 20–30");
+    }
+
+    #[test]
+    fn repeated_numeric_ranges_and_minus_values_do_not_withhold_a_rejected_table() {
+        for value in ["10-20", "−10"] {
+            let cells = format!("Alpha {value} Beta 30 Gamma 40 Delta 50");
+            let mut doc = InternalDocument::new("pdf");
+            doc.push_element(line(&format!("{cells} Extra {value}"), 420.0, 435.0));
+            doc.tables = vec![placed_table(400.0, 450.0, &cells)];
+
+            let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+            assert!(!withheld.contains(&0), "{value}");
+            assert_eq!(printed(&doc), ["table 0 on 1", "Extra"], "{value}");
+        }
+    }
+
+    #[test]
+    fn a_surviving_rejected_claim_keeps_numbers_inside_its_overlap_with_a_withheld_table() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line(
+            "Alpha 10 Beta 20 Gamma 30 Delta 40 Epsilon 50 Extra 900 10",
+            420.0,
+            435.0,
+        ));
+        doc.tables = vec![
+            placed_table(400.0, 460.0, "Alpha 10 Beta 20 Gamma 30 Delta 40"),
+            placed_table(400.0, 450.0, "Alpha 10 Beta 20 Gamma 30 Epsilon 50"),
+        ];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+        assert!(withheld.contains(&0));
+        assert!(!withheld.contains(&1));
+        assert_eq!(printed(&doc), ["table 1 on 1", "Delta 40", "Extra 900"]);
+    }
+
+    #[test]
+    fn a_number_printed_by_another_surviving_claim_is_not_repeated_in_the_paragraph() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line(
+            "Alpha 10 Beta 20 Gamma 30 Delta 40 Epsilon 50 Extra 900 50",
+            420.0,
+            435.0,
+        ));
+        doc.tables = vec![
+            placed_table(400.0, 460.0, "Alpha 10 Beta 20 Gamma 30 Delta 40 Missing 99"),
+            placed_table(
+                400.0,
+                450.0,
+                "Alpha 10 Beta 20 Gamma 30 Delta 40 Epsilon 50 Missing 100",
+            ),
+        ];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+        assert!(withheld.is_empty());
+        assert_eq!(printed(&doc), ["table 0 on 1", "table 1 on 1", "Extra 900"]);
     }
 
     #[test]
