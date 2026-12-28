@@ -1,4 +1,4 @@
-name: Swift ARM64 Xcode binding coverage proof
+name: Swift ARM64 Xcode binding coverage retry
 
 on:
   workflow_dispatch:
@@ -84,6 +84,59 @@ jobs:
         env:
           RUSTFLAGS: ""
 
+      - name: Build Swift native bridge preflight
+        shell: bash
+        env:
+          PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
+          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
+          DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
+          SWIFT_BACKTRACE: "enable=yes,sanitize=yes,cache=yes,interactive=no,symbolicate=full,threads=all,registers=all,images=all,demangle=yes"
+        run: |
+          log="$RUNNER_TEMP/swift-native-build.log"
+          start=$SECONDS
+          status=0
+          cargo build --release -p xberg-swift >"$log" 2>&1 || status=$?
+          echo "Swift native bridge exit status: $status; elapsed seconds: $((SECONDS - start))"
+          if (( status != 0 )); then
+            python3 - "$log" <<'PYTHON' || echo "Native failure classifier could not read the private log"
+          import collections
+          import re
+          import sys
+
+          labels = {
+              "native-build-script": r"failed to run custom build command|failed to execute build script",
+              "native-linker": r"linking with .* failed|linker command failed|unable to find library",
+              "native-undefined-symbol": r"undefined symbols?|symbol\(s\) not found|unresolved external symbol",
+              "native-missing-library": r"library not found|framework not found",
+              "swift-compiler": r"swiftc.*failed|swift frontend.*failed|compile command failed",
+              "clang-compiler": r"clang: (?:fatal )?error:",
+              "sdk-resolution": r"cannot find SDK|SDK .* cannot be located|invalid active developer path",
+              "deployment-mismatch": r"built for newer macOS|built for .* newer|incompatible architecture",
+              "missing-tool": r"command not found|executable file not found|unable to find utility",
+              "warnings-denied": r"requested on the command line|warnings (?:treated as|turned into) errors",
+              "terminated-process": r"signal: [0-9]+|SIGKILL|segmentation fault",
+              "resource-or-io": r"no space left on device|cannot allocate memory|permission denied",
+          }
+          patterns = {label: re.compile(pattern, re.IGNORECASE) for label, pattern in labels.items()}
+          ansi = re.compile(r"\x1b\[[0-9;]*m")
+          rust_code = re.compile(r"\berror\[(E[0-9]{4})\]")
+          counts = collections.Counter()
+          codes = collections.Counter()
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
+              for line in log:
+                  line = ansi.sub("", line)
+                  codes.update(rust_code.findall(line))
+                  counts.update(label for label, pattern in patterns.items() if pattern.search(line))
+          for code, count in sorted(codes.items()):
+              print(f"Rust diagnostic {code}: {count}")
+          for label, count in sorted(counts.items()):
+              print(f"{label}: {count}")
+          if not codes and not counts:
+              print("Native failure had no recognized sanitized classification")
+          PYTHON
+          fi
+          exit "$status"
+
       - name: Run e2e tests (swift, instrumented)
         id: run-swift-e2e
         shell: bash
@@ -94,103 +147,12 @@ jobs:
           XBERG_SWIFT_BINDING_COVERAGE: "1"
           SWIFT_BACKTRACE: "enable=yes,sanitize=yes,cache=yes,interactive=no,symbolicate=full,threads=all,registers=all,images=all,demangle=yes"
         run: |
-          mkdir -p /tmp/swift-crash
-          # Enable core dumps for this shell and the swift test process it spawns.
-          ulimit -c unlimited || true
-          sudo sysctl -w kern.corefile="/tmp/swift-crash/core.%N.%P" >/dev/null 2>&1 \
-            || echo "note: could not set kern.corefile (SWIFT_BACKTRACE + live lldb still apply)"
-          echo "ulimit -c => $(ulimit -c)"
-          swift --version || true
-          uname -a || true
-          # Tee the FULL output (alef + swiftc + swift runtime) to a file so it survives
-          # even if the console truncates or the crash report lands only on stderr.
-          set -o pipefail
-          mise run swift:e2e 2>&1 | tee /tmp/swift-crash/e2e-full.log
+          start=$SECONDS
+          status=0
+          mise run swift:e2e >"$RUNNER_TEMP/swift-e2e.log" 2>&1 || status=$?
+          echo "Swift E2E exit status: $status; elapsed seconds: $((SECONDS - start))"
+          exit "$status"
 
-      - name: Capture swift crash backtrace
-        if: ${{ failure() }}
-        shell: bash
-        # Diagnostic-only, and it only runs once the job is ALREADY failure() -- the real
-        # test failure was recorded by the "Run e2e tests (swift, instrumented)" step above.
-        # This step's own internal tools (lldb, core files) are best-effort forensics; if the
-        # last command in the script trips a nonzero exit, that must not overwrite the
-        # already-recorded real failure with a second, unrelated one. ~keep
-        continue-on-error: true
-        run: |
-          set +e
-          out=/tmp/swift-crash
-          mkdir -p "$out"
-          {
-            echo "=== toolchain ==="
-            swift --version
-            uname -a
-            echo "lldb: $(command -v lldb || echo '<not found>')"
-          } > "$out/env.txt" 2>&1
-          # Xcode runs the built XCTest bundle through its test host.
-          bundle="$(find e2e/swift_e2e/.build -type d -name '*.xctest' -print -quit 2>/dev/null)"
-          if [ -n "$bundle" ]; then
-            bundle="$PWD/$bundle"
-            bin="$(find "$bundle/Contents/MacOS" -type f -print -quit 2>/dev/null)"
-          fi
-          test_host="$(xcrun --find xctest 2>/dev/null)"
-          echo "test binary: ${bin:-<none — crash was likely at compile time>}" | tee -a "$out/env.txt"
-          if [ -n "$bin" ]; then
-            otool -L "$bin" >> "$out/env.txt" 2>&1
-            cp "$bin" "$out/" 2>/dev/null || true
-          fi
-          # 1) Post-mortem lldb over any core file that landed.
-          for core in "$out"/core.*; do
-            [ -f "$core" ] || continue
-            echo "=== lldb core $core ===" | tee -a "$out/lldb-core.txt"
-            lldb --batch -c "$core" \
-              -o 'thread backtrace all' -o 'image list' -o 'register read' -o quit \
-              >> "$out/lldb-core.txt" 2>&1
-          done
-          # 2) Live re-run under lldb (most reliable when container cores are restricted):
-          #    drive the crash through the mock-server wrapper and dump a full backtrace.
-          if [ -n "$bundle" ] && [ -n "$test_host" ] && command -v lldb >/dev/null 2>&1; then
-            echo "=== lldb live run ===" > "$out/lldb-live.txt"
-            scripts/e2e/run-with-mock-server.sh lldb --batch \
-              -o 'settings set target.process.stop-on-sharedlibrary-events false' \
-              -o run \
-              -k 'thread backtrace all' -k 'image list' -k 'register read' -k quit \
-              -- "$test_host" "$bundle" >> "$out/lldb-live.txt" 2>&1
-          fi
-          # 3) Bisect compile-vs-run: does building the tests alone reproduce the crash?
-          echo "=== swift build --build-tests --enable-code-coverage -v ===" > "$out/build-tests.log"
-          ( cd e2e/swift_e2e && swift build --build-tests --enable-code-coverage -v ) >> "$out/build-tests.log" 2>&1
-          echo "build-tests exit: $?" >> "$out/build-tests.log"
-          find "$out" -ls 2>/dev/null | head -80
-
-      - name: Upload swift crash artifacts
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: swift-crash-aarch64-apple-darwin
-          path: |
-            /tmp/swift-crash/**
-            e2e/swift_e2e/**/*.log
-          if-no-files-found: warn
-
-      - name: Upload e2e diagnostics on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: e2e-diagnostics-swift
-          path: |
-            e2e/**/*.log
-            e2e/**/*.trace
-            e2e/**/TestResults/**
-            e2e/**/test-results/**
-            e2e/**/build/reports/**
-            e2e/**/hs_err_pid*.log
-            test_documents/hs_err_pid*.log
-            e2e/java/target/surefire-reports/*.dump
-            e2e/java/target/surefire-reports/*.dumpstream
-          if-no-files-found: ignore
-          retention-days: 7
-
-      # SwiftPM exports coverage JSON only after a successful suite.
       - name: Report Swift managed binding coverage
         if: ${{ steps.run-swift-e2e.outcome == 'success' }}
         shell: bash
