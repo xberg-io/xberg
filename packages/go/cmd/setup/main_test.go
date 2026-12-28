@@ -375,15 +375,21 @@ func testLinuxPublicationLockIsNotCopiedOrReplaced(t *testing.T) {
 	}
 	// Verify the directory remains locked after publication.
 	blocked := make(chan struct{})
-	acquired := make(chan func() error, 1)
+	acquired := make(chan func() error)
 	failed := make(chan error, 1)
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
 		other, err := lockLinuxPublicationWithWait(live, func() { close(blocked) })
 		if err != nil {
 			failed <- err
 			return
 		}
-		acquired <- other
+		select {
+		case acquired <- other:
+		case <-done:
+			_ = other()
+		}
 	}()
 	select {
 	case <-blocked:
