@@ -102,13 +102,13 @@ pub(crate) fn builtin_ocr_backend_names() -> Vec<&'static str> {
         SCEPTRE,
         #[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
         VLM,
-        #[cfg(feature = "candle-trocr")]
+        #[cfg(feature = "ocr-candle-trocr")]
         CANDLE_TROCR,
-        #[cfg(feature = "candle-paddleocr-vl")]
+        #[cfg(feature = "ocr-candle-paddleocr-vl")]
         CANDLE_PADDLEOCR_VL,
-        #[cfg(feature = "candle-glm-ocr")]
+        #[cfg(feature = "ocr-candle-glm")]
         CANDLE_GLM_OCR,
-        #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
         CANDLE_DEEPSEEK_OCR,
     ];
     names.sort_unstable();
@@ -176,8 +176,8 @@ impl OcrBackendRegistry {
     /// Create a new OCR backend registry with default backends.
     ///
     /// Registers the Tesseract backend by default if the "ocr" feature is enabled,
-    /// PaddleOCR if the "paddle-ocr" feature is enabled, and Sceptre if the
-    /// "sceptre-ocr" feature is enabled.
+    /// PaddleOCR if the "ocr-paddle" feature is enabled, and Sceptre if the
+    /// "ocr-sceptre" feature is enabled.
     ///
     /// If a backend fails to initialize or register it is skipped with a warning,
     /// allowing the process to continue with whichever backends are available.
@@ -191,7 +191,7 @@ impl OcrBackendRegistry {
     /// Register the built-in OCR backends whose names are free in this registry.
     ///
     /// Registers whichever backends the active feature set enables — Tesseract
-    /// (`ocr`/`ocr-wasm`), PaddleOCR (`paddle-ocr`), Sceptre (`sceptre-ocr`),
+    /// (`ocr`/`ocr-wasm`), PaddleOCR (`ocr-paddle`), Sceptre (`ocr-sceptre`),
     /// and the VLM backend (`liter-llm`). Each backend is registered independently:
     /// if one fails to initialize it is skipped with a warning so the remaining
     /// backends still register. A built-in whose name is already registered is
@@ -274,7 +274,7 @@ impl OcrBackendRegistry {
     /// Register the built-in Candle-backed backends: TrOCR, PaddleOCR-VL,
     /// GLM-OCR, and DeepSeek-OCR.
     fn register_default_candle_backends(&mut self) {
-        #[cfg(feature = "candle-trocr")]
+        #[cfg(feature = "ocr-candle-trocr")]
         if self.is_name_free(CANDLE_TROCR) {
             use crate::candle_ocr::TrocrBackend;
             use xberg_candle_ocr::models::TrocrVariant;
@@ -286,7 +286,7 @@ impl OcrBackendRegistry {
             tracing::info!("TrOCR backend registered successfully");
         }
 
-        #[cfg(feature = "candle-paddleocr-vl")]
+        #[cfg(feature = "ocr-candle-paddleocr-vl")]
         if self.is_name_free(CANDLE_PADDLEOCR_VL) {
             use crate::candle_ocr::PaddleOcrVlBackend;
             use xberg_candle_ocr::models::PaddleOcrVlTask;
@@ -298,7 +298,7 @@ impl OcrBackendRegistry {
             tracing::info!("PaddleOCR-VL backend registered successfully");
         }
 
-        #[cfg(feature = "candle-glm-ocr")]
+        #[cfg(feature = "ocr-candle-glm")]
         if self.is_name_free(CANDLE_GLM_OCR) {
             use crate::candle_ocr::GlmOcrBackend;
             use crate::candle_ocr::glm_ocr_backend::LayoutMode;
@@ -311,7 +311,7 @@ impl OcrBackendRegistry {
             tracing::info!("GLM-OCR backend registered successfully");
         }
 
-        #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
         if self.is_name_free(CANDLE_DEEPSEEK_OCR) {
             use crate::candle_ocr::DeepseekOcrBackend;
             tracing::info!("Initializing DeepSeek-OCR backend");
@@ -330,10 +330,10 @@ impl OcrBackendRegistry {
         paddle_ocr,
         all(sceptre_ocr, not(target_arch = "wasm32")),
         all(feature = "liter-llm", not(target_arch = "wasm32")),
-        feature = "candle-trocr",
-        feature = "candle-paddleocr-vl",
-        feature = "candle-glm-ocr",
-        all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32"))
+        feature = "ocr-candle-trocr",
+        feature = "ocr-candle-paddleocr-vl",
+        feature = "ocr-candle-glm",
+        all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32"))
     ))]
     fn is_name_free(&self, name: &str) -> bool {
         !self.backends.contains_key(name)
@@ -346,10 +346,10 @@ impl OcrBackendRegistry {
         paddle_ocr,
         all(sceptre_ocr, not(target_arch = "wasm32")),
         all(feature = "liter-llm", not(target_arch = "wasm32")),
-        feature = "candle-trocr",
-        feature = "candle-paddleocr-vl",
-        feature = "candle-glm-ocr",
-        all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32"))
+        feature = "ocr-candle-trocr",
+        feature = "ocr-candle-paddleocr-vl",
+        feature = "ocr-candle-glm",
+        all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32"))
     ))]
     pub(crate) fn register_builtin(&mut self, backend: Arc<dyn OcrBackend>) -> Result<()> {
         let name = backend.name().to_string();
@@ -786,17 +786,17 @@ mod capability_manifest_tests {
             names.contains(&"vlm"),
             cfg!(all(feature = "liter-llm", not(target_arch = "wasm32")))
         );
-        assert_eq!(names.contains(&"candle-trocr"), cfg!(feature = "candle-trocr"));
+        assert_eq!(names.contains(&"candle-trocr"), cfg!(feature = "ocr-candle-trocr"));
         assert_eq!(
             names.contains(&"candle-paddleocr-vl"),
-            cfg!(feature = "candle-paddleocr-vl")
+            cfg!(feature = "ocr-candle-paddleocr-vl")
         );
-        assert_eq!(names.contains(&"candle-glm-ocr"), cfg!(feature = "candle-glm-ocr"));
+        assert_eq!(names.contains(&"candle-glm-ocr"), cfg!(feature = "ocr-candle-glm"));
         assert_eq!(
             names.contains(&"candle-deepseek-ocr"),
-            cfg!(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))
+            cfg!(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))
         );
-        #[cfg(feature = "sceptre-ocr-candle")]
+        #[cfg(feature = "ocr-sceptre-candle")]
         const {
             assert!(cfg!(sceptre_ocr))
         };

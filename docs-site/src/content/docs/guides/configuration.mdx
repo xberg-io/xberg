@@ -321,8 +321,8 @@ batch_size = 4
 max_threads = 2
 ```
 
-Do not nest these options under `backend_options.sceptre`. Custom Rust builds use `sceptre-ocr` for the ONNX Runtime
-desktop/server backend or `sceptre-ocr-tract` for Android and iOS. WebAssembly support uses the opt-in Sceptre worker
+Do not nest these options under `backend_options.sceptre`. Custom Rust builds use `ocr-sceptre` for the ONNX Runtime
+desktop/server backend or `ocr-sceptre-tract` for Android and iOS. WebAssembly support uses the opt-in Sceptre worker
 build/API because the model and tract runtime size are not part of the default `wasm-target` bundle.
 Use `ocr.language` for language selection; it overrides `backend_options.model.languages`. Leave
 `backend_options.model.backend` unset so Xberg can select ORT or tract for the target. The supported option paths are

@@ -75,14 +75,14 @@ impl Default for OrtSessionOptions {
 
 /// The intra-op threads `options` asks for: `max_threads` raised to at least 1, else the standard
 /// thread budget. It sizes the shared pool, and each session that owns its threads.
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 pub(crate) fn intra_thread_count(options: &OrtSessionOptions) -> usize {
     configured_thread_count(options).unwrap_or_else(|| crate::core::config::concurrency::resolve_thread_budget(None))
 }
 
 /// `options.max_threads` raised to at least 1, or `None` when the caller did not set it, so that a
 /// session with a thread budget of its own keeps that budget.
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 pub(crate) fn configured_thread_count(options: &OrtSessionOptions) -> Option<usize> {
     options.max_threads.map(|n| usize::try_from(n.max(1)).unwrap_or(1))
 }
@@ -181,7 +181,7 @@ pub fn set_ort_session_options(options: &OrtSessionOptions) {
         guard.clone_from(options);
         changed
     };
-    #[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+    #[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
     if let Some(pool) = crate::inference::discovery::shared_thread_pool_size() {
         let requested = options
             .max_threads
@@ -197,7 +197,7 @@ pub fn set_ort_session_options(options: &OrtSessionOptions) {
     if changed {
         #[cfg(feature = "onnx-runtime")]
         crate::clear_onnx_engine_caches();
-        #[cfg(feature = "paddle-ocr-ort")]
+        #[cfg(feature = "ocr-paddle-ort")]
         crate::paddle_ocr::clear_paddle_engine_caches();
         #[cfg(feature = "transcription")]
         crate::extractors::transcription::clear_engine_cache();

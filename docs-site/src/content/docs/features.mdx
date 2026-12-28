@@ -199,13 +199,13 @@ OCR backends are usable individually or chained into a quality-driven fallback p
 | **Languages**      | 100+                                     | 80+ (11 script families)                                   | 8 EasyOCR Gen2 groups |
 | **Best for**       | General purpose, broad language coverage | CJK, complex scripts, high accuracy                        | CRAFT scene/document text with line geometry |
 | **Platform**       | Native and WASM targets                  | ORT desktop/server; tract Android/iOS                      | ORT desktop/server; tract Android/iOS; opt-in Sceptre worker API on WASM |
-| **Install**        | System package (`tesseract-ocr`)         | Cargo feature `paddle-ocr`                                 | `sceptre-ocr` or `sceptre-ocr-tract` |
+| **Install**        | System package (`tesseract-ocr`)         | Cargo feature `ocr-paddle`                                 | `ocr-sceptre` or `ocr-sceptre-tract` |
 | **Runtime**        | C library (Tesseract 4.0+)               | ONNX Runtime                                               | ONNX Runtime or tract; CPU-only |
 | **Models**         | OS language packs                        | Downloaded on first use                                    | Desktop cache; required mobile asset paths; verified caller-supplied WASM bytes |
 
 ### Multi-Backend Pipeline
 
-When the `paddle-ocr` feature is enabled, Xberg automatically constructs a fallback pipeline: Tesseract runs first, and if the output falls below configurable quality thresholds (16 tunable parameters), PaddleOCR takes over. You can also define a custom ordering across supported backends.
+When the `ocr-paddle` feature is enabled, Xberg automatically constructs a fallback pipeline: Tesseract runs first, and if the output falls below configurable quality thresholds (16 tunable parameters), PaddleOCR takes over. You can also define a custom ordering across supported backends.
 
 The pipeline supports auto-rotate for page orientation detection (0/90/180/270 degrees) and per-stage language and backend-specific settings.
 
@@ -230,9 +230,9 @@ For backend configuration, language selection, and PSM/OEM modes, see the [OCR G
 
 Pure-Rust VLM OCR wrapping the zai-org/GLM-OCR 0.9B-param vision-language model running natively through the candle transformer framework. No ONNX Runtime dependency. Ships compiled in by default in the published packages (Python, Node, Go, Java, C#, Ruby, PHP, Elixir, Kotlin/JVM, Zig, CLI/Docker) on Linux, macOS, and Windows — no feature flag needed.
 
-**Rust crate feature flag (for custom builds):** `candle-glm-ocr`
+**Rust crate feature flag (for custom builds):** `ocr-candle-glm`
 
-**Implies:** `candle-ocr`, `xberg-candle-ocr/glm-ocr`, `layout-detection`
+**Implies:** `ocr-candle`, `xberg-candle-ocr/glm-ocr`, `layout-detection`
 
 **Deployment:**
 
@@ -253,9 +253,9 @@ Configure via `--ocr-backend candle-glm-ocr` or `ocr.backend = "candle-glm-ocr"`
 
 Pure-Rust VLM OCR combining SAM, CLIP, Qwen2, and DeepSeek-V2 MoE architecture. Advanced document understanding with multilingual support. No ONNX Runtime dependency. Ships compiled in by default in the published packages (Python, Node, Go, Java, C#, Ruby, PHP, Elixir, Kotlin/JVM, Zig, CLI/Docker) on Linux, macOS, and Windows — no feature flag needed.
 
-**Rust crate feature flag (for custom builds):** `candle-deepseek-ocr`
+**Rust crate feature flag (for custom builds):** `ocr-candle-deepseek`
 
-**Implies:** `candle-ocr`, `xberg-candle-ocr/deepseek-ocr`
+**Implies:** `ocr-candle`, `xberg-candle-ocr/deepseek-ocr`
 
 **Deployment:**
 
@@ -281,9 +281,9 @@ Configure via `--ocr-backend candle-deepseek-ocr` or `ocr.backend = "candle-deep
 
 Pure-Rust VLM OCR. PaddleOCR-VL 1.5 vision-language model with SigLIP+Ernie integration. Fast multilingual document OCR with strong CJK support. No ONNX Runtime dependency. Ships compiled in by default in the published packages (Python, Node, Go, Java, C#, Ruby, PHP, Elixir, Kotlin/JVM, Zig, CLI/Docker) on Linux, macOS, and Windows — no feature flag needed.
 
-**Rust crate feature flag (for custom builds):** `candle-paddleocr-vl`
+**Rust crate feature flag (for custom builds):** `ocr-candle-paddleocr-vl`
 
-**Implies:** `candle-ocr`, `xberg-candle-ocr/paddleocr-vl`
+**Implies:** `ocr-candle`, `xberg-candle-ocr/paddleocr-vl`
 
 **Deployment:**
 
@@ -303,7 +303,7 @@ Configure via `--ocr-backend candle-paddleocr-vl` or `ocr.backend = "candle-padd
 
 ### Candle VLM-OCR Umbrella
 
-The `candle-vlm-ocr` feature aggregates all Candle VLM-OCR backends: `candle-deepseek-ocr`, `candle-paddleocr-vl`, `candle-glm-ocr`, and `candle-trocr`. Use this aggregate to enable all pure-Rust vision-language OCR options in a single feature flag.
+The `ocr-candle-vlm` feature aggregates all Candle VLM-OCR backends: `ocr-candle-deepseek`, `ocr-candle-paddleocr-vl`, `ocr-candle-glm`, and `ocr-candle-trocr`. Use this aggregate to enable all pure-Rust vision-language OCR options in a single feature flag.
 
 ---
 
@@ -429,7 +429,7 @@ Detect and classify document regions using ONNX-based deep learning. Layout dete
 
 GPU acceleration via ONNX Runtime (CUDA, CoreML, TensorRT) significantly reduces inference time. Models are automatically downloaded and cached on first use. The published Docker images are CPU-only — see [GPU Acceleration](/getting-started/installation/#gpu-acceleration) for building with GPU support.
 
-**Availability:** Native builds that include ONNX Runtime, including the full `windows-target` aggregate. RT-DETR layout detection (and the wired/wireless table classifier) also runs off ONNX Runtime through the pure-Rust `tract` engine on `wasm-target` and `android-target` via the `layout-tract` feature; TATR, SLANeXT, and PP-DocLayout-V3/V4 table-structure models stay ONNX Runtime-only.
+**Availability:** Native builds that include ONNX Runtime, including the full `windows-target` aggregate. RT-DETR layout detection (and the wired/wireless table classifier) also runs off ONNX Runtime through the pure-Rust `tract` engine on `wasm-target` and `android-target` via the `layout-detection-tract` feature; TATR, SLANeXT, and PP-DocLayout-V3/V4 table-structure models stay ONNX Runtime-only.
 
 For configuration and usage, see the [Layout Detection Guide](/guides/layout-detection/).
 
@@ -493,7 +493,7 @@ Polyglot bindings share the Rust core and expose the same generated types where 
 **TypeScript: Two flavors**
 
 - **Native** (`@xberg-io/xberg`) — Full speed, complete feature parity (servers, plugins, config file discovery)
-- **WASM** (`@xberg-io/xberg-wasm`) — Browser/edge runtime, 60–80% of native speed, no native dependencies required. Excluded features: ORT-dependent inference (`paddle-ocr`, embeddings, reranker, transcription), liter-llm/VLM features, server modes (`api`/`mcp`), CLI binary, tree-sitter code intelligence, and browser filesystem paths. Supported: pure-Rust extraction formats, Tesseract WASM OCR, RT-DETR layout detection and document-orientation through tract, chunking, keywords, language detection, stopwords, redaction, summarization, SVG, and QR-code detection. Sceptre tract OCR is available to source builds through the opt-in `sceptre-wasm` feature and a synchronous byte-fed API that applications run inside their own Web Worker; it is not part of the published default bundle.
+- **WASM** (`@xberg-io/xberg-wasm`) — Browser/edge runtime, 60–80% of native speed, no native dependencies required. Excluded features: ORT-dependent inference (`ocr-paddle`, embeddings, reranker, transcription), liter-llm/VLM features, server modes (`api`/`mcp`), CLI binary, tree-sitter code intelligence, and browser filesystem paths. Supported: pure-Rust extraction formats, Tesseract WASM OCR, RT-DETR layout detection and document-orientation through tract, chunking, keywords, language detection, stopwords, redaction, summarization, SVG, and QR-code detection. Sceptre tract OCR is available to source builds through the opt-in `ocr-sceptre-wasm` feature and a synchronous byte-fed API that applications run inside their own Web Worker; it is not part of the published default bundle.
 
 Choose Native for server-side Node.js; choose WASM for browser or edge deployments.
 
@@ -504,7 +504,7 @@ Rust builds are modular through Cargo features. The default feature set is `toki
 | Category              | Features                                                                                                |
 | --------------------- | ------------------------------------------------------------------------------------------------------- |
 | **Format extractors** | `pdf`, `excel`, `office`, `hwp`, `hwpx`, `iwork`, `email`, `html`, `xml`, `archives`, `mdx`, `sqlite`, `svg`, `heic` |
-| **OCR and ML**        | `ocr`, `ocr-wasm`, `paddle-ocr`, `sceptre-ocr`, `sceptre-ocr-tract`, `layout-detection`, `embeddings`, `reranker`, `transcription`, `liter-llm` |
+| **OCR and ML**        | `ocr`, `ocr-wasm`, `ocr-paddle`, `ocr-sceptre`, `ocr-sceptre-tract`, `layout-detection`, `embeddings`, `reranker`, `transcription`, `liter-llm` |
 | **Text analysis**     | `language-detection`, `chunking`, `quality`, `keywords`, `stopwords`, `diff`, `ner`, `redaction`, `summarization`, `translation`, `classification`, `captioning`, `qr-codes` |
 | **Servers**           | `api`, `api-compat`, `mcp`, `mcp-http`, `otel`                                                          |
 | **Bundles**           | `formats`, `analysis`, `services`, `full`, `server`, `cli`, `wasm-target`, `android-target`, `windows-target` |
@@ -519,12 +519,12 @@ dependency, platform restriction, or CI-untested status per Cargo.toml's own com
 | -------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------- |
 | `notebook`                                                    | Jupyter `.ipynb` extraction                                              | Pure Rust, no extra deps; already included by `office` |
 | `wordperfect`                                                 | `.wpd` extraction via vendored libwpd/librevenge                        | Native C++ dependency (vendors boost); needs vcpkg zlib on Windows; native-only |
-| `candle-cuda` / `candle-metal` / `candle-accelerate` / `candle-mkl` | GPU/accelerator backend for candle VLM OCR (`candle-ocr` family)   | Must be paired with a `candle-*` OCR backend; CPU-only decode of the larger VLM models is impractically slow without one |
-| `paddle-ocr-ort`                                              | PaddleOCR via ONNX Runtime (native default engine)                      | Pulls in `ort` + `ort-bundled` prebuilt runtime download |
-| `paddle-ocr-tract`                                            | PaddleOCR via the pure-Rust `tract` engine, no ORT                      | For no-ORT targets (Android, iOS); never enable alongside `paddle-ocr-ort` in the same build |
-| `sceptre-ocr-ort` / `sceptre-ocr-tract`                       | Sceptre OCR's ORT and pure-Rust tract engine variants                   | `sceptre-ocr` aliases to `-ort`; the two are additive but only one is needed per target |
-| `sceptre-ocr-candle`                                          | Hand-written CRAFT/CRNN forward pass over candle tensors                | CPU-only by default (candle-core has default features off) |
-| `sceptre-ocr-candle-metal` / `sceptre-ocr-candle-cuda`        | Metal / CUDA acceleration for the sceptre candle backend                | **UNTESTED** -- Cargo.toml notes no CI leg builds or runs either combination |
+| `ocr-candle-cuda` / `ocr-candle-metal` / `ocr-candle-accelerate` / `ocr-candle-mkl` | GPU/accelerator backend for candle VLM OCR (`ocr-candle` family)   | Must be paired with an `ocr-candle-*` model feature; CPU-only decode of the larger VLM models is impractically slow without one |
+| `ocr-paddle-ort`                                              | PaddleOCR via ONNX Runtime (native default engine)                      | Pulls in `ort` + `ort-bundled` prebuilt runtime download |
+| `ocr-paddle-tract`                                            | PaddleOCR via the pure-Rust `tract` engine, no ORT                      | For no-ORT targets (Android, iOS); never enable alongside `ocr-paddle-ort` in the same build |
+| `ocr-sceptre-ort` / `ocr-sceptre-tract`                       | Sceptre OCR's ORT and pure-Rust tract engine variants                   | `ocr-sceptre` aliases to `-ort`; the two are additive but only one is needed per target |
+| `ocr-sceptre-candle`                                          | Hand-written CRAFT/CRNN forward pass over candle tensors                | CPU-only by default (candle-core has default features off) |
+| `ocr-sceptre-candle-metal` / `ocr-sceptre-candle-cuda`        | Metal / CUDA acceleration for the sceptre candle backend                | **UNTESTED** -- Cargo.toml notes no CI leg builds or runs either combination |
 | `ort-bundled`                                                 | Downloads the pyke prebuilt ONNX Runtime at build time                  | Dev-default strategy; the prebuilt requires glibc >= 2.38 to run |
 | `ort-dynamic`                                                 | Loads ONNX Runtime dynamically at runtime via `ORT_DYLIB_PATH`          | Build-time only, no download; used where no static prebuilt exists |
 | `ort-strict-discovery`                                        | `ort-dynamic` that searches only absolute, owner-checked paths          | For executables that ship ONNX Runtime beside themselves (the release CLI); no loader search path, `ORT_DYLIB_PATH` must be absolute |
@@ -549,10 +549,10 @@ dependency, platform restriction, or CI-untested status per Cargo.toml's own com
 | `url-ingestion` / `url-ingestion-browser`                     | Fetch and crawl remote URLs as extraction input via `crawlberg`         | `-browser` adds `crawlberg/browser` for the headless-browser fallback and external browsers (enabled in the Core and Full Docker images); native `url-ingestion` needs `crawlberg/native-runtime` |
 | `api-compat`                                                  | The OpenWebUI and docling-serve routes of the REST server (`/process`, `/v1/*`) | Requires `api`; not part of `full` or `server` |
 | `prometheus`                                                  | Opt-in Prometheus `/admin/metrics` endpoint                                   | Requires both `api` and `otel` explicitly -- neither implies the other |
-| `mobile`                                                      | Deployment preset: `formats` + `analysis` + Tesseract `ocr` + `tree-sitter` + `api-types` | Excludes all ORT-dependent ML (paddle-ocr, layout-detection, embeddings, reranker, transcription, auto-rotate) |
+| `mobile`                                                      | Deployment preset: `formats` + `analysis` + Tesseract `ocr` + `tree-sitter` + `api-types` | Excludes all ORT-dependent ML (ocr-paddle, layout-detection, embeddings, reranker, transcription, auto-rotate) |
 
 Skipped as internal plumbing (pure marker/aggregate features with no independent behavior, or types-only
-subsets already covered by their parent feature above): `layout-types`,
+subsets already covered by their parent feature above): `layout-detection-types`,
 `auto-rotate-types`, `transcription-types`, `embedding-presets`, `reranker-presets`,
 `sparse-embedding-presets`, `late-interaction-presets`, `api-types`, `onnx-runtime`,
 `ocr-pipeline`, `image-encode`, `url-config-types`, `tower-service`, `no-ort-target`, `formats-no-heic`,

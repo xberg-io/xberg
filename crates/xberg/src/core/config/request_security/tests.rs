@@ -1511,7 +1511,7 @@ fn vlm_run_setting_overrides() -> Vec<Value> {
         serde_json::json!({"ocr": {"tesseract_config": {"psm": 13}}}),
         serde_json::json!({"ocr": {"backend_options": {"source_region_recovery": true}}}),
     ];
-    if cfg!(feature = "layout-types") {
+    if cfg!(feature = "layout-detection-types") {
         overrides.extend([
             serde_json::json!({"layout": {}}),
             serde_json::json!({"layout": {"vlm_regions": {"table_prompt": "caller prompt"}}}),

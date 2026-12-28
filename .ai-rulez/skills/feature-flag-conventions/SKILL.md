@@ -45,22 +45,22 @@ All Xberg features are in `crates/xberg/Cargo.toml`.
 
 Only ORT-dependent paths are incompatible. The same paths block both WASM (no native ORT linkage at all) and the `x86_64-linux-android` emulator triple (no pyke prebuilt; `aarch64-linux-android` does ship a prebuilt and gets full ORT):
 
-- `paddle-ocr` — ONNX Runtime + native C++ deps: not WASM-safe; no Android x86_64 prebuilt
-- `layout-detection` — depends on ONNX Runtime layout models: not WASM-safe; no Android x86_64 prebuilt (RT-DETR + table classifier are available off-ORT via the `layout-tract` sibling, below)
+- `ocr-paddle` — ONNX Runtime + native C++ deps: not WASM-safe; no Android x86_64 prebuilt
+- `layout-detection` — depends on ONNX Runtime layout models: not WASM-safe; no Android x86_64 prebuilt (RT-DETR + table classifier are available off-ORT via the `layout-detection-tract` sibling, below)
 - `embeddings` — depends on ONNX Runtime sentence-transformer models: not WASM-safe; no Android x86_64 prebuilt
 - `auto-rotate` — depends on ONNX Runtime orientation classifier: not WASM-safe; no Android x86_64 prebuilt (available off-ORT via the `auto-rotate-tract` sibling, below)
 - `formula-recognition` — LaTeX recognition for layout formula regions (RapidLaTeXOCR ONNX): ORT-dependent, opt-in, excluded from `full`/`formats`
 
 Pure-Rust **type-only** companion features expose the public config/result types for the above without pulling in ORT:
 
-- `layout-types` — `LayoutDetectionConfig`, `TableModel`, `BBox`, `DetectionResult`, `LayoutClass`, `LayoutDetection`, `RecognizedTable`. `layout-detection` implies `layout-types`.
+- `layout-detection-types` — `LayoutDetectionConfig`, `TableModel`, `BBox`, `DetectionResult`, `LayoutClass`, `LayoutDetection`, `RecognizedTable`. `layout-detection` implies `layout-detection-types`.
 - `auto-rotate-types` — `OrientationResult`. `auto-rotate` implies `auto-rotate-types`.
 - `embedding-presets` — `EmbeddingPreset` (already existed; pure-Rust preset metadata).
 
 Pure-Rust **tract inference** variants run select ONNX models where native ORT cannot link, loading the
 same `.onnx` artifacts through the `tract` engine (CPU-only, no native library):
 
-- `layout-detection` (ORT) → `layout-tract` (tract): RT-DETR layout detection + the PP-LCNet
+- `layout-detection` (ORT) → `layout-detection-tract` (tract): RT-DETR layout detection + the PP-LCNet
   wired/wireless table classifier run on WASM and the Android x86_64 emulator. TATR, SLANeXT,
   PP-DocLayout-V3, and YOLO stay ONNX Runtime-only (tract 0.23.4 op-coverage gaps).
 - `auto-rotate` (ORT) → `auto-rotate-tract` (tract): PP-LCNet document-orientation on WASM and the
@@ -75,7 +75,7 @@ WASM/Android-safe variants:
 - `stopwords` — pure-Rust, included in `no-ort-target`
 - `keywords` — pure-Rust YAKE/RAKE, included in `no-ort-target`
 
-The `no-ort-target` aggregate is the shared no-ORT base used by both `wasm-target` and `android-target`. `wasm-target = no-ort-target + excel-wasm + ocr-wasm + layout-tract + auto-rotate-tract + ner-candle-wasm` (NO tree-sitter — see above). `android-target` adds to `no-ort-target`: `excel`, `tree-sitter`, `ocr`, `sceptre-ocr-tract`, `paddle-ocr-tract`, `layout-tract`, `auto-rotate-tract`, `api`, `mcp`, `liter-llm`, `structured`, `hwpx`, `diff`, `classification`, `captioning`, `ner-llm`, `url-ingestion`. Read the manifest before assuming a member — both lists are edited often.
+The `no-ort-target` aggregate is the shared no-ORT base used by both `wasm-target` and `android-target`. `wasm-target = no-ort-target + excel-wasm + ocr-wasm + layout-detection-tract + auto-rotate-tract + ner-candle-wasm` (NO tree-sitter — see above). `android-target` adds to `no-ort-target`: `excel`, `tree-sitter`, `ocr`, `ocr-sceptre-tract`, `ocr-paddle-tract`, `layout-detection-tract`, `auto-rotate-tract`, `api`, `mcp`, `liter-llm`, `structured`, `hwpx`, `diff`, `classification`, `captioning`, `ner-llm`, `url-ingestion`. Read the manifest before assuming a member — both lists are edited often.
 
 ### PDF Backend
 
@@ -106,7 +106,7 @@ Config value, not feature: `PdfConfig.backend` (`core/config/pdf.rs`) parses exa
 | `formats-no-heic`    | `formats` minus `heic`, for the xberg-cli default and `binstall` profiles                                                                                                       |
 | `full-no-candle`     | `full` minus candle, for targets with no aarch64 `fullfp16` and the Swift cross-builds                                                                                          |
 | `no-ort-target`      | Pure-Rust base: every capability that does not depend on ONNX Runtime (includes `heic`)                                                                                         |
-| `wasm-target`        | `no-ort-target` + excel-wasm + ocr-wasm + layout-tract + auto-rotate-tract + ner-candle-wasm (no tree-sitter — grammar pack exceeds the CDN 50 MB cap)                          |
+| `wasm-target`        | `no-ort-target` + excel-wasm + ocr-wasm + layout-detection-tract + auto-rotate-tract + ner-candle-wasm (no tree-sitter — grammar pack exceeds the CDN 50 MB cap)                |
 | `android-target`     | `no-ort-target` + the native-Linux/tract set (see above); for the x86_64-linux-android emulator                                                                                 |
 | `windows-target`     | Curated Windows host set: everything `full` has                                                                                                                                 |
 | `windows-gnu-target` | `windows-target` minus everything reaching ORT — pyke ships no gnu-ABI prebuilt                                                                                                 |

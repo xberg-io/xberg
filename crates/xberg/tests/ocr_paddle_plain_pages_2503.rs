@@ -1,4 +1,4 @@
-#![cfg(all(feature = "pdf", feature = "paddle-ocr-ort", feature = "tokio-runtime"))]
+#![cfg(all(feature = "pdf", feature = "ocr-paddle-ort", feature = "tokio-runtime"))]
 
 use sha2::{Digest, Sha256};
 use xberg::{ExtractInput, ExtractionConfig};

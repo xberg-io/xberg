@@ -32,7 +32,7 @@ pub(crate) mod recording;
 /// Finding, loading and configuring ONNX Runtime.
 #[cfg(any(
     paddle_ocr,
-    feature = "sceptre-ocr-ort",
+    feature = "ocr-sceptre-ort",
     feature = "embeddings",
     feature = "reranker",
     feature = "onnx-runtime",

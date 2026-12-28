@@ -104,7 +104,7 @@ All features live in `crates/xberg/Cargo.toml`; there is no `FEATURE_MATRIX.md`.
 
 | Group      | Features                                                                                |
 | ---------- | --------------------------------------------------------------------------------------- |
-| OCR        | `ocr`, `ocr-wasm`, `paddle-ocr`, `paddle-ocr-tract`, `sceptre-ocr`, `candle-vlm-ocr`    |
+| OCR        | `ocr`, `ocr-wasm`, `ocr-paddle`, `ocr-paddle-tract`, `ocr-sceptre`, `ocr-candle-vlm`    |
 | Formats    | `pdf`, `office`, `excel`, `html`, `xml`, `email`, `archives`, and format-specific flags |
 | AI/ML      | `embeddings`, `static-embeddings`, layout, keywords, language detection, and NER flags  |
 | Server     | `api` (Axum), `mcp`, `otel`, `prometheus`, `tokio-runtime`                              |

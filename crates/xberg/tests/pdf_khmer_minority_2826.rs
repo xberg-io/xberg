@@ -194,10 +194,10 @@ fn is_khmer(ch: char) -> bool {
 
 // The global subscriber must be installed before any other test in the process emits an event:
 // installed mid-run beside sibling tests, it left DEBUG disabled on CI runners and the event unseen. ~keep
-#[cfg(any(feature = "paddle-ocr-tract", feature = "paddle-ocr-ort"))]
+#[cfg(any(feature = "ocr-paddle-tract", feature = "ocr-paddle-ort"))]
 const DETACHED_KHMER_CHILD: &str = "XBERG_DETACHED_KHMER_CHILD";
 
-#[cfg(any(feature = "paddle-ocr-tract", feature = "paddle-ocr-ort"))]
+#[cfg(any(feature = "ocr-paddle-tract", feature = "ocr-paddle-ort"))]
 #[test]
 fn paddle_enabled_pdf_keeps_khmer_from_its_detached_tesseract_read() {
     xberg_child_test::run_child_test(
@@ -208,7 +208,7 @@ fn paddle_enabled_pdf_keeps_khmer_from_its_detached_tesseract_read() {
     );
 }
 
-#[cfg(any(feature = "paddle-ocr-tract", feature = "paddle-ocr-ort"))]
+#[cfg(any(feature = "ocr-paddle-tract", feature = "ocr-paddle-ort"))]
 mod paddle_enabled_pdf_keeps_khmer_from_its_detached_tesseract_read {
     use super::*;
 

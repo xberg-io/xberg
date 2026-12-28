@@ -916,6 +916,6 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "paddle-ocr-ort"))]
+#[cfg(all(test, feature = "ocr-paddle-ort"))]
 #[path = "ruled_punctuation/interior_span_replay.rs"]
 mod interior_span_replay;

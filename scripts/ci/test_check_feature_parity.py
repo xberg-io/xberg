@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "crates" / "xberg" / "Cargo.toml"
 FORMATS = 'formats = ["formats-no-heic", "heic"]'
-FULL = 'full = ["full-no-candle", "candle-vlm-ocr"]'
+FULL = 'full = ["full-no-candle", "ocr-candle-vlm"]'
 
 _spec = importlib.util.spec_from_file_location(
     "check_feature_parity", ROOT / "scripts" / "ci" / "check-feature-parity.py"
@@ -40,7 +40,7 @@ class FeatureParityTests(unittest.TestCase):
     def test_the_larger_aggregates_are_derived_from_the_smaller_ones(self) -> None:
         features = tomllib.loads(MANIFEST.read_text(encoding="utf-8"))["features"]
         assert features["formats"] == ["formats-no-heic", "heic"]
-        assert features["full"] == ["full-no-candle", "candle-vlm-ocr"]
+        assert features["full"] == ["full-no-candle", "ocr-candle-vlm"]
 
     def test_a_feature_added_to_formats_alone_fails(self) -> None:
         status, errors = check_with(FORMATS, 'formats = ["formats-no-heic", "heic", "added"]')
@@ -52,7 +52,7 @@ class FeatureParityTests(unittest.TestCase):
         ]
 
     def test_a_feature_added_to_full_alone_fails(self) -> None:
-        status, errors = check_with(FULL, 'full = ["full-no-candle", "candle-vlm-ocr", "added"]')
+        status, errors = check_with(FULL, 'full = ["full-no-candle", "ocr-candle-vlm", "added"]')
         assert status == 1
         assert errors == [
             "FAIL: `windows-target` is missing 1 code-bearing feature(s) that `full` has: added",

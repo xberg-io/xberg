@@ -21,7 +21,7 @@ class Xberg < Formula
     ENV["MACOSX_DEPLOYMENT_TARGET"] = "15.0" if OS.mac?
     ENV["OPENSSL_DIR"] = Formula["openssl"].opt_prefix
 
-    # The release CLI's features without candle-metal; ONNX Runtime is loaded at run time, not linked.
+    # The release CLI's features without ocr-candle-metal; ONNX Runtime is loaded at run time, not linked.
     system(
       "cargo",
       "install",

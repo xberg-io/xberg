@@ -132,7 +132,7 @@ fn a_number_below_the_table_that_only_the_text_layer_has_stays() {
     for format in FORMATS {
         let document = read(NUMBER_BELOW, &config(format.clone()));
         let counts = word_counts(&document);
-        let adds_layer_words = cfg!(any(feature = "paddle-ocr-ort", feature = "paddle-ocr-tract"));
+        let adds_layer_words = cfg!(any(feature = "ocr-paddle-ort", feature = "ocr-paddle-tract"));
         if adds_layer_words || format != OutputFormat::Plain {
             assert_eq!(counts.get("33.2"), Some(&2), "{format:?}: {}", document.content);
         }

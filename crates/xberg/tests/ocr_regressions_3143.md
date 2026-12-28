@@ -13,7 +13,7 @@ RUST_MIN_STACK=16777216 cargo test --locked -p xberg --no-default-features \
   --features pdf,pdf-native,ocr,ocr-pipeline,tokio-runtime,ocr-tesseract-bundled-eng,language-detection,html,image-encode,auto-rotate-tract \
   --lib FILTER
 RUST_MIN_STACK=16777216 cargo test --locked -p xberg --no-default-features \
-  --features pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng,layout-types --test TARGET FILTER
+  --features pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng,layout-detection-types --test TARGET FILTER
 ```
 
 For the cached orientation integration, use `mise run rust:test:explicit-sideways native` and

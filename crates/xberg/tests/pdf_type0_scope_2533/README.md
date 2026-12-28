@@ -53,11 +53,11 @@ It kills and reaps the child at the deadline.
 ```sh
 for run in 1 2 3 4 5; do
   cargo test --locked -p xberg --no-default-features \
-    --features pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng,layout-types \
+    --features pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng,layout-detection-types \
     --test pdf_type0_scope_2533 -- --test-threads 4 || exit 1
 done
 cargo test --locked -p xberg --no-default-features \
-  --features pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng,layout-types \
+  --features pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng,layout-detection-types \
   --test pdf_partial_hidden_ocr_layer -- --test-threads 4
 ```
 

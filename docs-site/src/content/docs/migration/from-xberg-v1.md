@@ -1550,14 +1550,35 @@ batch. Pass `NoopCache` to keep an engine from caching.
 
 ## Cargo feature names
 
-Update Cargo manifests and build commands that select these features on the `xberg` crate.
+Update Cargo manifests and build commands that select these features on `xberg` or forward them through the CLI
+and binding crates. Keep the existing backend identifiers in extraction configuration.
 
-| 1.x feature           | 2.0 feature                 |
-| --------------------- | --------------------------- |
-| `tesseract-dynamic`   | `ocr-tesseract-dynamic`     |
-| `bundle-tessdata-eng` | `ocr-tesseract-bundled-eng` |
-
-These names configure system Tesseract linking and bundled English training data, respectively.
+| 1.x feature                | 2.0 feature                 |
+| -------------------------- | --------------------------- |
+| `paddle-ocr`               | `ocr-paddle`                |
+| `paddle-ocr-ort`           | `ocr-paddle-ort`            |
+| `paddle-ocr-tract`         | `ocr-paddle-tract`          |
+| `sceptre-ocr`              | `ocr-sceptre`               |
+| `sceptre-ocr-ort`          | `ocr-sceptre-ort`           |
+| `sceptre-ocr-tract`        | `ocr-sceptre-tract`         |
+| `sceptre-ocr-candle`       | `ocr-sceptre-candle`        |
+| `sceptre-ocr-candle-metal` | `ocr-sceptre-candle-metal`  |
+| `sceptre-ocr-candle-cuda`  | `ocr-sceptre-candle-cuda`   |
+| `sceptre-wasm`             | `ocr-sceptre-wasm`          |
+| `tesseract-dynamic`        | `ocr-tesseract-dynamic`     |
+| `bundle-tessdata-eng`      | `ocr-tesseract-bundled-eng` |
+| `candle-ocr`               | `ocr-candle`                |
+| `candle-trocr`             | `ocr-candle-trocr`          |
+| `candle-paddleocr-vl`      | `ocr-candle-paddleocr-vl`   |
+| `candle-glm-ocr`           | `ocr-candle-glm`            |
+| `candle-deepseek-ocr`      | `ocr-candle-deepseek`       |
+| `candle-vlm-ocr`           | `ocr-candle-vlm`            |
+| `candle-cuda`              | `ocr-candle-cuda`           |
+| `candle-metal`             | `ocr-candle-metal`          |
+| `candle-accelerate`        | `ocr-candle-accelerate`     |
+| `candle-mkl`               | `ocr-candle-mkl`            |
+| `layout-tract`             | `layout-detection-tract`    |
+| `layout-types`             | `layout-detection-types`    |
 
 ## Removed items
 

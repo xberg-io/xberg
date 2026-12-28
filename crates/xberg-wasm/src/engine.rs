@@ -406,13 +406,13 @@ pub fn detect_orientation(image_bytes: Vec<u8>, model_bytes: Vec<u8>) -> Result<
 /// Construction verifies and compiles caller-fetched CRAFT and Gen2 recognizer
 /// models. Create and retain this object inside a Web Worker; `ocr` is
 /// synchronous and CPU-intensive by design.
-#[cfg(feature = "sceptre-wasm")]
+#[cfg(feature = "ocr-sceptre-wasm")]
 #[wasm_bindgen]
 pub struct SceptreOcrEngine {
     inner: xberg::sceptre_wasm::SceptreWasmEngine,
 }
 
-#[cfg(feature = "sceptre-wasm")]
+#[cfg(feature = "ocr-sceptre-wasm")]
 #[wasm_bindgen]
 impl SceptreOcrEngine {
     /// Create and warm a reader for one Sceptre Gen2 model group.
@@ -919,7 +919,7 @@ mod tests {
         assert_eq!(json(&model.detect(image).expect("second call")), expected);
     }
 
-    #[cfg(feature = "sceptre-wasm")]
+    #[cfg(feature = "ocr-sceptre-wasm")]
     #[wasm_bindgen_test]
     fn sceptre_rejects_non_gen2_group_before_model_loading() {
         let result = SceptreOcrEngine::new(vec![0_u8; 8], vec![0_u8; 8], "arabic".to_string(), JsValue::UNDEFINED);

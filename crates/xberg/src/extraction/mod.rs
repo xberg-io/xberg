@@ -18,7 +18,7 @@ pub(crate) mod grid_flatten;
     feature = "image-encode",
     feature = "qr-codes",
     feature = "layout-detection",
-    feature = "layout-tract",
+    feature = "layout-detection-tract",
     feature = "auto-rotate",
     feature = "auto-rotate-tract",
     feature = "captioning-onnx"
@@ -29,11 +29,11 @@ pub mod image_kind;
 // `candle_ocr::ocr_result` is, so a build with none of them has no dead code. ~keep
 #[cfg(any(
     all(feature = "liter-llm", not(target_arch = "wasm32")),
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        any(feature = "ocr-candle-glm", feature = "ocr-candle-deepseek")
     )
 ))]
 pub(crate) mod ocr_markdown;

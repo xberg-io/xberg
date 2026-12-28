@@ -86,7 +86,7 @@ impl Rect {
 }
 
 pub(super) fn eligible(config: &ExtractionConfig, ocr: &OcrConfig, mime_type: &str) -> bool {
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     if config.layout.is_some() {
         return false;
     }

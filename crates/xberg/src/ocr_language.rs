@@ -41,7 +41,7 @@ pub(crate) struct OcrLanguage {
     pub(crate) tesseract: Option<&'static str>,
     aliases: &'static [&'static str],
     /// Empty when the scripts of the language are not judged.
-    #[cfg_attr(not(feature = "candle-ocr"), allow(dead_code))]
+    #[cfg_attr(not(feature = "ocr-candle"), allow(dead_code))]
     pub(crate) scripts: &'static [Script],
     /// PaddleOCR language code.
     pub(crate) paddle: Option<&'static str>,
@@ -373,10 +373,10 @@ pub(crate) fn lookup(name: &str) -> Option<&'static OcrLanguage> {
     feature = "ocr-wasm",
     feature = "ocr-pipeline",
     paddle_ocr,
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr", feature = "liter-llm")
+        any(feature = "ocr-candle-glm", feature = "ocr-candle-deepseek", feature = "liter-llm")
     )
 ))]
 pub(crate) fn tesseract_name(name: &str) -> &str {

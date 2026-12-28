@@ -173,7 +173,7 @@ fn assert_tables(document: &ExtractedDocument, expected: &[Vec<Vec<String>>], fr
     );
 }
 
-#[cfg(feature = "paddle-ocr-ort")]
+#[cfg(feature = "ocr-paddle-ort")]
 fn assert_detached_upright_structure(document: &ExtractedDocument) {
     let structure = serde_json::to_value(document.document.as_ref().expect("requested structure")).unwrap();
     let nodes = structure["nodes"].as_array().unwrap();
@@ -209,7 +209,7 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
     assert_eq!(expected.iter().map(Vec::len).collect::<Vec<_>>(), [20, 20]);
     let upright = include_bytes!("fixtures/ocr/multitable_orientation_2497/two-tables-0.pdf");
     assert_tables(&extract(upright, None).await, &expected, (612.48, 792.));
-    #[cfg(feature = "paddle-ocr-ort")]
+    #[cfg(feature = "ocr-paddle-ort")]
     {
         let structured = extract_with_structure(upright, None, true).await;
         assert_tables(&structured, &expected, (612.48, 792.));

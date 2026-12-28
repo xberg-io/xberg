@@ -214,7 +214,7 @@ if ! {
   # ~keep .github/workflows/ci-rust.yaml, which uses the same feature set selected
   # ~keep below (including the aarch64 substitution) so it reuses these artifacts.
   echo "=== cargo test -p xberg --features full ==="
-  # `full` now includes candle-vlm-ocr; candle's gemm-f16 matmul backend carries
+  # `full` now includes ocr-candle-vlm; candle's gemm-f16 matmul backend carries
   # aarch64 inline asm requiring the fullfp16 target feature, which this runner's
   # rustc baseline lacks ("instruction requires: fullfp16"). On Linux aarch64 test
   # `full-no-candle` (== full minus candle) so the crate still covers

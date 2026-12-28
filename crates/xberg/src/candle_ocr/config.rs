@@ -1,9 +1,9 @@
 #[cfg(any(
     test,
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
-    feature = "candle-glm-ocr",
-    feature = "candle-deepseek-ocr"
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
+    feature = "ocr-candle-glm",
+    feature = "ocr-candle-deepseek"
 ))]
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -12,10 +12,10 @@ use xberg_candle_ocr::DevicePreference;
 
 #[cfg(any(
     test,
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
-    feature = "candle-glm-ocr",
-    feature = "candle-deepseek-ocr"
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
+    feature = "ocr-candle-glm",
+    feature = "ocr-candle-deepseek"
 ))]
 use crate::XbergError;
 
@@ -210,10 +210,10 @@ pub struct DeepseekOcrBackendOptions {
 
 #[cfg(any(
     test,
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
-    feature = "candle-glm-ocr",
-    feature = "candle-deepseek-ocr"
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
+    feature = "ocr-candle-glm",
+    feature = "ocr-candle-deepseek"
 ))]
 pub(crate) fn parse_backend_options<T>(value: Option<&serde_json::Value>, backend_name: &str) -> crate::Result<T>
 where
@@ -242,10 +242,10 @@ where
 
 #[cfg(any(
     test,
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
-    feature = "candle-glm-ocr",
-    feature = "candle-deepseek-ocr"
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
+    feature = "ocr-candle-glm",
+    feature = "ocr-candle-deepseek"
 ))]
 pub(crate) fn validate_optional_non_empty(
     value: Option<&str>,

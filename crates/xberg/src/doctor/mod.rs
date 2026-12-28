@@ -24,10 +24,10 @@ mod writable;
 pub use cache::{CleanOutcome, clean_obsolete};
 #[cfg(any(
     sceptre_ocr,
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
-    feature = "candle-glm-ocr",
-    feature = "candle-deepseek-ocr"
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
+    feature = "ocr-candle-glm",
+    feature = "ocr-candle-deepseek"
 ))]
 pub(crate) use models::ocr_backend_check;
 

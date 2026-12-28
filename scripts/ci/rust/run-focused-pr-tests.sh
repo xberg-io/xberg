@@ -5,8 +5,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 source scripts/ci/rust/verify-layout-models.sh
 suite="${1:?expected pdf-ocr, pdf-sparse-paddle, office-pages, api-jobs, pdf-table-paint, pdf-direct-rgb-budget, pdf-regression-pages or pdf-regression-pages-ocr}"
 case "$suite" in
-pdf-ocr) features="pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng,layout-types" ;;
-pdf-sparse-paddle) features="pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng,layout-types,paddle-ocr-tract" ;;
+pdf-ocr) features="pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng,layout-detection-types" ;;
+pdf-sparse-paddle) features="pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng,layout-detection-types,ocr-paddle-tract" ;;
 office-pages) features="office,excel,tokio-runtime" ;;
 api-jobs) features="api,tokio-runtime" ;;
 pdf-table-paint) features="pdf,layout-detection" ;;

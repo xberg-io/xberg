@@ -294,13 +294,13 @@ heic = ["dep:heifer", "dep:image", "dep:nom-exif", "image-encode"]
 # xberg-libwpd. Native C++ dependency (vendors boost).
 wordperfect = ["dep:xberg-libwpd"]
 # Candle-based VLM OCR backends. Pure-Rust transformer inference via candle —
-# no ORT, no native binaries. Compatible with `ort-bundled` / `paddle-ocr`;
+# no ORT, no native binaries. Compatible with `ort-bundled` / `ocr-paddle`;
 # multiple OCR backends can be registered side-by-side.
 #
 # Per-model sub-features live in xberg-candle-ocr; enable them via
-# `--features candle-ocr,xberg-candle-ocr/trocr` or by depending on
+# `--features ocr-candle,xberg-candle-ocr/trocr` or by depending on
 # xberg-candle-ocr directly with the sub-feature.
-candle-ocr = [
+ocr-candle = [
     "dep:xberg-candle-ocr",
     "dep:image",
     "dep:hf-hub",
@@ -311,38 +311,38 @@ candle-ocr = [
     "ocr-pipeline",
     "tokio-runtime",
 ]
-# TrOCR backend: aggregate feature enabling candle-ocr with trocr sub-feature
-candle-trocr = ["candle-ocr", "xberg-candle-ocr/trocr"]
-# PaddleOCR-VL backend: aggregate feature enabling candle-ocr with paddleocr-vl sub-feature
-candle-paddleocr-vl = ["candle-ocr", "xberg-candle-ocr/paddleocr-vl"]
-# GLM-OCR backend: aggregate feature enabling candle-ocr with glm-ocr sub-feature; requires layout-detection for paired dispatch
-candle-glm-ocr = ["candle-ocr", "xberg-candle-ocr/glm-ocr", "layout-detection"]
-# DeepSeek-OCR backend: aggregate feature enabling candle-ocr with deepseek-ocr sub-feature
-candle-deepseek-ocr = ["candle-ocr", "xberg-candle-ocr/deepseek-ocr"]
+# TrOCR backend: aggregate feature enabling ocr-candle with trocr sub-feature
+ocr-candle-trocr = ["ocr-candle", "xberg-candle-ocr/trocr"]
+# PaddleOCR-VL backend: aggregate feature enabling ocr-candle with paddleocr-vl sub-feature
+ocr-candle-paddleocr-vl = ["ocr-candle", "xberg-candle-ocr/paddleocr-vl"]
+# GLM-OCR backend: aggregate feature enabling ocr-candle with glm-ocr sub-feature; requires layout-detection for paired dispatch
+ocr-candle-glm = ["ocr-candle", "xberg-candle-ocr/glm-ocr", "layout-detection"]
+# DeepSeek-OCR backend: aggregate feature enabling ocr-candle with deepseek-ocr sub-feature
+ocr-candle-deepseek = ["ocr-candle", "xberg-candle-ocr/deepseek-ocr"]
 # Umbrella aggregate for all candle VLM OCR backends. Included in `full` + `windows-target`
 # (and the xberg-cli default) so published packages ship these backends and `ocr.backend =
 # "candle-*"` resolves without a source rebuild. Excluded from `formats` (OCR, not a format),
 # `wasm-target` (no candle on wasm — the dep is cfg(not(wasm32))), and `android-target` (lean
 # mobile surface). candle-core is default-features=false so CPU candle links on every native target.
-candle-vlm-ocr = [
-    "candle-deepseek-ocr",
-    "candle-paddleocr-vl",
-    "candle-glm-ocr",
-    "candle-trocr",
+ocr-candle-vlm = [
+    "ocr-candle-deepseek",
+    "ocr-candle-paddleocr-vl",
+    "ocr-candle-glm",
+    "ocr-candle-trocr",
 ]
-# Candle GPU acceleration pass-throughs. Enable alongside any candle-* backend
+# Candle GPU acceleration pass-throughs. Enable alongside an ocr-candle-* model feature
 # to compile the corresponding candle backend (CUDA / Metal / Accelerate /
 # MKL) — CPU decode of the larger VLM backends is impractically slow.
-candle-cuda = ["candle-ocr", "xberg-candle-ocr/cuda"]
-candle-metal = ["candle-ocr", "xberg-candle-ocr/metal"]
-candle-accelerate = ["candle-ocr", "xberg-candle-ocr/accelerate"]
-candle-mkl = ["candle-ocr", "xberg-candle-ocr/mkl"]
+ocr-candle-cuda = ["ocr-candle", "xberg-candle-ocr/cuda"]
+ocr-candle-metal = ["ocr-candle", "xberg-candle-ocr/metal"]
+ocr-candle-accelerate = ["ocr-candle", "xberg-candle-ocr/accelerate"]
+ocr-candle-mkl = ["ocr-candle", "xberg-candle-ocr/mkl"]
 # PaddleOCR keeps its historical feature as the zero-config native ORT mode. The
 # explicit engine features also support native parity benchmarks and mobile tract. ~keep
-paddle-ocr = ["paddle-ocr-ort"]
+ocr-paddle = ["ocr-paddle-ort"]
 # PaddleOCR via ONNX Runtime
 # Requires 'ocr' feature for shared conversion utilities and table reconstruction
-paddle-ocr-ort = [
+ocr-paddle-ort = [
     "dep:xberg-paddle-ocr",
     "xberg-paddle-ocr/ort",
     "dep:sha2",
@@ -358,14 +358,14 @@ paddle-ocr-ort = [
     "ocr",
     "auto-rotate",
 ]
-# paddle-ocr-tract: no-ORT sibling of `paddle-ocr` (issue #1275/#1354). Runs the PaddleOCR
+# ocr-paddle-tract: no-ORT sibling of `ocr-paddle` (issue #1275/#1354). Runs the PaddleOCR
 # detection/classification/recognition models through the pure-Rust `tract` engine instead
 # of ONNX Runtime, so it builds on no-ORT targets (Android x86_64 emulator). DBNet detection
 # requires a fixed-size canvas under tract (symbolic H/W fails Resize/Concat shape unification)
 # — see crate::paddle_ocr::backend and issue #1354 for the padding follow-up needed in
-# xberg-paddle-ocr. Deliberately omits `dep:ort`. `paddle-ocr-ort` stays the native default —
+# xberg-paddle-ocr. Deliberately omits `dep:ort`. `ocr-paddle-ort` stays the native default —
 # never enable both in one build.
-paddle-ocr-tract = [
+ocr-paddle-tract = [
     "dep:xberg-paddle-ocr",
     "xberg-paddle-ocr/tract",
     "dep:sha2",
@@ -384,8 +384,8 @@ paddle-ocr-tract = [
 # Sceptre keeps its historical feature as the zero-config native ORT mode. The
 # explicit engine features also support native parity benchmarks and mobile tract.
 # The direct ORT dependency shares the loader with Sceptre and the macOS CoreML table. ~keep
-sceptre-ocr = ["sceptre-ocr-ort"]
-sceptre-ocr-ort = [
+ocr-sceptre = ["ocr-sceptre-ort"]
+ocr-sceptre-ort = [
     "dep:sceptre",
     "dep:ort",
     "sceptre/ort-bundled",
@@ -393,8 +393,8 @@ sceptre-ocr-ort = [
     "ocr-pipeline",
     "tokio-runtime",
 ]
-sceptre-ocr-tract = ["dep:sceptre", "sceptre/tract", "sceptre/download", "ocr-pipeline", "tokio-runtime"]
-# sceptre-ocr-candle: hand-written CRAFT/CRNN networks over candle's native tensors
+ocr-sceptre-tract = ["dep:sceptre", "sceptre/tract", "sceptre/download", "ocr-pipeline", "tokio-runtime"]
+# ocr-sceptre-candle: hand-written CRAFT/CRNN networks over candle's native tensors
 # (sceptre 0.6.0, see crates.io/sceptre `src/inference/candle/`). Unlike `ort`/`tract`
 # this backend does not interpret an ONNX graph — it reads the same ONNX files for
 # their trained weights only (via sceptre's vendored `prost` decoder) and runs a
@@ -402,23 +402,23 @@ sceptre-ocr-tract = ["dep:sceptre", "sceptre/tract", "sceptre/download", "ocr-pi
 # needed here; `sceptre/download` (HF hub resolution) already covers it.
 # CPU-only by default, matching every other candle dependency in this Cargo.toml
 # (candle-core is `default-features = false`); GPU is opt-in via the two variants
-# below. Additive with `sceptre-ocr-ort` / `sceptre-ocr-tract` — sceptre's own
+# below. Additive with `ocr-sceptre-ort` / `ocr-sceptre-tract` — sceptre's own
 # `inference::load_backend` seam compiles all three side by side with no conflict.
-# Deliberately NOT named `candle-metal`/`candle-cuda`: those top-level feature names
-# already belong to the unrelated `xberg-candle-ocr` VLM backend (see `candle-vlm-ocr`
-# above); the `sceptre-ocr-` prefix keeps the two candle integrations distinct.
-sceptre-ocr-candle = ["dep:sceptre", "sceptre/candle", "sceptre/download", "ocr-pipeline", "tokio-runtime"]
-# Opt-in Apple Metal acceleration for the sceptre candle backend (sceptre's own
-# `candle-metal` feature, forwarded to `candle-core?/metal` / `candle-nn?/metal`).
+# Deliberately NOT named `ocr-candle-metal`/`ocr-candle-cuda`: those top-level feature names
+# already belong to the unrelated `xberg-candle-ocr` VLM backend (see `ocr-candle-vlm`
+# above); the `ocr-sceptre-` prefix keeps the two candle integrations distinct.
+ocr-sceptre-candle = ["dep:sceptre", "sceptre/candle", "sceptre/download", "ocr-pipeline", "tokio-runtime"]
+# Opt-in Apple Metal acceleration for the sceptre candle backend. Sceptre
+# forwards `sceptre/candle-metal` to `candle-core?/metal` / `candle-nn?/metal`.
 # UNTESTED: no CI leg builds or runs this combination yet.
-sceptre-ocr-candle-metal = ["sceptre-ocr-candle", "sceptre/candle-metal"]
-# Opt-in NVIDIA CUDA acceleration for the sceptre candle backend (sceptre's own
-# `candle-cuda` feature, forwarded to `candle-core?/cuda` / `candle-nn?/cuda`).
+ocr-sceptre-candle-metal = ["ocr-sceptre-candle", "sceptre/candle-metal"]
+# Opt-in NVIDIA CUDA acceleration for the sceptre candle backend. Sceptre
+# forwards `sceptre/candle-cuda` to `candle-core?/cuda` / `candle-nn?/cuda`.
 # UNTESTED: no CI leg builds or runs this combination yet.
-sceptre-ocr-candle-cuda = ["sceptre-ocr-candle", "sceptre/candle-cuda"]
+ocr-sceptre-candle-cuda = ["ocr-sceptre-candle", "sceptre/candle-cuda"]
 # Opt-in browser engine used by the separate worker-backed WASM build. It
 # intentionally omits the async OCR registry and default `wasm-target`. ~keep
-sceptre-wasm = ["dep:sceptre", "sceptre/tract", "image-encode"]
+ocr-sceptre-wasm = ["dep:sceptre", "sceptre/tract", "image-encode"]
 # Dev default: downloads the pyke prebuilt ONNX Runtime (needs glibc >= 2.38 to run).
 # Release links Microsoft's runtime instead (system strategy) — see publish.yaml (#1284).
 ort-bundled = ["ort?/download-binaries", "ort?/tls-rustls", "xberg-gliner?/ort-bundled"]
@@ -461,7 +461,7 @@ auto-rotate = [
     "ort-bundled",
 ]
 layout-detection = [
-    "layout-types",
+    "layout-detection-types",
     "dep:fast_image_resize",
     "dep:fs2",
     "dep:ort",
@@ -475,9 +475,9 @@ layout-detection = [
 ]
 # LaTeX recognition for layout-detected formula regions (RapidLaTeXOCR ONNX,
 # MIT). ORT-dependent: excluded from `full`, `formats`, and every no-ORT
-# target, like `candle-vlm-ocr`. Opt in explicitly.
+# target, like `ocr-candle-vlm`. Opt in explicitly.
 formula-recognition = ["layout-detection", "ocr-pipeline", "dep:tokenizers", "dep:ureq"]
-# layout-tract: no-ORT sibling of `layout-detection` (issue #1275, Phase 5). Runs RT-DETR
+# layout-detection-tract: no-ORT sibling of `layout-detection` (issue #1275, Phase 5). Runs RT-DETR
 # layout detection and the PP-LCNet table (wired/wireless) classifier through the pure-Rust
 # `tract` engine instead of ONNX Runtime, so it builds on no-ORT targets (Android x86_64
 # emulator). Table STRUCTURE recognition (TATR, SLANeXT) and PP-DocLayout-V3 stay ORT-only —
@@ -486,8 +486,8 @@ formula-recognition = ["layout-detection", "ocr-pipeline", "dep:tokenizers", "de
 # `LayoutEngine::from_config` returns a clear `LayoutError` for those instead of panicking.
 # Deliberately omits `dep:ort`/`ort-bundled`. `layout-detection` (ORT) stays the native
 # default — never enable both in one build.
-layout-tract = [
-    "layout-types",
+layout-detection-tract = [
+    "layout-detection-types",
     "tract",
     "dep:fast_image_resize",
     "dep:fs2",
@@ -527,15 +527,15 @@ auto-rotate-tract = [
 # picks tract only when `ort` is absent (see build.rs `inference_ort`).
 tract = ["dep:tract-onnx", "dep:ndarray"]
 language-detection = ["dep:whatlang"]
-# layout-types: pure-Rust layout struct definitions — no ORT dependency.
+# layout-detection-types: pure-Rust layout struct definitions — no ORT dependency.
 # Included by layout-detection; also usable standalone on WASM/Android targets.
-layout-types = []
+layout-detection-types = []
 # auto-rotate-types: pure-Rust OrientationResult struct — no ORT dependency.
 # Included by auto-rotate; also usable standalone on WASM/Android targets.
 auto-rotate-types = []
 
 # Transcription (audio/video speech-to-text via Whisper ONNX + ORT).
-# Matches the exact pattern of embeddings / layout-detection / paddle-ocr:
+# Matches the exact pattern of embeddings / layout-detection / ocr-paddle:
 # - transcription-types: pure config structs only (WASM/Android safe, no ORT)
 # - transcription: full inference (ORT + hf-hub + symphonia decode). Zero impact when off.
 # Excluded from no-ort-target, wasm-target, android-target (x86_64 emulator) exactly like other ORT ML.
@@ -666,9 +666,9 @@ diff = ["dep:similar"]
 ner-candle-backend = ["ner", "dep:xberg-gliner", "dep:lru", "xberg-gliner/candle"]
 # Needs the multi-threaded runtime: `CandleBackend::detect` uses `block_in_place`.
 ner-candle = ["ner-candle-backend", "tokio-runtime"]
-# The sibling that does not pull `tokio-runtime` in, mirroring `layout-tract` /
+# The sibling that does not pull `tokio-runtime` in, mirroring `layout-detection-tract` /
 # `auto-rotate-tract`. This is about what the feature requires, not what ends up in the
-# build — `layout-tract` already enables `tokio-runtime` inside `wasm-target`. Builds
+# build — `layout-detection-tract` already enables `tokio-runtime` inside `wasm-target`. Builds
 # natively too, for callers wanting candle NER without a runtime dependency.
 ner-candle-wasm = ["ner-candle-backend"]
 ner = [] # NER result types only; safe on every target.
@@ -818,7 +818,7 @@ no-ort-target = [
     "reranker-presets",
     "sparse-embedding-presets",
     "late-interaction-presets",
-    "layout-types",
+    "layout-detection-types",
     "auto-rotate-types",
     "ner",
     "presets",
@@ -831,7 +831,7 @@ no-ort-target = [
     "transcription-types",
 ]
 # wasm-target: no-ort-target plus WASM-specific overrides (excel-wasm, ocr-wasm),
-# plus the pure-Rust `layout-tract` (RT-DETR + table classifier) and `auto-rotate-tract`
+# plus the pure-Rust `layout-detection-tract` (RT-DETR + table classifier) and `auto-rotate-tract`
 # (PP-LCNet document orientation) capabilities (issue #1275, Workstream A). Both run through
 # the tract engine, so no `dep:ort` is pulled in. Unlike the native/Android variants of these
 # features, WASM never resolves weights via `hf-hub`/`reqwest` (both native-only, wasm-incompatible
@@ -843,7 +843,7 @@ no-ort-target = [
 # `doc_orientation::detector::{with_acceleration, resolve_cache_dir}` are `not(target_arch =
 # "wasm32")`-gated so they simply do not compile on this target; only the engine-neutral,
 # bytes-based constructors do. Table STRUCTURE recognition (TATR, SLANeXT) and PP-DocLayout-V3
-# stay ORT-only and are therefore unavailable here too (see the `layout-tract` feature doc above).
+# stay ORT-only and are therefore unavailable here too (see the `layout-detection-tract` feature doc above).
 # NOTE: tree-sitter is intentionally EXCLUDED from wasm-target. The statically
 # linked tree-sitter grammar pack (426 languages) pushed the browser wasm binary
 # past ~100 MB, over jsDelivr's 50 MB per-file limit, which broke the live demo
@@ -853,7 +853,7 @@ wasm-target = [
     "no-ort-target",
     "excel-wasm",
     "ocr-wasm",
-    "layout-tract",
+    "layout-detection-tract",
     "auto-rotate-tract",
     "ner-candle-wasm",
     # unhwp gates its own `zip` dep to a deflate-only, lzma-free build under
@@ -867,19 +867,19 @@ wasm-target = [
 # Excludes ORT-dependent ML (embeddings, reranker, transcription); document orientation
 # is provided by the pure-Rust `auto-rotate-tract` (tract) variant instead of the
 # ORT-backed `auto-rotate`, layout detection (RT-DETR + table classifier only — table
-# structure recognition stays ORT-only, see `layout-tract`) by the pure-Rust
-# `layout-tract` variant instead of the ORT-backed `layout-detection`, and PaddleOCR
-# by the pure-Rust `paddle-ocr-tract` variant instead of the ORT-backed `paddle-ocr`.
+# structure recognition stays ORT-only, see `layout-detection-tract`) by the pure-Rust
+# `layout-detection-tract` variant instead of the ORT-backed `layout-detection`, and PaddleOCR
+# by the pure-Rust `ocr-paddle-tract` variant instead of the ORT-backed `ocr-paddle`.
 android-target = [
     "no-ort-target",
     "sqlite",
     "excel",
     "tree-sitter",
     "ocr",
-    "sceptre-ocr-tract",
+    "ocr-sceptre-tract",
     "auto-rotate-tract",
-    "layout-tract",
-    "paddle-ocr-tract",
+    "layout-detection-tract",
+    "ocr-paddle-tract",
     "api",
     "mcp",
     "liter-llm",
@@ -957,16 +957,16 @@ windows-target = [
     "stopwords",
     # ORT-dependent ML features. Each implies its corresponding *-types /
     # *-presets marker feature, so the standalone type-only entries that used
-    # to sit here (auto-rotate-types, layout-types, embedding-presets,
+    # to sit here (auto-rotate-types, layout-detection-types, embedding-presets,
     # reranker-presets, transcription-types) are now redundant and have been
     # folded into the full features below.
     "auto-rotate",
     "layout-detection",
-    "paddle-ocr",
-    "sceptre-ocr",
+    "ocr-paddle",
+    "ocr-sceptre",
     # Candle VLM OCR backends. candle-core is default-features=false with GPU strictly opt-in, so
     # CPU candle links cleanly on Windows MSVC (no cudarc/metal-kernels). Parity with other platforms.
-    "candle-vlm-ocr",
+    "ocr-candle-vlm",
     "embeddings",
     # static-embeddings = [embedding-presets, tokio-runtime, dep:xberg-model2vec, dep:tokenizers,
     # dep:hf-hub, dep:reqwest, dep:sha2, dep:fs2]: embedding-presets/tokio-runtime/hf-hub/
@@ -1071,12 +1071,12 @@ windows-target = [
 # consumer calls an ORT-backed API, on every machine that installs the
 # gem. So this variant drops the ORT-dependent leaves entirely instead,
 # keeping each leaf's pure-Rust *-types / *-presets marker feature
-# (auto-rotate-types, layout-types, embedding-presets, reranker-presets,
+# (auto-rotate-types, layout-detection-types, embedding-presets, reranker-presets,
 # sparse-embedding-presets, late-interaction-presets, transcription-types) so the generated bindings that reference those
-# public types unconditionally still compile. `candle-vlm-ocr` is also
+# public types unconditionally still compile. `ocr-candle-vlm` is also
 # dropped even though it is itself ORT-free: its `candle-glm-ocr`
 # sub-feature requires `layout-detection` for paired dispatch, reintroducing
-# the same `dep:ort`/`ort-bundled` chain. `sceptre-ocr` has no *-types-only
+# the same `dep:ort`/`ort-bundled` chain. `ocr-sceptre` has no *-types-only
 # sibling, so it is dropped outright rather than partially substituted.
 # Everything else mirrors `windows-target` 1:1 — see its per-item comments
 # above for the individual pure-Rust-on-Windows rationale. ~keep
@@ -1099,7 +1099,7 @@ windows-gnu-target = [
     "archives",
     "stopwords",
     "auto-rotate-types",
-    "layout-types",
+    "layout-detection-types",
     "embedding-presets",
     # static-embeddings = [embedding-presets, tokio-runtime, dep:xberg-model2vec,
     # dep:tokenizers, dep:hf-hub, dep:reqwest, dep:sha2, dep:fs2]: no `dep:ort`/`onnx-runtime`, so unlike `reranker` /
@@ -1153,7 +1153,7 @@ windows-gnu-target = [
     "heic",
 ]
 # Mobile deployment preset — formats + analysis + Tesseract OCR + code intelligence + API types.
-# Excludes ORT-dependent features (paddle-ocr, layout-detection, embeddings, reranker,
+# Excludes ORT-dependent features (ocr-paddle, layout-detection, embeddings, reranker,
 # auto-rotate, transcription)
 # and server transport infrastructure (mcp, otel, liter-llm).
 mobile = ["formats", "analysis", "ocr", "tree-sitter", "api-types", "tokio-runtime"]
@@ -1192,10 +1192,10 @@ analysis = [
 services = ["api", "mcp", "otel"]
 # Everything — all formats, analysis, services, OCR, ML, and code intelligence.
 # Candle pure-Rust VLM OCR backends (TrOCR, PaddleOCR-VL, GLM-OCR, DeepSeek-OCR) run CPU inference
-# (candle-core is default-features=false; GPU is opt-in via candle-cuda/metal/mkl/accelerate), so
+# (candle-core is default-features=false; GPU is opt-in via ocr-candle-cuda/metal/mkl/accelerate), so
 # published packages ship them and `ocr.backend = "candle-glm-ocr"` (etc.) works without a source
 # rebuild.
-full = ["full-no-candle", "candle-vlm-ocr"]
+full = ["full-no-candle", "ocr-candle-vlm"]
 # `full` without candle: it feeds the cross-compiled Swift-bundle target, and candle stays off the
 # Swift binding (and out of that CI cross-build).
 full-no-candle = [
@@ -1204,8 +1204,8 @@ full-no-candle = [
     "services",
     "url-ingestion",
     "ocr",
-    "paddle-ocr",
-    "sceptre-ocr",
+    "ocr-paddle",
+    "ocr-sceptre",
     "layout-detection",
     "embeddings",
     "static-embeddings",
@@ -1242,8 +1242,8 @@ server = [
     "services",
     "url-ingestion",
     "ocr",
-    "paddle-ocr",
-    "sceptre-ocr",
+    "ocr-paddle",
+    "ocr-sceptre",
     "layout-detection",
 ]
 # CLI-only features (thin gate for xberg-cli).
@@ -1528,12 +1528,12 @@ tokenizers = { version = "0.23", default-features = false, features = ["fancy-re
 # Candle-based VLM OCR backends - pure-Rust transformer inference, not on WASM yet.
 # candle-core is pinned default-features=false (workspace Cargo.toml), so it links NO GPU deps
 # by default — CPU inference links cleanly on every native target (Linux/macOS/Windows), which is
-# why `candle-vlm-ocr` is safe in `full`/`windows-target`. GPU acceleration (cudarc / metal) is
-# strictly opt-in via candle-cuda/metal/mkl/accelerate and must be enabled with platform awareness.
+# why `ocr-candle-vlm` is safe in `full`/`windows-target`. GPU acceleration (cudarc / metal) is
+# strictly opt-in via ocr-candle-cuda/metal/mkl/accelerate and must be enabled with platform awareness.
 # CI uses `--features full` which keeps GPU accel off.
 xberg-candle-ocr = { path = "../xberg-candle-ocr", version = "2.0.0-rc.1", optional = true }
 # PaddleOCR via ONNX Runtime or tract (vendored from paddle-ocr-rs). The backend is selected
-# by the enabling feature (`paddle-ocr-ort` / `paddle-ocr-tract`), never by a default.
+# by the enabling feature (`ocr-paddle-ort` / `ocr-paddle-tract`), never by a default.
 xberg-paddle-ocr = { path = "../xberg-paddle-ocr", version = "2.0.0-rc.1", optional = true, default-features = false }
 
 # Desktop / server hosts (Linux + macOS, NOT Android): xberg's direct `ureq` client uses
@@ -1577,7 +1577,7 @@ windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storag
 # Candle-based VLM OCR backends - pure-Rust transformer inference, not on WASM yet.
 xberg-candle-ocr = { path = "../xberg-candle-ocr", version = "2.0.0-rc.1", optional = true }
 # PaddleOCR via ONNX Runtime or tract (vendored from paddle-ocr-rs). The backend is selected
-# by the enabling feature (`paddle-ocr-ort` / `paddle-ocr-tract`), never by a default.
+# by the enabling feature (`ocr-paddle-ort` / `ocr-paddle-tract`), never by a default.
 xberg-paddle-ocr = { path = "../xberg-paddle-ocr", version = "2.0.0-rc.1", optional = true, default-features = false }
 
 # tokio OS features (every native target, including Android and Windows): `process`, `fs`, and
@@ -1596,7 +1596,7 @@ tokio = { workspace = true, optional = true, features = ["process", "fs", "rt-mu
 zstd = { version = "0.14", optional = true }
 
 # hf-hub 1.0 (every native target, including Android and Windows): the single declaration for
-# all model downloads — ORT-backed features (embeddings, layout-detection, paddle-ocr, ...) plus
+# all model downloads — ORT-backed features (embeddings, layout-detection, ocr-paddle, ...) plus
 # `static_engine::download`'s direct use for the `lightweight` preset. 1.0 dropped the ureq
 # backend for its own reqwest/rustls (aws-lc-rs) stack, so TLS is target-independent and no
 # per-OS split is needed. `blocking` provides the sync API (`HFClientSync`) over an internal

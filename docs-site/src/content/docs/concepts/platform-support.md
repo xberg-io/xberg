@@ -50,7 +50,7 @@ Legend: ✅ prebuilt shipped · ❌ not shipped · — not applicable
    RT-DETR layout detection, the wired/wireless table classifier, PaddleOCR, and document-orientation
    detection run on both ABIs through the pure-Rust `tract` engine (see note 8) instead of ORT.
 7. **WASM** is a single `wasm32` artifact, portable across any WASM runtime (browser and Node). It uses
-   the `wasm-target` feature set (`ocr-wasm`, `excel-wasm`, `layout-tract`, `auto-rotate-tract`,
+   the `wasm-target` feature set (`ocr-wasm`, `excel-wasm`, `layout-detection-tract`, `auto-rotate-tract`,
    `ner-candle-wasm`; no native ORT). Tree-sitter code intelligence is **excluded**: the 426-language
    grammar pack pushes the `.wasm` past the 50 MB per-file limit of public CDNs (jsDelivr), so source
    files extract as text but are not parsed. Layout detection and document-orientation run through the
@@ -64,7 +64,7 @@ Legend: ✅ prebuilt shipped · ❌ not shipped · — not applicable
    detects page orientation and layout for the first time) and for `wasm-target`: the WASM build exposes
    `detectLayout` / `detectOrientation`, which take the `.onnx` weights as streamed bytes (the JS host
    fetches them and hands them to the seam). PaddleOCR runs on
-   `tract` too, through `paddle-ocr-tract` in `android-target`. TATR, SLANeXT, and PP-DocLayout-V3/V4 remain ONNX Runtime-only.
+   `tract` too, through `ocr-paddle-tract` in `android-target`. TATR, SLANeXT, and PP-DocLayout-V3/V4 remain ONNX Runtime-only.
 9. **In-browser entity detection.** The WASM build exposes `NerModel`, which runs GLiNER2 named-entity
    recognition entirely inside the page — no server round-trip and no ONNX Runtime, through the
    pure-Rust candle backend (`ner-candle-wasm`, the no-tokio sibling of the native `ner-candle`).

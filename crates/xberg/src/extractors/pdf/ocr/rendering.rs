@@ -1220,7 +1220,7 @@ fn append_xobject_text(
 /// each table twice. ~keep
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 fn xobject_text_outside_tables(result: &crate::types::ExtractedDocument) -> std::borrow::Cow<'_, str> {
-    #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "liter-llm", feature = "candle-ocr"))]
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "liter-llm", feature = "ocr-candle"))]
     if !result.tables.is_empty()
         && let Some(document) = result.ocr_internal_document.as_ref()
     {
@@ -1233,13 +1233,13 @@ fn xobject_text_outside_tables(result: &crate::types::ExtractedDocument) -> std:
 // ~keep hOCR, PaddleOCR, and Sceptre all emit this internal key, while the hOCR parser module is
 // ~keep unavailable to the `ocr-wasm` feature that also compiles this renderer.
 #[cfg(all(
-    any(feature = "ocr", feature = "ocr-wasm", feature = "liter-llm", feature = "candle-ocr"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "liter-llm", feature = "ocr-candle"),
     feature = "pdf"
 ))]
 const OCR_BLOCK_ID_ATTRIBUTE: &str = "hocr_block_id";
 
 #[cfg(all(
-    any(feature = "ocr", feature = "ocr-wasm", feature = "liter-llm", feature = "candle-ocr"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "liter-llm", feature = "ocr-candle"),
     feature = "pdf"
 ))]
 fn ocr_document_text(document: &crate::types::internal::InternalDocument) -> String {

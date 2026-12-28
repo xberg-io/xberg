@@ -16,7 +16,7 @@ use fast_image_resize::{
 /// the geometry, so a caller never loses output over an unsupported size.
 #[cfg(any(
     feature = "layout-detection",
-    feature = "layout-tract",
+    feature = "layout-detection-tract",
     feature = "auto-rotate",
     feature = "auto-rotate-tract"
 ))]
@@ -44,7 +44,7 @@ pub(crate) fn resize_rgb_triangle(img: &image::RgbImage, new_width: u32, new_hei
 
 #[cfg(any(
     feature = "layout-detection",
-    feature = "layout-tract",
+    feature = "layout-detection-tract",
     feature = "auto-rotate",
     feature = "auto-rotate-tract"
 ))]
@@ -179,7 +179,7 @@ mod tests {
 
     #[cfg(any(
         feature = "layout-detection",
-        feature = "layout-tract",
+        feature = "layout-detection-tract",
         feature = "auto-rotate",
         feature = "auto-rotate-tract"
     ))]
@@ -220,7 +220,7 @@ mod tests {
 
     #[cfg(any(
         feature = "layout-detection",
-        feature = "layout-tract",
+        feature = "layout-detection-tract",
         feature = "auto-rotate",
         feature = "auto-rotate-tract"
     ))]

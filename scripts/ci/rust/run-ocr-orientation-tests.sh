@@ -35,7 +35,7 @@ fi
 
 # Keep the Tract certificate and the Paddle-enabled detached pipeline in separate feature closures.
 direct_features=pdf,ocr,auto-rotate-tract,ocr-tesseract-bundled-eng,tokio-runtime
-paddle_features=pdf,ocr,ocr-pipeline,paddle-ocr-ort,ocr-tesseract-bundled-eng,tokio-runtime
+paddle_features=pdf,ocr,ocr-pipeline,ocr-paddle-ort,ocr-tesseract-bundled-eng,tokio-runtime
 executed=0
 run_exact() {
   local features=$1 test_target=$2 case_name=$3

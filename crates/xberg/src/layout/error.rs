@@ -9,7 +9,7 @@ pub enum LayoutError {
     ///
     /// Only constructible under the ORT-backed `layout-detection` feature (session.rs,
     /// `tatr.rs`, `slanet.rs` are the sole producers); absent under the pure-Rust
-    /// `layout-tract` variant, where seam-based models surface `Inference` instead.
+    /// `layout-detection-tract` variant, where seam-based models surface `Inference` instead.
     #[cfg(feature = "layout-detection")]
     #[error("ORT error: {0}")]
     Ort(#[from] ort::Error),

@@ -14,7 +14,7 @@ pub mod preprocessing;
 #[cfg(any(
     feature = "ocr-pipeline",
     feature = "layout-detection",
-    feature = "layout-tract",
+    feature = "layout-detection-tract",
     feature = "auto-rotate",
     feature = "auto-rotate-tract"
 ))]

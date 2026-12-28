@@ -185,7 +185,7 @@ fn dummy_vlm_config() -> LlmConfig {
     }
 }
 
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 fn config_with_pipeline(pipeline: OcrPipelineConfig) -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
@@ -497,7 +497,7 @@ fn explicit_pipeline_with_discarded_noisy_primary_still_defers_to_vlm() {
     assert!(rendered.contains("CAM-01 CAF-02 CAD-03"), "{rendered}");
 }
 
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 #[test]
 fn explicit_candle_paddleocr_vl_pipeline_stage_runs_on_a_standalone_photo() {
     const CANDLE_BACKEND: &str = "candle-paddleocr-vl";
@@ -541,14 +541,14 @@ fn explicit_candle_paddleocr_vl_pipeline_stage_runs_on_a_standalone_photo() {
     assert!(rendered.contains("CAM-01 CAF-02 CAD-03"), "{rendered}");
 }
 
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 struct MockNamedBackend {
     name: &'static str,
     calls: Arc<AtomicUsize>,
     seen_vlm_configs: Arc<Mutex<Vec<Option<String>>>>,
 }
 
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 impl Plugin for MockNamedBackend {
     fn name(&self) -> &str {
         self.name
@@ -567,7 +567,7 @@ impl Plugin for MockNamedBackend {
     }
 }
 
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 #[async_trait::async_trait]
 impl OcrBackend for MockNamedBackend {
     fn backend_type(&self) -> OcrBackendType {

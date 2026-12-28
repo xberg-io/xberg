@@ -17,7 +17,7 @@ const XBERG_ORT_EP_ENV_VAR: &str = "XBERG_ORT_EP";
 /// wants to report a misspelled value before the first model loads checks it here.
 ///
 /// Available with any of the features for which the build script sets `ort_session_providers`:
-/// `layout-detection`, `embeddings`, `paddle-ocr-ort`, `auto-rotate`, `reranker`, `onnx-runtime`,
+/// `layout-detection`, `embeddings`, `ocr-paddle-ort`, `auto-rotate`, `reranker`, `onnx-runtime`,
 /// `transcription` or `ner-onnx`.
 #[cfg(any(test, ort_session_providers))]
 #[cfg_attr(alef, alef(skip))]
@@ -76,7 +76,7 @@ fn check_execution_provider_override(value: &str) -> Result<(), InvalidProviderO
 
 /// Note how this build obtains ONNX Runtime. A dynamic build loads it in [`ort_environment`],
 /// which every session builder goes through first and which returns the cached load failure.
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 pub(crate) fn ensure_ort_available() {
     #[cfg(all(feature = "ort-bundled", not(feature = "ort-dynamic")))]
     tracing::debug!("ONNX Runtime is linked; skipping system library discovery");
@@ -370,7 +370,7 @@ pub(crate) fn is_explicit_provider_request(
 /// runtime that could not be loaded is therefore carried as [`OrtSessionError::Runtime`] and
 /// must never be converted into an [`ort::Error`]. [`OrtSessionError::Ort`] only ever holds an
 /// error ort produced, which implies the runtime was loaded.
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum OrtSessionError {
     /// The ONNX Runtime library could not be resolved or loaded.
@@ -389,7 +389,7 @@ pub(crate) enum OrtSessionError {
 ///
 /// This is the only way into ort for session builders: it loads the runtime first, so every
 /// later ort call and [`ort::Error`] runs against the resolved library.
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 pub(crate) fn ort_environment() -> Result<&'static ort::environment::Environment, OrtSessionError> {
     static ENVIRONMENT: std::sync::OnceLock<ort::environment::Environment> = std::sync::OnceLock::new();
     static INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -410,7 +410,7 @@ pub(crate) fn ort_environment() -> Result<&'static ort::environment::Environment
     let environment = create_environment()?;
     // Sibling crates adopt it before it is published, so a thread that finds it published never
     // builds one of their sessions ahead of the adoption or its shared-pool flag. ~keep
-    #[cfg(feature = "paddle-ocr-ort")]
+    #[cfg(feature = "ocr-paddle-ort")]
     if !adopt_environment_with(
         &environment,
         xberg_paddle_ocr::adopt_ort_environment,
@@ -430,7 +430,7 @@ pub(crate) fn ort_environment() -> Result<&'static ort::environment::Environment
 }
 
 /// Build the environment with its global thread pool and record the pool's size.
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 fn build_environment() -> Result<ort::environment::Environment, OrtSessionError> {
     let config = shared_thread_pool_config();
     let pool = ort::environment::GlobalThreadPoolOptions::default()
@@ -442,14 +442,14 @@ fn build_environment() -> Result<ort::environment::Environment, OrtSessionError>
     Ok(environment)
 }
 
-#[cfg(all(ort_session_providers, not(feature = "sceptre-ocr-ort")))]
+#[cfg(all(ort_session_providers, not(feature = "ocr-sceptre-ort")))]
 fn create_environment() -> Result<ort::environment::Environment, OrtSessionError> {
     build_environment()
 }
 
 /// Build the environment and hand it to Sceptre. A host that requested Sceptre's environment
 /// first leaves none to build, so xberg takes Sceptre's, which has no shared pool.
-#[cfg(feature = "sceptre-ocr-ort")]
+#[cfg(feature = "ocr-sceptre-ort")]
 fn create_environment() -> Result<ort::environment::Environment, OrtSessionError> {
     match build_environment() {
         Ok(environment) => {
@@ -468,19 +468,19 @@ fn create_environment() -> Result<ort::environment::Environment, OrtSessionError
     }
 }
 
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 /// Intra-op size of the process-wide ONNX Runtime thread pool, or 0 while it is not in use (the
 /// environment is not built yet, or Sceptre built it first).
 static SHARED_POOL_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Size the shared pool takes: `OrtSessionOptions::max_threads` as set when the environment is
 /// built, else the standard thread budget. Floored at 1.
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 fn shared_pool_threads() -> usize {
     crate::inference::options::intra_thread_count(&crate::ort_session_options())
 }
 
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SharedThreadPoolConfig {
     intra_threads: usize,
@@ -488,7 +488,7 @@ struct SharedThreadPoolConfig {
     spin_control: bool,
 }
 
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 fn shared_thread_pool_config() -> SharedThreadPoolConfig {
     SharedThreadPoolConfig {
         intra_threads: shared_pool_threads(),
@@ -509,7 +509,7 @@ pub(crate) fn shared_thread_pool_active() -> bool {
 }
 
 /// Size of the shared pool, or `None` while it is not in use.
-#[cfg(any(ort_session_providers, feature = "sceptre-ocr-ort"))]
+#[cfg(any(ort_session_providers, feature = "ocr-sceptre-ort"))]
 pub(crate) fn shared_thread_pool_size() -> Option<usize> {
     Some(SHARED_POOL_THREADS.load(std::sync::atomic::Ordering::Acquire)).filter(|n| *n != 0)
 }
@@ -537,7 +537,7 @@ pub(crate) fn session_threads_key(thread_budget: usize) -> usize {
     not(any(
         feature = "onnx-runtime",
         feature = "layout-detection",
-        feature = "paddle-ocr-ort",
+        feature = "ocr-paddle-ort",
         feature = "auto-rotate",
         feature = "transcription"
     )),
@@ -563,7 +563,7 @@ pub(crate) fn with_session_threads(
 }
 
 /// Hand `environment` to a sibling crate, telling it about the shared thread pool when there is one.
-#[cfg(any(feature = "paddle-ocr-ort", feature = "ner-onnx"))]
+#[cfg(any(feature = "ocr-paddle-ort", feature = "ner-onnx"))]
 fn adopt_environment_with(
     environment: &ort::environment::Environment,
     adopt: fn(&ort::environment::Environment) -> bool,
@@ -586,7 +586,7 @@ fn adopt_environment_with(
     any(ort_session_providers, feature = "ner-onnx"),
     any(
         feature = "onnx-runtime",
-        feature = "paddle-ocr-ort",
+        feature = "ocr-paddle-ort",
         feature = "transcription",
         all(inference_ort, any(layout_detection, auto_rotate), model_download, unix)
     )
@@ -1195,7 +1195,7 @@ mod tests {
         ort_session_providers,
         any(
             feature = "onnx-runtime",
-            feature = "paddle-ocr-ort",
+            feature = "ocr-paddle-ort",
             feature = "transcription",
             all(inference_ort, any(layout_detection, auto_rotate), model_download, unix)
         )
@@ -1296,9 +1296,9 @@ mod resolution_tests;
 #[cfg(all(
     test,
     any(
-        feature = "paddle-ocr-ort",
+        feature = "ocr-paddle-ort",
         feature = "ner-onnx",
-        all(feature = "sceptre-ocr-ort", feature = "auto-rotate"),
+        all(feature = "ocr-sceptre-ort", feature = "auto-rotate"),
         all(ort_session_providers, feature = "formula-recognition")
     )
 ))]
@@ -1335,7 +1335,7 @@ mod shared_environment_tests {
 
     #[cfg(any(
         feature = "onnx-runtime",
-        feature = "paddle-ocr-ort",
+        feature = "ocr-paddle-ort",
         all(inference_ort, any(layout_detection, auto_rotate), model_download, unix)
     ))]
     #[test]
@@ -1394,7 +1394,7 @@ mod shared_environment_tests {
         ort_session_providers,
         any(
             feature = "onnx-runtime",
-            feature = "paddle-ocr-ort",
+            feature = "ocr-paddle-ort",
             all(inference_ort, any(layout_detection, auto_rotate), model_download, unix)
         )
     ))]
@@ -1417,11 +1417,11 @@ mod shared_environment_tests {
     }
 
     #[cfg(all(
-        feature = "paddle-ocr-ort",
+        feature = "ocr-paddle-ort",
         feature = "ner-onnx",
         any(
             feature = "onnx-runtime",
-            feature = "paddle-ocr-ort",
+            feature = "ocr-paddle-ort",
             all(inference_ort, any(layout_detection, auto_rotate), model_download, unix)
         )
     ))]
@@ -1490,7 +1490,7 @@ mod shared_environment_tests {
         assert_eq!(providers, ["CPUExecutionProvider"]);
     }
 
-    #[cfg(feature = "paddle-ocr-ort")]
+    #[cfg(feature = "ocr-paddle-ort")]
     #[test]
     fn paddle_loads_under_the_shared_environment() {
         use xberg_paddle_ocr::base_net::BaseNet;
@@ -1533,11 +1533,11 @@ mod shared_environment_tests {
     }
 }
 
-#[cfg(all(test, feature = "sceptre-ocr-ort", feature = "auto-rotate"))]
+#[cfg(all(test, feature = "ocr-sceptre-ort", feature = "auto-rotate"))]
 #[path = "discovery/sceptre_tests.rs"]
 mod sceptre_tests;
 
-#[cfg(all(test, feature = "sceptre-ocr-ort", ort_dynamic_discovery))]
+#[cfg(all(test, feature = "ocr-sceptre-ort", ort_dynamic_discovery))]
 #[path = "discovery/dynamic_sceptre_tests.rs"]
 mod dynamic_sceptre_tests;
 
@@ -1553,7 +1553,7 @@ mod unloaded_runtime_tests;
 #[cfg(all(
     test,
     feature = "ort-dynamic",
-    any(feature = "sceptre-ocr-ort", feature = "auto-rotate")
+    any(feature = "ocr-sceptre-ort", feature = "auto-rotate")
 ))]
 #[path = "discovery/runtime_route_tests.rs"]
 mod runtime_route_tests;

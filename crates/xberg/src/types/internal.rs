@@ -990,11 +990,11 @@ impl InternalElement {
         all(not(target_arch = "wasm32"), feature = "ocr-pipeline"),
         all(feature = "pdf", feature = "ocr-pipeline"),
         feature = "liter-llm",
-        feature = "candle-trocr",
-        feature = "candle-paddleocr-vl",
+        feature = "ocr-candle-trocr",
+        feature = "ocr-candle-paddleocr-vl",
         all(
             not(target_arch = "wasm32"),
-            any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+            any(feature = "ocr-candle-glm", feature = "ocr-candle-deepseek")
         )
     ))]
     pub(crate) fn with_index(mut self, index: u32) -> Self {

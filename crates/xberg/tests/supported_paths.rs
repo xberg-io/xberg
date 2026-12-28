@@ -446,7 +446,7 @@ fn keywords() {
     let _: fn(&str, &xberg::KeywordConfig) -> xberg::Result<Vec<xberg::Keyword>> = xberg::keywords::extract_keywords;
 }
 
-#[cfg(feature = "layout-types")]
+#[cfg(feature = "layout-detection-types")]
 #[test]
 fn layout_config() {
     use xberg::core::config::layout::{FormulaModel, TableOverlapPreference};
@@ -490,7 +490,7 @@ fn ocr_languages() {
     assert_eq!(manager.model(), xberg::TessdataModel::Best);
 }
 
-#[cfg(feature = "candle-ocr")]
+#[cfg(feature = "ocr-candle")]
 #[test]
 fn candle_options() {
     use xberg::candle_ocr;

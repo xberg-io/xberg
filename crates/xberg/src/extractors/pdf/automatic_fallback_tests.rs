@@ -174,7 +174,7 @@ fn automatic_page_acceptance_excludes_every_explicit_ocr_request() {
         serde_json::json!({"ocr": {"enabled": false}}),
         serde_json::json!({"ocr": {"pipeline": {"stages": [{"backend": "tesseract"}]}}}),
     ];
-    #[cfg(feature = "layout-types")]
+    #[cfg(feature = "layout-detection-types")]
     cases.push(serde_json::json!({"layout": {}}));
     for patch in cases.drain(..) {
         let mut value = baseline.clone();

@@ -5,11 +5,11 @@
 //! plumbing; model code itself lives in `xberg-candle-ocr::models`.
 
 #[cfg(any(
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
+        any(feature = "ocr-candle-deepseek", feature = "ocr-candle-glm")
     )
 ))]
 async fn read_image_file(
@@ -39,8 +39,8 @@ async fn read_image_file(
 /// Whether each `(repository, revision, file)` is in the model store or the Hugging Face cache.
 /// Reads no network and hashes nothing.
 #[cfg(any(
-    feature = "candle-trocr",
-    all(not(target_arch = "wasm32"), feature = "candle-glm-ocr")
+    feature = "ocr-candle-trocr",
+    all(not(target_arch = "wasm32"), feature = "ocr-candle-glm")
 ))]
 fn hub_files_cached(
     files: &[(&str, &str, &str)],
@@ -58,11 +58,11 @@ fn hub_files_cached(
 
 /// The warning for a page whose decode stopped before the model ended its answer.
 #[cfg(any(
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
+        any(feature = "ocr-candle-deepseek", feature = "ocr-candle-glm")
     )
 ))]
 fn truncation_warning(backend: &'static str) -> crate::types::ProcessingWarning {
@@ -75,11 +75,11 @@ fn truncation_warning(backend: &'static str) -> crate::types::ProcessingWarning 
 
 /// Adds [`truncation_warning`] to `warnings` when the engine reported a cut-off answer.
 #[cfg(any(
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
+        any(feature = "ocr-candle-deepseek", feature = "ocr-candle-glm")
     )
 ))]
 fn push_truncation_warning(
@@ -93,11 +93,11 @@ fn push_truncation_warning(
 }
 
 #[cfg(any(
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
+        any(feature = "ocr-candle-deepseek", feature = "ocr-candle-glm")
     )
 ))]
 mod cancellation {
@@ -137,11 +137,11 @@ mod cancellation {
 }
 
 #[cfg(any(
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
+        any(feature = "ocr-candle-deepseek", feature = "ocr-candle-glm")
     )
 ))]
 pub(crate) use cancellation::{engine_error, inherit_ocr_context, ocr_stop_requested};
@@ -153,39 +153,39 @@ mod config;
 // backend (issue #179).
 //
 // Gated on the union of the concrete backends that consume it, NOT on the umbrella
-// `candle-ocr` feature. The umbrella can be enabled on its own -- `xberg-cli`'s
-// `candle-ocr` feature profile does exactly that -- which compiles this module with
+// `ocr-candle` feature. The umbrella can be enabled on its own -- `xberg-cli`'s
+// `ocr-candle` feature profile does exactly that -- which compiles this module with
 // no backend to call into it, and every item here becomes dead code under
 // `-D warnings`. Same union the device-preference helpers below use. ~keep
 #[cfg(any(
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        any(feature = "ocr-candle-glm", feature = "ocr-candle-deepseek")
     )
 ))]
 mod ocr_result;
 
-#[cfg(feature = "candle-trocr")]
+#[cfg(feature = "ocr-candle-trocr")]
 pub mod trocr_backend;
 
-#[cfg(feature = "candle-trocr")]
+#[cfg(feature = "ocr-candle-trocr")]
 mod trocr_segmentation;
 
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 pub mod paddleocr_vl_backend;
 
-#[cfg(all(feature = "candle-glm-ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr-candle-glm", not(target_arch = "wasm32")))]
 pub mod glm_ocr_backend;
 
 #[cfg(any(
-    feature = "candle-paddleocr-vl",
-    all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32"))
+    feature = "ocr-candle-paddleocr-vl",
+    all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32"))
 ))]
 pub(crate) mod model_stager;
 
-#[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
 pub mod deepseek_ocr_backend;
 
 pub use config::{
@@ -196,51 +196,51 @@ pub use config::{
 
 /// Bound the resident engines of every Candle OCR pool, or lift the bound with `None`.
 #[cfg(any(
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        any(feature = "ocr-candle-glm", feature = "ocr-candle-deepseek")
     )
 ))]
 pub(crate) fn set_engine_cache_limit(max_resident: Option<std::num::NonZeroUsize>) {
-    #[cfg(feature = "candle-trocr")]
+    #[cfg(feature = "ocr-candle-trocr")]
     trocr_backend::set_resident_limit(max_resident);
-    #[cfg(feature = "candle-paddleocr-vl")]
+    #[cfg(feature = "ocr-candle-paddleocr-vl")]
     paddleocr_vl_backend::set_resident_limit(max_resident);
-    #[cfg(all(feature = "candle-glm-ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr-candle-glm", not(target_arch = "wasm32")))]
     glm_ocr_backend::set_resident_limit(max_resident);
-    #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
     deepseek_ocr_backend::set_resident_limit(max_resident);
 }
 
-#[cfg(feature = "candle-trocr")]
+#[cfg(feature = "ocr-candle-trocr")]
 pub use trocr_backend::TrocrBackend;
 
-#[cfg(feature = "candle-paddleocr-vl")]
+#[cfg(feature = "ocr-candle-paddleocr-vl")]
 pub use paddleocr_vl_backend::PaddleOcrVlBackend;
 
-#[cfg(all(feature = "candle-glm-ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr-candle-glm", not(target_arch = "wasm32")))]
 pub use glm_ocr_backend::GlmOcrBackend;
 
-#[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
 pub use deepseek_ocr_backend::DeepseekOcrBackend;
 
 #[cfg(any(
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        any(feature = "ocr-candle-glm", feature = "ocr-candle-deepseek")
     )
 ))]
 use crate::core::config::{AccelerationConfig, ExecutionProviderType, OcrConfig};
 #[cfg(any(
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        any(feature = "ocr-candle-glm", feature = "ocr-candle-deepseek")
     )
 ))]
 use xberg_candle_ocr::DevicePreference;
@@ -250,22 +250,22 @@ use xberg_candle_ocr::DevicePreference;
 /// Uses the same check the backend runs on each page. A backend that is not a
 /// compiled candle backend has nothing to check here. ~keep
 #[cfg(any(
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        any(feature = "ocr-candle-glm", feature = "ocr-candle-deepseek")
     )
 ))]
 pub(crate) fn validate_backend_options(backend: &str, value: Option<&serde_json::Value>) -> crate::Result<()> {
     match crate::plugins::registry::canonical_ocr_backend_name(backend).as_str() {
-        #[cfg(feature = "candle-trocr")]
+        #[cfg(feature = "ocr-candle-trocr")]
         "candle-trocr" => trocr_backend::check_backend_options(value).map(drop),
-        #[cfg(feature = "candle-paddleocr-vl")]
+        #[cfg(feature = "ocr-candle-paddleocr-vl")]
         "candle-paddleocr-vl" => paddleocr_vl_backend::check_backend_options(value).map(drop),
-        #[cfg(all(feature = "candle-glm-ocr", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ocr-candle-glm", not(target_arch = "wasm32")))]
         "candle-glm-ocr" => glm_ocr_backend::check_backend_options(value).map(drop),
-        #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ocr-candle-deepseek", not(target_arch = "wasm32")))]
         "candle-deepseek-ocr" => deepseek_ocr_backend::check_backend_options(value).map(drop),
         _ => Ok(()),
     }
@@ -288,11 +288,11 @@ pub(crate) fn validate_backend_options(backend: &str, value: Option<&serde_json:
 /// - `CoreMl`   -> `DevicePreference::Metal` (Apple Neural Engine + GPU runs on Metal in candle)
 /// - `TensorRt` -> `DevicePreference::Cuda` (TensorRT runs on CUDA hardware; candle has no separate TRT path)
 #[cfg(any(
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        any(feature = "ocr-candle-glm", feature = "ocr-candle-deepseek")
     )
 ))]
 pub(crate) fn resolve_device_preference(
@@ -318,8 +318,8 @@ pub(crate) fn resolve_device_preference(
 /// the safe default there instead; CPU inference stays F32 for broad portability. Shared by
 /// the backends whose checkpoint is not tied to F32.
 #[cfg(any(
-    feature = "candle-paddleocr-vl",
-    all(not(target_arch = "wasm32"), feature = "candle-deepseek-ocr")
+    feature = "ocr-candle-paddleocr-vl",
+    all(not(target_arch = "wasm32"), feature = "ocr-candle-deepseek")
 ))]
 pub(crate) fn default_dtype_for(device: &xberg_candle_ocr::Device) -> xberg_candle_ocr::DType {
     match device {
@@ -334,11 +334,11 @@ pub(crate) fn default_dtype_for(device: &xberg_candle_ocr::Device) -> xberg_cand
 /// Lifted out of `resolve_device_preference` so the mapping is independently
 /// testable and reusable from future candle backends.
 #[cfg(any(
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
+    feature = "ocr-candle-trocr",
+    feature = "ocr-candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
-        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        any(feature = "ocr-candle-glm", feature = "ocr-candle-deepseek")
     )
 ))]
 fn device_preference_from_acceleration(accel: &AccelerationConfig) -> DevicePreference {
@@ -353,11 +353,11 @@ fn device_preference_from_acceleration(accel: &AccelerationConfig) -> DevicePref
 #[cfg(all(
     test,
     any(
-        feature = "candle-trocr",
-        feature = "candle-paddleocr-vl",
+        feature = "ocr-candle-trocr",
+        feature = "ocr-candle-paddleocr-vl",
         all(
             not(target_arch = "wasm32"),
-            any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
+            any(feature = "ocr-candle-deepseek", feature = "ocr-candle-glm")
         )
     )
 ))]
@@ -384,11 +384,11 @@ mod cancellation_tests {
 #[cfg(all(
     test,
     any(
-        feature = "candle-trocr",
-        feature = "candle-paddleocr-vl",
+        feature = "ocr-candle-trocr",
+        feature = "ocr-candle-paddleocr-vl",
         all(
             not(target_arch = "wasm32"),
-            any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
+            any(feature = "ocr-candle-deepseek", feature = "ocr-candle-glm")
         )
     )
 ))]
