@@ -882,6 +882,23 @@ org/math/02_mcmc_246b17.org	tarea	1	0	the target of a link to a heading is not p
 org/math/02_mcmc_246b17.org	una	28	27	the target of a link to a heading is not printed; the text of the link stays
 org/math/02_mcmc_246b17.org	visto	3	2	the target of a link to a heading is not printed; the text of the link stays
 org/math/Org_Mode_885465.org	_underline_	2	1	Org underline marks are not printed as text
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	0	354	338	formula blocks and diagram labels no longer print the reference layout as standalone zero tokens
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	11	63	61	ASCII diagram glyph runs are no longer concatenated into 11
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	2O	3	0	ASCII diagram glyph runs are no longer concatenated into 2O
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	AA	8	6	ASCII diagram glyph runs are no longer concatenated into AA
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	AAA	1	0	ASCII diagram glyph runs are no longer concatenated into AAA
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	RVRVV	1	0	overlapping diagram glyph runs are no longer concatenated into RVRVV
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	Verbindungen	1	0	the bilingual figure caption prints the English text without the German label
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	fieldsdkriesel	5	0	the page header prints fields dkriesel.com with a space instead of fieldsdkriesel.com
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	fusing	2	1	the line-end con- and fusing join into confusing
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	jjTT	1	0	overlapping diagram glyph runs are no longer concatenated into jjTT
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	p2	2	0	a formula block writes the subscript as p_{2}
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	rh	1	0	a formula block writes the distance as r_{h}
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	x2	3	2	a formula block writes the subscript as x_{2}
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	y2	4	2	a formula block writes the subscript as y_{2}
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	Π	15	13	a formula block writes the policy symbol as \Pi
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	γ	4	2	a formula block writes the discount factor as \gamma
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	σ	47	46	a formula block writes the width as \sigma
 pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	A0	2	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
 pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	R0	11	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
 pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	R00	8	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
