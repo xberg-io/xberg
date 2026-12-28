@@ -15,6 +15,7 @@ on:
       - "mise-tasks/**"
       - "pnpm-workspace.yaml"
       - "scripts/ci/wasm/**"
+      - "scripts/ci/kotlin-binding-coverage.init.gradle"
       - "scripts/ci/install-system-deps/**"
       - ".github/actions/install-system-deps/**"
       - ".github/workflows/ci-e2e.yaml"
@@ -463,6 +464,7 @@ jobs:
           nohup bash -c 'while true; do { date -u +%FT%TZ; free -m; ps -eo pid,rss,etime,args --sort=-rss | head -8 | cut -c1-200; echo; } >> /tmp/kotlin-diag/sample.log; sleep 15; done' >/dev/null 2>&1 &
 
       - name: Run e2e tests
+        id: run-e2e
         if: matrix.lang != 'swift'
         run: |
           if [ "${{ matrix.lang }}" = "kotlin-android" ]; then
@@ -473,7 +475,8 @@ jobs:
                 sleep 60
               done ) &
             trap 'kill $!' EXIT
-            timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e
+            XBERG_KOTLIN_BINDING_COVERAGE="$RUNNER_TEMP/kotlin-binding.xml" \
+              timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e
           else
             mise run ${{ matrix.lang }}:e2e
           fi
@@ -483,6 +486,56 @@ jobs:
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+
+      - name: Report Kotlin Android managed binding coverage
+        id: kotlin-binding-coverage
+        if: >-
+          ${{ !cancelled() && matrix.lang == 'kotlin-android' &&
+              (steps.run-e2e.outcome == 'success' || steps.run-e2e.outcome == 'failure') }}
+        shell: bash
+        env:
+          KOTLIN_E2E_OUTCOME: ${{ steps.run-e2e.outcome }}
+        run: |
+          report="$RUNNER_TEMP/kotlin-binding.xml"
+          if [[ ! -s "$report" ]]; then
+            if [[ "$KOTLIN_E2E_OUTCOME" == success ]]; then
+              echo "::error::Successful Kotlin Android E2E run did not produce managed binding coverage"
+              exit 1
+            fi
+            exit 0
+          fi
+          python3 - "$report" >> "$GITHUB_STEP_SUMMARY" <<'PYCODE'
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+
+          profile = ET.parse(sys.argv[1]).getroot()
+          packages = [package.attrib["name"] for package in profile.findall("package")]
+          if not packages or any(
+              name != "io/xberg" and (not name.startswith("io/xberg/") or name.startswith("io/xberg/e2e"))
+              for name in packages
+          ):
+              raise SystemExit("JaCoCo report must contain only Kotlin Android binding classes")
+
+          lines = profile.find("counter[@type='LINE']")
+          if lines is None or int(lines.attrib["covered"]) <= 0:
+              raise SystemExit("Kotlin Android JaCoCo report contains no executed binding lines")
+          covered = int(lines.attrib["covered"])
+          total = covered + int(lines.attrib["missed"])
+          print("### Kotlin Android managed binding coverage\n")
+          print(f"Host wrapper line coverage: **{covered / total:.1%}** ({covered}/{total}).\n")
+          print(f"E2E outcome: {os.environ['KOTLIN_E2E_OUTCOME']}. Scope: Kotlin and Java binding classes")
+          print("compiled into the debug host JVM tests. Android device execution and native JNI are excluded.")
+          PYCODE
+          echo "profile-present=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Kotlin Android managed binding coverage
+        if: ${{ !cancelled() && matrix.lang == 'kotlin-android' && steps.kotlin-binding-coverage.outputs.profile-present == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: kotlin-android-binding-coverage
+          path: ${{ runner.temp }}/kotlin-binding.xml
+          if-no-files-found: error
 
       # Both use the binding the e2e task has just built. ~keep
       - name: Run Node binding tests

@@ -3170,7 +3170,9 @@ before = [
   "ln -sf libxberg_ffi.dylib target/release/libxberg_jni.dylib 2>/dev/null || ln -sf libxberg_ffi.so target/release/libxberg_jni.so 2>/dev/null || true",
 ]
 command = "cd packages/kotlin-android && gradle test --no-daemon"
-e2e = "cd e2e/kotlin_android && gradle test --no-daemon"
+e2e = """
+cd e2e/kotlin_android && gradle test --no-daemon ${XBERG_KOTLIN_BINDING_COVERAGE:+--init-script ../../scripts/ci/kotlin-binding-coverage.init.gradle}
+"""
 
 [crates.test.swift]
 precondition = "command -v swift >/dev/null 2>&1"
