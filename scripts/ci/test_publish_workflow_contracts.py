@@ -4123,7 +4123,7 @@ def test_the_registry_smoke_covers_every_language_the_task_knows() -> None:
         "swift",
     ]
     report = workflow["jobs"]["report"]
-    assert report["permissions"] == {"issues": "write"}
+    assert report["permissions"] == {"actions": "read", "issues": "write"}
     assert needs_of(report) == ["smoke"]
 
 
