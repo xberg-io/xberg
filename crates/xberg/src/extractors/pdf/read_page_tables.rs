@@ -744,7 +744,7 @@ fn text_outside_ranges(text: &str, ranges: &[Range<usize>]) -> String {
 /// general word alignment splits on dashes.
 fn numeric_identity(word: &str) -> Option<String> {
     let word = word
-        .trim_start_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+' | '.' | ',' | '$'))
+        .trim_start_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+' | '.' | ',' | '$' | '%'))
         .trim_end_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+' | '$' | '%'));
     if !word.chars().any(char::is_numeric) {
         return None;
@@ -756,10 +756,14 @@ fn numeric_identity(word: &str) -> Option<String> {
             currency.map_or_else(String::new, |c| c.to_string())
         ));
     }
-    let (_, _, magnitude) = numeric_prefix(&normalized);
+    let (_, _, _, magnitude) = numeric_prefix(&normalized);
     let split = normalized.len() - magnitude.len() + magnitude.find('-')?;
-    let (start_currency, start) = numeric_endpoint(&normalized[..split])?;
+    let (start_currency, mut start) = numeric_endpoint(&normalized[..split])?;
     let (end_currency, end) = numeric_endpoint(&normalized[split + 1..])?;
+    // A percent unit on the right can apply to the entire range.
+    if end.ends_with('%') && !start.ends_with('%') {
+        start.push('%');
+    }
     let start_currency = start_currency.or(end_currency);
     let end_currency = end_currency.or(start_currency);
     Some(format!(
@@ -769,12 +773,13 @@ fn numeric_identity(word: &str) -> Option<String> {
     ))
 }
 
-/// Parse a sign and currency in either order, leaving the amount unconsumed.
-fn numeric_prefix(endpoint: &str) -> (Option<char>, Option<char>, &str) {
+/// Parse a sign, optional percent, and currency, leaving the amount unconsumed.
+fn numeric_prefix(endpoint: &str) -> (Option<char>, Option<char>, bool, &str) {
     let (leading_sign, rest) = match endpoint.strip_prefix(['-', '+']) {
         Some(rest) => (endpoint.chars().next(), rest),
         None => (None, endpoint),
     };
+    let (percent, rest) = rest.strip_prefix('%').map_or((false, rest), |rest| (true, rest));
     let (currency, rest) = match rest.strip_prefix(['€', '£', '$']) {
         Some(amount) => (rest.chars().next(), amount),
         None => (None, rest),
@@ -787,19 +792,23 @@ fn numeric_prefix(endpoint: &str) -> (Option<char>, Option<char>, &str) {
     } else {
         (leading_sign, rest)
     };
-    (sign, currency, magnitude)
+    (sign, currency, percent, magnitude)
 }
 
-/// A signed amount with optional currency or percent. Currency may precede or follow the amount.
+/// A signed amount with a currency or a percent sign before or after it.
 fn numeric_endpoint(endpoint: &str) -> Option<(Option<char>, String)> {
-    let (endpoint, percent) = endpoint
+    let (endpoint, trailing_percent) = endpoint
         .strip_suffix('%')
         .map_or((endpoint, false), |amount| (amount, true));
     let (endpoint, trailing_currency) = match endpoint.strip_suffix(['€', '£', '$']) {
         Some(amount) => (amount, endpoint.chars().last()),
         None => (endpoint, None),
     };
-    let (sign, currency, magnitude) = numeric_prefix(endpoint);
+    let (sign, currency, leading_percent, magnitude) = numeric_prefix(endpoint);
+    if leading_percent && trailing_percent {
+        return None;
+    }
+    let percent = leading_percent || trailing_percent;
     if currency.is_some() && trailing_currency.is_some() {
         return None;
     }
@@ -1389,7 +1398,13 @@ mod tests {
     fn percentages_and_trailing_currencies_keep_their_numeric_identity() {
         let identity = super::numeric_identity;
         assert_eq!(identity("40%").as_deref(), Some("40%"));
-        assert_eq!(identity("40–50%").as_deref(), Some("40-50%"));
+        assert_eq!(identity("40–50%").as_deref(), Some("40%-50%"));
+        assert_eq!(identity("40%–50").as_deref(), Some("40%-50"));
+        assert_eq!(identity("%40"), identity("40%"));
+        assert_eq!(identity("-%40"), identity("-40%"));
+        assert_eq!(identity("%−40"), identity("-40%"));
+        assert_eq!(identity("%40–%50").as_deref(), Some("40%-50%"));
+        assert_eq!(identity("%−40–%−50").as_deref(), Some("-40%--50%"));
         assert_ne!(identity("40%"), identity("40"));
         assert_ne!(identity("40–50%"), identity("40–50"));
         assert_eq!(identity("-40€"), identity("-€40"));
@@ -1402,13 +1417,16 @@ mod tests {
 
     #[test]
     fn overlap_rewrite_preserves_unrepresented_numeric_words_and_nonnumeric_components() {
-        let represented = ["10-20", "40%"].into_iter().map(str::to_owned).collect();
-        let text = "10–20 40% 50% 30€ foo-bar";
+        let represented = ["10-20", "40%", "50", "60%-70%"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let text = "10–20 40% %50 60–70% 30€ foo-bar";
         let tokens = super::tokens_with_ranges(text);
         let sequence = super::alignment_tokens("10–20 40% foo");
         assert_eq!(
             super::unheld_tokens(&sequence, &tokens, 0..tokens.len(), text, Some(&represented)),
-            "50% 30€ foo-bar",
+            "%50 30€ foo-bar",
         );
     }
 
