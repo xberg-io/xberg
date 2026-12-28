@@ -56,6 +56,7 @@
     "c/contract/output_format_markdown.md",
     "c/contract/rerank.md",
     "c/contract/table_access.md",
+    "c/contract/wasm_reused_extract_config.md",
     "c/error/error_captioning_max_images_zero.md",
     "c/error/error_empty_bytes.md",
     "c/error/error_empty_mime.md",
@@ -194,6 +195,7 @@
     "csharp/contract/output_format_markdown.md",
     "csharp/contract/rerank.md",
     "csharp/contract/table_access.md",
+    "csharp/contract/wasm_reused_extract_config.md",
     "csharp/error/error_captioning_max_images_zero.md",
     "csharp/error/error_empty_bytes.md",
     "csharp/error/error_empty_mime.md",
@@ -329,6 +331,7 @@
     "dart/contract/output_format_bytes_markdown.md",
     "dart/contract/output_format_markdown.md",
     "dart/contract/table_access.md",
+    "dart/contract/wasm_reused_extract_config.md",
     "dart/error/error_captioning_max_images_zero.md",
     "dart/error/error_empty_bytes.md",
     "dart/error/error_empty_mime.md",
@@ -467,6 +470,7 @@
     "elixir/contract/output_format_markdown.md",
     "elixir/contract/rerank.md",
     "elixir/contract/table_access.md",
+    "elixir/contract/wasm_reused_extract_config.md",
     "elixir/error/error_captioning_max_images_zero.md",
     "elixir/error/error_empty_bytes.md",
     "elixir/error/error_empty_mime.md",
@@ -605,6 +609,7 @@
     "go/contract/output_format_markdown.md",
     "go/contract/rerank.md",
     "go/contract/table_access.md",
+    "go/contract/wasm_reused_extract_config.md",
     "go/error/error_captioning_max_images_zero.md",
     "go/error/error_empty_bytes.md",
     "go/error/error_empty_mime.md",
@@ -743,6 +748,7 @@
     "java/contract/output_format_markdown.md",
     "java/contract/rerank.md",
     "java/contract/table_access.md",
+    "java/contract/wasm_reused_extract_config.md",
     "java/error/error_captioning_max_images_zero.md",
     "java/error/error_empty_bytes.md",
     "java/error/error_empty_mime.md",
@@ -879,6 +885,7 @@
     "kotlin-android/contract/output_format_bytes_markdown.md",
     "kotlin-android/contract/output_format_markdown.md",
     "kotlin-android/contract/table_access.md",
+    "kotlin-android/contract/wasm_reused_extract_config.md",
     "kotlin-android/error/error_captioning_max_images_zero.md",
     "kotlin-android/error/error_empty_bytes.md",
     "kotlin-android/error/error_empty_mime.md",
@@ -1017,6 +1024,7 @@
     "php/contract/output_format_markdown.md",
     "php/contract/rerank.md",
     "php/contract/table_access.md",
+    "php/contract/wasm_reused_extract_config.md",
     "php/error/error_captioning_max_images_zero.md",
     "php/error/error_empty_bytes.md",
     "php/error/error_empty_mime.md",
@@ -1155,6 +1163,7 @@
     "python/contract/output_format_markdown.md",
     "python/contract/rerank.md",
     "python/contract/table_access.md",
+    "python/contract/wasm_reused_extract_config.md",
     "python/error/error_captioning_max_images_zero.md",
     "python/error/error_empty_bytes.md",
     "python/error/error_empty_mime.md",
@@ -1293,6 +1302,7 @@
     "ruby/contract/output_format_markdown.md",
     "ruby/contract/rerank.md",
     "ruby/contract/table_access.md",
+    "ruby/contract/wasm_reused_extract_config.md",
     "ruby/error/error_captioning_max_images_zero.md",
     "ruby/error/error_empty_bytes.md",
     "ruby/error/error_empty_mime.md",
@@ -1431,6 +1441,7 @@
     "rust/contract/output_format_markdown.md",
     "rust/contract/rerank.md",
     "rust/contract/table_access.md",
+    "rust/contract/wasm_reused_extract_config.md",
     "rust/error/error_captioning_max_images_zero.md",
     "rust/error/error_empty_bytes.md",
     "rust/error/error_empty_mime.md",
@@ -1577,6 +1588,7 @@
     "swift/contract/output_format_bytes_markdown.md",
     "swift/contract/output_format_markdown.md",
     "swift/contract/table_access.md",
+    "swift/contract/wasm_reused_extract_config.md",
     "swift/error/error_captioning_max_images_zero.md",
     "swift/error/error_empty_bytes.md",
     "swift/error/error_empty_mime.md",
@@ -1715,6 +1727,7 @@
     "typescript/contract/output_format_markdown.md",
     "typescript/contract/rerank.md",
     "typescript/contract/table_access.md",
+    "typescript/contract/wasm_reused_extract_config.md",
     "typescript/error/error_captioning_max_images_zero.md",
     "typescript/error/error_empty_bytes.md",
     "typescript/error/error_empty_mime.md",
@@ -1843,6 +1856,7 @@
     "wasm/contract/output_format_bytes_markdown.md",
     "wasm/contract/output_format_markdown.md",
     "wasm/contract/table_access.md",
+    "wasm/contract/wasm_reused_extract_config.md",
     "wasm/error/error_captioning_max_images_zero.md",
     "wasm/error/error_empty_bytes.md",
     "wasm/error/error_empty_mime.md",
@@ -1981,6 +1995,7 @@
     "zig/contract/output_format_markdown.md",
     "zig/contract/rerank.md",
     "zig/contract/table_access.md",
+    "zig/contract/wasm_reused_extract_config.md",
     "zig/error/error_captioning_max_images_zero.md",
     "zig/error/error_empty_bytes.md",
     "zig/error/error_empty_mime.md",
@@ -2723,6 +2738,18 @@
       "session": "c",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "wasm_reused_extract_config",
+        "language": "c"
+      },
+      "path": "c/contract/wasm_reused_extract_config.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -4382,6 +4409,18 @@
     },
     {
       "key": {
+        "fixture_id": "wasm_reused_extract_config",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/wasm_reused_extract_config.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_captioning_max_images_zero",
         "language": "csharp"
       },
@@ -5999,6 +6038,18 @@
       "session": "dart",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "wasm_reused_extract_config",
+        "language": "dart"
+      },
+      "path": "dart/contract/wasm_reused_extract_config.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -7658,6 +7709,18 @@
     },
     {
       "key": {
+        "fixture_id": "wasm_reused_extract_config",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/wasm_reused_extract_config.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_captioning_max_images_zero",
         "language": "elixir"
       },
@@ -9311,6 +9374,18 @@
       "session": "go",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "wasm_reused_extract_config",
+        "language": "go"
+      },
+      "path": "go/contract/wasm_reused_extract_config.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -10970,6 +11045,18 @@
     },
     {
       "key": {
+        "fixture_id": "wasm_reused_extract_config",
+        "language": "java"
+      },
+      "path": "java/contract/wasm_reused_extract_config.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_captioning_max_images_zero",
         "language": "java"
       },
@@ -12599,6 +12686,18 @@
       "session": "kotlin_android",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "wasm_reused_extract_config",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/contract/wasm_reused_extract_config.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -14258,6 +14357,18 @@
     },
     {
       "key": {
+        "fixture_id": "wasm_reused_extract_config",
+        "language": "php"
+      },
+      "path": "php/contract/wasm_reused_extract_config.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_captioning_max_images_zero",
         "language": "php"
       },
@@ -15914,6 +16025,18 @@
     },
     {
       "key": {
+        "fixture_id": "wasm_reused_extract_config",
+        "language": "python"
+      },
+      "path": "python/contract/wasm_reused_extract_config.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_captioning_max_images_zero",
         "language": "python"
       },
@@ -17567,6 +17690,18 @@
       "session": "ruby",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "wasm_reused_extract_config",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/wasm_reused_extract_config.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -19379,6 +19514,21 @@
         "crate:tokio"
       ],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "wasm_reused_extract_config",
+        "language": "rust"
+      },
+      "path": "rust/contract/wasm_reused_extract_config.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -21296,6 +21446,18 @@
     },
     {
       "key": {
+        "fixture_id": "wasm_reused_extract_config",
+        "language": "swift"
+      },
+      "path": "swift/contract/wasm_reused_extract_config.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_captioning_max_images_zero",
         "language": "swift"
       },
@@ -22952,6 +23114,18 @@
     },
     {
       "key": {
+        "fixture_id": "wasm_reused_extract_config",
+        "language": "node"
+      },
+      "path": "typescript/contract/wasm_reused_extract_config.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "error_captioning_max_images_zero",
         "language": "node"
       },
@@ -24485,6 +24659,18 @@
       "session": "wasm",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "wasm_reused_extract_config",
+        "language": "wasm"
+      },
+      "path": "wasm/contract/wasm_reused_extract_config.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -26141,6 +26327,18 @@
       "session": "zig",
       "requires": [],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "wasm_reused_extract_config",
+        "language": "zig"
+      },
+      "path": "zig/contract/wasm_reused_extract_config.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -35371,6 +35569,66 @@
     {
       "fixture_id": "vlm_ocr",
       "language": "zig"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "c"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "go"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "java"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "node"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "php"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "python"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "zig"
     }
   ],
   "generated": [
@@ -43616,6 +43874,66 @@
     },
     {
       "fixture_id": "vlm_ocr",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "c"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "go"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "java"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "node"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "php"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "python"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "wasm_reused_extract_config",
       "language": "zig"
     }
   ],

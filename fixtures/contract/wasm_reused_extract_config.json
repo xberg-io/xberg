@@ -1,0 +1,38 @@
+{
+	"id": "wasm_reused_extract_config",
+	"description": "Reuses the WASM input and config handles for a second extraction",
+	"docs": {
+		"topic": "contract",
+		"title": "Set plain-text extraction output",
+		"description": "Extract HTML with an explicit plain-text output configuration",
+		"side_effects": "safe"
+	},
+	"tags": ["contract", "wasm", "ownership"],
+	"call": "extract",
+	"repeat": 2,
+	"input": {
+		"kind": "bytes",
+		"bytes": [60, 112, 62, 72, 101, 108, 108, 111, 32, 60, 115, 116, 114, 111, 110, 103, 62, 119, 111, 114, 108, 100, 60, 47, 115, 116, 114, 111, 110, 103, 62, 60, 47, 112, 62],
+		"mime_type": "text/html"
+	},
+	"config": {
+		"output_format": "plain",
+		"use_cache": false
+	},
+	"assertions": [
+		{
+			"type": "equals",
+			"field": "results[0].metadata.output_format",
+			"value": "plain"
+		},
+		{
+			"type": "contains",
+			"field": "results[0].content",
+			"value": "Hello world"
+		}
+	],
+	"skip": {
+		"languages": ["python", "rust", "node", "go", "ruby", "elixir", "java", "csharp", "php", "dart", "kotlin_android", "swift", "zig", "homebrew"],
+		"reason": "Exercises native WASM handle reuse; the Swift extraction fixture calls the JSON overload, and Swift has a separate typed-handle regression"
+	}
+}

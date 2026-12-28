@@ -844,6 +844,7 @@ owned_paths = [
   "docs-site/src/snippets-generated/wasm/contract/metadata_access.md",
   "docs-site/src/snippets-generated/wasm/contract/ocr_basic_config.md",
   "docs-site/src/snippets-generated/wasm/contract/table_access.md",
+  "docs-site/src/snippets-generated/wasm/contract/wasm_reused_extract_config.md",
   "docs-site/src/snippets-generated/wasm/error/error_captioning_max_images_zero.md",
   "docs-site/src/snippets-generated/wasm/error/error_encrypted_office.md",
   "docs-site/src/snippets-generated/wasm/error/error_page_classification_max_pages_zero.md",
