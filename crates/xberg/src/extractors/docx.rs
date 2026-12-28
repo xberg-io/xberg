@@ -40,7 +40,7 @@ impl DocxExtractor {
 }
 
 /// Open `path` as shared bytes without copying a memory-mapped file to the heap.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn open_shared(path: &std::path::Path, cancel: Option<&CancellationToken>) -> Result<Bytes> {
     let path = path.to_path_buf();
     let open = move || crate::core::io::open_file_bytes(&path).map(Bytes::from_owner);
@@ -1345,7 +1345,7 @@ impl DocxExtractor {
         let parse_options =
             crate::extraction::docx::parser::ParseOptions::from_content_filter(config.content_filter.as_ref());
         let (text, tables, page_boundaries, drawings, drawing_page_nums, image_rels, part_images, mut internal_doc) = {
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             if let Some(runtime) = crate::core::runtime::current_global_runtime() {
                 let parse_content = content.clone();
                 let parse_limits = limits.clone();
@@ -1392,7 +1392,7 @@ impl DocxExtractor {
             Package::open(Cursor::new(content), limits)
         };
         let mut package = {
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             if crate::core::batch_mode::is_batch_mode()
                 && let Some(runtime) = crate::core::runtime::current_global_runtime()
             {
@@ -2694,7 +2694,7 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[test]
     fn docx_queues_on_a_shared_worker_and_honors_typed_cancellation() {
         use crate::core::runtime::{global_runtime, poll_with_blocking_worker_held};
@@ -2728,7 +2728,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[test]
     fn direct_docx_reads_from_the_only_foreign_blocking_worker_complete() {
         use std::time::Duration;
@@ -2762,7 +2762,7 @@ mod tests {
         runtime.block_on(task).unwrap();
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[test]
     fn should_parse_inline_without_tokio_and_check_cancellation_before_parsing() {
         use futures::executor::block_on;
@@ -2783,7 +2783,7 @@ mod tests {
         assert!(matches!(result, Err(crate::XbergError::Cancelled)));
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[test]
     fn should_return_an_error_when_a_blocking_docx_worker_panics() {
         let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
@@ -2799,7 +2799,7 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[test]
     fn should_report_docx_worker_shutdown_as_cancellation() {
         let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();

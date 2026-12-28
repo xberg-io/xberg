@@ -35,10 +35,7 @@ impl CsvExtractor {
 
     /// Shared body of `extract_content` and `extract_shared`: `owned` is the caller's buffer when it
     /// already has one, which the blocking task takes by handle instead of a copy.
-    #[cfg_attr(
-        not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))),
-        allow(unused_variables)
-    )]
+    #[cfg_attr(not(async_native), allow(unused_variables))]
     async fn extract_with_owner(
         &self,
         content: &[u8],
@@ -46,7 +43,7 @@ impl CsvExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         if offloads_borrowed(content.len())
             && let Some(runtime) = crate::core::runtime::current_global_runtime()
         {
@@ -134,10 +131,10 @@ impl InternalDocumentExtractor for CsvExtractor {
 
 /// Inputs at or above this size are parsed on the blocking pool so a large table does not hold an
 /// async worker; smaller ones are cheaper inline than a copy plus a thread hop.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 const INLINE_PARSE_LIMIT: usize = 256 * 1024;
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) fn offloads_borrowed(content_len: usize) -> bool {
     content_len >= INLINE_PARSE_LIMIT
 }

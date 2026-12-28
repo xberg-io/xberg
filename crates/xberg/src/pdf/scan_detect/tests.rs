@@ -864,7 +864,7 @@ fn inset_raster_with_more_than_four_hundred_mapped_artifact_glyphs_is_a_figure()
 /// A page carries a scan when its rasters cover at least a quarter of it, whatever its text
 /// layer: a whole-page raster, an inset one, one covering exactly a quarter, and an inset one
 /// under twenty lines of mapped text all do; a raster under a quarter of the page and a page without images do not.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn carries_scan_raster_reads_raster_coverage_only() {
     let page = |coverage: f32, text_lines: usize| {
@@ -896,17 +896,17 @@ fn carries_scan_raster_reads_raster_coverage_only() {
 }
 
 /// The raster fixture's page (100 pt square, one 40 px image `/Im0`, font `/F1`) with `content`.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn raster_page_with_content(content: &str) -> PdfDocument {
     raster_page_with_forms(content, &[])
 }
 
 /// One form XObject of [`raster_page_with_forms`]: its name, `/Matrix` and content.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 type FormSpec<'a> = (&'a str, [f32; 6], &'a str);
 
 /// [`raster_page_with_content`], plus form XObjects that use the page's resources.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn raster_page_with_forms(content: &str, forms: &[FormSpec]) -> PdfDocument {
     use lopdf::dictionary;
 
@@ -940,7 +940,7 @@ fn raster_page_with_forms(content: &str, forms: &[FormSpec]) -> PdfDocument {
 
 /// #2826: text drawn visibly after a picture that covers the page is over it; text under the
 /// picture, invisible text, text beside a smaller picture and text a later picture covers are not.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn text_is_drawn_over_a_full_page_picture_only_when_painted_visibly_after_it() {
     let picture = "q 100 0 0 100 0 0 cm /Im0 Do Q\n";
@@ -982,7 +982,7 @@ fn text_is_drawn_over_a_full_page_picture_only_when_painted_visibly_after_it() {
     }
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn the_share_over_a_full_page_picture_excludes_nonpainting_glyphs() {
     let picture = "q 100 0 0 100 0 0 cm /Im0 Do Q\n";
@@ -996,7 +996,7 @@ fn the_share_over_a_full_page_picture_excludes_nonpainting_glyphs() {
 
 /// #2826: a picture and a text layer each drawn inside a form XObject, as a merged overlay is, are
 /// seen through the form, its matrix and its own graphics state.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn text_and_picture_inside_form_xobjects_are_seen_in_paint_order() {
     let unit = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
@@ -1050,7 +1050,7 @@ fn text_and_picture_inside_form_xobjects_are_seen_in_paint_order() {
 
 /// #2826: a chain of forms that each paint the next one 16 times is walked 16^depth times. The walk
 /// stops at its operator budget and gives no verdict, so the page stays a scan.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn a_form_chain_that_paints_16_times_per_level_stops_the_walk_without_a_verdict() {
     let unit = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];

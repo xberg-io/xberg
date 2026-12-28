@@ -5,7 +5,7 @@ use crate::types::internal::ElementSource;
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 use serial_test::serial;
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn test_table_label(table: &crate::types::Table) -> &str {
     table
         .cells
@@ -191,7 +191,7 @@ fn should_leave_flat_document_untagged_when_no_boundaries_are_available() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn fallback_ocr_spans_accept_repeated_pages_with_one_ordered_placement() {
     let text = "Préface\nReport\nReport\nEpilogue";
@@ -222,7 +222,7 @@ fn fallback_ocr_spans_accept_repeated_pages_with_one_ordered_placement() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn fallback_ocr_spans_leave_a_transcript_with_a_preamble_substring_untagged() {
     let text = "Préface: Reporting summary\nReport\nSecond page";
@@ -243,7 +243,7 @@ fn fallback_ocr_spans_leave_a_transcript_with_a_preamble_substring_untagged() {
     assert_eq!(doc.elements[0].page, None);
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn fallback_ocr_spans_reject_ambiguous_complete_and_overlapping_matches() {
     let repeated_pages = ["Report", "Second page"].map(str::to_string);
@@ -509,7 +509,7 @@ fn should_not_repeat_a_native_table_that_an_ocr_read_without_a_page_holds() {
     assert_eq!(added, 0);
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn should_tag_each_flat_paragraph_of_a_mixed_document_with_its_read() {
     let replacements = ahash::AHashMap::from([(2, "read words".to_string())]);
@@ -542,7 +542,7 @@ fn should_tag_each_flat_paragraph_of_a_mixed_document_with_its_read() {
     assert_eq!(sources, [Some(ElementSource::Native), Some(ElementSource::Ocr)]);
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn should_tag_the_merged_elements_of_a_mixed_native_document_with_their_reads() {
     let mut native = InternalDocument::new("pdf");
@@ -683,7 +683,7 @@ async fn should_tag_an_appended_annotation_paragraph_as_native() {
     assert_eq!(annotation_sources, [Some(ElementSource::Native)]);
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn should_tag_the_elements_of_a_native_or_ocr_document_with_its_read() {
     for (method, expected) in [
@@ -790,11 +790,7 @@ fn gate_decision(run_layout: bool) -> crate::pdf::layout_gate::PageGateDecision 
 
 /// Gate-skipped pages carry placeholder rasters; any skip must refuse
 /// raster reuse so OCR never reads a blank square.
-#[cfg(all(
-    feature = "pdf",
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "ocr-pipeline"))]
 #[test]
 fn markdown_layout_rasters_are_reusable_only_when_ungated_and_unrotated() {
     assert!(markdown_layout_reusable_for_ocr(None, &[]));
@@ -811,11 +807,7 @@ fn markdown_layout_rasters_are_reusable_only_when_ungated_and_unrotated() {
     }
 }
 
-#[cfg(all(
-    feature = "pdf",
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "ocr-pipeline"))]
 #[test]
 fn gated_markdown_layout_pages_stay_usable_for_native_unless_rotated() {
     let gated = [gate_decision(true), gate_decision(false)];
@@ -830,11 +822,7 @@ fn gated_markdown_layout_pages_stay_usable_for_native_unless_rotated() {
 
 /// #4300: the structure render ignores the `images` block, while OCR renders at the DPI that
 /// block asks for (#1577), so OCR reuses the structure rasters only without one.
-#[cfg(all(
-    feature = "pdf",
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "ocr-pipeline"))]
 #[test]
 fn markdown_layout_rasters_are_withheld_from_ocr_under_an_images_config_gh4300() {
     let content = bytes::Bytes::from(crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0));
@@ -872,11 +860,7 @@ fn markdown_layout_rasters_are_withheld_from_ocr_under_an_images_config_gh4300()
 }
 
 /// A structure raster that left out an over-budget image is not OCR input: OCR renders its own.
-#[cfg(all(
-    feature = "pdf",
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "ocr-pipeline"))]
 #[test]
 fn degraded_markdown_layout_rasters_are_withheld_from_ocr() {
     let content = bytes::Bytes::from(crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0));
@@ -915,7 +899,7 @@ fn degraded_markdown_layout_rasters_are_withheld_from_ocr() {
     feature = "pdf",
     feature = "layout-detection",
     feature = "formula-recognition",
-    any(feature = "ocr", feature = "ocr-pipeline")
+    feature = "ocr-pipeline"
 ))]
 #[test]
 fn layout_rasters_are_kept_past_routing_only_for_a_configured_reader() {
@@ -1125,7 +1109,7 @@ fn withheld_native_layout_keeps_the_provider_of_its_layout_run() {
     feature = "pdf",
     feature = "layout-detection",
     any(feature = "formula-recognition", feature = "liter-llm"),
-    any(feature = "ocr", feature = "ocr-pipeline")
+    feature = "ocr-pipeline"
 ))]
 #[test]
 fn withholding_unreusable_layout_moves_its_provider_to_the_native_readers() {
@@ -1241,11 +1225,7 @@ fn the_held_copy_of_the_markdown_inputs_keeps_the_provider_of_its_layout_run() {
     );
 }
 
-#[cfg(all(
-    feature = "pdf",
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline")
-))]
+#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "ocr-pipeline"))]
 #[test]
 fn cpu_layout_retry_override_controls_downstream_ocr_models() {
     use crate::core::config::{
@@ -1366,7 +1346,7 @@ fn should_build_full_ocr_boundaries_against_exact_output_text() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn source_strip_frames_survive_plain_and_structured_document_selection() {
     let key = "ocr_source_strip_original_frames";
@@ -1454,7 +1434,7 @@ fn should_collect_requested_elements_when_plain_mixed_output_skips_structure_mer
     assert_eq!(elements[0].page_number, 1);
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn should_preserve_tables_without_injecting_text_when_plain_mixed_skips_structure_merge() {
     let table_markdown = "| hidden OCR table |\n| --- |\n";
@@ -1490,7 +1470,7 @@ fn should_preserve_tables_without_injecting_text_when_plain_mixed_skips_structur
     assert!(!crate::rendering::render_plain(&plain).contains(table_markdown));
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn mixed_plain_admits_rendered_inline_prose_beside_a_table() {
     let root = tempfile::tempdir().unwrap();
@@ -1502,7 +1482,7 @@ fn mixed_plain_admits_rendered_inline_prose_beside_a_table() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 #[ignore = "run in an isolated subprocess to capture debug diagnostics"]
 fn mixed_plain_inline_with_diagnostic_child() {
@@ -1602,7 +1582,7 @@ North\\ **Gross**",
     assert_eq!(replacements[&1], text);
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn mixed_plain_inline_document() -> InternalDocument {
     use crate::types::Table;
 
@@ -1649,7 +1629,7 @@ fn mixed_plain_inline_document() -> InternalDocument {
     document
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn mixed_plain_declines_elements_that_add_words_to_the_accepted_table() {
     let root = tempfile::tempdir().unwrap();
@@ -1661,7 +1641,7 @@ fn mixed_plain_declines_elements_that_add_words_to_the_accepted_table() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 #[ignore = "run in an isolated subprocess to capture debug diagnostics"]
 fn mixed_plain_added_words_with_diagnostic_child() {
@@ -1717,7 +1697,7 @@ fn mixed_plain_added_words_with_diagnostic_child() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn mixed_plain_accepts_a_heading_marker_whether_or_not_the_element_spells_it() {
     use crate::core::config::OutputFormat;
@@ -1770,7 +1750,7 @@ fn mixed_plain_accepts_a_heading_marker_whether_or_not_the_element_spells_it() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn mixed_plain_keeps_section_labels_the_transcript_lacks_on_a_three_table_page() {
     use crate::core::config::OutputFormat;
@@ -1870,7 +1850,7 @@ fn mixed_plain_keeps_section_labels_the_transcript_lacks_on_a_three_table_page()
     assert_eq!(render("IncomeGroups\nNet change 7\nBudget 2030"), fallback);
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn mixed_plain_keeps_a_label_before_emphasis_the_transcript_lacks() {
     use crate::core::config::OutputFormat;
@@ -1909,7 +1889,7 @@ fn mixed_plain_keeps_a_label_before_emphasis_the_transcript_lacks() {
 }
 
 /// NACA Report 1135, page 25: the transcript holds the table and then its text lines once more.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn mixed_plain_prints_the_lines_of_a_table_once() {
     use crate::core::config::OutputFormat;
@@ -1947,7 +1927,7 @@ fn mixed_plain_prints_the_lines_of_a_table_once() {
     assert_eq!(text, "3.05 2526 7226\n3.06 2489\n\n2490\n\nSee 2489\n\n3.06");
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn mixed_plain_admits_shared_writer_cell_with_backslash_and_pipe() {
     use crate::core::config::OutputFormat;
@@ -1982,7 +1962,7 @@ fn mixed_plain_admits_shared_writer_cell_with_backslash_and_pipe() {
     assert_eq!(replacements[&1], text);
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn assert_mixed_plain_declines_with_diagnostic(
     source: &str,
     expected: &str,
@@ -2028,7 +2008,7 @@ fn assert_mixed_plain_declines_with_diagnostic(
     assert!(log.contains(reason), "{log}");
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn mixed_plain_derives_prose_and_tables_from_elements_and_reconciles_following_pages() {
     use crate::core::config::OutputFormat;
@@ -2136,7 +2116,7 @@ fn mixed_plain_derives_prose_and_tables_from_elements_and_reconciles_following_p
     assert_mixed_plain_public_page_ranges(document, boundaries, expected);
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn assert_mixed_plain_marker_keeps_repeated_neighbor(
     raw_table_page: &str,
     plain_table_page: &str,
@@ -2175,7 +2155,7 @@ fn assert_mixed_plain_marker_keeps_repeated_neighbor(
 /// so it is `flat_pdf_document`'s: a `pdf`-source document. The OCR text page list therefore
 /// never changes its derivation (#3014), which is why the helper asserts no list and does not
 /// force one before deriving.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn assert_mixed_plain_public_page_ranges(
     mut document: InternalDocument,
     boundaries: Vec<crate::types::PageBoundary>,
@@ -3713,7 +3693,7 @@ fn short_tables_are_injected_even_when_their_tokens_appear_in_the_text() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn ocr_tables_keep_native_page_tables_and_are_sorted() {
     let table = |label: &str, page_number| crate::types::Table {
@@ -3731,7 +3711,7 @@ fn ocr_tables_keep_native_page_tables_and_are_sorted() {
     assert_eq!(test_table_label(&tables[1]), "ocr-page-2");
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn empty_ocr_tables_preserve_native_tables() {
     let mut tables = vec![crate::types::Table {
@@ -3750,7 +3730,7 @@ fn empty_ocr_tables_preserve_native_tables() {
 /// GH#1670: a mixed-path document where only page 2 goes to OCR must keep the native
 /// tables of every other page. The bug replaced the whole document's table list with only
 /// page 2's OCR table, dropping pages 1 and 3 entirely.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn mixed_ocr_tables_replace_only_the_pages_ocr_produced_a_table_for() {
     let native_table = |page_number| crate::types::Table {
@@ -3787,7 +3767,7 @@ fn mixed_ocr_tables_replace_only_the_pages_ocr_produced_a_table_for() {
 }
 
 /// A read can find one of the two tables of a page, or the lower third of one.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn an_ocr_table_replaces_only_the_native_tables_that_it_covers() {
     let table = |label: &str, y0: f64, y1: f64| crate::types::Table {
@@ -3824,7 +3804,7 @@ fn an_ocr_table_replaces_only_the_native_tables_that_it_covers() {
 
 /// A page that goes to OCR but whose OCR pass finds no table must keep its native table,
 /// the same rule `replace_tables_with_ocr_output` applies when OCR finds nothing anywhere.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_page_ocr_ran_on_but_found_no_table_for_keeps_its_native_table() {
     let mut tables = vec![crate::types::Table {
@@ -3843,7 +3823,7 @@ fn a_page_ocr_ran_on_but_found_no_table_for_keeps_its_native_table() {
     assert_eq!(test_table_label(&tables[0]), "native-page-1");
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn full_ocr_flat_fallback_never_selects_stale_native_document() {
     let mut native = InternalDocument::new("pdf");
@@ -3875,7 +3855,7 @@ fn full_ocr_flat_fallback_never_selects_stale_native_document() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn mixed_origin_replaces_only_targeted_structured_page() {
     let mut native = InternalDocument::new("pdf");
@@ -3932,7 +3912,7 @@ fn mixed_origin_replaces_only_targeted_structured_page() {
 /// found ~71 headings, but the returned document, and its rendered markdown, had zero).
 /// Fails on unfixed code: `doc.elements` has no `Heading` (only the flat `Paragraph`
 /// from `text`), and the rendered markdown has no `#` line.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn mixed_without_native_document_still_renders_ocr_structure_as_markdown() {
     let mut results = ahash::AHashMap::new();
@@ -3987,7 +3967,7 @@ fn mixed_without_native_document_still_renders_ocr_structure_as_markdown() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn full_ocr_structured_without_ocr_tables_injects_native_fallback_once() {
     let ocr_doc = InternalDocument::new("pdf");
@@ -4025,7 +4005,7 @@ fn full_ocr_structured_without_ocr_tables_injects_native_fallback_once() {
     );
 }
 
-#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "layout-detection", feature = "ocr-pipeline"))]
 #[test]
 fn preparing_ocr_layout_inputs_transfers_raster_ownership() {
     let image = image::RgbImage::from_pixel(4, 3, image::Rgb([1, 2, 3]));
@@ -4046,7 +4026,7 @@ fn preparing_ocr_layout_inputs_transfers_raster_ownership() {
     assert_eq!((detections[0].page_width, detections[0].page_height), (4, 3));
 }
 
-#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "layout-detection", feature = "ocr-pipeline"))]
 #[test]
 fn preparing_ocr_layout_inputs_discards_only_mismatched_page_detections() {
     let images = vec![
@@ -4075,7 +4055,7 @@ fn preparing_ocr_layout_inputs_discards_only_mismatched_page_detections() {
     assert!(detections[1].detections.is_empty());
 }
 
-#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "layout-detection", feature = "ocr-pipeline"))]
 #[test]
 fn preparing_ocr_layout_inputs_repairs_detection_cardinality() {
     let images = vec![
@@ -5656,7 +5636,7 @@ fn test_pdf_extractor_plugin_interface() {
 /// `security_limits.max_content_size`: extraction returned `ok`, empty content,
 /// `extraction_method: native`, `ocr_used: false`, `quality_score: 0.0`, and the caller had
 /// no way to distinguish that from a genuinely empty PDF. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_failed_ocr_fallback_with_no_native_text_is_a_total_loss() {
     assert!(
@@ -5673,7 +5653,7 @@ fn a_failed_ocr_fallback_with_no_native_text_is_a_total_loss() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_failed_ocr_fallback_with_native_text_still_returns_that_text() {
     assert!(
@@ -6112,7 +6092,7 @@ fn scanned_pages_metadata(
 
 /// GH#1752. Leaving `ocr_scanned_page_quality_gate` unset must reproduce the derived
 /// answer for every shape of `ocr` block.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn scanned_page_quality_gate_unset_reproduces_the_presence_of_an_ocr_block() {
     use crate::core::config::OcrConfig;
@@ -6222,7 +6202,7 @@ fn scanned_page_quality_gate_unset_without_an_ocr_block_selects_detected_scans_o
 /// same way; before a fix it returned `true` unconditionally, which let
 /// `scanned_pages_to_ocr` enter the per-page gate (and its `whole_doc_failure` branch,
 /// selecting every page) with no backend able to run OCR on any of them.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn scanned_page_quality_gate_on_without_an_ocr_block_requires_a_registered_backend() {
     let config = ExtractionConfig {
@@ -6240,7 +6220,7 @@ fn scanned_page_quality_gate_on_without_an_ocr_block_requires_a_registered_backe
 
 /// GH#1752 / #1338. `ocr_near_empty_fallback` unset must reproduce the derived condition:
 /// always with an `ocr` block, and without one only for genuinely absent native text.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn near_empty_fallback_unset_reproduces_the_1338_carve_out() {
     use crate::core::config::OcrConfig;
@@ -6273,7 +6253,7 @@ fn near_empty_fallback_unset_reproduces_the_1338_carve_out() {
 /// Without an `ocr` block the fallback must treat it like empty text, or a page that is
 /// fully undecodable stops reaching OCR once the extractor keeps the U+FFFD. A page with
 /// real text beside the U+FFFD stays native.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn near_empty_fallback_treats_undecodable_only_text_as_absent_text() {
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -6327,7 +6307,7 @@ fn near_empty_fallback_treats_undecodable_only_text_as_absent_text() {
 /// Switched on, the fallback stops requiring *completely* empty text -- that is the whole
 /// point: a scanned page carrying only a page label or scanner stamp must reach OCR. It
 /// still consults the backend registry exactly as the derived condition does.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn near_empty_fallback_on_without_an_ocr_block_drops_the_empty_text_requirement() {
     let opted_in = ExtractionConfig {
@@ -6350,7 +6330,7 @@ fn near_empty_fallback_on_without_an_ocr_block_drops_the_empty_text_requirement(
 }
 
 /// Switched off, the fallback never runs, even with an explicit `ocr` block.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn near_empty_fallback_off_suppresses_the_branch_even_with_an_ocr_block() {
     use crate::core::config::OcrConfig;
@@ -9768,14 +9748,14 @@ fn test_all_pages_failing_routes_to_run_fallback_not_mixed() {
 
 /// Mock backend that records the OcrConfig it receives so tests can assert
 /// that fields like output_format are forwarded correctly.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 struct ConfigCapturingBackend {
     name: &'static str,
     sentinel: &'static str,
     received_config: std::sync::Arc<std::sync::Mutex<Option<crate::core::config::OcrConfig>>>,
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 impl crate::plugins::Plugin for ConfigCapturingBackend {
     fn name(&self) -> &str {
         self.name
@@ -9791,7 +9771,7 @@ impl crate::plugins::Plugin for ConfigCapturingBackend {
     }
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 #[async_trait::async_trait]
 impl crate::plugins::OcrBackend for ConfigCapturingBackend {
     fn backend_type(&self) -> crate::plugins::OcrBackendType {
@@ -9819,7 +9799,7 @@ impl crate::plugins::OcrBackend for ConfigCapturingBackend {
     }
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn a_pdf_read_is_not_leveled_by_the_shared_preprocessing_block() {
     use crate::core::config::{OcrConfig, PdfConfig};
@@ -9915,7 +9895,7 @@ async fn a_pdf_embedded_picture_read_is_not_leveled_by_the_shared_preprocessing_
     assert!(!crate::core::config::ocr::deskew_request::requested(&received));
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn test_ocr_inline_images_respects_global_disable() {
     use crate::core::config::{OcrConfig, PdfConfig};
@@ -10442,7 +10422,7 @@ async fn recovery_is_skipped_unless_dot_output_is_requested() {
     assert_eq!(dot_doc.diagrams.len(), 1, "diagram recovery must run for dot output");
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn should_attach_distinct_preprocessing_metadata_to_each_pdf_page() {
     fn preprocessing(target_dpi: i32, final_dpi: i32) -> crate::types::ImagePreprocessingMetadata {
@@ -11217,7 +11197,7 @@ mod mixed_pdf_table_model_warning {
 
 #[cfg(all(
     feature = "pdf",
-    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "ocr-pipeline",
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
 ))]
@@ -11417,7 +11397,7 @@ mod native_text_stop_tests {
     /// The warning naming `stages`, led by scan grading where that stage is compiled in and the
     /// stop came before it ran.
     fn skipped_after_limit(stages: &[&str], before_grading: bool) -> String {
-        let grading = before_grading && cfg!(any(feature = "ocr", feature = "ocr-pipeline"));
+        let grading = before_grading && cfg!(feature = "ocr-pipeline");
         let stages: Vec<&str> = grading
             .then_some("scan grading")
             .into_iter()
@@ -11576,7 +11556,7 @@ mod native_text_stop_tests {
     }
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 mod unread_page_blank_flag_tests {
     use super::*;
     use crate::types::{OcrPageFailure, PageContent, PageInfo, PageStructure, PageUnitType};
