@@ -198,11 +198,26 @@ fn read_contradicts_table_numbers(table: &Table, elements: &[InternalElement]) -
         return false;
     };
     // Never join labels or values across OCR lines or accept unplaced text as
-    // evidence about this table. A paragraph can contain multiple OCR lines.
+    // evidence about this table. Without per-line boxes, a multiline block must
+    // lie within the table; an overlapping block may contain unrelated rows.
     let read: Vec<_> = elements
         .iter()
         .filter(|element| is_read_text(element, table.page_number))
-        .filter(|element| element.bbox.is_some_and(|line| share_inside(&line, &bounds) >= 0.5))
+        .filter(|element| {
+            element.bbox.is_some_and(|block| {
+                let multiline = element
+                    .text
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .nth(1)
+                    .is_some();
+                if multiline {
+                    box_within_table(&block, &bounds)
+                } else {
+                    share_inside(&block, &bounds) >= 0.5
+                }
+            })
+        })
         .flat_map(|element| element.text.lines().map(alignment_tokens))
         .collect();
 
@@ -1064,6 +1079,29 @@ mod tests {
         unplaced[0].bbox = None;
         unplaced[1].bbox = None;
         assert!(!super::read_contradicts_table_numbers(&table, &unplaced));
+    }
+
+    #[test]
+    fn overlapping_multiline_blocks_cannot_supply_unplaced_table_rows() {
+        let table = Table {
+            cells: vec![
+                vec!["blue crane".into(), "12".into()],
+                vec!["red crane".into(), "13".into()],
+            ],
+            ..placed_table(400.0, 450.0, "")
+        };
+        let text = "blue crane 90\nred crane 91";
+        let overlapping = line(text, 390.0, 445.0);
+        assert!(super::share_inside(&overlapping.bbox.unwrap(), &table.bounding_box.unwrap()) >= 0.5);
+        assert!(!super::read_contradicts_table_numbers(&table, &[overlapping]));
+        assert!(super::read_contradicts_table_numbers(
+            &table,
+            &[line(text, 405.0, 445.0)]
+        ));
+        assert!(super::read_contradicts_table_numbers(
+            &table,
+            &[line("blue crane 90", 390.0, 420.0), line("red crane 91", 430.0, 460.0)]
+        ));
     }
 
     #[test]
