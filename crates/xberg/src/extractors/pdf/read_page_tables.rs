@@ -239,6 +239,11 @@ fn repair_read_columns(
     table: &Table,
     elements: &[InternalElement],
 ) -> Option<(Vec<usize>, Vec<(usize, String)>)> {
+    // Declared column labels carry a row-pairing contract even when the read split
+    // the columns into separate blocks. Keep the ordinary grid rendering. ~keep
+    if table.columns.is_some() {
+        return None;
+    }
     let bands = column_bands(table, elements)?;
     let columns = table.cells.first()?.len();
     let read_words = bands.map(|mut indices| {
@@ -331,6 +336,26 @@ fn repair_read_columns(
         return None;
     }
     let (_, native, pairs) = best?;
+    // An unpaired word may have moved in the read rather than disappeared. Inserting
+    // it would duplicate that occurrence and withholding the grid would hide the pair. ~keep
+    for side in 0..2 {
+        let matched_native: ahash::AHashSet<_> = pairs[side].iter().map(|&(i, _)| i).collect();
+        let matched_read: ahash::AHashSet<_> = pairs[side].iter().map(|&(_, j)| j).collect();
+        let unpaired_read: ahash::AHashSet<_> = read_words[side]
+            .1
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| !matched_read.contains(j))
+            .map(|(_, word)| word.key.as_str())
+            .collect();
+        if native[side]
+            .iter()
+            .enumerate()
+            .any(|(i, (key, _))| !matched_native.contains(&i) && unpaired_read.contains(key.as_str()))
+        {
+            return None;
+        }
+    }
     let mut insertions = ahash::AHashMap::<usize, Vec<(usize, String)>>::new();
     for side in 0..2 {
         let read = &read_words[side].1;
@@ -363,6 +388,10 @@ fn repair_read_columns(
                 .or_default()
                 .push((anchor.range.end, format!(" {text}")));
         }
+    }
+    // With no missing native text to restore, retain the ordinary grid claim and its row pairs. ~keep
+    if insertions.is_empty() {
+        return None;
     }
     // Text annotations and OCR receipts carry byte offsets into the original
     // text. Leave their elements intact rather than invalidate those offsets. ~keep
@@ -1272,9 +1301,8 @@ mod tests {
     }
 
     #[test]
-    fn column_read_text_keeps_its_order_and_does_not_print_a_native_grid_again() {
+    fn a_complete_column_read_keeps_the_native_grid_row_pairs() {
         let (table, elements) = column_list();
-        let original: Vec<_> = elements.iter().map(|element| element.text.clone()).collect();
         let mut doc = InternalDocument::new("pdf");
         doc.elements = elements;
         doc.tables = vec![table];
@@ -1284,9 +1312,48 @@ mod tests {
             ElementSource::Native
         });
 
-        assert!(withheld.contains(&0));
-        assert_eq!(printed(&doc), original);
+        assert!(!withheld.contains(&0));
+        assert!(doc.elements.iter().any(|element| matches!(element.kind, ElementKind::Table { table_index: 0 })));
+        assert_eq!(doc.tables[0].cells[0], ["left0", "right0"]);
         assert_eq!(doc.tables.len(), 1);
+    }
+
+    #[test]
+    fn column_repair_declines_when_a_word_moved_in_the_read() {
+        let (table, mut elements) = column_list();
+        elements[0].text = elements[0].text.replace("left4 left5", "left5 left4");
+        assert!(repair_read_columns(&table, &elements).is_none());
+
+        elements[0].text = elements[0].text.replace("left5 left4", "readonly left4");
+        let mut table = table;
+        table.cells[5][0] = "nativeonly".into();
+        let edits = repair_read_columns(&table, &elements).expect("missing native word can be restored").1;
+        assert!(edits.iter().any(|(_, text)| text.contains("nativeonly") && text.contains("readonly")));
+    }
+
+    #[test]
+    fn a_declared_label_value_grid_keeps_rows_with_a_missing_read_word() {
+        let (mut table, mut elements) = column_list();
+        table.columns = Some(vec!["Item".into(), "Value".into()]);
+        table.cells[0] = vec!["Item".into(), "Value".into()];
+        for (index, row) in table.cells.iter_mut().enumerate().skip(1) {
+            row[0] = format!("label{index}");
+            row[1] = (100 + index).to_string();
+        }
+        elements[0].text = table.cells.iter().enumerate()
+            .filter(|(index, _)| *index != 5)
+            .map(|(_, row)| row[0].as_str()).collect::<Vec<_>>().join(" ");
+        elements[1].text = table.cells[..8].iter().map(|row| row[1].as_str()).collect::<Vec<_>>().join(" ");
+        elements[2].text = table.cells[8..].iter().map(|row| row[1].as_str()).collect::<Vec<_>>().join(" ");
+        assert!(repair_read_columns(&table, &elements).is_none());
+
+        let mut doc = InternalDocument::new("pdf");
+        doc.elements = elements;
+        doc.tables = vec![table];
+        let withheld = print_tables(&mut doc, &reads(&[1]));
+        assert!(!withheld.contains(&0));
+        assert!(doc.elements.iter().any(|element| matches!(element.kind, ElementKind::Table { table_index: 0 })));
+        assert_eq!(doc.tables[0].cells[5], ["label5", "105"]);
     }
 
     #[test]
