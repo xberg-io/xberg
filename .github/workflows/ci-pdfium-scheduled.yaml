@@ -164,14 +164,20 @@ jobs:
             } >>"$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          title="pdfium drift: build $BUILD breaks tests"
+          title="ci(pdfium): upstream build $BUILD fails native PDF tests"
           body="The scheduled pdfium run found build $BUILD failing the real-pdfium tests while the pinned build ($PINNED) is the one the selected bindings target. Logs: $RUN_URL"
           gh label create pdfium-drift --color D93F0B --description "Upstream pdfium build breaks tests" 2>/dev/null || true
           existing="$(gh issue list --state open --label pdfium-drift --json number --jq '.[0].number // empty')"
           if [ -n "$existing" ]; then
-            gh issue edit "$existing" --title "$title"
+            edit_args=(--title "$title" --add-label ci --add-label testing)
+            assignees="$(gh issue view "$existing" --json assignees --jq '.assignees | length')"
+            if [ "$assignees" = 0 ]; then
+              edit_args+=(--add-assignee Goldziher)
+            fi
+            gh issue edit "$existing" "${edit_args[@]}"
             gh issue comment "$existing" --body "$body"
           else
-            gh issue create --title "$title" --label pdfium-drift --body "$body"
+            gh issue create --title "$title" --label pdfium-drift --label ci --label testing \
+              --assignee Goldziher --body "$body"
           fi
           echo "$title" >>"$GITHUB_STEP_SUMMARY"
