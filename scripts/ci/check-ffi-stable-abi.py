@@ -193,6 +193,11 @@ def excluded_exports(cbindgen: dict, source: str, additional: tuple[str, ...] = 
                 raise ValueError(f"unrecognized excluded Rust export: {name}")
             continue
         match = matches[0]
+        # Module and other enclosing scopes can carry cfg attributes. Their
+        # availability is not represented by the function's own attributes.
+        pub = match.start("pub")
+        if code.count("{", 0, pub) != code.count("}", 0, pub):
+            raise ValueError(f"nested excluded Rust export is unsupported: {name}")
         attributes = [
             token["attribute"] for token in RUST_PREFIX_TOKEN.finditer(match["attrs"]) if token["attribute"] is not None
         ]
@@ -242,8 +247,8 @@ def one_match(pattern: str, source: str, name: str) -> re.Match[str]:
     return matches[0]
 
 
-def guarded_declarations(header: str):
-    """Scan generated prototypes with their enclosing preprocessor branches.
+def guarded_declarations(header: str, pattern=HEADER_FUNCTION):
+    """Scan declarations with their enclosing preprocessor branches.
 
     Compare normalized syntax conservatively. This does not evaluate arbitrary
     C expressions or prove differently spelled conditions equivalent.
@@ -277,7 +282,7 @@ def guarded_declarations(header: str):
                     raise ValueError("unmatched preprocessor directive: endif")
                 stack.pop()
 
-    for match in HEADER_FUNCTION.finditer(masked):
+    for match in pattern.finditer(masked):
         advance(match.start())
         yield match, tuple(" / ".join(frame) for frame in stack if frame)
     advance(len(header))
@@ -303,10 +308,19 @@ def error_codes(header: str) -> tuple[str, dict[str, int]]:
     return tokens(enum[1] + aliases[0]), values
 
 
-def vtable_fields(header: str, name: str) -> tuple[Field, ...]:
-    body = one_match(
-        rf"^typedef\s+struct\s+{name}\s*\{{([^{{}}]*)\}}\s*{name}\s*;", header, name
-    )[1]
+def vtable_fields(header: str, name: str) -> tuple[tuple[Field, ...], tuple[str, ...]]:
+    pattern = re.compile(
+        rf"^typedef\s+struct\s+{name}\s*\{{([^{{}}]*)\}}\s*{name}\s*;", re.MULTILINE
+    )
+    matches = list(guarded_declarations(header, pattern))
+    if len(matches) != 1:
+        raise ValueError(f"expected exactly one declaration for {name}, found {len(matches)}")
+    match, guard = matches[0]
+    # The scanner masks directives. Parse the original body so conditional
+    # fields cannot be mistaken for an unconditional layout.
+    body = header[match.start(1) : match.end(1)]
+    if DIRECTIVE.search(body):
+        raise ValueError(f"conditional {name} fields are unsupported")
     fields = []
     for field in body.strip().removesuffix(";").split(";"):
         callback = CALLBACK.fullmatch(field.strip())
@@ -320,7 +334,7 @@ def vtable_fields(header: str, name: str) -> tuple[Field, ...]:
         fields
     ):
         raise ValueError(f"{name} must start with struct_size and have unique fields")
-    return tuple(fields)
+    return tuple(fields), guard
 
 
 def read_abi(
@@ -394,7 +408,9 @@ def read_abi(
         for param in params
         for name in re.findall(r"\bstruct\s+(Xberg\w+VTable)\b", param)
     }
-    vtables = {name: vtable_fields(header, name) for name in sorted(names)}
+    vtables = {}
+    for name in sorted(names):
+        vtables[name], guards[name] = vtable_fields(header, name)
     return StableABI(
         version,
         functions,
@@ -444,6 +460,8 @@ def incompatible_changes(baseline: StableABI, current: StableABI) -> list[str]:
     )
     for name, fields in baseline.vtables.items():
         updated = current.vtables.get(name, ())
+        if current.guards.get(name) != baseline.guards[name]:
+            changes.append(f"{name} availability changed")
         if updated[: len(fields)] != fields or any(
             field[2] is None for field in updated[len(fields) :]
         ):

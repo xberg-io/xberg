@@ -434,7 +434,7 @@ func publishLinuxDynamic(stage, cacheDir, backup string, rename func(string, str
 	linker := selectedLibFilename("dynamic")
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() && entry.Name() != linker {
+		if !entry.IsDir() && !isNativePublicationLock(entry.Name()) && entry.Name() != linker {
 			names = append(names, entry.Name())
 		}
 	}
@@ -654,13 +654,20 @@ func vendorMode(cacheDir, libDir, platform, link string) error {
 	return nil
 }
 
+// Lock metadata belongs to the destination, never to the native library set.
+// Replacing a persistent lock file would let another writer lock a new inode.
+func isNativePublicationLock(name string) bool {
+	return strings.EqualFold(name, ".xberg-publish-lock") ||
+		strings.EqualFold(name, ".xberg-publish-lock-dir")
+}
+
 func copyNativeFiles(cacheDir, dest, link string) error {
 	entries, err := os.ReadDir(cacheDir)
 	if err != nil {
 		return fmt.Errorf("read cache dir %s: %w", cacheDir, err)
 	}
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.IsDir() || isNativePublicationLock(entry.Name()) {
 			continue
 		}
 		if link == "static" && entry.Name() != selectedLibFilename(link) && entry.Name() != "native-static-libs.txt" {

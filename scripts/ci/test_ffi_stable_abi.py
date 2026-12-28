@@ -246,6 +246,21 @@ pub unsafe extern "C" fn xberg_hidden(data: *const u8, len: usize) -> *mut u8 {
                 rust_source=source,
             )
 
+    def test_should_reject_excluded_exports_in_nested_scopes(self):
+        source = '#[unsafe(no_mangle)]\npub extern "C" fn xberg_hidden() -> u32 { 0 }'
+        cbindgen = {"export": {"exclude": ["xberg_hidden"]}}
+        baseline = read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=source)
+        self.assertIn("xberg_hidden", baseline.excluded_functions)
+        for module in (
+            f"mod nested {{\n{source}\n}}",
+            f'#[cfg(feature = "pdf")]\nmod nested {{\n{source}\n}}',
+            f'#[cfg_attr(feature = "pdf", cfg(feature = "ocr"))]\nmod nested {{\n{source}\n}}',
+        ):
+            with self.subTest(module=module), self.assertRaisesRegex(
+                ValueError, "nested excluded Rust export"
+            ):
+                read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=module)
+
     def test_should_ignore_commented_and_quoted_excluded_definitions(self):
         cbindgen = {"export": {"exclude": ["xberg_hidden"]}}
         source = '''
@@ -401,6 +416,30 @@ pub extern "C" fn xberg_hidden() -> u32 { 0 }
                         "XbergOcrBackendVTable fields changed or callbacks were not appended"
                     ],
                 )
+
+    def test_should_compare_vtable_availability(self):
+        declaration = "typedef struct XbergOcrBackendVTable {"
+        end = "} XbergOcrBackendVTable;"
+        guarded = HEADER.replace(declaration, f"#if defined(PDF)\n{declaration}").replace(
+            end, f"{end}\n#endif"
+        )
+        baseline = read_abi(guarded, config())
+        self.assertEqual(
+            incompatible_changes(
+                baseline, read_abi(guarded.replace("defined(PDF)", "defined(OCR)"), config())
+            ),
+            ["XbergOcrBackendVTable availability changed"],
+        )
+        self.assertEqual(
+            incompatible_changes(baseline, read_abi(HEADER, config())),
+            ["XbergOcrBackendVTable availability changed"],
+        )
+        conditional_field = HEADER.replace(
+            "    void (*free_string)(char *);",
+            "#if defined(PDF)\n    void (*free_string)(char *);\n#endif",
+        )
+        with self.assertRaisesRegex(ValueError, "conditional XbergOcrBackendVTable fields"):
+            read_abi(conditional_field, config())
 
     def test_should_reject_missing_duplicate_or_marked_stable_declarations(self):
         for changed in (

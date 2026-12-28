@@ -19,6 +19,7 @@ func TestLinuxSetupRequiresMatchingRuntimeName(t *testing.T) {
 		t.Skip("Linux loader contract")
 	}
 	t.Run("rollback after publication failure", testLinuxDynamicPublicationRollback)
+	t.Run("preserve publication lock inode", testLinuxPublicationLockIsNotCopiedOrReplaced)
 	cc, err := exec.LookPath("cc")
 	if err != nil {
 		t.Skip("a native C compiler is required to make the ELF fixture")
@@ -181,6 +182,64 @@ func TestLinuxPublicationLockReleasedOnProcessExit(t *testing.T) {
 	}
 	if err := release(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func testLinuxPublicationLockIsNotCopiedOrReplaced(t *testing.T) {
+	root := t.TempDir()
+	cache := filepath.Join(root, "cache")
+	stage := filepath.Join(root, "stage")
+	live := filepath.Join(root, "live")
+	backup := filepath.Join(root, "backup")
+	for _, dir := range []string{cache, stage, live, backup} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lockNames := []string{".xberg-publish-lock", ".xberg-publish-lock-dir"}
+	linker := selectedLibFilename("dynamic")
+	for _, name := range append([]string{linker}, lockNames...) {
+		if err := os.WriteFile(filepath.Join(cache, name), []byte("cache"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := copyNativeFiles(cache, stage, "dynamic"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range lockNames {
+		if _, err := os.Lstat(filepath.Join(stage, name)); !os.IsNotExist(err) {
+			t.Fatalf("copied publication lock %s: %v", name, err)
+		}
+	}
+	release, err := lockLinuxPublication(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	lockPath := filepath.Join(live, lockNames[0])
+	before, err := os.Stat(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A caller may supply a stage without going through copyNativeFiles.
+	for _, name := range lockNames {
+		if err := os.WriteFile(filepath.Join(stage, name), []byte("staged"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publishErr, rollbackErr := publishLinuxDynamic(stage, live, backup, os.Rename)
+	if publishErr != nil || rollbackErr != nil {
+		t.Fatalf("publish error = %v, rollback error = %v", publishErr, rollbackErr)
+	}
+	after, err := os.Stat(lockPath)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("publication replaced the locked inode: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(live, lockNames[1])); !os.IsNotExist(err) {
+		t.Fatalf("publication installed fallback lock metadata: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(live, linker)); err != nil || string(data) != "cache" {
+		t.Fatalf("native library was not published: %q, %v", data, err)
 	}
 }
 
