@@ -258,7 +258,13 @@ def ci_workflows() -> list[Path]:
         for path in WORKFLOWS.iterdir()
         if not path.name.startswith("publish")
         and path.name
-        not in {"plugin-artifacts.yaml", "prepare-swift-release.yaml", FOCUSED_PR_WORKFLOW, ACTIONS_BUMP_WORKFLOW}
+        not in {
+            "guard-comments.yaml",
+            "plugin-artifacts.yaml",
+            "prepare-swift-release.yaml",
+            FOCUSED_PR_WORKFLOW,
+            ACTIONS_BUMP_WORKFLOW,
+        }
     )
 
 

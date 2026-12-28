@@ -42,7 +42,9 @@ pub(super) fn candidates(
     text: &str,
     boundaries: &[PageBoundary],
 ) -> OutlinedPages {
-    if !requested(config) {
+    let automatic = requested(config);
+    let forced_pages = config.requested_ocr_pages();
+    if config.effective_disable_ocr() || config.ocr_mode.forces_all() || (!automatic && forced_pages.is_none()) {
         return OutlinedPages::default();
     }
     let mut raster = super::ocr::VisibleRasterProof::new(config);
@@ -68,6 +70,17 @@ pub(super) fn candidates(
         let Some(index) = page.checked_sub(1).map(|page| page as usize) else {
             continue;
         };
+        let selected = automatic || forced_pages.as_ref().is_some_and(|pages| pages.contains(&page));
+        if !selected || nonspace == 0 {
+            continue;
+        }
+        if covered_native_layer_candidate(doc, index, config) {
+            pages.covered_layer.push(page);
+            continue;
+        }
+        if !automatic {
+            continue;
+        }
         if nonspace > MAX_NATIVE_NONSPACE {
             // A long layer may still not be the text of the page: when it paints nothing and the page is one
             // picture of prose, only the hidden-layer probe judges it. The band rule would keep its lines
@@ -80,9 +93,6 @@ pub(super) fn candidates(
             {
                 pages.long_hidden_layer.push(page);
             }
-            continue;
-        }
-        if nonspace == 0 {
             continue;
         }
         let (allowance, margin_only) = native_allowance(body_nonspace(doc, index), nonspace);
@@ -110,6 +120,85 @@ pub(super) fn candidates(
         }
     }
     pages
+}
+
+/// Whether the page's painted native text leaves no visible glyph ink while drawn prose stays on the
+/// page: the native layer was covered by later paint, so OCR must read the visible page and no route
+/// may print the layer. ~keep
+fn covered_native_layer_candidate(doc: &PdfDocument, index: usize, config: &ExtractionConfig) -> bool {
+    let drawn = visible_outline_rows(doc, index).is_some_and(|rows| rows >= MIN_PROSE_ROWS)
+        || visible_stroke_rows(doc, index).is_some_and(|rows| rows >= MIN_PROSE_ROWS);
+    if !drawn {
+        return false;
+    }
+    let cancelled = || {
+        config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
+    };
+    super::ocr::native_page_layer_covered(doc, index, super::ocr::preview_byte_limit(config), &cancelled)
+}
+
+/// Rows of glyph-sized filled contours that lie on the page, regardless of where native glyphs stand:
+/// a covered native layer leaves no ink, so its boxes must not hide the visible rows. ~keep
+fn visible_outline_rows(doc: &PdfDocument, index: usize) -> Option<usize> {
+    if doc.get_page_rotation(index).ok()? != 0 {
+        return None;
+    }
+    let (left, bottom, right, top) = doc.get_page_media_box(index).ok()?;
+    let page_bounds = Rect::new(left, bottom, right - left, top - bottom);
+    let paths = doc.extract_bounded_page_filled_paths(index, MAX_PAGE_BYTES).ok()?;
+    let contours = filled_contours(&paths);
+    if contours.len() < MIN_CONTOURS_PER_ROW * MIN_PROSE_ROWS {
+        return None;
+    }
+    let rows = visible_rows(contours, page_bounds);
+    if rows >= MIN_PROSE_ROWS
+        && !doc
+            .bounded_page_local_read_passes(index, MAX_PAGE_BYTES, MAX_PAGE_OPERATORS, true)
+            .unwrap_or(false)
+    {
+        return None;
+    }
+    Some(rows)
+}
+
+/// Rows of stroked letters on an upright page, regardless of native glyph boxes. ~keep
+fn visible_stroke_rows(doc: &PdfDocument, index: usize) -> Option<usize> {
+    if doc.get_page_rotation(index).ok()? != 0 {
+        return None;
+    }
+    if doc.get_page_content_data(index).ok()?.len() > MAX_PAGE_BYTES {
+        return None;
+    }
+    let (left, bottom, right, top) = doc.get_page_media_box(index).ok()?;
+    let page_bounds = Rect::new(left, bottom, right - left, top - bottom);
+    let marks: Vec<Rect> = doc
+        .extract_paths(index)
+        .ok()?
+        .iter()
+        .filter(|path| path.layer.is_none() && path.has_stroke() && !path.has_fill())
+        .map(PathContent::rendered_bbox)
+        .filter(|bounds| bounds.width.max(bounds.height) <= *BODY_CONTOUR_WIDTH_PT.end())
+        .collect();
+    let glyphs = stroke_glyphs(marks)?;
+    if glyphs.len() < MIN_CONTOURS_PER_ROW * MIN_PROSE_ROWS {
+        return None;
+    }
+    Some(visible_rows(glyphs, page_bounds))
+}
+
+fn visible_rows(contours: Vec<Rect>, page_bounds: Rect) -> usize {
+    aligned_rows(contours)
+        .into_iter()
+        .filter(|(row, count)| {
+            *count >= MIN_CONTOURS_PER_ROW
+                && row.width >= MIN_ROW_WIDTH_IN_HEIGHTS * row.height
+                && page_bounds.contains_rect(row)
+        })
+        .count()
 }
 
 /// The native text a page may hold before the ink must outweigh it, and whether the page holds visible

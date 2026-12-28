@@ -892,6 +892,19 @@ impl InternalDocumentBuilder {
         self.doc.elements.len() as u32
     }
 
+    /// Note on an already-pushed element what it is without the lines that a table prints. `note`
+    /// makes the note from the element as it stands.
+    #[cfg(feature = "pdf")]
+    pub(crate) fn note_without_table_lines(
+        &mut self,
+        index: u32,
+        note: impl FnOnce(&InternalElement) -> super::internal::WithoutTableLines,
+    ) {
+        if let Some(element) = self.doc.elements.get_mut(index as usize) {
+            element.without_table_lines = Some(Box::new(note(element)));
+        }
+    }
+
     /// Insert a pre-constructed `InternalElement` immediately before the element
     /// currently at `index`, shifting every later element index by one.
     ///
@@ -1094,6 +1107,7 @@ impl InternalDocumentBuilder {
             anchor: anchor.map(|s| s.to_string()),
             ocr_geometry: None,
             ocr_source_spans: Vec::new(),
+            without_table_lines: None,
             source: None,
             ocr_confidence: None,
             ocr_rotation: None,
