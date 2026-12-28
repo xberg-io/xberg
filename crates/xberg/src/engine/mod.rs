@@ -202,9 +202,16 @@ impl Engine {
         pages: Vec<u32>,
         options: &ExtractOptions,
     ) -> Result<ExtractionResult> {
-        let selection = crate::core::layout_pages::LayoutPageSelection::new(pages);
-        self.extract_with_layout_selection(input, &*self.call_config(options, config)?, &selection)
-            .await
+        let operation = || async move {
+            let selection = crate::core::layout_pages::LayoutPageSelection::new(pages);
+            let resolved = self.call_config(options, config)?;
+            self.extract_with_layout_selection(input, &resolved, &selection).await
+        };
+        #[cfg(feature = "tokio-runtime")]
+        return crate::core::runtime::pin_boxed(operation).await;
+
+        #[cfg(not(feature = "tokio-runtime"))]
+        operation().await
     }
 
     /// Extract one PDF bytes input and collect source-proven text for explicitly selected layout pages.
