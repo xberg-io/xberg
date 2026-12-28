@@ -1820,6 +1820,13 @@ Installation instructions:
         if enable_simd {
             cxx_flags.push_str("-msimd128 ");
         }
+        // Some SDK releases install the no-exceptions libc++ headers in a target-specific
+        // directory without adding it to clang++'s default search path. Prefer those headers
+        // when present, and leave older SDK layouts to their toolchain defaults. ~keep
+        let noeh_libcxx = sysroot.join("include/wasm32-wasi/noeh/c++/v1");
+        if noeh_libcxx.join("vector").is_file() {
+            cxx_flags.push_str(&format!("-isystem \"{}\" ", normalize_cmake_path(&noeh_libcxx)));
+        }
         cxx_flags.push_str(&format!(
             "-fPIC -Os -fno-lto -I{} -I{}",
             normalize_cmake_path(&leptonica_include_dir),
