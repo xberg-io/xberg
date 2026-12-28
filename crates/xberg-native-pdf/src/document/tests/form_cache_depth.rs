@@ -578,3 +578,43 @@ fn ctm_key_folds_rotation_noise_into_zero() {
     assert_eq!(ctm_key(0.01, 1.0e-9, 0.01), ctm_key(0.01, 0.0, 0.01));
     assert_eq!(ctm_key(0.01, -1.0e-9, 0.01), ctm_key(0.01, 0.0, 0.01));
 }
+
+#[test]
+fn cached_form_replays_only_its_marked_sequences_at_the_new_offset() {
+    use super::super::{CachedFormSpans, FormDescendantPlacements};
+    use crate::layout::TextSpan;
+    use std::collections::HashSet;
+
+    let spans = vec![
+        TextSpan {
+            sequence: 41,
+            ..Default::default()
+        },
+        TextSpan {
+            sequence: 42,
+            ..Default::default()
+        },
+    ];
+    let cached = CachedFormSpans::new(
+        1,
+        Some(spans),
+        40..44,
+        FormDescendantPlacements {
+            caller_ctm_bits: [0; 6],
+            placements: Vec::new(),
+        },
+        &Default::default(),
+        &Default::default(),
+    )
+    .with_reversed_chars(&HashSet::from([42, 90]), 40);
+    let mut next = 100;
+    let replayed = cached.replay(&mut next);
+    let mut marked = HashSet::new();
+    cached.replay_reversed_chars(&mut marked, 100);
+    assert_eq!(next, 104);
+    assert_eq!(
+        replayed.iter().map(|span| span.sequence).collect::<Vec<_>>(),
+        [101, 102]
+    );
+    assert_eq!(marked, HashSet::from([102]));
+}

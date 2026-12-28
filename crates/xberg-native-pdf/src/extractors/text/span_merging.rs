@@ -217,8 +217,8 @@ impl<'doc> TextExtractor<'doc> {
 
             // Each repaired run retains its own glyph positions and logical order.
             if !Self::tags_can_join(current.artifact_type.as_ref(), span.artifact_type.as_ref())
-                || current.rtl_draw_logical
-                || span.rtl_draw_logical
+                || (current.rtl_draw_logical && self.reversed_chars_sequences.contains(&current.sequence))
+                || (span.rtl_draw_logical && self.reversed_chars_sequences.contains(&span.sequence))
             {
                 merged.push(current);
                 tally = FoldTally::of(&span);
@@ -655,7 +655,8 @@ impl<'doc> TextExtractor<'doc> {
         let same_baseline =
             (current.bbox.y - span.bbox.y).abs() < current.font_size.max(span.font_size).max(1.0) * 0.04;
         if space_decision.source == SpaceSource::IntraWordKerning
-            && !self.saw_reversed_chars
+            && !(self.reversed_chars_sequences.contains(&current.sequence)
+                && self.reversed_chars_sequences.contains(&span.sequence))
             && same_baseline
             && !ink_rows.has_glyph_in_gap(&current.bbox, &span.bbox)
         {
@@ -707,9 +708,12 @@ impl<'doc> TextExtractor<'doc> {
         // spans). A GEOMETRIC space between two cursively-adjacent
         // Arabic letters is therefore a positioning artifact, not a
         // word break — suppress it so words stay whole (إسبريسو, not
-        // إس بر يسو). Only fires on ReversedChars pages, so ordinary
-        // geometric-spaced Arabic producers are unaffected. ~keep
-        if self.saw_reversed_chars && space_decision.insert_space {
+        // إس بر يسو). Only pairs inside ReversedChars scopes use this
+        // rule, so ordinary geometric-spaced Arabic is unaffected. ~keep
+        if self.reversed_chars_sequences.contains(&current.sequence)
+            && self.reversed_chars_sequences.contains(&span.sequence)
+            && space_decision.insert_space
+        {
             use crate::text::rtl_detector::is_arabic_letter;
             let prev_ar = current
                 .text

@@ -1019,7 +1019,6 @@ impl<'doc> TextExtractor<'doc> {
         // table-cell membership). ~keep
         self.flush_tj_span_buffer()?;
         if tag == "ReversedChars" {
-            self.saw_reversed_chars = true;
             self.reversed_chars_starts
                 .push((self.spans.len(), self.invisible_spans.len()));
         }
@@ -1116,7 +1115,6 @@ impl<'doc> TextExtractor<'doc> {
         // ~keep
         let is_placed_pdf = tag == "PlacedPDF";
         if tag == "ReversedChars" {
-            self.saw_reversed_chars = true;
             self.reversed_chars_starts
                 .push((self.spans.len(), self.invisible_spans.len()));
         }

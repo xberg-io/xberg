@@ -1205,6 +1205,22 @@ impl PdfDocument {
                     text.push('\n');
                 }
             }
+        } else if prev.rtl_draw_logical
+            && span.rtl_draw_logical
+            && crate::text::bidi::looks_rtl(&prev.text)
+            && crate::text::bidi::looks_rtl(&span.text)
+            && span_end_x <= prev.bbox.x + 0.5
+            && prev.bbox.x - span_end_x <= prev.font_size.max(span.font_size).max(6.0) * 3.0
+        {
+            // Logical RTL spans advance towards the left. A backward page-x
+            // jump between adjacent runs is not a line break. Use the actual
+            // inter-run gap to distinguish a word boundary from touching glyphs. ~keep
+            let reverse_gap = prev.bbox.x - span_end_x;
+            if reverse_gap > prev.font_size.max(span.font_size).max(6.0) * 0.15
+                && !text.ends_with(char::is_whitespace)
+            {
+                text.push(' ');
+            }
         } else if gap < -1.0 {
             let fs = span.font_size.max(prev.font_size).max(6.0);
             if gap < -(fs * 20.0) {
@@ -1849,5 +1865,31 @@ mod frame_tests {
         frame.map_widget_span(&mut span);
 
         assert_eq!((span.bbox.width, span.bbox.height), (20.0, 80.0));
+    }
+}
+
+#[cfg(test)]
+mod rtl_separator_tests {
+    use super::*;
+
+    #[test]
+    fn logical_rtl_siblings_use_their_reverse_gap_without_a_line_break() {
+        let span = |x| TextSpan {
+            text: "שלום".to_string(),
+            bbox: crate::geometry::Rect::new(x, 700.0, 20.0, 10.0),
+            font_size: 10.0,
+            rtl_draw_logical: true,
+            ..Default::default()
+        };
+        let right = span(140.0);
+        for (left_x, expected) in [(116.0, "שלום "), (120.0, "שלום")] {
+            let mut text = right.text.clone();
+            PdfDocument::push_span_separator(&mut text, &right, &span(left_x));
+            assert_eq!(text, expected);
+        }
+        // A distant run remains a line or column break.
+        let mut distant = right.text.clone();
+        PdfDocument::push_span_separator(&mut distant, &right, &span(80.0));
+        assert_eq!(distant, "שלום\n");
     }
 }

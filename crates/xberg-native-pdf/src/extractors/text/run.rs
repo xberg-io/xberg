@@ -116,6 +116,7 @@ impl<'doc> TextExtractor<'doc> {
         self.extract_spans = true;
         self.spans.clear();
         self.reversed_chars_starts.clear();
+        self.reversed_chars_sequences.clear();
         self.span_sequence_counter = 0;
         self.word_spaced_spans.clear();
         self.stretched_spans.clear();
@@ -347,6 +348,7 @@ impl<'doc> TextExtractor<'doc> {
         self.chars.clear();
         self.spans.clear(); // Ensure spans are clear so they don't poison xobject_spans_cache ~keep
         self.reversed_chars_starts.clear();
+        self.reversed_chars_sequences.clear();
         self.begin_placed_page(content_stream);
 
         self.run_content_stream(content_stream)?;

@@ -411,13 +411,11 @@ impl<'doc> TextExtractor<'doc> {
                     }
                     cached.replay_pen_continuations(&mut self.pen_continuations, self.span_sequence_counter);
                     cached.replay_invisible(&mut self.invisible_spans, self.span_sequence_counter);
+                    cached.replay_reversed_chars(&mut self.reversed_chars_sequences, self.span_sequence_counter);
                     (cached.required_depth, cached.replay(&mut self.span_sequence_counter))
                 });
             if let Some((required_depth, spans)) = cached_spans {
                 self.xobject_subtree_depth = self.xobject_subtree_depth.map(|depth| depth.max(required_depth));
-                // Form spans are cached before page-level direction detection. A logical
-                // span here was already repaired inside a marked scope on the cold path.
-                self.saw_reversed_chars |= spans.iter().any(|span| span.rtl_draw_logical);
                 self.spans.extend(spans);
                 return Ok(());
             }
@@ -740,7 +738,8 @@ impl<'doc> TextExtractor<'doc> {
                         &self.fonts,
                     )
                     .with_pen_continuations(new_continuations, sequence_start)
-                    .with_invisible(&self.invisible_spans[invisible_start..], sequence_start);
+                    .with_invisible(&self.invisible_spans[invisible_start..], sequence_start)
+                    .with_reversed_chars(&self.reversed_chars_sequences, sequence_start);
                     doc.xobject_spans_cache
                         .lock_or_recover()
                         .insert(spans_cache_key, cached);

@@ -16,6 +16,10 @@ impl<'doc> TextExtractor<'doc> {
         if start >= self.spans.len() {
             return;
         }
+        // Preserve the scope identity through sorting, clipping and Form caching.
+        // A repaired run retains the first glyph's sequence.
+        self.reversed_chars_sequences
+            .extend(self.spans[start..].iter().map(|span| span.sequence));
         let had_holds = !self.span_holds.is_empty();
         if had_holds {
             // Cached form replay can append spans without recording zero holds.
@@ -62,7 +66,10 @@ impl<'doc> TextExtractor<'doc> {
                         || (a.font_size - b.font_size).abs() > 0.01
                         || (a.bbox.y - b.bbox.y).abs() > fs * 0.2
                         || b.bbox.x <= a.bbox.x + 0.01
-                        || gap > fs * 0.6
+                        || gap > self
+                            .merging_config
+                            .column_boundary_threshold_pt
+                            .max(a.font_size.max(b.font_size) * 0.5)
                         || gap < -fs * 0.5
                     {
                         break;
@@ -1172,6 +1179,25 @@ mod reversed_glyph_tests {
     }
 
     #[test]
+    fn reversed_glyph_repair_respects_the_column_boundary_threshold() {
+        for (gap, expected) in [(4.5, 1), (5.0, 1), (5.5, 4)] {
+            let mut extractor = TextExtractor::new();
+            extractor.merging_config.column_boundary_threshold_pt = 5.0;
+            extractor.spans = glyph_run("דגבא");
+            for (index, span) in extractor.spans.iter_mut().enumerate() {
+                span.bbox.x = index as f32 * (5.0 + gap);
+            }
+            extractor.repair_reversed_glyph_runs(0, 0);
+            assert_eq!(extractor.spans.len(), expected, "gap {gap}");
+            if expected == 1 {
+                assert_eq!(extractor.spans[0].text, "אבגד");
+            } else {
+                assert!(extractor.spans.iter().all(|span| !span.rtl_draw_logical));
+            }
+        }
+    }
+
+    #[test]
     fn reversed_hebrew_cantillation_stays_with_each_base() {
         let mut extractor = TextExtractor::new();
         extractor.spans = glyph_run("ד\u{0591}ג\u{0591}ב\u{0591}א\u{0591}");
@@ -1262,7 +1288,6 @@ mod reversed_glyph_tests {
     #[test]
     fn reversed_glyph_repair_keeps_adjacent_visual_text_separate() {
         let mut extractor = TextExtractor::new();
-        extractor.saw_reversed_chars = true;
         extractor.spans = glyph_run("דגבא");
         extractor.repair_reversed_glyph_runs(0, 0);
         let mut visual = glyph_run("ה").remove(0);
