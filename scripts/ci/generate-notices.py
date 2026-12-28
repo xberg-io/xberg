@@ -147,15 +147,15 @@ def crate_inventory(root: Path, graphs: list[sources.Graph]) -> list[tuple[str, 
 def package_index(root: Path, graphs: list[sources.Graph]) -> dict[tuple[str, str], dict[str, object]]:
     """Map each resolved crate to its manifest path and license expression."""
     index: dict[tuple[str, str], dict[str, object]] = {}
-    workspaces: set[str] = set()
     for graph in graphs:
-        metadata = json.loads(
-            run_cargo(["metadata", "--locked", "--format-version", "1", "--manifest-path", graph.manifest], root)
-        )
-        workspace = metadata["workspace_root"]
-        if workspace in workspaces:
-            continue
-        workspaces.add(workspace)
+        arguments = ["metadata", "--locked", "--format-version", "1", "--manifest-path", graph.manifest]
+        if graph.features:
+            arguments += ["--features", graph.features]
+        if graph.target:
+            arguments += ["--filter-platform", graph.target]
+        metadata = json.loads(run_cargo(arguments, root))
+        # Different graphs in the same workspace can enable different optional
+        # dependencies. Index every resolved graph, including those variants.
         for package in metadata["packages"]:
             index[(package["name"], package["version"])] = package
     return index

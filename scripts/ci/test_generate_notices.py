@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parents[1]
@@ -176,6 +177,29 @@ class NoticeBundleTest(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
+
+    def test_package_index_includes_optional_packages_from_each_graph(self) -> None:
+        graphs = [
+            notices_sources.Graph("default", "crates/demo/Cargo.toml", "", ""),
+            notices_sources.Graph("enabled", "crates/demo/Cargo.toml", "all,mimalloc", "x86_64-unknown-linux-musl"),
+        ]
+        responses = [
+            json.dumps({"workspace_root": "/repo", "packages": [{"name": "base", "version": "1.0.0"}]}),
+            json.dumps({"workspace_root": "/repo", "packages": [{"name": "optional", "version": "2.0.0"}]}),
+        ]
+        with patch.object(generate_notices, "run_cargo", side_effect=responses) as cargo:
+            index = generate_notices.package_index(self.fixture.root, graphs)
+        self.assertEqual(set(index), {("base", "1.0.0"), ("optional", "2.0.0")})
+        self.assertEqual(
+            [call.args[0] for call in cargo.call_args_list],
+            [
+                ["metadata", "--locked", "--format-version", "1", "--manifest-path", "crates/demo/Cargo.toml"],
+                [
+                    "metadata", "--locked", "--format-version", "1", "--manifest-path", "crates/demo/Cargo.toml",
+                    "--features", "all,mimalloc", "--filter-platform", "x86_64-unknown-linux-musl",
+                ],
+            ],
+        )
 
     def test_renders_each_text_once_and_covers_every_crate(self) -> None:
         content = self.fixture.render()
