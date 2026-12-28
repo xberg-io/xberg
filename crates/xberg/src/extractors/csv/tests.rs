@@ -175,6 +175,63 @@ fn test_detect_delimiter_semicolons_with_commas_in_values() {
 }
 
 #[test]
+fn detect_delimiter_ignores_title_line_above_semicolon_data_with_decimal_commas() {
+    assert_eq!(
+        detect_delimiter("Sales report\nName;City;Amount\nAnn;Oslo;1,5\nBob;Rome;2,5\n"),
+        ';'
+    );
+}
+
+#[test]
+fn detect_delimiter_ignores_two_title_lines_and_blank_line_above_tab_data() {
+    let text = "Account Statement\nPeriod: Jan 2026\n\nDate\tText\tAmount\n01.01.2026\tRent, flat\t-900,00\n02.01.2026\tFood, bar\t-12,50\n";
+    assert_eq!(detect_delimiter(text), '\t');
+}
+
+#[test]
+fn detect_delimiter_ignores_a_decimal_comma_in_a_line_below_the_title() {
+    let text = "Account Statement\nOpening balance: 1.234,56 EUR\nDate;Text;Amount\n01.01.2026;Rent;-900,00\n02.01.2026;Food;-12,50\n";
+    assert_eq!(detect_delimiter(text), ';');
+}
+
+#[test]
+fn detect_delimiter_ignores_quoted_title_holding_a_semicolon() {
+    assert_eq!(
+        detect_delimiter("\"Statement; 2026\"\nDate;Amount\n01.01.2026;-900,00\n02.01.2026;-12,50"),
+        ';'
+    );
+}
+
+#[test]
+fn detect_delimiter_keeps_comma_for_title_above_comma_file_with_multiline_quoted_semicolons() {
+    let text = "Export\nid,text\n1,\"a; b\nc; d\ne; f\"\n2,\"x; y\nz; w\"\n";
+    assert_eq!(detect_delimiter(text), ',');
+}
+
+#[test]
+fn detect_delimiter_keeps_comma_when_one_line_of_prose_holds_a_semicolon() {
+    assert_eq!(detect_delimiter("Comment\nGood\nFine; thanks\nOk\nBad"), ',');
+}
+
+#[test]
+fn detect_delimiter_keeps_comma_for_title_above_a_list_with_spaced_separators() {
+    assert_eq!(
+        detect_delimiter("Authors\nLee K; Wu P\nWu P; Lee K\nLee K; Roy A\n"),
+        ','
+    );
+}
+
+#[test]
+fn detect_delimiter_keeps_comma_when_scattered_lines_hold_a_semicolon() {
+    assert_eq!(detect_delimiter("Name\nTotal ; Total\nGas\nOslo ; Ann\n"), ',');
+}
+
+#[test]
+fn detect_delimiter_keeps_comma_for_plain_one_column_file() {
+    assert_eq!(detect_delimiter("Comment\nGood\nBad\n"), ',');
+}
+
+#[test]
 fn test_decode_csv_bytes_shift_jis() {
     let shift_jis_data = vec![
         0x96u8, 0xbc, 0x91, 0x4f, 0x2c, 0x94, 0x4e, 0x97, 0xee, 0x2c, 0x8f, 0x5a, 0x8f, 0x8a,

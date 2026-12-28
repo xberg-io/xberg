@@ -285,9 +285,16 @@ const DELIMITER_SAMPLE_LINES: usize = 50;
 /// Blank lines and `#`-prefixed comment lines are skipped when building the
 /// sample so spacer rows and leading comments don't dilute the consistency
 /// score used to pick the delimiter.
+///
+/// When no candidate splits the first row, it is taken for a title, and each
+/// candidate is scored from the first row it splits. It must split the next row
+/// the same way and agree with at least half of the rows from there, and the
+/// earliest start wins. A separator that is always followed by a space, as in
+/// `Lee K; Wu P`, is taken for prose.
 fn detect_delimiter(text: &str) -> char {
     const CANDIDATES: &[char] = &[',', '\t', '|', ';'];
     let mut best_delimiter = ',';
+    let mut best_title_rows = usize::MAX;
     let mut best_score = 0usize;
 
     let sample: String = text
@@ -300,19 +307,38 @@ fn detect_delimiter(text: &str) -> char {
         .collect::<Vec<_>>()
         .join("\n");
 
-    for &candidate in CANDIDATES {
-        let rows = parse_csv_flat(&sample, candidate);
-        if rows.row_count() < 2 {
+    let col_counts: Vec<Vec<usize>> = CANDIDATES
+        .iter()
+        .map(|&candidate| {
+            let rows = parse_csv_flat(&sample, candidate);
+            (0..rows.row_count()).map(|r| rows.row_len(r)).collect()
+        })
+        .collect();
+    let first_row_splits = col_counts.iter().any(|counts| counts.first().is_some_and(|&c| c > 1));
+
+    for (&candidate, counts) in CANDIDATES.iter().zip(&col_counts) {
+        let title_rows = if first_row_splits {
+            0
+        } else {
+            counts.iter().take_while(|&&c| c <= 1).count()
+        };
+        let counts = &counts[title_rows..];
+        let [first_count, next_count, ..] = *counts else {
             continue;
-        }
-        let col_counts: Vec<usize> = (0..rows.row_count()).map(|r| rows.row_len(r)).collect();
-        let first_count = col_counts[0];
+        };
         if first_count <= 1 {
             continue;
         }
-        let consistent_rows = col_counts.iter().filter(|&&c| c == first_count).count();
+        let consistent_rows = counts.iter().filter(|&&c| c == first_count).count();
+        if title_rows > 0 {
+            let is_prose = sample.split(candidate).skip(1).all(|rest| rest.starts_with(' '));
+            if is_prose || next_count != first_count || consistent_rows * 2 < counts.len() {
+                continue;
+            }
+        }
         let score = consistent_rows * first_count;
-        if score > best_score {
+        if title_rows < best_title_rows || (title_rows == best_title_rows && score > best_score) {
+            best_title_rows = title_rows;
             best_score = score;
             best_delimiter = candidate;
         }
