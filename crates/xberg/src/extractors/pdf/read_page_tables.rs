@@ -67,10 +67,24 @@ pub(super) fn print_tables_of_read_pages(
 
     let mut inserted = Vec::with_capacity(missing.len());
     let mut partials: Vec<PartialEdit> = Vec::new();
+    let mut number_budgets = vec![ahash::AHashMap::<String, usize>::new(); doc.tables.len()];
     for ((table_index, table), claim) in missing.into_iter().zip(claims) {
         let Some(claim) = claim else {
             continue;
         };
+        if !claim.spans.is_empty() && is_rejected(table.page_number) {
+            let budget = &mut number_budgets[table_index as usize];
+            for number in table_numbers(table) {
+                *budget.entry(number).or_default() += 1;
+            }
+            for &line in &claim.lines {
+                for number in doc.elements[line].text.split_whitespace().filter_map(numeric_identity) {
+                    if let Some(count) = budget.get_mut(&number) {
+                        *count = count.saturating_sub(1);
+                    }
+                }
+            }
+        }
         let mut element = InternalElement::text(ElementKind::Table { table_index }, "", 0).with_page(table.page_number);
         element.bbox = table.bounding_box;
         element.source = Some(ElementSource::Native);
@@ -111,7 +125,7 @@ pub(super) fn print_tables_of_read_pages(
         }
         withheld.remove(&table_index);
     }
-    rewrite_elements(doc, &claimed, inserted, partials, is_rejected);
+    rewrite_elements(doc, &claimed, inserted, partials, is_rejected, &mut number_budgets);
     withheld
 }
 
@@ -463,7 +477,7 @@ fn unheld_tokens(
     tokens: &[TextToken],
     range: Range<usize>,
     text: &str,
-    represented: Option<&ahash::AHashSet<String>>,
+    mut consume: Option<&mut dyn FnMut(&str) -> bool>,
 ) -> String {
     let held: ahash::AHashSet<&str> = sequence.iter().map(String::as_str).collect();
     let mut keep = String::new();
@@ -478,7 +492,9 @@ fn unheld_tokens(
         }
         if previous_range != Some(&token.range) {
             previous_range = Some(&token.range);
-            numeric_retention = represented.and_then(|numbers| numeric_identity(word).map(|id| !numbers.contains(&id)));
+            numeric_retention = consume
+                .as_deref_mut()
+                .and_then(|consume| numeric_identity(word).map(|id| !consume(&id)));
             has_letters = numeric_retention.is_none() && word.chars().any(char::is_alphabetic);
         }
         let keep_word = numeric_retention.unwrap_or_else(|| has_letters && !held.contains(token.token.as_str()));
@@ -865,8 +881,12 @@ fn table_numbers(table: &Table) -> impl Iterator<Item = String> + '_ {
 }
 
 /// The trimmed `piece`; inside a table block of the read, bare numbers and marks around the table
-/// cells are dropped, except numbers not represented by any surviving table on a rejected paragraph. ~keep
-fn text_keeping_words(piece: &str, inside_table_block: bool, represented: Option<&ahash::AHashSet<String>>) -> String {
+/// cells are dropped. In a rejected paragraph, a number stays when no contributing table occurrence is left. ~keep
+fn text_keeping_words(
+    piece: &str,
+    inside_table_block: bool,
+    mut consume: Option<&mut dyn FnMut(&str) -> bool>,
+) -> String {
     let trimmed = piece.trim();
     if !inside_table_block {
         return trimmed.to_string();
@@ -875,8 +895,9 @@ fn text_keeping_words(piece: &str, inside_table_block: bool, represented: Option
         .split_whitespace()
         .filter(|word| {
             word.chars().any(char::is_alphabetic)
-                || represented
-                    .is_some_and(|numbers| numeric_identity(word).is_some_and(|number| !numbers.contains(&number)))
+                || consume
+                    .as_deref_mut()
+                    .is_some_and(|consume| numeric_identity(word).is_some_and(|number| !consume(&number)))
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -891,6 +912,7 @@ fn rewrite_elements(
     mut inserted: Vec<(usize, InternalElement)>,
     mut partials: Vec<PartialEdit>,
     is_rejected: &dyn Fn(u32) -> bool,
+    number_budgets: &mut [ahash::AHashMap<String, usize>],
 ) {
     inserted.sort_by_key(|(at, _)| *at);
     partials.sort_by_key(|edit| (edit.element, edit.range.start));
@@ -917,22 +939,45 @@ fn rewrite_elements(
         } else if !edits.is_empty() {
             let has_table = edits.iter().any(|edit| edit.table.is_some());
             let contained = edits.iter().any(|edit| edit.contained);
-            // Count only tables that survived selection and actually edit this paragraph.
-            let represented: Option<ahash::AHashSet<_>> = element.page.filter(|page| is_rejected(*page)).map(|_| {
-                edits
-                    .iter()
-                    .flat_map(|edit| table_numbers(&doc.tables[edit.table_index as usize]))
-                    .collect()
-            });
+            let rejected = element.page.is_some_and(is_rejected);
+            // Only tables that actually edit this paragraph may account for its numbers.
+            let mut contributing = Vec::new();
+            if rejected {
+                contributing.extend(edits.iter().map(|edit| edit.table_index));
+                contributing.sort_unstable();
+                contributing.dedup();
+            }
+            let mut accounted_in_paragraph = ahash::AHashSet::<String>::new();
+            let mut consume = |number: &str| {
+                // Repeated text in this paragraph may repeat an already matched value.
+                // Reserve other printed occurrences for independent OCR paragraphs.
+                if accounted_in_paragraph.contains(number) {
+                    return true;
+                }
+                for &table_index in &contributing {
+                    if let Some(count) = number_budgets[table_index as usize].get_mut(number)
+                        && *count > 0
+                    {
+                        *count -= 1;
+                        accounted_in_paragraph.insert(number.to_string());
+                        return true;
+                    }
+                }
+                false
+            };
             let first_fragment = doc.elements.len();
-            if has_table || represented.is_some() {
+            if has_table || rejected {
                 let mut cursor = 0usize;
                 let mut first_emitted = None;
                 for edit in edits {
                     let start = edit.range.start.min(element.text.len());
                     let end = edit.range.end.min(element.text.len());
                     if start > cursor {
-                        let piece = text_keeping_words(&element.text[cursor..start], contained, represented.as_ref());
+                        let piece = text_keeping_words(
+                            &element.text[cursor..start],
+                            contained,
+                            rejected.then_some(&mut consume as &mut dyn FnMut(&str) -> bool),
+                        );
                         if !piece.is_empty() {
                             let mut fragment = element.clone();
                             fragment.text = piece.to_string();
@@ -948,7 +993,7 @@ fn rewrite_elements(
                         }
                         doc.elements.push(table);
                     }
-                    let keep = if let Some(represented) = &represented {
+                    let keep = if rejected {
                         // Earlier overlapping edits already accounted for their original words.
                         let piece = &element.text[start.max(cursor).min(end)..end];
                         let tokens = tokens_with_ranges(piece);
@@ -958,7 +1003,7 @@ fn rewrite_elements(
                             .flatten()
                             .flat_map(|cell| alignment_tokens(cell))
                             .collect();
-                        unheld_tokens(&sequence, &tokens, 0..tokens.len(), piece, Some(represented))
+                        unheld_tokens(&sequence, &tokens, 0..tokens.len(), piece, Some(&mut consume))
                     } else {
                         edit.keep
                     };
@@ -975,7 +1020,7 @@ fn rewrite_elements(
                 let piece = text_keeping_words(
                     &element.text[cursor.min(element.text.len())..],
                     contained,
-                    represented.as_ref(),
+                    rejected.then_some(&mut consume as &mut dyn FnMut(&str) -> bool),
                 );
                 if !piece.is_empty() {
                     let mut fragment = element.clone();
@@ -1008,7 +1053,7 @@ fn rewrite_elements(
                         replaced.replace_range(start..end, &edit.keep);
                     }
                 }
-                let kept = text_keeping_words(&replaced, contained, represented.as_ref());
+                let kept = text_keeping_words(&replaced, contained, None);
                 let kept = kept.split_whitespace().collect::<Vec<_>>().join(" ");
                 if !kept.is_empty() {
                     let mut fragment = element;
@@ -1232,17 +1277,26 @@ mod tests {
     #[test]
     fn rejected_span_numbers_keep_their_sign_and_range_identity() {
         let table = placed_table(400.0, 450.0, "−10 20 30 40–50");
-        let represented = super::table_numbers(&table).collect();
+        let represented: ahash::AHashSet<String> = super::table_numbers(&table).collect();
         let sequence = super::alignment_tokens("−10 20 30 40–50");
         let text = "10 -10 20–30 40-50";
         let tokens = super::tokens_with_ranges(text);
         // General alignment sees the same components. Only the exact numbers
         // and complete ranges already in the table are duplicates.
         assert_eq!(
-            super::unheld_tokens(&sequence, &tokens, 0..tokens.len(), text, Some(&represented)),
+            super::unheld_tokens(
+                &sequence,
+                &tokens,
+                0..tokens.len(),
+                text,
+                Some(&mut |number: &str| represented.contains(number))
+            ),
             "10 20–30",
         );
-        assert_eq!(super::text_keeping_words(text, true, Some(&represented)), "10 20–30");
+        assert_eq!(
+            super::text_keeping_words(text, true, Some(&mut |number: &str| represented.contains(number))),
+            "10 20–30"
+        );
     }
 
     #[test]
@@ -1259,15 +1313,24 @@ mod tests {
         assert_ne!(identity(".5"), identity(",5"));
 
         let table = placed_table(400.0, 450.0, "10 .5 0,6");
-        let represented = super::table_numbers(&table).collect();
+        let represented: ahash::AHashSet<String> = super::table_numbers(&table).collect();
         let text = "+10 .5 5 ,6 6";
         let tokens = super::tokens_with_ranges(text);
         let sequence = super::alignment_tokens("10 .5 0,6");
         assert_eq!(
-            super::unheld_tokens(&sequence, &tokens, 0..tokens.len(), text, Some(&represented)),
+            super::unheld_tokens(
+                &sequence,
+                &tokens,
+                0..tokens.len(),
+                text,
+                Some(&mut |number: &str| represented.contains(number))
+            ),
             "5 6",
         );
-        assert_eq!(super::text_keeping_words(text, true, Some(&represented)), "5 6");
+        assert_eq!(
+            super::text_keeping_words(text, true, Some(&mut |number: &str| represented.contains(number))),
+            "5 6"
+        );
     }
 
     #[test]
@@ -1299,17 +1362,54 @@ mod tests {
     }
 
     #[test]
+    fn a_rejected_span_cannot_reuse_a_number_consumed_by_a_full_line() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("Alpha 10", 435.0, 450.0));
+        doc.push_element(line("Beta 10 Gamma 20 Delta 30", 410.0, 425.0));
+        doc.tables = vec![placed_table(400.0, 450.0, "Alpha 10 Beta -10 Gamma 20 Delta 30")];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+        assert!(!withheld.contains(&0));
+        assert_eq!(printed(&doc), ["table 0 on 1", "10"]);
+    }
+
+    #[test]
+    fn a_repeated_number_in_one_span_does_not_spend_an_independent_spans_occurrence() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("Alpha 10 Beta 20 Gamma 30 Delta 40 Commentary 10", 435.0, 450.0));
+        doc.push_element(line("Epsilon 10 Zeta 50 Eta 60 Theta 70 Supplement", 410.0, 425.0));
+        doc.tables = vec![placed_table(
+            400.0,
+            450.0,
+            "Alpha 10 Beta 20 Gamma 30 Delta 40 Epsilon 10 Zeta 50 Eta 60 Theta 70",
+        )];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+        assert!(!withheld.contains(&0));
+        assert_eq!(printed(&doc), ["table 0 on 1", "Commentary", "Supplement"]);
+    }
+
+    #[test]
     fn slash_fractions_are_kept_only_when_the_table_does_not_print_them() {
         let table = placed_table(400.0, 450.0, "Alpha 1/2 Beta 20");
-        let represented = super::table_numbers(&table).collect();
+        let represented: ahash::AHashSet<String> = super::table_numbers(&table).collect();
         let text = "Alpha 1/2 Beta 20 Extra 3/4";
         let tokens = super::tokens_with_ranges(text);
         let sequence = super::alignment_tokens("Alpha 1/2 Beta 20");
         assert_eq!(
-            super::unheld_tokens(&sequence, &tokens, 0..tokens.len(), text, Some(&represented)),
+            super::unheld_tokens(
+                &sequence,
+                &tokens,
+                0..tokens.len(),
+                text,
+                Some(&mut |number: &str| represented.contains(number))
+            ),
             "Extra 3/4",
         );
-        assert_eq!(super::text_keeping_words("1/2 3/4", true, Some(&represented)), "3/4");
+        assert_eq!(
+            super::text_keeping_words("1/2 3/4", true, Some(&mut |number: &str| represented.contains(number))),
+            "3/4"
+        );
     }
 
     #[test]
@@ -1452,7 +1552,7 @@ mod tests {
 
     #[test]
     fn overlap_rewrite_preserves_unrepresented_numeric_words_and_nonnumeric_components() {
-        let represented = ["10-20", "40%", "50", "60%-70%", "10", "1", "1000"]
+        let represented: ahash::AHashSet<String> = ["10-20", "40%", "50", "60%-70%", "10", "1", "1000"]
             .into_iter()
             .map(str::to_owned)
             .collect();
@@ -1460,7 +1560,13 @@ mod tests {
         let tokens = super::tokens_with_ranges(text);
         let sequence = super::alignment_tokens("10–20 40% foo");
         assert_eq!(
-            super::unheld_tokens(&sequence, &tokens, 0..tokens.len(), text, Some(&represented)),
+            super::unheld_tokens(
+                &sequence,
+                &tokens,
+                0..tokens.len(),
+                text,
+                Some(&mut |number: &str| represented.contains(number))
+            ),
             "%50 30€ 1,000 1.000 foo-bar",
         );
     }
