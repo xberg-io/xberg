@@ -946,12 +946,15 @@ struct XlsRecordParser {
     sheet_starts: Vec<u32>,
     sheets: Vec<XlsSheetHints>,
     current_sheet: Option<usize>,
+    /// Open blocks inside the current sheet that are not part of it, such as an embedded chart.
+    nested_substreams: usize,
 }
 
 impl XlsRecordParser {
     fn record(&mut self, kind: u16, data: &[u8], offset: usize) {
         match kind {
-            0x0809 => self.start_sheet(offset),
+            0x0809 => self.start_substream(offset),
+            0x000A => self.end_substream(),
             0x0085 => self.sheet_starts.push(u32::from_le_bytes(read_u32(data, 0))),
             0x023E => self.window2_record(data),
             0x041E => self.format_record(data),
@@ -967,19 +970,32 @@ impl XlsRecordParser {
         }
     }
 
-    fn start_sheet(&mut self, offset: usize) {
+    /// A BOF that no BOUNDSHEET names (the globals, a skipped sheet, an embedded chart) collects
+    /// no hints, and suspends an enclosing sheet until its EOF.
+    fn start_substream(&mut self, offset: usize) {
         if let Some(index) = self.sheet_starts.iter().position(|start| *start as usize == offset) {
             self.current_sheet = Some(index);
+            self.nested_substreams = 0;
             // Sheets need not appear in tab order; a later tab must never drop the
             // hints already collected for a sheet parsed earlier.
             if self.sheets.len() <= index {
                 self.sheets.resize_with(index + 1, XlsSheetHints::default);
             }
+        } else if self.current_sheet.is_some() {
+            self.nested_substreams = self.nested_substreams.saturating_add(1);
+        }
+    }
+
+    fn end_substream(&mut self) {
+        if self.nested_substreams > 0 {
+            self.nested_substreams -= 1;
+        } else {
+            self.current_sheet = None;
         }
     }
 
     fn sheet(&mut self) -> Option<&mut XlsSheetHints> {
-        let index = self.current_sheet?;
+        let index = self.current_sheet.filter(|_| self.nested_substreams == 0)?;
         self.sheets.get_mut(index)
     }
 
@@ -1955,6 +1971,48 @@ mod tests {
         assert_eq!(parser.sheets.len(), 2);
         assert!(parser.sheets[1].visibility.row_is_hidden(0));
         assert!(!parser.sheets[0].visibility.row_is_hidden(0));
+    }
+
+    #[test]
+    fn should_not_give_a_skipped_sheets_records_to_the_sheet_before_it() {
+        let mut parser = XlsRecordParser {
+            sheet_starts: vec![0],
+            ..Default::default()
+        };
+        parser.record(0x0809, &[], 0);
+        parser.record(0x000A, &[], 4);
+        let mut row = [0u8; 14];
+        row[0] = 5;
+        row[12] = 0x20;
+        parser.record(0x0208, &row, 0);
+        // The skipped sheet's own records follow at an offset that no BOUNDSHEET names.
+        parser.record(0x0809, &[], 50);
+        row[0] = 3;
+        parser.record(0x0208, &row, 0);
+        parser.record(0x0203, &[3, 0, 0, 0, 7, 0], 0);
+        parser.record(0x000A, &[], 90);
+
+        assert!(!parser.sheets[0].visibility.row_is_hidden(3));
+        assert!(!parser.sheets[0].visibility.row_is_hidden(5));
+        assert!(parser.sheets[0].cell_formats.is_empty());
+    }
+
+    #[test]
+    fn should_return_to_the_sheet_after_an_embedded_chart() {
+        let mut parser = XlsRecordParser {
+            sheet_starts: vec![0],
+            ..Default::default()
+        };
+        parser.record(0x0809, &[], 0);
+        parser.record(0x0203, &[1, 0, 1, 0, 23, 0], 0);
+        // The chart keeps copies of its numbers, with row, column and style of its own.
+        parser.record(0x0809, &[], 50);
+        parser.record(0x0203, &[1, 0, 1, 0, 0, 0], 0);
+        parser.record(0x000A, &[], 90);
+        parser.record(0x023E, &[0, 0], 0);
+
+        assert_eq!(parser.sheets[0].cell_formats.get(&(1, 1)), Some(&23));
+        assert!(!parser.sheets[0].visibility.show_zeros);
     }
 
     #[test]
