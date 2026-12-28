@@ -5164,3 +5164,63 @@ fn narrow_gutter_with_terminal_label_keeps_columns_across_paragraph_gap() {
         assert!(last_left < first_right, "columns interleaved at gap {paragraph_gap}: {order:?}");
     }
 }
+
+#[test]
+fn terminal_label_does_not_peel_a_left_column_tail_as_full_width() {
+    let strategy = XYCutStrategy::new();
+    for with_full_width_bands in [false, true] {
+        let mut spans = Vec::new();
+        for row in 0..20 {
+            let y = 700.0 - 12.0 * row as f32 - if row >= 10 { 30.0 } else { 0.0 };
+            spans.push(make_span_text(
+                72.0, y, 225.0, 10.0, &format!("left prose line {row:02} contains several words"), 10.0,
+            ));
+            spans.push(make_span_text(
+                315.0, y, 225.0, 10.0, &format!("right prose line {row:02} contains several words"), 10.0,
+            ));
+        }
+        let label = spans.len();
+        spans.push(make_span_text(400.0, 420.0, 20.0, 10.0, "finis", 10.0));
+        for row in 0..4 {
+            spans.push(make_span_text(
+                72.0, 380.0 - 12.0 * row as f32, 225.0, 10.0,
+                &format!("left tail line {row:02} contains several words"), 10.0,
+            ));
+        }
+        let bands = with_full_width_bands.then(|| {
+            let header = spans.len();
+            spans.push(make_span_text(72.0, 740.0, 468.0, 10.0, "A full width heading for both columns", 10.0));
+            let footer = spans.len();
+            spans.push(make_span_text(72.0, 310.0, 468.0, 10.0, "A full width footer for both columns", 10.0));
+            (header, footer)
+        });
+        let indices: Vec<_> = (0..spans.len()).collect();
+        let order: Vec<_> = strategy.partition_indexed(&spans, &indices).into_iter().flatten().collect();
+        let last_left = order.iter().rposition(|&i| spans[i].bbox.x == 72.0 && Some(i) != bands.map(|b| b.0) && Some(i) != bands.map(|b| b.1)).unwrap();
+        let first_right = order.iter().position(|&i| spans[i].bbox.x == 315.0).unwrap();
+        assert!(last_left < first_right, "left tail separated from its column: {order:?}");
+        assert!(order.iter().position(|&i| i == label).unwrap() > first_right);
+        if let Some((header, footer)) = bands {
+            assert_eq!(order.first(), Some(&header));
+            assert_eq!(order.last(), Some(&footer));
+        }
+    }
+}
+
+#[test]
+fn terminal_label_does_not_turn_numeric_rows_into_prose_columns() {
+    let strategy = XYCutStrategy::new();
+    let mut spans = Vec::new();
+    for row in 0..20 {
+        let y = 700.0 - 12.0 * row as f32;
+        let text = format!("12345678901234567 12345678901234567 {row:017}");
+        spans.push(make_span_text(72.0, y, 225.0, 10.0, &text, 10.0));
+        spans.push(make_span_text(315.0, y, 225.0, 10.0, &text, 10.0));
+    }
+    spans.push(make_span_text(400.0, 450.0, 20.0, 10.0, "finis", 10.0));
+    let indices: Vec<_> = (0..spans.len()).collect();
+    assert!(strategy.detect_columns_with_terminal_label(&spans, &indices, RegionKind::Prose).is_none());
+    let order: Vec<_> = strategy.partition_indexed(&spans, &indices).into_iter().flatten().collect();
+    let left: Vec<_> = order.iter().copied().filter(|&i| i < 40).collect();
+    assert_eq!(left, (0..40).collect::<Vec<_>>(), "numeric rows must remain paired");
+}
