@@ -3453,6 +3453,35 @@ from_json_module = "xberg._xberg"
 options_type = "ExtractionConfig"
 enum_fields = { chunker_type = "ChunkerType" }
 
+# This fixture demonstrates WASM handle reuse, so only WASM needs a generated snippet.
+[crates.e2e.calls.wasm_reused_extract_config]
+function = "extract"
+module = "xberg"
+async = true
+returns_result = true
+streaming = false
+skip_languages = [
+  "python",
+  "rust",
+  "node",
+  "go",
+  "ruby",
+  "elixir",
+  "java",
+  "csharp",
+  "php",
+  "dart",
+  "kotlin_android",
+  "swift",
+  "zig",
+  "homebrew",
+  "c",
+]
+args = [
+  { name = "input", field = "input", type = "json_object", owned = true, go_type = "ExtractInput", element_type = "ExtractInput" },
+  { name = "config", field = "config", type = "json_object", optional = true },
+]
+
 [crates.e2e.calls.extract_with_external_redaction]
 function = "extract_with_external_redaction"
 module = "xberg"
