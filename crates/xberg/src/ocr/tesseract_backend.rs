@@ -884,7 +884,7 @@ impl TesseractBackend {
             ..Default::default()
         };
         let Some(receipt) = ocr_result.read_receipt else {
-            // Cache entries written before native receipts still carry the public metadata.
+            // Results without a native receipt still carry the public metadata.
             return Ok(document.into());
         };
         Ok(OcrPageRead {
@@ -3435,5 +3435,68 @@ mod probe_tests {
         assert_eq!(page.processed_size, published.processed_size);
         assert_eq!(page.psm, Some(11));
         assert_eq!(page.psm, published.psm);
+    }
+
+    #[cfg(feature = "bundle-tessdata-eng")]
+    #[tokio::test]
+    async fn process_page_uses_the_cached_native_receipt_instead_of_public_metadata() {
+        use crate::ocr_receipt::{OcrReadReceipt, set_processed_size, set_psm};
+
+        let cache_dir = tempfile::tempdir().expect("private OCR cache");
+        let tessdata = tempfile::tempdir().expect("private tessdata");
+        let english = xberg_tesseract::bundled_eng_traineddata().expect("bundled English");
+        std::fs::write(tessdata.path().join("eng.traineddata"), english).expect("write the English model");
+        let backend = TesseractBackend::new();
+        let processor = OcrProcessor::new(Some(cache_dir.path().to_path_buf())).expect("isolated processor");
+        assert!(backend.processor.set(Arc::new(processor)).is_ok());
+        let config = OcrConfig {
+            tessdata_path: Some(tessdata.path().to_path_buf()),
+            language: vec!["eng".to_string()],
+            tesseract_config: Some(crate::types::TesseractConfig {
+                psm: Some(11),
+                ..Default::default()
+            }),
+            backend_options: Some(serde_json::json!({ "use_cache": true })),
+            ..Default::default()
+        };
+        let png = bytes::Bytes::from_static(include_bytes!("../../../../fixtures/images/test_hello_world.png"));
+        let first = backend
+            .process_page(png.clone(), &config)
+            .await
+            .expect("fresh OCR read");
+        let size = first.processed_size.expect("fresh processed size");
+        assert!(size.0 > 0 && size.1 > 0);
+        assert_eq!(first.psm, Some(11));
+        assert!(!first.document.content.trim().is_empty());
+
+        let entries = std::fs::read_dir(cache_dir.path())
+            .expect("read OCR cache")
+            .map(|entry| entry.expect("cache entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "msgpack"))
+            .collect::<Vec<_>>();
+        let [entry] = entries.as_slice() else {
+            panic!("expected one OCR cache entry, got {entries:?}");
+        };
+        let mut envelope: serde_json::Value =
+            rmp_serde::from_slice(&std::fs::read(entry).expect("read cached OCR result")).expect("decode OCR cache");
+        let metadata = envelope["result"]["metadata"]
+            .as_object_mut()
+            .expect("OCR metadata map");
+        set_processed_size(metadata, 1, 2);
+        set_psm(metadata, 6);
+        std::fs::write(entry, rmp_serde::to_vec_named(&envelope).expect("encode OCR cache")).expect("replace metadata");
+
+        let cached = backend.process_page(png, &config).await.expect("cached OCR read");
+        assert_eq!(cached.document.content, first.document.content);
+        assert_eq!(
+            OcrReadReceipt::from_metadata(&cached.document.metadata),
+            OcrReadReceipt {
+                processed_size: Some((1, 2)),
+                psm: Some(6),
+            },
+            "the metadata change proves this is a cache hit"
+        );
+        assert_eq!(cached.processed_size, Some(size));
+        assert_eq!(cached.psm, Some(11));
     }
 }
