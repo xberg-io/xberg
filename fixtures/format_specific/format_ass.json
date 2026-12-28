@@ -14,6 +14,24 @@
 		"text_extraction"
 	],
 	"call": "extract",
+	"args": [
+		{
+			"name": "input",
+			"field": "input",
+			"type": "json_object",
+			"owned": true,
+			"go_type": "ExtractInput",
+			"element_type": "ExtractInput"
+		},
+		{
+			"name": "config",
+			"field": "config",
+			"type": "json_object",
+			"optional": true,
+			"element_type": "ExtractionConfig"
+		}
+	],
+	"config": {},
 	"input": {
 		"kind": "bytes",
 		"bytes": [
