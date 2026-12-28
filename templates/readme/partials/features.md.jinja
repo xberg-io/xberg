@@ -1,6 +1,11 @@
 ### Supported File Formats (138 formats · 169 file extensions · 69 MIME aliases)
 
-138 formats across 169 unique file extensions, with 69 compatibility MIME aliases, intelligent format detection, and comprehensive metadata extraction.
+The Xberg engine registry lists 138 formats across 169 unique file extensions with 69 compatibility MIME aliases. Extractor availability depends on the target and enabled Cargo features.
+{% if language == "wasm" %}
+This WebAssembly build excludes native audio and video transcription.
+{% elif language == "dart" %}
+The supplied Dart builds for Linux and macOS exclude native audio and video transcription.
+{% endif %}
 
 #### Office Documents
 
@@ -31,7 +36,7 @@
 
 | Category | Formats | Features |
 |----------|---------|----------|
-| **Audio** | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription when native transcription is available |
+| **Audio** | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.flac`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription when native transcription is available |
 | **MP4 audio track** | `.mp4`, `.mpg4`, `.mp4v`, `.m4v` | Audio-track transcription only |
 | **MPEG audio track** | `.mpeg`, `.mpg`, `.mpe` | Audio-track transcription only |
 | **WebM audio track** | `.webm` | Audio-track transcription only |
