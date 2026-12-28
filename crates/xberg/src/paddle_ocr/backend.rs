@@ -889,13 +889,13 @@ impl OrientationFailure {
         let (error, warning) = match self {
             Self::Detection(error) => {
                 // A detector that failed on this read may work on the next one. ~keep
-                crate::core::extractor::cacheability::block_outer_result_publication();
+                crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
                 (error, OCR_ORIENTATION_FAILED_WARNING)
             }
             // The cache key includes the caller's image limits. ~keep
             Self::Budget(error) => (error, OCR_ROTATION_BUDGET_WARNING),
             Self::Allocation(error) => {
-                crate::core::extractor::cacheability::block_outer_result_publication();
+                crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
                 (error, OCR_ROTATION_ALLOCATION_WARNING)
             }
         };
@@ -913,7 +913,7 @@ fn report_deskew_failure(failure: PaddleDeskewFailure, warnings: &mut Vec<crate:
             OCR_DESKEW_BUDGET_WARNING
         }
         PaddleDeskewFailure::Allocation(error) => {
-            crate::core::extractor::cacheability::block_outer_result_publication();
+            crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
             tracing::warn!("Proceeding without PaddleOCR deskew: {error}");
             OCR_DESKEW_ALLOCATION_WARNING
         }
@@ -4831,7 +4831,7 @@ mod tests {
 
     #[tokio::test]
     async fn paddle_rotation_budget_fallback_remains_cacheable() {
-        use crate::core::extractor::cacheability::{can_publish_outer_result, scope};
+        use crate::core::extractor::cacheability::{can_publish_outer_result, scope, scope_batch_item};
         use crate::ocr_metadata_keys::{
             OCR_ORIENTATION_FAILED_WARNING, OCR_ROTATION_ALLOCATION_WARNING, OCR_ROTATION_BUDGET_WARNING, is_clean_read,
         };
@@ -4854,11 +4854,16 @@ mod tests {
             ),
         ] {
             scope(async move {
-                let mut warnings = Vec::new();
-                failure.report_unrotated_read(&mut warnings);
-                assert_eq!(warnings.len(), 1);
-                assert_eq!(warnings[0].message, message);
-                assert!(is_clean_read(&warnings));
+                scope_batch_item(async {
+                    let mut warnings = Vec::new();
+                    failure.report_unrotated_read(&mut warnings);
+                    assert_eq!(warnings.len(), 1);
+                    assert_eq!(warnings[0].message, message);
+                    assert!(is_clean_read(&warnings));
+                    assert_eq!(can_publish_outer_result(), cacheable);
+                })
+                .await;
+                assert!(scope_batch_item(async { can_publish_outer_result() }).await);
                 assert_eq!(can_publish_outer_result(), cacheable);
             })
             .await;
@@ -5006,7 +5011,7 @@ mod tests {
 
     #[tokio::test]
     async fn paddle_deskew_fallback_warns_and_only_budget_refusal_remains_cacheable() {
-        use crate::core::extractor::cacheability::{can_publish_outer_result, scope};
+        use crate::core::extractor::cacheability::{can_publish_outer_result, scope, scope_batch_item};
         use crate::ocr_metadata_keys::{OCR_DESKEW_ALLOCATION_WARNING, OCR_DESKEW_BUDGET_WARNING, is_clean_read};
 
         let error = Vec::<u32>::new().try_reserve_exact(usize::MAX).unwrap_err();
@@ -5019,12 +5024,17 @@ mod tests {
             ),
         ] {
             scope(async move {
-                let mut warnings = Vec::new();
-                assert!(can_publish_outer_result());
-                report_deskew_failure(failure, &mut warnings);
-                assert_eq!(warnings.len(), 1);
-                assert_eq!(warnings[0].message, message);
-                assert!(is_clean_read(&warnings));
+                scope_batch_item(async {
+                    let mut warnings = Vec::new();
+                    assert!(can_publish_outer_result());
+                    report_deskew_failure(failure, &mut warnings);
+                    assert_eq!(warnings.len(), 1);
+                    assert_eq!(warnings[0].message, message);
+                    assert!(is_clean_read(&warnings));
+                    assert_eq!(can_publish_outer_result(), cacheable);
+                })
+                .await;
+                assert!(scope_batch_item(async { can_publish_outer_result() }).await);
                 assert_eq!(can_publish_outer_result(), cacheable);
             })
             .await;
