@@ -5191,7 +5191,7 @@ mod tests {
     /// The page text of one Helvetica page that holds `content`.
     /// How many Tesseract reads the whole extraction of the page makes: none for a page that the OCR
     /// gate reads natively. `key` sets the counter of this test apart.
-    #[cfg(all(feature = "ocr", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", feature = "ocr-tesseract-bundled-eng"))]
     fn ocr_reads_of(pdf: Vec<u8>, key: usize, thresholds: Option<crate::core::config::OcrQualityThresholds>) -> usize {
         let limits = crate::extractors::security::SecurityLimits {
             max_archive_size: key,
@@ -5387,7 +5387,7 @@ mod tests {
                 NativePageTextOptions::default(),
             );
             assert!(values.iter().all(|value| text.contains(value.as_str())), "{text:?}");
-            #[cfg(all(feature = "ocr", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", feature = "ocr-tesseract-bundled-eng"))]
             assert_eq!(
                 ocr_reads_of(
                     pdf_of_content_and_fields(&content, &values),
@@ -5397,7 +5397,7 @@ mod tests {
                 0,
                 "the gate sent the page with {fields} fields to OCR"
             );
-            #[cfg(not(all(feature = "ocr", feature = "tokio-runtime", feature = "bundle-tessdata-eng")))]
+            #[cfg(not(all(feature = "ocr", feature = "tokio-runtime", feature = "ocr-tesseract-bundled-eng")))]
             let _ = case;
         }
     }

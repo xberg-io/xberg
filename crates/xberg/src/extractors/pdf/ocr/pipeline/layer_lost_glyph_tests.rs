@@ -275,7 +275,7 @@ fn a_native_layer_with_either_lost_glyph_marker_is_not_a_clean_ink_layer() {
     assert_eq!(clean_ink_layer_of(None, &1), None);
 }
 
-#[cfg(all(paddle_ocr, feature = "bundle-tessdata-eng"))]
+#[cfg(all(paddle_ocr, feature = "ocr-tesseract-bundled-eng"))]
 #[tokio::test]
 #[ignore = "Requires the pinned Khmer model and the implicit per-page OCR pipeline"]
 async fn recovered_number_cannot_confirm_the_native_layer() {

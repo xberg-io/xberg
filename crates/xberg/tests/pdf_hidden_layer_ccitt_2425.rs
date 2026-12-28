@@ -183,7 +183,7 @@ async fn tight_ccitt_work_limit_keeps_the_partial_native_text() {
     );
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 fn encode_up_rows(pixels: &[u8], width: usize) -> Vec<u8> {
     use std::io::Write;
 
@@ -211,7 +211,7 @@ fn encode_up_rows(pixels: &[u8], width: usize) -> Vec<u8> {
     encoder.finish().unwrap()
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 fn predictor_image(pdf: &[u8], singleton: bool) -> Vec<u8> {
     use lopdf::{Object, dictionary};
 
@@ -247,7 +247,7 @@ fn predictor_image(pdf: &[u8], singleton: bool) -> Vec<u8> {
     bytes
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[tokio::test]
 async fn singleton_flate_predictor_recovers_partial_layer_and_keeps_complete_layer_native() {
     let tessdata = tempfile::tempdir().unwrap();

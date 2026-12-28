@@ -16,7 +16,7 @@ print("Verified pinned Khmer qualification model")
 PY
 
 export RUST_MIN_STACK="${RUST_MIN_STACK:-16777216}"
-features="pdf,ocr,tokio-runtime,bundle-tessdata-eng"
+features="pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng"
 args=(test --locked -p xberg --no-default-features --features "$features" --test pdf_khmer_number_2408)
 # Each list names the controls that must be collected. More tests may match a filter; every collected one
 # must run and pass, so adding a test does not require a change here. ~keep

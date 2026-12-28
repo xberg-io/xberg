@@ -62,7 +62,7 @@ stub_dynamic_cargo() {
 stub_auto_cargo() {
 	xberg_stub cargo \
 		'printf "%s\n" "$*" >>"$XBERG_TRACE"' \
-		'if [ "$1" = tree ]; then printf "%s\n" "${RESOLVED_FEATURES-tokio-runtime,pdf,ocr,tesseract-dynamic,layout-detection,liter-llm}"; exit 0; fi' \
+		'if [ "$1" = tree ]; then printf "%s\n" "${RESOLVED_FEATURES-tokio-runtime,pdf,ocr,ocr-tesseract-dynamic,layout-detection,liter-llm}"; exit 0; fi' \
 		'case " $* " in *" --list "*) for ((i=0;i<${LIST_COUNT:-1};i++)); do printf "%s: test\n" "$AUTO_TEST"; done ;;' \
 		'*) printf "test %s ... ok\n" "$AUTO_TEST"; printf "test result: ok. %s passed; 0 failed; 0 ignored;\n" "${RUN_COUNT:-1}" ;; esac'
 }
@@ -88,7 +88,7 @@ stub_auto_cargo() {
 
 @test "VLM auto gate should reject accidentally enabled formula recognition" {
 	stub_auto_cargo
-	export RESOLVED_FEATURES='tokio-runtime,pdf,ocr,tesseract-dynamic,layout-detection,liter-llm,formula-recognition'
+	export RESOLVED_FEATURES='tokio-runtime,pdf,ocr,ocr-tesseract-dynamic,layout-detection,liter-llm,formula-recognition'
 	run bash "$REPOSITORY_ROOT/scripts/ci/rust/run-vlm-auto-gate-tests.sh"
 	xberg_assert_status 1
 	xberg_assert_output_contains 'must run without formula-recognition'
@@ -96,7 +96,7 @@ stub_auto_cargo() {
 
 @test "VLM auto gate should reject a missing required feature" {
 	stub_auto_cargo
-	export RESOLVED_FEATURES='tokio-runtime,pdf,ocr,tesseract-dynamic,layout-detection'
+	export RESOLVED_FEATURES='tokio-runtime,pdf,ocr,ocr-tesseract-dynamic,layout-detection'
 	run bash "$REPOSITORY_ROOT/scripts/ci/rust/run-vlm-auto-gate-tests.sh"
 	xberg_assert_status 1
 	xberg_assert_output_contains 'required resolved feature liter-llm is absent'

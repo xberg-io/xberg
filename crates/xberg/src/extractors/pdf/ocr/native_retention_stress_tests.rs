@@ -214,7 +214,7 @@ fn should_keep_ocr_annotations_when_native_text_covers_every_ocr_token() {
     preserved_payload_case(ElementKind::Paragraph, false, true);
 }
 
-#[cfg(all(feature = "ocr", feature = "bundle-tessdata-eng"))]
+#[cfg(all(feature = "ocr", feature = "ocr-tesseract-bundled-eng"))]
 #[tokio::test]
 #[ignore = "requires public recipe; captures actual pre-render internal payload for preservation qualification"]
 async fn should_capture_the_actual_public_recipe_page8_internal_payload() {

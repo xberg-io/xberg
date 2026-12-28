@@ -2,7 +2,7 @@
     feature = "pdf",
     feature = "ocr",
     feature = "tokio-runtime",
-    feature = "bundle-tessdata-eng"
+    feature = "ocr-tesseract-bundled-eng"
 ))]
 #![allow(clippy::print_stdout)] // ~keep: the trace dumps print by design; org logging policy exempts tests
 

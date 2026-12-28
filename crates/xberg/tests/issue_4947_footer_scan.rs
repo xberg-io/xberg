@@ -5,7 +5,7 @@
     feature = "pdf",
     feature = "ocr",
     feature = "layout-detection",
-    feature = "bundle-tessdata-eng"
+    feature = "ocr-tesseract-bundled-eng"
 ))]
 
 mod helpers;

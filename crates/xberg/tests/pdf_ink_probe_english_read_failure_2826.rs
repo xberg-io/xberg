@@ -1,4 +1,4 @@
-#![cfg(all(feature = "pdf", feature = "ocr", feature = "bundle-tessdata-eng"))]
+#![cfg(all(feature = "pdf", feature = "ocr", feature = "ocr-tesseract-bundled-eng"))]
 
 //! The English read that judges a text layer drawn over a full-page picture, when that read fails:
 //! the page has no verdict and is read as a scan, never kept for its layer. A registered backend

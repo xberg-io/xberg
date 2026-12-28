@@ -10,6 +10,7 @@ you use.
 ## Contents
 
 - [Changes that raise no error](#changes-that-raise-no-error)
+- [Cargo feature names](#cargo-feature-names)
 - Defaults: [output format](#output-format), [caching](#caching-is-off-by-default),
   [pages](#pages-are-returned-only-on-request)
 - Configuration: [overrides](#configuration-overrides-merge), [config files](#config-files-and-discovery),
@@ -1546,6 +1547,17 @@ batch. Pass `NoopCache` to keep an engine from caching.
 - `run_pipeline_sync`, present in builds without `tokio-runtime` such as WebAssembly, is removed. Await `run_pipeline`.
 - `xberg::cache::get_cache_metadata` and `clear_cache_directory` take the cache base directory as `&Path` and cover its
   `extraction` and `ocr` subdirectories.
+
+## Cargo feature names
+
+Update Cargo manifests and build commands that select these features on the `xberg` crate.
+
+| 1.x feature           | 2.0 feature                 |
+| --------------------- | --------------------------- |
+| `tesseract-dynamic`   | `ocr-tesseract-dynamic`     |
+| `bundle-tessdata-eng` | `ocr-tesseract-bundled-eng` |
+
+These names configure system Tesseract linking and bundled English training data, respectively.
 
 ## Removed items
 

@@ -90,7 +90,7 @@ impl TesseractWasmBackend {
         Err(crate::XbergError::MissingDependency(format!(
             "Tesseract tessdata for language '{language}' not available on WASM. \
              Provide bytes via OcrConfig::tessdata_bytes, or build with the \
-             'bundle-tessdata-eng' feature for English."
+             'ocr-tesseract-bundled-eng' feature for English."
         )))
     }
 }

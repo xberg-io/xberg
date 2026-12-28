@@ -14,7 +14,7 @@
 #![cfg(all(
     feature = "pdf",
     feature = "ocr",
-    feature = "bundle-tessdata-eng",
+    feature = "ocr-tesseract-bundled-eng",
     feature = "tokio-runtime",
     debug_assertions
 ))]

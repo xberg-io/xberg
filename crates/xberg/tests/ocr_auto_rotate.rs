@@ -7,7 +7,7 @@
 //! with a signal.
 //!
 //! Set `XBERG_ORIENTATION_TEST_MODEL` to the pinned PP-LCNet ONNX artifact
-//! and enable `bundle-tessdata-eng` to run the isolated PDF cases locally.
+//! and enable `ocr-tesseract-bundled-eng` to run the isolated PDF cases locally.
 //! The tests that need it are ignored by default; CI runs them with `--include-ignored`
 //! and requires the model with `XBERG_REQUIRE_MODELS=1`.
 #![cfg(all(feature = "ocr", any(feature = "auto-rotate", feature = "pdf")))]
@@ -80,7 +80,7 @@ fn in_orientation_test_process(case: &str, warm: bool) -> bool {
 
     let tessdata = root.path().join("tessdata");
     fs::create_dir(&tessdata).expect("private Tesseract data directory");
-    let english = xberg_tesseract::bundled_eng_traineddata().expect("enable bundle-tessdata-eng for these tests");
+    let english = xberg_tesseract::bundled_eng_traineddata().expect("enable ocr-tesseract-bundled-eng for these tests");
     fs::write(tessdata.join("eng.traineddata"), english).expect("seed pinned English data");
 
     // A fresh process isolates both environment variables and the process-global detector. ~keep

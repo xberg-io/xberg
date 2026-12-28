@@ -3064,7 +3064,12 @@ mod tests {
 
     /// A one-page scan whose hidden layer holds only symbols. The page is small: the test is about
     /// the job timer, and a debug build takes seconds to render a full one.
-    #[cfg(all(feature = "api", feature = "pdf", feature = "ocr", feature = "bundle-tessdata-eng"))]
+    #[cfg(all(
+        feature = "api",
+        feature = "pdf",
+        feature = "ocr",
+        feature = "ocr-tesseract-bundled-eng"
+    ))]
     fn symbol_layer_scan() -> Vec<u8> {
         use lopdf::{Dictionary, Document, Object, Stream, dictionary};
 
@@ -3106,7 +3111,12 @@ mod tests {
 
     /// One job timer covers every document of a job. A slow first document must not turn the job
     /// into a failure, and the second one says that it was not read.
-    #[cfg(all(feature = "api", feature = "pdf", feature = "ocr", feature = "bundle-tessdata-eng"))]
+    #[cfg(all(
+        feature = "api",
+        feature = "pdf",
+        feature = "ocr",
+        feature = "ocr-tesseract-bundled-eng"
+    ))]
     #[tokio::test(flavor = "multi_thread")]
     async fn a_slow_first_document_leaves_the_second_its_text_layer_and_a_warning() {
         use crate::api::types::JobState;

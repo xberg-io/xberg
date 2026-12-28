@@ -1,17 +1,20 @@
 #![cfg(all(
     feature = "pdf",
     feature = "ocr",
-    any(feature = "bundle-tessdata-eng", all(feature = "tesseract-dynamic", paddle_ocr))
+    any(
+        feature = "ocr-tesseract-bundled-eng",
+        all(feature = "ocr-tesseract-dynamic", paddle_ocr)
+    )
 ))]
 
 use sha2::{Digest, Sha256};
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 use std::time::Instant;
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 use xberg::TesseractConfig;
 use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, OcrConfig, PageConfig};
 
@@ -77,7 +80,7 @@ async fn run(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
     result.results.remove(0)
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 fn page_metrics(document: &ExtractedDocument, expected: &[Vec<String>]) -> Vec<serde_json::Value> {
     let pages = &document.pages;
     assert_eq!(pages.len(), 8);
@@ -110,13 +113,13 @@ fn page_metrics(document: &ExtractedDocument, expected: &[Vec<String>]) -> Vec<s
         .collect()
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 struct RecipeObservation {
     native: ExtractedDocument,
     automatic: ExtractedDocument,
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 async fn observe_recipe() -> RecipeObservation {
     let root = recipe_root();
     read_pinned(&root.join("american-english"), DICTIONARY_SHA256);
@@ -200,14 +203,14 @@ async fn observe_recipe() -> RecipeObservation {
     RecipeObservation { native, automatic }
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[tokio::test]
 #[ignore = "requires hash-pinned public recipe; run explicitly with XBERG_2439_RECIPE_ROOT"]
 async fn should_retain_all_native_source_words_in_the_public_scan_first_half_recipe() {
     let _ = observe_recipe().await;
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[tokio::test]
 #[ignore = "requires hash-pinned public recipe and real OCR"]
 async fn should_preserve_exact_native_page8_content_and_order_in_the_public_recipe() {
@@ -220,7 +223,7 @@ async fn should_preserve_exact_native_page8_content_and_order_in_the_public_reci
     );
 }
 
-#[cfg(all(feature = "tesseract-dynamic", paddle_ocr))]
+#[cfg(all(feature = "ocr-tesseract-dynamic", paddle_ocr))]
 #[tokio::test]
 #[ignore = "requires the hash-pinned recipe and Tesseract 5.3.4 system tessdata"]
 async fn should_keep_one_exact_native_recipe_page_when_system_ocr_repeats_its_words() {

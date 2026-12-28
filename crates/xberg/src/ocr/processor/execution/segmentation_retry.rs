@@ -1959,7 +1959,7 @@ mod tests {
 
     /// The top of an invoice, with a heading and one table. Its first read is poor, so it is read twice.
     /// The whole route runs, so a test covers the processor's own call for the table.
-    #[cfg(feature = "bundle-tessdata-eng")]
+    #[cfg(feature = "ocr-tesseract-bundled-eng")]
     fn read_invoice_top(output_format: &str, enable_table_detection: bool) -> crate::types::OcrExtractionResult {
         use super::super::{ImageOcrPolicy, process_image_with_cache_and_policy};
         use crate::core::config::OutputFormat;
@@ -2002,7 +2002,7 @@ mod tests {
     }
 
     /// A page that is read once always has its lines, so an empty list also shows that the page was read twice.
-    #[cfg(feature = "bundle-tessdata-eng")]
+    #[cfg(feature = "ocr-tesseract-bundled-eng")]
     #[test]
     fn a_page_read_twice_has_the_lines_of_its_reads_only_with_a_table() {
         let lines = |tables: bool| {
@@ -2017,7 +2017,7 @@ mod tests {
     }
 
     /// The heading lies inside the box of the one table, and no cell holds it.
-    #[cfg(feature = "bundle-tessdata-eng")]
+    #[cfg(feature = "ocr-tesseract-bundled-eng")]
     #[test]
     fn a_page_read_twice_prints_its_heading_once_beside_its_table() {
         let result = read_invoice_top("text", true);

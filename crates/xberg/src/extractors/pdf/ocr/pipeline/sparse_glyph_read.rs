@@ -67,7 +67,7 @@ pub(super) fn implicit_pipeline_pages(
     if !allowed || !allows_implicit_trial(config, ocr, pipeline) {
         return Default::default();
     }
-    #[cfg(all(test, feature = "bundle-tessdata-eng"))]
+    #[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
     if config
         .security_limits
         .as_ref()
@@ -247,7 +247,7 @@ impl PipelineTrial {
     }
 
     async fn run(self) -> crate::Result<Option<AcceptedTrial>> {
-        #[cfg(all(test, feature = "bundle-tessdata-eng"))]
+        #[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
         parallel_tests::hold_until_another_page_starts(&self.config, self.index).await;
         if let Ok((image, dpi, warnings)) = self.render().await
             // Failed and warning-bearing trials are retried by the ordinary renderer, so the
@@ -489,7 +489,7 @@ pub(super) async fn retry(
         cancel,
     )
     .await;
-    #[cfg(all(test, feature = "bundle-tessdata-eng"))]
+    #[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
     let result = test_attempt(result, &original, width, height, None);
     let mut result = result?;
     crate::core::diagnostics::dedup_extend_warnings(&mut result.processing_warnings, warnings);
@@ -550,31 +550,31 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 type Attempt = (bool, u32, u32, Option<i32>);
 
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 const QUALITY_CASE: usize = 0x3150_5101;
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 const MISSING_WORD_CASE: usize = 0x3150_5102;
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 const MARGIN_CASE: usize = 0x3150_5103;
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 const NORMAL_CONTROL_CASE: usize = 0x3150_5104;
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 const IMPLICIT_MISSING_WORD_CASE: usize = 0x3238_5101;
-#[cfg(all(test, feature = "bundle-tessdata-eng", paddle_ocr))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng", paddle_ocr))]
 const IMPLICIT_NORMAL_CASE: usize = 0x3238_5102;
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 const IMPLICIT_ROTATED_CASE: usize = 0x3238_5103;
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 const IMPLICIT_PANIC_CASE: usize = 0x3238_5104;
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 const IMPLICIT_OVERRIDE_CASE: usize = 0x3238_5105;
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 const IMPLICIT_PARALLEL_CASE: usize = 0x3238_5106;
 
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 pub(super) fn test_uses_single_backend(config: &OcrConfig) -> bool {
     test_case(config).is_some_and(|case| !implicit_pipeline_case(case))
         || config
@@ -583,11 +583,11 @@ pub(super) fn test_uses_single_backend(config: &OcrConfig) -> bool {
             .is_some_and(|limits| limits.max_archive_size == NORMAL_CONTROL_CASE)
 }
 
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 static ATTEMPTS: std::sync::Mutex<std::collections::BTreeMap<usize, Vec<Attempt>>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 fn test_case(config: &OcrConfig) -> Option<usize> {
     config
         .security_limits
@@ -596,7 +596,7 @@ fn test_case(config: &OcrConfig) -> Option<usize> {
         .filter(|case| matches!(*case, QUALITY_CASE | MISSING_WORD_CASE | MARGIN_CASE) || implicit_pipeline_case(*case))
 }
 
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 fn implicit_pipeline_case(case: usize) -> bool {
     cfg!(paddle_ocr)
         && matches!(
@@ -609,7 +609,7 @@ fn implicit_pipeline_case(case: usize) -> bool {
         )
 }
 
-#[cfg(all(test, feature = "bundle-tessdata-eng", paddle_ocr))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng", paddle_ocr))]
 pub(super) fn test_implicit_attempt(
     result: ExtractedDocument,
     config: &OcrConfig,
@@ -627,10 +627,10 @@ pub(super) fn test_implicit_attempt(
     result
 }
 
-#[cfg(all(test, feature = "bundle-tessdata-eng", paddle_ocr))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng", paddle_ocr))]
 static ROTATION_PROOF: std::sync::Mutex<Option<(bool, bool, bool)>> = std::sync::Mutex::new(None);
 
-#[cfg(all(test, feature = "bundle-tessdata-eng", paddle_ocr))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng", paddle_ocr))]
 fn control_pipeline_attempt(
     case: usize,
     words: &MarkedWords,
@@ -670,7 +670,7 @@ fn control_pipeline_attempt(
     ));
 }
 
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 pub(super) fn test_attempt(
     mut result: crate::Result<ExtractedDocument>,
     config: &OcrConfig,
@@ -716,7 +716,7 @@ pub(super) fn test_attempt(
     result
 }
 
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 fn remove_marked_word(read: &mut ExtractedDocument, words: &MarkedWords) {
     let raster = processed_ocr_layout_dimensions(&read.metadata).unwrap();
     let (native, bounds) = &words.words[0];
@@ -736,10 +736,10 @@ fn remove_marked_word(read: &mut ExtractedDocument, words: &MarkedWords) {
 // The extraction tests here and in the review tests read the global "tesseract" and "paddleocr"
 // backends, which `#[serial]` tests clear and replace with recording stand-ins, so they are
 // `#[serial]` too. ~keep
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 const SPARSE_GLYPH_TEST_STACK_BYTES: usize = 32 * 1024 * 1024;
 
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 #[test]
 #[serial_test::serial]
 fn page_quality_rejection_retries_sparse_glyphs_with_normal_raster_and_preprocessing() {
@@ -748,7 +748,7 @@ fn page_quality_rejection_retries_sparse_glyphs_with_normal_raster_and_preproces
     });
 }
 
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 #[test]
 #[serial_test::serial]
 fn missing_marked_word_retries_sparse_glyphs_with_normal_raster_and_preprocessing() {
@@ -757,7 +757,7 @@ fn missing_marked_word_retries_sparse_glyphs_with_normal_raster_and_preprocessin
     });
 }
 
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 #[test]
 #[serial_test::serial]
 fn active_pdf_margin_uses_one_normal_density_read() {
@@ -766,7 +766,7 @@ fn active_pdf_margin_uses_one_normal_density_read() {
     });
 }
 
-#[cfg(all(test, feature = "bundle-tessdata-eng", paddle_ocr))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng", paddle_ocr))]
 #[test]
 #[serial_test::serial]
 fn implicit_pipeline_retries_missing_marked_words_at_normal_density() {
@@ -775,7 +775,7 @@ fn implicit_pipeline_retries_missing_marked_words_at_normal_density() {
     });
 }
 
-#[cfg(all(test, feature = "bundle-tessdata-eng", paddle_ocr))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng", paddle_ocr))]
 #[test]
 #[serial_test::serial]
 fn implicit_pipeline_preserves_normal_render_on_rotated_or_failed_trials() {
@@ -791,7 +791,7 @@ fn implicit_pipeline_preserves_normal_render_on_rotated_or_failed_trials() {
     );
 }
 
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 async fn assert_sparse_glyph_attempts(case: usize) {
     const FIXTURE: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -858,7 +858,7 @@ async fn assert_sparse_glyph_attempts(case: usize) {
     assert_retry_equivalent(&result, &normal, &attempts, case, expected);
 }
 
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 fn assert_retry_equivalent(
     result: &ExtractedDocument,
     normal: &ExtractedDocument,
@@ -911,7 +911,7 @@ fn assert_retry_equivalent(
     );
 }
 
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 async fn normal_density_control(pdf: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
     let mut normal_config = config.clone();
     #[cfg(paddle_ocr)]
@@ -1015,10 +1015,10 @@ fn implicit_trial_skips_pages_that_khmer_number_recovery_may_claim() {
     assert_eq!(kept, [1, 2]);
 }
 
-#[cfg(all(test, feature = "bundle-tessdata-eng", paddle_ocr))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng", paddle_ocr))]
 #[path = "sparse_glyph_read_review_tests.rs"]
 mod review_tests;
 
-#[cfg(all(test, feature = "bundle-tessdata-eng", paddle_ocr))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng", paddle_ocr))]
 #[path = "sparse_glyph_read_parallel_tests.rs"]
 pub(super) mod parallel_tests;

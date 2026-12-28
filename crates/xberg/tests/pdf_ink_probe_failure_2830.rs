@@ -1,4 +1,4 @@
-#![cfg(all(feature = "pdf", feature = "ocr", feature = "bundle-tessdata-eng"))]
+#![cfg(all(feature = "pdf", feature = "ocr", feature = "ocr-tesseract-bundled-eng"))]
 
 //! The ink probe of the script rule when the run is cancelled while it reads: the cancellation is
 //! returned and is not taken for "the ink agrees with the layer". A registered backend replaces the built-in `tesseract`

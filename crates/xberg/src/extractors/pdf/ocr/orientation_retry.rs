@@ -1284,7 +1284,7 @@ mod tests {
                 });
         }
 
-        #[cfg(all(feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
+        #[cfg(all(feature = "tokio-runtime", feature = "ocr-tesseract-bundled-eng"))]
         #[test]
         #[ignore = "needs the orientation model"]
         fn only_a_turned_page_is_recognized_a_second_time() {
@@ -1293,7 +1293,7 @@ mod tests {
 
         /// The first read is made to look poor and longer than a certificate holds, so each page takes the
         /// classifier route. The upright page is recognized once and keeps its first read. ~keep
-        #[cfg(all(feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
+        #[cfg(all(feature = "tokio-runtime", feature = "ocr-tesseract-bundled-eng"))]
         #[test]
         #[ignore = "run in an isolated subprocess by only_a_turned_page_is_recognized_a_second_time"]
         fn only_a_turned_page_is_recognized_a_second_time_child() {

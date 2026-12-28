@@ -4,7 +4,7 @@
 //! add `OF CONTENTS` from the layer, which made the read "confirm" that layer and put its lines first.
 
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: org logging policy exempts tests
-#![cfg(all(feature = "pdf", feature = "ocr", feature = "bundle-tessdata-eng"))]
+#![cfg(all(feature = "pdf", feature = "ocr", feature = "ocr-tesseract-bundled-eng"))]
 
 mod helpers;
 use helpers::get_test_documents_dir;

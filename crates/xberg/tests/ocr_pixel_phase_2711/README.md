@@ -26,7 +26,7 @@ From the repository root, run the ordinary controls with the documented feature 
 
 ```sh
 mise exec -- cargo test --offline --locked -j1 -p xberg --no-default-features \
-  --features pdf,ocr,tokio-runtime,bundle-tessdata-eng \
+  --features pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng \
   --test qualification_2711_public_corpus -- --nocapture --test-threads=1
 ```
 
@@ -40,7 +40,7 @@ report_dir=$(mktemp -d)
 XBERG_2711_QUALIFICATION="$report_dir" XBERG_2711_ARM=checked \
 XBERG_2711_REPLAY="$PWD/crates/xberg/tests/ocr_pixel_phase_2711/recorded-default.json" \
   mise exec -- cargo test --offline --locked -j1 -p xberg --no-default-features \
-  --features pdf,ocr,tokio-runtime,bundle-tessdata-eng \
+  --features pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng \
   --test qualification_2711_public_corpus paired_public_source_word_qualification \
   -- --exact --ignored --nocapture --test-threads=1
 ```
@@ -48,7 +48,7 @@ XBERG_2711_REPLAY="$PWD/crates/xberg/tests/ocr_pixel_phase_2711/recorded-default
 For denoise replay, set `XBERG_2711_DENOISE=1` and use `recorded-denoise.json`. To qualify
 fresh OCR, omit `XBERG_2711_REPLAY`: the command reads all 13 pinned inputs and applies the
 same comparator before writing its report. The full feature alternative is
-`--features full,formula-recognition,bundle-tessdata-eng`. The report-producing entry point
+`--features full,formula-recognition,ocr-tesseract-bundled-eng`. The report-producing entry point
 is explicitly ignored in ordinary runs because it requires an external output directory;
 the comparison controls above run normally. Existing setup must provide the pinned tools
 and bundled model; use an isolated Cargo target when peers are active.

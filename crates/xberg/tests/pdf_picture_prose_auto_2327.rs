@@ -2,7 +2,7 @@
     feature = "pdf",
     feature = "ocr",
     feature = "tokio-runtime",
-    feature = "bundle-tessdata-eng"
+    feature = "ocr-tesseract-bundled-eng"
 ))]
 
 //! Prose inside a raster picture that covers part of a page, beside a heading-sized text layer

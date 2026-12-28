@@ -1,4 +1,4 @@
-#![cfg(all(feature = "ocr", feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#![cfg(all(feature = "ocr", feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 
 //! #3337: 100 DPI tinted scans lose their small digits when the raster reaches Tesseract at its own
 //! resolution. The tinted paper made the default preprocessing — and with it the 300 DPI resample —
