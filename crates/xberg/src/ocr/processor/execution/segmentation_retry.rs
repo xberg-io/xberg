@@ -107,7 +107,7 @@ pub(super) fn apply(source: &Source<'_>, output: &mut Output, mean_text_conf: i3
             let _ = output.dehyphenation_words.take();
         }
         Ok(None) => tracing::debug!(accepted = false, "finished segmentation retry"),
-        Err(_) => tracing::debug!(accepted = false, failed = true, "finished segmentation retry"),
+        Err(error) => tracing::debug!(accepted = false, failed = true, %error, "finished segmentation retry"),
     }
 }
 
