@@ -87,7 +87,7 @@ pub(crate) fn deskew_paddle_page(
 #[cfg(paddle_ocr)]
 fn deskew_paddle_page_with_reservation(
     enabled: bool,
-    image: std::sync::Arc<RgbImage>,
+    mut image: std::sync::Arc<RgbImage>,
     retained_source_bytes: u64,
     limits: &crate::extractors::security::SecurityLimits,
     reserve: impl FnOnce(&mut Vec<(f32, f32)>, usize) -> Result<(), std::collections::TryReserveError>,
@@ -100,14 +100,15 @@ fn deskew_paddle_page_with_reservation(
     let Some(live_bytes) = source_bytes.checked_add(retained_source_bytes) else {
         return (image, Some(PaddleDeskewFailure::Budget));
     };
-    let Some(scratch_bytes) = deskew_scratch_bytes(width, height) else {
-        return (image, Some(PaddleDeskewFailure::Budget));
+    let fits = |additional_bytes| {
+        crate::extraction::image_decode::validate_image_live_bytes(width, height, live_bytes, additional_bytes, limits)
+            .is_ok()
     };
-    if crate::extraction::image_decode::validate_image_live_bytes(width, height, live_bytes, scratch_bytes, limits)
-        .is_err()
-    {
+    if !deskew_estimation_bytes(width, height).is_some_and(fits) {
         return (image, Some(PaddleDeskewFailure::Budget));
     }
+    let plane_bytes = u64::from(width) * u64::from(height);
+    let full_output_fits = plane_bytes.checked_mul(3).is_some_and(fits);
 
     let gray = sample_gray(&image);
     let Some(threshold) = ink_threshold(&gray) else {
@@ -124,12 +125,22 @@ fn deskew_paddle_page_with_reservation(
         return (image, None);
     };
     drop(ink);
+    if full_output_fits {
+        image = std::sync::Arc::new(rotate(&image, degrees));
+    } else {
+        let Some(pixels) = std::sync::Arc::get_mut(&mut image).filter(|_| fits(plane_bytes)) else {
+            return (image, Some(PaddleDeskewFailure::Budget));
+        };
+        if let Err(error) = rotate_with_channel_scratch(pixels, degrees) {
+            return (image, Some(PaddleDeskewFailure::Allocation(error)));
+        }
+    }
     tracing::debug!(degrees, "Deskewed the OCR raster");
-    (std::sync::Arc::new(rotate(&image, degrees)), None)
+    (image, None)
 }
 
 #[cfg(paddle_ocr)]
-fn deskew_scratch_bytes(width: u32, height: u32) -> Option<u64> {
+fn deskew_estimation_bytes(width: u32, height: u32) -> Option<u64> {
     let full_gray = u64::from(width).checked_mul(u64::from(height))?;
     let (sample_width, sample_height) = sample_dimensions(width, height);
     let sample_gray = u64::from(sample_width).checked_mul(u64::from(sample_height))?;
@@ -140,14 +151,12 @@ fn deskew_scratch_bytes(width: u32, height: u32) -> Option<u64> {
     };
     let ink = sample_gray.checked_mul(std::mem::size_of::<(f32, f32)>() as u64)?;
     let profile = (PROFILE_ROWS * std::mem::size_of::<u32>()) as u64;
-    let rotated = full_gray.checked_mul(3)?;
     // Each phase drops its scratch before the next phase; the RGB source stays live throughout.
     Some(
         full_gray
             .checked_add(thumbnail)?
             .max(sample_gray.checked_add(ink)?)
-            .max(ink.checked_add(profile)?)
-            .max(rotated),
+            .max(ink.checked_add(profile)?),
     )
 }
 
@@ -240,19 +249,63 @@ fn sharpest(ink: &[(f32, f32)], angles: impl Iterator<Item = f32>) -> (f32, f64)
 /// Bilinear rotation about the center onto a same-sized white canvas. A positive angle turns
 /// the content counter-clockwise on screen.
 fn rotate(image: &RgbImage, degrees: f32) -> RgbImage {
-    let (sin, cos) = degrees.to_radians().sin_cos();
     let (width, height) = image.dimensions();
+    let locate = rotation_samples(width, height, degrees);
+    let source = image.as_raw();
+    RgbImage::from_fn(width, height, |x, y| {
+        let sample = locate(x, y);
+        image::Rgb(std::array::from_fn(|channel| {
+            sample.interpolate(|pixel| source[pixel * 3 + channel])
+        }))
+    })
+}
+
+#[cfg(paddle_ocr)]
+fn rotate_with_channel_scratch(image: &mut RgbImage, degrees: f32) -> Result<(), std::collections::TryReserveError> {
+    let (width, height) = image.dimensions();
+    let locate = rotation_samples(width, height, degrees);
+    let mut plane = Vec::new();
+    plane.try_reserve_exact(image.pixels().len())?;
+    // Only the channel being written is read from the scratch plane. Keep the other two
+    // channels untouched until their turn, and reuse the plane without reallocating it.
+    for channel in 0..3 {
+        plane.clear();
+        plane.extend(image.pixels().map(|pixel| pixel.0[channel]));
+        for (x, y, pixel) in image.enumerate_pixels_mut() {
+            pixel.0[channel] = locate(x, y).interpolate(|index| plane[index]);
+        }
+    }
+    Ok(())
+}
+
+struct BilinearSample {
+    corners: [Option<usize>; 4],
+    fx: f32,
+    fy: f32,
+}
+
+impl BilinearSample {
+    fn interpolate(&self, sample: impl Fn(usize) -> u8) -> u8 {
+        let [left, right, lower_left, lower_right] = self.corners.map(|index| f32::from(index.map_or(255, &sample)));
+        let upper = left * (1.0 - self.fx) + right * self.fx;
+        let lower = lower_left * (1.0 - self.fx) + lower_right * self.fx;
+        (upper * (1.0 - self.fy) + lower * self.fy).round() as u8
+    }
+}
+
+fn rotation_samples(width: u32, height: u32, degrees: f32) -> impl Fn(u32, u32) -> BilinearSample {
+    let (sin, cos) = degrees.to_radians().sin_cos();
     let center_x = (width as f32 - 1.0) / 2.0;
     let center_y = (height as f32 - 1.0) / 2.0;
-    let sample = |x: i64, y: i64, channel: usize| {
+    let index = move |x: i64, y: i64| {
         if x < 0 || y < 0 || x >= i64::from(width) || y >= i64::from(height) {
-            255.0
+            None
         } else {
-            f32::from(image.get_pixel(x as u32, y as u32).0[channel])
+            Some(y as usize * width as usize + x as usize)
         }
     };
 
-    RgbImage::from_fn(width, height, |x, y| {
+    move |x, y| {
         let dx = x as f32 - center_x;
         let dy = y as f32 - center_y;
         let source_x = cos * dx - sin * dy + center_x;
@@ -260,12 +313,17 @@ fn rotate(image: &RgbImage, degrees: f32) -> RgbImage {
         let (left, top) = (source_x.floor(), source_y.floor());
         let (fx, fy) = (source_x - left, source_y - top);
         let (left, top) = (left as i64, top as i64);
-        image::Rgb(std::array::from_fn(|channel| {
-            let upper = sample(left, top, channel) * (1.0 - fx) + sample(left + 1, top, channel) * fx;
-            let lower = sample(left, top + 1, channel) * (1.0 - fx) + sample(left + 1, top + 1, channel) * fx;
-            (upper * (1.0 - fy) + lower * fy).round() as u8
-        }))
-    })
+        BilinearSample {
+            corners: [
+                index(left, top),
+                index(left + 1, top),
+                index(left, top + 1),
+                index(left + 1, top + 1),
+            ],
+            fx,
+            fy,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -331,6 +389,48 @@ mod tests {
         assert!(error.is_none());
         assert_ne!(*corrected, *image);
         assert_eq!(*corrected, deskew_if(true, (*image).clone()));
+    }
+
+    #[cfg(paddle_ocr)]
+    #[test]
+    fn paddle_deskew_channel_scratch_matches_rgb_rotation_byte_for_byte() {
+        let original = RgbImage::from_fn(29, 17, |x, y| {
+            image::Rgb([(x * 7) as u8, (y * 13) as u8, (x * y) as u8])
+        });
+        for degrees in [-3.5, 1.3, 4.9] {
+            let mut in_place = original.clone();
+            rotate_with_channel_scratch(&mut in_place, degrees).expect("small channel allocation");
+            assert_eq!(in_place.as_raw(), rotate(&original, degrees).as_raw());
+        }
+    }
+
+    #[cfg(paddle_ocr)]
+    #[test]
+    fn paddle_deskew_uses_channel_scratch_only_for_unique_pixels() {
+        let image = image::imageops::resize(&ruled_page(1.3), 1600, 2000, image::imageops::FilterType::Nearest);
+        let source_bytes = image.as_raw().len();
+        let estimation = deskew_estimation_bytes(image.width(), image.height()).unwrap() as usize;
+        assert!(
+            estimation < source_bytes,
+            "the rotation output exceeds the estimation scratch"
+        );
+        let limits = crate::extractors::security::SecurityLimits {
+            max_content_size: source_bytes + estimation,
+            ..Default::default()
+        };
+        let expected = deskew_if(true, image.clone());
+        assert_ne!(expected, image, "the page has visible skew");
+        let original = std::sync::Arc::new(image);
+        let pointer = original.as_raw().as_ptr();
+        let (shared, failure) = deskew_paddle_page(true, std::sync::Arc::clone(&original), 0, &limits);
+        assert!(matches!(failure, Some(PaddleDeskewFailure::Budget)));
+        assert!(std::sync::Arc::ptr_eq(&original, &shared));
+        drop(shared);
+
+        let (corrected, failure) = deskew_paddle_page(true, original, 0, &limits);
+        assert!(failure.is_none());
+        assert_eq!(corrected.as_raw().as_ptr(), pointer);
+        assert_eq!(*corrected, expected);
     }
 
     #[cfg(paddle_ocr)]

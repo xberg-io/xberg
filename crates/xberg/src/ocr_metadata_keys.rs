@@ -31,7 +31,10 @@ pub(crate) const OCR_ORIENTATION_FAILED_METADATA_KEY: &str = "auto_rotate_failed
 pub(crate) const OCR_ORIENTATION_FAILED_WARNING: &str = "auto_rotate was requested, but the page-orientation model \
      PP-LCNet_x1_0_doc_ori was not available or failed, so the image was OCR'd without rotation";
 /// Orientation detection or rotation was skipped because its live buffers would exceed the memory limit.
-pub(crate) const OCR_ROTATION_BUDGET_WARNING: &str = "auto_rotate was requested, but rotating the page would exceed the image memory limit, so the image was OCR'd without rotation";
+pub(crate) const OCR_ROTATION_BUDGET_WARNING: &str = "auto_rotate was requested, but the orientation check or correction would exceed the image memory limit, so the image was OCR'd without rotation";
+/// Orientation scratch was admitted by the request limits but could not be allocated.
+pub(crate) const OCR_ROTATION_ALLOCATION_WARNING: &str =
+    "PaddleOCR could not allocate orientation scratch space, so the image was OCR'd without rotation";
 /// Deskew was skipped because its live buffers would exceed the request memory limit.
 pub(crate) const OCR_DESKEW_BUDGET_WARNING: &str =
     "PaddleOCR deskew would exceed the image memory limit, so the image was OCR'd without deskew";
@@ -46,6 +49,7 @@ pub(crate) fn is_clean_read(warnings: &[crate::types::ProcessingWarning]) -> boo
             warning.message.as_ref(),
             OCR_ORIENTATION_FAILED_WARNING
                 | OCR_ROTATION_BUDGET_WARNING
+                | OCR_ROTATION_ALLOCATION_WARNING
                 | OCR_DESKEW_BUDGET_WARNING
                 | OCR_DESKEW_ALLOCATION_WARNING
         )
