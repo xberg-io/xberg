@@ -1,6 +1,6 @@
 // AI-RULEZ :: GENERATED FILE — DO NOT EDIT
 // Content-Hash: blake3:46f8f791b8245653dbdbaf9e518595813fb8d6ca6e976cddbc0d1a7879447f3f
-// Source-Hash: blake3:3da7ae3313c66d2cb62c1f1e38ab693263d4be7dbaa336b441253ae2a1af455d
+// Source-Hash: blake3:718880456d866cb612c4f92c8a6e9769611ad4bc870251928d7eb9fb635aef92
 // Schema-Version: v1
 
 import { spawn } from "node:child_process";
