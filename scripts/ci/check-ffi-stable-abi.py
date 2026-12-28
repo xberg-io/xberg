@@ -298,7 +298,29 @@ def guarded_declarations(header: str, pattern=HEADER_FUNCTION):
     directives = list(DIRECTIVE.finditer(header))
     masked = DIRECTIVE.sub(lambda match: re.sub(r"[^\n]", " ", match[0]), header)
     stack: list[list[str]] = []
+    definitions: dict[str, list[str]] = {}
     index = 0
+
+    def branch(kind: str, expression: str) -> str:
+        # Keep relevant definition history at the point where this branch is
+        # evaluated, including names used by macro replacements and their guards.
+        pending = set(re.findall(IDENTIFIER, expression))
+        seen = set()
+        referenced = {}
+        while pending:
+            name = pending.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            if history := definitions.get(name):
+                referenced[name] = history
+                for definition in history:
+                    pending.update(re.findall(IDENTIFIER, definition))
+        provenance = "; ".join(
+            f"{name}: {' / '.join(history)}" for name, history in sorted(referenced.items())
+        )
+        condition = f"{kind} {expression}".strip()
+        return f"{condition} [{provenance}]" if provenance else condition
 
     def advance(stop: int) -> None:
         nonlocal index
@@ -314,15 +336,23 @@ def guarded_declarations(header: str, pattern=HEADER_FUNCTION):
                 if not stack and kind == "ifndef" and expression == "XBERG_H":
                     stack.append([])
                 else:
-                    stack.append([f"{kind} {expression}"])
+                    stack.append([branch(kind, expression)])
             elif kind in ("elif", "else"):
                 if not stack:
                     raise ValueError(f"unmatched preprocessor directive: {kind}")
-                stack[-1].append(f"{kind} {expression}".strip())
+                stack[-1].append(branch(kind, expression))
             elif kind == "endif":
                 if not stack:
                     raise ValueError("unmatched preprocessor directive: endif")
                 stack.pop()
+            elif kind in ("define", "undef"):
+                macro = re.match(rf"\s*({IDENTIFIER})(.*)", match[2], re.DOTALL)
+                if macro:
+                    name, replacement = macro.groups()
+                    if kind == "define" and replacement.startswith("("):
+                        kind = "define-function"
+                    context = " / ".join(part for frame in stack for part in frame)
+                    definitions.setdefault(name, []).append(f"{kind} {tokens(replacement)} @ {context}")
 
     for match in pattern.finditer(masked):
         advance(match.start())
@@ -431,6 +461,8 @@ def read_abi(
         internal = result.lstrip().startswith("XBERG_INTERNAL")
         if name not in stable and not internal:
             continue
+        if DIRECTIVE.search(header, match.start(), match.end()):
+            raise ValueError(f"preprocessor directive inside function prototype: {name}")
         if name in guards or (name in stable and internal):
             raise ValueError(
                 f"duplicate or internal declaration for stable function {name}"

@@ -55,7 +55,9 @@ if [ "$ext" = "so" ]; then
   stage="$(mktemp -d "$dst_dir/.stage.XXXXXX")"
   trap 'rm -rf "$stage"' EXIT
   cp -f "$src" "$stage/libxberg_ffi.so"
-  bash scripts/ci/stage-ffi-soname.sh --artifact "$stage/libxberg_ffi.so" crates/xberg-ffi/include/xberg.h
+  # Both staged names share a private inode. Neither published name follows the
+  # other if publication is interrupted between the two renames.
+  bash scripts/ci/stage-ffi-soname.sh --private-staged "$stage/libxberg_ffi.so" crates/xberg-ffi/include/xberg.h
 
   # Match cmd/setup's exclusive flock on the destination directory inode.
   exec 9<"$dst_dir"
@@ -71,7 +73,7 @@ if [ "$ext" = "so" ]; then
     [[ "$alias_name" =~ ^libxberg_ffi\.so\.[0-9]+$ ]] || continue
     target="$(readlink "$old_alias")"
     if [[ ( "$target" == libxberg_ffi.so || "$target" == ./libxberg_ffi.so ) &&
-      ! -L "$stage/$alias_name" ]]; then
+      ! -f "$stage/$alias_name" ]]; then
       echo "ERROR: staging would retarget $old_alias to a different FFI ABI; use a clean staging directory" >&2
       exit 1
     fi
@@ -82,12 +84,9 @@ if [ "$ext" = "so" ]; then
   changed_alias=""
   saved_alias=""
   for alias in "$stage"/libxberg_ffi.so.*; do
-    [[ -L "$alias" ]] || continue
+    [[ -f "$alias" ]] || continue
     live_alias="$dst_dir/$(basename "$alias")"
     [[ ! -d "$live_alias" ]] || { echo "ERROR: $live_alias is a directory" >&2; exit 1; }
-    if [[ -L "$live_alias" && "$(readlink "$live_alias")" == libxberg_ffi.so ]]; then
-      continue
-    fi
     if [[ -e "$live_alias" || -L "$live_alias" ]]; then
       saved_alias="$stage/previous-alias"
       cp -a "$live_alias" "$saved_alias"

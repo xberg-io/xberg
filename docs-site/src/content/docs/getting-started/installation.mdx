@@ -694,6 +694,11 @@ program. For the default Cargo output directory:
 bash scripts/ci/stage-ffi-soname.sh --artifact target/release/libxberg_ffi.so crates/xberg-ffi/include/xberg.h
 ```
 
+The command copies the built library to its versioned runtime name. Repeat it after each
+build. Older ABI runtime names remain independent of the unversioned Cargo output.
+If an older runtime name is a symlink to that output, use a clean directory and
+restore the matching older runtime before deploying programs that need it.
+
 Put the shared library directory on the runtime library search path. With a custom target
 directory, profile, or cross target, pass the actual shared library path from Cargo's
 `compiler-artifact` output.

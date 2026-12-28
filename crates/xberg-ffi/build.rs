@@ -67,13 +67,32 @@ fn link_versioned_name() -> io::Result<()> {
         std::fs::create_dir_all(&profile_dir)?;
         let link = profile_dir.join("libxberg_ffi.so.1");
         let target = Path::new("libxberg_ffi.so");
+        let relative_target = Path::new("./libxberg_ffi.so");
+        for entry in std::fs::read_dir(&profile_dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let version = name.to_str().and_then(|name| name.strip_prefix("libxberg_ffi.so."));
+            if !version.is_some_and(|version| !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()))
+                || entry.path() == link
+                || !entry.file_type()?.is_symlink()
+            {
+                continue;
+            }
+            let previous_target = std::fs::read_link(entry.path())?;
+            if previous_target == target || previous_target == relative_target {
+                return Err(io::Error::other(format!(
+                    "{} follows the mutable linker name; choose a fresh ALEF_FFI_ARTIFACT_DIR for this ABI",
+                    entry.path().display()
+                )));
+            }
+        }
         match std::os::unix::fs::symlink(target, &link) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 // Cargo has not linked the new library yet. Only accept an alias
                 // that will keep following the linker name after it is replaced.
-                let follows_linker = std::fs::read_link(&link)
-                    .is_ok_and(|existing| existing == target || existing == Path::new("./libxberg_ffi.so"));
+                let follows_linker =
+                    std::fs::read_link(&link).is_ok_and(|existing| existing == target || existing == relative_target);
                 if !follows_linker {
                     return Err(io::Error::new(
                         io::ErrorKind::AlreadyExists,

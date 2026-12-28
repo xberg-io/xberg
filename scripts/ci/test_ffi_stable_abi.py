@@ -1,3 +1,4 @@
+import re
 import runpy
 import unittest
 from pathlib import Path
@@ -104,6 +105,47 @@ class StableABITests(unittest.TestCase):
             ),
             ["stable function removed or signature/guard changed: xberg_embed_texts"],
         )
+
+    def test_should_compare_feature_macros_used_by_stable_guards(self):
+        declaration = "int32_t xberg_embed_texts(void);"
+        export_config = config(stable=(*STABLE, "xberg_embed_texts"))
+        baseline = HEADER + (
+            "#define XBERG_FEATURE_EMBEDDINGS 1\n"
+            "#define XBERG_FEATURE_STATIC_EMBEDDINGS 1\n"
+            "#define XBERG_HAS_EMBEDDINGS "
+            "(XBERG_FEATURE_EMBEDDINGS || XBERG_FEATURE_STATIC_EMBEDDINGS)\n"
+            "#define XBERG_FEATURE_UNRELATED 1\n"
+            f"#if XBERG_HAS_EMBEDDINGS\n{declaration}\n#endif\n"
+        )
+        old = read_abi(baseline, export_config)
+        for changed in (
+            re.sub(r"^#define XBERG_FEATURE_(?:STATIC_)?EMBEDDINGS 1\n", "", baseline, flags=re.MULTILINE),
+            baseline.replace("XBERG_FEATURE_EMBEDDINGS 1", "XBERG_FEATURE_EMBEDDINGS 0"),
+            baseline.replace("#if XBERG_HAS_EMBEDDINGS", "#undef XBERG_HAS_EMBEDDINGS\n#if XBERG_HAS_EMBEDDINGS"),
+        ):
+            with self.subTest(changed=changed):
+                self.assertEqual(
+                    incompatible_changes(old, read_abi(changed, export_config)),
+                    ["stable function removed or signature/guard changed: xberg_embed_texts"],
+                )
+        unrelated = baseline.replace("XBERG_FEATURE_UNRELATED 1", "XBERG_FEATURE_UNRELATED 0")
+        self.assertEqual(incompatible_changes(old, read_abi(unrelated, export_config)), [])
+
+    def test_should_reject_preprocessor_directives_inside_function_prototypes(self):
+        for declaration, conditional in (
+            (
+                "void xberg_free_result(XbergHandle handle);",
+                "void xberg_free_result(XbergHandle handle\n#if defined(EXTENDED)\n, int32_t flags\n#endif\n);",
+            ),
+            (
+                "XBERG_INTERNAL int32_t xberg_internal(void);",
+                "XBERG_INTERNAL int32_t xberg_internal(\n#if !defined(EXTENDED)\nvoid\n#endif\n);",
+            ),
+        ):
+            with self.subTest(declaration=declaration), self.assertRaisesRegex(
+                ValueError, "preprocessor directive inside function prototype"
+            ):
+                read_abi(HEADER.replace(declaration, conditional), config())
 
     def test_should_require_version_bump_for_internal_signature_or_guard_changes(self):
         declaration = "XBERG_INTERNAL int32_t xberg_internal(void);"

@@ -1619,7 +1619,11 @@ def test_linux_ffi_staging_requires_the_versioned_soname_from_the_header() -> No
         cargo_library.write_bytes(library.read_bytes())
         explicit = run(["bash", str(script), "--artifact", str(cargo_library), str(header)], root, env)
         assert explicit.returncode == 0, explicit.stderr
-        assert cargo_library.with_name(alias.name).readlink() == Path(library.name)
+        snapshot = cargo_library.with_name(alias.name)
+        assert not snapshot.is_symlink()
+        assert snapshot.read_bytes() == library.read_bytes()
+        cargo_library.write_bytes(b"rebuilt library")
+        assert snapshot.read_bytes() == library.read_bytes()
 
 
 @contextmanager

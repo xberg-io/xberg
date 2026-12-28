@@ -36,7 +36,8 @@ assert_staging() {
 	xberg_assert_file "$go_file" "$payload go"
 	if [[ "$system" == Linux ]]; then
 		local alias="$go_file.1"
-		[ "$(readlink "$alias")" = "$filename" ]
+		[ ! -L "$alias" ]
+		[ "$alias" -ef "$go_file" ]
 		xberg_assert_file "$alias" "$payload go"
 	fi
 }
@@ -56,6 +57,40 @@ assert_staging() {
 	xberg_assert_output_contains 'FFI SONAME alias path is a directory'
 	[ -d "$library.1" ]
 	[ ! -L "$library.1/libxberg_ffi.so" ]
+}
+
+@test "direct SONAME staging retains older runtimes across a rebuild" {
+  local library="$XBERG_WORK/target/release/libxberg_ffi.so"
+  local header="$XBERG_WORK/crates/xberg-ffi/include/xberg.h"
+  printf 'first ABI\n' >"$library"
+  run bash "$XBERG_WORK/scripts/ci/stage-ffi-soname.sh" --artifact "$library" "$header"
+  xberg_assert_status 0
+  [ ! -L "$library.1" ]
+  [ ! "$library.1" -ef "$library" ]
+
+  # Cargo can replace the unversioned output before staging runs again.
+  printf 'second ABI\n' >"$library"
+  printf '#define XBERG_ABI_VERSION 2\n' >"$header"
+  export STAGING_SONAME=libxberg_ffi.so.2
+  xberg_assert_file "$library.1" "first ABI"
+  run bash "$XBERG_WORK/scripts/ci/stage-ffi-soname.sh" --artifact "$library" "$header"
+  xberg_assert_status 0
+  xberg_assert_file "$library.1" "first ABI"
+  xberg_assert_file "$library.2" "second ABI"
+}
+
+@test "direct SONAME staging rejects a legacy alias to mutable Cargo output" {
+  local library="$XBERG_WORK/target/release/libxberg_ffi.so"
+  local header="$XBERG_WORK/crates/xberg-ffi/include/xberg.h"
+  printf 'second ABI\n' >"$library"
+  ln -s libxberg_ffi.so "$library.1"
+  printf '#define XBERG_ABI_VERSION 2\n' >"$header"
+  export STAGING_SONAME=libxberg_ffi.so.2
+  run bash "$XBERG_WORK/scripts/ci/stage-ffi-soname.sh" --artifact "$library" "$header"
+  xberg_assert_status 1
+  xberg_assert_output_contains 'points to mutable'
+  [ "$(readlink "$library.1")" = libxberg_ffi.so ]
+  [ ! -e "$library.2" ]
 }
 
 @test "local Go staging rejects a Linux library whose SONAME disagrees with the header" {
@@ -83,6 +118,19 @@ assert_staging() {
 	xberg_assert_file "$dir/libxberg_ffi.so.1" "prior library"
 }
 
+@test "local Go staging upgrades a matching legacy symlink to an independent runtime" {
+  local dir="$XBERG_WORK/packages/go/.lib/linux-x86_64"
+  mkdir -p "$dir"
+  printf 'prior library\n' >"$dir/libxberg_ffi.so"
+  ln -s libxberg_ffi.so "$dir/libxberg_ffi.so.1"
+  printf 'candidate\n' >"$XBERG_WORK/target/release/libxberg_ffi.so"
+  run bash "$XBERG_WORK/scripts/stage_go_native_local.sh"
+  xberg_assert_status 0
+  [ ! -L "$dir/libxberg_ffi.so.1" ]
+  [[ "$dir/libxberg_ffi.so.1" -ef "$dir/libxberg_ffi.so" ]]
+  xberg_assert_file "$dir/libxberg_ffi.so.1" 'candidate'
+}
+
 @test "local Go staging refuses to retarget an older loader alias" {
 	local dir="$XBERG_WORK/packages/go/.lib/linux-x86_64"
 	mkdir -p "$dir"
@@ -107,7 +155,7 @@ assert_staging() {
 	export STAGING_DEST="$XBERG_WORK/packages/go/.lib/linux-x86_64"
 	printf 'candidate\n' >"$XBERG_WORK/target/release/libxberg_ffi.so"
 	xberg_stub mv \
-		'if "$STAGING_REAL_FLOCK" --nonblock "$STAGING_DEST" true; then exit 96; fi' \
+		'if [[ "$PWD/$3" == "$STAGING_DEST/libxberg_ffi.so" || "$PWD/$3" == "$STAGING_DEST/libxberg_ffi.so.1" ]] && "$STAGING_REAL_FLOCK" --nonblock "$STAGING_DEST" true; then exit 96; fi' \
 		'exec /bin/mv "$@"'
 
 	run bash "$XBERG_WORK/scripts/stage_go_native_local.sh"
@@ -131,8 +179,9 @@ assert_staging() {
 	printf 'prior runtime\n' >"$dir/old-runtime.so"
 	ln -s old-runtime.so "$dir/libxberg_ffi.so.1"
 	printf 'candidate\n' >"$XBERG_WORK/target/release/libxberg_ffi.so"
+	export STAGING_DEST="$dir"
 	xberg_stub mv \
-		'if [[ "$STAGING_FAIL_RENAME" == library && "$3" == */libxberg_ffi.so ]] || [[ "$STAGING_FAIL_RENAME" == alias && "$3" == */libxberg_ffi.so.1 ]]; then exit 9; fi' \
+		'if [[ "$STAGING_FAIL_RENAME" == library && "$PWD/$3" == "$STAGING_DEST/libxberg_ffi.so" ]] || [[ "$STAGING_FAIL_RENAME" == alias && "$PWD/$3" == "$STAGING_DEST/libxberg_ffi.so.1" ]]; then exit 9; fi' \
 		'exec /bin/mv "$@"'
 
 	for STAGING_FAIL_RENAME in alias library; do
@@ -144,6 +193,29 @@ assert_staging() {
 		[ "$(readlink "$dir/libxberg_ffi.so.1")" = old-runtime.so ]
 		xberg_assert_file "$dir/libxberg_ffi.so.1" "prior runtime"
 	done
+}
+
+@test "local Go staging publishes an independent runtime before replacing the linker name" {
+  local dir="$XBERG_WORK/packages/go/.lib/linux-x86_64"
+  mkdir -p "$dir"
+  printf 'old ABI\n' >"$dir/libxberg_ffi.so"
+  printf 'old ABI\n' >"$dir/libxberg_ffi.so.1"
+  printf 'new ABI\n' >"$XBERG_WORK/target/release/libxberg_ffi.so"
+  printf '#define XBERG_ABI_VERSION 2\n' >"$XBERG_WORK/crates/xberg-ffi/include/xberg.h"
+  export STAGING_SONAME=libxberg_ffi.so.2 STAGING_DEST="$dir"
+  xberg_stub mv \
+    'if [[ "$PWD/$3" == "$STAGING_DEST/libxberg_ffi.so" ]]; then' \
+    '  [[ "$(cat "$STAGING_DEST/libxberg_ffi.so.2")" == "new ABI" ]] || exit 96' \
+    '  [[ ! "$STAGING_DEST/libxberg_ffi.so.2" -ef "$STAGING_DEST/libxberg_ffi.so" ]] || exit 96' \
+    '  exit 9' \
+    'fi' \
+    'exec /bin/mv "$@"'
+
+  run bash "$XBERG_WORK/scripts/stage_go_native_local.sh"
+  xberg_assert_status 9
+  xberg_assert_file "$dir/libxberg_ffi.so" "old ABI"
+  xberg_assert_file "$dir/libxberg_ffi.so.1" "old ABI"
+  [ ! -e "$dir/libxberg_ffi.so.2" ]
 }
 
 @test "Zig package tests use the shared library directory reported by Cargo" {
@@ -160,7 +232,9 @@ assert_staging() {
 		'[[ "${LD_LIBRARY_PATH%%:*}" == "$ZIG_FFI_DIR" && -f "$ZIG_FFI_DIR/libxberg_ffi.so.1" ]] || exit 98'
 	run bash "$XBERG_WORK/scripts/e2e/run-zig-tests.sh" package
 	xberg_assert_status 0
-	[ "$(readlink "$ZIG_FFI_DIR/libxberg_ffi.so.1")" = libxberg_ffi.so ]
+	[ ! -L "$ZIG_FFI_DIR/libxberg_ffi.so.1" ]
+	[ ! "$ZIG_FFI_DIR/libxberg_ffi.so.1" -ef "$ZIG_FFI_DIR/libxberg_ffi.so" ]
+	xberg_assert_file "$ZIG_FFI_DIR/libxberg_ffi.so.1" "shared library fixture"
 }
 
 @test "local native staging should normalize both Linux ARM architecture names" {
