@@ -3453,6 +3453,19 @@ from_json_module = "xberg._xberg"
 options_type = "ExtractionConfig"
 enum_fields = { chunker_type = "ChunkerType" }
 
+# The model-free FLAC proof uses the Rust E2E build's explicit transcription feature. ~keep
+[crates.e2e.calls.extract_flac_transcription]
+function = "extract"
+module = "xberg"
+async = true
+returns_result = true
+streaming = false
+skip_languages = ["c", "python", "node", "go", "ruby", "elixir", "wasm", "java", "csharp", "php", "dart", "kotlin_android", "swift", "zig", "homebrew"]
+args = [
+  { name = "input", field = "input", type = "json_object", owned = true, go_type = "ExtractInput", element_type = "ExtractInput" },
+  { name = "config", field = "config", type = "json_object", optional = true },
+]
+
 [crates.e2e.calls.extract_with_external_redaction]
 function = "extract_with_external_redaction"
 module = "xberg"
@@ -5767,7 +5780,7 @@ name = "WebAssembly"
 package_name = "@xberg-io/xberg-wasm"
 badge_url = "https://img.shields.io/npm/v/@xberg-io/xberg-wasm?label=WASM&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, and metadata from 137 file formats including PDF, Office documents, and images. WebAssembly bindings for browsers, Deno, and Cloudflare Workers with a single-threaded synchronous core and an async JavaScript surface."
+description = "Extract text, tables, images, and metadata from PDF, Office documents, images, and other formats in the Xberg engine registry. This WebAssembly build excludes native audio and video transcription. WebAssembly bindings for browsers, Deno, and Cloudflare Workers with a single-threaded synchronous core and an async JavaScript surface."
 package_manager = ["pnpm"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = false, code_intelligence = false }
 ocr_backends = ["tesseract-wasm", "sceptre (opt-in worker API)"]
@@ -5835,7 +5848,7 @@ name = "Dart / Flutter"
 package_name = "xberg"
 badge_url = "https://img.shields.io/badge/Dart-xberg-007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 137 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Dart bindings via flutter_rust_bridge for both Flutter apps and pure-Dart server contexts, with isolate-safe Future/Stream APIs."
+description = "Extract text, tables, images, metadata, and code intelligence from PDFs, Office documents, images, and 426 programming languages. Extractor availability depends on the native build. Dart bindings via flutter_rust_bridge for both Flutter apps and pure-Dart server contexts, with isolate-safe Future/Stream APIs."
 package_manager = ["pub"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
