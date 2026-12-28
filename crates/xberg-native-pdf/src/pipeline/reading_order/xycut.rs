@@ -1547,7 +1547,21 @@ impl XYCutStrategy {
         let recovered = original_prose
             .is_none()
             .then(|| self.detect_columns_with_terminal_label(all_spans, indices, region_kind))
-            .flatten();
+            .flatten()
+            .filter(|(cut, physical)| {
+                let gutter_x = physical.map_or(*cut, |(left_end, right_start)| {
+                    left_end + (right_start - left_end) * 0.5
+                });
+                let (left, right): (Vec<usize>, Vec<usize>) = indices
+                    .iter()
+                    .copied()
+                    .partition(|&i| all_spans[i].bbox.left() < gutter_x);
+                if left.is_empty() || right.is_empty() || Self::right_side_sits_above_left_side(all_spans, &left, &right) {
+                    return false;
+                }
+                let lines = group_indices_into_lines(all_spans, indices);
+                !self.cuts_numeric_table_rows(all_spans, indices, &lines, gutter_x)
+            });
         // A genuine full-width heading/footer can still be peeled before
         // the recovered cut. Never peel a shared paragraph gap: both sides
         // contain ordinary column lines there.
