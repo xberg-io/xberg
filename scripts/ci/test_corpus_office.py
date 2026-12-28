@@ -61,6 +61,11 @@ def office_file(rel: str, body: str | None = None, **parts: bytes) -> bytes:
     return file.getvalue()
 
 
+def runs(*texts: str) -> str:
+    """The parts of a word, each in a run with a format of its own."""
+    return "".join(f"<a:r><a:rPr><a:b/></a:rPr><a:t>{text}</a:t></a:r>" for text in texts)
+
+
 def damaged(rel: str, name: str) -> bytes:
     """The file with its members packed by LZMA, and the settings of the member `name` overwritten."""
     packed = io.BytesIO()
@@ -207,6 +212,61 @@ class LossTests(Office):
                 code, text, _ = self.lose(DOCX, [*TYPED, NOISE], TYPED, content=content)
                 assert (code, f"LOST {DOCX} {NOISE} x1" in text) == (1, True), text
 
+    def test_should_count_a_lost_word_in_each_form_in_which_the_product_prints_it(self) -> None:
+        """A text box prints no hyphen and no symbol, and the body joins the words round a page break."""
+        for name, element, printed in (
+            ("a soft hyphen", "<a:softHyphen/>", "copperledger"),
+            ("a hyphen that does not break, in a text box", "<a:noBreakHyphen/>", "copperledger"),
+            ("a page break in the body", '<a:br a:type="page"/>', "copperledger"),
+            ("a page break in a text box", '<a:br a:type="page"/>', "copper\nledger"),
+            ("a symbol in a text box", '<a:sym a:font="Arial" a:char="00E9"/>', "copperledger"),
+            ("a private symbol in a text box", '<a:sym a:font="Wingdings" a:char="F0FC"/>', "copperledger"),
+            ("a symbol with a bad code", '<a:sym a:font="Arial" a:char="zz"/>', "copper\ufffdledger"),
+            ("a symbol with too large a code", '<a:sym a:font="Arial" a:char="110000"/>', "copper\ufffdledger"),
+            ("a symbol with no code", '<a:sym a:font="Arial"/>', "copper\ufffdledger"),
+            ("a comment", '<a:commentReference a:id="4"/>', "copper[cmt:4]ledger"),
+        ):
+            with self.subTest(name):
+                content = office_file(DOCX, f"{runs('cop', 'per')}{element}{runs('led', 'ger')}")
+                code, text, _ = self.lose(DOCX, ["alpha", printed], ["alpha"], content=content)
+                words = [w for w in ("copperledger", "copper", "ledger") if w in CORPUS.words_of(printed)]
+                assert (code, [w for w in words if f"LOST {DOCX} {w} x1" in text]) == (1, words), text
+
+    def test_should_count_a_lost_word_that_holds_two_marks(self) -> None:
+        """The body and a text box print each mark in another way, so a reading that mixes them holds no such word.
+
+        A column break ends a word in both.
+        """
+        page, comment = '<a:br a:type="page"/>', '<a:commentReference a:id="4"/>'
+        soft, hyphen, symbol = "<a:softHyphen/>", "<a:noBreakHyphen/>", '<a:sym a:font="Arial" a:char="zz"/>'
+        letter, column = '<a:sym a:font="Arial" a:char="00E9"/>', '<a:br a:type="column"/>'
+        for place, first, second, printed in (
+            ("body", soft, hyphen, "copperledger-dockyard"),
+            ("body", hyphen, soft, "copper-ledgerdockyard"),
+            ("body", page, hyphen, "copperledger-dockyard"),
+            ("body", page, comment, "copperledger[cmt:4]dockyard"),
+            ("body", symbol, page, "copper\ufffdledgerdockyard"),
+            ("body", letter, column, "copper\u00e9ledger\ndockyard"),
+            ("body without comments", letter, comment, "copper\u00e9ledgerdockyard"),
+            ("text box", page, comment, "copper\nledgerdockyard"),
+            ("text box", comment, page, "copperledger\ndockyard"),
+            ("text box", page, symbol, "copper\nledgerdockyard"),
+            ("text box", symbol, page, "copperledger\ndockyard"),
+            ("text box", page, hyphen, "copper\nledgerdockyard"),
+        ):
+            with self.subTest(place=place, first=first, second=second):
+                content = office_file(DOCX, f"{runs('copper')}{first}{runs('ledger')}{second}{runs('dockyard')}")
+                code, text, _ = self.lose(DOCX, ["alpha", printed], ["alpha"], content=content)
+                words = [w for w in CORPUS.words_of(printed) if w not in ("cmt", "4")]
+                assert (code, [w for w in words if f"LOST {DOCX} {w} x1" not in text]) == (1, []), text
+
+    def test_should_know_an_office_file_by_a_file_type_in_capitals(self) -> None:
+        rel = "o/LETTER.DOCX"
+        self.env["XBERG_FAKE_OCR"] = Path(rel).name
+        content = office_file(DOCX, **{"word/media/image2.emf": b"x"})
+        code, text, _ = self.lose(rel, [*TYPED, NOISE], TYPED, content=content)
+        assert (code, f"LOST {rel} {NOISE} x1" in text) == (1, True), text
+
     def test_should_count_every_lost_word_when_an_excluded_office_file_reports_ocr(self) -> None:
         self.env["XBERG_FAKE_OCR"] = Path(DOCX).name
         content = office_file(DOCX, **{"word/media/image2.emf": b"x"})
@@ -276,16 +336,13 @@ class LimitTests(Office):
 
 
 class PartTests(unittest.TestCase):
-    def read(self, body: str, rel: str = DOCX) -> dict[str, int] | None:
+    def read(self, body: str, rel: str = DOCX, **parts: bytes) -> dict[str, int] | None:
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder, Path(rel).name)
-            file.write_bytes(office_file(rel, body))
+            file.write_bytes(office_file(rel, body, **parts))
             return CORPUS.office_words(file)
 
     def test_should_join_the_runs_of_a_word_and_part_words_at_a_break(self) -> None:
-        def runs(*texts: str) -> str:
-            return "".join(f"<a:r><a:rPr><a:b/></a:rPr><a:t>{text}</a:t></a:r>" for text in texts)
-
         one, two, three = runs("o", "ne"), runs("t", "wo"), runs("th", "ree")
         for body, whole, pieces in (
             (runs("one"), "one", ""),
@@ -293,7 +350,8 @@ class PartTests(unittest.TestCase):
             (f"{one}<a:tab/>{two}<a:br/>{three}", "one two three", "o ne t wo th ree"),
             (f"<a:p>{one}</a:p><a:p>{two}</a:p>", "one two", "o ne t wo"),
             (f"<a:p>{one}<a:box><a:p>{two}</a:p></a:box>{three}</a:p>", "one two three", "o ne t wo th ree"),
-            (f"{one}<a:noBreakHyphen/>{two}", "one two", "o ne t wo"),
+            (f"{one}<a:cr/>{two}", "one two", "o ne t wo"),
+            (f"{one}<a:noBreakHyphen/>{two}", "one two onetwo", "o ne t wo"),
             ("<a:v>Sales</a:v><a:v>Costs</a:v>", "SalesCosts", "Sales Costs"),
             (
                 '<a:docPr id="1" name="Picture 1" descr="A cartoon duck"/>',
@@ -310,6 +368,35 @@ class PartTests(unittest.TestCase):
         ):
             with self.subTest(body=body):
                 assert self.read(body) == dict.fromkeys(f"{whole} {pieces}".split(), 1)
+
+    def test_should_hold_each_printed_word_with_two_marks(self) -> None:
+        """Each pair of marks, in the body with comments on and off and in a text box, as the product prints it."""
+        elements = {
+            "soft hyphen": "<a:softHyphen/>",
+            "hyphen": "<a:noBreakHyphen/>",
+            "page break": '<a:br a:type="page"/>',
+            "column break": '<a:br a:type="column"/>',
+            "letter": '<a:sym a:font="Arial" a:char="00E9"/>',
+            "bad code": '<a:sym a:font="Arial" a:char="-5"/>',
+            "comment": '<a:commentReference a:id="4"/>',
+        }
+        body = dict(zip(elements, ("", "-", "", "\n", "\u00e9", "\ufffd", "[cmt:4]"), strict=True))
+        places = {
+            "body": body,
+            "body without comments": body | {"comment": ""},
+            "text box": dict.fromkeys(elements, "") | {"page break": "\n", "column break": "\n"},
+        }
+        for first, second in itertools.product(elements, repeat=2):
+            held = self.read(f"copper{elements[first]}ledger{elements[second]}dockyard")
+            for place, marks in places.items():
+                with self.subTest(place=place, first=first, second=second):
+                    printed = CORPUS.words_of(f"copper{marks[first]}ledger{marks[second]}dockyard")
+                    assert held is not None
+                    assert [w for w in printed if w not in ("cmt", "4") and not held.get(w)] == [], held
+
+    def test_should_read_a_part_that_holds_a_symbol_with_a_negative_code(self) -> None:
+        body = 'copper<a:sym a:font="Arial" a:char="-5"/>ledger'
+        assert self.read(body) == {"copper": 1, "ledger": 1, "copperledger": 1}
 
     def test_should_read_opendocument_spans_spaces_and_breaks(self) -> None:
         body = (
@@ -357,6 +444,17 @@ class PartTests(unittest.TestCase):
             file.write_bytes(office_file(ODT))
             assert CORPUS.office_pictures(file) == ["Pictures/image1.png"]
             assert CORPUS.read_picture(file, 1, "eng") == SEEN
+
+    def test_should_end_a_word_at_the_end_of_an_opendocument_heading(self) -> None:
+        body = (
+            "<text:p><text:box><text:h>har<text:span>bour</text:span></text:h></text:box>"
+            "cop<text:span>per</text:span></text:p>"
+        )
+        assert self.read(body, ODT) == dict.fromkeys("harbour copper har bour cop per".split(), 1)
+
+    def test_should_not_join_the_last_word_of_a_part_and_the_first_word_of_the_next(self) -> None:
+        notes = b"<x>beta</x>"
+        assert self.read("alpha", **{"word/footnotes.xml": notes}) == {"alpha": 1, "beta": 1}
 
     def test_should_give_no_text_for_parts_above_the_size_limit(self) -> None:
         assert self.read("<a:t>word</a:t>") is not None

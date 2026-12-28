@@ -207,6 +207,12 @@ async fn evaluate_auto_gate(
             has_boundaries,
         );
     }
+    script
+        .refused_layer_pages
+        .extend(route.outlined_ocr_pages.covered_layer.iter().copied());
+    script.refused_layer_pages.sort_unstable();
+    script.refused_layer_pages.dedup();
+    flag_table_marker_pages(route, &mut decision);
     flag_no_text_pages(&mut decision, no_text, route.pdf_metadata.pdf_specific.page_count);
     #[cfg(ocr_native)]
     script
@@ -238,6 +244,34 @@ async fn evaluate_auto_gate(
             picture_candidates: script.picture_candidates,
         },
     ))
+}
+
+/// Adds the pages whose native table cell holds a lost-glyph marker to the pages to read. A table
+/// cell missing a digit or a sign is text the page prints and the native table cannot show, at any
+/// column and under any header, so the page's read can recover it. ~keep
+fn flag_table_marker_pages(route: &OcrRouteInputs<'_>, decision: &mut ocr::OcrFallbackDecision) {
+    let mut pages: Vec<u32> = route
+        .tables
+        .iter()
+        .filter(|table| {
+            table
+                .cells
+                .iter()
+                .flatten()
+                .any(|cell| cell.chars().any(unmapped_glyphs::is_lost_glyph))
+        })
+        .map(|table| table.page_number)
+        .filter(|page| *page > 0)
+        .collect();
+    pages.sort_unstable();
+    pages.dedup();
+    let has_boundaries = route.boundaries.is_some_and(|boundaries| !boundaries.is_empty());
+    ocr::apply_flagged_pages(
+        decision,
+        &pages,
+        has_boundaries,
+        route.pdf_metadata.pdf_specific.page_count,
+    );
 }
 
 /// Adds the pages whose layer holds no text to the pages to read. A failure of the whole document
@@ -454,6 +488,7 @@ fn apply_outlined_pages(
     has_boundaries: bool,
 ) {
     let margin_only = std::mem::take(&mut outlined.margin_only);
+    let covered = outlined.covered_layer.clone();
     // A page that already fails, such as one with garbled text or an invented font mapping, keeps the
     // checks of an ordinary failing page: the band rule would put its native lines back without them.
     // A page that fails only for its native script is the exception: the script rule would keep the
@@ -462,16 +497,20 @@ fn apply_outlined_pages(
         .iter()
         .copied()
         .filter(|page| {
-            !decision.failing_pages.contains(page) || (native_script.contains(page) && !misread.contains(page))
+            !covered.contains(page)
+                && (!decision.failing_pages.contains(page) || (native_script.contains(page) && !misread.contains(page)))
         })
         .collect();
-    native_script.retain(|page| !outlined.band_kept.contains(page));
+    native_script.retain(|page| !outlined.band_kept.contains(page) && !covered.contains(page));
+    // A covered native layer is not content of the page: the OCR read replaces it with no native line
+    // kept, and the layer is refused so neither a whole-document read nor a selected one prints it. ~keep
+    ocr::apply_flagged_pages(decision, &covered, has_boundaries, None);
     if decision.whole_doc_failure {
         outlined.sparse_body.clear();
     } else {
         outlined
             .sparse_body
-            .retain(|page| !decision.failing_pages.contains(page));
+            .retain(|page| !decision.failing_pages.contains(page) && !covered.contains(page));
         // Keep the selected-page acceptance check even when every page qualifies. ~keep
         ocr::apply_flagged_pages(decision, &outlined.sparse_body, has_boundaries, None);
         // A page with only margin text is an ordinary failing page: OCR replaces it without the
@@ -1521,6 +1560,24 @@ mod outlined_pages_tests {
     }
 
     #[test]
+    fn a_covered_native_layer_page_becomes_failing_and_keeps_no_native_lines() {
+        let mut outlined = OutlinedPages {
+            covered_layer: vec![2],
+            sparse_body: vec![2],
+            margin_only: vec![2],
+            ..Default::default()
+        };
+        let mut decision = decision(vec![], false);
+        let mut native_script = vec![2];
+        apply_outlined_pages(&mut outlined, &mut decision, &mut native_script, &[], true);
+        assert_eq!(decision.failing_pages, vec![2]);
+        assert!(decision.fallback);
+        assert!(outlined.band_kept.is_empty());
+        assert!(outlined.sparse_body.is_empty());
+        assert!(native_script.is_empty());
+    }
+
+    #[test]
     fn a_misread_margin_only_page_in_a_native_script_keeps_the_script_rule() {
         let (mut outlined, mut decision) = (pages(&[], &[2]), decision(vec![2], false));
         let mut native_script = vec![2];
@@ -1614,6 +1671,7 @@ mod held_inputs_tests {
             path: None,
             layout_pages: None,
             pdf_metadata: &metadata,
+            tables: &[],
             boundaries: None,
             page_contents: None,
             has_pre_rendered_doc: false,
