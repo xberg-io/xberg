@@ -27,6 +27,8 @@ enum Read {
     Placed(&'static [(&'static str, f64)]),
     /// Tables alone: the first cell of each, with its top in points from the top of the page.
     Tables(&'static [(&'static str, f64)]),
+    /// One table alone, with its first cell and no position.
+    TableWithoutPlace(&'static str),
 }
 
 impl Plugin for Read {
@@ -114,6 +116,17 @@ impl OcrBackend for Read {
                 crate::ExtractedDocument {
                     content: content.join("\n\n"),
                     tables,
+                    ..Default::default()
+                }
+            }
+            Self::TableWithoutPlace(head) => {
+                let table = crate::types::Table {
+                    bounding_box: None,
+                    ..placed_table((head, 0.0), width.into(), height.into())
+                };
+                crate::ExtractedDocument {
+                    content: crate::types::table_to_markdown(&table),
+                    tables: vec![Arc::new(table)],
                     ..Default::default()
                 }
             }
@@ -430,4 +443,35 @@ async fn a_hidden_line_in_a_table_goes_on_a_page_with_a_corner_and_a_turn() {
         }
     }
     assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// A table without a position still prints its cells, so a line of the text layer that does not paint goes.
+#[tokio::test]
+async fn a_hidden_line_goes_when_a_table_without_a_position_prints_it() {
+    let hidden = Page {
+        hidden: true,
+        ..Page::default()
+    };
+    for (page, count) in [(hidden, 1), (Page::default(), 2)] {
+        let text = text_of(page, Read::TableWithoutPlace(NATIVE)).await;
+        assert_eq!(text.matches(NATIVE).count(), count, "{page:?}: {text:?}");
+        assert_eq!(text.matches("137").count(), 1, "{page:?}: {text:?}");
+    }
+}
+
+/// Without a position for any part of the read, a line that does not paint stays when no cell prints it.
+#[tokio::test]
+async fn a_hidden_line_stays_when_no_table_of_a_read_without_positions_prints_it() {
+    let page = Page {
+        hidden: true,
+        ..Page::default()
+    };
+    for (read, count) in [
+        (Read::Plain(&["Scanned notice about the library"]), 1),
+        (Read::Plain(&["Scanned notice about the library", PICTURE_LINE]), 2),
+        (Read::TableWithoutPlace("Notice of the library"), 1),
+    ] {
+        let text = text_of(page, read).await;
+        assert_eq!(text.matches(NATIVE).count(), count, "{text:?}");
+    }
 }

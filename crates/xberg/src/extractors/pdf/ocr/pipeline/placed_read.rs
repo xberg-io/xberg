@@ -85,7 +85,7 @@ fn shown_boxes(page: &PlacedPage<'_>, geometry: &mut MergeGeometrySession<'_>) -
             table_tops(document, |place| as_shown(doc, index, place))
         });
     }
-    if boxes.layer.is_empty() || boxes.ocr.is_empty() {
+    if boxes.layer.is_empty() {
         return None;
     }
     Some(boxes)
