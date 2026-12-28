@@ -715,18 +715,37 @@ fn text_outside_ranges(text: &str, ranges: &[Range<usize>]) -> String {
 /// Keep a signed value or a complete range as a single identity, even though
 /// general word alignment splits on dashes.
 fn numeric_identity(word: &str) -> Option<String> {
-    let word = word.trim_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+'));
+    let word = word
+        .trim_start_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+' | '.' | ','))
+        .trim_end_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+'));
     if !word.chars().any(char::is_numeric) {
         return None;
     }
     let normalized = word.replace(['–', '—', '−'], "-");
-    let unsigned = |number: &str| is_number(number.strip_prefix(['-', '+']).unwrap_or(number));
-    let magnitude = normalized.strip_prefix(['-', '+']).unwrap_or(&normalized);
-    (is_number(magnitude)
-        || magnitude
-            .split_once('-')
-            .is_some_and(|(start, end)| is_number(start) && unsigned(end)))
-    .then_some(normalized)
+    if let Some(number) = numeric_endpoint(&normalized) {
+        return Some(number.into_owned());
+    }
+    let (split, _) = normalized.char_indices().skip(1).find(|(_, ch)| *ch == '-')?;
+    let start = numeric_endpoint(&normalized[..split])?;
+    let end = numeric_endpoint(&normalized[split + 1..])?;
+    Some(format!("{start}-{end}"))
+}
+
+fn numeric_endpoint(endpoint: &str) -> Option<std::borrow::Cow<'_, str>> {
+    let positive = endpoint.strip_prefix('+').unwrap_or(endpoint);
+    let (sign, magnitude) = endpoint
+        .strip_prefix('-')
+        .map_or(("", positive), |magnitude| ("-", magnitude));
+    if !is_number(magnitude) {
+        return None;
+    }
+    if magnitude
+        .strip_prefix(['.', ','])
+        .is_some_and(|fraction| fraction.chars().all(char::is_numeric))
+    {
+        return Some(std::borrow::Cow::Owned(format!("{sign}0{magnitude}")));
+    }
+    Some(std::borrow::Cow::Borrowed(positive))
 }
 
 fn table_numbers(table: &Table) -> impl Iterator<Item = String> + '_ {
@@ -1112,11 +1131,36 @@ mod tests {
     }
 
     #[test]
-    fn repeated_numeric_ranges_and_minus_values_do_not_withhold_a_rejected_table() {
-        for value in ["10-20", "−10"] {
+    fn a_positive_sign_is_optional_but_a_leading_decimal_separator_is_significant() {
+        let identity = super::numeric_identity;
+        assert_eq!(identity("+10"), identity("10"));
+        assert_ne!(identity("−10"), identity("10"));
+        assert_eq!(identity("+10–+20"), identity("10-20"));
+        assert_eq!(identity(".5"), identity("0.5"));
+        assert_eq!(identity(",5"), identity("0,5"));
+        assert_eq!(identity("−.5"), identity("-0.5"));
+        assert_ne!(identity(".5"), identity("5"));
+        assert_ne!(identity(",5"), identity("5"));
+        assert_ne!(identity(".5"), identity(",5"));
+
+        let table = placed_table(400.0, 450.0, "10 .5 0,6");
+        let represented = super::table_numbers(&table).collect();
+        let text = "+10 .5 5 ,6 6";
+        let tokens = super::tokens_with_ranges(text);
+        let sequence = super::alignment_tokens("10 .5 0,6");
+        assert_eq!(
+            super::unheld_tokens(&sequence, &tokens, 0..tokens.len(), text, Some(&represented)),
+            "5 6",
+        );
+        assert_eq!(super::text_keeping_words(text, true, Some(&represented)), "5 6");
+    }
+
+    #[test]
+    fn repeated_numeric_ranges_and_signed_values_do_not_withhold_a_rejected_table() {
+        for (value, repeated) in [("10-20", "10-20"), ("−10", "−10"), ("10", "+10")] {
             let cells = format!("Alpha {value} Beta 30 Gamma 40 Delta 50");
             let mut doc = InternalDocument::new("pdf");
-            doc.push_element(line(&format!("{cells} Extra {value}"), 420.0, 435.0));
+            doc.push_element(line(&format!("{cells} Extra {repeated}"), 420.0, 435.0));
             doc.tables = vec![placed_table(400.0, 450.0, &cells)];
 
             let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
