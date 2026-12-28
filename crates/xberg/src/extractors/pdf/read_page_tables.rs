@@ -174,16 +174,18 @@ fn claim_lines(
 /// distinct rows. Two exact label words and the same number of values establish
 /// a row comparison. Missing or ambiguous reads supply no evidence.
 fn read_contradicts_table_numbers(table: &Table, elements: &[InternalElement]) -> bool {
+    // Keep labels from rows without values as well, so they participate in
+    // ambiguity checks even though they cannot establish a contradiction.
     let labels_and_values: Vec<_> = table
         .cells
         .iter()
         .filter_map(|row| {
-            let tokens: Vec<_> = row.iter().flat_map(|cell| alignment_tokens(cell)).collect();
-            let label_end = tokens.iter().rposition(|token| !is_number(token))? + 1;
-            if label_end < 2 || label_end == tokens.len() {
+            let tokens: Vec<_> = row.iter().flat_map(|cell| signed_alignment_tokens(cell)).collect();
+            let label_end = tokens.iter().rposition(|(token, _)| !is_number(token))? + 1;
+            if label_end < 2 {
                 return None;
             }
-            let label = [tokens[label_end - 2].clone(), tokens[label_end - 1].clone()];
+            let label = [tokens[label_end - 2].0.clone(), tokens[label_end - 1].0.clone()];
             if !label.iter().all(|token| token.chars().any(char::is_alphabetic)) {
                 return None;
             }
@@ -218,18 +220,18 @@ fn read_contradicts_table_numbers(table: &Table, elements: &[InternalElement]) -
                 }
             })
         })
-        .flat_map(|element| element.text.lines().map(alignment_tokens))
+        .flat_map(|element| element.text.lines().map(signed_alignment_tokens))
         .collect();
 
     let mut contradictions = 0;
     for (label, values) in &labels_and_values {
-        if labels_and_values.iter().filter(|(other, _)| other == label).count() != 1 {
+        if values.is_empty() || labels_and_values.iter().filter(|(other, _)| other == label).count() != 1 {
             continue;
         }
         let mut matches = read.iter().flat_map(|line| {
-            line.windows(2)
-                .enumerate()
-                .filter_map(move |(offset, words)| (words == label.as_slice()).then_some((line, offset)))
+            line.windows(2).enumerate().filter_map(move |(offset, words)| {
+                (words[0].0 == label[0] && words[1].0 == label[1]).then_some((line, offset))
+            })
         });
         let Some((line, offset)) = matches.next() else {
             continue;
@@ -239,17 +241,24 @@ fn read_contradicts_table_numbers(table: &Table, elements: &[InternalElement]) -
         }
 
         let read_values = &line[offset + 2..];
-        let value_count = read_values.iter().take_while(|value| is_number(value)).count();
+        let value_count = read_values.iter().take_while(|(value, _)| is_number(value)).count();
         if value_count != values.len() {
             continue;
         }
-        // Differences in grouping and decimal punctuation alone are inconclusive.
-        if values.iter().zip(read_values).any(|(native, ocr)| {
-            !native
-                .chars()
-                .filter(|c| c.is_numeric())
-                .eq(ocr.chars().filter(|c| c.is_numeric()))
-        }) {
+        // Grouping and decimal punctuation alone are inconclusive. An
+        // explicit minus changes the value, while an explicit plus is positive.
+        if values
+            .iter()
+            .zip(read_values)
+            .any(|((native, native_sign), (ocr, ocr_sign))| {
+                let digits_differ = !native
+                    .chars()
+                    .filter(|c| c.is_numeric())
+                    .eq(ocr.chars().filter(|c| c.is_numeric()));
+                let signs_differ = matches!((native_sign, ocr_sign), (Some(a), Some(b)) if a != b);
+                digits_differ || signs_differ
+            })
+        {
             contradictions += 1;
             if contradictions == 2 {
                 return true;
@@ -563,6 +572,29 @@ fn alignment_tokens(text: &str) -> Vec<String> {
         .flat_map(|word| word.split(['-', '–', '—', '−']))
         .flat_map(super::normalized_pdf_tokens)
         .collect()
+}
+
+/// Alignment tokens with the sign of their original numeric word. A range or
+/// other compound word has no unambiguous single sign.
+fn signed_alignment_tokens(text: &str) -> Vec<(String, Option<bool>)> {
+    tokens_with_ranges(text)
+        .into_iter()
+        .map(|token| {
+            let sign = numeric_word_sign(&text[token.range.clone()]);
+            (token.token, sign)
+        })
+        .collect()
+}
+
+/// Whether a standalone numeric word is negative. An unsigned value and an
+/// explicit plus have the same sign. Do not assign a sign to ranges.
+fn numeric_word_sign(word: &str) -> Option<bool> {
+    let word = word.trim_matches(|c| matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\'' | ';' | ':'));
+    let (negative, digits) = match word.strip_prefix(['-', '−', '+']) {
+        Some(digits) => (word.starts_with(['-', '−']), digits),
+        None => (false, word),
+    };
+    (is_number(digits) && digits.chars().all(|c| c.is_numeric() || matches!(c, '.' | ','))).then_some(negative)
 }
 
 /// Pairs of indices into `table` and `element` of the densest in-order token alignment.
@@ -1057,6 +1089,51 @@ mod tests {
         let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
         assert!(withheld.contains(&0));
         assert_eq!(printed(&doc), [first, second]);
+    }
+
+    #[test]
+    fn a_label_without_a_numeric_suffix_still_makes_the_label_ambiguous() {
+        let table = Table {
+            cells: vec![
+                vec!["blue crane".into(), "12".into()],
+                vec!["blue crane".into()],
+                vec!["red crane".into(), "13".into()],
+            ],
+            ..placed_table(400.0, 450.0, "")
+        };
+        let read = [line("blue crane 90", 430.0, 445.0), line("red crane 91", 415.0, 430.0)];
+        assert!(!super::read_contradicts_table_numbers(&table, &read));
+    }
+
+    #[test]
+    fn contradictory_numeric_signs_are_preserved_without_counting_punctuation() {
+        let table = Table {
+            cells: vec![
+                vec!["blue crane".into(), "−12".into()],
+                vec!["red crane".into(), "-13".into()],
+            ],
+            ..placed_table(400.0, 450.0, "")
+        };
+        let positive = [line("blue crane +12", 430.0, 445.0), line("red crane 13", 415.0, 430.0)];
+        let negative = [
+            line("blue crane -12", 430.0, 445.0),
+            line("red crane −13", 415.0, 430.0),
+        ];
+        assert!(super::read_contradicts_table_numbers(&table, &positive));
+        assert!(!super::read_contradicts_table_numbers(&table, &negative));
+        let unsigned = Table {
+            cells: vec![
+                vec!["blue crane".into(), "1,200".into()],
+                vec!["red crane".into(), "13.0".into()],
+            ],
+            ..placed_table(400.0, 450.0, "")
+        };
+        let formatted = [
+            line("blue crane +1200", 430.0, 445.0),
+            line("red crane +130", 415.0, 430.0),
+        ];
+        assert!(!super::read_contradicts_table_numbers(&unsigned, &formatted));
+        assert_eq!(super::numeric_word_sign("10-20"), None);
     }
 
     #[test]
