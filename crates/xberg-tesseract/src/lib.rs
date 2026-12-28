@@ -217,12 +217,40 @@ pub use leptonica::Pix;
 /// Returns the compile-time-bundled English `eng.traineddata` blob when the
 /// `bundle-tessdata-eng` feature is enabled, otherwise `None`.
 ///
-/// The bundled data is the `tessdata_fast` variant (~4 MB) downloaded by
-/// `build.rs` to `$OUT_DIR/eng.traineddata`. Embedding it lets WASM builds
-/// drive Tesseract OCR without filesystem access or runtime fetches.
-#[cfg(feature = "bundle-tessdata-eng")]
+/// The bundled data is the `tessdata_fast` variant (~4 MB) verified by
+/// `build.rs`. WASI builds use the compressed copy to keep offline OCR
+/// available without filesystem access or runtime fetches.
+#[cfg(all(
+    feature = "bundle-tessdata-eng",
+    not(all(target_arch = "wasm32", feature = "build-tesseract-wasm"))
+))]
 pub fn bundled_eng_traineddata() -> Option<&'static [u8]> {
     Some(include_bytes!(concat!(env!("OUT_DIR"), "/eng.traineddata")))
+}
+
+/// Returns the bundled English model, expanded once on first use.
+#[cfg(all(
+    feature = "bundle-tessdata-eng",
+    target_arch = "wasm32",
+    feature = "build-tesseract-wasm"
+))]
+pub fn bundled_eng_traineddata() -> Option<&'static [u8]> {
+    static MODEL: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    if let Some(model) = MODEL.get() {
+        return Some(model.as_slice());
+    }
+    let expected_size = env!("XBERG_BUNDLED_ENG_SIZE").parse::<usize>().ok()?;
+    let compressed = include_bytes!(concat!(env!("OUT_DIR"), "/eng.traineddata.zlib")).as_slice();
+    let mut model = Vec::new();
+    model.try_reserve_exact(expected_size).ok()?;
+    model.resize(expected_size, 0);
+    let unpacked =
+        miniz_oxide::inflate::decompress_slice_iter_to_slice(&mut model, std::iter::once(compressed), true, false)
+            .ok()?;
+    if unpacked != expected_size {
+        return None;
+    }
+    Some(MODEL.get_or_init(|| model).as_slice())
 }
 
 /// Returns `None` when the `bundle-tessdata-eng` feature is disabled.
