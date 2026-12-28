@@ -397,7 +397,8 @@ impl<'doc> TextExtractor<'doc> {
                 && gap > -(font_size_ref * MAX_ONE_ONE_OVERLAP_EM)
                 && y_diff < font_size_ref * 0.04
                 && current.text_rise == span.text_rise
-                && !(preceding_is_ocr_layer && span_is_ocr_layer)
+                && !preceding_is_ocr_layer
+                && !span_is_ocr_layer
                 && !current.is_monospace
                 && !span.is_monospace
                 && current.artifact_type == span.artifact_type

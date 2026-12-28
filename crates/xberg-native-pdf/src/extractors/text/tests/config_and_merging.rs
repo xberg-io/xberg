@@ -1021,26 +1021,32 @@ fn should_merge_a_kerned_continuation_across_same_base_font_aliases() {
 
 /// The texts left after folding `left` and a run of `right` in the same font that starts `overlap` points before
 /// `left` ends, `rise` points of text rise above it.
-fn folded_over_an_overlap(left: &str, right: &str, overlap: f32, rise: f32, ocr_layer: bool) -> Vec<String> {
+fn folded_over_an_overlap(left: &str, right: &str, overlap: f32, rise: f32, ocr_layer: [bool; 2]) -> Vec<String> {
     let mut extractor = TextExtractor::new();
     extractor.add_font("F1".to_string(), create_test_font());
     let width = 5.004 * left.chars().count() as f32;
     let first = snap_span(left, 100.0, 700.0, width, 9.0, 0);
     let mut second = snap_span(right, 100.0 + width - overlap, 700.0, 5.004, 9.0, 1);
     second.text_rise = rise;
-    if ocr_layer {
-        extractor.ocr_layer_spans.insert(SpanKey::of(&first));
-        extractor.ocr_layer_spans.insert(SpanKey::of(&second));
+    for (span, hidden) in [&first, &second].into_iter().zip(ocr_layer) {
+        if hidden {
+            extractor.ocr_layer_spans.insert(SpanKey::of(span));
+        }
     }
     extractor.spans = vec![first, second];
     extractor.merge_adjacent_spans();
     extractor.spans.iter().map(|s| s.text.clone()).collect()
 }
 
+const VISIBLE: [bool; 2] = [false, false];
+
 /// Arial pulls the second "1" of "11" closer by 0.074 em, 0.67 pt at 9 pt.
 #[test]
 fn should_join_two_ones_that_the_font_pulls_closer() {
-    assert_eq!(folded_over_an_overlap("5,1", "15.37", 0.666, 0.0, false), ["5,115.37"]);
+    assert_eq!(
+        folded_over_an_overlap("5,1", "15.37", 0.666, 0.0, VISIBLE),
+        ["5,115.37"]
+    );
 }
 
 #[test]
@@ -1048,12 +1054,14 @@ fn should_leave_every_other_overlapping_pair_of_one_font_as_two_runs() {
     let apart = |left: &str, right: &str, overlap, rise, ocr| {
         assert_eq!(folded_over_an_overlap(left, right, overlap, rise, ocr), [left, right]);
     };
-    apart("2016", "1", 0.666, 0.0, false);
-    apart("table", "II", 0.666, 0.0, false);
-    apart("21", "1", 0.666, 3.0, false);
-    apart("1", "1", 0.666, 0.0, true);
-    apart("1", "1", 0.92, 0.0, false);
-    apart("1", "1", 4.5, 0.0, false);
+    apart("2016", "1", 0.666, 0.0, VISIBLE);
+    apart("table", "II", 0.666, 0.0, VISIBLE);
+    apart("21", "1", 0.666, 3.0, VISIBLE);
+    apart("1", "1", 0.666, 0.0, [true, true]);
+    apart("1", "1", 0.666, 0.0, [true, false]);
+    apart("1", "1", 0.666, 0.0, [false, true]);
+    apart("1", "1", 0.92, 0.0, VISIBLE);
+    apart("1", "1", 4.5, 0.0, VISIBLE);
 }
 
 #[test]
