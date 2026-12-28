@@ -229,28 +229,58 @@ pub fn bundled_eng_traineddata() -> Option<&'static [u8]> {
 }
 
 /// Returns the bundled English model, expanded once on first use.
+///
+/// Returns `None` if expansion fails.
 #[cfg(all(
     feature = "bundle-tessdata-eng",
     target_arch = "wasm32",
     feature = "build-tesseract-wasm"
 ))]
 pub fn bundled_eng_traineddata() -> Option<&'static [u8]> {
+    try_bundled_eng_traineddata().ok().flatten()
+}
+
+/// Returns the bundled English model or an error if its embedded bytes could not be expanded.
+///
+/// `Ok(None)` means English tessdata was not bundled.
+#[doc(hidden)]
+#[cfg(all(
+    feature = "bundle-tessdata-eng",
+    target_arch = "wasm32",
+    feature = "build-tesseract-wasm"
+))]
+pub fn try_bundled_eng_traineddata() -> Result<Option<&'static [u8]>> {
     static MODEL: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     if let Some(model) = MODEL.get() {
-        return Some(model.as_slice());
+        return Ok(Some(model.as_slice()));
     }
-    let expected_size = env!("XBERG_BUNDLED_ENG_SIZE").parse::<usize>().ok()?;
+    let expected_size = env!("XBERG_BUNDLED_ENG_SIZE")
+        .parse::<usize>()
+        .map_err(|_| TesseractError::BundledTessdataDecode)?;
     let compressed = include_bytes!(concat!(env!("OUT_DIR"), "/eng.traineddata.zlib")).as_slice();
     let mut model = Vec::new();
-    model.try_reserve_exact(expected_size).ok()?;
+    model
+        .try_reserve_exact(expected_size)
+        .map_err(TesseractError::BundledTessdataAllocation)?;
     model.resize(expected_size, 0);
     let unpacked =
         miniz_oxide::inflate::decompress_slice_iter_to_slice(&mut model, std::iter::once(compressed), true, false)
-            .ok()?;
+            .map_err(|_| TesseractError::BundledTessdataDecode)?;
     if unpacked != expected_size {
-        return None;
+        return Err(TesseractError::BundledTessdataDecode);
     }
-    Some(MODEL.get_or_init(|| model).as_slice())
+    Ok(Some(MODEL.get_or_init(|| model).as_slice()))
+}
+
+/// Returns the bundled English model when available.
+#[doc(hidden)]
+#[cfg(not(all(
+    feature = "bundle-tessdata-eng",
+    target_arch = "wasm32",
+    feature = "build-tesseract-wasm"
+)))]
+pub fn try_bundled_eng_traineddata() -> Result<Option<&'static [u8]>> {
+    Ok(bundled_eng_traineddata())
 }
 
 /// Returns `None` when the `bundle-tessdata-eng` feature is disabled.

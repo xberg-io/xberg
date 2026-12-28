@@ -212,7 +212,7 @@ mod build_tesseract {
             .unwrap_or_else(|error| panic!("Failed to prepare bundled eng.traineddata: {error}"));
 
         #[cfg(all(feature = "build-tesseract-wasm", feature = "bundle-tessdata-eng"))]
-        if is_wasm_target(&target_triple()) {
+        if matches!(env::var("CARGO_CFG_TARGET_ARCH").as_deref(), Ok("wasm32")) {
             use std::io::Write;
 
             let compressed = miniz_oxide::deflate::compress_to_vec_zlib(&verified_model.bytes, 9);
