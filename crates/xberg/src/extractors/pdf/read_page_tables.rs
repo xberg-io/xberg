@@ -744,17 +744,20 @@ fn numeric_identity(word: &str) -> Option<String> {
     let word = word
         .trim_start_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+' | '.' | ','))
         .trim_end_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+'));
+    let amount = word.strip_prefix(['€', '£']).unwrap_or(word);
+    let currency = &word[..word.len() - amount.len()];
+    let word = amount;
     if !word.chars().any(char::is_numeric) {
         return None;
     }
     let normalized = word.replace(['–', '—', '−'], "-");
     if let Some(number) = numeric_endpoint(&normalized) {
-        return Some(number.into_owned());
+        return Some(format!("{currency}{number}"));
     }
     let (split, _) = normalized.char_indices().skip(1).find(|(_, ch)| *ch == '-')?;
     let start = numeric_endpoint(&normalized[..split])?;
     let end = numeric_endpoint(&normalized[split + 1..])?;
-    Some(format!("{start}-{end}"))
+    Some(format!("{currency}{start}-{end}"))
 }
 
 fn numeric_endpoint(endpoint: &str) -> Option<std::borrow::Cow<'_, str>> {
@@ -831,7 +834,15 @@ fn rewrite_elements(
         while let Some(edit) = partials.next_if(|edit| edit.element == index) {
             edits.push(edit);
         }
-        if !removed[index] && !edits.is_empty() {
+        if removed[index] {
+            // A full-line claim can remove the anchor of another table's span.
+            // Its insertion must still be emitted for the remaining span edits.
+            for edit in edits {
+                if let Some(table) = edit.table {
+                    doc.elements.push(table);
+                }
+            }
+        } else if !edits.is_empty() {
             let has_table = edits.iter().any(|edit| edit.table.is_some());
             let contained = edits.iter().any(|edit| edit.contained);
             // Count only tables that survived selection and actually edit this paragraph.
@@ -1260,6 +1271,48 @@ mod tests {
         assert!(withheld.contains(&0));
         assert!(!withheld.contains(&1));
         assert_eq!(printed(&doc), ["table 1 on 1", "Delta 40", "Extra 900"]);
+    }
+
+    #[test]
+    fn a_table_is_inserted_when_another_table_removes_its_span_anchor() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("Alpha 10 Beta 20 Other 99", 435.0, 445.0));
+        doc.push_element(line("Gamma 30 Delta 40 Extra 90", 410.0, 425.0));
+        doc.tables = vec![
+            placed_table(400.0, 460.0, "Alpha 10 Beta 20 Gamma 30 Delta 40"),
+            placed_table(400.0, 450.0, "Alpha 10 Beta 20 Other 99"),
+        ];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+        assert!(withheld.is_empty());
+        assert_eq!(printed(&doc), ["table 1 on 1", "table 0 on 1", "Extra 90"]);
+    }
+
+    #[test]
+    fn a_withheld_table_does_not_remove_currency_values_from_an_overlap() {
+        for value in ["€40", "£40"] {
+            let mut doc = InternalDocument::new("pdf");
+            doc.push_element(line(
+                &format!("Alpha 10 Beta 20 Gamma 30 Delta {value} Epsilon 50 Extra 900 10"),
+                420.0,
+                435.0,
+            ));
+            doc.tables = vec![
+                placed_table(400.0, 460.0, &format!("Alpha 10 Beta 20 Gamma 30 Delta {value}")),
+                placed_table(400.0, 450.0, "Alpha 10 Beta 20 Gamma 30 Epsilon 50"),
+            ];
+
+            let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+            assert!(withheld.contains(&0));
+            assert!(!withheld.contains(&1));
+            assert_eq!(
+                printed(&doc),
+                ["table 1 on 1", &format!("Delta {value}"), "Extra 900"],
+                "{value}"
+            );
+            assert_eq!(super::numeric_identity(value).as_deref(), Some(value));
+            assert_ne!(super::numeric_identity(value), super::numeric_identity("40"));
+        }
     }
 
     #[test]
