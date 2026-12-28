@@ -465,6 +465,11 @@ jobs:
       - name: Run e2e tests
         if: matrix.lang != 'swift'
         run: |
+          if [ "${{ matrix.lang }}" = "go" ]; then
+            # The generated suite lives in a separate module. Instrument the binding it
+            # imports through its local replace directive. ~keep
+            export GOFLAGS="${GOFLAGS:+$GOFLAGS }-coverpkg=github.com/xberg-io/xberg/packages/go/v2 -coverprofile=$RUNNER_TEMP/go-binding.coverprofile"
+          fi
           if [ "${{ matrix.lang }}" = "kotlin-android" ]; then
             # The runner is killed at ~69m before the post steps run, so the artifact never
             # uploads; a heartbeat in the step's own stdout is the only evidence that survives. ~keep
@@ -483,6 +488,31 @@ jobs:
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+
+      - name: Report Go binding coverage
+        if: matrix.lang == 'go'
+        shell: bash
+        working-directory: e2e/go
+        run: |
+          profile="$RUNNER_TEMP/go-binding.coverprofile"
+          if ! grep -q '^github[.]com/xberg-io/xberg/packages/go/v2/' "$profile"; then
+            echo "::error::Go coverage profile contains no binding statements"
+            exit 1
+          fi
+          coverage="$(mise exec go -- go tool cover -func="$profile" | awk '$1 == "total:" {print $NF}')"
+          if [[ -z "$coverage" ]]; then
+            echo "::error::Go coverage report has no statement total"
+            exit 1
+          fi
+          printf '### Go binding E2E coverage\n\nStatement coverage for %s is **%s**\n' 'packages/go' "$coverage" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Go binding coverage profile
+        if: matrix.lang == 'go'
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-binding-coverage
+          path: ${{ runner.temp }}/go-binding.coverprofile
+          if-no-files-found: error
 
       # Both use the binding the e2e task has just built. ~keep
       - name: Run Node binding tests
