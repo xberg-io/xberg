@@ -15,6 +15,8 @@ on:
       - "mise-tasks/**"
       - "pnpm-workspace.yaml"
       - "scripts/ci/wasm/**"
+      - "scripts/e2e/run-elixir.sh"
+      - "scripts/e2e/elixir-binding-coverage.exs"
       - "scripts/ci/install-system-deps/**"
       - ".github/actions/install-system-deps/**"
       - ".github/workflows/ci-e2e.yaml"
@@ -463,6 +465,7 @@ jobs:
           nohup bash -c 'while true; do { date -u +%FT%TZ; free -m; ps -eo pid,rss,etime,args --sort=-rss | head -8 | cut -c1-200; echo; } >> /tmp/kotlin-diag/sample.log; sleep 15; done' >/dev/null 2>&1 &
 
       - name: Run e2e tests
+        id: run-e2e
         if: matrix.lang != 'swift'
         run: |
           if [ "${{ matrix.lang }}" = "kotlin-android" ]; then
@@ -474,6 +477,8 @@ jobs:
               done ) &
             trap 'kill $!' EXIT
             timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e
+          elif [ "${{ matrix.lang }}" = "elixir" ]; then
+            XBERG_ELIXIR_BINDING_COVERAGE="$RUNNER_TEMP/elixir-binding.coverdata" mise run elixir:e2e
           else
             mise run ${{ matrix.lang }}:e2e
           fi
@@ -483,6 +488,45 @@ jobs:
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+
+      - name: Report Elixir managed binding coverage
+        id: elixir-binding-coverage
+        if: >-
+          ${{ !cancelled() && matrix.lang == 'elixir' &&
+              (steps.run-e2e.outcome == 'success' || steps.run-e2e.outcome == 'failure') }}
+        shell: bash
+        env:
+          ELIXIR_E2E_OUTCOME: ${{ steps.run-e2e.outcome }}
+        run: |
+          profile="$RUNNER_TEMP/elixir-binding.coverdata"
+          if [[ ! -s "$profile" || ! -s "$profile.counts" ]]; then
+            if [[ "$ELIXIR_E2E_OUTCOME" == success ]]; then
+              echo "::error::Successful Elixir E2E run did not produce managed binding coverage"
+              exit 1
+            fi
+            exit 0
+          fi
+          read -r covered total modules < "$profile.counts"
+          {
+            echo "### Elixir managed binding coverage"
+            echo
+            awk -v covered="$covered" -v total="$total" -v modules="$modules" 'BEGIN {
+              printf "Elixir wrapper line coverage: **%.1f%%** (%d/%d across %d instrumented modules).\n", 100 * covered / total, covered, total, modules
+            }'
+            echo
+            echo "E2E outcome: $ELIXIR_E2E_OUTCOME. Scope: Xberg and Xberg.* managed modules with executable lines, including zero-hit modules. Xberg.Native, external protocol implementations and Rust NIF code are outside this measurement."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "profile-present=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Elixir managed binding coverage
+        if: ${{ !cancelled() && matrix.lang == 'elixir' && steps.elixir-binding-coverage.outputs.profile-present == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: elixir-binding-coverage
+          path: |
+            ${{ runner.temp }}/elixir-binding.coverdata
+            ${{ runner.temp }}/elixir-binding.coverdata.counts
+          if-no-files-found: error
 
       # Both use the binding the e2e task has just built. ~keep
       - name: Run Node binding tests
