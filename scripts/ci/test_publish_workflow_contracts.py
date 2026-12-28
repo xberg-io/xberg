@@ -1793,6 +1793,30 @@ def test_extraction_smokes_run_from_the_workflow_revision_before_the_upload() ->
     assert checked == 12
 
 
+def test_wasm_release_smoke_requires_ocr_for_compressed_tessdata() -> None:
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    steps = jobs["wasm-bindings"]["steps"]
+    [smoke] = [step for step in steps if "smoke_test_wasm.mjs" in step.get("run", "")]
+    model_source = Path("crates/xberg-tesseract/src/lib.rs")
+    marker = '"/eng.traineddata.zlib"'
+    source = (WORKFLOW.parents[2] / model_source).read_text(encoding="utf-8")
+    assert f'include_bytes!(concat!(env!("OUT_DIR"), {marker}))' in source
+
+    # A missing marker (git grep status 1) leaves only the bundle argument.
+    assert [line.strip() for line in smoke["run"].splitlines() if not line.lstrip().startswith("#")] == [
+        "smoke_args=(crates/xberg-wasm/pkg/web)",
+        f"if git grep -q -F '{marker}' HEAD -- {model_source.as_posix()}; then",
+        "smoke_args+=(.smoke-tools/fixtures/images/test_hello_world.png)",
+        "else",
+        "grep_status=$?",
+        'if [[ "$grep_status" -ne 1 ]]; then',
+        'exit "$grep_status"',
+        "fi",
+        "fi",
+        'node .smoke-tools/scripts/ci/smoke_test_wasm.mjs "${smoke_args[@]}"',
+    ]
+
+
 def test_php_smoke_checkout_carries_the_probe_and_fixture() -> None:
     block = job_block(WORKFLOW.read_text(), "php-extension")
     tools = block.split("      - name: Checkout release verification tools", 1)[1].split("      - name:", 1)[0]

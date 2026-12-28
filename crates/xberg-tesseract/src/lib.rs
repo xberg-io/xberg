@@ -217,9 +217,7 @@ pub use leptonica::Pix;
 /// Returns the compile-time-bundled English `eng.traineddata` blob when the
 /// `bundle-tessdata-eng` feature is enabled, otherwise `None`.
 ///
-/// The bundled data is the `tessdata_fast` variant (~4 MB) verified by
-/// `build.rs`. WASI builds use the compressed copy to keep offline OCR
-/// available without filesystem access or runtime fetches.
+/// The model is the `tessdata_fast` variant (~4 MB) verified by `build.rs`.
 #[cfg(all(
     feature = "bundle-tessdata-eng",
     not(all(target_arch = "wasm32", feature = "build-tesseract-wasm"))
@@ -228,9 +226,11 @@ pub fn bundled_eng_traineddata() -> Option<&'static [u8]> {
     Some(include_bytes!(concat!(env!("OUT_DIR"), "/eng.traineddata")))
 }
 
-/// Returns the bundled English model, expanded once on first use.
+/// Returns the bundled English model after expanding the embedded compressed bytes.
 ///
-/// Returns `None` if expansion fails.
+/// Returns `None` if allocation or decoding fails on `wasm32`.
+/// Use [`try_bundled_eng_traineddata`] to distinguish these errors from a build
+/// with no bundled model.
 #[cfg(all(
     feature = "bundle-tessdata-eng",
     target_arch = "wasm32",
@@ -240,23 +240,64 @@ pub fn bundled_eng_traineddata() -> Option<&'static [u8]> {
     try_bundled_eng_traineddata().ok().flatten()
 }
 
-/// Returns the bundled English model or an error if its embedded bytes could not be expanded.
+/// Returns the bundled English model, or `Ok(None)` when the model was not bundled.
 ///
-/// `Ok(None)` means English tessdata was not bundled.
-#[doc(hidden)]
+/// On `wasm32` with `build-tesseract-wasm`, the embedded model is expanded on
+/// first use so OCR can run without filesystem access or a network request.
+///
+/// # Errors
+///
+/// On that compressed-model path, returns [`TesseractError::BundledTessdataAllocation`]
+/// when reserving the output buffer fails, or [`TesseractError::BundledTessdataDecode`]
+/// when the model cannot be decoded to the expected length. Allocation can be
+/// retried on a later call. A decoding failure is cached for the runtime.
+pub fn try_bundled_eng_traineddata() -> Result<Option<&'static [u8]>> {
+    #[cfg(all(
+        feature = "bundle-tessdata-eng",
+        target_arch = "wasm32",
+        feature = "build-tesseract-wasm"
+    ))]
+    {
+        load_compressed_eng_traineddata().map(Some)
+    }
+    #[cfg(not(all(
+        feature = "bundle-tessdata-eng",
+        target_arch = "wasm32",
+        feature = "build-tesseract-wasm"
+    )))]
+    {
+        Ok(bundled_eng_traineddata())
+    }
+}
+
 #[cfg(all(
     feature = "bundle-tessdata-eng",
     target_arch = "wasm32",
     feature = "build-tesseract-wasm"
 ))]
-pub fn try_bundled_eng_traineddata() -> Result<Option<&'static [u8]>> {
-    static MODEL: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    if let Some(model) = MODEL.get() {
-        return Ok(Some(model.as_slice()));
-    }
-    let expected_size = env!("XBERG_BUNDLED_ENG_SIZE")
-        .parse::<usize>()
-        .map_err(|_| TesseractError::BundledTessdataDecode)?;
+fn load_compressed_eng_traineddata() -> Result<&'static [u8]> {
+    // An initialized None records an invalid embedded model. Allocation errors
+    // return before publication so a later call can retry.
+    static MODEL: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    let model = match MODEL.get() {
+        Some(model) => model,
+        None => {
+            let decoded = decode_compressed_eng_traineddata()?;
+            MODEL.get_or_init(|| decoded)
+        }
+    };
+    model.as_deref().ok_or(TesseractError::BundledTessdataDecode)
+}
+
+#[cfg(all(
+    feature = "bundle-tessdata-eng",
+    target_arch = "wasm32",
+    feature = "build-tesseract-wasm"
+))]
+fn decode_compressed_eng_traineddata() -> Result<Option<Vec<u8>>> {
+    let Ok(expected_size) = env!("XBERG_BUNDLED_ENG_SIZE").parse::<usize>() else {
+        return Ok(None);
+    };
     let compressed = include_bytes!(concat!(env!("OUT_DIR"), "/eng.traineddata.zlib")).as_slice();
     let mut model = Vec::new();
     model
@@ -264,23 +305,8 @@ pub fn try_bundled_eng_traineddata() -> Result<Option<&'static [u8]>> {
         .map_err(TesseractError::BundledTessdataAllocation)?;
     model.resize(expected_size, 0);
     let unpacked =
-        miniz_oxide::inflate::decompress_slice_iter_to_slice(&mut model, std::iter::once(compressed), true, false)
-            .map_err(|_| TesseractError::BundledTessdataDecode)?;
-    if unpacked != expected_size {
-        return Err(TesseractError::BundledTessdataDecode);
-    }
-    Ok(Some(MODEL.get_or_init(|| model).as_slice()))
-}
-
-/// Returns the bundled English model when available.
-#[doc(hidden)]
-#[cfg(not(all(
-    feature = "bundle-tessdata-eng",
-    target_arch = "wasm32",
-    feature = "build-tesseract-wasm"
-)))]
-pub fn try_bundled_eng_traineddata() -> Result<Option<&'static [u8]>> {
-    Ok(bundled_eng_traineddata())
+        miniz_oxide::inflate::decompress_slice_iter_to_slice(&mut model, std::iter::once(compressed), true, false);
+    Ok((unpacked.ok() == Some(expected_size)).then_some(model))
 }
 
 /// Returns `None` when the `bundle-tessdata-eng` feature is disabled.
