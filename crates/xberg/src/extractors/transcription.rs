@@ -455,6 +455,7 @@ impl InternalDocumentExtractor for TranscriptionExtractor {
             "audio/ogg",
             "audio/webm",
             "video/mp4",
+            "video/x-matroska",
             "video/mpeg",
         ]
     }
