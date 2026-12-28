@@ -2,7 +2,7 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::extractors::security::SecurityBudget;
+use crate::extractors::security::{SecurityBudget, SecurityError};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
@@ -34,10 +34,11 @@ impl EventFormat {
         columns: 10,
     };
 
-    fn parse(value: &str) -> Option<Self> {
+    fn parse(value: &str, budget: &mut SecurityBudget) -> std::result::Result<Option<Self>, SecurityError> {
         let (mut start, mut end, mut speaker, mut columns) = (None, None, None, 0);
         let mut last_is_text = false;
         for (index, field) in value.split(',').map(str::trim).enumerate() {
+            budget.step()?;
             if field.eq_ignore_ascii_case("Start") {
                 start = Some(index);
             } else if field.eq_ignore_ascii_case("End") {
@@ -49,20 +50,29 @@ impl EventFormat {
             columns = index + 1;
         }
         // ASS requires Text last so literal commas in the dialogue remain unambiguous.
-        last_is_text.then_some(Self {
-            start: start?,
-            end: end?,
-            speaker,
-            columns,
+        Ok(match (start, end) {
+            (Some(start), Some(end)) if last_is_text => Some(Self {
+                start,
+                end,
+                speaker,
+                columns,
+            }),
+            _ => None,
         })
     }
 
-    fn cue(self, value: &str, wrap_style: u8) -> Option<Cue<'_>> {
+    fn cue<'a>(
+        self,
+        value: &'a str,
+        wrap_style: u8,
+        budget: &mut SecurityBudget,
+    ) -> std::result::Result<Option<Cue<'a>>, SecurityError> {
         let mut start = None;
         let mut end = None;
         let mut speaker = None;
         let mut text = None;
         for (index, field) in value.splitn(self.columns, ',').enumerate() {
+            budget.step()?;
             if index == self.start {
                 start = timestamp(field.trim());
             } else if index == self.end {
@@ -70,15 +80,17 @@ impl EventFormat {
             } else if Some(index) == self.speaker {
                 speaker = Some(field.trim()).filter(|name| !name.is_empty());
             } else if index == self.columns - 1 {
-                text = Some(strip_overrides(field.trim(), wrap_style));
+                text = Some(strip_overrides(field.trim(), wrap_style, budget)?);
             }
         }
-        let (start, end) = (start?, end?);
-        (start <= end).then_some(Cue {
-            start,
-            end,
-            speaker,
-            text: text?,
+        Ok(match (start, end, text) {
+            (Some(start), Some(end), Some(text)) if start <= end => Some(Cue {
+                start,
+                end,
+                speaker,
+                text,
+            }),
+            _ => None,
         })
     }
 }
@@ -113,11 +125,16 @@ fn timestamp(value: &str) -> Option<u64> {
         .checked_add(minutes * 60_000 + seconds * 1_000 + fraction * 10)
 }
 
-fn strip_overrides(mut source: &str, wrap_style: u8) -> String {
+fn strip_overrides(
+    mut source: &str,
+    wrap_style: u8,
+    budget: &mut SecurityBudget,
+) -> std::result::Result<String, SecurityError> {
     let mut text = String::new();
     let mut drawing = false;
     let mut soft_break = wrap_style == 2;
     while let Some(index) = source.find(['{', '\\']) {
+        budget.step()?;
         if !drawing {
             text.push_str(&source[..index]);
         }
@@ -127,6 +144,7 @@ fn strip_overrides(mut source: &str, wrap_style: u8) -> String {
                 && after_open.as_bytes()[end] == b'}'
             {
                 for tag in after_open[..end].split('\\').skip(1) {
+                    budget.step()?;
                     if let Some(mode) = tag.strip_prefix('p').and_then(|mode| mode.trim().parse::<i32>().ok()) {
                         drawing = mode > 0;
                     } else if let Some(style) = tag.strip_prefix('q').and_then(|style| style.trim().parse::<u8>().ok())
@@ -161,7 +179,43 @@ fn strip_overrides(mut source: &str, wrap_style: u8) -> String {
     if !drawing {
         text.push_str(source);
     }
-    text.trim().to_owned()
+    Ok(text.trim().to_owned())
+}
+
+#[cfg(feature = "quality")]
+fn decode_ass(content: &[u8], config: &ExtractionConfig) -> Result<crate::utils::DecodeOutcome> {
+    use crate::extractors::security::{SecurityLimits, StringGrowthValidator};
+
+    let max = config.security_limits.as_ref().map_or_else(
+        || SecurityLimits::default().max_content_size,
+        |limits| limits.max_content_size,
+    );
+    let cancel = config.runtime.cancel_token.as_ref();
+    crate::utils::string_utils::safe_decode_with_check(content, None, |encoding| {
+        // Count each decoder candidate's UTF-8 bytes before it allocates. The decoder
+        // selects the charset (including a BOM) exactly as the regular decode does.
+        let mut growth = StringGrowthValidator::new(max);
+        let mut decoder = encoding.new_decoder();
+        let mut remaining = content;
+        let mut scratch = [0; 4096];
+        loop {
+            crate::cancellation::check_cancelled(cancel)?;
+            let (result, read, written, _) = decoder.decode_to_utf8(remaining, &mut scratch, true);
+            growth.check_append(written)?;
+            if result == encoding_rs::CoderResult::InputEmpty {
+                return Ok(());
+            }
+            remaining = &remaining[read..];
+        }
+    })
+}
+
+#[cfg(not(feature = "quality"))]
+fn decoded_size_bound(content: &[u8]) -> usize {
+    content.utf8_chunks().fold(0usize, |size, chunk| {
+        size.saturating_add(chunk.valid().len())
+            .saturating_add(usize::from(!chunk.invalid().is_empty()) * char::REPLACEMENT_CHARACTER.len_utf8())
+    })
 }
 
 impl Plugin for AssExtractor {
@@ -191,8 +245,16 @@ impl InternalDocumentExtractor for AssExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        SecurityBudget::from_config(config).account_text(content.len())?;
-        let decoded = crate::utils::decode_with_provenance(content, None);
+        let mut budget = SecurityBudget::from_config(config);
+        budget.account_text(content.len())?;
+        #[cfg(not(feature = "quality"))]
+        let decoded = {
+            // Charge only the additional UTF-8 bytes before the decoder allocates.
+            budget.account_text(decoded_size_bound(content).saturating_sub(content.len()))?;
+            crate::utils::decode_with_provenance(content, None)
+        };
+        #[cfg(feature = "quality")]
+        let decoded = decode_ass(content, config)?;
         let source = crate::utils::strip_bom(&decoded.text);
 
         let mut builder = InternalDocumentBuilder::new("ass");
@@ -205,7 +267,9 @@ impl InternalDocumentExtractor for AssExtractor {
         let mut duration = None;
         let (mut line_count, mut word_count, mut character_count) = (0, 0, 0);
 
-        for line in source.lines().map(str::trim) {
+        for line in source.lines() {
+            budget.step()?;
+            let line = line.trim();
             if let Some(section) = line.strip_prefix('[').and_then(|line| line.strip_suffix(']')) {
                 in_events = section.eq_ignore_ascii_case("Events");
                 in_script_info = section.eq_ignore_ascii_case("Script Info");
@@ -223,9 +287,13 @@ impl InternalDocumentExtractor for AssExtractor {
             } else if in_script_info && kind.eq_ignore_ascii_case("WrapStyle") {
                 wrap_style = value.trim().parse().unwrap_or(0);
             } else if in_events && kind.eq_ignore_ascii_case("Format") {
-                format = EventFormat::parse(value);
+                format = EventFormat::parse(value, &mut budget)?;
             } else if in_events && kind.eq_ignore_ascii_case("Dialogue") {
-                let Some(cue) = format.and_then(|format| format.cue(value, wrap_style)) else {
+                let cue = match format {
+                    Some(format) => format.cue(value, wrap_style, &mut budget)?,
+                    None => None,
+                };
+                let Some(cue) = cue else {
                     skipped += 1;
                     continue;
                 };
@@ -301,34 +369,155 @@ impl InternalDocumentExtractor for AssExtractor {
 mod tests {
     use super::*;
     use crate::core::mime::get_extensions_for_mime;
+    use crate::extractors::security::SecurityLimits;
+
+    fn budget() -> SecurityBudget {
+        SecurityBudget::from_config(&ExtractionConfig::default())
+    }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     const SYNTHETIC_ASS: &str = include_str!("../../tests/fixtures/subtitles/synthetic.ass");
 
     #[test]
     fn ass_accepts_reordered_event_fields_and_preserves_commas() {
-        let format = EventFormat::parse("End, Name, Start, Text").unwrap();
+        let format = EventFormat::parse("End, Name, Start, Text", &mut budget())
+            .unwrap()
+            .unwrap();
         let cue = format
-            .cue(r"0:01:04.25,Guide,0:01:02.30,First, second\Nthird\hword", 0)
+            .cue(
+                r"0:01:04.25,Guide,0:01:02.30,First, second\Nthird\hword",
+                0,
+                &mut budget(),
+            )
+            .unwrap()
             .unwrap();
         assert_eq!((cue.start, cue.end, cue.speaker), (62_300, 64_250, Some("Guide")));
         assert_eq!(cue.text, "First, second\nthird\u{a0}word");
-        assert!(format.cue("0:01:01.00,Guide,0:01:02.00,Invalid times", 0).is_none());
-        assert!(EventFormat::parse("End, Name, Text, Start").is_none());
+        assert!(
+            format
+                .cue("0:01:01.00,Guide,0:01:02.00,Invalid times", 0, &mut budget())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            EventFormat::parse("End, Name, Text, Start", &mut budget())
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
     fn ass_strips_drawings_and_override_tags() {
         assert_eq!(
-            strip_overrides(r"{\pos(1,2)\i1}Up{\i0}\nnow{\p1}m 0 0 l 1 1{\p0}, please.", 0),
+            strip_overrides(
+                r"{\pos(1,2)\i1}Up{\i0}\nnow{\p1}m 0 0 l 1 1{\p0}, please.",
+                0,
+                &mut budget()
+            )
+            .unwrap(),
             "Up now, please."
         );
-        assert_eq!(strip_overrides(r"An unfinished {cue", 0), "An unfinished {cue");
-        assert_eq!(strip_overrides(r"No\nwrap", 2), "No\nwrap");
         assert_eq!(
-            strip_overrides(r"{\q2}No\nwrap{\q0} now\nplease", 0),
+            strip_overrides(r"An unfinished {cue", 0, &mut budget()).unwrap(),
+            "An unfinished {cue"
+        );
+        assert_eq!(strip_overrides(r"No\nwrap", 2, &mut budget()).unwrap(), "No\nwrap");
+        assert_eq!(
+            strip_overrides(r"{\q2}No\nwrap{\q0} now\nplease", 0, &mut budget()).unwrap(),
             "No\nwrap now please"
         );
+    }
+
+    #[test]
+    fn ass_bounds_format_fields_and_override_steps() {
+        let limits = SecurityLimits {
+            max_iterations: 2,
+            ..Default::default()
+        };
+        let mut budget = SecurityBudget::from_limits(&limits);
+        assert!(matches!(
+            EventFormat::parse("Start, End, Text", &mut budget),
+            Err(SecurityError::TooManyIterations { .. })
+        ));
+        let mut budget = SecurityBudget::from_limits(&limits);
+        assert!(matches!(
+            strip_overrides(r"{\i1}One{\i0}", 0, &mut budget),
+            Err(SecurityError::TooManyIterations { .. })
+        ));
+    }
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn ass_admits_utf8_at_the_limit_and_rejects_decode_expansion() {
+        let valid = "[Script Info]\nTitle: Café";
+        let config_for_size = |max_content_size| ExtractionConfig {
+            security_limits: Some(SecurityLimits {
+                max_content_size,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let result = AssExtractor
+            .extract_content(valid.as_bytes(), MIME_TYPE, &config_for_size(valid.len()))
+            .await
+            .unwrap();
+        assert_eq!(result.metadata.title.as_deref(), Some("Café"));
+
+        let legacy = b"[Script Info]\nTitle: Caf\xe9";
+        let result = AssExtractor
+            .extract_content(legacy, MIME_TYPE, &config_for_size(legacy.len()))
+            .await;
+        assert!(matches!(result, Err(crate::XbergError::Security { .. })));
+
+        let result = AssExtractor
+            .extract_content(legacy, MIME_TYPE, &ExtractionConfig::default())
+            .await
+            .unwrap();
+        assert!(
+            result
+                .metadata
+                .title
+                .as_deref()
+                .is_some_and(|title| title.starts_with("Caf"))
+        );
+    }
+
+    #[cfg(feature = "quality")]
+    #[test]
+    fn ass_admits_utf16_at_the_input_limit() {
+        let title = "[Script Info]\nTitle: Café";
+        let mut bytes = vec![0xFF, 0xFE];
+        bytes.extend(title.encode_utf16().flat_map(u16::to_le_bytes));
+        let config = ExtractionConfig {
+            security_limits: Some(SecurityLimits {
+                max_content_size: bytes.len(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let decoded = decode_ass(&bytes, &config).unwrap();
+        assert_eq!(decoded.text, title);
+    }
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn ass_enforces_line_budget_and_hard_cancellation() {
+        let mut config = ExtractionConfig {
+            security_limits: Some(SecurityLimits {
+                max_iterations: 1,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let source = b"[Script Info]\nTitle: Observatory";
+        let result = AssExtractor.extract_content(source, MIME_TYPE, &config).await;
+        assert!(matches!(result, Err(crate::XbergError::Security { .. })));
+
+        let token = crate::cancellation::CancellationToken::new();
+        token.cancel();
+        config.runtime.cancel_token = Some(token);
+        let result = AssExtractor.extract_content(source, MIME_TYPE, &config).await;
+        assert!(matches!(result, Err(crate::XbergError::Cancelled)));
     }
 
     #[test]
