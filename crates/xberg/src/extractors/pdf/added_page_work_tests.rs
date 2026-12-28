@@ -327,7 +327,10 @@ fn with_page(pdf: &[u8], content: String, picture: Option<image::RgbImage>) -> V
             "Type" => "XObject", "Subtype" => "Image", "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
             "Width" => i64::from(picture.width()), "Height" => i64::from(picture.height()),
         };
-        let scan = pdf.add_object(Stream::new(dict, picture.into_raw()));
+        // The check for a picture of prose reads only a compressed picture. ~keep
+        let mut scan = Stream::new(dict, picture.into_raw());
+        scan.compress().unwrap();
+        let scan = pdf.add_object(scan);
         resources.set("XObject", dictionary! { "Scan" => scan });
     }
     let content = pdf.add_object(Stream::new(dictionary! {}, content.into_bytes()));
@@ -385,10 +388,10 @@ async fn read_beside_a_scan(rows: &[&str], format: &OutputFormat) -> [Value; 3] 
     [full, refused, stopped]
 }
 
-/// Whether the page after the drawn one prints each of `rows`.
+/// Whether the page after the drawn one prints the words of each of `rows`. OCR can miss a full stop at a line end.
 fn scan_is_read(result: &Value, rows: &[&str]) -> bool {
     let printed = page(result, 1)["content"].as_str().expect("the page text");
-    rows.iter().all(|row| printed.contains(row))
+    rows.iter().all(|row| printed.contains(row.trim_end_matches('.')))
 }
 
 #[tokio::test]
