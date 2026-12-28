@@ -8211,13 +8211,19 @@ async fn scanned_page_with_unmapped_text_layer_keeps_the_scan_segmentation_mode(
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[serial]
-async fn explicit_force_ocr_does_not_apply_the_automatic_block_mode() {
+async fn explicit_force_ocr_keeps_a_caller_selected_psm() {
     use crate::core::config::{OcrConfig, PageConfig};
 
     const FABRICATED_NATIVE_TEXT: &str = "synthetic fabricated text used to verify explicit whole document ocr retains the caller controlled segmentation mode";
     let config = ExtractionConfig {
         ocr_mode: crate::OcrMode::Force,
-        ocr: Some(OcrConfig::default()),
+        ocr: Some(OcrConfig {
+            tesseract_config: Some(crate::types::TesseractConfig {
+                psm: Some(3),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()
@@ -8240,19 +8246,25 @@ async fn explicit_force_ocr_does_not_apply_the_automatic_block_mode() {
         .get(crate::ocr_metadata_keys::OCR_PAGE_SEGMENTATION_MODES_METADATA_KEY)
         .and_then(serde_json::Value::as_array);
 
-    assert!(entries.is_none_or(|entries| entries.iter().all(|entry| entry["psm"] != serde_json::json!(6))));
+    assert_eq!(entries, Some(&vec![serde_json::json!({ "page_number": 1, "psm": 3 })]));
 }
 
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[serial]
-async fn explicit_force_ocr_pages_does_not_apply_the_automatic_block_mode() {
+async fn explicit_force_ocr_pages_keeps_a_caller_selected_psm() {
     use crate::core::config::{OcrConfig, PageConfig};
 
     const FABRICATED_NATIVE_TEXT: &str = "synthetic fabricated text used to verify explicit selected page ocr retains the caller controlled segmentation mode";
     let config = ExtractionConfig {
         ocr_mode: crate::OcrMode::ForcePages { pages: vec![1] },
-        ocr: Some(OcrConfig::default()),
+        ocr: Some(OcrConfig {
+            tesseract_config: Some(crate::types::TesseractConfig {
+                psm: Some(3),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()
@@ -8275,7 +8287,7 @@ async fn explicit_force_ocr_pages_does_not_apply_the_automatic_block_mode() {
         .get(crate::ocr_metadata_keys::OCR_PAGE_SEGMENTATION_MODES_METADATA_KEY)
         .and_then(serde_json::Value::as_array);
 
-    assert!(entries.is_none_or(|entries| entries.iter().all(|entry| entry["psm"] != serde_json::json!(6))));
+    assert_eq!(entries, Some(&vec![serde_json::json!({ "page_number": 1, "psm": 3 })]));
 }
 
 /// xberg#1696's false-positive control: a Type0/Identity-H font that DOES carry a

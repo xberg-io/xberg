@@ -332,6 +332,60 @@ fn markdown_tables(content: &str) -> usize {
         .count()
 }
 
+fn covered_table_pdf() -> Vec<u8> {
+    let mut content = String::from("0.5 w\n");
+    let mut y = 740.0;
+    let columns = [45.0, 150.0, 260.0, 350.0, 460.0];
+    for (index, row) in [
+        ["Item", "Shelf", "Team", "Owner", "Amount"],
+        ["valves", "B10", "Harbour", "Falcon", "30.51"],
+        ["bearings", "B11", "Granite", "Willow", "41.55"],
+        ["filters", "B12", "Juniper", "Copper", "52.59"],
+    ]
+    .iter()
+    .enumerate()
+    {
+        let cells: [&[&str]; 5] = row.each_ref().map(std::slice::from_ref);
+        ruled_row(&mut content, &mut y, &columns, &cells);
+        let _ = index;
+    }
+    // Opaque white paint over the table, then the visible page prose.
+    writeln!(content, "1 g 0 0 612 792 re f 0 g").unwrap();
+    text(
+        &mut content,
+        60.0,
+        300.0,
+        "The committee met on Tuesday to review plans for our bus routes.",
+    );
+    text(
+        &mut content,
+        60.0,
+        282.0,
+        "Members asked about schedules, budgets and parking for drivers.",
+    );
+    one_page_pdf(&content)
+}
+
+#[test]
+fn a_ruled_table_under_opaque_paint_is_not_printed() {
+    let pdf = covered_table_pdf();
+    for ocr_mode in [OcrMode::Auto, OcrMode::Force] {
+        let result = extract(&pdf, ocr_mode.clone(), OutputFormat::Plain, ResultFormat::Unified);
+        assert!(
+            result.content.contains("The committee met on Tuesday"),
+            "{ocr_mode:?}: {}",
+            result.content
+        );
+        for covered in ["Item", "valves", "B10", "Harbour", "30.51", "Juniper"] {
+            assert!(
+                !result.content.contains(covered),
+                "{ocr_mode:?}: covered table word {covered:?} printed: {}",
+                result.content
+            );
+        }
+    }
+}
+
 fn assert_two_ruled_tables_are_printed(ocr_mode: OcrMode) {
     let pdf = two_ruled_tables();
 

@@ -59,38 +59,34 @@ pub(super) fn covers_complete_native_page(
         })
 }
 
-/// Whether most of the page's visible-style native text is hidden by later paint: the page has
-/// painted text, and the non-white painting native words holding letters, digits or lost glyphs
-/// that leave no visible glyph ink in the final render outweigh the words that do. Text hidden by
-/// its own style (white ink, render mode 3 or 7) is not covered text and does not count, and a
-/// minority of visible native lines such as a running header does not stop a covered body from
-/// being replaced. A word with no ink lies under a fill, is clipped or matches its ground. ~keep
-pub(in crate::extractors::pdf) fn native_page_layer_covered(
+/// One painted native word with its box, letter weight and final-render glyph visibility. ~keep
+struct NativeWordInk {
+    placed: LineBox,
+    weight: usize,
+    visible: bool,
+}
+
+/// The painted native words of a page with their glyph ink and final-render visibility. ~keep
+fn native_word_ink(
     pdf: &PdfDocument,
     page_index: usize,
     max_working_bytes: usize,
     cancelled: &dyn Fn() -> bool,
-) -> bool {
+) -> Option<Vec<NativeWordInk>> {
     if super::VisibleRasterProof::paints_no_text(pdf, page_index) {
-        return false;
+        return None;
     }
-    let Some(media) = upright_media_box(pdf, page_index) else {
-        return false;
-    };
-    let Ok(painted) = pdf.extract_painting_spans(page_index) else {
-        return false;
-    };
+    let media = upright_media_box(pdf, page_index)?;
+    let painted = pdf.extract_painting_spans(page_index).ok()?;
     let painted: Vec<xberg_native_pdf::geometry::Rect> = painted
         .iter()
         .filter(|span| !span.text.trim().is_empty() && !span.color.is_white())
         .map(|span| span.bbox)
         .collect();
     if painted.is_empty() {
-        return false;
+        return None;
     }
-    let Ok(lines) = pdf.extract_text_lines(page_index) else {
-        return false;
-    };
+    let lines = pdf.extract_text_lines(page_index).ok()?;
     let center_in = |rect: &xberg_native_pdf::geometry::Rect| {
         let (cx, cy) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
         painted
@@ -107,27 +103,89 @@ pub(in crate::extractors::pdf) fn native_page_layer_covered(
         })
         .collect();
     if words.is_empty() || cancelled() {
-        return false;
+        return None;
     }
-    let Ok(Some(rasters)) =
+    let rasters =
         xberg_native_pdf::rendering::render_text_ink_rasters(pdf, page_index, INK_PROOF_DPI, max_working_bytes, || {
             cancelled()
         })
-    else {
+        .ok()??;
+    let scale = INK_PROOF_DPI as f32 / 72.0;
+    Some(
+        words
+            .into_iter()
+            .map(|(text, placed)| {
+                let weight = text.chars().filter(|c| c.is_alphanumeric()).count()
+                    + text.matches(super::super::unmapped_glyphs::is_lost_glyph).count();
+                let visible = glyph_ink_in(&rasters, &placed, media, scale);
+                NativeWordInk {
+                    placed,
+                    weight,
+                    visible,
+                }
+            })
+            .collect(),
+    )
+}
+
+/// Whether most of the page's visible-style native text is hidden by later paint: the page has
+/// painted text, and the non-white painting native words holding letters, digits or lost glyphs
+/// that leave no visible glyph ink in the final render outweigh the words that do. Text hidden by
+/// its own style (white ink, render mode 3 or 7) is not covered text and does not count, and a
+/// minority of visible native lines such as a running header does not stop a covered body from
+/// being replaced. A word with no ink lies under a fill, is clipped or matches its ground. ~keep
+pub(in crate::extractors::pdf) fn native_page_layer_covered(
+    pdf: &PdfDocument,
+    page_index: usize,
+    max_working_bytes: usize,
+    cancelled: &dyn Fn() -> bool,
+) -> bool {
+    let Some(words) = native_word_ink(pdf, page_index, max_working_bytes, cancelled) else {
         return false;
     };
-    let scale = INK_PROOF_DPI as f32 / 72.0;
-    let (mut hidden, mut visible) = (0usize, 0usize);
-    for (text, placed) in &words {
-        let weight = text.chars().filter(|c| c.is_alphanumeric()).count()
-            + text.matches(super::super::unmapped_glyphs::is_lost_glyph).count();
-        if glyph_ink_in(&rasters, placed, media, scale) {
-            visible += weight;
+    let (hidden, visible) = words.iter().fold((0usize, 0usize), |(hidden, visible), word| {
+        if word.visible {
+            (hidden, visible + word.weight)
         } else {
-            hidden += weight;
+            (hidden + word.weight, visible)
         }
-    }
+    });
     hidden > visible
+}
+
+/// Whether most painted native words whose centre lies in each region are hidden by later paint. ~keep
+pub(in crate::extractors::pdf) fn native_regions_covered(
+    pdf: &PdfDocument,
+    page_index: usize,
+    max_working_bytes: usize,
+    cancelled: &dyn Fn() -> bool,
+    regions: &[xberg_native_pdf::geometry::Rect],
+) -> Vec<bool> {
+    let Some(words) = native_word_ink(pdf, page_index, max_working_bytes, cancelled) else {
+        return vec![false; regions.len()];
+    };
+    regions
+        .iter()
+        .map(|region| {
+            let center = |word: &NativeWordInk| {
+                let cx = (word.placed.left + word.placed.right) / 2.0;
+                let cy = (word.placed.top + word.placed.bottom) / 2.0;
+                region.x <= cx && cx <= region.x + region.width && region.y <= cy && cy <= region.y + region.height
+            };
+            let (hidden, visible) =
+                words
+                    .iter()
+                    .filter(|word| center(word))
+                    .fold((0usize, 0usize), |(hidden, visible), word| {
+                        if word.visible {
+                            (hidden, visible + word.weight)
+                        } else {
+                            (hidden + word.weight, visible)
+                        }
+                    });
+            hidden > 0 && hidden > visible
+        })
+        .collect()
 }
 
 /// What bounds an ink proof: the quality thresholds that judge the native layer, the memory the

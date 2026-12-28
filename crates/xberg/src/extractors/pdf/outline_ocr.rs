@@ -75,7 +75,9 @@ pub(super) fn candidates(
             continue;
         }
         let (allowance, margin_only) = native_allowance(body_nonspace(doc, index), nonspace);
-        if !margin_only && covered_native_layer_candidate(doc, index, config) {
+        let covered_picture = crate::pdf::scan_detect::text_under_full_page_picture(doc, index)
+            && raster.has_prose_picture_covering_text(doc, index);
+        if (!margin_only && covered_native_layer_candidate(doc, index, config)) || covered_picture {
             pages.covered_layer.push(page);
             continue;
         }
@@ -120,6 +122,64 @@ pub(super) fn candidates(
         }
     }
     pages
+}
+
+/// Marks the pages whose painted text layer is mostly hidden under later paint and that hold a native
+/// table, so a covered table is never printed as visible content. ~keep
+pub(super) fn mark_covered_table_pages(
+    pages: &mut OutlinedPages,
+    doc: &PdfDocument,
+    config: &ExtractionConfig,
+    tables: &[crate::types::Table],
+) {
+    let cancelled = || {
+        config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
+    };
+    let limit = super::ocr::preview_byte_limit(config);
+    let mut table_pages: Vec<u32> = tables
+        .iter()
+        .map(|table| table.page_number)
+        .filter(|page| *page > 0)
+        .collect();
+    table_pages.sort_unstable();
+    table_pages.dedup();
+    for page in table_pages {
+        if pages.covered_layer.contains(&page) || cancelled() {
+            continue;
+        }
+        let Some(index) = page.checked_sub(1).map(|page| page as usize) else {
+            continue;
+        };
+        let regions: Vec<xberg_native_pdf::geometry::Rect> = tables
+            .iter()
+            .filter(|table| table.page_number == page)
+            .filter_map(|table| table.bounding_box)
+            .map(|bbox| {
+                xberg_native_pdf::geometry::Rect::new(
+                    bbox.x0 as f32,
+                    bbox.y0 as f32,
+                    (bbox.x1 - bbox.x0) as f32,
+                    (bbox.y1 - bbox.y0) as f32,
+                )
+            })
+            .collect();
+        let covered = if regions.is_empty() {
+            super::ocr::native_page_layer_covered(doc, index, limit, &cancelled)
+        } else {
+            super::ocr::native_regions_covered(doc, index, limit, &cancelled, &regions)
+                .into_iter()
+                .any(|covered| covered)
+        };
+        if covered {
+            pages.covered_layer.push(page);
+        }
+    }
+    pages.covered_layer.sort_unstable();
+    pages.covered_layer.dedup();
 }
 
 /// Whether the page's painted native text leaves no visible glyph ink while drawn prose stays on the
@@ -827,6 +887,32 @@ mod tests {
         PdfDocument::from_bytes(bytes).unwrap()
     }
 
+    /// The scan fixture with its picture moved after the text, the picture covering the painted or
+    /// invisible text. ~keep
+    fn picture_after_text(hidden: bool) -> PdfDocument {
+        let mut pdf = lopdf::Document::load_mem(SCAN).unwrap();
+        let page = pdf.get_pages()[&1];
+        let [stream] = <[_; 1]>::try_from(pdf.get_page_contents(page)).unwrap();
+        let content = String::from_utf8(pdf.get_page_content(page)).unwrap();
+        let draw = "q 612 0 0 792 0 0 cm /Panel Do Q";
+        let rest = content.replacen(draw, "", 1);
+        assert_ne!(rest, content, "the fixture holds the picture draw");
+        let text = if hidden {
+            rest.replace("BT /F1 12 Tf", "BT /F1 12 Tf 3 Tr")
+        } else {
+            rest
+        };
+        let content = format!("{}\n{draw}", text.trim_end());
+        pdf.get_object_mut(stream)
+            .unwrap()
+            .as_stream_mut()
+            .unwrap()
+            .set_plain_content(content.into_bytes());
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        PdfDocument::from_bytes(bytes).unwrap()
+    }
+
     fn pages_of(doc: &PdfDocument, text: &str) -> OutlinedPages {
         let config = ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Plain,
@@ -971,6 +1057,49 @@ mod tests {
         let content = text_at(780, "Quarterly report") + &chart + &text_at(20, "Page 1");
         let pages = pages_of(&page_with_content(&content), "Quarterly report Page 1");
         assert!(pages.margin_only.is_empty() && pages.sparse_body.is_empty());
+    }
+
+    #[test]
+    fn a_picture_after_the_text_makes_the_page_a_covered_candidate() {
+        for hidden in [false, true] {
+            let page = picture_after_text(hidden);
+            let pages = pages_of(&page, SCAN_TEXT);
+            assert_eq!(pages.covered_layer, vec![1], "hidden={hidden}");
+            assert!(pages.margin_only.is_empty() && pages.sparse_body.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_native_table_under_opaque_paint_becomes_a_covered_layer() {
+        let hidden = "BT /F1 12 Tf 72 500 Td (alpha bravo charlie delta echo foxtrot golf hotel india juliet) Tj ET\n";
+        let visible = "BT /F1 12 Tf 72 700 Td (Shown words here) Tj ET\n";
+        let cover = "1 g 0 0 612 792 re f 0 g\n";
+        let table = crate::types::Table {
+            page_number: 1,
+            bounding_box: Some(crate::types::BoundingBox {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 612.0,
+                y1: 792.0,
+            }),
+            ..Default::default()
+        };
+        let mut covered = OutlinedPages::default();
+        mark_covered_table_pages(
+            &mut covered,
+            &page_with_content(&format!("{hidden}{cover}{visible}")),
+            &ocr_config(),
+            std::slice::from_ref(&table),
+        );
+        assert_eq!(covered.covered_layer, vec![1]);
+        let mut uncovered = OutlinedPages::default();
+        mark_covered_table_pages(
+            &mut uncovered,
+            &page_with_content(&format!("{hidden}{visible}")),
+            &ocr_config(),
+            std::slice::from_ref(&table),
+        );
+        assert!(uncovered.covered_layer.is_empty());
     }
 
     #[test]
