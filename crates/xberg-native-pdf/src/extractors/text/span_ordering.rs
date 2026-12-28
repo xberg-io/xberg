@@ -48,6 +48,7 @@ impl<'doc> TextExtractor<'doc> {
                     let gap = b.bbox.x - (a.bbox.x + a.bbox.width);
                     if holds[end] != holds[i]
                         || a.mcid != b.mcid
+                        || a.mcid_scope != b.mcid_scope
                         || a.artifact_type != b.artifact_type
                         || a.font_name != b.font_name
                         || (a.font_size - b.font_size).abs() > 0.01
@@ -1154,6 +1155,30 @@ mod reversed_glyph_tests {
         assert_eq!(extractor.spans[0].artifact_type, Some(ArtifactType::UnpaintedLayout));
         assert_eq!(extractor.spans[1].artifact_type, None);
         assert_eq!(extractor.spans[1].text, "אבגד");
+    }
+
+    #[test]
+    fn reversed_glyph_repair_preserves_each_forms_mcid_namespace() {
+        use crate::structure::McidScope;
+
+        let mut extractor = TextExtractor::new();
+        extractor.spans = glyph_run("דגבאחזוה");
+        let scopes = [
+            McidScope::Form(ObjectRef::new(1, 0)),
+            McidScope::Form(ObjectRef::new(2, 0)),
+        ];
+        for (index, span) in extractor.spans.iter_mut().enumerate() {
+            span.mcid = Some(0);
+            span.mcid_scope = Some(scopes[index / 4].clone());
+        }
+        extractor.repair_reversed_glyph_runs(0);
+        let [first, second] = extractor.spans.as_slice() else {
+            panic!("expected two distinct Form runs");
+        };
+        assert_eq!(first.mcid_scope.as_ref(), Some(&scopes[0]));
+        assert_eq!(first.text, "אבגד");
+        assert_eq!(second.mcid_scope.as_ref(), Some(&scopes[1]));
+        assert_eq!(second.text, "הוזח");
     }
 
     #[test]
