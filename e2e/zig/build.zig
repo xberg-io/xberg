@@ -1,6 +1,22 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
+fn addTestRun(
+    b: *std.Build,
+    tests: *std.Build.Step.Compile,
+    coverage_dir: ?[]const u8,
+    wrapper_path: []const u8,
+    name: []const u8,
+) *std.Build.Step.Run {
+    const dir = coverage_dir orelse return b.addRunArtifact(tests);
+    // kcov must start the test executable itself to instrument its Zig code.
+    const run = b.addSystemCommand(&.{ "kcov", b.fmt("--include-path={s}", .{wrapper_path}), "--skip-solibs", "--exit-first-process" });
+    run.addArg(b.pathResolve(&.{ dir, name }));
+    run.addArtifactArg(tests);
+    run.has_side_effects = true;
+    return run;
+}
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -15,6 +31,12 @@ pub fn build(b: *std.Build) void {
     else
         b.build_root.path orelse ".";
     const ffi_path_abs = b.pathResolve(&.{ build_root, ffi_path });
+    const coverage_option = b.option([]const u8, "coverage-dir", "Run tests under kcov and write per-test reports here");
+    const coverage_dir = if (coverage_option orelse b.graph.environ_map.get("XBERG_ZIG_BINDING_COVERAGE")) |dir| blk: {
+        if (dir.len == 0) @panic("Zig coverage directory must not be empty");
+        break :blk b.pathResolve(&.{ build_root, dir });
+    } else null;
+    const wrapper_path = b.pathResolve(&.{ build_root, "../../packages/zig/src/xberg.zig" });
 
     // The binding imports the FFI header as module "c" (packages/zig/build.zig wires it the
     // same way); this file is user_owned in alef.toml, so alef does not add it here. ~keep
@@ -127,7 +149,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     batch_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const batch_run = b.addRunArtifact(batch_tests);
+    const batch_run = addTestRun(b, batch_tests, coverage_dir, wrapper_path, "batch");
     batch_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         batch_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -156,7 +178,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     code_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const code_run = b.addRunArtifact(code_tests);
+    const code_run = addTestRun(b, code_tests, coverage_dir, wrapper_path, "code");
     code_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         code_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -186,7 +208,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     contract_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const contract_run = b.addRunArtifact(contract_tests);
+    const contract_run = addTestRun(b, contract_tests, coverage_dir, wrapper_path, "contract");
     contract_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         contract_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -216,7 +238,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     embedding_backend_management_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const embedding_backend_management_run = b.addRunArtifact(embedding_backend_management_tests);
+    const embedding_backend_management_run = addTestRun(b, embedding_backend_management_tests, coverage_dir, wrapper_path, "embedding_backend_management");
     embedding_backend_management_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         embedding_backend_management_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -246,7 +268,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     error_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const error_run = b.addRunArtifact(error_tests);
+    const error_run = addTestRun(b, error_tests, coverage_dir, wrapper_path, "error");
     error_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         error_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -276,7 +298,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     extract_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const extract_run = b.addRunArtifact(extract_tests);
+    const extract_run = addTestRun(b, extract_tests, coverage_dir, wrapper_path, "extract");
     extract_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         extract_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -306,7 +328,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     format_specific_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const format_specific_run = b.addRunArtifact(format_specific_tests);
+    const format_specific_run = addTestRun(b, format_specific_tests, coverage_dir, wrapper_path, "format_specific");
     format_specific_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         format_specific_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -336,7 +358,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     ocr_backend_management_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const ocr_backend_management_run = b.addRunArtifact(ocr_backend_management_tests);
+    const ocr_backend_management_run = addTestRun(b, ocr_backend_management_tests, coverage_dir, wrapper_path, "ocr_backend_management");
     ocr_backend_management_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         ocr_backend_management_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -370,7 +392,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     pdf_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const pdf_run = b.addRunArtifact(pdf_tests);
+    const pdf_run = addTestRun(b, pdf_tests, coverage_dir, wrapper_path, "pdf");
     pdf_run.step.dependOn(&ocr_backend_management_run.step);
     test_step.dependOn(&pdf_run.step);
 
@@ -387,7 +409,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     plugin_api_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const plugin_api_run = b.addRunArtifact(plugin_api_tests);
+    const plugin_api_run = addTestRun(b, plugin_api_tests, coverage_dir, wrapper_path, "plugin_api");
     plugin_api_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         plugin_api_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -417,7 +439,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     post_processor_management_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const post_processor_management_run = b.addRunArtifact(post_processor_management_tests);
+    const post_processor_management_run = addTestRun(b, post_processor_management_tests, coverage_dir, wrapper_path, "post_processor_management");
     post_processor_management_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         post_processor_management_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -447,7 +469,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     registry_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const registry_run = b.addRunArtifact(registry_tests);
+    const registry_run = addTestRun(b, registry_tests, coverage_dir, wrapper_path, "registry");
     registry_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         registry_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -477,7 +499,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     renderer_management_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const renderer_management_run = b.addRunArtifact(renderer_management_tests);
+    const renderer_management_run = addTestRun(b, renderer_management_tests, coverage_dir, wrapper_path, "renderer_management");
     renderer_management_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         renderer_management_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -507,7 +529,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     reranker_backend_management_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const reranker_backend_management_run = b.addRunArtifact(reranker_backend_management_tests);
+    const reranker_backend_management_run = addTestRun(b, reranker_backend_management_tests, coverage_dir, wrapper_path, "reranker_backend_management");
     reranker_backend_management_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         reranker_backend_management_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -537,7 +559,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     smoke_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const smoke_run = b.addRunArtifact(smoke_tests);
+    const smoke_run = addTestRun(b, smoke_tests, coverage_dir, wrapper_path, "smoke");
     smoke_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         smoke_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -554,7 +576,7 @@ pub fn build(b: *std.Build) void {
     smoke_run.step.dependOn(&reranker_backend_management_run.step);
     test_step.dependOn(&smoke_run.step);
 
-    const smoke_smoke_run = b.addRunArtifact(smoke_tests);
+    const smoke_smoke_run = addTestRun(b, smoke_tests, coverage_dir, wrapper_path, "smoke_smoke");
     smoke_smoke_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         smoke_smoke_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -583,7 +605,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     summarization_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const summarization_run = b.addRunArtifact(summarization_tests);
+    const summarization_run = addTestRun(b, summarization_tests, coverage_dir, wrapper_path, "summarization");
     summarization_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         summarization_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -613,7 +635,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     tokenizer_backend_management_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const tokenizer_backend_management_run = b.addRunArtifact(tokenizer_backend_management_tests);
+    const tokenizer_backend_management_run = addTestRun(b, tokenizer_backend_management_tests, coverage_dir, wrapper_path, "tokenizer_backend_management");
     tokenizer_backend_management_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         tokenizer_backend_management_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -643,7 +665,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     url_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const url_run = b.addRunArtifact(url_tests);
+    const url_run = addTestRun(b, url_tests, coverage_dir, wrapper_path, "url");
     url_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         url_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
@@ -673,7 +695,7 @@ pub fn build(b: *std.Build) void {
         .use_llvm = true,
     });
     validator_management_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
-    const validator_management_run = b.addRunArtifact(validator_management_tests);
+    const validator_management_run = addTestRun(b, validator_management_tests, coverage_dir, wrapper_path, "validator_management");
     validator_management_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         validator_management_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
