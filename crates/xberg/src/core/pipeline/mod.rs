@@ -858,6 +858,8 @@ async fn run_pipeline_impl(
     if config.redaction.is_some() {
         return Err(crate::core::config::redaction::redaction_feature_missing_error());
     }
+    // Before any step here renders or copies the document. ~keep
+    crate::extraction::derive::take_out_table_lines(&mut doc);
     let source_page_count = if builtin_extractor == Some(BuiltinExtractor::Pdf)
         && config
             .runtime
