@@ -67,44 +67,59 @@ where
     image
 }
 
-/// Apply Paddle's deskew only when its scratch and output fit alongside the source.
+/// Apply Paddle's deskew only when its scratch and output fit alongside the live rasters.
 #[cfg(paddle_ocr)]
 pub(crate) fn deskew_paddle_page(
     enabled: bool,
     image: std::sync::Arc<RgbImage>,
+    retained_source_bytes: u64,
     limits: &crate::extractors::security::SecurityLimits,
-) -> std::sync::Arc<RgbImage> {
+) -> (std::sync::Arc<RgbImage>, Option<std::collections::TryReserveError>) {
+    deskew_paddle_page_with_reservation(enabled, image, retained_source_bytes, limits, Vec::try_reserve_exact)
+}
+
+#[cfg(paddle_ocr)]
+fn deskew_paddle_page_with_reservation(
+    enabled: bool,
+    image: std::sync::Arc<RgbImage>,
+    retained_source_bytes: u64,
+    limits: &crate::extractors::security::SecurityLimits,
+    reserve: impl FnOnce(&mut Vec<(f32, f32)>, usize) -> Result<(), std::collections::TryReserveError>,
+) -> (std::sync::Arc<RgbImage>, Option<std::collections::TryReserveError>) {
     if !enabled {
-        return image;
+        return (image, None);
     }
     let (width, height) = image.dimensions();
     let source_bytes = u64::try_from(image.as_raw().len()).unwrap_or(u64::MAX);
-    let Some(scratch_bytes) = deskew_scratch_bytes(width, height) else {
-        return image;
+    let Some(live_bytes) = source_bytes.checked_add(retained_source_bytes) else {
+        return (image, None);
     };
-    if crate::extraction::image_decode::validate_image_live_bytes(width, height, source_bytes, scratch_bytes, limits)
+    let Some(scratch_bytes) = deskew_scratch_bytes(width, height) else {
+        return (image, None);
+    };
+    if crate::extraction::image_decode::validate_image_live_bytes(width, height, live_bytes, scratch_bytes, limits)
         .is_err()
     {
-        return image;
+        return (image, None);
     }
 
     let gray = sample_gray(&image);
     let Some(threshold) = ink_threshold(&gray) else {
-        return image;
+        return (image, None);
     };
     let mut ink = Vec::new();
     // Reserve the exact number of dark points to avoid overlapping old and new Vec buffers.
-    if ink.try_reserve_exact(dark_pixels(&gray, threshold).count()).is_err() {
-        return image;
+    if let Err(error) = reserve(&mut ink, dark_pixels(&gray, threshold).count()) {
+        return (image, Some(error));
     }
     ink.extend(dark_pixels(&gray, threshold));
     drop(gray);
     let Some(degrees) = correction_angle_of_ink(&ink) else {
-        return image;
+        return (image, None);
     };
     drop(ink);
     tracing::debug!(degrees, "Deskewed the OCR raster");
-    std::sync::Arc::new(rotate(&image, degrees))
+    (std::sync::Arc::new(rotate(&image, degrees)), None)
 }
 
 #[cfg(paddle_ocr)]
@@ -296,13 +311,35 @@ mod tests {
             max_content_size: peak - 1,
             ..Default::default()
         };
-        let skipped = deskew_paddle_page(true, std::sync::Arc::clone(&image), &limits);
+        let (skipped, error) = deskew_paddle_page(true, std::sync::Arc::clone(&image), 0, &limits);
+        assert!(error.is_none());
         assert!(std::sync::Arc::ptr_eq(&skipped, &image));
 
         limits.max_content_size = peak;
-        let corrected = deskew_paddle_page(true, std::sync::Arc::clone(&image), &limits);
+        let (skipped, error) = deskew_paddle_page(true, std::sync::Arc::clone(&image), source_bytes as u64, &limits);
+        assert!(error.is_none());
+        assert!(std::sync::Arc::ptr_eq(&skipped, &image));
+
+        limits.max_content_size += source_bytes;
+        let (corrected, error) = deskew_paddle_page(true, std::sync::Arc::clone(&image), source_bytes as u64, &limits);
+        assert!(error.is_none());
         assert_ne!(*corrected, *image);
         assert_eq!(*corrected, deskew_if(true, (*image).clone()));
+    }
+
+    #[cfg(paddle_ocr)]
+    #[test]
+    fn paddle_deskew_returns_the_original_pixels_and_the_reservation_error() {
+        let image = std::sync::Arc::new(RgbImage::new(32, 32));
+        let (fallback, error) = deskew_paddle_page_with_reservation(
+            true,
+            std::sync::Arc::clone(&image),
+            0,
+            &Default::default(),
+            |ink, _| ink.try_reserve_exact(usize::MAX),
+        );
+        assert!(std::sync::Arc::ptr_eq(&fallback, &image));
+        assert!(error.is_some());
     }
 
     /// `lines` text rows of `length` pixels each, sloping by `degrees`, in sample coordinates.

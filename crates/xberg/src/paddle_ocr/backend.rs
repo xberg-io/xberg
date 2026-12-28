@@ -12,6 +12,7 @@ use async_trait::async_trait;
 use std::borrow::Cow;
 #[cfg(feature = "paddle-ocr-ort")]
 use std::cell::RefCell;
+use std::collections::TryReserveError;
 use std::collections::VecDeque;
 use std::panic::catch_unwind;
 use std::path::{Path, PathBuf};
@@ -694,7 +695,10 @@ const TABLE_COLUMN_ALIGNMENT_THRESHOLD_PX: u32 = 20;
 /// still to decode. Cloning a source shares its bytes.
 #[derive(Clone)]
 enum PageInput {
-    Decoded(Arc<image::RgbImage>),
+    Decoded {
+        image: Arc<image::RgbImage>,
+        retained_source_bytes: u64,
+    },
     Encoded(bytes::Bytes),
     Raster(Arc<crate::plugins::OcrRaster>),
 }
@@ -704,7 +708,30 @@ impl PageInput {
     fn encoded_bytes(&self) -> &[u8] {
         match self {
             PageInput::Encoded(bytes) => bytes,
-            PageInput::Decoded(_) | PageInput::Raster(_) => &[],
+            PageInput::Decoded { .. } | PageInput::Raster(_) => &[],
+        }
+    }
+
+    fn with_oriented_pixels(&self, original: &Arc<image::RgbImage>, corrected: Arc<image::RgbImage>) -> Self {
+        // PDF callers may keep the original raster alive. Charge it by input route so
+        // deskew admission does not depend on when the caller drops its reference.
+        let retained_source_bytes = if matches!(self, Self::Raster(_)) && !Arc::ptr_eq(original, &corrected) {
+            u64::try_from(original.as_raw().len()).unwrap_or(u64::MAX)
+        } else {
+            0
+        };
+        Self::Decoded {
+            image: corrected,
+            retained_source_bytes,
+        }
+    }
+
+    fn retained_source_bytes(&self) -> u64 {
+        match self {
+            Self::Decoded {
+                retained_source_bytes, ..
+            } => *retained_source_bytes,
+            Self::Raster(_) | Self::Encoded(_) => 0,
         }
     }
 
@@ -712,7 +739,7 @@ impl PageInput {
     /// blocking thread.
     fn decode(self, security_limits: &crate::extractors::security::SecurityLimits) -> Result<Arc<image::RgbImage>> {
         match self {
-            PageInput::Decoded(image) => Ok(image),
+            PageInput::Decoded { image, .. } => Ok(image),
             PageInput::Encoded(bytes) => Ok(Arc::new(
                 crate::extraction::image::load_image_for_ocr(&bytes, security_limits)?.into_rgb8(),
             )),
@@ -780,6 +807,7 @@ struct PaddleRasterOcr {
     height: u32,
     repair: PaddleRuledRepair,
     omitted_regions: usize,
+    deskew_allocation_failure: Option<TryReserveError>,
 }
 
 #[derive(Default)]
@@ -810,6 +838,7 @@ struct PaddlePageOcr {
     processed_height: u32,
     row_recovery: Option<ruled_punctuation::split_rows::RowRecovery>,
     omitted_regions: usize,
+    deskew_allocation_failure: Option<TryReserveError>,
 }
 
 impl RotationOutcome {
@@ -849,6 +878,16 @@ impl OrientationFailure {
         tracing::warn!("Proceeding without document orientation correction: {error}");
         crate::core::diagnostics::push_warning(warnings, "paddle-ocr", warning);
     }
+}
+
+fn report_deskew_allocation_failure(error: TryReserveError, warnings: &mut Vec<crate::types::ProcessingWarning>) {
+    crate::core::extractor::cacheability::block_outer_result_publication();
+    tracing::warn!("Proceeding without PaddleOCR deskew: {error}");
+    crate::core::diagnostics::push_warning(
+        warnings,
+        "paddle-ocr",
+        crate::ocr_metadata_keys::OCR_DESKEW_ALLOCATION_WARNING,
+    );
 }
 
 /// Corrects `image` for the detected orientation and returns it with the outcome, so the caller
@@ -1574,12 +1613,13 @@ impl PaddleOcrBackend {
                 crate::XbergError::inference("paddle-ocr", "PaddleOCR inference panicked (ONNX Runtime error)")
             })?
         });
-        let raster = tokio::task::spawn_blocking(worker)
+        let mut raster = tokio::task::spawn_blocking(worker)
             .await
             .map_err(crate::core::runtime::join_error)??;
 
         let (processed_width, processed_height) = (raster.width, raster.height);
         let omitted_regions = raster.omitted_regions;
+        let deskew_allocation_failure = raster.deskew_allocation_failure.take();
         let (mut text_blocks, row_recovery) = raster.adopt_ruled_repair();
 
         let vertical_cjk = Self::sort_vertical_cjk_blocks(&mut text_blocks, language);
@@ -1612,6 +1652,7 @@ impl PaddleOcrBackend {
             processed_height,
             row_recovery,
             omitted_regions,
+            deskew_allocation_failure,
         })
     }
 
@@ -1941,11 +1982,13 @@ impl PaddleOcrBackend {
         deskew: bool,
         ruled_repairs: RuledRepairs,
     ) -> Result<PaddleRasterOcr> {
+        let retained_source_bytes = if deskew { page.retained_source_bytes() } else { 0 };
         let img = page.decode(security_limits).map_err(|e| crate::XbergError::Ocr {
             message: e.to_string(),
             source: Some(Box::new(e)),
         })?;
-        let img = crate::image::deskew::deskew_paddle_page(deskew, img, security_limits);
+        let (img, deskew_allocation_failure) =
+            crate::image::deskew::deskew_paddle_page(deskew, img, retained_source_bytes, security_limits);
         let processed_width = img.width();
         let processed_height = img.height();
 
@@ -2067,6 +2110,7 @@ impl PaddleOcrBackend {
             height: processed_height,
             repair,
             omitted_regions,
+            deskew_allocation_failure,
         })
     }
 
@@ -2404,13 +2448,16 @@ impl PaddleOcrBackend {
             {
                 Ok((outcome, corrected)) => {
                     rotation_outcome = Some(outcome);
-                    page = Some(PageInput::Decoded(corrected));
+                    page = Some(input.with_oriented_pixels(&decoded_image, corrected));
                 }
                 Err(failure) => {
                     failure.report_unrotated_read(&mut processing_warnings);
                     rotation_outcome = Some(RotationOutcome::unrotated(decoded_width, decoded_height));
                     if matches!(&input, PageInput::Encoded(_)) {
-                        page = Some(PageInput::Decoded(decoded_image));
+                        page = Some(PageInput::Decoded {
+                            image: decoded_image,
+                            retained_source_bytes: 0,
+                        });
                     }
                 }
             }
@@ -2428,6 +2475,7 @@ impl PaddleOcrBackend {
             processed_height,
             row_recovery,
             omitted_regions,
+            deskew_allocation_failure,
         } = Self::do_ocr(
             page,
             paddle_lang,
@@ -2441,6 +2489,9 @@ impl PaddleOcrBackend {
             ruled_repairs,
         )
         .await?;
+        if let Some(error) = deskew_allocation_failure {
+            report_deskew_allocation_failure(error, &mut processing_warnings);
+        }
         let rotation_outcome =
             rotation_outcome.unwrap_or_else(|| RotationOutcome::unrotated(processed_width, processed_height));
 
@@ -4609,6 +4660,42 @@ mod tests {
             })
             .await;
         }
+    }
+
+    #[test]
+    fn paddle_deskew_counts_a_distinct_original_only_on_the_raster_route() {
+        let raster = Arc::new(crate::plugins::OcrRaster::from_rgb8(vec![0; 24], 4, 2).unwrap());
+        let original = raster.shared_rgb_image();
+        let rotated = Arc::new(image::RgbImage::new(2, 4));
+        let raster = PageInput::Raster(raster);
+        let encoded = PageInput::Encoded(bytes::Bytes::from_static(b"encoded input"));
+
+        let shared = raster.with_oriented_pixels(&original, Arc::clone(&original));
+        let rotated_raster = raster.with_oriented_pixels(&original, Arc::clone(&rotated));
+        let rotated_encoded = encoded.with_oriented_pixels(&original, rotated);
+        assert_eq!(shared.retained_source_bytes(), 0);
+        assert_eq!(rotated_raster.retained_source_bytes(), 24);
+        assert_eq!(rotated_encoded.retained_source_bytes(), 0);
+    }
+
+    #[tokio::test]
+    async fn paddle_deskew_allocation_fallback_warns_and_blocks_publication() {
+        use crate::core::extractor::cacheability::{can_publish_outer_result, scope};
+
+        scope(async {
+            let error = Vec::<u32>::new().try_reserve_exact(usize::MAX).unwrap_err();
+            let mut warnings = Vec::new();
+            assert!(can_publish_outer_result());
+            report_deskew_allocation_failure(error, &mut warnings);
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(
+                warnings[0].message,
+                crate::ocr_metadata_keys::OCR_DESKEW_ALLOCATION_WARNING
+            );
+            assert!(crate::ocr_metadata_keys::is_clean_read(&warnings));
+            assert!(!can_publish_outer_result());
+        })
+        .await;
     }
 
     #[test]

@@ -32,13 +32,16 @@ pub(crate) const OCR_ORIENTATION_FAILED_WARNING: &str = "auto_rotate was request
      PP-LCNet_x1_0_doc_ori was not available or failed, so the image was OCR'd without rotation";
 /// Orientation detection or rotation was skipped because its live buffers would exceed the memory limit.
 pub(crate) const OCR_ROTATION_BUDGET_WARNING: &str = "auto_rotate was requested, but rotating the page would exceed the image memory limit, so the image was OCR'd without rotation";
+/// Deskew scratch was admitted by the request limits but could not be allocated.
+pub(crate) const OCR_DESKEW_ALLOCATION_WARNING: &str =
+    "PaddleOCR could not allocate deskew scratch space, so the image was OCR'd without deskew";
 /// Whether the gates that only take a clean read may take this one. A failed orientation check does not
-/// count against it: the words are those of a read with no rotation requested. ~keep
+/// count against it, and neither does a failed deskew allocation: the OCR still ran on usable pixels. ~keep
 pub(crate) fn is_clean_read(warnings: &[crate::types::ProcessingWarning]) -> bool {
     warnings.iter().all(|warning| {
         matches!(
             warning.message.as_ref(),
-            OCR_ORIENTATION_FAILED_WARNING | OCR_ROTATION_BUDGET_WARNING
+            OCR_ORIENTATION_FAILED_WARNING | OCR_ROTATION_BUDGET_WARNING | OCR_DESKEW_ALLOCATION_WARNING
         )
     })
 }
