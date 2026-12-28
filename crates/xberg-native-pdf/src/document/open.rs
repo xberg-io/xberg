@@ -400,6 +400,7 @@ impl PdfDocument {
             page_count_cache: Mutex::new(None),
             recovered_page_refs: Mutex::new(None),
             page_tree_reports: Mutex::new(HashSet::new()),
+            unreadable_content_pages: Default::default(),
             scanned_object_offsets: Mutex::new(prepopulated_scan),
             scanned_generation_offsets: Default::default(),
             objstm_recovery_done: Mutex::new(false),
@@ -707,7 +708,7 @@ impl PdfDocument {
     /// encoded bytes on as if they were the content. A member that resolves to an integer,
     /// dictionary or stream is left for the decoder to read as no filter, as a direct member and
     /// the top level are; only a member that resolves to an array refuses the stream.
-    fn resolve_indirect_filters(&self, stream_obj: &Object) -> Result<Option<Object>> {
+    pub(super) fn resolve_indirect_filters(&self, stream_obj: &Object) -> Result<Option<Object>> {
         let Object::Stream { dict, data } = stream_obj else {
             return Ok(None);
         };
@@ -998,6 +999,7 @@ impl PdfDocument {
                 cache.clear();
             }
             self.page_content_cache.lock_or_recover().clear();
+            self.unreadable_content_pages.lock_or_recover().clear();
             self.icc_cache.clear();
             // A profile looked up before authentication was cached as absent. ~keep
             *self.output_intent_cmyk_profile_cache.lock_or_recover() = None;

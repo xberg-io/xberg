@@ -747,6 +747,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **pdf:** a `pdf_truncated` warning reports a PDF that stops before its end, as after an incomplete download, and a `pdf_unreadable_pages` warning names pages whose content stream is missing, cannot be decoded or ends early. Such pages used to lose text without a warning. The extracted text is unchanged.
 - **ci:** the word check copies held scan readings into a staging folder before they take their final name and merges every live reading set of both shards oldest first, so a cancelled copy or a scan that moved to another shard keeps its stored reading (#5237).
 - **ci:** the nightly word check counts second copies on a page that Tesseract could not read, so a scan that prints its text twice fails while the page is unread and reports `REPEATED` once it reads, while new words of a read page stay in the reference (#5236).
 - **pdf:** two text spans of one face that overlap under a kerning pair stay one word, so a word such as `farther` written across two subset-font resources is no longer split (#5097).

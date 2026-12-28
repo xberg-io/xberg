@@ -1024,6 +1024,8 @@ pub struct PdfDocument {
     /// The page-tree recovery warnings already logged for this document. Every page lookup walks the
     /// tree again, so a damaged node would otherwise be reported once per lookup (#3947).
     page_tree_reports: Mutex<HashSet<String>>,
+    /// Pages (0-indexed) whose content could not be read in full (`unreadable_content_pages`).
+    unreadable_content_pages: Mutex<std::collections::BTreeSet<usize>>,
     /// Cached object offsets from full file scan (built on first xref miss).
     /// Maps object number to byte offset in file.
     scanned_object_offsets: Mutex<Option<HashMap<u32, u64>>>,
@@ -2193,6 +2195,7 @@ mod image_placements;
 mod images;
 mod invisible_text;
 mod key_value_rows;
+mod lost_content;
 mod objects;
 pub(crate) use objects::ResolvedObject;
 mod open;

@@ -3238,19 +3238,25 @@ impl PdfDocument {
         };
 
         let content_data = if let Some(contents_ref_val) = contents_ref.as_reference() {
-            let contents = self.load_object_shared(contents_ref_val)?;
+            let contents = self
+                .load_object_shared(contents_ref_val)
+                .inspect_err(|_| self.note_unreadable_content(page_index))?;
 
             if let Some(contents_array) = contents.as_array() {
                 self.combine_content_array(contents_array, page_index)?
             } else {
-                self.decode_stream_with_encryption(&contents, contents_ref_val)?
+                let decoded = self.decode_stream_with_encryption(&contents, contents_ref_val);
+                self.check_page_content(page_index, Some(contents_ref_val), &contents, decoded.is_ok());
+                decoded?
             }
         } else if let Some(contents_array) = contents_ref.as_array() {
             self.combine_content_array(contents_array, page_index)?
         } else {
             // Direct stream object (rare but possible)
             // For direct objects, use regular decoding (no encryption key) ~keep
-            self.decode_stream(contents_ref)?
+            let decoded = self.decode_stream(contents_ref);
+            self.check_page_content(page_index, None, contents_ref, decoded.is_ok());
+            decoded?
         };
 
         tracing::trace!(target: LOG_TARGET,
@@ -3299,7 +3305,12 @@ impl PdfDocument {
                 } else {
                     let result = self
                         .load_object(ref_val)
-                        .and_then(|content_obj| self.decode_stream_with_encryption(&content_obj, ref_val));
+                        .inspect_err(|_| self.note_unreadable_content(page_index))
+                        .and_then(|content_obj| {
+                            let decoded = self.decode_stream_with_encryption(&content_obj, ref_val);
+                            self.check_page_content(page_index, Some(ref_val), &content_obj, decoded.is_ok());
+                            decoded
+                        });
                     let entry = self
                         .page_content_item_or_warn(result, page_index)
                         .map(std::sync::Arc::new);
@@ -3307,7 +3318,9 @@ impl PdfDocument {
                     entry
                 }
             } else {
-                self.page_content_item_or_warn(self.decode_stream(content_item), page_index)
+                let decoded = self.decode_stream(content_item);
+                self.check_page_content(page_index, None, content_item, decoded.is_ok());
+                self.page_content_item_or_warn(decoded, page_index)
                     .map(std::sync::Arc::new)
             };
             if let Some(decoded) = decoded {
