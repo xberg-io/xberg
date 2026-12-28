@@ -5,10 +5,14 @@ Run it in an empty directory. It needs fontTools and Poppler's `pdftoppm`, as th
 """
 
 import pathlib
+import shutil
+import subprocess
 import sys
 import zlib
 
 GENERATOR, FONT = sys.argv[1], sys.argv[2]
+PDFTOPPM = shutil.which("pdftoppm")
+assert PDFTOPPM is not None, "pdftoppm (Poppler) is required"
 sys.argv = [GENERATOR, FONT]
 sys.path.insert(0, str(pathlib.Path(GENERATOR).parent))
 import generate as g  # noqa: E402
@@ -58,14 +62,18 @@ FONTS = [
 
 
 def write(path, contents):
-    """A file with one page for each of `contents`."""
+    """A file with one page for each of `contents`: operators, or operators and the picture `/S` that they draw."""
     bodies, kids = [b"<< /Type /Catalog /Pages 2 0 R >>", b"", *FONTS], []
-    for content in contents:
+    for page_content in contents:
+        content, scan = page_content if isinstance(page_content, tuple) else (page_content, None)
+        if scan:
+            bodies.append(scan)
+        named = b" /XObject << /S %d 0 R >>" % len(bodies) if scan else b""
         data = zlib.compress(content.encode(), 9)
         bodies.append(b"<< /Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream" % (len(data), data))
         bodies.append(
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R "
-            b"/Resources << /Font << /F1 3 0 R /H 4 0 R >> >> >>" % len(bodies)
+            b"/Resources << /Font << /F1 3 0 R /H 4 0 R >>%s >> >>" % (len(bodies), named)
         )
         kids.append(b"%d 0 R" % len(bodies))
     bodies[1] = b"<< /Type /Pages /Count %d /Kids [%s] >>" % (len(kids), b" ".join(kids))
@@ -131,6 +139,23 @@ def drawn_with_hidden_line(number, hidden, size=12):
     return ops + g.lettering(hidden, 72, 40, size, "f") + "3 Tr\n" + g.typed([(72, 40, size, hidden)])
 
 
+def scanned_with_hidden_line(number, hidden):
+    """A picture of 24 lines of prose over the small line `hidden`, which the invisible text layer holds too."""
+    ops = g.lettering(hidden, 62, 34, 8, "f")
+    for row in range(24):
+        words = " ".join(WORDS[(number * 7 + row * 5 + k * 3 + (row * k) % 4) % 20] for k in range(11))
+        ops += g.lettering(words, 72, 674 - 17 * row - 88 * (row // 8), 11, "f")
+    g.pdf("source.pdf", ops)
+    subprocess.run([PDFTOPPM, "-mono", "-r", "200", "-singlefile", "source.pdf", "page"], check=True)
+    _, size, bits = pathlib.Path("page.pbm").read_bytes().split(b"\n", 2)
+    data = zlib.compress(bits, 9)
+    scan = (
+        b"<< /Type /XObject /Subtype /Image /ColorSpace /DeviceGray /BitsPerComponent 1 /Decode [1 0] /Width %s "
+        b"/Height %s /Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream" % (*size.split(), len(data), data)
+    )
+    return "q 612 0 0 792 0 0 cm /S Do Q\n3 Tr\n" + g.typed([(62, 34, 8, hidden)]), scan
+
+
 def typed_with_line(number):
     """Twelve typed lines over the line that repeats."""
     rows = [" ".join(WORDS[(number * 7 + 9 * row + k * (row % 3 + 1)) % 20] for k in range(8)) for row in range(12)]
@@ -154,6 +179,7 @@ if __name__ == "__main__":
     write("repeated_hidden_line_3.pdf", [drawn_with_hidden_line(number, REPEATED) for number in range(3)])
     write("repeated_hidden_line_6.pdf", [drawn_with_hidden_line(number, REPEATED) for number in range(6)])
     write("repeated_long_hidden_line.pdf", [drawn_with_hidden_line(number, LONG, 9) for number in range(3)])
+    write("repeated_long_line_under_prose.pdf", [scanned_with_hidden_line(number, LONG) for number in range(3)])
     numbered = [f"Harbour board file 4471-B, sheet {number}" for number in range(1, 7)]
     write("numbered_hidden_line.pdf", [drawn_with_hidden_line(number, line) for number, line in enumerate(numbered)])
     mixed = [

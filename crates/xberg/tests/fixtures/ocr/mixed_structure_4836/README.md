@@ -1,4 +1,4 @@
-Synthetic documents of eight typed pages and a ninth page of large drawn letters under two typed lines, and six documents with a line that repeats. The words are invented. A typed page holds a few English words, nine lines of one Japanese paragraph and its page number. The structure of such a page leaves out the page number, and it joins the Japanese lines to one word.
+Synthetic documents of eight typed pages and a ninth page of large drawn letters under two typed lines, and seven documents with a line that repeats. The words are invented. A typed page holds a few English words, nine lines of one Japanese paragraph and its page number. The structure of such a page leaves out the page number, and it joins the Japanese lines to one word.
 
 - `under.pdf`: 22 English words a page. The structure holds a little less than 70 % of the words of the text layer.
 - `over.pdf`: 23 English words a page. The structure holds a little more than 70 %.
@@ -8,7 +8,8 @@ Synthetic documents of eight typed pages and a ninth page of large drawn letters
 - `repeated_hidden_line_3.pdf`: three pages of large drawn letters without typed text that shows. A small drawn line at the foot is the same on each page, and an invisible text layer holds only that line.
 - `repeated_hidden_line_6.pdf`: six such pages.
 - `repeated_long_hidden_line.pdf`: three such pages with a line of more than 80 letters and digits.
-- `numbered_hidden_line.pdf`: six such pages, with the number of the page in the line.
+- `repeated_long_line_under_prose.pdf`: three pages that are a picture of 24 lines of prose over a small line of more than 80 letters and digits. The line is the same on each page, and an invisible text layer holds only that line.
+- `numbered_hidden_line.pdf`: six pages of large drawn letters as above, with the number of the page in the line.
 - `hidden_line_beside_typed_pages.pdf`: six such pages between sixteen typed pages, all with the same line at the foot.
 - `running_line_of_typed_pages.pdf`: one such page after the first of three typed pages, all with the same line. Three is the least number of typed pages on which the line counts as a running footer.
 

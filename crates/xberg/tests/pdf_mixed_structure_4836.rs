@@ -18,6 +18,9 @@ const REPEATED_LINE_3: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836
 const REPEATED_LINE_6: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/repeated_hidden_line_6.pdf");
 /// As `REPEATED_LINE_3`, with a line of more than 80 letters and digits.
 const LONG_LINE: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/repeated_long_hidden_line.pdf");
+/// Three pages that are a picture of prose over the same line as in `LONG_LINE`. Their hidden text layer holds that line.
+const LONG_LINE_UNDER_PROSE: &[u8] =
+    include_bytes!("fixtures/ocr/mixed_structure_4836/repeated_long_line_under_prose.pdf");
 /// As `REPEATED_LINE_6`, with the number of the page in the line.
 const NUMBERED_LINE: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/numbered_hidden_line.pdf");
 /// Sixteen typed pages and six such drawn pages, all with the same line at the foot.
@@ -227,11 +230,12 @@ async fn assert_line_stays(case: &str, pdf: &[u8], line: &dyn Fn(usize) -> Strin
     }
 }
 
-/// A long line that repeats stays too. The structure pass counts it as kept when it is on the footer layer, which no
-/// page prints.
+/// A long line that repeats stays too. The structure pass puts it on the footer layer when the page holds prose, and
+/// counts it as kept there, but no page prints that layer.
 #[tokio::test]
 async fn a_long_hidden_line_that_repeats_stays_on_the_pages_that_are_read() {
-    assert_line_stays("a long line", LONG_LINE, &|_| LONG.to_string(), &[1, 2, 3]).await;
+    let line = |_| LONG.to_string();
+    assert_line_stays("a long line under prose", LONG_LINE_UNDER_PROSE, &line, &[1, 2, 3]).await;
 }
 
 /// A line of a hidden text layer that the drawing shows too stays on each page that is read, also when it repeats on
