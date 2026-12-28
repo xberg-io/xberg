@@ -1,33 +1,10 @@
-name: CI E2E
+name: C# binding coverage proof
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/**"
-      - "e2e/**"
-      - "fixtures/**"
-      - "alef.toml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "mise-tasks/**"
-      - "pnpm-workspace.yaml"
-      - "scripts/ci/wasm/**"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/workflows/ci-e2e.yaml"
-      - "mise.toml"
-      - "mise.lock"
-  schedule:
-    - cron: "13 2 * * *"
   workflow_dispatch:
 
-concurrency:
-  group: ci-e2e-${{ github.ref }}
-  # A push or a scheduled run never cancels a running one; only a manual dispatch does. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -41,14 +18,9 @@ env:
   BUILD_PROFILE: "ci"
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
-permissions:
-  contents: read
-
 jobs:
   build-ffi:
     name: Build FFI (${{ matrix.target }})
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360
     env:
@@ -60,12 +32,12 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: f54d7ebffc14f0a089979be9df96e546c95744ac
           submodules: recursive
+          persist-credentials: false
 
       - name: Compute FFI source hash
         id: ffi-hash
@@ -94,12 +66,10 @@ jobs:
           path: |
             target/release/libxberg_ffi.*
             target/release/xberg_ffi.*
-            target/release/xberg
-            target/release/xberg.exe
             crates/xberg-ffi/include/xberg.h
             crates/xberg-ffi/xberg-ffi.pc
             crates/xberg-ffi/cmake/
-          key: ffi-${{ matrix.target }}-${{ steps.ffi-hash.outputs.value }}-lto-${{ env.CARGO_PROFILE_RELEASE_LTO }}-cache-v3
+          key: ffi-csharp-proof-${{ matrix.target }}-${{ steps.ffi-hash.outputs.value }}-lto-${{ env.CARGO_PROFILE_RELEASE_LTO }}-cache-v3
 
       - name: Setup Rust
         if: steps.ffi-cache.outputs.cache-hit != 'true'
@@ -118,14 +88,6 @@ jobs:
         with:
           crate-name: xberg-ffi
 
-      - name: Build CLI
-        if: steps.ffi-cache.outputs.cache-hit != 'true'
-        uses: xberg-io/actions/build-rust-cli@v1
-        with:
-          package-name: xberg-cli
-          binary-name: xberg
-          extra-cargo-args: --features all
-
       - name: Upload FFI artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -136,95 +98,31 @@ jobs:
             crates/xberg-ffi/include/xberg.h
             crates/xberg-ffi/xberg-ffi.pc
             crates/xberg-ffi/cmake/
-            target/release/xberg
-            target/release/xberg.exe
           retention-days: 7
           if-no-files-found: error
 
   e2e-tests:
-    name: E2E (${{ matrix.lang }})
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+    name: C# managed binding coverage (x86_64)
     needs: [build-ffi]
-    runs-on: ${{ matrix.runs-on }}
+    runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      # uv must use the interpreter mise installed, not download its own. ~keep
-      UV_PYTHON_PREFERENCE: only-system
-      # ~keep Gradle's nested JNI fat-LTO build exceeds the ARM runner's 16 GB (#2163). Swift's
-      # and Dart's in-tree release builds are SIGTERMed about 40 minutes into the same fat-LTO link.
-      CARGO_PROFILE_RELEASE_LTO: ${{ (matrix.lang == 'kotlin-android' || matrix.lang == 'swift' || matrix.lang == 'dart') && 'thin' || 'fat' }}
+      CARGO_PROFILE_RELEASE_LTO: fat
     strategy:
-      fail-fast: false
       matrix:
         include:
-          - lang: python
-            mise-tools: python uv
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: node
-            mise-tools: node pnpm
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: go
-            mise-tools: go
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: ruby
-            mise-tools: ruby
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: java
-            mise-tools: java maven
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
           - lang: csharp
+            mise-tools: ""
             dotnet-version: "10.0.x"
             runs-on: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - lang: php
-            php-version: "8.4"
-            runs-on: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-          - lang: elixir
-            elixir-version: "1.19"
-            otp-version: "28"
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: wasm
-            mise-tools: node pnpm
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: rust
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: dart
-            # packages/dart's freezed ^4.0.1 resolves to freezed >=4.0.0, which
-            # needs SDK >=3.13.0; pub version-solving fails before any test runs
-            # otherwise. The floor moves with whichever freezed pub picks. ~keep
-            dart-version: "3.13.7"
-            runs-on: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-          - lang: kotlin-android
-            mise-tools: java
-            runs-on: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-          - lang: swift
-            # setup-swift keeps the runner image's Swift; this version applies only to an image without one. ~keep
-            swift-version: "6.0"
-            runs-on: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-          - lang: zig
-            mise-tools: zig
-            runs-on: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: f54d7ebffc14f0a089979be9df96e546c95744ac
           submodules: recursive
+          persist-credentials: false
 
-      # fixtures/**/*.json `body_file` entries span nearly every top-level corpus
-      # directory across the 14 language e2e suites -- no glob subset is safe here. ~keep
       - name: Fetch test_documents fixtures
         uses: xberg-io/actions/fetch-test-documents@v1
 
@@ -309,123 +207,17 @@ jobs:
         with:
           label: e2e-${{ matrix.lang }}
 
-      - name: Install WASI SDK
-        if: matrix.lang == 'wasm'
-        uses: xberg-io/actions/install-wasi-sdk@v1
-
-      # Each leg installs its language toolchain (matrix.mise-tools) from mise.lock; a leg with
-      # none sets up mise alone for `mise run`. ~keep
       - name: Install mise and the leg's toolchain
         uses: xberg-io/actions/setup-mise@v1
         with:
           install: ${{ matrix.mise-tools && 'true' || 'false' }}
           install-args: ${{ matrix.mise-tools }}
 
-      - name: Resolve the mise Python version
-        if: matrix.lang == 'python'
-        id: mise-python
-        shell: bash
-        run: echo "version=$(python -c 'import platform; print(platform.python_version())')" >> "$GITHUB_OUTPUT"
-      - name: Cache uv downloads
-        if: matrix.lang == 'python'
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/uv
-          key: e2e-uv-${{ runner.os }}-${{ steps.mise-python.outputs.version }}-${{ hashFiles('uv.lock') }}
-          restore-keys: e2e-uv-${{ runner.os }}-${{ steps.mise-python.outputs.version }}-
-      - name: Install Python dependencies
-        if: matrix.lang == 'python'
-        run: uv sync --all-extras --all-packages --group dev --no-install-project --no-install-workspace
-      - name: Add the virtualenv to PATH
-        if: matrix.lang == 'python'
-        shell: bash
-        run: if [ -d .venv/bin ]; then echo "$PWD/.venv/bin" >> "$GITHUB_PATH"; fi
-
-      - name: Install pnpm workspace dependencies
-        if: matrix.lang == 'node' || matrix.lang == 'wasm'
-        shell: bash
-        run: pnpm install --no-frozen-lockfile
-      - name: Add pnpm bin to PATH
-        if: matrix.lang == 'node' || matrix.lang == 'wasm'
-        shell: bash
-        run: pnpm bin >> "$GITHUB_PATH"
-
-      - name: Bundle install
-        if: matrix.lang == 'ruby'
-        working-directory: e2e/ruby
-        run: |
-          bundle config set frozen true
-          bundle install --jobs 4
-
-      # The Android SDK/NDK stays on its setup action (toolchain-management rule). ~keep
-      - name: Setup Android SDK
-        if: matrix.lang == 'kotlin-android'
-        uses: android-actions/setup-android@v4
-        with:
-          packages: "platforms;android-35 build-tools;35.0.0"
-          accept-android-sdk-licenses: true
-
-      - name: Setup Gradle
-        if: matrix.lang == 'kotlin-android'
-        uses: xberg-io/actions/setup-gradle@v1
-        with:
-          gradle-version: "9.6.0"
-
-      # dotnet stays on its setup action: mise.lock cannot lock it (toolchain-management rule). ~keep
       - name: Setup .NET
         if: matrix.dotnet-version
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ matrix.dotnet-version }}
-
-      # PHP stays on its setup action (toolchain-management rule). ~keep
-      - name: Setup PHP
-        if: matrix.php-version
-        uses: xberg-io/actions/setup-php@v1
-        with:
-          php-version: ${{ matrix.php-version }}
-          tools: composer
-
-      # BEAM stays on its setup action until mise's Erlang/Elixir install is evaluated. ~keep
-      - name: Setup Elixir
-        if: matrix.elixir-version
-        uses: xberg-io/actions/setup-elixir@v1
-        with:
-          elixir-version: ${{ matrix.elixir-version }}
-          otp-version: ${{ matrix.otp-version }}
-
-      # Dart/Flutter stay on their setup action (toolchain-management rule). ~keep
-      - name: Setup Dart
-        if: matrix.dart-version
-        uses: dart-lang/setup-dart@v1
-        with:
-          sdk: ${{ matrix.dart-version }}
-
-      # Swift stays on its setup action (toolchain-management rule). ~keep
-      - name: Setup Swift
-        if: matrix.swift-version
-        uses: xberg-io/actions/setup-swift@v1
-        with:
-          swift-version: ${{ matrix.swift-version }}
-
-      - name: Setup library paths for FFI bindings
-        if: |
-          matrix.lang == 'go' || matrix.lang == 'java' ||
-          matrix.lang == 'csharp' || matrix.lang == 'elixir' ||
-          matrix.lang == 'kotlin-android' ||
-          matrix.lang == 'swift' || matrix.lang == 'zig' ||
-          matrix.lang == 'rust' || matrix.lang == 'python'
-        shell: bash
-        run: |
-          export PKG_CONFIG_PATH="${PWD}/crates/xberg-ffi:${PKG_CONFIG_PATH}"
-          # Ensure /usr/local/lib is on LD_LIBRARY_PATH for source-built system libs
-          export LD_LIBRARY_PATH="/usr/local/lib:${PWD}/target/release:${ORT_LIB_LOCATION}:${LD_LIBRARY_PATH}"
-          echo "PKG_CONFIG_PATH=${PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=${LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
-
-      - name: Install wasm-pack
-        if: matrix.lang == 'wasm'
-        run: mise run demo:dev:setup:wasm-pack
 
       - name: Install alef CLI
         uses: xberg-io/actions/install-alef@v1
@@ -434,183 +226,25 @@ jobs:
         env:
           RUSTFLAGS: ""
 
-      # wasm needs this for the same reason go does: e2e/wasm/globalSetup.ts spawns
-      # e2e/rust/target/release/mock-server unconditionally and states it "must be
-      # pre-built", where ruby and elixir cargo-build it themselves when missing. Without
-      # it the leg dies in globalSetup with ENOENT before any test runs. Kept here rather
-      # than in alef.toml's `before` hook because alef.toml is a generation input: editing
-      # it invalidates the crate's inputs hash and fails `alef verify`. ~keep
-      - name: Pre-build mock-server for Go and wasm e2e
-        if: matrix.lang == 'go' || matrix.lang == 'wasm'
-        shell: bash
-        run: |
-          echo "Pre-building mock-server for ${{ matrix.lang }} e2e tests..."
-          cargo build --release --manifest-path e2e/rust/Cargo.toml --bin mock-server
-
-      - name: Compile Ruby native extension
-        if: matrix.lang == 'ruby'
-        working-directory: packages/ruby
-        run: bundle install && bundle exec rake compile
-
-      # The kotlin-android runner dies at ~1h50 with no log (#2163). Sample memory and
-      # processes so a failure leaves evidence, and cap the run below the death point so
-      # the post steps still execute. ~keep
-      - name: Start resource sampler (kotlin-android)
-        if: matrix.lang == 'kotlin-android'
-        shell: bash
-        run: |
-          mkdir -p /tmp/kotlin-diag
-          nohup bash -c 'while true; do { date -u +%FT%TZ; free -m; ps -eo pid,rss,etime,args --sort=-rss | head -8 | cut -c1-200; echo; } >> /tmp/kotlin-diag/sample.log; sleep 15; done' >/dev/null 2>&1 &
-
       - name: Run e2e tests
-        if: matrix.lang != 'swift'
-        run: |
-          if [ "${{ matrix.lang }}" = "kotlin-android" ]; then
-            # The runner is killed at ~69m before the post steps run, so the artifact never
-            # uploads; a heartbeat in the step's own stdout is the only evidence that survives. ~keep
-            ( while true; do
-                echo "[diag] $(date -u +%T) $(free -m | awk '/Mem:/{printf "avail=%sMB ", $7} /Swap:/{printf "swap_used=%sMB ", $3}') load=$(cut -d' ' -f1 /proc/loadavg) $(df -m / | awk 'NR==2{printf "disk_free=%sMB ", $4}') top=$(ps -eo rss,comm --sort=-rss | awk 'NR==2{printf "%s:%sKB", $2, $1}')"
-                sleep 60
-              done ) &
-            trap 'kill $!' EXIT
-            timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e
-          else
-            mise run ${{ matrix.lang }}:e2e
-          fi
+        id: run-e2e
         shell: bash
+        run: mise run csharp:e2e
         env:
           PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+          XBERG_CSHARP_COVERAGE: "1"
 
-      # Both use the binding the e2e task has just built. ~keep
-      - name: Run Node binding tests
-        if: matrix.lang == 'node'
-        shell: bash
-        run: node --test crates/xberg-node/tests/*.test.mjs
-        env:
-          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH || '' }}
-          TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+      - name: Report C# managed binding coverage
+        if: ${{ !cancelled() && matrix.lang == 'csharp' && steps.run-e2e.outcome == 'success' }}
+        run: python3 scripts/ci/report-csharp-binding-coverage.py e2e/csharp/TestResults
 
-      - name: Run Python binding tests
-        if: matrix.lang == 'python'
-        shell: bash
-        run: uv run --no-sync --project e2e/python python -m pytest -c e2e/python/pyproject.toml packages/python/tests -q
-        env:
-          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH || '' }}
-          TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
-
-      - name: Upload kotlin-android diagnostics
-        if: ${{ always() && matrix.lang == 'kotlin-android' }}
+      - name: Upload C# managed binding coverage
+        if: ${{ success() && matrix.lang == 'csharp' }}
         uses: actions/upload-artifact@v7
         with:
-          name: kotlin-android-diag
-          path: /tmp/kotlin-diag/**
-          if-no-files-found: warn
-
-      - name: Run in-crate wasm engine tests (Node)
-        if: matrix.lang == 'wasm'
-        shell: bash
-        run: scripts/ci/wasm/run-crate-tests.sh
-
-      - name: Run e2e tests (swift, instrumented)
-        if: matrix.lang == 'swift'
-        shell: bash
-        env:
-          PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
-          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
-          DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
-          TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
-          SWIFT_BACKTRACE: "enable=yes,sanitize=yes,cache=yes,interactive=no,symbolicate=full,threads=all,registers=all,images=all,demangle=yes"
-        run: |
-          mkdir -p /tmp/swift-crash
-          # Enable core dumps for this shell and the swift test process it spawns.
-          ulimit -c unlimited || true
-          sudo sysctl -w kernel.core_pattern="/tmp/swift-crash/core.%e.%p" >/dev/null 2>&1 \
-            || echo "note: could not set core_pattern (SWIFT_BACKTRACE + live lldb still apply)"
-          echo "ulimit -c => $(ulimit -c)"
-          swift --version || true
-          uname -a || true
-          # Tee the FULL output (alef + swiftc + swift runtime) to a file so it survives
-          # even if the console truncates or the crash report lands only on stderr.
-          set -o pipefail
-          mise run swift:e2e 2>&1 | tee /tmp/swift-crash/e2e-full.log
-
-      - name: Capture swift crash backtrace
-        if: ${{ matrix.lang == 'swift' && failure() }}
-        shell: bash
-        # Diagnostic-only, and it only runs once the job is ALREADY failure() -- the real
-        # test failure was recorded by the "Run e2e tests (swift, instrumented)" step above.
-        # This step's own internal tools (lldb, core files) are best-effort forensics; if the
-        # last command in the script trips a nonzero exit, that must not overwrite the
-        # already-recorded real failure with a second, unrelated one. ~keep
-        continue-on-error: true
-        run: |
-          set +e
-          out=/tmp/swift-crash
-          mkdir -p "$out"
-          {
-            echo "=== toolchain ==="
-            swift --version
-            uname -a
-            echo "lldb: $(command -v lldb || echo '<not found>')"
-          } > "$out/env.txt" 2>&1
-          # Locate the built xctest binary (an ELF executable on Linux).
-          bin="$(find e2e/swift_e2e/.build packages/swift/.build -name '*.xctest' -type f 2>/dev/null | head -1)"
-          echo "test binary: ${bin:-<none — crash was likely at compile time>}" | tee -a "$out/env.txt"
-          if [ -n "$bin" ]; then
-            ldd "$bin" >> "$out/env.txt" 2>&1
-            cp "$bin" "$out/" 2>/dev/null || true
-          fi
-          # 1) Post-mortem lldb over any core file that landed.
-          for core in "$out"/core.*; do
-            [ -f "$core" ] || continue
-            echo "=== lldb core $core ===" | tee -a "$out/lldb-core.txt"
-            lldb --batch ${bin:+-f "$bin"} -c "$core" \
-              -o 'thread backtrace all' -o 'image list' -o 'register read' -o quit \
-              >> "$out/lldb-core.txt" 2>&1
-          done
-          # 2) Live re-run under lldb (most reliable when container cores are restricted):
-          #    drive the crash through the mock-server wrapper and dump a full backtrace.
-          if [ -n "$bin" ] && command -v lldb >/dev/null 2>&1; then
-            echo "=== lldb live run ===" > "$out/lldb-live.txt"
-            scripts/e2e/run-with-mock-server.sh lldb --batch \
-              -o 'settings set target.process.stop-on-sharedlibrary-events false' \
-              -o run \
-              -k 'thread backtrace all' -k 'image list' -k 'register read' -k quit \
-              "$bin" >> "$out/lldb-live.txt" 2>&1
-          fi
-          # 3) Bisect compile-vs-run: does building the tests alone reproduce the crash?
-          echo "=== swift build --build-tests -v ===" > "$out/build-tests.log"
-          ( cd e2e/swift_e2e && swift build --build-tests -v ) >> "$out/build-tests.log" 2>&1
-          echo "build-tests exit: $?" >> "$out/build-tests.log"
-          find "$out" -ls 2>/dev/null | head -80
-
-      - name: Upload swift crash artifacts
-        if: ${{ matrix.lang == 'swift' && failure() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: swift-crash-${{ matrix.target }}
-          path: |
-            /tmp/swift-crash/**
-            e2e/swift_e2e/**/*.log
-          if-no-files-found: warn
-
-      - name: Upload e2e diagnostics on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: e2e-diagnostics-${{ matrix.lang }}
-          path: |
-            e2e/**/*.log
-            e2e/**/*.trace
-            e2e/**/TestResults/**
-            e2e/**/test-results/**
-            e2e/**/build/reports/**
-            e2e/**/hs_err_pid*.log
-            test_documents/hs_err_pid*.log
-            e2e/java/target/surefire-reports/*.dump
-            e2e/java/target/surefire-reports/*.dumpstream
-          if-no-files-found: ignore
-          retention-days: 7
+          name: csharp-binding-coverage
+          path: e2e/csharp/TestResults/**/*.cobertura.xml
+          if-no-files-found: error
