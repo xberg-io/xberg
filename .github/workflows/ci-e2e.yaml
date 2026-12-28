@@ -464,6 +464,7 @@ jobs:
           nohup bash -c 'while true; do { date -u +%FT%TZ; free -m; ps -eo pid,rss,etime,args --sort=-rss | head -8 | cut -c1-200; echo; } >> /tmp/kotlin-diag/sample.log; sleep 15; done' >/dev/null 2>&1 &
 
       - name: Run e2e tests
+        id: run-e2e
         if: matrix.lang != 'swift'
         run: |
           if [ "${{ matrix.lang }}" = "go" ]; then
@@ -489,11 +490,24 @@ jobs:
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
 
       - name: Report Go binding coverage
-        if: matrix.lang == 'go'
+        id: go-binding-coverage
+        if: >-
+          ${{ !cancelled() && matrix.lang == 'go' &&
+              (steps.run-e2e.outcome == 'success' || steps.run-e2e.outcome == 'failure') }}
         shell: bash
         working-directory: e2e/go
+        env:
+          GO_E2E_OUTCOME: ${{ steps.run-e2e.outcome }}
         run: |
           profile="$RUNNER_TEMP/go-binding.coverprofile"
+          if [[ ! -s "$profile" ]]; then
+            if [[ "$GO_E2E_OUTCOME" == success ]]; then
+              echo "::error::Successful Go E2E run did not produce a coverage profile"
+              exit 1
+            fi
+            exit 0
+          fi
+          echo "profile-present=true" >> "$GITHUB_OUTPUT"
           if ! grep -q '^github[.]com/xberg-io/xberg/packages/go/v2/' "$profile"; then
             echo "::error::Go coverage profile contains no binding statements"
             exit 1
@@ -506,7 +520,7 @@ jobs:
           printf '### Go binding E2E coverage\n\nStatement coverage for %s is **%s**\n' 'packages/go' "$coverage" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Go binding coverage profile
-        if: matrix.lang == 'go'
+        if: ${{ !cancelled() && matrix.lang == 'go' && steps.go-binding-coverage.outputs.profile-present == 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: go-binding-coverage

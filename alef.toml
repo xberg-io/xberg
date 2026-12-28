@@ -3484,6 +3484,7 @@ unnamed_arg_indices = [0, 1, 2, 3, 4]
 
 [crates.e2e.calls.embed_texts]
 options_type = "EmbeddingConfig"
+result_var = "vectors"
 function = "embed_texts"
 module = "xberg"
 async = false
@@ -3505,6 +3506,9 @@ from_json_module = "xberg._xberg"
 
 [crates.e2e.calls.embed_texts.overrides.ruby]
 options_type = "EmbeddingConfig"
+
+[crates.e2e.calls.embed_texts.overrides.zig]
+result_is_json_struct = true
 
 [crates.e2e.calls.embed_multi_vector]
 options_type = "LateInteractionConfig"
