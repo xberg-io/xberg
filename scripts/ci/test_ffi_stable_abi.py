@@ -127,6 +127,61 @@ class StableABITests(unittest.TestCase):
                     [],
                 )
 
+    def test_should_compare_excluded_rust_exports_even_when_headers_do_not_change(self):
+        cbindgen = {"export": {"exclude": ["xberg_hidden"]}}
+        source = """
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn xberg_hidden(data: *const u8, len: usize) -> *mut u8 {
+    todo!()
+}
+"""
+        baseline = read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=source)
+        for changed in (
+            source.replace("*const u8", "*mut u8"),
+            source.replace("len: usize", "len: u32"),
+            source.replace("#[unsafe(no_mangle)]", '#[cfg(feature = "pdf")]\n#[unsafe(no_mangle)]'),
+            "",
+        ):
+            with self.subTest(source=changed):
+                current = read_abi(
+                    HEADER,
+                    config(),
+                    cbindgen=cbindgen,
+                    rust_source=changed,
+                    additional_excluded=tuple(baseline.excluded_functions),
+                )
+                self.assertEqual(
+                    incompatible_changes(baseline, current),
+                    ["header-excluded function removed or signature/guard changed: xberg_hidden"],
+                )
+                bumped = read_abi(
+                    HEADER.replace("ABI_VERSION 1", "ABI_VERSION 2"),
+                    config(version=2),
+                    cbindgen=cbindgen,
+                    rust_source=changed,
+                )
+                self.assertEqual(incompatible_changes(baseline, bumped), [])
+
+    def test_should_track_old_exclusions_when_the_config_changes(self):
+        source = '#[unsafe(no_mangle)]\npub extern "C" fn xberg_hidden() -> u32 { 0 }'
+        baseline = read_abi(
+            HEADER,
+            config(),
+            cbindgen={"export": {"exclude": ["xberg_hidden"]}},
+            rust_source=source,
+        )
+        current = read_abi(
+            HEADER,
+            config(),
+            cbindgen={"export": {"exclude": []}},
+            rust_source=source.replace("u32", "u64"),
+            additional_excluded=tuple(baseline.excluded_functions),
+        )
+        self.assertEqual(
+            incompatible_changes(baseline, current),
+            ["header-excluded function removed or signature/guard changed: xberg_hidden"],
+        )
+
     def test_should_compare_nested_conditional_branches_conservatively(self):
         declaration = "XBERG_INTERNAL int32_t xberg_internal(void);"
         guarded = HEADER.replace(

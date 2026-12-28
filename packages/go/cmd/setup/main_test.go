@@ -1,0 +1,132 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"debug/elf"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestLinuxSetupRequiresMatchingRuntimeName(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux loader contract")
+	}
+	cc, err := exec.LookPath("cc")
+	if err != nil {
+		t.Skip("a native C compiler is required to make the ELF fixture")
+	}
+	sectionless := &elf.File{Progs: []*elf.Prog{{ProgHeader: elf.ProgHeader{Type: elf.PT_DYNAMIC, Off: 16, Filesz: 32}}}}
+	if _, err := readNativeSonames(sectionless); err == nil {
+		t.Fatal("an ELF dynamic segment without section metadata was accepted")
+	}
+	sectionless.Sections = []*elf.Section{{SectionHeader: elf.SectionHeader{Type: elf.SHT_DYNAMIC, Offset: 16}}}
+	if _, err := readNativeSonames(sectionless); err == nil {
+		t.Fatal("an empty dynamic section for a nonempty ELF dynamic segment was accepted")
+	}
+	dir := t.TempDir()
+	lib := selectedLibFilename("dynamic")
+	name := lib + ".42"
+	path := filepath.Join(dir, lib)
+	cmd := exec.Command(cc, "-shared", "-Wl,-soname,"+name, "-x", "c", "-", "-o", path)
+	cmd.Stdin = strings.NewReader("int binding_fixture(void) { return 42; }")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build ELF fixture: %v\n%s", err, output)
+	}
+	library, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyNativeLibrary(dir, "dynamic"); err == nil || !strings.Contains(err.Error(), name) {
+		t.Fatalf("linker file alone was accepted: %v", err)
+	}
+
+	alias := filepath.Join(dir, name)
+	different := bytes.Clone(library)
+	different[len(different)-1] ^= 1
+	if err := os.WriteFile(alias, different, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyNativeLibrary(dir, "dynamic"); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("wrong runtime library was accepted: %v", err)
+	}
+
+	bad := nativeArchive(t, lib, library, "")
+	if err := installLinuxDynamic(bytes.NewReader(bad), dir); err == nil {
+		t.Fatal("an incomplete download was accepted using a stale cache entry")
+	}
+	if got, err := os.ReadFile(alias); err != nil || !bytes.Equal(got, different) {
+		t.Fatalf("an incomplete download modified the cache: %v", err)
+	}
+
+	good := nativeArchive(t, lib, library, name)
+	if err := installLinuxDynamic(bytes.NewReader(good), dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyNativeLibrary(dir, "dynamic"); err != nil {
+		t.Fatal(err)
+	}
+	if err := vendorMode(dir, t.TempDir(), "linux-fixture", "dynamic"); err != nil {
+		t.Fatalf("a copied runtime library must also pass verification: %v", err)
+	}
+}
+
+func nativeArchive(t *testing.T, lib string, contents []byte, soname string) []byte {
+	t.Helper()
+	var output bytes.Buffer
+	gz := gzip.NewWriter(&output)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "release/lib/" + lib, Mode: 0o644, Size: int64(len(contents))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(contents); err != nil {
+		t.Fatal(err)
+	}
+	if soname != "" {
+		if err := tw.WriteHeader(&tar.Header{
+			Name: "release/lib/" + soname, Linkname: lib, Typeflag: tar.TypeSymlink, Mode: 0o777,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return output.Bytes()
+}
+
+func TestLinuxSetupAcceptsUnversionedRuntime(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux loader contract")
+	}
+	cc, err := exec.LookPath("cc")
+	if err != nil {
+		t.Skip("a native C compiler is required to make the ELF fixture")
+	}
+	for _, soname := range []string{"", selectedLibFilename("dynamic")} {
+		t.Run("SONAME="+soname, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, selectedLibFilename("dynamic"))
+			args := []string{"-shared", "-x", "c", "-", "-o", path}
+			if soname != "" {
+				args = append(args, "-Wl,-soname,"+soname)
+			}
+			cmd := exec.Command(cc, args...)
+			cmd.Stdin = strings.NewReader("int binding_fixture(void) { return 42; }")
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("build ELF fixture: %v\n%s", err, output)
+			}
+			if err := verifyNativeLibrary(dir, "dynamic"); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

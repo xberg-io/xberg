@@ -72,6 +72,8 @@ user_owned = [
   "crates/xberg-wasm/build.rs",
   "packages/dart/pubspec.yaml",
   "packages/elixir/lib/xberg/extract_input.ex",
+  # Keep the Linux cache fix until the pinned Alef includes Alef #1308. ~keep
+  "packages/go/cmd/setup/main.go",
   "packages/kotlin-android/gradle/wrapper/gradle-wrapper.properties",
   "packages/kotlin-android/src/test/kotlin/io/xberg/XbergScaffoldTest.kt",
   "packages/zig/test/xberg_test.zig",

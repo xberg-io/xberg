@@ -46,6 +46,7 @@ class StableABI:
     version: int
     functions: dict[str, Signature]
     internal_functions: dict[str, Signature]
+    excluded_functions: dict[str, Signature]
     guards: dict[str, tuple[str, ...]]
     handle: str
     error_layout: str
@@ -84,6 +85,54 @@ def signature(return_type: str, arguments: str) -> Signature:
     return c_type(return_type), tuple(
         parameter_type(param) for param in split_params(arguments.strip())
     )
+
+
+def excluded_exports(cbindgen: dict, source: str, additional: tuple[str, ...] = ()) -> dict[str, Signature]:
+    """Read header-excluded C exports from their Rust definitions.
+
+    The declaration parity checker also reads these definitions, but its width
+    classes intentionally discard pointer qualifiers. ABI versioning compares
+    the complete spelling, including pointer mutability. Reject declarations
+    outside the simple exported-function form instead of silently skipping them.
+    """
+    excluded = cbindgen.get("export", {}).get("exclude", [])
+    if not isinstance(excluded, list) or any(not isinstance(name, str) for name in excluded):
+        raise ValueError("expected cbindgen export.exclude to be a list of names")
+    names = {name for name in (*excluded, *additional) if re.fullmatch(r"xberg_\w+", name)}
+    result: dict[str, Signature] = {}
+    for name in sorted(names):
+        declaration = re.compile(
+            rf"^[ \t]*(?P<attrs>(?:#\[[^\n]*\][ \t]*\n[ \t]*)*)"
+            rf'pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+{re.escape(name)}\s*'
+            r"\((?P<args>[^()]*)\)\s*(?:->\s*(?P<ret>[^{]+?)\s*)?\{",
+            re.MULTILINE,
+        )
+        matches = list(declaration.finditer(source))
+        if len(matches) > 1:
+            raise ValueError(f"duplicate excluded Rust export: {name}")
+        if not matches:
+            # A removed export is compared as missing. A declaration using an
+            # unsupported form must not be mistaken for a removed/new export.
+            if re.search(rf"\bfn\s+{re.escape(name)}\b", source):
+                raise ValueError(f"unrecognized excluded Rust export: {name}")
+            continue
+        match = matches[0]
+        if not re.search(r"#\[(?:unsafe\(no_mangle\)|no_mangle)\]", match["attrs"]):
+            continue
+        params = []
+        for param in match["args"].split(","):
+            if not param.strip():
+                continue
+            if ":" not in param:
+                raise ValueError(f"unrecognized excluded Rust parameter: {name}")
+            _, ty = param.split(":", 1)
+            if not ty.strip():
+                raise ValueError(f"unrecognized excluded Rust parameter type: {name}")
+            params.append(tokens(ty))
+        # Conditional compilation attributes affect availability of the symbol.
+        guards = [tokens(attr) for attr in re.findall(r"#\[cfg(?:_attr)?\([^\n]*\)\]", match["attrs"])]
+        result[name] = (tokens(match["ret"] or "()"), tuple(params + guards))
+    return result
 
 
 def one_match(pattern: str, source: str, name: str) -> re.Match[str]:
@@ -177,7 +226,13 @@ def vtable_fields(header: str, name: str) -> tuple[Field, ...]:
 
 
 def read_abi(
-    header_source: str, config: dict, *, allow_unversioned: bool = False
+    header_source: str,
+    config: dict,
+    *,
+    allow_unversioned: bool = False,
+    cbindgen: dict | None = None,
+    rust_source: str | None = None,
+    additional_excluded: tuple[str, ...] = (),
 ) -> StableABI | None:
     crates = config["crates"]
     # Xberg configures one [[crates]] entry for the xberg library.
@@ -190,6 +245,8 @@ def read_abi(
     versions = ABI_MACRO.findall(header)
     if allow_unversioned and version is None and stable is None and not versions:
         return None
+    if (cbindgen is None) != (rust_source is None):
+        raise ValueError("cbindgen configuration and Rust source must be supplied together")
     if type(version) is not int or version <= 0 or versions != [str(version)]:
         raise ValueError("expected one positive XBERG_ABI_VERSION matching alef.toml")
     if (
@@ -244,6 +301,9 @@ def read_abi(
         version,
         functions,
         internal_functions,
+        excluded_exports(cbindgen, rust_source, additional_excluded)
+        if cbindgen is not None and rust_source is not None
+        else {},
         guards,
         c_type(handle),
         error_layout,
@@ -270,6 +330,11 @@ def incompatible_changes(baseline: StableABI, current: StableABI) -> list[str]:
         if current_declarations.get(name) != old
         or current.guards.get(name) != baseline.guards[name]
     )
+    changes.extend(
+        f"header-excluded function removed or signature/guard changed: {name}"
+        for name, old in sorted(baseline.excluded_functions.items())
+        if current.excluded_functions.get(name) != old
+    )
     if current.handle != baseline.handle:
         changes.append("XbergHandle type changed")
     if current.error_layout != baseline.error_layout:
@@ -294,16 +359,25 @@ def main() -> int:
     parser.add_argument("--baseline-config", type=Path, required=True)
     parser.add_argument("--current-header", type=Path, required=True)
     parser.add_argument("--current-config", type=Path, required=True)
+    parser.add_argument("--baseline-cbindgen", type=Path, required=True)
+    parser.add_argument("--baseline-rust", type=Path, required=True)
+    parser.add_argument("--current-cbindgen", type=Path, required=True)
+    parser.add_argument("--current-rust", type=Path, required=True)
     args = parser.parse_args()
     try:
         baseline = read_abi(
             args.baseline_header.read_text(),
             tomllib.loads(args.baseline_config.read_text()),
             allow_unversioned=True,
+            cbindgen=tomllib.loads(args.baseline_cbindgen.read_text()),
+            rust_source=args.baseline_rust.read_text(),
         )
         current = read_abi(
             args.current_header.read_text(),
             tomllib.loads(args.current_config.read_text()),
+            cbindgen=tomllib.loads(args.current_cbindgen.read_text()),
+            rust_source=args.current_rust.read_text(),
+            additional_excluded=tuple(baseline.excluded_functions) if baseline else (),
         )
         assert current is not None
     except (OSError, KeyError, TypeError, ValueError) as error:

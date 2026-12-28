@@ -253,9 +253,13 @@ jobs:
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
           git show "$BASE_SHA:crates/xberg-ffi/include/xberg.h" > "$RUNNER_TEMP/ffi-baseline.h"
           git show "$BASE_SHA:alef.toml" > "$RUNNER_TEMP/ffi-baseline.toml"
+          git show "$BASE_SHA:crates/xberg-ffi/cbindgen.toml" > "$RUNNER_TEMP/ffi-baseline-cbindgen.toml"
+          git show "$BASE_SHA:crates/xberg-ffi/src/lib.rs" > "$RUNNER_TEMP/ffi-baseline.rs"
           python3 scripts/ci/check-ffi-stable-abi.py \
             --baseline-header "$RUNNER_TEMP/ffi-baseline.h" --baseline-config "$RUNNER_TEMP/ffi-baseline.toml" \
-            --current-header crates/xberg-ffi/include/xberg.h --current-config alef.toml
+            --baseline-cbindgen "$RUNNER_TEMP/ffi-baseline-cbindgen.toml" --baseline-rust "$RUNNER_TEMP/ffi-baseline.rs" \
+            --current-header crates/xberg-ffi/include/xberg.h --current-config alef.toml \
+            --current-cbindgen crates/xberg-ffi/cbindgen.toml --current-rust crates/xberg-ffi/src/lib.rs
 
   ffi-header-freshness:
     if: >-
