@@ -1053,6 +1053,17 @@ typst/undergradmath.typ	sum	7	5	math keeps the source spelling: x0 is now x_0, m
 typst/undergradmath.typ	x	49	47	math keeps the source spelling: x0 is now x_0, muX is now mu_X
 typst/undergradmath.typ	x0	1	0	math keeps the source spelling: x0 is now x_0, muX is now mu_X
 typst/undergradmath.typ	xi	3	2	math keeps the source spelling: x0 is now x_0, muX is now mu_X
+pdf/total_order_panic_1198_text_path.pdf	I幻	1	0	the page-4 broken CJK glyph run is grouped with its adjacent glyphs in the new reading order: I幻吕呶口仰什仁斗①仂一加
+pdf/total_order_panic_1198_text_path.pdf	①忖	2	1	one page-4 broken CJK glyph run is grouped with its adjacent glyphs as ①忖冠一
+pdf/total_order_panic_1198_text_path.pdf	什	10	9	one page-4 broken CJK glyph run is grouped with its adjacent glyphs in the new reading order
+pdf/total_order_panic_1198_text_path.pdf	什了	3	2	one page-4 broken CJK glyph run is grouped with its preceding glyphs as 冒什了
+pdf/total_order_panic_1198_text_path.pdf	仂	5	4	one page-4 broken CJK glyph run is grouped with its adjacent glyphs in the new reading order
+pdf/total_order_panic_1198_text_path.pdf	倒口Q	1	0	the page-4 broken CJK glyph run is grouped with its preceding glyph as 一倒口Q
+pdf/total_order_panic_1198_text_path.pdf	冒	3	2	one page-4 broken CJK glyph run is grouped with its following glyphs as 冒什了
+pdf/total_order_panic_1198_text_path.pdf	剑一	1	0	the page-4 broken CJK glyph run is grouped with its following glyphs as 剑一昌仂n
+pdf/total_order_panic_1198_text_path.pdf	山j	1	0	the page-4 broken CJK glyph run is grouped with its following glyphs as 仙仁皂口呶山j
+pdf/total_order_panic_1198_text_path.pdf	山口	1	0	the page-4 broken CJK glyph run is grouped with its following glyphs as 山口仂①
+pdf/total_order_panic_1198_text_path.pdf	老丁	1	0	the page-4 broken CJK glyph run is grouped with its preceding glyph as 巾老丁
 vendored/docling/md/docling.md	8	8	7	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
 vendored/docling/md/docling.md	_	3	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
 vendored/docling/md/docling.md	_3	1	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
