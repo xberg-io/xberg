@@ -45,7 +45,7 @@ mod page_ocr;
 use super::document::heuristically_restructured_ocr_pages_with_furniture_strip;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use super::document::{
-    accepted_ocr_page_replacements, apply_ocr_page_replacements, apply_ocr_text_list_fallback,
+    accepted_ocr_page_replacements_with_covered, apply_ocr_page_replacements, apply_ocr_text_list_fallback,
     fill_unstructured_ocr_pages, heuristically_restructured_ocr_pages,
 };
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
@@ -5464,6 +5464,37 @@ impl MixedOcrContext<'_> {
         enabled
     }
 
+    /// Whether the page's painted native text leaves no visible glyph ink in the final render: later
+    /// paint covers it, so a shorter OCR read of the visible page does not discard visible native text. ~keep
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    fn native_page_layer_covered(&self, page: u32) -> bool {
+        let Some(index) = page.checked_sub(1).map(|page| page as usize) else {
+            return false;
+        };
+        if index >= self.page_count {
+            return false;
+        }
+        let max_working_bytes = super::hidden_layer::preview_byte_limit(self.config);
+        let cancelled = || {
+            self.config
+                .runtime
+                .cancel_token
+                .as_ref()
+                .is_some_and(|token| token.is_cancelled())
+        };
+        super::native_word_coverage::native_page_layer_covered(
+            self.render_doc.as_ref(),
+            index,
+            max_working_bytes,
+            &cancelled,
+        )
+    }
+
+    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    fn native_page_layer_covered(&self, _page: u32) -> bool {
+        false
+    }
+
     /// Pipeline stages already assess their output in `extract_with_ocr_for_page` using the
     /// actual producing backend. Assess only the direct single-backend route here to avoid
     /// duplicate warnings and guessed pipeline confidence semantics. ~keep
@@ -5580,7 +5611,7 @@ impl MixedOcrContext<'_> {
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         let ink_corroborated = |_page: u32| false;
         #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_mut))]
-        let mut accepted_replacements = accepted_ocr_page_replacements(
+        let mut accepted_replacements = accepted_ocr_page_replacements_with_covered(
             self.native_text,
             self.boundaries,
             &self.ocr_results,
@@ -5593,6 +5624,7 @@ impl MixedOcrContext<'_> {
                     ink_corroborated(page),
                 )
             },
+            |page| self.native_page_layer_covered(page),
         );
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         for boundary in self.boundaries {

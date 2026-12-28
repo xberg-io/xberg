@@ -247,7 +247,10 @@ mod tests {
         planned.apply(&mut read);
         assert_eq!(read.content, "ក\n\nខ\n\nEnglish");
         assert_eq!(
-            read.ocr_elements.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(),
+            read.ocr_elements
+                .iter()
+                .map(|word| word.text.as_str())
+                .collect::<Vec<_>>(),
             ["ក", "ខ", "English"]
         );
         assert_eq!(
