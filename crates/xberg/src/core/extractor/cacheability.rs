@@ -153,7 +153,10 @@ impl Cacheability {
         !self.0.invalidated.load(Ordering::Acquire)
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        any(feature = "tokio-runtime", feature = "ocr-pipeline")
+    ))]
     pub(crate) fn invalidate(&self) {
         self.0.invalidated.store(true, Ordering::Release);
     }
@@ -206,7 +209,10 @@ pub(crate) fn is_cacheable() -> bool {
     current().is_none_or(|context| context.is_cacheable())
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "tokio-runtime", feature = "ocr-pipeline")
+))]
 pub(crate) fn invalidate_current() {
     if let Some(context) = current() {
         context.invalidate();

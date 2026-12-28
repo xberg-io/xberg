@@ -1914,7 +1914,7 @@ pub(crate) fn optional_read_failed(
         "ocr",
         format!("Optional OCR retry ({what}) failed ({category}); kept the first read."),
     );
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     if !refused_by_security_limit(error) {
         crate::core::extractor::cacheability::invalidate_current();
     }
@@ -1922,7 +1922,7 @@ pub(crate) fn optional_read_failed(
 
 /// Whether a read ended because the picture does not fit a security limit. The same request ends the
 /// same way every time, so the result it left can be cached. ~keep
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 fn refused_by_security_limit(error: &crate::XbergError) -> bool {
     error.to_string().contains("exceeds security_limits.")
 }
@@ -10558,7 +10558,7 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn an_optional_read_that_a_security_limit_refuses_keeps_the_result_cacheable() {
         use crate::core::extractor::cacheability;
