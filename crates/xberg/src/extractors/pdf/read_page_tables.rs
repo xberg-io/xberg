@@ -56,6 +56,25 @@ pub(super) fn print_tables_of_read_pages(
         .map(|(entry, _)| entry)
         .collect();
     let mut withheld: ahash::AHashSet<u32> = missing.iter().map(|(table_index, _)| *table_index).collect();
+    // A native grid can be a pair of independent columns. Merge its words into the
+    // corresponding read blocks before withholding the grid's rendered element. ~keep
+    let mut repaired = ahash::AHashSet::new();
+    missing.retain(|(_, table)| {
+        if is_rejected(table.page_number) {
+            return true;
+        }
+        let Some((indices, edits)) = repair_read_columns(table, &doc.elements) else {
+            return true;
+        };
+        if indices.iter().any(|index| repaired.contains(index)) {
+            return true;
+        }
+        repaired.extend(indices);
+        for (index, text) in edits {
+            doc.elements[index].text = text;
+        }
+        false
+    });
     if missing.is_empty() {
         return withheld;
     }
@@ -110,6 +129,296 @@ pub(super) fn print_tables_of_read_pages(
     }
     rewrite_elements(doc, &claimed, inserted, partials);
     withheld
+}
+
+/// Find the read blocks on each side of a wide gutter, requiring substantial
+/// vertical coverage and matching words in both bands. ~keep
+fn column_bands(table: &Table, elements: &[InternalElement]) -> Option<[Vec<usize>; 2]> {
+    let bounds = table.bounding_box?;
+    let (width, height) = (bounds.x1 - bounds.x0, bounds.y1 - bounds.y0);
+    if table.cells.len() < OCR_MERGE_POLICY.min_table_tokens_for_containment
+        || table.cells.len() > 512
+        || !(2..=8).contains(&table.cells.first()?.len())
+        || table.cells.iter().any(|row| row.len() != table.cells[0].len())
+        || table.cells.iter().flatten().map(String::len).sum::<usize>() > 1_048_576
+        || table.cells.iter().flatten().flat_map(|cell| cell.split_whitespace()).take(2049).count() > 2048
+        || width <= 0.0
+        || height <= 0.0
+    {
+        return None;
+    }
+    let words = token_multiset(table.cells.iter().flatten().map(String::as_str));
+    let total: usize = words.values().sum();
+    let mut bands = [Vec::new(), Vec::new()];
+    let mut coverage = [Vec::new(), Vec::new()];
+    let mut covered = ahash::AHashMap::<String, usize>::new();
+    let mut tall = false;
+    let mut edges = [bounds.x0, bounds.x1];
+    for (index, element) in elements.iter().enumerate().filter(|(_, element)| is_read_text(element, table.page_number)) {
+        let Some(line) = element.bbox else {
+            continue;
+        };
+        if share_inside(&line, &bounds) < MIN_LINE_AREA_IN_TABLE {
+            continue;
+        }
+        if element.text.len() > 65536 {
+            return None;
+        }
+        let tokens = token_multiset([element.text.as_str()]);
+        let count: usize = tokens.values().sum();
+        let matched: usize = tokens
+            .iter()
+            .map(|(word, count)| (*count).min(words.get(word).copied().unwrap_or_default()))
+            .sum();
+        let side = if line.x1 <= bounds.x0 + width * 0.4 {
+            (line.x1 - line.x0 <= width * 0.35).then_some(0)
+        } else if line.x0 >= bounds.x1 - width * 0.4 {
+            (line.x1 - line.x0 <= width * 0.35).then_some(1)
+        } else {
+            None
+        };
+        if let Some(side) = side {
+            if bands[side].len() >= 512 {
+                return None;
+            }
+            bands[side].push(index);
+        }
+        if count < OCR_MERGE_POLICY.min_table_tokens_for_containment || matched * 5 < count * 4 {
+            continue;
+        }
+        if line.x1 - line.x0 > width * 0.35 {
+            return None;
+        }
+        let Some(side) = side else {
+            continue;
+        };
+        coverage[side].push((line.y0.max(bounds.y0), line.y1.min(bounds.y1)));
+        if side == 0 {
+            edges[0] = edges[0].max(line.x1);
+        } else {
+            edges[1] = edges[1].min(line.x0);
+        }
+        tall |= line.y1 - line.y0 >= height * 0.75;
+        for (word, count) in tokens {
+            if words.contains_key(&word) {
+                *covered.entry(word).or_default() += count;
+            }
+        }
+    }
+    if !tall || edges[1] - edges[0] < width * 0.4 {
+        return None;
+    }
+    for band in &mut coverage {
+        band.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut end = bounds.y0;
+        let mut length = 0.0;
+        for &(start, stop) in band.iter() {
+            length += (stop - start.max(end)).max(0.0);
+            end = end.max(stop);
+        }
+        if length < height * 0.5 {
+            return None;
+        }
+    }
+    let matched: usize = words
+        .iter()
+        .map(|(word, count)| (*count).min(covered.get(word).copied().unwrap_or_default()))
+        .sum();
+    (total > 0 && matched * 5 >= total * 3).then_some(bands)
+}
+
+struct ReadColumnWord {
+    key: String,
+    element: usize,
+    range: Range<usize>,
+}
+
+/// Align each spatial band with a contiguous group of native columns. Only a
+/// unique best alignment can place native-only words without changing the read. ~keep
+fn repair_read_columns(
+    table: &Table,
+    elements: &[InternalElement],
+) -> Option<(Vec<usize>, Vec<(usize, String)>)> {
+    let bands = column_bands(table, elements)?;
+    let columns = table.cells.first()?.len();
+    let read_words = bands.map(|mut indices| {
+        indices.sort_by(|&a, &b| {
+            let a = elements[a].bbox.unwrap();
+            let b = elements[b].bbox.unwrap();
+            b.y1.total_cmp(&a.y1).then(a.x0.total_cmp(&b.x0))
+        });
+        let mut words = Vec::new();
+        'elements: for &index in &indices {
+            let text = &elements[index].text;
+            let mut offset = 0;
+            for word in text.split_whitespace() {
+                let start = offset + text[offset..].find(word).unwrap_or_default();
+                offset = start + word.len();
+                if let Some(key) = super::normalized_pdf_tokens(word).next() {
+                    words.push(ReadColumnWord {
+                        key,
+                        element: index,
+                        range: start..offset,
+                    });
+                    if words.len() > 2048 {
+                        break 'elements;
+                    }
+                }
+            }
+        }
+        (indices, words)
+    });
+    if read_words.iter().any(|(_, words)| words.len() > 2048) {
+        return None;
+    }
+    let mut best: Option<(usize, [Vec<(String, String)>; 2], [Vec<(usize, usize)>; 2])> = None;
+    let mut ambiguous = false;
+    for split in 1..columns {
+        for column_first in [false, true] {
+            let native = [0..split, split..columns].map(|group| {
+                let mut words = Vec::new();
+                let mut add_cell = |cell: &str| {
+                    for word in cell.split_whitespace() {
+                        if let Some(key) = super::normalized_pdf_tokens(word).next() {
+                            words.push((key, word.to_owned()));
+                        }
+                    }
+                };
+                if column_first {
+                    for col in group {
+                        for row in &table.cells {
+                            add_cell(&row[col]);
+                        }
+                    }
+                } else {
+                    for row in &table.cells {
+                        for col in group.clone() {
+                            add_cell(&row[col]);
+                        }
+                    }
+                }
+                words
+            });
+            let Some(left) = align_column_words(&native[0], &read_words[0].1) else {
+                continue;
+            };
+            let Some(right) = align_column_words(&native[1], &read_words[1].1) else {
+                continue;
+            };
+            let pairs = [left, right];
+            if (0..2).any(|side| {
+                pairs[side].len() * 5 < native[side].len() * 2
+                    || pairs[side].len() * 5 < read_words[side].1.len() * 3
+            }) {
+                continue;
+            }
+            let score = pairs[0].len() + pairs[1].len();
+            match &best {
+                Some((previous, _, _)) if score < *previous => {}
+                Some((previous, words, _)) if score == *previous => {
+                    if words != &native {
+                        ambiguous = true;
+                    }
+                }
+                _ => {
+                    best = Some((score, native, pairs));
+                    ambiguous = false;
+                }
+            }
+        }
+    }
+    if ambiguous {
+        return None;
+    }
+    let (_, native, pairs) = best?;
+    let mut insertions = ahash::AHashMap::<usize, Vec<(usize, String)>>::new();
+    for side in 0..2 {
+        let read = &read_words[side].1;
+        let mut cursor = 0;
+        for &(native_index, read_index) in &pairs[side] {
+            if native_index > cursor {
+                let text = native[side][cursor..native_index]
+                    .iter()
+                    .map(|(_, word)| word.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let anchor = &read[read_index];
+                insertions
+                    .entry(anchor.element)
+                    .or_default()
+                    .push((anchor.range.start, format!("{text} ")));
+            }
+            cursor = native_index + 1;
+        }
+        if cursor < native[side].len() {
+            let &(_, read_index) = pairs[side].last()?;
+            let anchor = &read[read_index];
+            let text = native[side][cursor..]
+                .iter()
+                .map(|(_, word)| word.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            insertions
+                .entry(anchor.element)
+                .or_default()
+                .push((anchor.range.end, format!(" {text}")));
+        }
+    }
+    // Text annotations and OCR receipts carry byte offsets into the original
+    // text. Leave their elements intact rather than invalidate those offsets. ~keep
+    if insertions.keys().any(|&index| {
+        let element = &elements[index];
+        !element.annotations.is_empty()
+            || !element.ocr_source_spans.is_empty()
+            || element.without_table_lines.is_some()
+    }) {
+        return None;
+    }
+    let edits = insertions
+        .into_iter()
+        .map(|(index, mut insertions)| {
+            let mut text = elements[index].text.clone();
+            insertions.sort_by_key(|(offset, _)| std::cmp::Reverse(*offset));
+            for (offset, insertion) in insertions {
+                text.insert_str(offset, &insertion);
+            }
+            (index, text)
+        })
+        .collect();
+    Some((read_words.into_iter().flat_map(|(indices, _)| indices).collect(), edits))
+}
+
+/// A bounded longest common subsequence keeps repeated occurrences distinct.
+fn align_column_words(native: &[(String, String)], read: &[ReadColumnWord]) -> Option<Vec<(usize, usize)>> {
+    let (n, m) = (native.len(), read.len());
+    if n == 0 || m == 0 || n > 2048 || m > 2048 || n.checked_mul(m)? > 1_000_000 {
+        return None;
+    }
+    let mut scores = vec![vec![0u16; m + 1]; n + 1];
+    for i in 1..=n {
+        for j in 1..=m {
+            scores[i][j] = if native[i - 1].0 == read[j - 1].key {
+                scores[i - 1][j - 1] + 1
+            } else {
+                scores[i - 1][j].max(scores[i][j - 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (n, m);
+    let mut pairs = Vec::new();
+    while i > 0 && j > 0 {
+        if native[i - 1].0 == read[j - 1].key {
+            pairs.push((i - 1, j - 1));
+            i -= 1;
+            j -= 1;
+        } else if scores[i - 1][j] >= scores[i][j - 1] {
+            i -= 1;
+        } else {
+            j -= 1;
+        }
+    }
+    pairs.reverse();
+    (!pairs.is_empty()).then_some(pairs)
 }
 
 /// Claims the lines of each table of `missing`, and returns which elements are claimed and the claim of
@@ -930,6 +1239,124 @@ mod tests {
             bounding_box: Some(boxed(y0, y1)),
             ..table(1, words)
         }
+    }
+
+    fn column_list() -> (Table, Vec<InternalElement>) {
+        let rows: Vec<Vec<String>> = (0..16)
+            .map(|index| vec![format!("left{index}"), format!("right{index}")])
+            .collect();
+        let bounds = |x0, x1, y0, y1| BoundingBox { x0, x1, y0, y1 };
+        let text_block = |text: String, bbox| {
+            let mut element = InternalElement::text(ElementKind::Paragraph, text, 0).with_page(1);
+            element.bbox = Some(bbox);
+            element.source = Some(ElementSource::Ocr);
+            element
+        };
+        let column = |side: usize, range: Range<usize>| {
+            range.map(|index| rows[index][side].as_str()).collect::<Vec<_>>().join(" ")
+        };
+        let elements = vec![
+            text_block(column(0, 0..16), bounds(0.0, 20.0, 0.0, 100.0)),
+            text_block(column(1, 0..8), bounds(80.0, 100.0, 50.0, 100.0)),
+            text_block(column(1, 8..16), bounds(80.0, 100.0, 0.0, 50.0)),
+        ];
+        (
+            Table {
+                cells: rows,
+                page_number: 1,
+                bounding_box: Some(bounds(0.0, 100.0, 0.0, 100.0)),
+                ..Default::default()
+            },
+            elements,
+        )
+    }
+
+    #[test]
+    fn column_read_text_keeps_its_order_and_does_not_print_a_native_grid_again() {
+        let (table, elements) = column_list();
+        let original: Vec<_> = elements.iter().map(|element| element.text.clone()).collect();
+        let mut doc = InternalDocument::new("pdf");
+        doc.elements = elements;
+        doc.tables = vec![table];
+
+        let withheld = print_tables(&mut doc, &reads(&[1]));
+        crate::extractors::pdf::reconcile::inject_unrepresented_table_elements(&mut doc, true, &withheld, |_| {
+            ElementSource::Native
+        });
+
+        assert!(withheld.contains(&0));
+        assert_eq!(printed(&doc), original);
+        assert_eq!(doc.tables.len(), 1);
+    }
+
+    #[test]
+    fn column_repair_keeps_native_only_read_only_and_repeated_occurrences() {
+        let (mut table, mut elements) = column_list();
+        table.cells[3][0] = "left2".to_owned();
+        table.cells[4][0] = "nativeonly".to_owned();
+        elements[0].text = elements[0].text.replace("left4", "readonly");
+        let mut doc = InternalDocument::new("pdf");
+        doc.elements = elements;
+        doc.tables = vec![table];
+
+        let withheld = print_tables(&mut doc, &reads(&[1]));
+
+        assert!(withheld.contains(&0));
+        let words: Vec<_> = doc.elements[0].text.split_whitespace().collect();
+        assert_eq!(words.iter().filter(|&&word| word == "left2").count(), 2);
+        assert_eq!(words.iter().filter(|&&word| word == "nativeonly").count(), 1);
+        assert_eq!(words.iter().filter(|&&word| word == "readonly").count(), 1);
+        assert_eq!(doc.elements.len(), 3);
+    }
+
+    #[test]
+    fn a_row_read_still_prints_the_table_and_keeps_repeated_rows() {
+        let (mut table, _) = column_list();
+        table.cells[1] = table.cells[0].clone();
+        let mut doc = InternalDocument::new("pdf");
+        for (index, row) in table.cells.iter().enumerate() {
+            let mut element = InternalElement::text(ElementKind::Paragraph, row.join(" "), 0).with_page(1);
+            let y0 = (index * 6) as f64;
+            element.bbox = Some(BoundingBox {
+                x0: 0.0,
+                x1: 100.0,
+                y0,
+                y1: y0 + 5.0,
+            });
+            element.source = Some(ElementSource::Ocr);
+            doc.push_element(element);
+        }
+        doc.tables = vec![table];
+
+        let withheld = print_tables(&mut doc, &reads(&[1]));
+
+        assert!(!withheld.contains(&0));
+        assert_eq!(printed(&doc), ["table 0 on 1"]);
+        assert_eq!(doc.tables[0].cells[0], doc.tables[0].cells[1]);
+        assert_eq!(doc.tables[0].cells.len(), 16);
+    }
+
+    #[test]
+    fn column_blocks_do_not_hide_a_table_with_most_of_its_text_missing() {
+        let (mut table, elements) = column_list();
+        for (index, row) in table.cells.iter_mut().enumerate() {
+            row.push(format!("missing{index}"));
+            row.push(format!("another{index}"));
+            row.push(format!("value{index}"));
+        }
+        assert!(column_bands(&table, &elements).is_none());
+    }
+
+    #[test]
+    fn column_repair_preserves_existing_text_offsets() {
+        let (mut table, mut elements) = column_list();
+        table.cells[4][0] = "nativeonly".to_owned();
+        elements[0].annotations.push(crate::types::TextAnnotation {
+            start: 0,
+            end: 5,
+            kind: crate::types::AnnotationKind::Bold,
+        });
+        assert!(repair_read_columns(&table, &elements).is_none());
     }
 
     #[test]
