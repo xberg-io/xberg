@@ -494,7 +494,13 @@ fn with_orientation_acceleration<T>(
 /// `"table-{index + 1}"` — never derived from randomness or wall-clock time,
 /// so the same input always produces the same id. See
 /// `crate::types::Table::table_id` for the shared scheme doc.
-fn convert_ocr_table(index: usize, table: crate::types::OcrTable) -> crate::types::Table {
+///
+/// `reads` holds the read behind each table of the call, by index. ~keep
+fn convert_ocr_table(
+    index: usize,
+    table: crate::types::OcrTable,
+    reads: &mut [Option<crate::types::OcrTableRead>],
+) -> crate::types::Table {
     let bounding_box = table.bounding_box.map(|bbox| crate::types::BoundingBox {
         x0: bbox.left as f64,
         y0: bbox.top as f64,
@@ -511,6 +517,7 @@ fn convert_ocr_table(index: usize, table: crate::types::OcrTable) -> crate::type
         cell_styles: Vec::new(),
         has_header: true,
         cell_annotations: Vec::new(),
+        ocr_read: crate::types::TableOcrRead(reads.get_mut(index).and_then(Option::take).map(Arc::new)),
     }
 }
 
@@ -805,6 +812,7 @@ impl TesseractBackend {
             source: Some(Box::new(e)),
         })?;
         normalize_vertical_cjk_result(&mut ocr_result, &tess_config.language, &tess_config.output_format);
+        let mut table_reads = super::table_reads::of(&ocr_result);
 
         let resolved_language = ocr_result
             .metadata
@@ -874,7 +882,7 @@ impl TesseractBackend {
                 .tables
                 .into_iter()
                 .enumerate()
-                .map(|(index, t)| std::sync::Arc::new(convert_ocr_table(index, t)))
+                .map(|(index, t)| std::sync::Arc::new(convert_ocr_table(index, t, &mut table_reads)))
                 .collect(),
             ocr_elements: ocr_elements.unwrap_or_default(),
             ocr_internal_document: ocr_result.internal_document,
@@ -952,6 +960,7 @@ impl OcrBackend for TesseractBackend {
             source: Some(Box::new(e)),
         })?;
         normalize_vertical_cjk_result(&mut ocr_result, &tess_config.language, &tess_config.output_format);
+        let mut table_reads = super::table_reads::of(&ocr_result);
 
         let resolved_language = ocr_result
             .metadata
@@ -1000,7 +1009,7 @@ impl OcrBackend for TesseractBackend {
                 .tables
                 .into_iter()
                 .enumerate()
-                .map(|(index, t)| std::sync::Arc::new(convert_ocr_table(index, t)))
+                .map(|(index, t)| std::sync::Arc::new(convert_ocr_table(index, t, &mut table_reads)))
                 .collect(),
             ocr_elements: ocr_elements.unwrap_or_default(),
             ocr_internal_document: ocr_result.internal_document,
@@ -1213,7 +1222,7 @@ const WORD_ITERATOR_SKIPPED_COUNT_METADATA_KEY: &str = "word_iterator_skipped_co
 const AUTO_ROTATE_UNAVAILABLE_METADATA_KEY: &str = "auto_rotate_unavailable";
 
 /// Metadata key carrying the exact number of hOCR lines the dictionary filter judged noise. ~keep
-const DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY: &str = "dictionary_filtered_line_count";
+pub(super) const DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY: &str = "dictionary_filtered_line_count";
 
 /// Metadata key carrying how many of those judged lines stayed because they hold a numeral. ~keep
 const DICTIONARY_KEPT_NUMERAL_LINE_COUNT_METADATA_KEY: &str = "dictionary_kept_numeral_line_count";
@@ -2210,8 +2219,8 @@ mod tests {
             bounding_box: None,
         };
 
-        let converted_first = convert_ocr_table(0, first);
-        let converted_second = convert_ocr_table(1, second);
+        let converted_first = convert_ocr_table(0, first, &mut []);
+        let converted_second = convert_ocr_table(1, second, &mut []);
 
         assert_eq!(converted_first.table_id.as_deref(), Some("table-1"));
         assert_eq!(
@@ -2805,6 +2814,40 @@ mod tests {
         );
     }
 
+    /// Both entries of the backend hand the read behind a table on with the table.
+    #[cfg(all(
+        feature = "ocr-tesseract-bundled-eng",
+        feature = "quality",
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    #[tokio::test]
+    async fn each_entry_hands_the_read_behind_a_table_on_with_the_table() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ocr/gh1785_shaded_rows.png");
+        let config = OcrConfig {
+            tesseract_config: Some(crate::types::TesseractConfig {
+                enable_table_detection: true,
+                ..Default::default()
+            }),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
+            ..Default::default()
+        };
+        let backend = TesseractBackend::new();
+        let by_path = backend.process_image_file(&path, &config).await.unwrap();
+        let by_bytes = backend
+            .process_image(&std::fs::read(&path).unwrap(), &config)
+            .await
+            .unwrap();
+        for document in [by_path, by_bytes] {
+            assert!(!document.tables.is_empty(), "the page must have a table");
+            for table in &document.tables {
+                let read = table.ocr_read.0.as_ref().expect("the table must carry its read");
+                assert!(!read.inside.is_empty());
+            }
+        }
+    }
+
     /// The file-path entry of the backend reads a page with one line kept for its numeral and one
     /// removed. The removed line is reported and neither line count reaches the public metadata. The
     /// test needs the bundled English data, as the byte-path integration test does.
@@ -3318,6 +3361,7 @@ mod probe_tests {
                 page_number: 1,
                 bounding_box: None,
             },
+            &mut [],
         );
         assert!(table.has_header);
     }
