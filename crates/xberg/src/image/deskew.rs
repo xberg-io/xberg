@@ -74,6 +74,10 @@ pub(crate) enum PaddleDeskewFailure {
 }
 
 /// Apply Paddle's deskew only when its scratch and output fit alongside the live rasters.
+///
+/// The byte limit controls admission. Grayscale sampling and full-raster rotation use infallible
+/// allocation, so exhaustion in those allocations follows Rust's allocator behavior. Allocation
+/// failures for ink points and channel scratch are reported to the caller.
 #[cfg(paddle_ocr)]
 pub(crate) fn deskew_paddle_page(
     enabled: bool,
