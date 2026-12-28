@@ -6,6 +6,7 @@
 //! gaps. Isolated labels and straight-to-bent runs retain the ordinary path.
 
 use super::{SpanKey, TextExtractor, TextSpan};
+use crate::geometry::Rect;
 use crate::layout::TextStyles;
 
 const MIN_GLYPHS: usize = 24;
@@ -135,6 +136,7 @@ fn recover_line(run: &[TextSpan]) -> Option<TextSpan> {
     line.inferred_space_offsets.clear();
     line.ink_extent = None;
     line.ligature_glyph = false;
+    let mut geometry = Vec::with_capacity(run.len() + gaps);
     let mut styles: Option<TextStyles> = None;
     let mut style_valid = run.iter().all(|s| s.style.is_some());
     let mut chars = 0;
@@ -145,7 +147,12 @@ fn recover_line(run: &[TextSpan]) -> Option<TextSpan> {
             let previous = &run[i - 1];
             let x = (previous.bbox.x + glyph.bbox.x) * 0.5;
             line.char_x_offsets.push(x);
-            line.char_widths.push((glyph.bbox.x - x).max(0.0));
+            let width = (glyph.bbox.x - x).max(0.0);
+            line.char_widths.push(width);
+            geometry.push((
+                Rect::new(x, (previous.bbox.y + glyph.bbox.y) * 0.5, width, fs),
+                (previous.rotation_degrees + glyph.rotation_degrees) * 0.5,
+            ));
             if let Some(style) = styles.as_mut() {
                 style.grow(chars, 1);
             }
@@ -154,6 +161,7 @@ fn recover_line(run: &[TextSpan]) -> Option<TextSpan> {
         line.text.push_str(&glyph.text);
         line.char_x_offsets.push(glyph.bbox.x);
         line.char_widths.push(glyph.bbox.width);
+        geometry.push((glyph.bbox, glyph.rotation_degrees));
         if style_valid {
             let next = glyph.style.as_ref().and_then(|s| s.slice(0, 1));
             match (styles.as_mut(), next) {
@@ -164,6 +172,7 @@ fn recover_line(run: &[TextSpan]) -> Option<TextSpan> {
         }
         chars += 1;
     }
+    line.glyph_geometry = Some(geometry);
     line.style = if style_valid { styles } else { None };
     Some(line)
 }

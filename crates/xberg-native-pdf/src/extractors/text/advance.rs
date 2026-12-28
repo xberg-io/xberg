@@ -745,6 +745,7 @@ impl<'doc> TextExtractor<'doc> {
             // advance matching `space_height`, so `to_chars_vertical` rebuilds
             // the same vertical box instead of a full-em glyph. ~keep
             char_widths: vec![if wmode == 0 { space_width } else { -space_height }],
+            glyph_geometry: None,
             char_x_offsets: Vec::new(),
             heading_level: None,
             rotation_degrees: snap_run_rotation(&state.text_matrix.multiply(&state.ctm)),
@@ -1163,6 +1164,7 @@ impl<'doc> TextExtractor<'doc> {
                 primary_detected: false,
                 artifact_type: self.current_artifact_type(),
                 char_widths,
+                glyph_geometry: None,
                 char_x_offsets: Vec::new(),
                 heading_level: None,
                 rotation_degrees: buffer.rotation_degrees,

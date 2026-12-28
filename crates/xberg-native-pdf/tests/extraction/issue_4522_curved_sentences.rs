@@ -126,3 +126,40 @@ fn issue_4522_single_curved_word_with_exact_pen_control() {
     let text = extract(pdf(&ops, "Courier"));
     assert_eq!(text.trim(), "HILLTOP", "{text:?}");
 }
+
+#[test]
+fn issue_4522_curved_span_keeps_original_glyph_frames() {
+    let doc = PdfDocument::from_bytes(concentric_sentences()).expect("parse synthetic PDF");
+    let raw = doc.extract_chars(0).expect("extract original glyphs");
+    let spans = doc.extract_spans(0).expect("extract recovered spans");
+    for sentence in SENTENCES {
+        let span = spans.iter().find(|span| span.text == sentence).expect("recovered sentence");
+        let glyphs: Vec<_> = span.to_chars().into_iter().filter(|glyph| !glyph.char.is_whitespace()).collect();
+        assert_eq!(glyphs.len(), sentence.chars().filter(|c| !c.is_whitespace()).count());
+        for glyph in &glyphs {
+            // The raw character API exposes the original text-matrix origin
+            // and angle. Match by character and x before checking y and angle.
+            let original = raw
+                .iter()
+                .filter(|original| original.char == glyph.char && (original.origin_x - glyph.origin_x).abs() < 0.05)
+                .min_by(|a, b| {
+                    (a.origin_y - glyph.origin_y)
+                        .abs()
+                        .total_cmp(&(b.origin_y - glyph.origin_y).abs())
+                })
+                .expect("original glyph at recovered x");
+            assert!((original.origin_y - glyph.origin_y).abs() < 0.05, "{glyph:?} vs {original:?}");
+            // Span extraction snaps angles within five degrees of horizontal;
+            // the raw character API retains the text matrix's exact angle.
+            let expected_angle = if original.rotation_degrees.abs() <= 5.0 {
+                0.0
+            } else {
+                original.rotation_degrees
+            };
+            assert!((expected_angle - glyph.rotation_degrees).abs() < 0.1, "{glyph:?} vs {original:?}");
+        }
+        let first = glyphs.first().expect("nonempty sentence");
+        let last = glyphs.last().expect("nonempty sentence");
+        assert!((first.rotation_degrees - last.rotation_degrees).abs() > 20.0);
+    }
+}

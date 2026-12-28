@@ -150,6 +150,13 @@ impl PdfDocument {
     ) {
         let rel = crate::geometry::Rect::new(s.bbox.x - llx, s.bbox.y - lly, s.bbox.width, s.bbox.height);
         let m = Self::rotate_span_bbox(rel, rot, w, h);
+        if let Some(geometry) = s.glyph_geometry.as_mut() {
+            for (bbox, _) in geometry {
+                let relative = crate::geometry::Rect::new(bbox.x - llx, bbox.y - lly, bbox.width, bbox.height);
+                let mapped = Self::rotate_span_bbox(relative, rot, w, h);
+                *bbox = crate::geometry::Rect::new(llx + mapped.x, lly + mapped.y, mapped.width, mapped.height);
+            }
+        }
         s.bbox.x = llx + m.x;
         s.bbox.y = lly + m.y;
         s.bbox.width = m.width;
