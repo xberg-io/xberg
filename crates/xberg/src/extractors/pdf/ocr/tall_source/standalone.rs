@@ -8,9 +8,9 @@ use super::super::pipeline::ocr_config_with_page_rotation_hint;
 use super::super::tall_geometry::{StripLimits, plan_strips};
 use super::policy::standalone_unsupported_reason;
 use super::{
-    FIXED_WORK_BYTES, MAX_SOURCE_PIXELS, MAX_STRIPS, MAX_TILE_SIDE, RecognitionQuality, Source, TILE_BYTES_PER_PIXEL,
-    TextAccumulator, apply_recovery, certified_strip_lines, dictionary_ratio_is_diagnostic,
-    should_replace_with_source_evidence,
+    FIXED_WORK_BYTES, MAX_SOURCE_PIXELS, MAX_STRIPS, MAX_TILE_SIDE, RecognitionQuality, Source, StripReader,
+    TILE_BYTES_PER_PIXEL, TextAccumulator, apply_recovery, certified_strip_lines_in_frame,
+    dictionary_ratio_is_diagnostic, should_replace_with_source_evidence,
 };
 use crate::core::config::{ExtractionConfig, OcrConfig};
 use crate::ocr_receipt::processed_sides;
@@ -119,7 +119,7 @@ pub(crate) async fn try_replace_standalone(
         &source,
         &rows,
         &ink_rows,
-        backend,
+        StripReader::new(backend, config.plugins()),
         &mut strip_config,
         cancelled,
         warnings,
@@ -272,7 +272,7 @@ async fn read_strips(
     source: &Source,
     rows: &[Range<u32>],
     ink_rows: &[Range<u32>],
-    backend: &Arc<dyn OcrBackend>,
+    reader: StripReader<'_>,
     strip_config: &mut OcrConfig,
     cancelled: impl Fn() -> bool,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
@@ -292,7 +292,7 @@ async fn read_strips(
         if !strip_config.admit_optional_read() {
             return Ok(None);
         }
-        let result = match backend.process_image_owned(bytes::Bytes::from(png), strip_config).await {
+        let result = match reader.read(png, strip_config).await {
             Ok(result) => result,
             Err(error @ crate::XbergError::Cancelled) => return Err(error),
             Err(error) => {
@@ -303,10 +303,10 @@ async fn read_strips(
         if cancelled() {
             return Err(crate::XbergError::Cancelled);
         }
-        if !certified_strip_lines(&result, source.width, rows, ink_rows) {
+        if !certified_strip_lines_in_frame(&result.document, result.processed_size, source.width, rows, ink_rows) {
             return Ok(None);
         }
-        if !output.add(result) {
+        if !output.add(result.document) {
             return Ok(None);
         }
     }
