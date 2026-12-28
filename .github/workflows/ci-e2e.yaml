@@ -15,6 +15,7 @@ on:
       - "mise-tasks/**"
       - "pnpm-workspace.yaml"
       - "scripts/ci/wasm/**"
+      - "scripts/ci/report-csharp-binding-coverage.py"
       - "scripts/ci/install-system-deps/**"
       - ".github/actions/install-system-deps/**"
       - ".github/workflows/ci-e2e.yaml"
@@ -463,6 +464,7 @@ jobs:
           nohup bash -c 'while true; do { date -u +%FT%TZ; free -m; ps -eo pid,rss,etime,args --sort=-rss | head -8 | cut -c1-200; echo; } >> /tmp/kotlin-diag/sample.log; sleep 15; done' >/dev/null 2>&1 &
 
       - name: Run e2e tests
+        id: run-e2e
         if: matrix.lang != 'swift'
         run: |
           if [ "${{ matrix.lang }}" = "kotlin-android" ]; then
@@ -483,6 +485,19 @@ jobs:
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+          XBERG_CSHARP_COVERAGE: ${{ matrix.lang == 'csharp' && '1' || '' }}
+
+      - name: Report C# managed binding coverage
+        if: ${{ !cancelled() && matrix.lang == 'csharp' && steps.run-e2e.outcome == 'success' }}
+        run: python3 scripts/ci/report-csharp-binding-coverage.py e2e/csharp/TestResults
+
+      - name: Upload C# managed binding coverage
+        if: ${{ success() && matrix.lang == 'csharp' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: csharp-binding-coverage
+          path: e2e/csharp/TestResults/**/*.cobertura.xml
+          if-no-files-found: error
 
       # Both use the binding the e2e task has just built. ~keep
       - name: Run Node binding tests
