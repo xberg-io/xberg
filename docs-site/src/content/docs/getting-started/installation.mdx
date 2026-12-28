@@ -682,10 +682,22 @@ Build the FFI library from source:
 cargo build --release -p xberg-ffi
 ```
 
-This produces `libxberg_ffi.a` and a header at `crates/xberg-ffi/xberg.h`. Link into your project:
+The build produces the FFI libraries and uses the header at `crates/xberg-ffi/include/xberg.h`.
+For dynamic linking on Linux, stage the runtime name next to the library before running your
+program. For the default Cargo output directory:
+
+```bash
+bash scripts/ci/stage-ffi-soname.sh --artifact target/release/libxberg_ffi.so crates/xberg-ffi/include/xberg.h
+```
+
+Put the shared library directory on the runtime library search path. With a custom target
+directory, profile, or cross target, pass the actual shared library path from Cargo's
+`compiler-artifact` output.
+
+Link into your project:
 
 ```makefile
-HEADER_DIR = path/to/crates/xberg-ffi
+HEADER_DIR = path/to/crates/xberg-ffi/include
 LIBDIR     = path/to/target/release
 
 CFLAGS  = -Wall -Wextra -I$(HEADER_DIR)
@@ -723,7 +735,7 @@ Swift Package Manager from `swift-tools-version: 6.2` upward. `Package.swift` de
 
 ### Zig
 
-Requires Zig 0.17.0 or higher (declared via `minimum_zig_version` in `build.zig.zon`). The Zig binding consumes the C FFI surface from `xberg-ffi` via `linkSystemLibrary`; the build expects the consumer to provide a search path to the prebuilt `libxberg_ffi` and the C header `xberg.h`. The `zig fetch` command above pins the source archive in `build.zig.zon`; wire it into `build.zig` via `b.dependency("xberg", ...)`.
+Requires Zig 0.17.0 or higher (declared via `minimum_zig_version` in `build.zig.zon`). The Zig binding consumes the C FFI surface from `xberg-ffi` via `linkSystemLibrary`; the build expects the consumer to provide a search path to the prebuilt `libxberg_ffi` and the C header `xberg.h`. The `zig fetch` command above pins the source archive in `build.zig.zon`; wire it into `build.zig` via `b.dependency("xberg", ...)`. For a source-built Linux library, stage its runtime name using the [C / C++ instructions](#c-c).
 
 ---
 

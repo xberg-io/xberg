@@ -189,6 +189,7 @@ pub unsafe extern "C" fn xberg_hidden(data: *const u8, len: usize) -> *mut u8 {
         for attribute in (
             '#[export_name = "xberg_renamed"]',
             '#[unsafe(export_name = "xberg_renamed")]',
+            '#[unsafe ( export_name = "xberg_renamed" )]',
         ):
             with self.subTest(attribute=attribute):
                 renamed = source.replace("#[unsafe(no_mangle)]", attribute)
@@ -205,6 +206,32 @@ pub unsafe extern "C" fn xberg_hidden(data: *const u8, len: usize) -> *mut u8 {
                     ),
                     [],
                 )
+
+    def test_should_recognize_spaced_unsafe_attributes_and_guards(self):
+        cbindgen = {"export": {"exclude": ["xberg_hidden"]}}
+        source = '#[cfg(feature = "pdf")]\n#[unsafe(no_mangle)]\npub extern "C" fn xberg_hidden() -> u32 { 0 }'
+        baseline = read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=source)
+        spaced = source.replace("unsafe(no_mangle)", "unsafe ( no_mangle )")
+        self.assertEqual(
+            incompatible_changes(baseline, read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=spaced)),
+            [],
+        )
+        renamed = spaced.replace("unsafe ( no_mangle )", 'unsafe ( export_name = "xberg_renamed" )')
+        current = read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=renamed)
+        self.assertIn("xberg_renamed", current.excluded_functions)
+        self.assertEqual(
+            incompatible_changes(baseline, current),
+            ["header-excluded function removed or signature/guard changed: xberg_hidden"],
+        )
+        conditional = spaced.replace(
+            "#[unsafe ( no_mangle )]",
+            '#[cfg_attr(feature = "pdf", unsafe ( export_name = "xberg_renamed" ))]\n#[unsafe ( no_mangle )]',
+        )
+        with self.assertRaisesRegex(ValueError, "conditional excluded Rust export name"):
+            read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=conditional)
+        malformed = spaced.replace("no_mangle", 'export_name = concat!("xberg_", "renamed")')
+        with self.assertRaisesRegex(ValueError, "unrecognized excluded Rust export name"):
+            read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=malformed)
 
     def test_should_reject_conditional_excluded_export_names(self):
         source = (

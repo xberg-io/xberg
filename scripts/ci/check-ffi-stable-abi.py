@@ -41,7 +41,7 @@ ERROR_ALIASES = re.compile(
 RUST_ATTRIBUTE = r"#\[(?:[^\[\]]|\[[^\[\]]*\])*\]"
 RUST_PREFIX_TOKEN = re.compile(rf"(?P<attribute>{RUST_ATTRIBUTE})|\s+")
 RUST_EXPORT_NAME = re.compile(
-    r'#\[\s*(?:unsafe\(\s*export_name\s*=\s*"([a-zA-Z_]\w*)"\s*\)|export_name\s*=\s*"([a-zA-Z_]\w*)")\s*\]'
+    r'#\[\s*(?:unsafe\s*\(\s*export_name\s*=\s*"([a-zA-Z_]\w*)"\s*\)|export_name\s*=\s*"([a-zA-Z_]\w*)")\s*\]'
 )
 RUST_RAW_STRING = re.compile(r'(?:br|cr|r)(#*)"')
 RUST_CHAR = re.compile(r"'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'")
@@ -201,7 +201,7 @@ def excluded_exports(cbindgen: dict, source: str, additional: tuple[str, ...] = 
             explicit = RUST_EXPORT_NAME.fullmatch(attr)
             if explicit:
                 export_names.append(explicit[1] or explicit[2])
-            elif re.match(r"#\[\s*(?:unsafe\(\s*)?export_name\b", attr):
+            elif re.match(r"#\[\s*(?:unsafe\s*\(\s*)?export_name\b", attr):
                 raise ValueError(f"unrecognized excluded Rust export name: {name}")
             elif re.match(r"#\[\s*cfg_attr\s*\(", attr) and re.search(r"\b(?:export_name|no_mangle)\b", attr):
                 # Conditional symbol naming requires evaluating the target cfg.
@@ -210,7 +210,7 @@ def excluded_exports(cbindgen: dict, source: str, additional: tuple[str, ...] = 
         if len(export_names) > 1:
             raise ValueError(f"duplicate excluded Rust export name: {name}")
         no_mangle = any(
-            re.fullmatch(r"#\[\s*(?:unsafe\(\s*no_mangle\s*\)|no_mangle)\s*\]", attr) for attr in attributes
+            re.fullmatch(r"#\[\s*(?:unsafe\s*\(\s*no_mangle\s*\)|no_mangle)\s*\]", attr) for attr in attributes
         )
         if not no_mangle and not export_names:
             continue

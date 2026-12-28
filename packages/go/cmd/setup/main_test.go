@@ -100,10 +100,16 @@ func TestLinuxPublicationWritersSerialize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() {
+		if release != nil {
+			_ = release()
+		}
+	}()
+	blocked := make(chan struct{})
 	acquired := make(chan func() error, 1)
 	failed := make(chan error, 1)
 	go func() {
-		release, err := lockLinuxPublication(dest)
+		release, err := lockLinuxPublicationWithWait(dest, func() { close(blocked) })
 		if err != nil {
 			failed <- err
 			return
@@ -111,18 +117,26 @@ func TestLinuxPublicationWritersSerialize(t *testing.T) {
 		acquired <- release
 	}()
 	select {
+	case <-blocked:
+		// The second writer has actually attempted and failed to acquire.
 	case second := <-acquired:
 		_ = second()
-		_ = release()
 		t.Fatal("second writer acquired the lock before the first released it")
 	case err := <-failed:
-		_ = release()
 		t.Fatal(err)
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(5 * time.Second):
+		t.Fatal("second writer did not attempt the lock")
+	}
+	select {
+	case second := <-acquired:
+		_ = second()
+		t.Fatal("second writer acquired the lock while the first held it")
+	default:
 	}
 	if err := release(); err != nil {
 		t.Fatal(err)
 	}
+	release = nil
 	select {
 	case second := <-acquired:
 		if err := second(); err != nil {
@@ -132,6 +146,41 @@ func TestLinuxPublicationWritersSerialize(t *testing.T) {
 		t.Fatal(err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("second writer did not acquire the released lock")
+	}
+}
+
+func TestLinuxPublicationLockProcessExitHelper(t *testing.T) {
+	dest := os.Getenv("XBERG_TEST_PUBLICATION_LOCK_EXIT")
+	if dest == "" {
+		return
+	}
+	release, err := lockLinuxPublication(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	// os.Exit skips deferred calls. The OS must close the lock.
+	os.Exit(0)
+}
+
+func TestLinuxPublicationLockReleasedOnProcessExit(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux publication contract")
+	}
+	dest := t.TempDir()
+	child := exec.Command(os.Args[0], "-test.run=^TestLinuxPublicationLockProcessExitHelper$")
+	child.Env = append(os.Environ(), "XBERG_TEST_PUBLICATION_LOCK_EXIT="+dest)
+	if output, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("lock holder failed: %v: %s", err, output)
+	}
+	release, err := lockLinuxPublicationWithWait(dest, func() {
+		t.Fatal("lock remained held after the writer exited")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
 	}
 }
 

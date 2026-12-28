@@ -43,7 +43,6 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
-	"time"
 )
 
 const (
@@ -422,28 +421,6 @@ func stageLinuxDynamic(dest string, populate func(string) error) (err error) {
 		return errors.Join(publishErr, fmt.Errorf("restore native cache; remaining backups in %s: %w", backup, rollbackErr))
 	}
 	return publishErr
-}
-
-// Serialize writers through backup, publication and any rollback. Directory
-// creation is atomic on the destination filesystem, including for separate
-// setup processes. A crashed writer can leave a lock behind. Never steal it:
-// after confirming no setup process is active, remove the lock manually.
-func lockLinuxPublication(dest string) (func() error, error) {
-	lock := filepath.Join(dest, ".xberg-publish-lock")
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		err := os.Mkdir(lock, 0o700)
-		if err == nil {
-			return func() error { return os.Remove(lock) }, nil
-		}
-		if !os.IsExist(err) {
-			return nil, fmt.Errorf("acquire native publication lock %s: %w", lock, err)
-		}
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("timed out waiting for native publication lock %s; remove it only if no setup process is active", lock)
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
 }
 
 // Back up the entire set before replacing live entries, then publish the linker

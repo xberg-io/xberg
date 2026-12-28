@@ -76,6 +76,7 @@ user_owned = [
   "packages/elixir/lib/xberg/extract_input.ex",
   # Keep the Linux cache fix until the pinned Alef includes Alef #1308. ~keep
   "packages/go/cmd/setup/main.go",
+  "packages/go/cmd/setup/publication_lock_*.go",
   "packages/kotlin-android/gradle/wrapper/gradle-wrapper.properties",
   "packages/kotlin-android/src/test/kotlin/io/xberg/XbergScaffoldTest.kt",
   "packages/zig/test/xberg_test.zig",
@@ -3279,14 +3280,11 @@ e2e = "cd e2e/dart && for dir in docx html json pdf text xlsx images; do test -L
 
 [crates.test.zig]
 precondition = "command -v zig >/dev/null 2>&1"
-before = "bash scripts/e2e/build-mock-server.sh && cargo build --release -p xberg-ffi"
-command = "cd packages/zig && zig build test -Dffi_path=$PWD/../../target/release -Dffi_include_path=$PWD/../../crates/xberg-ffi/include"
-# Fixture dirs are symlinked in, as the dart leg does: the generated zig tests open
-# fixtures by a path relative to e2e/zig ("html/html.html"), so without these the
-# batch tests die with error.FileNotFound. ~keep
-# The wrapper owns the mock server's stdin FIFO and process lifetime; spawning it while
-# evaluating build.zig can leave the listener unavailable before run steps execute. ~keep
-e2e = "bash scripts/e2e/run-with-mock-server.sh bash -c 'cd e2e/zig && for dir in docx html json pdf text xlsx images; do test -L $dir || ln -sf ../../test_documents/$dir $dir; done && zig build test -Dffi_path=$PWD/../../target/release -Dffi_include_path=$PWD/../../crates/xberg-ffi/include'"
+before = "bash scripts/e2e/build-mock-server.sh"
+command = "bash scripts/e2e/run-zig-tests.sh package"
+# The wrapper stages the Linux SONAME in Cargo's reported artifact directory and
+# owns the generated suite's fixture links and mock server lifetime. ~keep
+e2e = "bash scripts/e2e/run-zig-tests.sh e2e"
 
 [crates.publish]
 core_crate = "crates/xberg"

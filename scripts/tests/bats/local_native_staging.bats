@@ -4,8 +4,12 @@ setup() {
 	bats_load_library xberg-bats
 	xberg_setup
 	REPOSITORY_ROOT="$(cd "$BATS_TEST_DIRNAME/../../.." && pwd -P)"
-	mkdir -p "$XBERG_WORK/scripts" "$XBERG_WORK/target/release"
+	mkdir -p "$XBERG_WORK/scripts/ci" "$XBERG_WORK/target/release" "$XBERG_WORK/crates/xberg-ffi/include"
 	cp "$REPOSITORY_ROOT/scripts/stage_csharp_native_local.sh" "$REPOSITORY_ROOT/scripts/stage_go_native_local.sh" "$XBERG_WORK/scripts/"
+	cp "$REPOSITORY_ROOT/scripts/ci/stage-ffi-soname.sh" "$XBERG_WORK/scripts/ci/"
+	printf '#define XBERG_ABI_VERSION 1\n' >"$XBERG_WORK/crates/xberg-ffi/include/xberg.h"
+	xberg_stub readelf '[[ "$1" == -d && "${2##*/}" == libxberg_ffi.so && -s "$2" ]] || exit 98' \
+		'printf "0x000000000000000e (SONAME) Library soname: [%s]\n" "${STAGING_SONAME:-libxberg_ffi.so.1}"'
 	export STAGING_SYSTEM=Linux STAGING_ARCH=x86_64
 	xberg_stub uname 'case "$1" in -s) printf "%s\n" "$STAGING_SYSTEM" ;; -m) printf "%s\n" "$STAGING_ARCH" ;; *) exit 97 ;; esac'
 }
@@ -27,10 +31,41 @@ assert_staging() {
 	run bash "$XBERG_WORK/scripts/stage_go_native_local.sh"
 	xberg_assert_status 0
 	xberg_assert_file "$go_file" "$payload go"
+	if [[ "$system" == Linux ]]; then
+		local alias="$go_file.1"
+		[ "$(readlink "$alias")" = "$filename" ]
+		xberg_assert_file "$alias" "$payload go"
+	fi
 }
 
 @test "local native staging should preserve Linux x64 artifacts in both package layouts" {
 	assert_staging Linux x86_64 libxberg_ffi.so linux-x64 linux-x86_64
+}
+
+@test "local Go staging rejects a Linux library whose SONAME disagrees with the header" {
+	export STAGING_SONAME=libxberg_ffi.so.2
+	printf 'native fixture\n' >"$XBERG_WORK/target/release/libxberg_ffi.so"
+	run bash "$XBERG_WORK/scripts/stage_go_native_local.sh"
+	xberg_assert_status 1
+	xberg_assert_output_contains 'Expected FFI SONAME libxberg_ffi.so.1, found libxberg_ffi.so.2'
+	[ ! -L "$XBERG_WORK/packages/go/.lib/linux-x86_64/libxberg_ffi.so.1" ]
+}
+
+@test "Zig package tests use the shared library directory reported by Cargo" {
+	mkdir -p "$XBERG_WORK/scripts/e2e" "$XBERG_WORK/packages/zig" "$XBERG_WORK/build products/custom"
+	cp "$REPOSITORY_ROOT/scripts/e2e/run-zig-tests.sh" "$XBERG_WORK/scripts/e2e/"
+	export ZIG_FFI_DIR="$XBERG_WORK/build products/custom"
+	printf 'shared library fixture\n' >"$ZIG_FFI_DIR/libxberg_ffi.so"
+	export ZIG_CARGO_MESSAGE
+	ZIG_CARGO_MESSAGE="$(python3 -c 'import json, sys; print(json.dumps({"reason":"compiler-artifact","target":{"name":"xberg_ffi","crate_types":["cdylib"]},"filenames":[sys.argv[1]]}))' "$ZIG_FFI_DIR/libxberg_ffi.so")"
+	xberg_stub cargo '[[ "$*" == "build --release -p xberg-ffi --message-format=json-render-diagnostics" ]] || exit 98' \
+		'printf "%s\n" "$ZIG_CARGO_MESSAGE"'
+	xberg_stub zig '[[ "$PWD" == "$XBERG_WORK/packages/zig" && "$1" == build && "$2" == test ]] || exit 98' \
+		'[[ "$3" == "-Dffi_path=$ZIG_FFI_DIR" && "$4" == "-Dffi_include_path=$XBERG_WORK/crates/xberg-ffi/include" ]] || exit 98' \
+		'[[ "${LD_LIBRARY_PATH%%:*}" == "$ZIG_FFI_DIR" && -f "$ZIG_FFI_DIR/libxberg_ffi.so.1" ]] || exit 98'
+	run bash "$XBERG_WORK/scripts/e2e/run-zig-tests.sh" package
+	xberg_assert_status 0
+	[ "$(readlink "$ZIG_FFI_DIR/libxberg_ffi.so.1")" = libxberg_ffi.so ]
 }
 
 @test "local native staging should normalize both Linux ARM architecture names" {
