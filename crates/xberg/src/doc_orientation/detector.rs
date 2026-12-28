@@ -50,6 +50,12 @@ const ORIENTATION_LABELS: [u32; 4] = [0, 90, 180, 270];
 /// Uniform baseline is 25%. A threshold of 0.35 provides good discrimination.
 pub const MIN_CONFIDENCE: f32 = 0.35;
 
+#[derive(Debug)]
+pub(crate) enum OrientationDetectionError {
+    Budget(XbergError),
+    Backend(XbergError),
+}
+
 /// Where a [`DocOrientationDetector`] resolves its ONNX model weights from.
 ///
 /// `CacheDir` downloads (and verifies) the model from Hugging Face Hub via
@@ -266,23 +272,26 @@ impl DocOrientationDetector {
     /// Thread-safe: can be called concurrently from multiple pages.
     pub(crate) fn detect(&self, image: &RgbImage) -> Result<OrientationResult> {
         self.detect_with_security_limits(image, &crate::extractors::security::SecurityLimits::default())
+            .map_err(|error| match error {
+                OrientationDetectionError::Budget(error) | OrientationDetectionError::Backend(error) => error,
+            })
     }
 
     pub(crate) fn detect_with_security_limits(
         &self,
         image: &RgbImage,
         security_limits: &crate::extractors::security::SecurityLimits,
-    ) -> Result<OrientationResult> {
-        validate_orientation_peak(image, security_limits)?;
-        let session = self.get_or_init_session()?;
-        let [center, start, end] = preprocess_crops(image)?;
-        let mut best_result = infer_orientation(session, &center)?;
+    ) -> std::result::Result<OrientationResult, OrientationDetectionError> {
+        validate_orientation_peak(image, security_limits).map_err(OrientationDetectionError::Budget)?;
+        let session = self.get_or_init_session().map_err(OrientationDetectionError::Backend)?;
+        let [center, start, end] = preprocess_crops(image).map_err(OrientationDetectionError::Backend)?;
+        let mut best_result = infer_orientation(session, &center).map_err(OrientationDetectionError::Backend)?;
         if best_result.confidence >= MIN_CONFIDENCE {
             return Ok(best_result);
         }
 
         for edge_crop in [&start, &end] {
-            let result = infer_orientation(session, edge_crop)?;
+            let result = infer_orientation(session, edge_crop).map_err(OrientationDetectionError::Backend)?;
             if result.confidence > best_result.confidence {
                 best_result = result;
             }
@@ -733,6 +742,20 @@ mod tests {
             .expect_err("resize-short expansion must be bounded before allocation");
 
         assert!(matches!(error, XbergError::Validation { .. }));
+    }
+
+    #[test]
+    fn orientation_budget_is_classified_before_loading_the_model() {
+        let detector = DocOrientationDetector::from_bytes(Vec::new(), None);
+        let image = RgbImage::new(3, 2);
+        let limits = crate::extractors::security::SecurityLimits {
+            max_content_size: image.as_raw().len(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            detector.detect_with_security_limits(&image, &limits),
+            Err(OrientationDetectionError::Budget(XbergError::Validation { .. }))
+        ));
     }
 
     #[test]

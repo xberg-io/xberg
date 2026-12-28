@@ -830,7 +830,7 @@ impl RotationOutcome {
 #[derive(Debug)]
 enum OrientationFailure {
     Detection(crate::XbergError),
-    RotationBudget(crate::XbergError),
+    Budget(crate::XbergError),
 }
 
 impl OrientationFailure {
@@ -844,7 +844,7 @@ impl OrientationFailure {
                 (error, OCR_ORIENTATION_FAILED_WARNING)
             }
             // The cache key includes the caller's image limits. ~keep
-            Self::RotationBudget(error) => (error, OCR_ROTATION_BUDGET_WARNING),
+            Self::Budget(error) => (error, OCR_ROTATION_BUDGET_WARNING),
         };
         tracing::warn!("Proceeding without document orientation correction: {error}");
         crate::core::diagnostics::push_warning(warnings, "paddle-ocr", warning);
@@ -873,7 +873,7 @@ fn rotate_for_detected_orientation(
         // A right-angle rotation preserves the pixel count while both buffers are live.
         let bytes = u64::try_from(image.as_raw().len()).unwrap_or(u64::MAX);
         crate::extraction::image_decode::validate_image_live_bytes(image.width(), image.height(), bytes, bytes, limits)
-            .map_err(OrientationFailure::RotationBudget)?;
+            .map_err(OrientationFailure::Budget)?;
         Arc::new(rotate(image.as_ref()))
     } else {
         image
@@ -1524,13 +1524,23 @@ impl PaddleOcrBackend {
                 ))
             })?;
 
-            let orientation = detector.detect_with_security_limits(&image, &security_limits)?;
-            tracing::debug!(
-                degrees = orientation.degrees,
-                confidence = orientation.confidence,
-                "Document orientation detected for PaddleOCR"
-            );
-            Ok(rotate_for_detected_orientation(image, orientation, &security_limits))
+            use crate::doc_orientation::detector::OrientationDetectionError;
+
+            let orientation =
+                detector
+                    .detect_with_security_limits(&image, &security_limits)
+                    .map_err(|error| match error {
+                        OrientationDetectionError::Budget(error) => OrientationFailure::Budget(error),
+                        OrientationDetectionError::Backend(error) => OrientationFailure::Detection(error),
+                    });
+            Ok(orientation.and_then(|orientation| {
+                tracing::debug!(
+                    degrees = orientation.degrees,
+                    confidence = orientation.confidence,
+                    "Document orientation detected for PaddleOCR"
+                );
+                rotate_for_detected_orientation(image, orientation, &security_limits)
+            }))
         })
         .await
         .map_err(OrientationFailure::Detection)?
@@ -1935,7 +1945,7 @@ impl PaddleOcrBackend {
             message: e.to_string(),
             source: Some(Box::new(e)),
         })?;
-        let img = crate::image::deskew::deskew_if(deskew, img);
+        let img = crate::image::deskew::deskew_paddle_page(deskew, img, security_limits);
         let processed_width = img.width();
         let processed_height = img.height();
 
@@ -2385,7 +2395,7 @@ impl PaddleOcrBackend {
             let decoded_width = decoded_image.width();
             let decoded_height = decoded_image.height();
             match Self::detect_and_rotate(
-                decoded_image,
+                Arc::clone(&decoded_image),
                 Arc::clone(&model_context),
                 effective_accel.clone(),
                 security_limits.clone(),
@@ -2399,6 +2409,9 @@ impl PaddleOcrBackend {
                 Err(failure) => {
                     failure.report_unrotated_read(&mut processing_warnings);
                     rotation_outcome = Some(RotationOutcome::unrotated(decoded_width, decoded_height));
+                    if matches!(&input, PageInput::Encoded(_)) {
+                        page = Some(PageInput::Decoded(decoded_image));
+                    }
                 }
             }
         }
@@ -4553,7 +4566,7 @@ mod tests {
         let rejected = rotate_for_detected_orientation(Arc::clone(&image), orientation, &limits);
         assert!(matches!(
             rejected,
-            Err(OrientationFailure::RotationBudget(crate::XbergError::Validation { .. }))
+            Err(OrientationFailure::Budget(crate::XbergError::Validation { .. }))
         ));
 
         let (outcome, page) = rotate_for_detected_orientation(
@@ -4579,11 +4592,7 @@ mod tests {
             source: None,
         };
         for (failure, message, cacheable) in [
-            (
-                OrientationFailure::RotationBudget(error()),
-                OCR_ROTATION_BUDGET_WARNING,
-                true,
-            ),
+            (OrientationFailure::Budget(error()), OCR_ROTATION_BUDGET_WARNING, true),
             (
                 OrientationFailure::Detection(error()),
                 OCR_ORIENTATION_FAILED_WARNING,

@@ -17,6 +17,7 @@ const COARSE_STEP_DEGREES: f32 = 0.25;
 const FINE_STEP_DEGREES: f32 = 0.05;
 /// Long side of the sample the angle is estimated on.
 const SAMPLE_LONG_SIDE: u32 = 1000;
+const PROFILE_ROWS: usize = 2 * SAMPLE_LONG_SIDE as usize;
 /// Too few dark pixels to carry a text baseline.
 const MIN_INK_PIXELS: usize = 200;
 
@@ -63,6 +64,69 @@ where
     image
 }
 
+/// Apply Paddle's deskew only when its scratch and output fit alongside the source.
+#[cfg(paddle_ocr)]
+pub(crate) fn deskew_paddle_page(
+    enabled: bool,
+    image: std::sync::Arc<RgbImage>,
+    limits: &crate::extractors::security::SecurityLimits,
+) -> std::sync::Arc<RgbImage> {
+    if !enabled {
+        return image;
+    }
+    let (width, height) = image.dimensions();
+    let source_bytes = u64::try_from(image.as_raw().len()).unwrap_or(u64::MAX);
+    let Some(scratch_bytes) = deskew_scratch_bytes(width, height) else {
+        return image;
+    };
+    if crate::extraction::image_decode::validate_image_live_bytes(width, height, source_bytes, scratch_bytes, limits)
+        .is_err()
+    {
+        return image;
+    }
+
+    let gray = sample_gray(&image);
+    let Some(threshold) = ink_threshold(&gray) else {
+        return image;
+    };
+    let mut ink = Vec::new();
+    // Reserve the exact number of dark points to avoid overlapping old and new Vec buffers.
+    if ink.try_reserve_exact(dark_pixels(&gray, threshold).count()).is_err() {
+        return image;
+    }
+    ink.extend(dark_pixels(&gray, threshold));
+    drop(gray);
+    let Some(degrees) = correction_angle_of_ink(&ink) else {
+        return image;
+    };
+    drop(ink);
+    tracing::debug!(degrees, "Deskewed the OCR raster");
+    std::sync::Arc::new(rotate(&image, degrees))
+}
+
+#[cfg(paddle_ocr)]
+fn deskew_scratch_bytes(width: u32, height: u32) -> Option<u64> {
+    let full_gray = u64::from(width).checked_mul(u64::from(height))?;
+    let (sample_width, sample_height) = sample_dimensions(width, height);
+    let sample_gray = u64::from(sample_width).checked_mul(u64::from(sample_height))?;
+    let thumbnail = if (sample_width, sample_height) == (width, height) {
+        0
+    } else {
+        sample_gray
+    };
+    let ink = sample_gray.checked_mul(std::mem::size_of::<(f32, f32)>() as u64)?;
+    let profile = (PROFILE_ROWS * std::mem::size_of::<u32>()) as u64;
+    let rotated = full_gray.checked_mul(3)?;
+    // Each phase drops its scratch before the next phase; the RGB source stays live throughout.
+    Some(
+        full_gray
+            .checked_add(thumbnail)?
+            .max(sample_gray.checked_add(ink)?)
+            .max(ink.checked_add(profile)?)
+            .max(rotated),
+    )
+}
+
 /// Level `image`, keeping its dimensions so that coordinates stay in the page frame. Returns
 /// the input unchanged, and no angle, when it shows no skew.
 pub(crate) fn deskew<T>(image: T) -> (T, Option<f32>)
@@ -75,22 +139,33 @@ where
     }
 }
 
-/// Coordinates of the pixels darker than one standard deviation below the mean gray.
-fn ink_pixels(image: &RgbImage) -> Vec<(f32, f32)> {
-    let gray: GrayImage = image::imageops::grayscale(image);
-    let long_side = gray.width().max(gray.height());
-    let gray = if long_side > SAMPLE_LONG_SIDE {
-        let scale = f64::from(SAMPLE_LONG_SIDE) / f64::from(long_side);
-        let width = ((f64::from(gray.width()) * scale) as u32).max(1);
-        let height = ((f64::from(gray.height()) * scale) as u32).max(1);
-        image::imageops::thumbnail(&gray, width, height)
-    } else {
-        gray
-    };
+fn sample_dimensions(width: u32, height: u32) -> (u32, u32) {
+    let long_side = width.max(height);
+    if long_side <= SAMPLE_LONG_SIDE {
+        return (width, height);
+    }
+    let scale = f64::from(SAMPLE_LONG_SIDE) / f64::from(long_side);
+    (
+        ((f64::from(width) * scale) as u32).max(1),
+        ((f64::from(height) * scale) as u32).max(1),
+    )
+}
 
+fn sample_gray(image: &RgbImage) -> GrayImage {
+    let gray = image::imageops::grayscale(image);
+    let (width, height) = sample_dimensions(gray.width(), gray.height());
+    if (width, height) == gray.dimensions() {
+        gray
+    } else {
+        image::imageops::thumbnail(&gray, width, height)
+    }
+}
+
+/// Pixels darker than one standard deviation below the mean gray are ink.
+fn ink_threshold(gray: &GrayImage) -> Option<f64> {
     let count = f64::from(gray.width()) * f64::from(gray.height());
     if count == 0.0 {
-        return Vec::new();
+        return None;
     }
     let mean = gray.pixels().map(|pixel| f64::from(pixel.0[0])).sum::<f64>() / count;
     let variance = gray
@@ -98,12 +173,21 @@ fn ink_pixels(image: &RgbImage) -> Vec<(f32, f32)> {
         .map(|pixel| (f64::from(pixel.0[0]) - mean).powi(2))
         .sum::<f64>()
         / count;
-    let threshold = mean - variance.sqrt();
+    Some(mean - variance.sqrt())
+}
 
+fn dark_pixels(gray: &GrayImage, threshold: f64) -> impl Iterator<Item = (f32, f32)> + '_ {
     gray.enumerate_pixels()
-        .filter(|(_, _, pixel)| f64::from(pixel.0[0]) < threshold)
+        .filter(move |(_, _, pixel)| f64::from(pixel.0[0]) < threshold)
         .map(|(x, y, _)| (x as f32, y as f32))
-        .collect()
+}
+
+fn ink_pixels(image: &RgbImage) -> Vec<(f32, f32)> {
+    let gray = sample_gray(image);
+    let Some(threshold) = ink_threshold(&gray) else {
+        return Vec::new();
+    };
+    dark_pixels(&gray, threshold).collect()
 }
 
 /// Sum of squared row counts after shearing the ink by `degrees`: highest when text rows
@@ -111,7 +195,7 @@ fn ink_pixels(image: &RgbImage) -> Vec<(f32, f32)> {
 fn profile_sharpness(ink: &[(f32, f32)], degrees: f32) -> f64 {
     let slope = degrees.to_radians().tan();
     let offset = 2.0 * SAMPLE_LONG_SIDE as f32 * MAX_SKEW_DEGREES.to_radians().tan() + 1.0;
-    let mut rows = vec![0u32; 2 * SAMPLE_LONG_SIDE as usize];
+    let mut rows = vec![0u32; PROFILE_ROWS];
     for &(x, y) in ink {
         let row = (y - x * slope + offset).round() as usize;
         if let Some(count) = rows.get_mut(row) {
@@ -193,6 +277,27 @@ mod tests {
     fn deskews_only_when_enabled() {
         assert_eq!(deskew_if(false, ruled_page(1.3)), ruled_page(1.3));
         assert_ne!(deskew_if(true, ruled_page(1.3)), ruled_page(1.3));
+    }
+
+    #[cfg(paddle_ocr)]
+    #[test]
+    fn paddle_deskew_requires_room_for_the_largest_scratch_phase() {
+        let image = std::sync::Arc::new(ruled_page(1.3));
+        let source_bytes = image.as_raw().len();
+        let gray_bytes = 800 * 1000;
+        let peak = source_bytes + gray_bytes * (1 + std::mem::size_of::<(f32, f32)>());
+        assert!(peak > 2 * source_bytes);
+        let mut limits = crate::extractors::security::SecurityLimits {
+            max_content_size: peak - 1,
+            ..Default::default()
+        };
+        let skipped = deskew_paddle_page(true, std::sync::Arc::clone(&image), &limits);
+        assert!(std::sync::Arc::ptr_eq(&skipped, &image));
+
+        limits.max_content_size = peak;
+        let corrected = deskew_paddle_page(true, std::sync::Arc::clone(&image), &limits);
+        assert_ne!(*corrected, *image);
+        assert_eq!(*corrected, deskew_if(true, (*image).clone()));
     }
 
     /// `lines` text rows of `length` pixels each, sloping by `degrees`, in sample coordinates.

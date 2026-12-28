@@ -30,7 +30,7 @@ pub(crate) const OCR_ORIENTATION_FAILED_METADATA_KEY: &str = "auto_rotate_failed
 /// The warning of a read that [`OCR_ORIENTATION_FAILED_METADATA_KEY`] marks.
 pub(crate) const OCR_ORIENTATION_FAILED_WARNING: &str = "auto_rotate was requested, but the page-orientation model \
      PP-LCNet_x1_0_doc_ori was not available or failed, so the image was OCR'd without rotation";
-/// A confident rotation was skipped because the two live rasters would exceed the memory limit.
+/// Orientation detection or rotation was skipped because its live buffers would exceed the memory limit.
 pub(crate) const OCR_ROTATION_BUDGET_WARNING: &str = "auto_rotate was requested, but rotating the page would exceed the image memory limit, so the image was OCR'd without rotation";
 /// Whether the gates that only take a clean read may take this one. A failed orientation check does not
 /// count against it: the words are those of a read with no rotation requested. ~keep
