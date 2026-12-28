@@ -1,0 +1,55 @@
+import javax.xml.parsers.DocumentBuilderFactory
+import org.gradle.api.tasks.testing.Test
+import org.gradle.testing.jacoco.plugins.JacocoPlugin
+import org.gradle.testing.jacoco.plugins.JacocoPluginExtension
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
+import org.gradle.testing.jacoco.tasks.JacocoReport
+
+// The generated Android E2E project compiles the binding sources into its host test classes.
+gradle.projectsEvaluated {
+  def project = gradle.rootProject
+  def reportPath = System.getenv('XBERG_KOTLIN_BINDING_COVERAGE')
+  def reportFile = project.file(reportPath)
+  def profile = new File(reportFile.parentFile, 'kotlin-binding.exec')
+  def pom = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+    .parse(project.file('../../packages/java/pom.xml'))
+  def versions = pom.getElementsByTagName('jacoco-maven-plugin.version')
+  if (versions.length != 1) {
+    throw new GradleException('Expected one JaCoCo version in packages/java/pom.xml')
+  }
+
+  project.plugins.apply(JacocoPlugin)
+  project.extensions.getByType(JacocoPluginExtension).toolVersion = versions.item(0).textContent.trim()
+  def debugTest = project.tasks.named('testDebugUnitTest', Test)
+  project.tasks.withType(Test).configureEach { test ->
+    def coverage = test.extensions.getByType(JacocoTaskExtension)
+    coverage.enabled = test.name == 'testDebugUnitTest'
+    if (coverage.enabled) {
+      coverage.destinationFile = profile
+      coverage.includes = ['io.xberg.*']
+      coverage.excludes = ['io.xberg.e2e.*']
+    }
+  }
+
+  def report = project.tasks.register('kotlinBindingCoverageReport', JacocoReport) {
+    executionData.from(profile)
+    classDirectories.from(debugTest.map { test ->
+      test.testClassesDirs.asFileTree.matching {
+        include 'io/xberg/**/*.class'
+        exclude 'io/xberg/e2e/**'
+      }
+    })
+    sourceDirectories.from(
+      project.file('../../packages/kotlin-android/src/main/java'),
+      project.file('../../packages/kotlin-android/src/main/kotlin')
+    )
+    reports {
+      xml.required.set(true)
+      xml.outputLocation.set(reportFile)
+      html.required.set(false)
+      csv.required.set(false)
+    }
+    onlyIf { profile.isFile() && profile.length() > 0 }
+  }
+  debugTest.configure { finalizedBy(report) }
+}
