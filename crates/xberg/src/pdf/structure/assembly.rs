@@ -19,6 +19,8 @@ use crate::types::internal::{ElementKind, InternalDocument, RelationshipKind, Re
 use crate::types::internal_builder::InternalDocumentBuilder;
 use xberg_native_pdf::layout::TextSpan;
 
+#[path = "assembly/ocr_table_lines.rs"]
+mod ocr_table_lines;
 #[path = "assembly/recovered_headers.rs"]
 mod recovered_headers;
 #[cfg(test)]
@@ -570,7 +572,13 @@ const MIN_TABLE_COVERAGE_AREA_RATIO: f32 = 0.5;
 /// value says, so those signs are tokens too. They are read before the accents are removed,
 /// which drops `~`. ~keep
 fn table_coverage_tokens(text: &str) -> Vec<String> {
-    let signs = value_sign_tokens(text);
+    let mut tokens = table_word_tokens(text);
+    tokens.extend(value_sign_tokens(text));
+    tokens
+}
+
+/// The words and the numbers of `text`, in their order and without any sign.
+fn table_word_tokens(text: &str) -> Vec<String> {
     let text = &*xberg_native_pdf::text::without_accents(text);
     let mut tokens = Vec::new();
     let mut start = 0;
@@ -596,7 +604,6 @@ fn table_coverage_tokens(text: &str) -> Vec<String> {
     if start < text.len() {
         tokens.push(text[start..].to_lowercase());
     }
-    tokens.extend(signs);
     tokens
 }
 
@@ -686,8 +693,12 @@ fn table_coverage_token_counts(table: &crate::types::Table) -> std::collections:
 /// -- order-insensitive containment, so a table whose cell grid reassembled the same words in
 /// a different sequence than the source paragraph still counts as carrying it.
 fn table_carries_every_token(text: &str, table_token_counts: &std::collections::HashMap<String, usize>) -> bool {
+    table_carries_tokens(table_coverage_tokens(text), table_token_counts)
+}
+
+fn table_carries_tokens(tokens: Vec<String>, table_token_counts: &std::collections::HashMap<String, usize>) -> bool {
     let mut remaining = table_token_counts.clone();
-    for token in table_coverage_tokens(text) {
+    for token in tokens {
         match remaining.get_mut(&token) {
             Some(count) if *count > 0 => *count -= 1,
             _ => return false,
@@ -928,6 +939,10 @@ fn paragraph_is_covered_and_carried_by_table(
                 && (!coverage.closed_box || paragraph_lines_are_covered_by_box(paragraph, bbox))
         })
         && table_carries_every_token(text, &coverage.table)
+        // A title or a label can have the words of a longer cell that did not print it. For a table with a
+        // record of its OCR read, a line inside one cell counts only when it is one whole line of a cell that
+        // the table holds on several lines, or when the record shows that the cell got its words from this
+        // line. Beside a table without a record, a part of a cell counts too. ~keep
         && paragraph_line_texts(paragraph, text, hyphen_witnesses)
             .iter()
             .enumerate()
@@ -937,7 +952,10 @@ fn paragraph_is_covered_and_carried_by_table(
                     &coverage.rows,
                     &coverage.row_cells,
                     &coverage.row_cell_tokens,
-                    paragraph.lines.get(index).is_none_or(line_is_horizontal),
+                    paragraph.lines.get(index).is_none_or(line_is_horizontal)
+                        && (table.ocr_read.0.is_none()
+                            || is_a_whole_line_of_a_cell(line, table)
+                            || coverage.read_lines.contains(&ocr_table_lines::items_in_order(line))),
                 )
             })
 }
@@ -954,6 +972,8 @@ struct TableTokenCoverage {
     row_cell_tokens: Vec<Vec<Vec<String>>>,
     /// A closed box formed a cell of the table. ~keep
     closed_box: bool,
+    /// The lines that OCR read in the box and of which the table prints each word. ~keep
+    read_lines: std::collections::HashSet<Vec<String>>,
 }
 
 impl TableTokenCoverage {
@@ -966,6 +986,7 @@ impl TableTokenCoverage {
             row_cells,
             row_cell_tokens,
             closed_box,
+            read_lines: ocr_table_lines::printed_read_lines(table),
         }
     }
 }
@@ -1108,6 +1129,14 @@ fn line_is_carried_by_rows(
     row_cell_tokens: &[Vec<Vec<String>>],
 ) -> bool {
     line_is_carried_by_rows_oriented(line, rows, row_cells, row_cell_tokens, true)
+}
+
+/// Whether `line` is one line of a cell that the table printed on several lines. ~keep
+fn is_a_whole_line_of_a_cell(line: &str, table: &crate::types::Table) -> bool {
+    let words = table_coverage_tokens(line);
+    table.cells.iter().flatten().any(|cell| {
+        cell.trim().contains('\n') && cell.lines().any(|cell_line| table_coverage_tokens(cell_line) == words)
+    })
 }
 
 /// Whether a line's segments run horizontally in the page frame, as table rows do. A turned
@@ -1571,6 +1600,49 @@ fn assemble_page_elements_with_tables(
 ) -> (Vec<ParagraphElementPosition>, u32) {
     let merged_paragraphs = merge_split_line_paragraphs(paragraphs, hyphen_witnesses);
     let paragraphs = merged_paragraphs.as_ref();
+
+    let table_token_counts: Vec<(&crate::types::Table, TableTokenCoverage)> = tables
+        .iter()
+        .zip(closed_box)
+        .filter(|(table, _)| !crate::table_to_markdown(table).trim().is_empty())
+        .map(|(&table, &boxed)| (table, TableTokenCoverage::new(table, boxed)))
+        .collect();
+    let printed_by_tables: std::collections::HashSet<usize> = paragraphs
+        .iter()
+        .enumerate()
+        .filter(|(_, para)| {
+            let effective_text = paragraph_effective_text(para, hyphen_witnesses);
+            para.caption_for.is_none()
+                && table_token_counts.iter().any(|(table, counts)| {
+                    paragraph_is_covered_and_carried_by_table(para, &effective_text, table, counts, hyphen_witnesses)
+                })
+        })
+        .map(|(index, _)| index)
+        .collect();
+    // The check of a whole paragraph comes first and its answer stands, so a page never prints more
+    // than with that check alone. ~keep
+    let mut without_lines = printed_by_tables.clone();
+    // The lines that a table prints stay in the page here. Each element that holds one gets a note of what
+    // it is without them, and the derivation of the result takes them out. Every step between reads the
+    // page that the check of a whole paragraph alone makes. The boxes of turned text are in another frame
+    // than the tables. ~keep
+    let without_table_lines = turned
+        .is_none()
+        .then(|| {
+            ocr_table_lines::without_printed_lines(
+                paragraphs,
+                &table_token_counts,
+                hyphen_witnesses,
+                &mut without_lines,
+            )
+        })
+        .flatten();
+    let asked_tables: Vec<Vec<Vec<String>>> = table_token_counts
+        .iter()
+        .filter(|(table, _)| table.ocr_read.0.is_some())
+        .map(|(table, _)| table.cells.clone())
+        .collect();
+
     let mut positioned: Vec<(f32, &crate::types::Table)> = Vec::new();
     let mut unpositioned: Vec<&crate::types::Table> = Vec::new();
 
@@ -1600,25 +1672,10 @@ fn assemble_page_elements_with_tables(
     // Tables nested in one table's upper half share its reading top; their own tops order them.
     positioned.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.0.0.total_cmp(&a.0.0)));
 
-    let table_token_counts: Vec<(&crate::types::Table, TableTokenCoverage)> = tables
-        .iter()
-        .zip(closed_box)
-        .filter(|(table, _)| !crate::table_to_markdown(table).trim().is_empty())
-        .map(|(&table, &boxed)| (table, TableTokenCoverage::new(table, boxed)))
-        .collect();
-
     let ordered_paragraphs: Vec<(usize, &PdfParagraph)> = paragraphs
         .iter()
         .enumerate()
-        .filter(|(_, para)| {
-            if para.caption_for.is_some() {
-                return false;
-            }
-            let effective_text = paragraph_effective_text(para, hyphen_witnesses);
-            !table_token_counts.iter().any(|(table, counts)| {
-                paragraph_is_covered_and_carried_by_table(para, &effective_text, table, counts, hyphen_witnesses)
-            })
-        })
+        .filter(|(index, para)| para.caption_for.is_none() && !printed_by_tables.contains(index))
         .collect();
     let mut tables_at_slot: Vec<Vec<&crate::types::Table>> =
         (0..=ordered_paragraphs.len()).map(|_| Vec::new()).collect();
@@ -1717,6 +1774,17 @@ fn assemble_page_elements_with_tables(
         }
 
         let elem_idx = push_paragraph_element(builder, para, page, hyphen_witnesses);
+        if let Some(shorter) = without_table_lines.as_deref().map(|shorter| &shorter[para_idx]) {
+            let gone = without_lines.contains(&para_idx);
+            if gone || shorter.lines.len() != para.lines.len() {
+                let rest = (!gone).then(|| rest_without_table_lines(shorter, page, hyphen_witnesses));
+                builder.note_without_table_lines(elem_idx, |element| crate::types::internal::WithoutTableLines {
+                    with_lines: element.text.clone(),
+                    rest,
+                    tables: asked_tables.clone(),
+                });
+            }
+        }
         if para.is_list_item {
             open_item_element = Some(elem_idx);
         } else if continues {
@@ -2079,6 +2147,25 @@ fn segment_owned_heading_spans(
         text.push_str(&segment.text);
     }
     Some((text, receipts))
+}
+
+/// The text, the marks and the box of the element that `shorter` makes: a paragraph without the lines that
+/// a table prints. No line of `shorter` ends hard, so it makes one element. Only OCR text comes here, and
+/// inline math is off for it.
+fn rest_without_table_lines(
+    shorter: &PdfParagraph,
+    page: Option<u32>,
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+) -> crate::types::internal::TableLinesRest {
+    let mut alone = InternalDocumentBuilder::new("pdf");
+    let index = push_paragraph_element(&mut alone, shorter, page, hyphen_witnesses);
+    let element = alone.build().elements.swap_remove(index as usize);
+    crate::types::internal::TableLinesRest {
+        text: element.text,
+        annotations: element.annotations,
+        bbox: element.bbox,
+        ocr_source_spans: element.ocr_source_spans,
+    }
 }
 
 /// Convert a single PdfParagraph to the appropriate InternalElement and push it,
@@ -4487,6 +4574,8 @@ fn guess_furniture_layer(para: &PdfParagraph) -> ContentLayer {
 
 #[cfg(test)]
 mod tests {
+    mod ocr_table_lines;
+
     use crate::pdf::hierarchy::SegmentData;
 
     use super::super::types::PdfLine;

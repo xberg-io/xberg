@@ -5403,6 +5403,7 @@ fn push_image_placeholder(builder: &mut InternalDocumentBuilder) {
         anchor: None,
         ocr_geometry: None,
         ocr_source_spans: Vec::new(),
+        without_table_lines: None,
         source: None,
         ocr_confidence: None,
         ocr_rotation: None,
