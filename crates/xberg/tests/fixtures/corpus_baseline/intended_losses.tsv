@@ -925,6 +925,23 @@ pdf/assembly_language_for_beginners_al4_b_en.pdf	116	27	26	the footnote marker j
 pdf/assembly_language_for_beginners_al4_b_en.pdf	PID5	1	0	the superscript footnote marker 5 stands apart from PID
 pdf/assembly_language_for_beginners_al4_b_en.pdf	Short	12	6	the footnote marker joins Short as 33Short and repeated page text is no longer printed
 pdf/assembly_language_for_beginners_al4_b_en.pdf	zn	1	0	a formula block writes the Mandelbrot recurrence as z_{n+1}=z_{n}^{2}+c
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	000	319	318	floating-point and page-table figures print their zero fields as grouped table cells rather than one concatenated token
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	0000	1372	1370	register tables print zero fields as separate cells rather than one concatenated token
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	000000	3	2	the IA32_FIXED_CTR_CTRL figure splits its reset value into spaced groups
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	000000000000	2	0	the x87 environment table prints its reserved field as grouped cells
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	Core	1775	1771	table-of-contents and processor-table cells print fewer standalone Core labels
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	Encoding1	3	2	the instruction-operand table header prints its footnote marker separately from Encoding
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	FC1_ADAPTIVE_RECORD	1	0	the rotated performance-counter figure prints the label with spaces: FC1_ADAPTIVE_RE CO RD
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	FC2_ADAPTIVE_RECORD	1	0	the rotated performance-counter figure prints the label with spaces: FC2_ ADAPTIV E_ RE CO RD
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	FC3_ADAPTIVE_RECORD	1	0	the rotated performance-counter figure prints the label with spaces: FC3_ ADAPTIV E_RE CO RD
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	IA32_COPY_PLATFORM_TO_LOCAL	2	1	one table occurrence joins its footnote marker to the MSR name
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	Register	1872	1870	the repeated MSR table header prints fewer standalone Register labels after table repair
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	ST	1488	1472	the x87 stack table prints register-pair cells with different spacing, leaving fewer standalone ST tokens
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	Section	4300	4298	table-of-contents and cross-reference cells print fewer standalone Section labels
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	TT	20	14	the SIMD conversion figure splits its rotated instruction labels differently, leaving fewer standalone TT fragments
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	VMentry	1	0	the VM-entry control name is printed with a space as VM entry
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	Xeon	1219	1218	table-of-contents and processor-table cells print one fewer standalone Xeon label
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	ignored	368	367	bit-field figure cells print one fewer standalone ignored label
 pdf/nougat_048.pdf	1https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
 pdf/nougat_048.pdf	2https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
 pdf/nougat_048.pdf	3https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
