@@ -1,4 +1,4 @@
-"""LlamaIndex reader for 135 document formats powered by xberg."""
+"""LlamaIndex reader for 136 document formats powered by xberg."""
 
 from llama_index.readers.xberg.base import XbergReader
 

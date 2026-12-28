@@ -879,6 +879,11 @@ static FORMATS: &[FormatEntry] = &[
         aliases: &["application/x-mimearchive"],
     },
     FormatEntry {
+        extensions: &["mbox"],
+        mime_type: "application/mbox",
+        aliases: &["application/x-mbox"],
+    },
+    FormatEntry {
         extensions: &["msg"],
         mime_type: "application/vnd.ms-outlook",
         aliases: &[],
@@ -2123,11 +2128,68 @@ fn ebml_doc_type(content: &[u8]) -> Option<&[u8]> {
     None
 }
 
+/// Recognize a conventional mbox envelope, including its time and year.
+/// A bare "From " line in prose is not sufficient.
+pub(crate) fn is_mbox_envelope(line: &[u8]) -> bool {
+    let line = line.trim_ascii_end();
+    if !line.starts_with(b"From ") {
+        return false;
+    }
+    let fields = line
+        .split(|byte| byte.is_ascii_whitespace())
+        .filter(|field| !field.is_empty());
+    let mut count = 0usize;
+    let mut has_time = false;
+    let mut last = &[][..];
+    for field in fields {
+        count += 1;
+        if count > 2
+            && field.len() == 8
+            && field[2] == b':'
+            && field[5] == b':'
+            && [0, 1, 3, 4, 6, 7].iter().all(|index| field[*index].is_ascii_digit())
+        {
+            has_time = true;
+        }
+        last = field;
+    }
+    count >= 7 && has_time && last.len() == 4 && last.iter().all(u8::is_ascii_digit)
+}
+
+/// Require a mail header after the envelope when sniffing unnamed input.
+fn looks_like_mbox(content: &[u8]) -> bool {
+    let mut lines = content.split(|byte| *byte == b'\n');
+    if !lines.next().is_some_and(is_mbox_envelope) {
+        return false;
+    }
+    lines
+        .take(32)
+        .take_while(|line| !line.trim_ascii().is_empty())
+        .any(|line| {
+            [
+                b"From:".as_slice(),
+                b"Subject:",
+                b"Date:",
+                b"Received:",
+                b"Return-Path:",
+                b"Message-ID:",
+            ]
+            .iter()
+            .any(|header| {
+                line.get(..header.len())
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(header))
+            })
+        })
+}
+
 fn detect_mime_type_from_bytes_with_inspection(
     content: &[u8],
     package_inspection: PackageInspection,
     limits: &SecurityLimits,
 ) -> Result<String> {
+    if looks_like_mbox(content) {
+        return Ok("application/mbox".to_string());
+    }
     if content.starts_with(b"SQLite format 3\0") {
         let application_id =
             content.get(SQLITE_APPLICATION_ID_OFFSET..SQLITE_APPLICATION_ID_OFFSET + SQLITE_APPLICATION_ID_LENGTH);
@@ -4350,6 +4412,7 @@ mod tests {
 
         let test_cases = vec![
             ("test.eml", "message/rfc822"),
+            ("test.mbox", "application/mbox"),
             ("test.msg", "application/vnd.ms-outlook"),
             ("test.pst", PST_MIME_TYPE),
         ];

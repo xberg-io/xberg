@@ -720,8 +720,11 @@ pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
     }
     #[cfg(feature = "email")]
     {
-        use crate::extractors::{EmailExtractor, PstExtractor};
-        if handles(EmailExtractor.supported_mime_types()) || handles(PstExtractor.supported_mime_types()) {
+        use crate::extractors::{EmailExtractor, MboxExtractor, PstExtractor};
+        if handles(EmailExtractor.supported_mime_types())
+            || handles(PstExtractor.supported_mime_types())
+            || handles(MboxExtractor.supported_mime_types())
+        {
             return true;
         }
     }
