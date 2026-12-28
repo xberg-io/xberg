@@ -233,6 +233,36 @@ pub unsafe extern "C" fn xberg_hidden(data: *const u8, len: usize) -> *mut u8 {
         with self.assertRaisesRegex(ValueError, "unrecognized excluded Rust export name"):
             read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=malformed)
 
+    def test_should_preserve_guards_across_literal_and_nested_attribute_brackets(self):
+        cbindgen = {"export": {"exclude": ["xberg_hidden"]}}
+        source = (
+            '#[cfg(feature = "pdf")]\n#[unsafe(no_mangle)]\n'
+            'pub extern "C" fn xberg_hidden() -> u32 { 0 }'
+        )
+        baseline = read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=source)
+        for attribute in (
+            '#[doc = "An unmatched [ bracket"]',
+            '#[doc = r##"A ] and [ in a raw string"##]',
+            r'#[doc = "An escaped \" quote and [ bracket"]',
+            '#[custom([a, [b, [c]]])]',
+            '# [doc = "A bracket [ with spaced delimiters"]',
+        ):
+            with self.subTest(attribute=attribute):
+                guarded = source.replace("#[unsafe(no_mangle)]", f"{attribute}\n#[unsafe(no_mangle)]")
+                current = read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=guarded)
+                self.assertIn("xberg_hidden", current.excluded_functions)
+                self.assertEqual(incompatible_changes(baseline, current), [])
+                unguarded = guarded.replace('#[cfg(feature = "pdf")]\n', "")
+                self.assertEqual(
+                    incompatible_changes(baseline, read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=unguarded)),
+                    ["header-excluded function removed or signature/guard changed: xberg_hidden"],
+                )
+        with self.assertRaisesRegex(ValueError, "unterminated Rust attribute"):
+            read_abi(
+                HEADER, config(), cbindgen=cbindgen,
+                rust_source=source.replace("#[unsafe(no_mangle)]", '#[doc = "unfinished"\n#[unsafe(no_mangle)]'),
+            )
+
     def test_should_reject_conditional_excluded_export_names(self):
         source = (
             '#[cfg_attr(feature = "pdf", unsafe(export_name = "xberg_renamed"))]\n'

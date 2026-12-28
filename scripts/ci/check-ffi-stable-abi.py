@@ -36,10 +36,7 @@ ERROR_ALIASES = re.compile(
     rf"\s*(?:#if[^\n]*\n\s*{ENUM_ALIAS}\s*#else[^\n]*\n\s*{ENUM_ALIAS}\s*#endif[^\n]*|{ENUM_ALIAS})"
 )
 
-# Rust outer attributes remain attached across comments and blank lines. Consume
-# comments as whole tokens so attribute-like text in documentation is ignored.
-RUST_ATTRIBUTE = r"#\[(?:[^\[\]]|\[[^\[\]]*\])*\]"
-RUST_PREFIX_TOKEN = re.compile(rf"(?P<attribute>{RUST_ATTRIBUTE})|\s+")
+RUST_ATTRIBUTE = re.compile(r"#\s*\[")
 RUST_INNER_CFG = re.compile(r"#\s*!\s*\[\s*cfg(?:_attr)?\s*\(")
 RUST_EXPORT_NAME = re.compile(
     r'#\[\s*(?:unsafe\s*\(\s*export_name\s*=\s*"([a-zA-Z_]\w*)"\s*\)|export_name\s*=\s*"([a-zA-Z_]\w*)")\s*\]'
@@ -119,6 +116,26 @@ def rust_at_root(code: str, offset: int) -> bool:
     )
 
 
+def rust_outer_attributes(code: str) -> dict[int, int]:
+    """Map each outer attribute's end to its start using the literal-masked view."""
+    attributes = {}
+    pos = 0
+    while match := RUST_ATTRIBUTE.search(code, pos):
+        depth = 1
+        end = match.end()
+        while end < len(code) and depth:
+            if code[end] == "[":
+                depth += 1
+            elif code[end] == "]":
+                depth -= 1
+            end += 1
+        if depth:
+            raise ValueError("unterminated Rust attribute")
+        attributes[end] = match.start()
+        pos = end
+    return attributes
+
+
 Signature = tuple[str, tuple[str, ...]]
 Field = tuple[str, str, tuple[str, ...] | None]
 
@@ -183,18 +200,21 @@ def excluded_exports(cbindgen: dict, source: str, additional: tuple[str, ...] = 
         raise ValueError("expected cbindgen export.exclude to be a list of names")
     names = {name for name in (*excluded, *additional) if re.fullmatch(r"xberg_\w+", name)}
     source, code = rust_source_masks(source)
+    outer_attributes = rust_outer_attributes(code)
+    declaration_source = list(source)
+    for end, start in outer_attributes.items():
+        declaration_source[start:end] = re.sub(r"[^\r\n]", " ", source[start:end])
+    declaration_source = "".join(declaration_source)
     crate_cfg = any(rust_at_root(code, match.start()) for match in RUST_INNER_CFG.finditer(code))
     result: dict[str, Signature] = {}
     for name in sorted(names):
         declaration = re.compile(
-            rf"^[ \t]*(?P<attrs>(?:{RUST_ATTRIBUTE}\s*)*)"
+            r"^[ \t]*"
             rf'(?P<pub>pub)\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+{re.escape(name)}\s*'
             r"\((?P<args>[^()]*)\)\s*(?:->\s*(?P<ret>[^{]+?)\s*)?\{",
             re.MULTILINE,
         )
-        matches = [
-            match for match in declaration.finditer(source) if code.startswith("pub", match.start("pub"))
-        ]
+        matches = [match for match in declaration.finditer(declaration_source) if code.startswith("pub", match.start("pub"))]
         if len(matches) > 1:
             raise ValueError(f"duplicate excluded Rust export: {name}")
         if not matches:
@@ -209,9 +229,18 @@ def excluded_exports(cbindgen: dict, source: str, additional: tuple[str, ...] = 
         pub = match.start("pub")
         if not rust_at_root(code, pub):
             raise ValueError(f"nested excluded Rust export is unsupported: {name}")
-        attributes = [
-            token["attribute"] for token in RUST_PREFIX_TOKEN.finditer(match["attrs"]) if token["attribute"] is not None
-        ]
+        attributes = []
+        cursor = pub
+        while True:
+            while cursor and source[cursor - 1].isspace():
+                cursor -= 1
+            start = outer_attributes.get(cursor)
+            if start is None:
+                break
+            attr = re.sub(r"^#\s*\[", "#[", source[start:cursor])
+            attributes.append(attr)
+            cursor = start
+        attributes.reverse()
         export_names = []
         for attr in attributes:
             explicit = RUST_EXPORT_NAME.fullmatch(attr)

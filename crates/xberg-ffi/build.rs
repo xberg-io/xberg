@@ -66,14 +66,31 @@ fn link_versioned_name() -> io::Result<()> {
         }
         std::fs::create_dir_all(&profile_dir)?;
         let link = profile_dir.join("libxberg_ffi.so.1");
-        match std::os::unix::fs::symlink("libxberg_ffi.so", &link) {
-            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+        let target = Path::new("libxberg_ffi.so");
+        match std::os::unix::fs::symlink(target, &link) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                // Cargo has not linked the new library yet. Only accept an alias
+                // that will keep following the linker name after it is replaced.
+                let follows_linker = std::fs::read_link(&link)
+                    .is_ok_and(|existing| existing == target || existing == Path::new("./libxberg_ffi.so"));
+                if !follows_linker {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        format!(
+                            "{} must be a relative symlink to {}; remove the stale alias or choose a clean ALEF_FFI_ARTIFACT_DIR",
+                            link.display(),
+                            target.display()
+                        ),
+                    ));
+                }
+            }
+            Err(error) => {
                 return Err(io::Error::new(
                     error.kind(),
                     format!("link {}: {error}", link.display()),
                 ));
             }
-            _ => {}
         }
     }
     Ok(())

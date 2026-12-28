@@ -45,6 +45,19 @@ assert_staging() {
 	assert_staging Linux x86_64 libxberg_ffi.so linux-x64 linux-x86_64
 }
 
+@test "SONAME staging rejects a real directory at the loader alias path" {
+	local library="$XBERG_WORK/target/release/libxberg_ffi.so"
+	local header="$XBERG_WORK/crates/xberg-ffi/include/xberg.h"
+	printf 'native fixture\n' >"$library"
+	mkdir "$library.1"
+
+	run bash "$XBERG_WORK/scripts/ci/stage-ffi-soname.sh" --artifact "$library" "$header"
+	xberg_assert_status 1
+	xberg_assert_output_contains 'FFI SONAME alias path is a directory'
+	[ -d "$library.1" ]
+	[ ! -L "$library.1/libxberg_ffi.so" ]
+}
+
 @test "local Go staging rejects a Linux library whose SONAME disagrees with the header" {
 	export STAGING_SONAME=libxberg_ffi.so.2
 	printf 'native fixture\n' >"$XBERG_WORK/target/release/libxberg_ffi.so"

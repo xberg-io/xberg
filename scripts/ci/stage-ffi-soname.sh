@@ -31,4 +31,10 @@ if [[ "$soname" != "$expected" ]]; then
   exit 1
 fi
 
-ln -sfn "$library_name" "$library_dir/$expected"
+alias_path="$library_dir/$expected"
+if [[ -d "$alias_path" && ! -L "$alias_path" ]]; then
+  echo "FFI SONAME alias path is a directory: $alias_path" >&2
+  exit 1
+fi
+
+ln -sfn "$library_name" "$alias_path"
