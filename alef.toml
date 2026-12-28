@@ -3176,7 +3176,7 @@ e2e = "cd e2e/kotlin_android && gradle test --no-daemon"
 precondition = "command -v swift >/dev/null 2>&1"
 before = ["cargo build --release -p xberg-swift", "bash scripts/setup-swift-bridge.sh"]
 command = "cd packages/swift && swift test"
-e2e = "bash scripts/e2e/run-with-mock-server.sh bash -c 'cd e2e/swift_e2e && swift test'"
+e2e = "bash scripts/e2e/run-with-mock-server.sh bash -c 'cd e2e/swift_e2e && swift test ${XBERG_SWIFT_BINDING_COVERAGE:+--enable-code-coverage}'"
 
 [crates.test.dart]
 precondition = "command -v dart >/dev/null 2>&1"
