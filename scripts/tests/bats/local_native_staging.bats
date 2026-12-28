@@ -10,6 +10,9 @@ setup() {
 	printf '#define XBERG_ABI_VERSION 1\n' >"$XBERG_WORK/crates/xberg-ffi/include/xberg.h"
 	xberg_stub readelf '[[ "$1" == -d && "${2##*/}" == libxberg_ffi.so && -s "$2" ]] || exit 98' \
 		'printf "0x000000000000000e (SONAME) Library soname: [%s]\n" "${STAGING_SONAME:-libxberg_ffi.so.1}"'
+	if [[ "$(uname -s)" != Linux ]]; then
+		xberg_stub flock '[[ "$*" == "--exclusive --timeout 30 9" ]] && : <&9'
+	fi
 	export STAGING_SYSTEM=Linux STAGING_ARCH=x86_64
 	xberg_stub uname 'case "$1" in -s) printf "%s\n" "$STAGING_SYSTEM" ;; -m) printf "%s\n" "$STAGING_ARCH" ;; *) exit 97 ;; esac'
 }
@@ -65,6 +68,47 @@ assert_staging() {
 	xberg_assert_file "$dir/libxberg_ffi.so" "prior library"
 	[ "$(readlink "$dir/libxberg_ffi.so.1")" = libxberg_ffi.so ]
 	xberg_assert_file "$dir/libxberg_ffi.so.1" "prior library"
+}
+
+@test "local Go staging refuses to retarget an older loader alias" {
+	local dir="$XBERG_WORK/packages/go/.lib/linux-x86_64"
+	mkdir -p "$dir"
+	printf 'prior library\n' >"$dir/libxberg_ffi.so"
+	ln -s libxberg_ffi.so "$dir/libxberg_ffi.so.1"
+	printf 'candidate\n' >"$XBERG_WORK/target/release/libxberg_ffi.so"
+	printf '#define XBERG_ABI_VERSION 2\n' >"$XBERG_WORK/crates/xberg-ffi/include/xberg.h"
+	export STAGING_SONAME=libxberg_ffi.so.2
+
+	run bash "$XBERG_WORK/scripts/stage_go_native_local.sh"
+	xberg_assert_status 1
+	xberg_assert_output_contains 'would retarget'
+	xberg_assert_file "$dir/libxberg_ffi.so.1" "prior library"
+	[ ! -L "$dir/libxberg_ffi.so.2" ]
+}
+
+@test "local Go staging holds the destination directory lock during publication" {
+	local real_flock
+	real_flock="$(command -v flock)" || skip "requires Linux flock"
+	[[ "$real_flock" != "$XBERG_STUB_BIN/"* ]] || skip "requires Linux flock"
+	export STAGING_REAL_FLOCK="$real_flock"
+	export STAGING_DEST="$XBERG_WORK/packages/go/.lib/linux-x86_64"
+	printf 'candidate\n' >"$XBERG_WORK/target/release/libxberg_ffi.so"
+	xberg_stub mv \
+		'if "$STAGING_REAL_FLOCK" --nonblock "$STAGING_DEST" true; then exit 96; fi' \
+		'exec /bin/mv "$@"'
+
+	run bash "$XBERG_WORK/scripts/stage_go_native_local.sh"
+	xberg_assert_status 0
+	"$real_flock" --nonblock "$STAGING_DEST" true
+}
+
+@test "local Go staging reports publication lock failures without publishing" {
+	printf 'candidate\n' >"$XBERG_WORK/target/release/libxberg_ffi.so"
+	xberg_stub_exit flock 9
+	run bash "$XBERG_WORK/scripts/stage_go_native_local.sh"
+	xberg_assert_status 9
+	xberg_assert_output_contains 'could not lock'
+	[ ! -e "$XBERG_WORK/packages/go/.lib/linux-x86_64/libxberg_ffi.so" ]
 }
 
 @test "local Go staging preserves the installation when an individual publication rename fails" {

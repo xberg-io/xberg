@@ -460,12 +460,61 @@ func stageLinuxDynamic(dest string, populate func(string) error) (err error) {
 			err = errors.Join(err, fmt.Errorf("release native publication lock: %w", releaseErr))
 		}
 	}()
+	if err := checkLinuxLoaderAliasTransition(stage, dest); err != nil {
+		return err
+	}
 	publishErr, rollbackErr := publishLinuxDynamic(stage, dest, backup, os.Rename)
 	if rollbackErr != nil {
 		keepBackup = true
 		return errors.Join(publishErr, fmt.Errorf("restore native cache; remaining backups in %s: %w", backup, rollbackErr))
 	}
 	return publishErr
+}
+
+// Preserve generated loader aliases that point at the linker name. Replacing
+// that file would silently redirect an old ABI's runtime name to the new ABI.
+func checkLinuxLoaderAliasTransition(stage, dest string) error {
+	linker := selectedLibFilename("dynamic")
+	prefix := linker + "."
+	entries, err := os.ReadDir(dest)
+	if err != nil {
+		return err
+	}
+	var soname string
+	inspected := false
+	for _, entry := range entries {
+		version, ok := strings.CutPrefix(entry.Name(), prefix)
+		if !ok || version == "" || strings.Trim(version, "0123456789") != "" || entry.Type()&os.ModeSymlink == 0 {
+			continue
+		}
+		path := filepath.Join(dest, entry.Name())
+		target, err := os.Readlink(path)
+		if err != nil {
+			return err
+		}
+		if target != linker && target != "./"+linker {
+			continue
+		}
+		if !inspected {
+			object, err := elf.Open(filepath.Join(stage, linker))
+			if err != nil {
+				return err
+			}
+			names, err := readNativeSonames(object)
+			object.Close()
+			if err != nil {
+				return err
+			}
+			if len(names) == 1 {
+				soname = names[0]
+			}
+			inspected = true
+		}
+		if entry.Name() != soname {
+			return fmt.Errorf("publishing would retarget %s to a different FFI ABI; use a clean native directory", path)
+		}
+	}
+	return nil
 }
 
 // Back up the entire set before replacing live entries, then publish the linker

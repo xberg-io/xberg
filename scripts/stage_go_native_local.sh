@@ -57,6 +57,26 @@ if [ "$ext" = "so" ]; then
   cp -f "$src" "$stage/libxberg_ffi.so"
   bash scripts/ci/stage-ffi-soname.sh --artifact "$stage/libxberg_ffi.so" crates/xberg-ffi/include/xberg.h
 
+  # Match cmd/setup's exclusive flock on the destination directory inode.
+  exec 9<"$dst_dir"
+  flock --exclusive --timeout 30 9 || {
+    status=$?
+    echo "ERROR: could not lock $dst_dir for native publication" >&2
+    exit "$status"
+  }
+
+  for old_alias in "$dst_dir"/libxberg_ffi.so.*; do
+    [[ -L "$old_alias" ]] || continue
+    alias_name="${old_alias##*/}"
+    [[ "$alias_name" =~ ^libxberg_ffi\.so\.[0-9]+$ ]] || continue
+    target="$(readlink "$old_alias")"
+    if [[ ( "$target" == libxberg_ffi.so || "$target" == ./libxberg_ffi.so ) &&
+      ! -L "$stage/$alias_name" ]]; then
+      echo "ERROR: staging would retarget $old_alias to a different FFI ABI; use a clean staging directory" >&2
+      exit 1
+    fi
+  done
+
   live="$dst_dir/libxberg_ffi.so"
   [[ ! -d "$live" ]] || { echo "ERROR: $live is a directory" >&2; exit 1; }
   changed_alias=""

@@ -91,6 +91,23 @@ func TestLinuxSetupRequiresMatchingRuntimeName(t *testing.T) {
 	if err != nil || os.SameFile(previous, refreshed) {
 		t.Fatalf("vendored library was not replaced as a complete file: %v", err)
 	}
+
+	// Local shell staging can leave an older versioned name pointing at the
+	// linker file. Vendoring a different ABI must leave that installation intact.
+	staleAlias := vendoredPath + ".41"
+	if err := os.Symlink(lib, staleAlias); err != nil {
+		t.Fatal(err)
+	}
+	if err := vendorMode(dir, vendor, "linux-fixture", "dynamic"); err == nil || !strings.Contains(err.Error(), "retarget") {
+		t.Fatalf("vendoring did not reject a change to the old loader name: %v", err)
+	}
+	afterRefusal, err := os.Stat(vendoredPath)
+	if err != nil || !os.SameFile(refreshed, afterRefusal) {
+		t.Fatalf("refused ABI transition changed the live linker file: %v", err)
+	}
+	if target, err := os.Readlink(staleAlias); err != nil || target != lib {
+		t.Fatalf("refused ABI transition changed the old alias: %q, %v", target, err)
+	}
 }
 
 func TestLinuxCacheInspectionHoldsPublicationLock(t *testing.T) {
