@@ -122,6 +122,48 @@ fn load_reduced_or_full(
     prefer_reduced: impl Fn(ReducedScale) -> bool,
     allow_full_fallback: bool,
 ) -> Result<DecodedOcrImage> {
+    // The isolated #5204 audit compares only full-size JPEG decodes through the
+    // same OCR pipeline. Normal extraction never sets either audit variable.
+    if image_bytes.starts_with(&[0xff, 0xd8])
+        && let Ok(mode) = std::env::var("XBERG_AUDIT_5204_DECODER")
+        && let Some(events) = std::env::var_os("XBERG_AUDIT_5204_EVENTS")
+    {
+        validate_encoded_image_input(image_bytes, limits)?;
+        let frame = read_frame(image_bytes)
+            .ok_or_else(|| XbergError::parsing("The JPEG image has no readable frame header"))?;
+        let scale = reduced_scale(&frame, 1);
+        if !fits(scale) {
+            return Err(XbergError::parsing("The full JPEG audit raster exceeds the OCR workspace"));
+        }
+        let decoded = match mode.as_str() {
+            "image" => {
+                let image = decode_image_to_rgb8_with_security_limits(image_bytes, limits)?;
+                DecodedOcrImage {
+                    original_width: image.width(),
+                    original_height: image.height(),
+                    image,
+                    scale_denominator: 1,
+                }
+            }
+            "jpeg-decoder" => {
+                if let Some(reason) = unsupported_reduction(&frame) {
+                    return Err(XbergError::parsing(reason));
+                }
+                let peak = reduced_peak(&frame, scale, image_bytes.len() as u64)
+                    .ok_or_else(|| XbergError::parsing("Cannot bound the full JPEG audit decode"))?;
+                crate::extraction::image_decode::ImageDecodeBudget::from_security_limits(limits)
+                    .validate(frame.width, frame.height, peak)?;
+                decode(image_bytes, &frame, scale)?
+            }
+            _ => return Err(XbergError::parsing("Unknown JPEG audit decoder")),
+        };
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(events)
+            .map_err(|error| XbergError::parsing(format!("Cannot open JPEG audit events: {error}")))?;
+        file.write_all(format!("{mode} {}\n", std::process::id()).as_bytes())
+            .map_err(|error| XbergError::parsing(format!("Cannot record JPEG audit event: {error}")))?;
+        return Ok(decoded);
+    }
     if let Some((frame, scale)) =
         admit_reduced_decode(image_bytes, limits, fits, accept, prefer_reduced, allow_full_fallback)?
     {

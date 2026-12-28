@@ -1,4 +1,4 @@
-name: Verify bounded JPEG baseline for issue 5204
+name: Compare full JPEG decoders for issue 5204
 
 on:
   workflow_dispatch:
@@ -8,7 +8,6 @@ permissions:
   contents: read
 
 env:
-  SOURCE_SHA: 9b9c91869f54a9b70530bee5ff1be27a2881dd72
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_RELEASE_DEBUG: "0"
   CARGO_PROFILE_RELEASE_LTO: "off"
@@ -26,26 +25,17 @@ jobs:
       - name: Check out the exact source and its pinned corpus metadata
         uses: actions/checkout@v7
         with:
-          ref: ${{ env.SOURCE_SHA }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
           fetch-depth: 1
           submodules: recursive
-
-      - name: Check out the count-only verification wrapper
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: proof-tools
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: verify_5204.py
 
       - name: Select the original issue paths
         id: scope
         run: |
           {
             echo 'paths<<DOCUMENTS'
-            python3 proof-tools/verify_5204.py --list-paths
+            python3 verify_5204.py --list-paths
             echo 'DOCUMENTS'
           } >> "$GITHUB_OUTPUT"
 
@@ -97,10 +87,10 @@ jobs:
           tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")"
           echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
 
-      - name: Compare selected documents and report aggregate counts
+      - name: Compare both full-size decoders and report aggregate counts
         run: |
           export XBERG_CACHE_DIR="$RUNNER_TEMP/corpus-cache"
-          "$RUNNER_TEMP/venv/bin/python" proof-tools/verify_5204.py \
+          "$RUNNER_TEMP/venv/bin/python" ablate_5204.py \
             --repository "$GITHUB_WORKSPACE" \
             --cli "$RUNNER_TEMP/corpus-cli/xberg" \
             --corpus test_documents \
