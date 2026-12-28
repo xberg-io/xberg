@@ -4,7 +4,7 @@ title: "Format Support"
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-Xberg supports 135 file formats across 166 unique file extensions and accepts 67 compatibility MIME aliases.
+Xberg supports 136 file formats across 167 unique file extensions and accepts 68 compatibility MIME aliases.
 
 ## Overview
 
@@ -102,6 +102,7 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | ------ | ---------- | ---------------------------- | ------------------------- | ----------- | ---------------------------------------------------------------- |
 | EML    | `.eml`     | `message/rfc822`             | Native Rust (mail-parser) | No          | Header extraction, attachment listing, body text, UTF-16 support |
 | MSG    | `.msg`     | `application/vnd.ms-outlook` | Native Rust (mail-parser) | No          | Outlook message support, metadata extraction                     |
+| MBOX   | `.mbox`    | `application/mbox`           | Native Rust (mail-parser) | No          | From_-delimited mail, mboxrd unescaping, attachment children          |
 | PST    | `.pst`     | `application/vnd.ms-outlook-pst` | Native Rust              | No          | Outlook message store metadata extraction                        |
 
 ### Images
