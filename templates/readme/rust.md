@@ -191,7 +191,7 @@ async fn main() -> xberg::Result<()> {
 
 ## Code Intelligence
 
-Xberg integrates [tree-sitter-language-pack](https://docs.tree-sitter-language-pack.xberg.io) to parse and analyze source code files across **426 programming languages**. When you extract a source code file, Xberg automatically detects the language and produces structured analysis including functions, classes, imports, exports, symbols, diagnostics, and semantic code chunks.
+Xberg integrates [tree-sitter-language-pack](https://docs.tree-sitter-language-pack.xberg.io) to parse and analyze source code files across **461 programming languages**. When you extract a source code file, Xberg automatically detects the language and produces structured analysis including functions, classes, imports, exports, symbols, diagnostics, and semantic code chunks.
 
 The full analysis is in the `code_intelligence` field as a JSON value. The source chunks are also typed, in
 `metadata.format` as `FormatMetadata::Code`; they are produced only when `chunk_max_size` is set.

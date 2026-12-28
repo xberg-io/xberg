@@ -54,7 +54,7 @@ DEPS_CSHARP_DIR = "packages/csharp/Xberg"
 
 [vars]
 # The xberg-io/actions revision the vendored Bats helper library was copied from. ~keep
-bats_lib_ref = "793d3a4d37a17009d91cce29f2825eda570d2abd"
+bats_lib_ref = "885cd79023d7a0b063d59bded9801366b21ffeac"
 
 # ---- Entry points ------------------------------------------------------------------------------
 

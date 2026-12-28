@@ -1784,6 +1784,9 @@ exclude_functions = [
 "cargo:alloc-no-stdlib" = "^3.0.0"
 "cargo:alloc-stdlib" = "^0.3.0"
 "cargo:brotli-decompressor" = "^6.2.0"
+"hex:credo" = ">= 1.7.19 and < 2.0.0"
+"hex:ex_doc" = ">= 0.40.5 and < 1.0.0"
+"hex:jason" = ">= 1.4.5 and < 2.0.0"
 
 [[crates.elixir.target_dep_overrides]]
 cfg = 'target_os = "windows"'
@@ -2369,6 +2372,9 @@ exclude_functions = [
   "embed_sparse",
   "embed_sparse_async",
 ]
+
+[crates.java.dependency_versions]
+"maven:maven-site-plugin" = "3.22.0"
 
 [crates.dart]
 constructor_defaults = true
