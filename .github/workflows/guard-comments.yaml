@@ -1,0 +1,32 @@
+name: Guard Comments
+
+# Both events run the workflow file of the default branch. The job checks out
+# no code, so do not add a checkout step to it. ~keep
+on:
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created, edited]
+
+permissions: {}
+
+# One run at a time for each text and each person who changes it. A waiting run
+# reads the text as it is when it starts, so only the newest one has to wait. ~keep
+concurrency:
+  group: guard-comments-${{ github.event_name }}-${{ github.event.comment.id || github.event.issue.id }}-${{ github.event.sender.id }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: Guard Comments
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write # edit a comment, close an issue, add a label ~keep
+      pull-requests: write # the same for a comment on a pull request ~keep
+    steps:
+      - uses: xberg-io/actions/guard-comments@v1
+        with:
+          allowed-addresses: |
+            https://raw.githubusercontent.com/xberg-io/xberg/main/scripts/install.sh
+            https://astral.sh/uv/install.sh

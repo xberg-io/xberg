@@ -530,9 +530,30 @@ fn misread_distance(read: &str, word: &str) -> Option<usize> {
     if is_number(read) {
         return None;
     }
-    let longest = read.chars().count().max(word.chars().count());
-    let distance = strsim::levenshtein(read, word);
+    let has_digit = read.chars().chain(word.chars()).any(|c| c.is_ascii_digit());
+    let read_folded = ocr_confusable_digits(read, has_digit);
+    let word_folded = ocr_confusable_digits(word, has_digit);
+    let longest = read_folded.chars().count().max(word_folded.chars().count());
+    let distance = strsim::levenshtein(&read_folded, &word_folded);
     (distance <= (longest / 4).max(1) && distance < longest).then_some(distance)
+}
+
+/// Fold OCR confusions of digits and letters when one side of a table comparison holds a digit:
+/// `Bll` reads `B11`, `lO` reads `10`. ~keep
+fn ocr_confusable_digits(token: &str, has_digit: bool) -> String {
+    if !has_digit {
+        return token.to_string();
+    }
+    token
+        .chars()
+        .map(|c| match c {
+            'l' | 'i' => '1',
+            'o' => '0',
+            's' => '5',
+            'b' => '8',
+            _ => c,
+        })
+        .collect()
 }
 
 /// Whether unclaimed text of the read holds most of the cell words that the claimed lines lack. Text wholly
@@ -1159,5 +1180,12 @@ mod tests {
         });
 
         assert_eq!(printed(&doc), ["Net revenue 120 135"]);
+    }
+
+    #[test]
+    fn an_ocr_misread_digit_as_letter_is_a_misread_of_the_cell_word() {
+        assert_eq!(misread_distance("bll", "b11"), Some(0));
+        assert_eq!(misread_distance("bl2", "b12"), Some(0));
+        assert_eq!(misread_distance("10", "70"), None);
     }
 }
