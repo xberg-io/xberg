@@ -744,27 +744,51 @@ fn numeric_identity(word: &str) -> Option<String> {
     let word = word
         .trim_start_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+' | '.' | ','))
         .trim_end_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+'));
-    let amount = word.strip_prefix(['€', '£']).unwrap_or(word);
-    let currency = &word[..word.len() - amount.len()];
-    let word = amount;
     if !word.chars().any(char::is_numeric) {
         return None;
     }
     let normalized = word.replace(['–', '—', '−'], "-");
-    if let Some(number) = numeric_endpoint(&normalized) {
-        return Some(format!("{currency}{number}"));
+    if let Some((currency, number)) = numeric_endpoint(&normalized) {
+        return Some(format!(
+            "{}{number}",
+            currency.map_or_else(String::new, |c| c.to_string())
+        ));
     }
-    let (split, _) = normalized.char_indices().skip(1).find(|(_, ch)| *ch == '-')?;
-    let start = numeric_endpoint(&normalized[..split])?;
-    let end = numeric_endpoint(&normalized[split + 1..])?;
-    Some(format!("{currency}{start}-{end}"))
+    normalized
+        .char_indices()
+        .skip(1)
+        .filter(|(_, ch)| *ch == '-')
+        .find_map(|(split, _)| {
+            let (start_currency, start) = numeric_endpoint(&normalized[..split])?;
+            let (end_currency, end) = numeric_endpoint(&normalized[split + 1..])?;
+            let start_currency = start_currency.or(end_currency);
+            let end_currency = end_currency.or(start_currency);
+            Some(format!(
+                "{}{start}-{}{end}",
+                start_currency.map_or_else(String::new, |c| c.to_string()),
+                end_currency.map_or_else(String::new, |c| c.to_string()),
+            ))
+        })
 }
 
-fn numeric_endpoint(endpoint: &str) -> Option<std::borrow::Cow<'_, str>> {
-    let positive = endpoint.strip_prefix('+').unwrap_or(endpoint);
-    let (sign, magnitude) = endpoint
-        .strip_prefix('-')
-        .map_or(("", positive), |magnitude| ("-", magnitude));
+/// A currency and signed amount, accepting the sign on either side of the currency.
+fn numeric_endpoint(endpoint: &str) -> Option<(Option<char>, String)> {
+    let (leading_sign, rest) = match endpoint.strip_prefix(['-', '+']) {
+        Some(rest) => (endpoint.chars().next(), rest),
+        None => (None, endpoint),
+    };
+    let (currency, rest) = match rest.strip_prefix(['€', '£']) {
+        Some(amount) => (rest.chars().next(), amount),
+        None => (None, rest),
+    };
+    let (sign, magnitude) = if leading_sign.is_none() {
+        match rest.strip_prefix(['-', '+']) {
+            Some(amount) => (rest.chars().next(), amount),
+            None => (None, rest),
+        }
+    } else {
+        (leading_sign, rest)
+    };
     let fraction = magnitude.split_once('/').is_some_and(|(numerator, denominator)| {
         !numerator.is_empty()
             && !denominator.is_empty()
@@ -774,13 +798,20 @@ fn numeric_endpoint(endpoint: &str) -> Option<std::borrow::Cow<'_, str>> {
     if !is_number(magnitude) && !fraction {
         return None;
     }
-    if magnitude
+    let magnitude = if magnitude
         .strip_prefix(['.', ','])
         .is_some_and(|fraction| fraction.chars().all(char::is_numeric))
     {
-        return Some(std::borrow::Cow::Owned(format!("{sign}0{magnitude}")));
-    }
-    Some(std::borrow::Cow::Borrowed(positive))
+        format!("0{magnitude}")
+    } else {
+        magnitude.to_string()
+    };
+    let amount = if sign == Some('-') {
+        format!("-{magnitude}")
+    } else {
+        magnitude
+    };
+    Some((currency, amount))
 }
 
 fn table_numbers(table: &Table) -> impl Iterator<Item = String> + '_ {
@@ -1290,7 +1321,13 @@ mod tests {
 
     #[test]
     fn a_withheld_table_does_not_remove_currency_values_from_an_overlap() {
-        for value in ["€40", "£40"] {
+        for (value, identity) in [
+            ("€40", "€40"),
+            ("£40", "£40"),
+            ("-€40", "€-40"),
+            ("-£40", "£-40"),
+            ("€40–€50", "€40-€50"),
+        ] {
             let mut doc = InternalDocument::new("pdf");
             doc.push_element(line(
                 &format!("Alpha 10 Beta 20 Gamma 30 Delta {value} Epsilon 50 Extra 900 10"),
@@ -1310,9 +1347,20 @@ mod tests {
                 ["table 1 on 1", &format!("Delta {value}"), "Extra 900"],
                 "{value}"
             );
-            assert_eq!(super::numeric_identity(value).as_deref(), Some(value));
+            assert_eq!(super::numeric_identity(value).as_deref(), Some(identity));
             assert_ne!(super::numeric_identity(value), super::numeric_identity("40"));
         }
+    }
+
+    #[test]
+    fn currency_range_endpoints_share_currency_and_normalize_signs() {
+        let identity = super::numeric_identity;
+        assert_eq!(identity("-€40"), identity("€-40"));
+        assert_eq!(identity("+£40"), identity("£40"));
+        assert_eq!(identity("€40–50"), identity("€40–€50"));
+        assert_eq!(identity("-€40–-€50"), identity("€-40–€-50"));
+        assert_ne!(identity("€40–£50"), identity("€40–€50"));
+        assert_ne!(identity("€40–€50"), identity("40–50"));
     }
 
     #[test]
