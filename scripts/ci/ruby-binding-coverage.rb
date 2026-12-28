@@ -3,21 +3,21 @@
 # RSpec loads this before the generated specs. Coverage is opt-in so ordinary
 # local runs retain their usual behavior. Native Rust extension code is outside
 # Ruby's line coverage and is not included in this report.
-if (report_path = ENV["XBERG_RUBY_COVERAGE"]) && !report_path.empty?
-  require "coverage"
-  require "fileutils"
+if (report_path = ENV['XBERG_RUBY_COVERAGE']) && !report_path.empty?
+  require 'coverage'
+  require 'fileutils'
 
-  root = File.expand_path("../..", __dir__)
-  library = File.join(root, "packages/ruby/lib")
+  root = File.expand_path('../..', __dir__)
+  library = File.join(root, 'packages/ruby/lib')
   Coverage.start(lines: true)
 
   at_exit do
     measured = Coverage.result.each_with_object({}) do |(path, result), files|
       files[File.realpath(path)] = result.fetch(:lines) if File.file?(path)
     end
-    sources = Dir.glob(File.join(library, "**/*.rb")).sort
+    sources = Dir.glob(File.join(library, '**/*.rb')).sort
     unless sources.any? { |path| measured.key?(File.realpath(path)) }
-      raise "Ruby binding coverage recorded no binding files"
+      raise 'Ruby binding coverage recorded no binding files'
     end
 
     found = 0
@@ -31,15 +31,15 @@ if (report_path = ENV["XBERG_RUBY_COVERAGE"]) && !report_path.empty?
       found += entries.length
       hit += covered
       relative = path.delete_prefix("#{root}/")
-      ["TN:", "SF:#{relative}", *entries.map { |number, count| "DA:#{number},#{count}" },
-       "LF:#{entries.length}", "LH:#{covered}", "end_of_record"].join("\n")
+      ['TN:', "SF:#{relative}", *entries.map { |number, count| "DA:#{number},#{count}" },
+       "LF:#{entries.length}", "LH:#{covered}", 'end_of_record'].join("\n")
     end
-    raise "Ruby binding coverage has no executed binding lines" if hit.zero?
+    raise 'Ruby binding coverage has no executed binding lines' if hit.zero?
 
     FileUtils.mkdir_p(File.dirname(report_path))
     File.write(report_path, records.join("\n") + "\n")
-    summary = format("Ruby binding line coverage: %d/%d (%.2f%%)", hit, found, 100.0 * hit / found)
+    summary = format('Ruby binding line coverage: %d/%d (%.2f%%)', hit, found, 100.0 * hit / found)
     puts summary
-    File.open(ENV["GITHUB_STEP_SUMMARY"], "a") { |file| file.puts(summary) } if ENV["GITHUB_STEP_SUMMARY"]
+    File.open(ENV['GITHUB_STEP_SUMMARY'], 'a') { |file| file.puts(summary) } if ENV['GITHUB_STEP_SUMMARY']
   end
 end
