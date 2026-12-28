@@ -865,7 +865,7 @@ async fn extract_inlinable_attachments(
 /// messages available as separate children for recursive processing,
 /// complementing the existing text-merging in `collect_nested_message_text`
 /// / `collect_nested_message_html`.
-async fn extract_nested_message_children(
+pub(crate) async fn extract_nested_message_children(
     nested_messages: &[crate::extraction::email::NestedMessagePayload],
     child_config: &ExtractionConfig,
 ) -> (Vec<ArchiveEntry>, Vec<ProcessingWarning>) {

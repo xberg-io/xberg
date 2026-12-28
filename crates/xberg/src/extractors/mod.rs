@@ -247,6 +247,8 @@ pub use archive::{GzipExtractor, SevenZExtractor, TarExtractor, ZipExtractor};
 
 #[cfg(feature = "email")]
 pub use email::EmailExtractor;
+#[cfg(all(feature = "email", feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) use mbox::MboxExtractor;
 
 #[cfg(feature = "email")]
 pub use pst::PstExtractor;

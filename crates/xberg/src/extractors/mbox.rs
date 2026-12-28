@@ -3,7 +3,7 @@
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extractors::SyncExtractor;
-use crate::extractors::security::{SecurityError, SecurityLimits};
+use crate::extractors::security::SecurityError;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::{EmailExtractionResult, ProcessingWarning};
@@ -32,13 +32,17 @@ impl Plugin for MboxExtractor {
     }
 }
 
+struct ParsedMailbox {
+    messages: Vec<EmailExtractionResult>,
+    nested_messages: Vec<crate::extraction::email::NestedMessagePayload>,
+    warnings: Vec<ProcessingWarning>,
+}
+
 /// Split conventional mbox envelopes and undo mboxrd's escaped body lines.
 /// Keep the original line endings for the MIME parser.
-fn parse_messages(
-    content: &[u8],
-    limits: &SecurityLimits,
-    cancel: Option<&crate::cancellation::CancellationToken>,
-) -> Result<(Vec<EmailExtractionResult>, Vec<ProcessingWarning>)> {
+fn parse_messages(content: &[u8], config: &ExtractionConfig, include_nested: bool) -> Result<ParsedMailbox> {
+    let limits = config.security_limits.clone().unwrap_or_default();
+    let cancel = config.runtime.cancel_token.as_ref();
     if content.len() > limits.max_archive_size {
         return Err(SecurityError::ContentTooLarge {
             size: content.len(),
@@ -46,24 +50,39 @@ fn parse_messages(
         }
         .into());
     }
-    let mut messages = Vec::new();
-    let mut warnings = Vec::new();
+    let mut mailbox = ParsedMailbox {
+        messages: Vec::new(),
+        nested_messages: Vec::new(),
+        warnings: Vec::new(),
+    };
     let mut message = Vec::new();
     let mut started = false;
     let mut in_body = false;
     let max_messages = limits.max_files_in_archive.min(limits.max_iterations);
     let mut finish = |message: &mut Vec<u8>| -> Result<()> {
         crate::cancellation::check_stopped(cancel)?;
-        if messages.len() >= max_messages {
+        if mailbox.messages.len() >= max_messages {
             return Err(SecurityError::TooManyFiles {
-                count: messages.len().saturating_add(1),
+                count: mailbox.messages.len().saturating_add(1),
                 max: max_messages,
             }
             .into());
         }
-        let parsed = crate::extraction::email::extract_email_content(message, "message/rfc822", None, limits, cancel)?;
-        messages.push(parsed.result);
-        warnings.extend(parsed.warnings);
+        let parsed = if include_nested {
+            crate::extraction::email::extract_email_content_with_nested(
+                message,
+                "message/rfc822",
+                None,
+                config.max_embedded_file_bytes,
+                &limits,
+                cancel,
+            )?
+        } else {
+            crate::extraction::email::extract_email_content(message, "message/rfc822", None, &limits, cancel)?
+        };
+        mailbox.messages.push(parsed.result);
+        mailbox.nested_messages.extend(parsed.nested_messages);
+        mailbox.warnings.extend(parsed.warnings);
         message.clear();
         Ok(())
     };
@@ -99,7 +118,7 @@ fn parse_messages(
     } else {
         return Err(crate::XbergError::validation("Mbox is empty".to_string()));
     }
-    Ok((messages, warnings))
+    Ok(mailbox)
 }
 
 fn build_document(
@@ -128,9 +147,8 @@ fn build_document(
 
 impl SyncExtractor for MboxExtractor {
     fn extract_sync(&self, content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
-        let limits = config.security_limits.clone().unwrap_or_default();
-        let (messages, warnings) = parse_messages(content, &limits, config.runtime.cancel_token.as_ref())?;
-        Ok(build_document(&messages, warnings, mime_type))
+        let mailbox = parse_messages(content, config, false)?;
+        Ok(build_document(&mailbox.messages, mailbox.warnings, mime_type))
     }
 }
 
@@ -140,26 +158,36 @@ async fn extract_with_owner(
     mime_type: &str,
     config: &ExtractionConfig,
 ) -> Result<InternalDocument> {
-    let limits = config.security_limits.clone().unwrap_or_default();
-    let (messages, warnings) = crate::core::runtime::offload_cpu(
+    let include_nested = config.max_archive_depth > 0;
+    let mailbox = crate::core::runtime::offload_cpu(
         content.len(),
         || {
             let content = crate::core::io::owned_or_copy(owner, content);
-            let (limits, cancel) = (limits.clone(), config.runtime.cancel_token.clone());
-            move || parse_messages(&content, &limits, cancel.as_ref())
+            let config = config.clone();
+            move || parse_messages(&content, &config, include_nested)
         },
-        || parse_messages(content, &limits, config.runtime.cancel_token.as_ref()),
+        || parse_messages(content, config, include_nested),
     )
     .await?;
-    let mut doc = build_document(&messages, warnings, mime_type);
-    if config.max_archive_depth > 0 {
-        let attachments: Vec<_> = messages.into_iter().flat_map(|message| message.attachments).collect();
-        let (children, warnings) =
-            crate::extractors::email::extract_attachment_children(&attachments, &config.child_for_container()).await;
+    let mut doc = build_document(&mailbox.messages, mailbox.warnings, mime_type);
+    if include_nested {
+        // Both sorts of child share the mailbox's remaining depth and byte budget.
+        let child_config = config.child_for_container();
+        let attachments: Vec<_> = mailbox
+            .messages
+            .into_iter()
+            .flat_map(|message| message.attachments)
+            .collect();
+        let (mut children, warnings) =
+            crate::extractors::email::extract_attachment_children(&attachments, &child_config).await;
+        let (nested, nested_warnings) =
+            crate::extractors::email::extract_nested_message_children(&mailbox.nested_messages, &child_config).await;
+        children.extend(nested);
         if !children.is_empty() {
             doc.children = Some(children);
         }
         doc.processing_warnings.extend(warnings);
+        doc.processing_warnings.extend(nested_warnings);
     }
     Ok(doc)
 }
@@ -197,12 +225,15 @@ impl InternalDocumentExtractor for MboxExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extractors::security::SecurityLimits;
 
     const MAILBOX: &[u8] = b"From alice@example.org Sat Jan  1 00:00:00 2022\nFrom: Alice <alice@example.org>\nSubject: First note\n\nFirst body\n>From quoted line\n>>From nested line\n\nFrom bob@example.org Sun Jan  2 00:00:00 2022\nFrom: Bob <bob@example.org>\nSubject: Second note\n\nSecond body\n";
 
     #[test]
     fn mbox_preserves_messages_and_unescapes_body_lines() {
-        let (messages, _) = parse_messages(MAILBOX, &SecurityLimits::default(), None).unwrap();
+        let messages = parse_messages(MAILBOX, &ExtractionConfig::default(), false)
+            .unwrap()
+            .messages;
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0].subject.as_deref(), Some("First note"));
         assert!(messages[0].content.contains("\nFrom quoted line"));
@@ -233,18 +264,98 @@ mod tests {
         );
     }
 
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn mbox_preserves_nested_email_children_within_limits() {
+        let mailbox = b"From parent@example.org Sat Jan  1 00:00:00 2022\r\n\
+From: parent@example.org\r\n\
+Subject: Observatory notes\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=part\r\n\
+\r\n\
+--part\r\n\
+Content-Type: text/plain\r\n\
+\r\n\
+Parent note.\r\n\
+--part\r\n\
+Content-Type: message/rfc822\r\n\
+Content-Disposition: attachment; filename=child.eml\r\n\
+\r\n\
+From: child@example.org\r\n\
+Subject: Telescope log\r\n\
+\r\n\
+The telescope is ready.\r\n\
+--part--\r\n";
+        let config = ExtractionConfig {
+            max_archive_depth: 1,
+            use_cache: false,
+            ..Default::default()
+        };
+        let doc = MboxExtractor
+            .extract_content(mailbox, "application/mbox", &config)
+            .await
+            .unwrap();
+        let children = doc.children.unwrap();
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].mime_type, "message/rfc822");
+        assert!(children[0].result.content.contains("The telescope is ready."));
+
+        let limited = ExtractionConfig {
+            max_embedded_file_bytes: Some(1),
+            ..config.clone()
+        };
+        let doc = MboxExtractor
+            .extract_content(mailbox, "application/mbox", &limited)
+            .await
+            .unwrap();
+        assert!(doc.children.is_none());
+        assert!(doc.processing_warnings.iter().any(|warning| {
+            warning.source == "nested_message_extraction" && warning.message.contains("exceeds cap")
+        }));
+
+        let flat = ExtractionConfig {
+            max_archive_depth: 0,
+            ..config
+        };
+        let doc = MboxExtractor
+            .extract_content(mailbox, "application/mbox", &flat)
+            .await
+            .unwrap();
+        assert!(doc.children.is_none());
+    }
+
     #[test]
     fn mbox_obeys_message_and_size_limits() {
         let limits = SecurityLimits {
             max_files_in_archive: 1,
             ..SecurityLimits::default()
         };
-        assert!(parse_messages(MAILBOX, &limits, None).is_err());
+        assert!(
+            parse_messages(
+                MAILBOX,
+                &ExtractionConfig {
+                    security_limits: Some(limits),
+                    ..Default::default()
+                },
+                false
+            )
+            .is_err()
+        );
         let limits = SecurityLimits {
             max_archive_size: MAILBOX.len() - 1,
             ..SecurityLimits::default()
         };
-        assert!(parse_messages(MAILBOX, &limits, None).is_err());
-        assert!(parse_messages(b"From ordinary prose\n", &SecurityLimits::default(), None).is_err());
+        assert!(
+            parse_messages(
+                MAILBOX,
+                &ExtractionConfig {
+                    security_limits: Some(limits),
+                    ..Default::default()
+                },
+                false
+            )
+            .is_err()
+        );
+        assert!(parse_messages(b"From ordinary prose\n", &ExtractionConfig::default(), false).is_err());
     }
 }
