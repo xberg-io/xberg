@@ -1621,6 +1621,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf,ocr:** a full-page prose picture painted over the text layer replaces the hidden text with the picture's words under the default and OCR routes, including invisible text layers and ASCII85-compressed content and images (#5456).
 - **pdf,ocr:** a native table under opaque paint is marked as a covered layer and no longer printed when OCR reads the page, including forced OCR (#5457).
 - **pdf,ocr:** forced OCR of a vector page with an unmapped text layer uses block segmentation, so decimal points in a numeric table stay dots instead of turning into commas (#5458).
+- **pdf,ocr:** a table with two-line cells whose last amount digit lost its Unicode value is repaired from the OCR read and prints its rows once with the full amounts, instead of printing the damaged table beside the OCR read (#5459).
 - **pdf:** removing a running header or footer no longer leaves its page number printed alone when the numbering restarts or an outline names the running title (#5343).
 - **pdf:** splitting a page number off a running line now keeps only the split lines and their marks for undo instead of copying every page, so peak memory on a long PDF returns near its level before #5144 (#5346).
 - **pdf,ocr:** a page with lost glyphs inside a noticeable share of its words routes to OCR even when the letters are not isolated or the whole word is gone (#5344).
