@@ -13,7 +13,7 @@
     "flac",
     "transcription"
   ],
-  "call": "extract_flac_transcription",
+  "call": "extract_native_transcription_probe",
   "input": {
     "kind": "bytes",
     "bytes": [

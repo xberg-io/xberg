@@ -72,7 +72,6 @@
     "c/format_specific/format_ass.md",
     "c/format_specific/format_docx_equations.md",
     "c/format_specific/format_docx_standalone.md",
-    "c/format_specific/format_flac.md",
     "c/format_specific/format_fods.md",
     "c/format_specific/format_fodt.md",
     "c/format_specific/format_hwpx_standalone.md",
@@ -213,7 +212,6 @@
     "csharp/format_specific/format_ass.md",
     "csharp/format_specific/format_docx_equations.md",
     "csharp/format_specific/format_docx_standalone.md",
-    "csharp/format_specific/format_flac.md",
     "csharp/format_specific/format_fods.md",
     "csharp/format_specific/format_fodt.md",
     "csharp/format_specific/format_hwpx_standalone.md",
@@ -351,7 +349,6 @@
     "dart/format_specific/format_ass.md",
     "dart/format_specific/format_docx_equations.md",
     "dart/format_specific/format_docx_standalone.md",
-    "dart/format_specific/format_flac.md",
     "dart/format_specific/format_fods.md",
     "dart/format_specific/format_fodt.md",
     "dart/format_specific/format_hwpx_standalone.md",
@@ -492,7 +489,6 @@
     "elixir/format_specific/format_ass.md",
     "elixir/format_specific/format_docx_equations.md",
     "elixir/format_specific/format_docx_standalone.md",
-    "elixir/format_specific/format_flac.md",
     "elixir/format_specific/format_fods.md",
     "elixir/format_specific/format_fodt.md",
     "elixir/format_specific/format_hwpx_standalone.md",
@@ -633,7 +629,6 @@
     "go/format_specific/format_ass.md",
     "go/format_specific/format_docx_equations.md",
     "go/format_specific/format_docx_standalone.md",
-    "go/format_specific/format_flac.md",
     "go/format_specific/format_fods.md",
     "go/format_specific/format_fodt.md",
     "go/format_specific/format_hwpx_standalone.md",
@@ -774,7 +769,6 @@
     "java/format_specific/format_ass.md",
     "java/format_specific/format_docx_equations.md",
     "java/format_specific/format_docx_standalone.md",
-    "java/format_specific/format_flac.md",
     "java/format_specific/format_fods.md",
     "java/format_specific/format_fodt.md",
     "java/format_specific/format_hwpx_standalone.md",
@@ -913,7 +907,6 @@
     "kotlin-android/format_specific/format_ass.md",
     "kotlin-android/format_specific/format_docx_equations.md",
     "kotlin-android/format_specific/format_docx_standalone.md",
-    "kotlin-android/format_specific/format_flac.md",
     "kotlin-android/format_specific/format_fods.md",
     "kotlin-android/format_specific/format_fodt.md",
     "kotlin-android/format_specific/format_hwpx_standalone.md",
@@ -1054,7 +1047,6 @@
     "php/format_specific/format_ass.md",
     "php/format_specific/format_docx_equations.md",
     "php/format_specific/format_docx_standalone.md",
-    "php/format_specific/format_flac.md",
     "php/format_specific/format_fods.md",
     "php/format_specific/format_fodt.md",
     "php/format_specific/format_hwpx_standalone.md",
@@ -1195,7 +1187,6 @@
     "python/format_specific/format_ass.md",
     "python/format_specific/format_docx_equations.md",
     "python/format_specific/format_docx_standalone.md",
-    "python/format_specific/format_flac.md",
     "python/format_specific/format_fods.md",
     "python/format_specific/format_fodt.md",
     "python/format_specific/format_hwpx_standalone.md",
@@ -1336,7 +1327,6 @@
     "ruby/format_specific/format_ass.md",
     "ruby/format_specific/format_docx_equations.md",
     "ruby/format_specific/format_docx_standalone.md",
-    "ruby/format_specific/format_flac.md",
     "ruby/format_specific/format_fods.md",
     "ruby/format_specific/format_fodt.md",
     "ruby/format_specific/format_hwpx_standalone.md",
@@ -1626,7 +1616,6 @@
     "swift/format_specific/format_ass.md",
     "swift/format_specific/format_docx_equations.md",
     "swift/format_specific/format_docx_standalone.md",
-    "swift/format_specific/format_flac.md",
     "swift/format_specific/format_fods.md",
     "swift/format_specific/format_fodt.md",
     "swift/format_specific/format_hwpx_standalone.md",
@@ -1767,7 +1756,6 @@
     "typescript/format_specific/format_ass.md",
     "typescript/format_specific/format_docx_equations.md",
     "typescript/format_specific/format_docx_standalone.md",
-    "typescript/format_specific/format_flac.md",
     "typescript/format_specific/format_fods.md",
     "typescript/format_specific/format_fodt.md",
     "typescript/format_specific/format_hwpx_standalone.md",
@@ -1898,7 +1886,6 @@
     "wasm/format_specific/format_ass.md",
     "wasm/format_specific/format_docx_equations.md",
     "wasm/format_specific/format_docx_standalone.md",
-    "wasm/format_specific/format_flac.md",
     "wasm/format_specific/format_fods.md",
     "wasm/format_specific/format_fodt.md",
     "wasm/format_specific/format_hwpx_standalone.md",
@@ -2039,7 +2026,6 @@
     "zig/format_specific/format_ass.md",
     "zig/format_specific/format_docx_equations.md",
     "zig/format_specific/format_docx_standalone.md",
-    "zig/format_specific/format_flac.md",
     "zig/format_specific/format_fods.md",
     "zig/format_specific/format_fodt.md",
     "zig/format_specific/format_hwpx_standalone.md",
@@ -2960,18 +2946,6 @@
       "session": "c",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_flac",
-        "language": "c"
-      },
-      "path": "c/format_specific/format_flac.md",
-      "language": "c",
-      "target": "c",
-      "session": "c",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -4655,18 +4629,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "csharp"
-      },
-      "path": "csharp/format_specific/format_flac.md",
-      "language": "csharp",
-      "target": "csharp",
-      "session": "csharp",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "csharp"
       },
@@ -6308,18 +6270,6 @@
       "session": "dart",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_flac",
-        "language": "dart"
-      },
-      "path": "dart/format_specific/format_flac.md",
-      "language": "dart",
-      "target": "dart",
-      "session": "dart",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -8003,18 +7953,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "elixir"
-      },
-      "path": "elixir/format_specific/format_flac.md",
-      "language": "elixir",
-      "target": "elixir",
-      "session": "elixir",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "elixir"
       },
@@ -9692,18 +9630,6 @@
       "session": "go",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_flac",
-        "language": "go"
-      },
-      "path": "go/format_specific/format_flac.md",
-      "language": "go",
-      "target": "go",
-      "session": "go",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -11387,18 +11313,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "java"
-      },
-      "path": "java/format_specific/format_flac.md",
-      "language": "java",
-      "target": "java",
-      "session": "java",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "java"
       },
@@ -13052,18 +12966,6 @@
       "session": "kotlin_android",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_flac",
-        "language": "kotlin_android"
-      },
-      "path": "kotlin-android/format_specific/format_flac.md",
-      "language": "kotlin",
-      "target": "kotlin_android",
-      "session": "kotlin_android",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -14747,18 +14649,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "php"
-      },
-      "path": "php/format_specific/format_flac.md",
-      "language": "php",
-      "target": "php",
-      "session": "php",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "php"
       },
@@ -16439,18 +16329,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "python"
-      },
-      "path": "python/format_specific/format_flac.md",
-      "language": "python",
-      "target": "python",
-      "session": "python",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "python"
       },
@@ -18128,18 +18006,6 @@
       "session": "ruby",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_flac",
-        "language": "ruby"
-      },
-      "path": "ruby/format_specific/format_flac.md",
-      "language": "ruby",
-      "target": "ruby",
-      "session": "ruby",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -21938,18 +21804,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "swift"
-      },
-      "path": "swift/format_specific/format_flac.md",
-      "language": "swift",
-      "target": "swift",
-      "session": "swift",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "swift"
       },
@@ -23630,18 +23484,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "node"
-      },
-      "path": "typescript/format_specific/format_flac.md",
-      "language": "typescript",
-      "target": "node",
-      "session": "node",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "node"
       },
@@ -25199,18 +25041,6 @@
       "session": "wasm",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_flac",
-        "language": "wasm"
-      },
-      "path": "wasm/format_specific/format_flac.md",
-      "language": "typescript",
-      "target": "wasm",
-      "session": "wasm",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -26891,18 +26721,6 @@
       "session": "zig",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_flac",
-        "language": "zig"
-      },
-      "path": "zig/format_specific/format_flac.md",
-      "language": "zig",
-      "target": "zig",
-      "session": "zig",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -31800,63 +31618,7 @@
     },
     {
       "fixture_id": "format_flac",
-      "language": "c"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "csharp"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "dart"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "elixir"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "go"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "java"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "node"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "php"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "python"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "ruby"
-    },
-    {
-      "fixture_id": "format_flac",
       "language": "rust"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "swift"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "wasm"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "zig"
     },
     {
       "fixture_id": "format_fods",
@@ -40230,63 +39992,7 @@
     },
     {
       "fixture_id": "format_flac",
-      "language": "c"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "csharp"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "dart"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "elixir"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "go"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "java"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "node"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "php"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "python"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "ruby"
-    },
-    {
-      "fixture_id": "format_flac",
       "language": "rust"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "swift"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "wasm"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "zig"
     },
     {
       "fixture_id": "format_fods",

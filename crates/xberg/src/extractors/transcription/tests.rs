@@ -27,7 +27,10 @@ fn detects_and_decodes_flac_silence() {
     //   -map_metadata -1 -metadata_header_padding 0 silence-100ms.flac
     let bytes = include_bytes!("../../../tests/fixtures/audio/silence-100ms.flac");
     assert_eq!(crate::detect_mime_type_from_bytes(bytes).unwrap(), "audio/flac");
-    assert_eq!(crate::detect_mime_type("silence.flac".to_owned(), false).unwrap(), "audio/flac");
+    assert_eq!(
+        crate::detect_mime_type("silence.flac".to_owned(), false).unwrap(),
+        "audio/flac"
+    );
     assert_eq!(crate::canonical_mime_type("audio/x-flac"), Some("audio/flac"));
     assert_eq!(crate::get_extensions_for_mime("audio/flac").unwrap(), ["flac"]);
 

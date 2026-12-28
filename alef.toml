@@ -3453,14 +3453,72 @@ from_json_module = "xberg._xberg"
 options_type = "ExtractionConfig"
 enum_fields = { chunker_type = "ChunkerType" }
 
-# The model-free FLAC proof uses the Rust E2E build's explicit transcription feature. ~keep
-[crates.e2e.calls.extract_flac_transcription]
+# Use exact typed defaults without changing negatively tested extraction configs. ~keep
+[crates.e2e.calls.extract_with_explicit_config]
 function = "extract"
 module = "xberg"
 async = true
 returns_result = true
 streaming = false
-skip_languages = ["c", "python", "node", "go", "ruby", "elixir", "wasm", "java", "csharp", "php", "dart", "kotlin_android", "swift", "zig", "homebrew"]
+args = [
+  { name = "input", field = "input", type = "json_object", owned = true, go_type = "ExtractInput", element_type = "ExtractInput" },
+  { name = "config", field = "config", type = "json_object", optional = true },
+]
+
+[crates.e2e.calls.extract_with_explicit_config.overrides.c]
+options_type = "ExtractionConfig"
+
+[crates.e2e.calls.extract_with_explicit_config.overrides.elixir]
+options_type = "ExtractionConfig"
+
+[crates.e2e.calls.extract_with_explicit_config.overrides.dart]
+async = true
+options_type = "ExtractionConfig"
+
+[crates.e2e.calls.extract_with_explicit_config.overrides.swift]
+unnamed_arg_indices = [0, 1]
+
+[crates.e2e.calls.extract_with_explicit_config.overrides.zig]
+function = "extract"
+result_is_json_struct = true
+
+[crates.e2e.calls.extract_with_explicit_config.overrides.csharp]
+options_type = "ExtractionConfig"
+options_via = "from_json"
+
+[crates.e2e.calls.extract_with_explicit_config.overrides.python]
+options_type = "ExtractionConfig"
+options_via = "from_json"
+from_json_module = "xberg._xberg"
+
+[crates.e2e.calls.extract_with_explicit_config.overrides.node]
+options_type = "ExtractionConfig"
+enum_fields = { chunker_type = "ChunkerType" }
+
+# Model-free native transcription proofs use the Rust E2E build's explicit transcription feature. ~keep
+[crates.e2e.calls.extract_native_transcription_probe]
+function = "extract"
+module = "xberg"
+async = true
+returns_result = true
+streaming = false
+skip_languages = [
+  "c",
+  "python",
+  "node",
+  "go",
+  "ruby",
+  "elixir",
+  "wasm",
+  "java",
+  "csharp",
+  "php",
+  "dart",
+  "kotlin_android",
+  "swift",
+  "zig",
+  "homebrew",
+]
 args = [
   { name = "input", field = "input", type = "json_object", owned = true, go_type = "ExtractInput", element_type = "ExtractInput" },
   { name = "config", field = "config", type = "json_object", optional = true },
