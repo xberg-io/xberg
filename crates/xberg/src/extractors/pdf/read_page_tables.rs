@@ -742,7 +742,7 @@ fn text_outside_ranges(text: &str, ranges: &[Range<usize>]) -> String {
 /// general word alignment splits on dashes.
 fn numeric_identity(word: &str) -> Option<String> {
     let word = word
-        .trim_start_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+' | '.' | ','))
+        .trim_start_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+' | '.' | ',' | '$'))
         .trim_end_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+'));
     if !word.chars().any(char::is_numeric) {
         return None;
@@ -754,30 +754,26 @@ fn numeric_identity(word: &str) -> Option<String> {
             currency.map_or_else(String::new, |c| c.to_string())
         ));
     }
-    normalized
-        .char_indices()
-        .skip(1)
-        .filter(|(_, ch)| *ch == '-')
-        .find_map(|(split, _)| {
-            let (start_currency, start) = numeric_endpoint(&normalized[..split])?;
-            let (end_currency, end) = numeric_endpoint(&normalized[split + 1..])?;
-            let start_currency = start_currency.or(end_currency);
-            let end_currency = end_currency.or(start_currency);
-            Some(format!(
-                "{}{start}-{}{end}",
-                start_currency.map_or_else(String::new, |c| c.to_string()),
-                end_currency.map_or_else(String::new, |c| c.to_string()),
-            ))
-        })
+    let (_, _, magnitude) = numeric_prefix(&normalized);
+    let split = normalized.len() - magnitude.len() + magnitude.find('-')?;
+    let (start_currency, start) = numeric_endpoint(&normalized[..split])?;
+    let (end_currency, end) = numeric_endpoint(&normalized[split + 1..])?;
+    let start_currency = start_currency.or(end_currency);
+    let end_currency = end_currency.or(start_currency);
+    Some(format!(
+        "{}{start}-{}{end}",
+        start_currency.map_or_else(String::new, |c| c.to_string()),
+        end_currency.map_or_else(String::new, |c| c.to_string()),
+    ))
 }
 
-/// A currency and signed amount, accepting the sign on either side of the currency.
-fn numeric_endpoint(endpoint: &str) -> Option<(Option<char>, String)> {
+/// Parse a sign and currency in either order, leaving the amount unconsumed.
+fn numeric_prefix(endpoint: &str) -> (Option<char>, Option<char>, &str) {
     let (leading_sign, rest) = match endpoint.strip_prefix(['-', '+']) {
         Some(rest) => (endpoint.chars().next(), rest),
         None => (None, endpoint),
     };
-    let (currency, rest) = match rest.strip_prefix(['€', '£']) {
+    let (currency, rest) = match rest.strip_prefix(['€', '£', '$']) {
         Some(amount) => (rest.chars().next(), amount),
         None => (None, rest),
     };
@@ -789,6 +785,12 @@ fn numeric_endpoint(endpoint: &str) -> Option<(Option<char>, String)> {
     } else {
         (leading_sign, rest)
     };
+    (sign, currency, magnitude)
+}
+
+/// A currency and signed amount, accepting the sign on either side of the currency.
+fn numeric_endpoint(endpoint: &str) -> Option<(Option<char>, String)> {
+    let (sign, currency, magnitude) = numeric_prefix(endpoint);
     let fraction = magnitude.split_once('/').is_some_and(|(numerator, denominator)| {
         !numerator.is_empty()
             && !denominator.is_empty()
@@ -1327,6 +1329,9 @@ mod tests {
             ("-€40", "€-40"),
             ("-£40", "£-40"),
             ("€40–€50", "€40-€50"),
+            ("$40", "$40"),
+            ("-$40", "$-40"),
+            ("$40–$50", "$40-$50"),
         ] {
             let mut doc = InternalDocument::new("pdf");
             doc.push_element(line(
@@ -1359,8 +1364,17 @@ mod tests {
         assert_eq!(identity("+£40"), identity("£40"));
         assert_eq!(identity("€40–50"), identity("€40–€50"));
         assert_eq!(identity("-€40–-€50"), identity("€-40–€-50"));
+        assert_eq!(identity("-$40"), identity("$-40"));
+        assert_eq!(identity("$40–50"), identity("$40–$50"));
         assert_ne!(identity("€40–£50"), identity("€40–€50"));
         assert_ne!(identity("€40–€50"), identity("40–50"));
+        assert_ne!(identity("$40"), identity("40"));
+    }
+
+    #[test]
+    fn malformed_numeric_ranges_are_rejected_without_retrying_each_dash() {
+        let word = format!("1{}", "-1".repeat(100_000));
+        assert_eq!(super::numeric_identity(&word), None);
     }
 
     #[test]
