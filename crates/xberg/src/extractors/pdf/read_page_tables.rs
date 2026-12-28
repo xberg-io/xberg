@@ -125,7 +125,7 @@ fn claim_lines(
     let mut claimed = vec![false; elements.len()];
     let mut claims: Vec<Option<Claim>> = missing
         .iter()
-        .map(|(_, table)| claim_lines_of(table, elements, &mut claimed))
+        .map(|(_, table)| claim_lines_of(table, elements, &mut claimed, is_rejected(table.page_number)))
         .collect();
     // The words that already back a left-out table of a page, so that they back no second one. ~keep
     let mut spent = ahash::AHashMap::<u32, ahash::AHashMap<String, usize>>::new();
@@ -270,11 +270,11 @@ fn is_read_text(element: &InternalElement, page: u32) -> bool {
 
 /// Claims the read elements that are lines of `table`. A line that holds a word that is no misread of a cell
 /// word left over is not claimed, as that word would go with the line.
-fn claim_lines_of(table: &Table, elements: &[InternalElement], claimed: &mut [bool]) -> Option<Claim> {
+fn claim_lines_of(table: &Table, elements: &[InternalElement], claimed: &mut [bool], rejected: bool) -> Option<Claim> {
     // The other lines are matched again without such a line, so that the cell words it took go back to them. ~keep
     let mut kept = ahash::AHashSet::new();
     loop {
-        let (claim, unaccounted) = match_lines(table, elements, claimed, &kept);
+        let (claim, unaccounted) = match_lines(table, elements, claimed, &kept, rejected);
         if unaccounted.is_empty() {
             for &line in &claim.lines {
                 claimed[line] = true;
@@ -292,12 +292,19 @@ fn match_lines(
     elements: &[InternalElement],
     claimed: &[bool],
     kept: &ahash::AHashSet<usize>,
+    rejected: bool,
 ) -> (Claim, Vec<usize>) {
     let mut words = token_multiset(table.cells.iter().flatten().map(String::as_str));
     let words_in_table: usize = words.values().sum();
     let mut lines = Vec::new();
     let mut spans = Vec::new();
     let mut misread = Vec::new();
+    let mut numbers = ahash::AHashMap::<String, usize>::new();
+    if rejected {
+        for number in table_numbers(table) {
+            *numbers.entry(number).or_default() += 1;
+        }
+    }
     for (index, (element, claimed)) in elements.iter().zip(claimed.iter()).enumerate() {
         if *claimed || kept.contains(&index) || !is_read_text(element, table.page_number) {
             continue;
@@ -306,6 +313,20 @@ fn match_lines(
         let total: usize = tokens.values().sum();
         if total == 0 {
             continue;
+        }
+        let mut line_numbers = ahash::AHashMap::<String, usize>::new();
+        if rejected {
+            // Word normalization drops signs and leading decimal separators.
+            // A whole-line replacement must retain each distinct numeric value.
+            for number in element.text.split_whitespace().filter_map(numeric_identity) {
+                *line_numbers.entry(number).or_default() += 1;
+            }
+            if line_numbers
+                .iter()
+                .any(|(number, count)| numbers.get(number).is_none_or(|own| own < count))
+            {
+                continue;
+            }
         }
         let matched: usize = tokens
             .iter()
@@ -325,6 +346,11 @@ fn match_lines(
         };
         if !is_line {
             continue;
+        }
+        for (number, count) in line_numbers {
+            if let Some(remaining) = numbers.get_mut(&number) {
+                *remaining -= count;
+            }
         }
         for (token, count) in tokens {
             let remaining = words.get_mut(&token);
@@ -736,7 +762,13 @@ fn numeric_endpoint(endpoint: &str) -> Option<std::borrow::Cow<'_, str>> {
     let (sign, magnitude) = endpoint
         .strip_prefix('-')
         .map_or(("", positive), |magnitude| ("-", magnitude));
-    if !is_number(magnitude) {
+    let fraction = magnitude.split_once('/').is_some_and(|(numerator, denominator)| {
+        !numerator.is_empty()
+            && !denominator.is_empty()
+            && numerator.chars().all(char::is_numeric)
+            && denominator.chars().all(char::is_numeric)
+    });
+    if !is_number(magnitude) && !fraction {
         return None;
     }
     if magnitude
@@ -1153,6 +1185,48 @@ mod tests {
             "5 6",
         );
         assert_eq!(super::text_keeping_words(text, true, Some(&represented)), "5 6");
+    }
+
+    #[test]
+    fn a_rejected_full_line_cannot_replace_different_numeric_values() {
+        for (cells, read) in [
+            ("Alpha 10 Beta 10", "Alpha 10 Beta -10"),
+            ("Alpha 10 Beta 5", "Alpha 10 Beta .5"),
+        ] {
+            let mut doc = InternalDocument::new("pdf");
+            doc.push_element(InternalElement::text(ElementKind::Paragraph, read, 0).with_page(1));
+            doc.tables = vec![table(1, cells)];
+
+            let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+            assert!(withheld.contains(&0), "{read}");
+            assert_eq!(printed(&doc), [read], "{read}");
+        }
+    }
+
+    #[test]
+    fn rejected_lines_cannot_reuse_the_same_numeric_value() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("Alpha 10", 435.0, 450.0));
+        doc.push_element(line("Beta 10", 420.0, 435.0));
+        doc.tables = vec![placed_table(400.0, 450.0, "Alpha 10 Beta -10")];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+        assert!(!withheld.contains(&0));
+        assert_eq!(printed(&doc), ["table 0 on 1", "Beta 10"]);
+    }
+
+    #[test]
+    fn slash_fractions_are_kept_only_when_the_table_does_not_print_them() {
+        let table = placed_table(400.0, 450.0, "Alpha 1/2 Beta 20");
+        let represented = super::table_numbers(&table).collect();
+        let text = "Alpha 1/2 Beta 20 Extra 3/4";
+        let tokens = super::tokens_with_ranges(text);
+        let sequence = super::alignment_tokens("Alpha 1/2 Beta 20");
+        assert_eq!(
+            super::unheld_tokens(&sequence, &tokens, 0..tokens.len(), text, Some(&represented)),
+            "Extra 3/4",
+        );
+        assert_eq!(super::text_keeping_words("1/2 3/4", true, Some(&represented)), "3/4");
     }
 
     #[test]
