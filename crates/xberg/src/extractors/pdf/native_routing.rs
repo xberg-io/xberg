@@ -334,6 +334,7 @@ async fn route_force_ocr(
     routing: &mut OcrRoutingState,
     native_text: String,
 ) -> Result<(String, ExtractionMethod)> {
+    routing.refused_layer_pages = route.outlined_ocr_pages.covered_layer.clone();
     let (content, config, path, layout_pages) = (route.content, route.config, route.path, route.layout_pages);
     let run = run_ocr_with_layout_pages(
         content,
