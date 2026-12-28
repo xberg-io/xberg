@@ -341,6 +341,7 @@ const STEP_SNIFF_BYTES: usize = 64 * 1024;
 const STEP_MAGIC: &[u8] = b"ISO-10303-21;";
 pub(crate) const SOURCE_CODE_MIME_TYPE: &str = "text/x-source-code";
 
+pub(crate) const VSDX_MIME_TYPE: &str = "application/vnd.ms-visio.drawing";
 pub(crate) const EXCEL_MIME_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 pub(crate) const ODT_MIME_TYPE: &str = "application/vnd.oasis.opendocument.text";
 pub(crate) const ODP_MIME_TYPE: &str = "application/vnd.oasis.opendocument.presentation";
@@ -505,6 +506,11 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["xhtml", "xht"],
         mime_type: "application/xhtml+xml",
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["vsdx"],
+        mime_type: VSDX_MIME_TYPE,
         aliases: &[],
     },
     FormatEntry {
@@ -2839,6 +2845,7 @@ fn detect_ooxml_content_type<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -
 #[cfg(feature = "office")]
 fn ooxml_package_mime(part_name: &str, content_type: &str) -> Option<&'static str> {
     match part_name {
+        "/visio/document.xml" if content_type == "application/vnd.ms-visio.drawing.main+xml" => Some(VSDX_MIME_TYPE),
         "/word/document.xml" => wordprocessing_package_mime(content_type),
         "/ppt/presentation.xml" => presentation_package_mime(content_type),
         "/xl/workbook.xml" | "/xl/workbook.bin" => spreadsheet_package_mime(content_type),

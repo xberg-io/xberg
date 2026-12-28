@@ -4,7 +4,7 @@ title: "Format Support"
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-Xberg supports 139 file formats across 170 unique file extensions and accepts 69 compatibility MIME aliases.
+Xberg supports 140 file formats across 171 unique file extensions and accepts 69 compatibility MIME aliases.
 
 ## Overview
 
@@ -27,6 +27,7 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | PDF                      | `.pdf`                                                                      | `application/pdf`                                                           | Native Rust (xberg-native-pdf) | Yes                       | Metadata extraction, image extraction, text layer detection |
 | Excel                    | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.xlam`, `.xla`, `.xltm`, `.xltx`, `.xlt`, `.ods` | Various Excel MIME types                                                    | Native Rust (calamine)  | No                        | Multi-sheet support, formula preservation                   |
 | PowerPoint               | `.pptx`, `.pptm`, `.ppsx`                                                   | `application/vnd.openxmlformats-officedocument.presentationml.presentation` | Native Rust (roxmltree) | Yes (for embedded images) | Slide extraction, image OCR, table detection                |
+| Visio Drawing             | `.vsdx` | `application/vnd.ms-visio.drawing` | Native Rust | No | Stored page-shape text in drawing order |
 | PowerPoint Template      | `.potx`, `.potm`, `.pot`                                                    | Various PowerPoint template MIME types                                      | Native Rust (roxmltree) | Yes (for embedded images) | Template slide extraction                                   |
 | Word (Modern)            | `.docx`                                                                     | `application/vnd.openxmlformats-officedocument.wordprocessingml.document`   | Native Rust             | No                        | Preserves formatting, extracts metadata                     |
 | Word (Macro/Template)    | `.docm`, `.dotx`, `.dotm`, `.dot`                                           | Various Word MIME types                                                     | Native Rust             | No                        | Macro-enabled and template variants                         |
@@ -50,6 +51,10 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | Apple Numbers            | `.numbers`                                                                  | `application/x-iwork-numbers-sffnumbers`                                    | Native Rust             | No                        | Spreadsheet extraction                                      |
 | Apple Keynote            | `.key`                                                                      | `application/x-iwork-keynote-sffkey`                                        | Native Rust             | No                        | Slide and speaker notes extraction                          |
 | WordPerfect              | `.wpd`, `.wp`, `.wp5`, `.wp6`                                               | `application/vnd.wordperfect`                                               | Native libwpd binding   | No                        | WP 4.2–X-series document extraction                          |
+
+Visio extraction reads stored shape text and respects a shape's explicit `HideText` value.
+Layer visibility and inherited shape visibility are not evaluated. Master content, external
+pages, and rendered geometry are outside the stored-text extraction path.
 
 ### Text & Markup
 
