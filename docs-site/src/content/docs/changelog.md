@@ -1625,6 +1625,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf,ocr:** forced OCR of a vector page with an unmapped text layer uses block segmentation, so decimal points in a numeric table stay dots instead of turning into commas (#5458).
 - **pdf,ocr:** a table with two-line cells whose last amount digit lost its Unicode value is repaired from the OCR read and prints its rows once with the full amounts, instead of printing the damaged table beside the OCR read (#5459).
 - **pdf,ocr:** OCR lines that repeat the words a table's OCR read printed stay out of the page text even when the cell holds an extra token, so a scanned number table no longer prints its numbers again below the table (#5460).
+- **ocr:** a page whose detected skew is below half a degree is left unrotated before OCR, matching the pure-Rust deskew floor, so a mixed vertical Japanese page keeps `出血` with Tesseract 5.5.6 (#5148).
 - **pdf:** removing a running header or footer no longer leaves its page number printed alone when the numbering restarts or an outline names the running title (#5343).
 - **pdf:** splitting a page number off a running line now keeps only the split lines and their marks for undo instead of copying every page, so peak memory on a long PDF returns near its level before #5144 (#5346).
 - **pdf,ocr:** a page with lost glyphs inside a noticeable share of its words routes to OCR even when the letters are not isolated or the whole word is gone (#5344).
