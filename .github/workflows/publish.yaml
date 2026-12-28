@@ -4503,14 +4503,9 @@ jobs:
               src="${ORT_LIB_LOCATION:?}/$base"
               [ -f "$src" ] || src="${ORT_DYLIB_PATH:?}"
               cp "$src" "$STAGE/$base"
-              chmod u+w "$STAGE/$base"
-              install_name_tool -id "@loader_path/$base" "$STAGE/$base"
-              # This leg builds aarch64-apple-darwin, where signature state is
-              # fatal, not cosmetic: dyld refuses an unsigned library outright
-              # and AMFI SIGKILLs the process for an invalid one. `codesign` was
-              # suppressed here and nothing ever verified the result, so a bad
-              # signature would have reached Dart pub users as a hard crash.
-              codesign --force -s - "$STAGE/$base"
+              # Preserve the vendor's signed bytes and @rpath install name.
+              # The setup action adds @loader_path to the native library's
+              # rpath, so dyld resolves the adjacent runtime without rewriting it.
               codesign --verify --strict "$STAGE/$base" \
                 || { echo "::error::$base has no valid code signature; it would be killed at dlopen on arm64"; exit 1; }
               # The native and the ORT dylib must not resolve non-system libs.
