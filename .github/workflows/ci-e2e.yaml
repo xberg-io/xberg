@@ -1,4 +1,4 @@
-name: Dart binding coverage proof
+name: Dart generated E2E coverage diagnostic
 
 on:
   workflow_dispatch:
@@ -20,7 +20,7 @@ env:
 
 jobs:
   e2e-tests:
-    name: Dart binding coverage (ARM64)
+    name: Dart generated E2E coverage (ARM64)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
     env:
@@ -88,24 +88,47 @@ jobs:
         with:
           sdk: ${{ matrix.dart-version }}
 
-      # Swift stays on its setup action (toolchain-management rule). ~keep
-
-      - name: Install alef CLI
-        uses: xberg-io/actions/install-alef@v1
-        # alef is a third-party tool. The job-wide `-D warnings` turns its own
-        # lint warnings into build errors, which has no bearing on this repo. ~keep
-        env:
-          RUSTFLAGS: ""
-
-      - name: Run e2e tests
-        id: run-e2e
-        run: XBERG_DART_BINDING_COVERAGE="$RUNNER_TEMP/dart-binding.lcov" mise run dart:e2e
+      - name: Prepare generated Dart E2E prerequisites
         shell: bash
         env:
           PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+        run: |
+          {
+            echo "### Dart generated E2E coverage diagnostic"
+            echo
+            echo "This run isolates the generated suite and its coverage profile. The package-level default-config equality test is outside this diagnostic."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          phase() {
+            local label=$1 start=$SECONDS status=0
+            shift
+            "$@" >"$RUNNER_TEMP/dart-$label.log" 2>&1 || status=$?
+            echo "$label exit status: $status; elapsed seconds: $((SECONDS - start))"
+            return "$status"
+          }
+
+          phase package-pub-get bash -c 'cd packages/dart && dart pub get'
+          phase native-build cargo build --release -p xberg-dart
+          phase mock-build bash scripts/e2e/build-mock-server.sh
+
+      - name: Run generated Dart E2E with coverage
+        id: run-e2e
+        shell: bash
+        env:
+          PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
+          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
+          DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
+          TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+        run: |
+          start=$SECONDS
+          status=0
+          XBERG_DART_BINDING_COVERAGE="$RUNNER_TEMP/dart-binding.lcov" bash scripts/e2e/run-dart.sh \
+            >"$RUNNER_TEMP/dart-generated-e2e.log" 2>&1 || status=$?
+          echo "Generated Dart E2E exit status: $status; elapsed seconds: $((SECONDS - start))"
+          exit "$status"
 
       - name: Report Dart managed binding coverage
         id: dart-binding-coverage
