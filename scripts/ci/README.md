@@ -381,6 +381,11 @@ That page can also hold the second copy itself. When the other pages show a repe
 ledger line accepts the repeat. It prints the same line when the text is more than 30% longer without the new words
 that the other pages hold. The same ledger line accepts that text.
 
+The first total of a ledger line with the word `*` is the one that the finding names. It comes from `since/` when that
+folder holds the newer lists. A `STALE` finding names no total: its line has the total of the reference and `0`. For a
+scan, the line counts only after each page was tried. A scan that the time limit stopped fails, also with such a line,
+and goes on in the next run.
+
 #### A reference from before a rule
 
 The manifest of a reference names the rules that its lists serve in a `# grading <n>` line. A reference with no such line
