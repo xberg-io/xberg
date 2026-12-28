@@ -86,7 +86,8 @@ Features stay non-additive where two engines serve one capability:
 
 * `ocr-paddle-ort` and `ocr-paddle-tract` are not to be enabled together, nor `layout-detection` and `layout-detection-tract`,
   nor `auto-rotate` and `auto-rotate-tract`.
-* When `ocr-sceptre-ort` and `ocr-sceptre-tract` are both enabled, the existing Sceptre dispatch keeps its ORT precedence.
+* When `ocr-sceptre-ort` and `ocr-sceptre-tract` are both enabled, Sceptre defaults to ORT if no backend is selected.
+  An explicit `backend_options.model.backend = "tract"` still selects Tract.
 
 `ort-models` enables model loading independently of ONNX Runtime linking. Choose `ort-bundled` for the downloaded
 prebuilt runtime, `ort-dynamic` for runtime loading, or provide a system runtime through the existing ORT library
