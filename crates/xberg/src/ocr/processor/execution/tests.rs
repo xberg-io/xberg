@@ -2881,7 +2881,6 @@ async fn read_in_the_default_language(png: &[u8]) -> crate::types::ExtractedDocu
 
 #[tokio::test]
 #[serial]
-#[ignore = "known failure: https://github.com/xberg-io/xberg/issues/5148"]
 async fn mixed_vertical_japanese_reads_every_clear_word() {
     let vertical = vertical_japanese_fixture("images/ndl_meiji_vertical_03.jpg").expect("the Meiji page");
     let (_, bytes) = page_with_horizontal_heading(&vertical);

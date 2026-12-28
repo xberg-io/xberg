@@ -24,13 +24,15 @@ const MIN_PLACED_LINE_TOKEN_SHARE: f64 = 0.5;
 /// for stays beside its table, so that no word is lost. A paragraph that holds a table's words beside other
 /// text loses the span of those words while the rest of the paragraph stays; a paragraph inside the table's
 /// box goes whole when its words are mostly the table's. A table is left out, and keeps its text, only when
-/// the text that stays holds every word of it. Where a table of the read covers a native one, only the read's
-/// table prints. ~keep
+/// the text that stays holds every word of it. A table of a page whose text layer was rejected is left out
+/// unless the read aligns with or holds its words. Where a table of the read covers a native one, only the
+/// read's table prints. ~keep
 ///
 /// Returns the tables of read pages that got no element, because the read prints their text. ~keep
 pub(super) fn print_tables_of_read_pages(
     doc: &mut InternalDocument,
     is_read: &dyn Fn(u32) -> bool,
+    is_rejected: &dyn Fn(u32) -> bool,
 ) -> ahash::AHashSet<u32> {
     let mut printed = vec![false; doc.tables.len()];
     for element in &doc.elements {
@@ -61,7 +63,7 @@ pub(super) fn print_tables_of_read_pages(
     let top = |table: &Table| table.bounding_box.map_or(0.0, |bbox| bbox.y1);
     missing.sort_by(|(_, a), (_, b)| a.page_number.cmp(&b.page_number).then(top(b).total_cmp(&top(a))));
 
-    let (claimed, claims) = claim_lines(&missing, &doc.elements);
+    let (claimed, claims) = claim_lines(&missing, &doc.elements, is_rejected);
 
     let mut inserted = Vec::with_capacity(missing.len());
     let mut partials: Vec<PartialEdit> = Vec::new();
@@ -112,7 +114,11 @@ pub(super) fn print_tables_of_read_pages(
 
 /// Claims the lines of each table of `missing`, and returns which elements are claimed and the claim of
 /// each table, `None` for a table that is left out.
-fn claim_lines(missing: &[(u32, &Table)], elements: &[InternalElement]) -> (Vec<bool>, Vec<Option<Claim>>) {
+fn claim_lines(
+    missing: &[(u32, &Table)],
+    elements: &[InternalElement],
+    is_rejected: &dyn Fn(u32) -> bool,
+) -> (Vec<bool>, Vec<Option<Claim>>) {
     let mut claimed = vec![false; elements.len()];
     let mut claims: Vec<Option<Claim>> = missing
         .iter()
@@ -126,6 +132,16 @@ fn claim_lines(missing: &[(u32, &Table)], elements: &[InternalElement]) -> (Vec<
             continue;
         };
         let words = token_multiset(table.cells.iter().flatten().map(String::as_str));
+        if is_rejected(table.page_number) {
+            let aligned = !found.lines.is_empty() || !found.spans.is_empty();
+            if !aligned && !read_holds_table_words(&words, table.page_number, elements) {
+                for &line in &found.lines {
+                    claimed[line] = false;
+                }
+                *claim = None;
+            }
+            continue;
+        }
         let rows_stay = rows_stay_in_the_read(table, found, elements, &claimed);
         let may_be_left_out = rows_stay
             || (found.lines.is_empty()
@@ -147,6 +163,28 @@ fn claim_lines(missing: &[(u32, &Table)], elements: &[InternalElement]) -> (Vec<
         }
     }
     (claimed, claims)
+}
+
+/// Whether the read of `page` holds enough of `words` to corroborate a native table of a rejected text
+/// layer. A table from a layer whose words OCR does not read is left out. ~keep
+fn read_holds_table_words(words: &ahash::AHashMap<String, usize>, page: u32, elements: &[InternalElement]) -> bool {
+    let total: usize = words.values().sum();
+    if total < OCR_MERGE_POLICY.min_table_tokens_for_containment {
+        return false;
+    }
+    let read = token_multiset(
+        elements
+            .iter()
+            .filter(|element| element.page.is_none_or(|own| own == page))
+            .filter(|element| element.source != Some(ElementSource::Native))
+            .filter(|element| !matches!(element.kind, ElementKind::Table { .. } | ElementKind::Image { .. }))
+            .map(|element| element.text.as_str()),
+    );
+    let matched: usize = words
+        .iter()
+        .map(|(word, count)| (*count).min(read.get(word).copied().unwrap_or_default()))
+        .sum();
+    matched as f64 / total as f64 >= OCR_MERGE_POLICY.min_table_token_representation
 }
 
 /// Whether the text of `page` that stays without the table of `claim`, its own lines included, holds every
@@ -790,6 +828,10 @@ mod tests {
         move |page| pages.contains(&page)
     }
 
+    fn print_tables(doc: &mut InternalDocument, is_read: &dyn Fn(u32) -> bool) -> ahash::AHashSet<u32> {
+        super::print_tables_of_read_pages(doc, is_read, &|_| false)
+    }
+
     /// The text of each element, and the page and index of each table.
     fn printed(doc: &InternalDocument) -> Vec<String> {
         let shown = |element: &InternalElement| match element.kind {
@@ -816,7 +858,7 @@ mod tests {
             kind: RelationshipKind::FootnoteReference,
         });
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1, 2]));
+        print_tables(&mut doc, &reads(&[1, 2]));
 
         assert_eq!(
             printed(&doc),
@@ -835,7 +877,7 @@ mod tests {
         doc.tables = vec![table(1, "3.06 2489"), table(1, "3,06 2489"), table(2, "3.08 2416")];
         doc.push_element(InternalElement::text(ElementKind::Table { table_index: 1 }, "", 0).with_page(1));
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["one", "two", "table 1 on 1"]);
     }
@@ -856,7 +898,7 @@ mod tests {
             let mut doc = two_read_pages();
             doc.tables = vec![placed(100.0, 700.0, "3.06 2489"), read];
             doc.push_element(InternalElement::text(ElementKind::Table { table_index: 1 }, "", 0).with_page(1));
-            print_tables_of_read_pages(&mut doc, &reads(&[1]));
+            print_tables(&mut doc, &reads(&[1]));
             printed(&doc)
         };
         assert_eq!(
@@ -896,7 +938,7 @@ mod tests {
         doc.push_element(InternalElement::text(ElementKind::Paragraph, ROWS, 0).with_page(1));
         doc.tables = vec![table(1, ROWS)];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["table 0 on 1"]);
     }
@@ -908,7 +950,7 @@ mod tests {
         doc.push_element(InternalElement::text(ElementKind::Paragraph, prose.clone(), 0).with_page(1));
         doc.tables = vec![table(1, ROWS)];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), [prose]);
     }
@@ -920,7 +962,7 @@ mod tests {
         doc.push_element(InternalElement::text(ElementKind::Paragraph, paragraph.clone(), 0).with_page(1));
         doc.tables = vec![table(1, &format!("{ROWS} 1.2071 0.4152 33.6"))];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), [paragraph]);
     }
@@ -933,7 +975,7 @@ mod tests {
         }
         doc.tables = vec![table(1, "Total 100")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["table 0 on 1", "Total"]);
     }
@@ -957,7 +999,7 @@ mod tests {
             kind: RelationshipKind::FootnoteReference,
         });
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(
             printed(&doc),
@@ -980,7 +1022,7 @@ mod tests {
         doc.push_element(line("below", 100.0, 115.0));
         doc.tables = vec![placed_table(400.0, 450.0, ROWS)];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["above", "table 0 on 1", "below"]);
     }
@@ -992,7 +1034,7 @@ mod tests {
         doc.push_element(line("Op Tuple NA ModRM", 720.0, 735.0));
         doc.tables = vec![placed_table(400.0, 450.0, "Op Tuple NA ModRM")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["Op Tuple NA ModRM", "table 0 on 1"]);
     }
@@ -1004,7 +1046,7 @@ mod tests {
         doc.push_element(line("Net revenue 120 135", 420.0, 435.0));
         doc.tables = vec![placed_table(400.0, 450.0, "Net revenue")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["Net revenue 120 135"]);
     }
@@ -1017,7 +1059,7 @@ mod tests {
         doc.push_element(line("120", 420.0, 435.0));
         doc.tables = vec![placed_table(400.0, 450.0, "Total 120")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["Total 130", "120"]);
     }
@@ -1029,7 +1071,7 @@ mod tests {
         doc.push_element(line("Beta 20 Gamma 30", 300.0, 435.0));
         doc.tables = vec![placed_table(400.0, 450.0, "Alpha 10 Beta 20 Gamma 30")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["Alpha 10", "Beta 20 Gamma 30"]);
     }
@@ -1042,7 +1084,7 @@ mod tests {
         doc.push_element(line("the gamma rays", 100.0, 115.0));
         doc.tables = vec![placed_table(400.0, 450.0, "Alpha 10 Beta Gamma")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["table 0 on 1", "the gamma rays"]);
     }
@@ -1053,7 +1095,7 @@ mod tests {
         doc.push_element(line("Net revenue 12O 135", 420.0, 435.0));
         doc.tables = vec![placed_table(400.0, 450.0, "Net revenue 120 135")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["table 0 on 1"]);
     }
@@ -1071,7 +1113,7 @@ mod tests {
             "8.45 .7170 2.367983 8.46 .7115 2.368166 8.47 .7060 2.368348",
         )];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["table 0 on 1", "8.46 .7115 8.47 .7060"]);
     }
@@ -1083,7 +1125,7 @@ mod tests {
         doc.push_element(line("8.46 .7115 coat", 420.0, 435.0));
         doc.tables = vec![placed_table(400.0, 450.0, "8.45 .7170 2.367983 8.46 .7115 2.368166")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["table 0 on 1", "8.46 .7115 coat"]);
     }
@@ -1094,7 +1136,7 @@ mod tests {
         doc.push_element(line("8.55 3397 491", 420.0, 435.0));
         doc.tables = vec![placed_table(400.0, 450.0, "8.55 .3307 491")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["8.55 3397 491", "table 0 on 1"]);
     }
@@ -1105,7 +1147,7 @@ mod tests {
         doc.push_element(line("349.8 491", 420.0, 435.0));
         doc.tables = vec![placed_table(400.0, 450.0, "340.8 491")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["349.8 491", "table 0 on 1"]);
     }
@@ -1117,7 +1159,7 @@ mod tests {
         doc.push_element(line("8.46 .7115 coat", 420.0, 435.0));
         doc.tables = vec![placed_table(400.0, 450.0, "8.45 .7170 2.367983 8.46 .7115 2.368166")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["table 0 on 1", "8.46 .7115 coat"]);
     }
@@ -1130,7 +1172,7 @@ mod tests {
         doc.push_element(InternalElement::text(ElementKind::Paragraph, prose.clone(), 0).with_page(1));
         doc.tables = vec![table(1, ROWS), table(1, ROWS)];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), [prose, "table 1 on 1".to_owned()]);
     }
@@ -1149,7 +1191,7 @@ mod tests {
         doc.push_element(paragraph);
         doc.tables = vec![placed_table(400.0, 450.0, &format!("{ROWS} missed"))];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["Lead words", "table 0 on 1", "tail words"]);
     }
@@ -1162,7 +1204,7 @@ mod tests {
         doc.push_element(line(&format!("{ROWS} {prose}"), 420.0, 435.0));
         doc.tables = vec![placed_table(400.0, 450.0, ROWS)];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["table 0 on 1", prose]);
     }
@@ -1174,7 +1216,7 @@ mod tests {
         doc.push_element(line("Net revenue 120 135", 680.0, 695.0));
         doc.tables = vec![placed_table(400.0, 700.0, "Net revenue")];
 
-        let withheld = print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        let withheld = print_tables(&mut doc, &reads(&[1]));
         crate::extractors::pdf::reconcile::inject_unrepresented_table_elements(&mut doc, true, &withheld, |_| {
             ElementSource::Native
         });

@@ -334,6 +334,7 @@ async fn route_force_ocr(
     routing: &mut OcrRoutingState,
     native_text: String,
 ) -> Result<(String, ExtractionMethod)> {
+    routing.refused_layer_pages = route.outlined_ocr_pages.covered_layer.clone();
     let (content, config, path, layout_pages) = (route.content, route.config, route.path, route.layout_pages);
     let run = run_ocr_with_layout_pages(
         content,
@@ -341,7 +342,7 @@ async fn route_force_ocr(
         path,
         PageOcrLayoutContext {
             pages: layout_pages,
-            hints: None,
+            hints: super::unmapped_text_hints(route.pdf_metadata),
             #[cfg(all(feature = "pdf", feature = "layout-detection"))]
             rendered_layout_pages: std::mem::take(route.layout.rendered_pages),
         },
@@ -477,13 +478,19 @@ async fn route_force_ocr_pages(
     let (content, config, layout_pages, boundaries) =
         (route.content, route.config, route.layout_pages, route.boundaries);
     routing.refused_layer_pages = route.outlined_ocr_pages.covered_layer.clone();
+    let unmapped_pages = route
+        .pdf_metadata
+        .pdf_specific
+        .fabricated_text_pages
+        .as_deref()
+        .unwrap_or(&[]);
     Ok(if !ocr_pages.is_empty() {
         if let Some(bounds) = boundaries {
             if !bounds.is_empty() {
                 let mixed_run = ocr::extract_mixed_ocr_native_with_band_pages(
                     &native_text,
                     bounds,
-                    (ocr_pages, &[]),
+                    (ocr_pages, unmapped_pages),
                     content,
                     config,
                     layout_pages,
