@@ -40,6 +40,7 @@ ERROR_ALIASES = re.compile(
 # comments as whole tokens so attribute-like text in documentation is ignored.
 RUST_ATTRIBUTE = r"#\[(?:[^\[\]]|\[[^\[\]]*\])*\]"
 RUST_PREFIX_TOKEN = re.compile(rf"(?P<attribute>{RUST_ATTRIBUTE})|\s+")
+RUST_INNER_CFG = re.compile(r"#\s*!\s*\[\s*cfg(?:_attr)?\s*\(")
 RUST_EXPORT_NAME = re.compile(
     r'#\[\s*(?:unsafe\s*\(\s*export_name\s*=\s*"([a-zA-Z_]\w*)"\s*\)|export_name\s*=\s*"([a-zA-Z_]\w*)")\s*\]'
 )
@@ -110,6 +111,11 @@ def rust_source_masks(source: str) -> tuple[str, str]:
     return "".join(comments), "".join(code)
 
 
+def rust_at_root(code: str, offset: int) -> bool:
+    """Whether an offset is outside all brace scopes in masked Rust code."""
+    return code.count("{", 0, offset) == code.count("}", 0, offset)
+
+
 Signature = tuple[str, tuple[str, ...]]
 Field = tuple[str, str, tuple[str, ...] | None]
 
@@ -173,6 +179,7 @@ def excluded_exports(cbindgen: dict, source: str, additional: tuple[str, ...] = 
         raise ValueError("expected cbindgen export.exclude to be a list of names")
     names = {name for name in (*excluded, *additional) if re.fullmatch(r"xberg_\w+", name)}
     source, code = rust_source_masks(source)
+    crate_cfg = any(rust_at_root(code, match.start()) for match in RUST_INNER_CFG.finditer(code))
     result: dict[str, Signature] = {}
     for name in sorted(names):
         declaration = re.compile(
@@ -196,7 +203,7 @@ def excluded_exports(cbindgen: dict, source: str, additional: tuple[str, ...] = 
         # Module and other enclosing scopes can carry cfg attributes. Their
         # availability is not represented by the function's own attributes.
         pub = match.start("pub")
-        if code.count("{", 0, pub) != code.count("}", 0, pub):
+        if not rust_at_root(code, pub):
             raise ValueError(f"nested excluded Rust export is unsupported: {name}")
         attributes = [
             token["attribute"] for token in RUST_PREFIX_TOKEN.finditer(match["attrs"]) if token["attribute"] is not None
@@ -219,6 +226,8 @@ def excluded_exports(cbindgen: dict, source: str, additional: tuple[str, ...] = 
         )
         if not no_mangle and not export_names:
             continue
+        if crate_cfg:
+            raise ValueError(f"crate-level conditional excluded Rust export is unsupported: {name}")
         exported_name = export_names[0] if export_names else name
         if exported_name in result:
             raise ValueError(f"duplicate excluded Rust export: {exported_name}")

@@ -261,6 +261,35 @@ pub unsafe extern "C" fn xberg_hidden(data: *const u8, len: usize) -> *mut u8 {
             ):
                 read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=module)
 
+    def test_should_reject_crate_conditional_excluded_exports(self):
+        source = '#[unsafe(no_mangle)]\npub extern "C" fn xberg_hidden() -> u32 { 0 }'
+        cbindgen = {"export": {"exclude": ["xberg_hidden"]}}
+        for attribute in (
+            '#![cfg(feature = "pdf")]',
+            '#![allow(dead_code)] #![cfg_attr(feature = "pdf", cfg(feature = "ocr"))]',
+        ):
+            with self.subTest(attribute=attribute), self.assertRaisesRegex(
+                ValueError, "crate-level conditional excluded Rust export"
+            ):
+                read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=f"{attribute}\n{source}")
+
+    def test_should_ignore_crate_cfg_in_comments_and_literals(self):
+        source = '#[unsafe(no_mangle)]\npub extern "C" fn xberg_hidden() -> u32 { 0 }'
+        cbindgen = {"export": {"exclude": ["xberg_hidden"]}}
+        prefix = '''
+/* #![cfg(feature = "pdf")] */
+const EXAMPLE: &str = r###"
+#![cfg_attr(feature = "pdf", cfg(feature = "ocr"))]
+"###;
+mod unrelated {
+    #![cfg(feature = "pdf")]
+}
+'''
+        baseline = read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=source)
+        current = read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=prefix + source)
+        self.assertIn("xberg_hidden", current.excluded_functions)
+        self.assertEqual(incompatible_changes(baseline, current), [])
+
     def test_should_ignore_commented_and_quoted_excluded_definitions(self):
         cbindgen = {"export": {"exclude": ["xberg_hidden"]}}
         source = '''
