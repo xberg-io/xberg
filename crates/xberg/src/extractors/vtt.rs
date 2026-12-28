@@ -261,7 +261,7 @@ fn parse_timestamp(value: &str) -> Option<u64> {
 }
 
 /// Format milliseconds back to the canonical `hh:mm:ss.mmm` form.
-fn format_timestamp(millis: u64) -> String {
+pub(super) fn format_timestamp(millis: u64) -> String {
     let hours = millis / MILLIS_PER_HOUR;
     let minutes = (millis % MILLIS_PER_HOUR) / MILLIS_PER_MINUTE;
     let seconds = (millis % MILLIS_PER_MINUTE) / MILLIS_PER_SECOND;
