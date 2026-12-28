@@ -660,6 +660,10 @@ The repository root is not a Go module — `go get github.com/xberg-io/xberg` (w
 target the `/packages/go` subdirectory as shown above.
 :::
 
+On Linux, if a `cmd/setup -lib-dir` refresh is interrupted, rerun it with the same destination
+before rebuilding or restarting dependents. The linker and runtime filenames are replaced
+separately, so rerunning setup restores a matching pair.
+
 :::caution[Windows]
 `cmd/setup` downloads `onnxruntime.dll` with the native library into its cache directory, but copies only `xberg_ffi.dll` next to your package. Keep the printed cache directory on `PATH`, or copy all its DLLs beside your executable.
 :::
