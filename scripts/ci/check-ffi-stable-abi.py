@@ -36,6 +36,14 @@ ERROR_ALIASES = re.compile(
     rf"\s*(?:#if[^\n]*\n\s*{ENUM_ALIAS}\s*#else[^\n]*\n\s*{ENUM_ALIAS}\s*#endif[^\n]*|{ENUM_ALIAS})"
 )
 
+# Rust outer attributes remain attached across comments and blank lines. Consume
+# comments as whole tokens so attribute-like text in documentation is ignored.
+RUST_ATTRIBUTE = r"#\[(?:[^\[\]]|\[[^\[\]]*\])*\]"
+RUST_COMMENT = r"//[^\n]*|/\*(?:(?!\*/)[\s\S])*\*/"
+RUST_PREFIX_TOKEN = re.compile(
+    rf"(?P<attribute>{RUST_ATTRIBUTE})|(?:{RUST_COMMENT})|\s+"
+)
+
 
 Signature = tuple[str, tuple[str, ...]]
 Field = tuple[str, str, tuple[str, ...] | None]
@@ -102,7 +110,7 @@ def excluded_exports(cbindgen: dict, source: str, additional: tuple[str, ...] = 
     result: dict[str, Signature] = {}
     for name in sorted(names):
         declaration = re.compile(
-            rf"^[ \t]*(?P<attrs>(?:#\[[^\n]*\][ \t]*\n[ \t]*)*)"
+            rf"^[ \t]*(?P<attrs>(?:(?:{RUST_ATTRIBUTE}|{RUST_COMMENT})\s*)*)"
             rf'pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+{re.escape(name)}\s*'
             r"\((?P<args>[^()]*)\)\s*(?:->\s*(?P<ret>[^{]+?)\s*)?\{",
             re.MULTILINE,
@@ -117,7 +125,15 @@ def excluded_exports(cbindgen: dict, source: str, additional: tuple[str, ...] = 
                 raise ValueError(f"unrecognized excluded Rust export: {name}")
             continue
         match = matches[0]
-        if not re.search(r"#\[(?:unsafe\(no_mangle\)|no_mangle)\]", match["attrs"]):
+        attributes = [
+            token["attribute"]
+            for token in RUST_PREFIX_TOKEN.finditer(match["attrs"])
+            if token["attribute"] is not None
+        ]
+        if not any(
+            re.fullmatch(r"#\[\s*(?:unsafe\(\s*no_mangle\s*\)|no_mangle)\s*\]", attr)
+            for attr in attributes
+        ):
             continue
         params = []
         for param in match["args"].split(","):
@@ -130,7 +146,11 @@ def excluded_exports(cbindgen: dict, source: str, additional: tuple[str, ...] = 
                 raise ValueError(f"unrecognized excluded Rust parameter type: {name}")
             params.append(tokens(ty))
         # Conditional compilation attributes affect availability of the symbol.
-        guards = [tokens(attr) for attr in re.findall(r"#\[cfg(?:_attr)?\([^\n]*\)\]", match["attrs"])]
+        guards = [
+            tokens(attr)
+            for attr in attributes
+            if re.match(r"#\[\s*cfg(?:_attr)?\s*\(", attr)
+        ]
         result[name] = (tokens(match["ret"] or "()"), tuple(params + guards))
     return result
 

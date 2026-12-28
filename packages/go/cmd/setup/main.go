@@ -85,7 +85,7 @@ func run() error {
 		return fmt.Errorf("invalid -link %q: expected dynamic or static", opts.link)
 	}
 
-	cacheDir, err := nativeCacheDir(platform)
+	cacheDir, err := nativeCacheDir(platform, opts.link)
 	if err != nil {
 		return fmt.Errorf("determine native cache directory: %w", err)
 	}
@@ -203,14 +203,17 @@ func selectedLibFilename(link string) string {
 	return libFilename(ffiLibName, runtime.GOOS)
 }
 
-// nativeCacheDir returns the versioned per-platform cache directory:
-// `os.UserCacheDir()/<crateName>/go/<moduleVersion>/<platform>/`.
-func nativeCacheDir(platform string) (string, error) {
+// nativeCacheDir isolates ABI-versioned libraries from older installs of the
+// same module version. A Linux static refresh must never rewrite dynamic files.
+func nativeCacheDir(platform, link string) (string, error) {
 	base, err := os.UserCacheDir()
 	if err != nil {
 		return "", fmt.Errorf("resolve user cache dir: %w", err)
 	}
-	return filepath.Join(base, crateName, "go", moduleVersion, platform), nil
+	if runtime.GOOS == "linux" && link == "static" {
+		platform += "-static"
+	}
+	return filepath.Join(base, crateName, "go", moduleVersion, "abi-1", platform), nil
 }
 
 func fileExists(path string) bool {
@@ -435,22 +438,38 @@ func extractTarGz(src io.Reader, dstDir string) error {
 			return err
 		}
 
-		targetPath := filepath.Join(dstDir, filepath.Base(header.Name))
+		// Root directory metadata in a conventional tar archive has no file to extract.
+		if header.Typeflag == tar.TypeDir && filepath.Clean(header.Name) == "." {
+			continue
+		}
+		name, err := archiveBasename(header.Name)
+		if err != nil {
+			return err
+		}
+		root := filepath.Clean(dstDir)
+		targetPath := filepath.Join(root, name)
+		if targetPath == root || filepath.Dir(targetPath) != root {
+			return fmt.Errorf("archive entry %q is not a direct child of %s", header.Name, root)
+		}
 		switch header.Typeflag {
 		case tar.TypeReg:
 			if err := writeExtractedFile(targetPath, tr, header.Mode); err != nil {
 				return err
 			}
 		case tar.TypeDir:
-			if err := os.MkdirAll(targetPath, os.FileMode(header.Mode)); err != nil {
+			if err := makeExtractedDirectory(targetPath, os.FileMode(header.Mode)); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
 			// The library's SONAME, which the linked program looks up at run time.
+			linkName, err := archiveBasename(header.Linkname)
+			if err != nil {
+				return err
+			}
 			if err := os.Remove(targetPath); err != nil && !os.IsNotExist(err) {
 				return err
 			}
-			if err := os.Symlink(filepath.Base(header.Linkname), targetPath); err != nil {
+			if err := os.Symlink(linkName, targetPath); err != nil {
 				return err
 			}
 		}
@@ -458,7 +477,37 @@ func extractTarGz(src io.Reader, dstDir string) error {
 	return nil
 }
 
+func archiveBasename(archivePath string) (string, error) {
+	name := filepath.Base(archivePath)
+	if name == "." || !filepath.IsLocal(name) || strings.ContainsRune(name, 0) ||
+		(runtime.GOOS == "windows" && strings.TrimRight(name, " .") != name) {
+		return "", fmt.Errorf("invalid archive basename for %q", archivePath)
+	}
+	return name, nil
+}
+
+func makeExtractedDirectory(path string, mode os.FileMode) error {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return os.Mkdir(path, mode)
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("archive directory destination is not a directory: %s", path)
+	}
+	return nil
+}
+
 func writeExtractedFile(targetPath string, r io.Reader, mode int64) error {
+	info, err := os.Lstat(targetPath)
+	if err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("archive file destination is not a regular file: %s", targetPath)
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	f, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(mode))
 	if err != nil {
 		return err

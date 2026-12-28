@@ -81,6 +81,9 @@ func nativeArchive(t *testing.T, lib string, contents []byte, soname string) []b
 	var output bytes.Buffer
 	gz := gzip.NewWriter(&output)
 	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "./", Mode: 0o755, Typeflag: tar.TypeDir}); err != nil {
+		t.Fatal(err)
+	}
 	if err := tw.WriteHeader(&tar.Header{Name: "release/lib/" + lib, Mode: 0o644, Size: int64(len(contents))}); err != nil {
 		t.Fatal(err)
 	}
@@ -128,5 +131,33 @@ func TestLinuxSetupAcceptsUnversionedRuntime(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestNativeCacheSeparatesABIAndLinuxLinkMode(t *testing.T) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range []string{"dynamic", "static"} {
+		platform := "fixture"
+		wantPlatform := platform
+		if runtime.GOOS == "linux" && link == "static" {
+			wantPlatform += "-static"
+		}
+		dir, err := nativeCacheDir(platform, link)
+		want := filepath.Join(base, crateName, "go", moduleVersion, "abi-1", wantPlatform)
+		if err != nil || dir != want {
+			t.Fatalf("%s cache: got %q, %v; want %q", link, dir, err, want)
+		}
+	}
+}
+
+func TestArchiveBasenameRequiresAFileName(t *testing.T) {
+	if name, err := archiveBasename("release/lib/library.so"); err != nil || name != "library.so" {
+		t.Fatalf("nested file: got %q, %v", name, err)
+	}
+	if _, err := archiveBasename(""); err == nil {
+		t.Fatal("an unnamed archive entry was accepted")
 	}
 }

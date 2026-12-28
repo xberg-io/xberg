@@ -182,6 +182,47 @@ pub unsafe extern "C" fn xberg_hidden(data: *const u8, len: usize) -> *mut u8 {
             ["header-excluded function removed or signature/guard changed: xberg_hidden"],
         )
 
+    def test_should_preserve_excluded_export_guards_across_rust_comments(self):
+        cbindgen = {"export": {"exclude": ["xberg_hidden"]}}
+        source = """
+#[cfg(feature = "unrelated")]
+pub fn unrelated() {}
+
+/// A comment containing #[cfg(feature = "example")].
+#[unsafe(no_mangle)]
+pub extern "C" fn xberg_hidden() -> u32 { 0 }
+"""
+        baseline = read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=source)
+        for guard in (
+            '#[cfg(feature = "pdf")]',
+            '#[cfg_attr(\n    feature = "pdf",\n    allow(dead_code)\n)]',
+        ):
+            with self.subTest(guard=guard):
+                changed = source.replace(
+                    "/// A comment",
+                    f"{guard}\n\n/** A block comment. */\n/// A comment",
+                )
+                current = read_abi(
+                    HEADER, config(), cbindgen=cbindgen, rust_source=changed
+                )
+                self.assertEqual(
+                    incompatible_changes(baseline, current),
+                    [
+                        "header-excluded function removed or signature/guard changed: xberg_hidden"
+                    ],
+                )
+        # Documentation and attributes on the previous item do not guard this export.
+        documented = source.replace(
+            "/// A comment", "/** Another comment. */\n\n/// A comment"
+        )
+        self.assertEqual(
+            incompatible_changes(
+                baseline,
+                read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=documented),
+            ),
+            [],
+        )
+
     def test_should_compare_nested_conditional_branches_conservatively(self):
         declaration = "XBERG_INTERNAL int32_t xberg_internal(void);"
         guarded = HEADER.replace(
