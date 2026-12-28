@@ -53,14 +53,24 @@ impl VisibleRasterProof {
     /// under text that paints, and text that paints nothing, such as a scanner's hidden layer, is no
     /// reason to refuse. ~keep
     pub(in crate::extractors::pdf) fn has_prose_picture(&mut self, doc: &PdfDocument, index: usize) -> bool {
-        self.inspect(doc, index).unwrap_or(false)
+        self.inspect(doc, index, false).unwrap_or(false)
     }
 
-    fn inspect(&mut self, doc: &PdfDocument, index: usize) -> Option<bool> {
+    /// The prose picture that opaque paint puts over the page's text, read even when the content uses an
+    /// ASCII85 wrapper or holds the picture after the text. ~keep
+    pub(in crate::extractors::pdf) fn has_prose_picture_covering_text(
+        &mut self,
+        doc: &PdfDocument,
+        index: usize,
+    ) -> bool {
+        self.inspect(doc, index, true).unwrap_or(false)
+    }
+
+    fn inspect(&mut self, doc: &PdfDocument, index: usize, covering_text: bool) -> Option<bool> {
         // A budget under CONTENT_PASSES refuses the content read below, so this charge needs no refusal. ~keep
         self.work_left = self.work_left.saturating_sub(1);
         let (frame, content) = page_frame_and_contents(doc, index)?;
-        let (name, paint) = leading_picture_image(&content, self.byte_limit, &mut self.work_left)?;
+        let (name, paint) = leading_picture_image(&content, self.byte_limit, &mut self.work_left, covering_text)?;
         if !(frame.contains_rect(&paint) && 2.0 * paint.area() >= frame.area()) {
             return None;
         }
@@ -68,13 +78,18 @@ impl VisibleRasterProof {
             Some(source) => (source, false),
             None => (icc_gray_image_source(doc, index, &name, self.byte_limit)?, true),
         };
-        if !matches!(
-            source.encoding,
+        let encoding = match source.encoding {
             ImageEncoding::Stream {
                 filters: StreamFilters::Flate,
-                predictor: None
-            }
-        ) {
+                predictor: None,
+            } => true,
+            ImageEncoding::Stream {
+                filters: StreamFilters::Ascii85Flate,
+                predictor: None,
+            } => covering_text,
+            _ => false,
+        };
+        if !encoding {
             return None;
         }
         // The caps count pixels, not bytes, so that an RGB picture weighs what a gray one of its size does. ~keep
@@ -104,6 +119,12 @@ impl VisibleRasterProof {
         // Text beside the picture covers none of its ink, whatever rows it shares with it. ~keep
         let mut boxes = painted_boxes(doc.extract_painting_spans(index))?;
         boxes.retain(|b| b.intersects(&paint));
+        // Painted text under an opaque full-page picture is not visible over its ink: the picture
+        // hides it and OCR reads the visible picture. Only text painted after the picture must
+        // stay disjoint from the picture's prose bands. ~keep
+        if covering_text && crate::pdf::scan_detect::text_under_full_page_picture(doc, index) {
+            boxes.clear();
+        }
         let samples = if icc {
             super::decode_exact_flate(&source.data, pixels)?
         } else {
@@ -259,22 +280,73 @@ fn painted_boxes<E>(spans: Result<Vec<TextSpan>, E>) -> Option<Vec<Rect>> {
 // The operators of `q cm Do Q`, the picture draw that opens the page.
 const LEADING_PICTURE_OPERATORS: usize = 4;
 
-fn page_content_bytes(content: &Object, byte_limit: usize, work_left: usize) -> Option<Vec<u8>> {
+fn page_content_bytes(content: &Object, byte_limit: usize, work_left: usize, allow_ascii85: bool) -> Option<Vec<u8>> {
     let Object::Stream { dict, data } = content else {
         return None;
     };
     let filters = stream_filters(dict.get("Filter"))?;
-    if dict.contains_key("DecodeParms") || matches!(filters, StreamFilters::Ascii85Flate) || work_left < CONTENT_PASSES
+    if dict.contains_key("DecodeParms")
+        || work_left < CONTENT_PASSES
+        || (!allow_ascii85 && matches!(filters, StreamFilters::Ascii85Flate))
     {
         return None;
     }
     decode_probe_stream(data, filters, MAX_CONTENT_BYTES.min(byte_limit / 4), byte_limit)
 }
 
-fn leading_picture_image(content: &Object, byte_limit: usize, work_left: &mut usize) -> Option<(String, Rect)> {
-    let bytes = page_content_bytes(content, byte_limit, *work_left)?;
+fn leading_picture_image(
+    content: &Object,
+    byte_limit: usize,
+    work_left: &mut usize,
+    covering_text: bool,
+) -> Option<(String, Rect)> {
+    let bytes = page_content_bytes(content, byte_limit, *work_left, covering_text)?;
     *work_left = work_left.saturating_sub(LEADING_PICTURE_OPERATORS * CONTENT_PASSES);
-    leading_picture(&bytes)
+    leading_picture(&bytes).or_else(|| covering_text.then(|| any_picture(&bytes)).flatten())
+}
+
+/// The full-page picture a page paints after its text, as `q cm Do Q`, bounded by the operator cap. ~keep
+const MAX_PICTURE_OPERATORS: usize = 1_000_000;
+
+fn any_picture(bytes: &[u8]) -> Option<(String, Rect)> {
+    type Matrix = (f32, f32, f32, f32, f32, f32);
+    let multiply = |m: Matrix, c: Matrix| -> Matrix {
+        let (ma, mb, mc, md, me, mf) = m;
+        let (ca, cb, cc, cd, ce, cf) = c;
+        (
+            ma * ca + mb * cc,
+            ma * cb + mb * cd,
+            mc * ca + md * cc,
+            mc * cb + md * cd,
+            me * ca + mf * cc + ce,
+            me * cb + mf * cd + cf,
+        )
+    };
+    let mut ctm: Matrix = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+    let mut stack: Vec<Matrix> = Vec::new();
+    let mut found = None;
+    let _ = visit_complete_content_stream(bytes, MAX_PICTURE_OPERATORS, |operator| {
+        match operator {
+            Operator::SaveState => stack.push(ctm),
+            Operator::RestoreState => {
+                if let Some(previous) = stack.pop() {
+                    ctm = previous;
+                }
+            }
+            Operator::Cm { a, b, c, d, e, f } => {
+                ctm = multiply((a, b, c, d, e, f), ctm);
+            }
+            Operator::Do { name } => {
+                let (a, b, c, d, e, f) = ctm;
+                if positive_axis_matrix(a, b, c, d, e, f) && a > 0.0 && d > 0.0 {
+                    found = Some((name, Rect::new(e, f, a, d)));
+                }
+            }
+            _ => {}
+        }
+        true
+    });
+    found
 }
 
 #[derive(Clone, Copy)]
@@ -927,7 +999,7 @@ mod tests {
     }
 
     #[test]
-    fn picture_proof_reads_a_plain_flate_picture_and_not_a_predictor_picture() {
+    fn picture_proof_reads_a_plain_flate_or_ascii85_picture_and_not_a_predictor_picture() {
         let width = 1224;
         assert!(picture_proof(&prose_picture_stored(|samples, _| zlib(samples))));
         let predicted = prose_picture_stored(|samples, dict| {
@@ -1018,6 +1090,53 @@ mod tests {
             ascii85(&zlib(content))
         });
         assert!(!picture_proof(&wrapped), "ASCII85 page content keeps the native route");
+    }
+
+    fn covering_proof(doc: &PdfDocument) -> bool {
+        proof(MAX_SCANNED_PICTURE_PIXELS, usize::MAX).has_prose_picture_covering_text(doc, 0)
+    }
+
+    #[test]
+    fn covering_picture_proof_reads_ascii85_and_a_picture_painted_over_visible_text() {
+        let picture = prose_picture_stored(|samples, dict| {
+            dict.set(
+                "Filter",
+                lopdf::Object::Array(vec![
+                    lopdf::Object::Name(b"ASCII85Decode".to_vec()),
+                    lopdf::Object::Name(b"FlateDecode".to_vec()),
+                ]),
+            );
+            ascii85(&zlib(samples))
+        });
+        assert!(!picture_proof(&picture), "the ordinary scan proof keeps ASCII85 native");
+        assert!(covering_proof(&picture), "a covering picture is read");
+        let content = prose_content_stored(|content, dict| {
+            dict.set(
+                "Filter",
+                lopdf::Object::Array(vec![
+                    lopdf::Object::Name(b"ASCII85Decode".to_vec()),
+                    lopdf::Object::Name(b"FlateDecode".to_vec()),
+                ]),
+            );
+            ascii85(&zlib(content))
+        });
+        assert!(!picture_proof(&content));
+        assert!(
+            covering_proof(&content),
+            "wrapped page content is read for a covering picture"
+        );
+        let doc = prose_after(
+            |content| {
+                let draw = "q 612 0 0 792 0 0 cm /Panel Do Q";
+                let rest = content.replacen(draw, "", 1);
+                format!("{rest}\n{draw}")
+            },
+            None,
+        );
+        assert!(
+            covering_proof(&doc),
+            "a prose picture after text hides the text under it"
+        );
     }
 
     #[test]
