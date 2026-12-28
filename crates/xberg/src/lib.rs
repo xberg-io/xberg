@@ -136,7 +136,9 @@ compile_error!("`ocr-paddle-ort` supports desktop and server targets only; use `
     any(feature = "classification-ort", feature = "captioning-ort"),
     any(target_arch = "wasm32", target_os = "android", target_os = "ios")
 ))]
-compile_error!("`-onnx` adapters are desktop/server only; use the `-types` features for portable DTOs");
+compile_error!(
+    "`classification-ort` and `captioning-ort` are desktop/server only; use the `-types` features for portable DTOs"
+);
 
 pub mod cache;
 pub(crate) mod cache_dir;

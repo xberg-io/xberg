@@ -4,7 +4,7 @@
 version = 1
 ai_rulez_version = '5.20.0'
 scope = 'all'
-tree = 'sha256:4b8e66883c892ef66afeccad0087de6e5b53174ee8049ec310f6ebfdb2294aa8'
+tree = 'sha256:2b151937be7e74617ef6a0c0b7de9e18aa02a08e5ba60e399aee2e35022080e6'
 
 [[include]]
 name = 'xberg-bindings'
@@ -221,7 +221,7 @@ digest = 'sha256:90209cfe9f2919ae92da91e270927e4efaf19e12357510f87d5fb5679febbde
 name = 'feature-flag-conventions'
 source = '.ai-rulez/skills/feature-flag-conventions/SKILL.md'
 commit = ''
-digest = 'sha256:cca533505c3018feb63ab71b670f5491bb40b1664f24c63d3f4a963b6e3ad187'
+digest = 'sha256:3aa47c8a02d1cb21cc14fae019b4c849ce5a0db70c9c401dbe5eec98255085b4'
 
 [[served]]
 name = 'ffi-and-language-interop'
@@ -718,7 +718,7 @@ digest = 'sha256:6eae32451146b018f85124e392ed17c257fa639a2c3da0cc4d5dfb638731155
 kind = 'skill'
 id = 'feature-flag-conventions'
 path = 'skills/feature-flag-conventions'
-digest = 'sha256:6f51a7e727004914ebce288f983a86defe2da770986fd00b6e97200b97fe9b28'
+digest = 'sha256:dd2117f294b956bb8c08125a6f0ec4d428616cef02d1906210338ec208f4e08f'
 
 [[item]]
 kind = 'skill'

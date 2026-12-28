@@ -419,7 +419,7 @@ ocr-sceptre-candle-cuda = ["ocr-sceptre-candle", "sceptre/candle-cuda"]
 # Opt-in browser engine used by the separate worker-backed WASM build. It
 # intentionally omits the async OCR registry and default `wasm-target`. ~keep
 ocr-sceptre-wasm = ["dep:sceptre", "sceptre/tract", "image-encode"]
-# Dev default: downloads the pyke prebuilt ONNX Runtime (needs glibc >= 2.38 to run).
+# Downloads the pyke prebuilt ONNX Runtime on builds that select this feature (needs glibc >= 2.38 to run).
 # Release links Microsoft's runtime instead (system strategy) — see publish.yaml (#1284).
 ort-bundled = ["ort?/download-binaries", "ort?/tls-rustls", "xberg-gliner?/ort-bundled"]
 # Build-time only: configures ORT to load ONNX Runtime dynamically at runtime.
@@ -1073,9 +1073,9 @@ windows-target = [
 # (auto-rotate-types, layout-detection-types, embeddings-presets, reranker-presets,
 # sparse-embeddings-presets, late-interaction-presets, transcription-types) so the generated bindings that reference those
 # public types unconditionally still compile. `ocr-candle-vlm` is also
-# dropped even though it is itself ORT-free: its `candle-glm-ocr`
-# sub-feature requires `layout-detection` for paired dispatch, reintroducing
-# the same `dep:ort`/`ort-bundled` chain. `ocr-sceptre` has no *-types-only
+# dropped because its `ocr-candle-glm` sub-feature requires `layout-detection`
+# for paired dispatch, reintroducing the `dep:ort`/`ort-bundled` chain.
+# `ocr-sceptre` has no *-types-only
 # sibling, so it is dropped outright rather than partially substituted.
 # Everything else mirrors `windows-target` 1:1 — see its per-item comments
 # above for the individual pure-Rust-on-Windows rationale. ~keep
