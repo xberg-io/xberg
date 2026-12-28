@@ -11,8 +11,8 @@ impl<'doc> TextExtractor<'doc> {
     /// Repair a /ReversedChars scope made of individually positioned glyphs.
     /// The scope and the raw, increasing-x draw sequence are both required.
     /// Never reverse a whole page or infer table/column membership from text.
-    pub(super) fn repair_reversed_glyph_runs(&mut self, start: usize) {
-        use crate::text::rtl_detector::is_rtl_text;
+    pub(super) fn repair_reversed_glyph_runs(&mut self, start: usize, invisible_start: usize) {
+        use crate::text::rtl_detector::{is_rtl_diacritic, is_rtl_text};
         if start >= self.spans.len() {
             return;
         }
@@ -27,7 +27,15 @@ impl<'doc> TextExtractor<'doc> {
         } else {
             vec![0; spans.len()]
         };
+        // Visibility is decided per original sequence after marked scopes close.
+        let invisible_sequences: std::collections::HashSet<_> = self.invisible_spans[invisible_start..]
+            .iter()
+            .map(|&(sequence, _)| sequence)
+            .collect();
         let single_glyph = |s: &TextSpan| {
+            if invisible_sequences.contains(&s.sequence) {
+                return false;
+            }
             let mut chars = s.text.chars();
             let Some(c) = chars.next() else { return false };
             chars.next().is_none()
@@ -64,11 +72,28 @@ impl<'doc> TextExtractor<'doc> {
             }
             let run = &spans[i..end];
             let chars: Vec<char> = run.iter().flat_map(|s| s.text.chars()).collect();
-            let rtl_count = chars.iter().filter(|&&c| is_rtl_text(c as u32)).count();
+            let rtl_count = chars
+                .iter()
+                .filter(|&&c| is_rtl_text(c as u32) && !is_rtl_diacritic(c as u32))
+                .count();
             if run.len() >= 4 && rtl_count >= 4 {
-                let order = crate::text::bidi::reverse_rtl_indices(&chars);
+                // Move each base with its trailing marks while preserving numeric runs.
+                let groups: Vec<_> = (0..chars.len())
+                    .filter(|&j| j == 0 || !is_rtl_diacritic(chars[j] as u32))
+                    .collect();
+                let heads: Vec<_> = groups.iter().map(|&j| chars[j]).collect();
+                let order: Vec<_> = crate::text::bidi::reverse_rtl_indices(&heads)
+                    .into_iter()
+                    .flat_map(|j| groups[j]..groups.get(j + 1).copied().unwrap_or(chars.len()))
+                    .collect();
                 let mut merged = run[0].clone();
-                let right = run.iter().map(|s| s.bbox.x + s.bbox.width).fold(f32::MIN, f32::max);
+                let right = run
+                    .iter()
+                    .map(|s| {
+                        let glyph_width = s.glyph_widths().and_then(|widths| widths.first().copied());
+                        s.bbox.x + glyph_width.unwrap_or(s.bbox.width).max(s.bbox.width)
+                    })
+                    .fold(f32::MIN, f32::max);
                 let lower = run.iter().map(|s| s.bbox.y).fold(f32::INFINITY, f32::min);
                 let upper = run.iter().map(|s| s.bbox.y + s.bbox.height).fold(f32::MIN, f32::max);
                 merged.bbox.width = right - merged.bbox.x;
@@ -78,7 +103,16 @@ impl<'doc> TextExtractor<'doc> {
                 merged.char_x_offsets = order.iter().map(|&j| run[j].bbox.x).collect();
                 merged.char_widths = order.iter().map(|&j| run[j].bbox.width).collect();
                 merged.inferred_space_offsets.clear();
-                merged.ink_extent = None;
+                let glyph_widths = order
+                    .iter()
+                    .map(|&j| {
+                        run[j]
+                            .glyph_widths()
+                            .and_then(|widths| widths.first().copied())
+                            .unwrap_or(run[j].bbox.width)
+                    })
+                    .collect();
+                merged.set_ink_and_glyph_widths(None, glyph_widths);
                 merged.rtl_draw_logical = true;
                 merged.ligature_glyph = false;
                 let mut style: Option<crate::layout::TextStyles> = None;
@@ -787,7 +821,8 @@ impl<'doc> TextExtractor<'doc> {
             if self.spans[i].text.chars().all(char::is_whitespace) {
                 continue;
             }
-            if !is_rtl_span(&self.spans[i]) {
+            // A repaired span is already logical. Its position says nothing about a neighboring run.
+            if self.spans[i].rtl_draw_logical || !is_rtl_span(&self.spans[i]) {
                 prev = None;
                 continue;
             }
@@ -1127,6 +1162,7 @@ mod reversed_glyph_tests {
                 text: ch.to_string(),
                 bbox: crate::geometry::Rect::new(index as f32 * 6.0, 100.0, 5.0, 10.0),
                 font_size: 10.0,
+                sequence: index,
                 ..Default::default()
             })
             .collect()
@@ -1138,7 +1174,7 @@ mod reversed_glyph_tests {
             let mut extractor = TextExtractor::new();
             extractor.spans = glyph_run("ABדגבא");
             extractor.span_holds = holds;
-            extractor.repair_reversed_glyph_runs(2);
+            extractor.repair_reversed_glyph_runs(2, 0);
             assert_eq!(extractor.span_holds, [7, 0, 0]);
             assert_eq!(extractor.spans.len(), 3);
             assert_eq!(extractor.spans[2].text, "אבגד");
@@ -1150,11 +1186,88 @@ mod reversed_glyph_tests {
         let mut extractor = TextExtractor::new();
         extractor.spans = glyph_run("הדגבא");
         extractor.spans[0].artifact_type = Some(ArtifactType::UnpaintedLayout);
-        extractor.repair_reversed_glyph_runs(0);
+        extractor.repair_reversed_glyph_runs(0, 0);
         assert_eq!(extractor.spans.len(), 2);
         assert_eq!(extractor.spans[0].artifact_type, Some(ArtifactType::UnpaintedLayout));
         assert_eq!(extractor.spans[1].artifact_type, None);
         assert_eq!(extractor.spans[1].text, "אבגד");
+    }
+
+    #[test]
+    fn reversed_glyph_repair_keeps_visibility_records_on_original_glyphs() {
+        let mut extractor = TextExtractor::new();
+        extractor.spans = glyph_run("הדגבא");
+        let invisible = &extractor.spans[0];
+        let record = (invisible.sequence, invisible.bbox);
+        extractor.invisible_spans.push(record);
+        extractor.repair_reversed_glyph_runs(0, 0);
+        let [first, repaired] = extractor.spans.as_slice() else {
+            panic!("expected the original glyph and one repaired run");
+        };
+        assert_eq!(first.text, "ה");
+        assert_eq!(first.sequence, record.0);
+        assert_eq!(repaired.text, "אבגד");
+        assert_eq!(extractor.invisible_spans, [record]);
+    }
+
+    #[test]
+    fn reversed_glyph_repair_keeps_combining_marks_and_measured_widths() {
+        let mut extractor = TextExtractor::new();
+        extractor.spans = glyph_run("דג\u{05b0}בא12");
+        for (index, span) in extractor.spans.iter_mut().enumerate() {
+            span.set_ink_and_glyph_widths(None, vec![1.0 + index as f32 * 0.25]);
+        }
+        extractor.repair_reversed_glyph_runs(0, 0);
+        let [repaired] = extractor.spans.as_slice() else {
+            panic!("expected one repaired run");
+        };
+        assert_eq!(repaired.text, "12אבג\u{05b0}ד");
+        assert_eq!(repaired.char_x_offsets, [30.0, 36.0, 24.0, 18.0, 6.0, 12.0, 0.0]);
+        assert_eq!(repaired.char_widths, [5.0; 7]);
+        assert_eq!(repaired.glyph_widths().unwrap(), [2.25, 2.5, 2.0, 1.75, 1.25, 1.5, 1.0]);
+    }
+
+    #[test]
+    fn reversed_glyph_repair_clips_using_the_drawn_glyph_center() {
+        let mut extractor = TextExtractor::new();
+        extractor.spans = glyph_run("דגבא");
+        for span in &mut extractor.spans {
+            span.bbox.width = 2.5;
+            span.set_ink_and_glyph_widths(None, vec![5.0]);
+        }
+        extractor.repair_reversed_glyph_runs(0, 0);
+        let clip =
+            crate::extractors::text::form_bbox_clip::FormBBoxClip::new([0.0, 98.0, 19.0, 112.0], &Matrix::identity())
+                .unwrap();
+        let repaired = extractor.spans.pop().unwrap();
+        assert!(clip.span_needs_clip(&repaired));
+        let pieces = clip.clip_span(repaired);
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(pieces[0].text, "בגד");
+    }
+
+    #[test]
+    fn reversed_glyph_repair_keeps_adjacent_visual_text_separate() {
+        let mut extractor = TextExtractor::new();
+        extractor.saw_reversed_chars = true;
+        extractor.spans = glyph_run("דגבא");
+        extractor.repair_reversed_glyph_runs(0, 0);
+        let mut visual = glyph_run("ה").remove(0);
+        visual.text = "חזוה".to_string();
+        visual.bbox.x = 24.0;
+        extractor.spans.push(visual);
+        extractor.merge_adjacent_spans();
+        let [repaired, visual] = extractor.spans.as_slice() else {
+            panic!("expected logical and visual text to remain separate");
+        };
+        assert!(repaired.rtl_draw_logical);
+        assert_eq!(visual.text, "חזוה");
+        assert!(!visual.rtl_draw_logical);
+
+        // A visual run drawn just to the left must also remain unclassified.
+        extractor.spans[1].bbox.x = -6.0;
+        extractor.detect_rtl_draw_direction();
+        assert!(!extractor.spans[1].rtl_draw_logical);
     }
 
     #[test]
@@ -1171,7 +1284,7 @@ mod reversed_glyph_tests {
             span.mcid = Some(0);
             span.mcid_scope = Some(scopes[index / 4].clone());
         }
-        extractor.repair_reversed_glyph_runs(0);
+        extractor.repair_reversed_glyph_runs(0, 0);
         let [first, second] = extractor.spans.as_slice() else {
             panic!("expected two distinct Form runs");
         };
@@ -1187,7 +1300,7 @@ mod reversed_glyph_tests {
         extractor.spans = glyph_run("דגבא");
         extractor.spans[1].bbox.y = 99.0;
         extractor.spans[2].bbox.y = 101.0;
-        extractor.repair_reversed_glyph_runs(0);
+        extractor.repair_reversed_glyph_runs(0, 0);
         assert_eq!(extractor.spans.len(), 1);
         assert_eq!(extractor.spans[0].text, "אבגד");
         assert_eq!(extractor.spans[0].bbox.y, 99.0);

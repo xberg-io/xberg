@@ -215,7 +215,10 @@ impl<'doc> TextExtractor<'doc> {
                 }
             };
 
-            if !Self::tags_can_join(current.artifact_type.as_ref(), span.artifact_type.as_ref()) {
+            // Keep a repaired logical run separate from visual text that still needs reversal.
+            if !Self::tags_can_join(current.artifact_type.as_ref(), span.artifact_type.as_ref())
+                || (self.saw_reversed_chars && current.rtl_draw_logical != span.rtl_draw_logical)
+            {
                 merged.push(current);
                 tally = FoldTally::of(&span);
                 current_span = Some(span);

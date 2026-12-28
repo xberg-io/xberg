@@ -413,6 +413,9 @@ impl<'doc> TextExtractor<'doc> {
                 });
             if let Some((required_depth, spans)) = cached_spans {
                 self.xobject_subtree_depth = self.xobject_subtree_depth.map(|depth| depth.max(required_depth));
+                // Form spans are cached before page-level direction detection. A logical
+                // span here was already repaired inside a marked scope on the cold path.
+                self.saw_reversed_chars |= spans.iter().any(|span| span.rtl_draw_logical);
                 self.spans.extend(spans);
                 return Ok(());
             }

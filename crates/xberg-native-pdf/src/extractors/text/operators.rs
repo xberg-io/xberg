@@ -11,6 +11,8 @@ use crate::document::PdfDocument;
 use crate::rendering::ext_gstate::ExtGStateFont;
 use std::marker::PhantomData;
 
+const MAX_REVERSED_CHARS_REPAIR_DEPTH: usize = 32;
+
 /// Inline images hold no text; only their size is traced.
 fn trace_inline_image(dict: &HashMap<String, Object>, data: &[u8]) {
     // Inline image operator - embedded image in content stream
@@ -1018,7 +1020,8 @@ impl<'doc> TextExtractor<'doc> {
         self.flush_tj_span_buffer()?;
         if tag == "ReversedChars" {
             self.saw_reversed_chars = true;
-            self.reversed_chars_starts.push(self.spans.len());
+            self.reversed_chars_starts
+                .push((self.spans.len(), self.invisible_spans.len()));
         }
         // BMC doesn't have properties, but the tag can indicate artifacts ~keep
         let is_artifact = tag == "Artifact";
@@ -1114,7 +1117,8 @@ impl<'doc> TextExtractor<'doc> {
         let is_placed_pdf = tag == "PlacedPDF";
         if tag == "ReversedChars" {
             self.saw_reversed_chars = true;
-            self.reversed_chars_starts.push(self.spans.len());
+            self.reversed_chars_starts
+                .push((self.spans.len(), self.invisible_spans.len()));
         }
         self.marked_content_stack.push(MarkedContentContext {
             tag: tag.clone(),
@@ -1160,9 +1164,11 @@ impl<'doc> TextExtractor<'doc> {
                 .marked_content_stack
                 .pop()
                 .is_some_and(|scope| scope.tag == "ReversedChars")
-                && let Some(start) = self.reversed_chars_starts.pop()
+                && let Some((start, invisible_start)) = self.reversed_chars_starts.pop()
+                // Bound overlapping suffix scans while still balancing every scope.
+                && self.reversed_chars_starts.len() < MAX_REVERSED_CHARS_REPAIR_DEPTH
             {
-                self.repair_reversed_glyph_runs(start);
+                self.repair_reversed_glyph_runs(start, invisible_start);
             }
             self.update_artifact_state();
             self.update_layer_state();
@@ -1531,5 +1537,33 @@ impl<'doc> TextExtractor<'doc> {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod reversed_scope_tests {
+    use super::*;
+
+    #[test]
+    fn reversed_scope_repairs_siblings_and_balances_markers() {
+        let mut extractor = TextExtractor::new();
+        for word in ["דגבא", "חזוה"] {
+            extractor.op_begin_marked_content("ReversedChars".into()).unwrap();
+            let start = extractor.spans.len();
+            for (index, ch) in word.chars().enumerate() {
+                extractor.spans.push(TextSpan {
+                    text: ch.to_string(),
+                    bbox: Rect::new(index as f32 * 6.0, 100.0, 5.0, 10.0),
+                    font_size: 10.0,
+                    sequence: start + index,
+                    ..Default::default()
+                });
+            }
+            extractor.op_end_marked_content().unwrap();
+        }
+        assert_eq!(extractor.spans.len(), 2);
+        assert_eq!(extractor.spans[0].text, "אבגד");
+        assert_eq!(extractor.spans[1].text, "הוזח");
+        assert!(extractor.reversed_chars_starts.is_empty());
     }
 }
