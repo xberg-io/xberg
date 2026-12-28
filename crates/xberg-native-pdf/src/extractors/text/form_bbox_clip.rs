@@ -601,7 +601,19 @@ fn build_horizontal_piece(
     set_piece_text(&mut piece, span, chars, first, last);
     let count = chars.len();
     let positions = &glyphs.positions;
-    let along_first = positions[first] - span.bbox.x;
+    let (left, width) = if span.rtl_draw_logical && glyphs.uses_offsets && first != last {
+        // Logical RTL order need not match physical glyph order.
+        let (left, right) = (first..=last).fold((f32::INFINITY, f32::NEG_INFINITY), |(left, right), i| {
+            (left.min(positions[i]), right.max(positions[i] + glyphs.extents[i]))
+        });
+        (left, (right - left).max(0.0))
+    } else {
+        (
+            positions[first],
+            ((positions[last] - positions[first]) + glyphs.extents[last]).max(0.0),
+        )
+    };
+    let along_first = left - span.bbox.x;
     let theta_deg = if span.mirrored {
         span.rotation_degrees - 2.0 * span.page_rotation_applied as f32
     } else {
@@ -609,7 +621,6 @@ fn build_horizontal_piece(
     };
     let (sin, cos) = theta_deg.to_radians().sin_cos();
     let (ux, uy) = (cos, sin);
-    let width = ((positions[last] - positions[first]) + glyphs.extents[last]).max(0.0);
     piece.bbox.x = span.bbox.x + along_first * ux;
     piece.bbox.y = span.bbox.y + along_first * uy;
     piece.bbox.width = width;
@@ -625,14 +636,14 @@ fn build_horizontal_piece(
     piece.char_x_offsets = if glyphs.uses_offsets && span.char_x_offsets.len() == count {
         positions[first..=last]
             .iter()
-            .map(|&position| piece.bbox.x + (position - positions[first]))
+            .map(|&position| piece.bbox.x + (position - left))
             .collect()
     } else {
         Vec::new()
     };
     if let Some((ink_start, ink_end)) = total_ink {
-        let start = (ink_start - positions[first]).clamp(0.0, width);
-        let end = (ink_end - positions[first]).clamp(0.0, width);
+        let start = (ink_start - left).clamp(0.0, width);
+        let end = (ink_end - left).clamp(0.0, width);
         if start < end {
             piece.set_ink_x_range(Some((piece.bbox.x + start, piece.bbox.x + end)));
         } else {
@@ -823,6 +834,23 @@ mod tests {
             style: None,
             inferred_space_offsets: Vec::new(),
         }
+    }
+
+    #[test]
+    fn clipped_logical_rtl_run_keeps_the_physical_hull_and_logical_offsets() {
+        let mut input = span("אבגד", Rect::new(0.0, 0.0, 23.0, 10.0), vec![5.0; 4]);
+        input.rtl_draw_logical = true;
+        input.char_x_offsets = vec![18.0, 12.0, 6.0, 0.0];
+        let clip = FormBBoxClip::new([6.0, 0.0, 24.0, 12.0], &Matrix::identity()).expect("clip");
+        assert!(clip.span_needs_clip(&input));
+        let pieces = clip.clip_span(input);
+        assert_eq!(pieces.len(), 1);
+        let piece = &pieces[0];
+        assert_eq!(piece.text, "אבג");
+        assert_eq!(piece.bbox.x, 6.0);
+        assert_eq!(piece.bbox.width, 17.0);
+        assert_eq!(piece.char_x_offsets, [18.0, 12.0, 6.0]);
+        assert_eq!(piece.char_widths, [5.0; 3]);
     }
 
     #[test]

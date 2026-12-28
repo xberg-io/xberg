@@ -16,8 +16,12 @@ impl<'doc> TextExtractor<'doc> {
         if start >= self.spans.len() {
             return;
         }
-        let spans = self.spans.split_off(start);
         let had_holds = !self.span_holds.is_empty();
+        if had_holds {
+            // Cached form replay can append spans without recording zero holds.
+            self.span_holds.resize(self.spans.len(), 0);
+        }
+        let spans = self.spans.split_off(start);
         let holds = if had_holds {
             self.span_holds.split_off(start)
         } else {
@@ -44,6 +48,7 @@ impl<'doc> TextExtractor<'doc> {
                     let gap = b.bbox.x - (a.bbox.x + a.bbox.width);
                     if holds[end] != holds[i]
                         || a.mcid != b.mcid
+                        || a.artifact_type != b.artifact_type
                         || a.font_name != b.font_name
                         || (a.font_size - b.font_size).abs() > 0.01
                         || (a.bbox.y - b.bbox.y).abs() > fs * 0.2
@@ -63,9 +68,11 @@ impl<'doc> TextExtractor<'doc> {
                 let order = crate::text::bidi::reverse_rtl_indices(&chars);
                 let mut merged = run[0].clone();
                 let right = run.iter().map(|s| s.bbox.x + s.bbox.width).fold(f32::MIN, f32::max);
-                let bottom = run.iter().map(|s| s.bbox.y + s.bbox.height).fold(f32::MIN, f32::max);
+                let lower = run.iter().map(|s| s.bbox.y).fold(f32::INFINITY, f32::min);
+                let upper = run.iter().map(|s| s.bbox.y + s.bbox.height).fold(f32::MIN, f32::max);
                 merged.bbox.width = right - merged.bbox.x;
-                merged.bbox.height = bottom - merged.bbox.y;
+                merged.bbox.y = lower;
+                merged.bbox.height = upper - lower;
                 merged.text = order.iter().map(|&j| chars[j]).collect();
                 merged.char_x_offsets = order.iter().map(|&j| run[j].bbox.x).collect();
                 merged.char_widths = order.iter().map(|&j| run[j].bbox.width).collect();
@@ -1105,6 +1112,61 @@ impl SnapBaseSearch<'_> {
             }
         }
         best_base
+    }
+}
+
+#[cfg(test)]
+mod reversed_glyph_tests {
+    use super::*;
+
+    fn glyph_run(text: &str) -> Vec<TextSpan> {
+        text.chars()
+            .enumerate()
+            .map(|(index, ch)| TextSpan {
+                text: ch.to_string(),
+                bbox: crate::geometry::Rect::new(index as f32 * 6.0, 100.0, 5.0, 10.0),
+                font_size: 10.0,
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn reversed_glyph_repair_pads_unrecorded_form_holds() {
+        for holds in [vec![7], vec![7, 0, 0]] {
+            let mut extractor = TextExtractor::new();
+            extractor.spans = glyph_run("ABדגבא");
+            extractor.span_holds = holds;
+            extractor.repair_reversed_glyph_runs(2);
+            assert_eq!(extractor.span_holds, [7, 0, 0]);
+            assert_eq!(extractor.spans.len(), 3);
+            assert_eq!(extractor.spans[2].text, "אבגד");
+        }
+    }
+
+    #[test]
+    fn reversed_glyph_repair_keeps_artifacts_separate_from_visible_text() {
+        let mut extractor = TextExtractor::new();
+        extractor.spans = glyph_run("הדגבא");
+        extractor.spans[0].artifact_type = Some(ArtifactType::UnpaintedLayout);
+        extractor.repair_reversed_glyph_runs(0);
+        assert_eq!(extractor.spans.len(), 2);
+        assert_eq!(extractor.spans[0].artifact_type, Some(ArtifactType::UnpaintedLayout));
+        assert_eq!(extractor.spans[1].artifact_type, None);
+        assert_eq!(extractor.spans[1].text, "אבגד");
+    }
+
+    #[test]
+    fn reversed_glyph_repair_unions_the_vertical_glyph_edges() {
+        let mut extractor = TextExtractor::new();
+        extractor.spans = glyph_run("דגבא");
+        extractor.spans[1].bbox.y = 99.0;
+        extractor.spans[2].bbox.y = 101.0;
+        extractor.repair_reversed_glyph_runs(0);
+        assert_eq!(extractor.spans.len(), 1);
+        assert_eq!(extractor.spans[0].text, "אבגד");
+        assert_eq!(extractor.spans[0].bbox.y, 99.0);
+        assert_eq!(extractor.spans[0].bbox.height, 12.0);
     }
 }
 
