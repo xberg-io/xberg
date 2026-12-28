@@ -48,7 +48,7 @@ platforms). The Rust crate texts are collected from the same graphs `cargo deny`
 | ONNX Runtime inference engine (`onnxruntime`) | MIT | 1.32.0 — [pinned source](https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg) |  |
 | ONNX Runtime inference engine (`onnxruntime`) | MIT | Alpine 3.24.3 package `onnxruntime` |  |
 | ONNX Runtime inference engine (`onnxruntime`) | MIT | Alpine 3.24.3 package `onnxruntime-dev` |  |
-| PDF rendering engine (`pdfium`) | BSD-3-Clause | 8179 — [pinned source](https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8179/pdfium-linux-arm64.tgz) | `T-1fe9dea718fb` |
+| PDF rendering engine (`pdfium`) | BSD-3-Clause | 7678 — [pinned source](https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/7678/pdfium-linux-arm64.tgz) | `T-1fe9dea718fb` |
 | Protocol Buffers lite runtime, needed by the ONNX Runtime on Alpine (`protobuf`) | BSD-3-Clause | Alpine 3.24.3 package `libprotobuf-lite` | `T-02de69b64fc3`, `T-6e5e117324af` |
 | RE2 regular expression library, needed by the ONNX Runtime on Alpine (`re2`) | BSD-3-Clause | Alpine 3.24.3 package `re2` | `T-6040cda75d90` |
 | OCR engine (`tesseract`) | Apache-2.0 | 5.5.6 — [pinned source](https://codeload.github.com/tesseract-ocr/tesseract/zip/fd17c671c51d6f752f5497345b8cd789297042a6) | `T-cfc7749b96f6` |
@@ -106,7 +106,7 @@ artifact links or ships a native HEIF, HEVC or AV1 codec library.
 ## PDFium (PDF rendering) — BSD-3-Clause
 
 - **Feature:** `pdf-pdfium`. The engine `dlopen`s `libpdfium.so`/`pdfium.dll`/`libpdfium.dylib`
-  from the release archive at PDFium revision 8179; the revision and every asset
+  from the release archive at PDFium revision 7678; the revision and every asset
   digest are pinned in `scripts/pdfium-runtime-checksums.sha256`.
 - **License:** BSD-3-Clause, reproduced from `scripts/ci/notices/vendored/pdfium/LICENSE`
   below.

@@ -82,7 +82,7 @@ cache_root() {
 
 install_dir() { printf '%s/%s/%s' "$(cache_root)" "$version" "$platform"; }
 
-# The pdfium-render binding set for build $1, including historical fallback pins. ~keep
+# The pdfium-render binding set for build $1: its own, unless pdfium-render ships none. ~keep
 binding_set() {
   case "$1" in
   7678) printf '7543' ;;
