@@ -476,17 +476,21 @@ async fn route_force_ocr_pages(
 ) -> Result<(String, ExtractionMethod)> {
     let (content, config, layout_pages, boundaries) =
         (route.content, route.config, route.layout_pages, route.boundaries);
+    routing.refused_layer_pages = route.outlined_ocr_pages.covered_layer.clone();
     Ok(if !ocr_pages.is_empty() {
         if let Some(bounds) = boundaries {
             if !bounds.is_empty() {
-                let mixed_run = ocr::extract_mixed_ocr_native_with_layout_pages(
+                let mixed_run = ocr::extract_mixed_ocr_native_with_band_pages(
                     &native_text,
                     bounds,
                     (ocr_pages, &[]),
                     content,
                     config,
                     layout_pages,
-                    (&[], &[]),
+                    ocr::NativeKeptPages {
+                        refused_layer: &route.outlined_ocr_pages.covered_layer,
+                        ..Default::default()
+                    },
                 )
                 .await?;
                 adopt_mixed_run(routing, mixed_run)

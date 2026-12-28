@@ -4189,13 +4189,35 @@ pub(crate) fn valid_page_boundary(native_text: &str, boundary: &crate::types::Pa
 /// page on its readable text: only a page the run may keep native (automatic mode, no configured
 /// pipeline, no hidden-layer probe) and whose native text the same page's ink corroborates. A
 /// page it refuses is judged as before the markers were kept. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 pub(super) fn accepted_ocr_page_replacements(
     native_text: &str,
     boundaries: &[crate::types::PageBoundary],
     ocr_results: &ahash::AHashMap<u32, String>,
     thresholds: &OcrQualityThresholds,
     judge_marked_page: impl Fn(u32) -> bool,
+) -> ahash::AHashMap<u32, String> {
+    accepted_ocr_page_replacements_with_covered(
+        native_text,
+        boundaries,
+        ocr_results,
+        thresholds,
+        judge_marked_page,
+        |_| false,
+    )
+}
+
+/// The accepted OCR page replacements, with `covered_native_page` naming pages whose painted
+/// native text is mostly hidden by later paint: the visible OCR read replaces such a layer
+/// regardless of how much covered text it would drop. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(super) fn accepted_ocr_page_replacements_with_covered(
+    native_text: &str,
+    boundaries: &[crate::types::PageBoundary],
+    ocr_results: &ahash::AHashMap<u32, String>,
+    thresholds: &OcrQualityThresholds,
+    judge_marked_page: impl Fn(u32) -> bool,
+    mut covered_native_page: impl FnMut(u32) -> bool,
 ) -> ahash::AHashMap<u32, String> {
     let mut page_counts = std::collections::HashMap::new();
     for boundary in boundaries {
@@ -4262,6 +4284,15 @@ pub(super) fn accepted_ocr_page_replacements(
             let native_page = &native_text[byte_start..byte_end];
             let loss = destructive_ocr_information_loss(native_page, text, thresholds, judge_marked_page(**page));
             if let Some((native_alnum, ocr_alnum)) = loss {
+                if covered_native_page(**page) {
+                    tracing::debug!(
+                        page = **page,
+                        native_alnum,
+                        ocr_alnum,
+                        "replacing a covered native text layer with the visible OCR read"
+                    );
+                    return true;
+                }
                 tracing::warn!(
                     page = **page,
                     native_alnum,

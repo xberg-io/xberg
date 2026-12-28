@@ -208,6 +208,11 @@ async fn evaluate_auto_gate(
             has_boundaries,
         );
     }
+    script
+        .refused_layer_pages
+        .extend(route.outlined_ocr_pages.covered_layer.iter().copied());
+    script.refused_layer_pages.sort_unstable();
+    script.refused_layer_pages.dedup();
     flag_table_marker_pages(route, &mut decision);
     flag_no_text_pages(&mut decision, no_text, route.pdf_metadata.pdf_specific.page_count);
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -484,6 +489,7 @@ fn apply_outlined_pages(
     has_boundaries: bool,
 ) {
     let margin_only = std::mem::take(&mut outlined.margin_only);
+    let covered = outlined.covered_layer.clone();
     // A page that already fails, such as one with garbled text or an invented font mapping, keeps the
     // checks of an ordinary failing page: the band rule would put its native lines back without them.
     // A page that fails only for its native script is the exception: the script rule would keep the
@@ -492,16 +498,20 @@ fn apply_outlined_pages(
         .iter()
         .copied()
         .filter(|page| {
-            !decision.failing_pages.contains(page) || (native_script.contains(page) && !misread.contains(page))
+            !covered.contains(page)
+                && (!decision.failing_pages.contains(page) || (native_script.contains(page) && !misread.contains(page)))
         })
         .collect();
-    native_script.retain(|page| !outlined.band_kept.contains(page));
+    native_script.retain(|page| !outlined.band_kept.contains(page) && !covered.contains(page));
+    // A covered native layer is not content of the page: the OCR read replaces it with no native line
+    // kept, and the layer is refused so neither a whole-document read nor a selected one prints it. ~keep
+    ocr::apply_flagged_pages(decision, &covered, has_boundaries, None);
     if decision.whole_doc_failure {
         outlined.sparse_body.clear();
     } else {
         outlined
             .sparse_body
-            .retain(|page| !decision.failing_pages.contains(page));
+            .retain(|page| !decision.failing_pages.contains(page) && !covered.contains(page));
         // Keep the selected-page acceptance check even when every page qualifies. ~keep
         ocr::apply_flagged_pages(decision, &outlined.sparse_body, has_boundaries, None);
         // A page with only margin text is an ordinary failing page: OCR replaces it without the
@@ -1548,6 +1558,24 @@ mod outlined_pages_tests {
             assert_eq!(outlined.band_kept, vec![2], "whole document {whole_doc_failure}");
             assert_eq!(native_script, vec![4], "page 4 has body text and keeps the script rule");
         }
+    }
+
+    #[test]
+    fn a_covered_native_layer_page_becomes_failing_and_keeps_no_native_lines() {
+        let mut outlined = OutlinedPages {
+            covered_layer: vec![2],
+            sparse_body: vec![2],
+            margin_only: vec![2],
+            ..Default::default()
+        };
+        let mut decision = decision(vec![], false);
+        let mut native_script = vec![2];
+        apply_outlined_pages(&mut outlined, &mut decision, &mut native_script, &[], true);
+        assert_eq!(decision.failing_pages, vec![2]);
+        assert!(decision.fallback);
+        assert!(outlined.band_kept.is_empty());
+        assert!(outlined.sparse_body.is_empty());
+        assert!(native_script.is_empty());
     }
 
     #[test]
