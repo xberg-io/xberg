@@ -15,6 +15,7 @@ on:
       - "mise-tasks/**"
       - "pnpm-workspace.yaml"
       - "scripts/ci/wasm/**"
+      - "scripts/ci/php/**"
       - "scripts/ci/install-system-deps/**"
       - ".github/actions/install-system-deps/**"
       - ".github/workflows/ci-e2e.yaml"
@@ -385,6 +386,7 @@ jobs:
         with:
           php-version: ${{ matrix.php-version }}
           tools: composer
+          coverage: pcov
 
       # BEAM stays on its setup action until mise's Erlang/Elixir install is evaluated. ~keep
       - name: Setup Elixir
@@ -479,10 +481,19 @@ jobs:
           fi
         shell: bash
         env:
+          XBERG_PHP_COVERAGE: ${{ matrix.lang == 'php' && '1' || '' }}
           PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+
+      - name: Upload PHP facade coverage
+        if: ${{ always() && matrix.lang == 'php' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: php-facade-coverage
+          path: e2e/php/coverage/clover.xml
+          if-no-files-found: warn
 
       # Both use the binding the e2e task has just built. ~keep
       - name: Run Node binding tests
