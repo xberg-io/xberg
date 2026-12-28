@@ -3,6 +3,10 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+artifact="${1:-}"
+if [[ -n "$artifact" && "$artifact" != /* ]]; then
+  artifact="$PWD/$artifact"
+fi
 cd "$repo_root"
 
 case "$(uname -s)" in
@@ -37,6 +41,7 @@ src="target/release/libxberg_ffi.${ext}"
 if [ "$ext" = "dll" ]; then
   src="target/release/xberg_ffi.${ext}"
 fi
+src="${artifact:-$src}"
 
 if [ ! -f "$src" ]; then
   echo "ERROR: $src not found. Run: cargo build --release -p xberg-ffi" >&2
@@ -46,5 +51,9 @@ fi
 dst_dir="packages/go/.lib/${plat}"
 mkdir -p "$dst_dir"
 cp -f "$src" "$dst_dir/"
+if [ "$ext" = "so" ]; then
+  bash scripts/ci/stage-ffi-soname.sh --artifact \
+    "$dst_dir/$(basename "$src")" crates/xberg-ffi/include/xberg.h
+fi
 
 echo "Staged $(basename "$src") -> $dst_dir/"

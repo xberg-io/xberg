@@ -42,26 +42,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// A program linked against the library in the Cargo target directory looks for it under its
-/// SONAME at run time, so that name is linked next to it.
+/// Stage the Linux SONAME alias when the caller provides Cargo's final artifact directory.
+///
+/// A build script only sees Cargo's intermediate directory. Without an override, stage the
+/// alias beside the library reported by Cargo's compiler-artifact message after building.
 fn link_versioned_name() -> io::Result<()> {
     #[cfg(unix)]
     {
-        for name in [
-            "CARGO_BUILD_BUILD_DIR",
-            "CARGO_TARGET_DIR",
-            "CARGO_BUILD_TARGET_DIR",
-            "PWD",
-        ] {
-            println!("cargo:rerun-if-env-changed={name}");
-        }
-        let profile_dir = match artifact_profile_dir() {
-            Ok(dir) => dir,
-            Err(error) => {
-                println!("cargo:warning=cannot stage the local Linux SONAME alias: {error}");
-                return Ok(());
+        println!("cargo:rerun-if-env-changed=ALEF_FFI_ARTIFACT_DIR");
+        println!("cargo:rerun-if-env-changed=CARGO_BUILD_BUILD_DIR");
+        let Some(profile_dir) = std::env::var_os("ALEF_FFI_ARTIFACT_DIR").map(PathBuf::from) else {
+            if std::env::var_os("CARGO_BUILD_BUILD_DIR").is_some() {
+                println!(
+                    "cargo:warning=set ALEF_FFI_ARTIFACT_DIR to the absolute final profile directory, or stage the \
+                     Linux SONAME alias beside the library reported by Cargo's compiler-artifact message after building"
+                );
             }
+            return Ok(());
         };
+        if !profile_dir.is_absolute() {
+            println!("cargo:warning=ALEF_FFI_ARTIFACT_DIR must be an absolute path; Linux SONAME alias was not staged");
+            return Ok(());
+        }
         std::fs::create_dir_all(&profile_dir)?;
         let link = profile_dir.join("libxberg_ffi.so.1");
         match std::os::unix::fs::symlink("libxberg_ffi.so", &link) {
@@ -75,46 +77,6 @@ fn link_versioned_name() -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-#[cfg(unix)]
-fn artifact_profile_dir() -> io::Result<PathBuf> {
-    let out_dir =
-        PathBuf::from(std::env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("Cargo did not provide OUT_DIR"))?);
-    let profile_dir = out_dir
-        .ancestors()
-        .find(|dir| dir.file_name().is_some_and(|name| name == "build"))
-        .and_then(Path::parent)
-        .ok_or_else(|| io::Error::other("unknown Cargo OUT_DIR layout"))?;
-    let Some(build_dir) = std::env::var_os("CARGO_BUILD_BUILD_DIR") else {
-        return Ok(profile_dir.to_owned());
-    };
-
-    // The build script runs in the package directory; relative Cargo environment values are
-    // resolved from the invocation directory. PWD is the caller's shell directory when available.
-    let resolve = |value: OsString| -> io::Result<PathBuf> {
-        let path = PathBuf::from(value);
-        if path.is_absolute() {
-            return Ok(path);
-        }
-        let pwd = std::env::var_os("PWD")
-            .map(PathBuf::from)
-            .filter(|dir| dir.is_absolute())
-            .ok_or_else(|| io::Error::other("use absolute Cargo directory variables when PWD is unavailable"))?;
-        Ok(pwd.join(path))
-    };
-
-    // Carry across the actual target/profile suffix rather than guessing it from PROFILE
-    // (which cannot distinguish custom profiles) or TARGET (which also exists on host builds).
-    let build_root = resolve(build_dir)?.canonicalize()?;
-    let profile_dir = profile_dir.canonicalize()?;
-    let suffix = profile_dir
-        .strip_prefix(&build_root)
-        .map_err(|_| io::Error::other("OUT_DIR does not match CARGO_BUILD_BUILD_DIR"))?;
-    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
-        .or_else(|| std::env::var_os("CARGO_BUILD_TARGET_DIR"))
-        .ok_or_else(|| io::Error::other("set CARGO_TARGET_DIR for an explicit split build directory"))?;
-    Ok(resolve(target_dir)?.join(suffix))
 }
 
 fn export_generated_headers() -> Result<(), Box<dyn std::error::Error>> {

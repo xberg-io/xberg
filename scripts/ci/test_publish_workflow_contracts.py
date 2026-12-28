@@ -1613,6 +1613,15 @@ def test_linux_ffi_staging_requires_the_versioned_soname_from_the_header() -> No
         assert alias.read_bytes() == library.read_bytes()
 
 
+        cargo_artifacts = root / "custom artifacts" / "abi-check"
+        cargo_artifacts.mkdir(parents=True)
+        cargo_library = cargo_artifacts / library.name
+        cargo_library.write_bytes(library.read_bytes())
+        explicit = run(["bash", str(script), "--artifact", str(cargo_library), str(header)], root, env)
+        assert explicit.returncode == 0, explicit.stderr
+        assert cargo_library.with_name(alias.name).readlink() == Path(library.name)
+
+
 @contextmanager
 def rejected_contract(message: str) -> Iterator[None]:
     try:

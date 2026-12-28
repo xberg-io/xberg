@@ -219,6 +219,30 @@ pub unsafe extern "C" fn xberg_hidden(data: *const u8, len: usize) -> *mut u8 {
                 rust_source=source,
             )
 
+    def test_should_ignore_commented_and_quoted_excluded_definitions(self):
+        cbindgen = {"export": {"exclude": ["xberg_hidden"]}}
+        source = '''
+/*
+  /* Nested comment with [ brackets and "quotes". */
+  #[unsafe(no_mangle)]
+  pub extern "C" fn xberg_hidden() -> u32 { 0 }
+*/
+const EXAMPLE: &str = r###"
+#[unsafe(no_mangle)]
+pub extern "C" fn xberg_hidden() -> u32 { 0 }
+"###;
+'''
+        baseline = read_abi(
+            HEADER, config(), cbindgen=cbindgen,
+            rust_source='#[unsafe(no_mangle)]\npub extern "C" fn xberg_hidden() -> u32 { 0 }',
+        )
+        current = read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=source)
+        self.assertEqual(
+            incompatible_changes(baseline, current),
+            ["header-excluded function removed or signature/guard changed: xberg_hidden"],
+        )
+        self.assertEqual(current.excluded_functions, {})
+
     def test_should_preserve_excluded_export_guards_across_rust_comments(self):
         cbindgen = {"export": {"exclude": ["xberg_hidden"]}}
         source = """
@@ -237,7 +261,7 @@ pub extern "C" fn xberg_hidden() -> u32 { 0 }
             with self.subTest(guard=guard):
                 changed = source.replace(
                     "/// A comment",
-                    f"{guard}\n\n/** A block comment. */\n/// A comment",
+                    f'{guard}\n\n/** A block [ comment with "quotes" /* nested */. */\n/// A comment',
                 )
                 current = read_abi(
                     HEADER, config(), cbindgen=cbindgen, rust_source=changed

@@ -39,13 +39,75 @@ ERROR_ALIASES = re.compile(
 # Rust outer attributes remain attached across comments and blank lines. Consume
 # comments as whole tokens so attribute-like text in documentation is ignored.
 RUST_ATTRIBUTE = r"#\[(?:[^\[\]]|\[[^\[\]]*\])*\]"
-RUST_COMMENT = r"//[^\n]*|/\*(?:(?!\*/)[\s\S])*\*/"
-RUST_PREFIX_TOKEN = re.compile(
-    rf"(?P<attribute>{RUST_ATTRIBUTE})|(?:{RUST_COMMENT})|\s+"
-)
+RUST_PREFIX_TOKEN = re.compile(rf"(?P<attribute>{RUST_ATTRIBUTE})|\s+")
 RUST_EXPORT_NAME = re.compile(
     r'#\[\s*(?:unsafe\(\s*export_name\s*=\s*"([a-zA-Z_]\w*)"\s*\)|export_name\s*=\s*"([a-zA-Z_]\w*)")\s*\]'
 )
+RUST_RAW_STRING = re.compile(r'(?:br|cr|r)(#*)"')
+RUST_CHAR = re.compile(r"'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'")
+
+
+def rust_source_masks(source: str) -> tuple[str, str]:
+    """Mask comments, then also literals, preserving offsets and line breaks.
+
+    The first view retains strings used by attributes and extern declarations.
+    The second distinguishes actual Rust code from definitions quoted in text.
+    """
+    comments = list(source)
+    code = list(source)
+
+    def mask(start: int, end: int, *, comment: bool) -> None:
+        for pos in range(start, end):
+            if source[pos] not in "\r\n":
+                code[pos] = " "
+                if comment:
+                    comments[pos] = " "
+
+    pos = 0
+    while pos < len(source):
+        if source.startswith("//", pos):
+            end = source.find("\n", pos + 2)
+            end = len(source) if end < 0 else end
+            mask(pos, end, comment=True)
+            pos = end
+        elif source.startswith("/*", pos):
+            start = pos
+            pos += 2
+            depth = 1
+            while pos < len(source) and depth:
+                if source.startswith("/*", pos):
+                    depth += 1
+                    pos += 2
+                elif source.startswith("*/", pos):
+                    depth -= 1
+                    pos += 2
+                else:
+                    pos += 1
+            mask(start, pos, comment=True)
+        elif source[pos] in "rbc" and (raw := RUST_RAW_STRING.match(source, pos)):
+            close = '"' + raw[1]
+            end = source.find(close, raw.end())
+            end = len(source) if end < 0 else end + len(close)
+            mask(pos, end, comment=False)
+            pos = end
+        elif source[pos] == '"':
+            start = pos
+            pos += 1
+            while pos < len(source):
+                if source[pos] == "\\":
+                    pos = min(pos + 2, len(source))
+                elif source[pos] == '"':
+                    pos += 1
+                    break
+                else:
+                    pos += 1
+            mask(start, pos, comment=False)
+        elif source[pos] == "'" and (char := RUST_CHAR.match(source, pos)):
+            mask(pos, char.end(), comment=False)
+            pos = char.end()
+        else:
+            pos += 1
+    return "".join(comments), "".join(code)
 
 
 Signature = tuple[str, tuple[str, ...]]
@@ -110,21 +172,24 @@ def excluded_exports(cbindgen: dict, source: str, additional: tuple[str, ...] = 
     if not isinstance(excluded, list) or any(not isinstance(name, str) for name in excluded):
         raise ValueError("expected cbindgen export.exclude to be a list of names")
     names = {name for name in (*excluded, *additional) if re.fullmatch(r"xberg_\w+", name)}
+    source, code = rust_source_masks(source)
     result: dict[str, Signature] = {}
     for name in sorted(names):
         declaration = re.compile(
-            rf"^[ \t]*(?P<attrs>(?:(?:{RUST_ATTRIBUTE}|{RUST_COMMENT})\s*)*)"
-            rf'pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+{re.escape(name)}\s*'
+            rf"^[ \t]*(?P<attrs>(?:{RUST_ATTRIBUTE}\s*)*)"
+            rf'(?P<pub>pub)\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+{re.escape(name)}\s*'
             r"\((?P<args>[^()]*)\)\s*(?:->\s*(?P<ret>[^{]+?)\s*)?\{",
             re.MULTILINE,
         )
-        matches = list(declaration.finditer(source))
+        matches = [
+            match for match in declaration.finditer(source) if code.startswith("pub", match.start("pub"))
+        ]
         if len(matches) > 1:
             raise ValueError(f"duplicate excluded Rust export: {name}")
         if not matches:
             # A removed export is compared as missing. A declaration using an
             # unsupported form must not be mistaken for a removed/new export.
-            if re.search(rf"\bfn\s+{re.escape(name)}\b", source):
+            if re.search(rf"\bfn\s+{re.escape(name)}\b", code):
                 raise ValueError(f"unrecognized excluded Rust export: {name}")
             continue
         match = matches[0]

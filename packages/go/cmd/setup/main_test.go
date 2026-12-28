@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLinuxSetupRequiresMatchingRuntimeName(t *testing.T) {
@@ -87,6 +88,50 @@ func TestLinuxSetupRequiresMatchingRuntimeName(t *testing.T) {
 	refreshed, err := os.Stat(vendoredPath)
 	if err != nil || os.SameFile(previous, refreshed) {
 		t.Fatalf("vendored library was not replaced as a complete file: %v", err)
+	}
+}
+
+func TestLinuxPublicationWritersSerialize(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux publication contract")
+	}
+	dest := t.TempDir()
+	release, err := lockLinuxPublication(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acquired := make(chan func() error, 1)
+	failed := make(chan error, 1)
+	go func() {
+		release, err := lockLinuxPublication(dest)
+		if err != nil {
+			failed <- err
+			return
+		}
+		acquired <- release
+	}()
+	select {
+	case second := <-acquired:
+		_ = second()
+		_ = release()
+		t.Fatal("second writer acquired the lock before the first released it")
+	case err := <-failed:
+		_ = release()
+		t.Fatal(err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case second := <-acquired:
+		if err := second(); err != nil {
+			t.Fatal(err)
+		}
+	case err := <-failed:
+		t.Fatal(err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("second writer did not acquire the released lock")
 	}
 }
 

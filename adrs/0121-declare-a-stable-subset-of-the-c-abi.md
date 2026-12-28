@@ -59,6 +59,16 @@ struct layout or error code, internal ones included, because the wrappers call t
 Go, Java, C# and Zig wrappers are to compare the two numbers when they load the library, and the Linux and Android
 shared libraries to carry the number in their SONAME.
 
+### Local Linux build artifacts
+
+For a custom Cargo directory, stage the loader alias using the actual shared library path from the completed build.
+
+```bash
+./scripts/ci/stage-ffi-soname.sh --artifact /path/to/libxberg_ffi.so crates/xberg-ffi/include/xberg.h
+```
+
+The local Go staging command also accepts the built shared library path and creates its loader alias in the Go package.
+
 ### Vtable growth
 
 Each plugin vtable starts with `struct_size`. Callbacks are only appended, and their signatures do not change. The
