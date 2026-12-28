@@ -3114,7 +3114,7 @@ e2e = "cd e2e/node && pnpm test"
 [crates.test.go]
 precondition = "command -v go >/dev/null 2>&1"
 before = "bash scripts/e2e/build-mock-server.sh && cargo build --release -p xberg-ffi && mkdir -p packages/go/include && cp crates/xberg-ffi/include/xberg.h packages/go/include/ && bash scripts/stage_go_native_local.sh"
-e2e = "cd e2e/go && go test ./... -count=1"
+e2e = 'bash scripts/e2e/run-go.sh --coverprofile "${GO_BINDING_COVERPROFILE:-}"'
 
 [crates.test.ruby]
 precondition = "export PATH=\"$HOME/.rbenv/shims:$HOME/.asdf/shims:$PATH\" && command -v ruby >/dev/null 2>&1 && BUNDLE_PATH=vendor/bundle ruby -S bundle --version >/dev/null 2>&1"
@@ -3488,7 +3488,6 @@ function = "embed_texts"
 module = "xberg"
 async = false
 returns_result = true
-result_is_simple = true
 result_is_array = true
 args = [
   { name = "texts", field = "input.texts", type = "json_object", element_type = "String" },
@@ -3503,6 +3502,9 @@ options_type = "EmbeddingConfig"
 options_type = "EmbeddingConfig"
 options_via = "from_json"
 from_json_module = "xberg._xberg"
+
+[crates.e2e.calls.embed_texts.overrides.ruby]
+options_type = "EmbeddingConfig"
 
 [crates.e2e.calls.embed_multi_vector]
 options_type = "LateInteractionConfig"

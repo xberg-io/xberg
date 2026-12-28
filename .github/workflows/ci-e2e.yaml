@@ -15,6 +15,7 @@ on:
       - "mise-tasks/**"
       - "pnpm-workspace.yaml"
       - "scripts/ci/wasm/**"
+      - "scripts/e2e/**"
       - "scripts/ci/install-system-deps/**"
       - ".github/actions/install-system-deps/**"
       - ".github/workflows/ci-e2e.yaml"
@@ -466,9 +467,7 @@ jobs:
         if: matrix.lang != 'swift'
         run: |
           if [ "${{ matrix.lang }}" = "go" ]; then
-            # The generated suite lives in a separate module. Instrument the binding it
-            # imports through its local replace directive. ~keep
-            export GOFLAGS="${GOFLAGS:+$GOFLAGS }-coverpkg=github.com/xberg-io/xberg/packages/go/v2 -coverprofile=$RUNNER_TEMP/go-binding.coverprofile"
+            export GO_BINDING_COVERPROFILE="$RUNNER_TEMP/go-binding.coverprofile"
           fi
           if [ "${{ matrix.lang }}" = "kotlin-android" ]; then
             # The runner is killed at ~69m before the post steps run, so the artifact never
