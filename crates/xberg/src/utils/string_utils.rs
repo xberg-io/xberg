@@ -189,12 +189,23 @@ pub(crate) fn safe_decode(byte_data: &[u8], encoding: Option<&str>) -> String {
 /// provenance captured at the point each decode actually happens -- before
 /// [`fix_mojibake_internal`] can strip the only evidence of a lossy decode (#395).
 pub(crate) fn safe_decode_with_provenance(byte_data: &[u8], encoding: Option<&str>) -> DecodeOutcome {
+    safe_decode_with_check(byte_data, encoding, |_| Ok::<_, std::convert::Infallible>(()))
+        .unwrap_or_else(|never| match never {})
+}
+
+/// Decode using the usual charset selection and fallback. Run a caller's allocation
+/// check for each candidate passed to encoding_rs.
+pub(crate) fn safe_decode_with_check<E>(
+    byte_data: &[u8],
+    encoding: Option<&str>,
+    check: impl Fn(&'static Encoding) -> Result<(), E>,
+) -> Result<DecodeOutcome, E> {
     if byte_data.is_empty() {
-        return DecodeOutcome {
+        return Ok(DecodeOutcome {
             text: String::new(),
             fell_back: false,
             replaced_characters: false,
-        };
+        });
     }
 
     let requested = encoding.and_then(|enc_name| Encoding::for_label(enc_name.as_bytes()));
@@ -208,31 +219,41 @@ pub(crate) fn safe_decode_with_provenance(byte_data: &[u8], encoding: Option<&st
     if requested.is_none_or(|enc| enc == encoding_rs::UTF_8)
         && let Ok(text) = std::str::from_utf8(byte_data)
     {
-        return DecodeOutcome {
+        return Ok(DecodeOutcome {
             text: NEVER_CONTENT_CONTROLS
                 .replace_all(text.strip_prefix('\u{FEFF}').unwrap_or(text), "")
                 .into_owned(),
             fell_back: false,
             replaced_characters: false,
-        };
+        });
     }
 
     if let Some(enc) = requested {
-        return decode_with(enc, byte_data);
+        check(enc)?;
+        return Ok(decode_with(enc, byte_data));
     }
 
     let cache_key = calculate_cache_key(byte_data);
 
     if let Some(cached_encoding) = cached_encoding(&cache_key) {
-        return decode_with(cached_encoding, byte_data);
+        check(cached_encoding)?;
+        return Ok(decode_with(cached_encoding, byte_data));
     }
 
-    let guessed_encoding = detect_and_cache_encoding(byte_data, cache_key);
-
+    let mut detector = EncodingDetector::new(chardetng::Iso2022JpDetection::Allow);
+    detector.feed(byte_data, true);
+    let guessed_encoding = detector.guess(None, chardetng::Utf8Detection::Allow);
+    check(guessed_encoding)?;
     let (decoded, actual_encoding, had_errors) = guessed_encoding.decode(byte_data);
 
-    if had_errors && let Some(outcome) = decode_with_single_byte_fallback(byte_data) {
-        return outcome;
+    let fallback = if had_errors {
+        decode_with_single_byte_fallback(byte_data, &check)?
+    } else {
+        None
+    };
+    cache_encoding(cache_key, guessed_encoding);
+    if let Some(outcome) = fallback {
+        return Ok(outcome);
     }
 
     let final_text = fix_mojibake_internal(&decoded).into_owned();
@@ -241,11 +262,11 @@ pub(crate) fn safe_decode_with_provenance(byte_data: &[u8], encoding: Option<&st
         warn_on_low_confidence_decode(&final_text, guessed_encoding);
     }
 
-    DecodeOutcome {
+    Ok(DecodeOutcome {
         text: final_text,
         fell_back: actual_encoding != encoding_rs::UTF_8,
         replaced_characters: had_errors,
-    }
+    })
 }
 
 /// Decode `byte_data` with a known `encoding` and clean up mojibake, reporting whether the decode
@@ -274,12 +295,8 @@ fn cached_encoding(cache_key: &str) -> Option<&'static Encoding> {
     }
 }
 
-/// Guess the encoding of `byte_data` with chardetng and memoise it under `cache_key`.
-fn detect_and_cache_encoding(byte_data: &[u8], cache_key: String) -> &'static Encoding {
-    let mut detector = EncodingDetector::new(chardetng::Iso2022JpDetection::Allow);
-    detector.feed(byte_data, true);
-    let guessed_encoding = detector.guess(None, chardetng::Utf8Detection::Allow);
-
+/// Memoise an encoding guess after the decode has passed its allocation checks.
+fn cache_encoding(cache_key: String, guessed_encoding: &'static Encoding) {
     // OSError/RuntimeError must bubble up - system errors need user reports ~keep
     match ENCODING_CACHE.write() {
         Ok(mut cache) => {
@@ -290,8 +307,6 @@ fn detect_and_cache_encoding(byte_data: &[u8], cache_key: String) -> &'static En
             tracing::debug!(error = %e, "encoding cache write lock poisoned; continuing without cache");
         }
     }
-
-    guessed_encoding
 }
 
 /// Single-byte encodings retried, in order, when the detected encoding decoded with errors. The
@@ -307,23 +322,27 @@ const SINGLE_BYTE_FALLBACK_ENCODINGS: &[&str] = &[
 
 /// Retry [`SINGLE_BYTE_FALLBACK_ENCODINGS`] against `byte_data`, returning the first clean decode
 /// whose text confidence clears 0.5.
-fn decode_with_single_byte_fallback(byte_data: &[u8]) -> Option<DecodeOutcome> {
+fn decode_with_single_byte_fallback<E>(
+    byte_data: &[u8],
+    check: &impl Fn(&'static Encoding) -> Result<(), E>,
+) -> Result<Option<DecodeOutcome>, E> {
     for enc_name in SINGLE_BYTE_FALLBACK_ENCODINGS {
         if let Some(enc) = Encoding::for_label(enc_name.as_bytes()) {
+            check(enc)?;
             let (test_decoded, test_actual_encoding, test_errors) = enc.decode(byte_data);
             if !test_errors && calculate_text_confidence_internal(&test_decoded) > 0.5 {
-                return Some(DecodeOutcome {
+                return Ok(Some(DecodeOutcome {
                     text: fix_mojibake_internal(&test_decoded).into_owned(),
                     fell_back: test_actual_encoding != encoding_rs::UTF_8,
                     // Gated on `!test_errors` above, so this is always false --
                     // the candidate is only accepted when it decoded cleanly.
                     replaced_characters: false,
-                });
+                }));
             }
         }
     }
 
-    None
+    Ok(None)
 }
 
 /// Emit a debug event when a decode that needed replacement characters also produced text that
