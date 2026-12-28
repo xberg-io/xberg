@@ -122,7 +122,12 @@ fn claim_lines(
     let mut claimed = vec![false; elements.len()];
     let mut claims: Vec<Option<Claim>> = missing
         .iter()
-        .map(|(_, table)| claim_lines_of(table, elements, &mut claimed))
+        .map(|(_, table)| {
+            if is_rejected(table.page_number) && read_contradicts_table_numbers(table, elements) {
+                return None;
+            }
+            claim_lines_of(table, elements, &mut claimed)
+        })
         .collect();
     // The words that already back a left-out table of a page, so that they back no second one. ~keep
     let mut spent = ahash::AHashMap::<u32, ahash::AHashMap<String, usize>>::new();
@@ -163,6 +168,80 @@ fn claim_lines(
         }
     }
     (claimed, claims)
+}
+
+/// A rejected layer cannot supply a table when OCR contradicts numbers in two
+/// distinct rows. Two exact label words and the same number of values establish
+/// a row comparison. Missing or ambiguous reads supply no evidence.
+fn read_contradicts_table_numbers(table: &Table, elements: &[InternalElement]) -> bool {
+    let labels_and_values: Vec<_> = table
+        .cells
+        .iter()
+        .filter_map(|row| {
+            let tokens: Vec<_> = row.iter().flat_map(|cell| alignment_tokens(cell)).collect();
+            let label_end = tokens.iter().rposition(|token| !is_number(token))? + 1;
+            if label_end < 2 || label_end == tokens.len() {
+                return None;
+            }
+            let label = [tokens[label_end - 2].clone(), tokens[label_end - 1].clone()];
+            if !label.iter().all(|token| token.chars().any(char::is_alphabetic)) {
+                return None;
+            }
+            Some((label, tokens[label_end..].to_vec()))
+        })
+        .collect();
+    if labels_and_values.len() < 2 {
+        return false;
+    }
+
+    let Some(bounds) = table.bounding_box else {
+        return false;
+    };
+    // Never join labels or values across OCR lines or accept unplaced text as
+    // evidence about this table. A paragraph can contain multiple OCR lines.
+    let read: Vec<_> = elements
+        .iter()
+        .filter(|element| is_read_text(element, table.page_number))
+        .filter(|element| element.bbox.is_some_and(|line| share_inside(&line, &bounds) >= 0.5))
+        .flat_map(|element| element.text.lines().map(alignment_tokens))
+        .collect();
+
+    let mut contradictions = 0;
+    for (label, values) in &labels_and_values {
+        if labels_and_values.iter().filter(|(other, _)| other == label).count() != 1 {
+            continue;
+        }
+        let mut matches = read.iter().flat_map(|line| {
+            line.windows(2)
+                .enumerate()
+                .filter_map(move |(offset, words)| (words == label.as_slice()).then_some((line, offset)))
+        });
+        let Some((line, offset)) = matches.next() else {
+            continue;
+        };
+        if matches.next().is_some() {
+            continue;
+        }
+
+        let read_values = &line[offset + 2..];
+        let value_count = read_values.iter().take_while(|value| is_number(value)).count();
+        if value_count != values.len() {
+            continue;
+        }
+        // Differences in grouping and decimal punctuation alone are inconclusive.
+        if values.iter().zip(read_values).any(|(native, ocr)| {
+            !native
+                .chars()
+                .filter(|c| c.is_numeric())
+                .eq(ocr.chars().filter(|c| c.is_numeric()))
+        }) {
+            contradictions += 1;
+            if contradictions == 2 {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Whether the read of `page` holds enough of `words` to corroborate a native table of a rejected text
@@ -930,6 +1009,61 @@ mod tests {
             bounding_box: Some(boxed(y0, y1)),
             ..table(1, words)
         }
+    }
+
+    #[test]
+    fn a_rejected_table_cannot_override_contradictory_numbers_in_two_labelled_rows() {
+        let first = "Crew Lindqvist Crane north 38.5 1,424.50";
+        let second = "Crew Okonkwo Crane south 41.0 1,517.00";
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line(first, 430.0, 445.0));
+        doc.push_element(line(second, 415.0, 430.0));
+        doc.tables = vec![Table {
+            cells: vec![
+                ["Crew Lindqvist", "Crane north", "61.8", "4,757.83"]
+                    .map(str::to_string)
+                    .to_vec(),
+                ["Crew Okonkwo", "Crane south", "74.3", "4,840.33"]
+                    .map(str::to_string)
+                    .to_vec(),
+            ],
+            ..placed_table(400.0, 450.0, "")
+        }];
+
+        let table = &doc.tables[0];
+        let read = &doc.elements;
+        assert!(super::read_contradicts_table_numbers(table, read));
+        assert!(!super::read_contradicts_table_numbers(table, &read[..1]));
+        assert!(!super::read_contradicts_table_numbers(
+            table,
+            &[read[0].clone(), line("Crew Okonkwo Crane south 41.0", 415.0, 430.0)]
+        ));
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+        assert!(withheld.contains(&0));
+        assert_eq!(printed(&doc), [first, second]);
+    }
+
+    #[test]
+    fn unrelated_or_unplaced_ocr_lines_cannot_contradict_table_rows() {
+        let table = Table {
+            cells: vec![
+                vec!["blue crane".into(), "12".into()],
+                vec!["red crane".into(), "13".into()],
+            ],
+            ..placed_table(400.0, 450.0, "")
+        };
+        let split = [
+            line("blue", 430.0, 445.0),
+            line("crane 90", 415.0, 430.0),
+            line("red", 430.0, 445.0),
+            line("crane 91", 415.0, 430.0),
+        ];
+        assert!(!super::read_contradicts_table_numbers(&table, &split));
+        let mut unplaced = [line("blue crane 90", 430.0, 445.0), line("red crane 91", 415.0, 430.0)];
+        unplaced[0].bbox = None;
+        unplaced[1].bbox = None;
+        assert!(!super::read_contradicts_table_numbers(&table, &unplaced));
     }
 
     #[test]
