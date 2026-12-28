@@ -925,6 +925,7 @@ pdf/assembly_language_for_beginners_al4_b_en.pdf	116	27	26	the footnote marker j
 pdf/assembly_language_for_beginners_al4_b_en.pdf	PID5	1	0	the superscript footnote marker 5 stands apart from PID
 pdf/assembly_language_for_beginners_al4_b_en.pdf	Short	12	6	the footnote marker joins Short as 33Short and repeated page text is no longer printed
 pdf/assembly_language_for_beginners_al4_b_en.pdf	zn	1	0	a formula block writes the Mandelbrot recurrence as z_{n+1}=z_{n}^{2}+c
+pdf/evalmatch/scanned_lease_rotated_180.pdf	00	1	0	the rotated scan prints the numeric run as 00005 instead of splitting out 00
 pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	000	319	318	floating-point and page-table figures print their zero fields as grouped table cells rather than one concatenated token
 pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	0000	1372	1370	register tables print zero fields as separate cells rather than one concatenated token
 pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	000000	3	2	the IA32_FIXED_CTR_CTRL figure splits its reset value into spaced groups
@@ -1103,6 +1104,7 @@ vendored/docling/pdf/2206.01062.pdf	SSO	2	0	unmapped CID font glyph IDs are no l
 vendored/docling/pdf/2206.01062.pdf	SSURDFK	2	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
 vendored/markitdown/msg/test_outlook_msg.msg	00	3	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
 vendored/markitdown/test_outlook_msg.msg	00	3	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+vendored/pdfplumber/pdf/issue-192-example.pdf	Aaaabmaaba	1	0	the word is split with a space as Aaaab maaba
 vendored/pdfplumber/pdf/issue-982-example.pdf	bers	1	0	the page keeps its two columns and joins the line-end hyphen: num- + bers is numbers
 vendored/pdfplumber/pdf/issue-982-example.pdf	ence	1	0	the page keeps its two columns and joins the line-end hyphen: experi- + ence is experience
 vendored/pdfplumber/pdf/issue-982-example.pdf	experi	1	0	the page keeps its two columns and joins the line-end hyphen: experi- + ence is experience
