@@ -132,6 +132,9 @@ impl<'doc> TextExtractor<'doc> {
         self.settle_span_holds();
         self.drop_unpainted_invisible_text();
 
+        // Preserve the content-order geometry of a verified curved glyph run.
+        self.recover_curved_runs();
+
         // Detect RTL glyph DRAW DIRECTION on the raw stream order, BEFORE the
         // reading-order sort destroys it (ISO 32000-1 §14.8.2.3.3 method 1). ~keep
         self.detect_rtl_draw_direction();

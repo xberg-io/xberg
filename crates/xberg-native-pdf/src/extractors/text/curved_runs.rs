@@ -1,0 +1,222 @@
+//! Conservative recovery of a horizontal-reading arc drawn as individual glyphs.
+//!
+//! The strict turned-pen fold cannot join a producer's fixed-pitch placements
+//! when the font has proportional advances. Use the original content order only
+//! for a long, continuously bending, uniformly pitched run with repeated word
+//! gaps. Isolated labels and straight-to-bent runs retain the ordinary path.
+
+use super::{SpanKey, TextExtractor, TextSpan};
+use crate::layout::TextStyles;
+
+const MIN_GLYPHS: usize = 24;
+const MAX_TANGENT_ERROR_DEGREES: f32 = 6.0;
+
+fn letter(span: &TextSpan) -> bool {
+    let mut chars = span.text.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.next().is_none()
+        && span.wmode == 0
+        && !span.mirrored
+        && !span.sheared
+        && span.text_rise == 0.0
+        && span.font_size.is_finite()
+        && span.font_size > 0.0
+        && span.rotation_degrees.abs() < 50.0
+        && span.bbox.x.is_finite()
+        && span.bbox.y.is_finite()
+        && span.bbox.width.is_finite()
+}
+
+/// Whether two single glyphs share the same local baseline. This also detects
+/// straight prefixes and adjacent numbers, which must prevent recovery.
+fn adjacent(a: &TextSpan, b: &TextSpan) -> bool {
+    let single = |s: &TextSpan| {
+        let mut chars = s.text.chars();
+        chars.next().is_some_and(|c| c.is_ascii_alphanumeric()) && chars.next().is_none()
+    };
+    if !single(a)
+        || !single(b)
+        || a.wmode != 0
+        || b.wmode != 0
+        || a.mirrored
+        || b.mirrored
+        || a.font_name != b.font_name
+        || a.font_weight != b.font_weight
+        || a.is_italic != b.is_italic
+        || a.color != b.color
+        || a.mcid != b.mcid
+        || a.mcid_scope != b.mcid_scope
+        || a.provenance != b.provenance
+        || a.artifact_type != b.artifact_type
+        || (a.font_size - b.font_size).abs() > 0.01
+    {
+        return false;
+    }
+    let dx = b.bbox.x - a.bbox.x;
+    let dy = b.bbox.y - a.bbox.y;
+    let distance = dx.hypot(dy);
+    let fs = a.font_size;
+    dx > 0.0
+        && distance >= 0.25 * fs
+        && distance <= 1.35 * fs
+        && (a.rotation_degrees - b.rotation_degrees).abs() < 9.0
+        && (dy.atan2(dx).to_degrees() - (a.rotation_degrees + b.rotation_degrees) * 0.5).abs()
+            <= MAX_TANGENT_ERROR_DEGREES
+}
+
+/// Rotation snapping can produce a short plateau around the horizontal axis.
+fn follows(a: &TextSpan, b: &TextSpan) -> bool {
+    let turn = a.rotation_degrees - b.rotation_degrees;
+    let flat_snap = a.rotation_degrees == 0.0 && b.rotation_degrees == 0.0;
+    adjacent(a, b) && (flat_snap || turn >= 0.35)
+}
+
+/// Return a line only when its placement supplies independent evidence for
+/// curvature, a repeated glyph pitch, and word gaps of approximately twice
+/// that pitch. No font advance is used to infer a word gap.
+fn recover_line(run: &[TextSpan]) -> Option<TextSpan> {
+    if run.len() < MIN_GLYPHS || run.first()?.rotation_degrees < 10.0 || run.last()?.rotation_degrees > -10.0 {
+        return None;
+    }
+    let mut distances: Vec<f32> = run
+        .windows(2)
+        .map(|pair| (pair[1].bbox.x - pair[0].bbox.x).hypot(pair[1].bbox.y - pair[0].bbox.y))
+        .collect();
+    distances.sort_by(f32::total_cmp);
+    let pitch = distances[distances.len() / 2];
+    let fs = run[0].font_size;
+    if !(0.35 * fs..=0.75 * fs).contains(&pitch) {
+        return None;
+    }
+
+    let mut spaces = vec![false; run.len()];
+    let mut gaps = 0;
+    let mut curvatures = Vec::new();
+    for (i, pair) in run.windows(2).enumerate() {
+        let a = &pair[0];
+        let b = &pair[1];
+        let distance = (b.bbox.x - a.bbox.x).hypot(b.bbox.y - a.bbox.y);
+        let relative = distance / pitch;
+        if (0.8..=1.2).contains(&relative) {
+            // Ordinary glyph advance.
+        } else if (1.7..=2.3).contains(&relative) {
+            spaces[i + 1] = true;
+            gaps += 1;
+        } else {
+            return None;
+        }
+        // Exclude the snapped horizontal neighbourhood from the curvature fit.
+        if a.rotation_degrees != 0.0 && b.rotation_degrees != 0.0 {
+            curvatures.push((a.rotation_degrees - b.rotation_degrees).to_radians() / distance);
+        }
+    }
+    if gaps < 3 || curvatures.len() < 8 {
+        return None;
+    }
+    curvatures.sort_by(f32::total_cmp);
+    let curvature = curvatures[curvatures.len() / 2];
+    if !curvature.is_finite() || curvature <= 0.0 || curvatures.iter().any(|c| (*c / curvature - 1.0).abs() > 0.25) {
+        return None;
+    }
+
+    let mut line = run[0].clone();
+    let left = run[0].bbox.x;
+    let right = run.iter().map(|s| s.bbox.x + s.bbox.width).fold(left, f32::max);
+    // One span cannot express a curved baseline. Use the mean baseline for
+    // page ordering, while retaining each glyph's horizontal origin.
+    line.bbox.x = left;
+    line.bbox.y = run.iter().map(|s| s.bbox.y).sum::<f32>() / run.len() as f32;
+    line.bbox.width = right - left;
+    line.bbox.height = fs;
+    line.rotation_degrees = 0.0;
+    line.text.clear();
+    line.char_widths.clear();
+    line.char_x_offsets.clear();
+    line.inferred_space_offsets.clear();
+    line.ink_extent = None;
+    line.ligature_glyph = false;
+    let mut styles: Option<TextStyles> = None;
+    let mut style_valid = run.iter().all(|s| s.style.is_some());
+    let mut chars = 0;
+    for (i, glyph) in run.iter().enumerate() {
+        if spaces[i] {
+            line.inferred_space_offsets.push(line.text.len());
+            line.text.push(' ');
+            let previous = &run[i - 1];
+            let x = (previous.bbox.x + glyph.bbox.x) * 0.5;
+            line.char_x_offsets.push(x);
+            line.char_widths.push((glyph.bbox.x - x).max(0.0));
+            if let Some(style) = styles.as_mut() {
+                style.grow(chars, 1);
+            }
+            chars += 1;
+        }
+        line.text.push_str(&glyph.text);
+        line.char_x_offsets.push(glyph.bbox.x);
+        line.char_widths.push(glyph.bbox.width);
+        if style_valid {
+            let next = glyph.style.as_ref().and_then(|s| s.slice(0, 1));
+            match (styles.as_mut(), next) {
+                (Some(current), Some(next)) => style_valid = current.append(chars, chars, 1, &next),
+                (None, Some(next)) => styles = Some(next),
+                _ => style_valid = false,
+            }
+        }
+        chars += 1;
+    }
+    line.style = if style_valid { styles } else { None };
+    Some(line)
+}
+
+impl<'doc> TextExtractor<'doc> {
+    /// Recover only verified runs before geometric sorting destroys stream
+    /// order. Unmatched spans, including all ordinary turned-pen runs, pass
+    /// through unchanged.
+    pub(super) fn recover_curved_runs(&mut self) {
+        let spans = &self.spans;
+        // Placed-content holds have already been settled by the caller.
+        let eligible = |span: &TextSpan| {
+            letter(span)
+                && self.offpage_bounds.is_none_or(|bounds| span.piece_is_on_page(bounds))
+                && !self.ocr_layer_spans.contains(&SpanKey::of(span))
+        };
+        let mut plans = Vec::new();
+        let mut i = 0;
+        while i < spans.len() {
+            if !eligible(&spans[i]) {
+                i += 1;
+                continue;
+            }
+            let mut end = i + 1;
+            while end < spans.len() && eligible(&spans[end]) && follows(&spans[end - 1], &spans[end]) {
+                end += 1;
+            }
+            // A straight prefix or suffix, or an adjacent number on the same
+            // baseline, means this is only part of a larger placement.
+            let has_neighbour = (i > 0 && adjacent(&spans[i - 1], &spans[i]))
+                || (end < spans.len() && adjacent(&spans[end - 1], &spans[end]));
+            if !has_neighbour && let Some(line) = recover_line(&spans[i..end]) {
+                plans.push((i, end, line));
+            }
+            i = end;
+        }
+        if plans.is_empty() {
+            return;
+        }
+        let spans = std::mem::take(&mut self.spans);
+        let mut plans = plans.into_iter().peekable();
+        let mut skip_until = 0;
+        for (index, span) in spans.into_iter().enumerate() {
+            if index < skip_until {
+                continue;
+            }
+            if plans.peek().is_some_and(|(start, _, _)| *start == index) {
+                let (_, end, line) = plans.next().expect("the plan starts at this span");
+                skip_until = end;
+                self.spans.push(line);
+            } else {
+                self.spans.push(span);
+            }
+        }
+    }
+}
