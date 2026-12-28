@@ -120,7 +120,7 @@ use crate::models::download::VerifiedSnapshot;
 use crate::ocr::conversion::{detailed_text_block_to_elements, elements_to_hocr_words};
 use crate::ocr::table::drop_document_elements_claimed_by_tables;
 use crate::ocr::table::{RegionCells, accept_region_cells};
-use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+use crate::plugins::{OcrBackend, OcrBackendType, OcrPageRead, Plugin};
 use crate::table_core::reconstruct_table;
 use crate::text::language_codes::to_iso639_3;
 #[cfg(test)]
@@ -824,6 +824,15 @@ impl RotationOutcome {
 
     fn auto_rotated(&self) -> bool {
         self.rotated
+    }
+
+    fn page_read(self, document: ExtractedDocument) -> OcrPageRead {
+        OcrPageRead {
+            document,
+            processed_size: Some((self.processed_width, self.processed_height)),
+            // Paddle publishes a compatibility PSM in FormatMetadata, not a read segmentation mode.
+            psm: None,
+        }
     }
 }
 
@@ -2351,7 +2360,7 @@ fn detection_error(
 
 impl PaddleOcrBackend {
     /// The one read behind every `OcrBackend` entry point.
-    async fn process_page_input(&self, input: PageInput, config: &OcrConfig) -> Result<ExtractedDocument> {
+    async fn process_page_input(&self, input: PageInput, config: &OcrConfig) -> Result<OcrPageRead> {
         if matches!(&input, PageInput::Encoded(bytes) if bytes.is_empty()) {
             return Err(crate::XbergError::Validation {
                 message: "Empty image data provided to PaddleOCR".to_string(),
@@ -2514,7 +2523,7 @@ impl PaddleOcrBackend {
 
         let output_elements =
             Self::select_output_elements(&line_elements, &word_elements, config.element_config.as_ref());
-        Ok(Self::build_extracted_document(
+        let document = Self::build_extracted_document(
             ExtractedDocument {
                 content: text,
                 metadata,
@@ -2525,7 +2534,8 @@ impl PaddleOcrBackend {
                 ..Default::default()
             },
             &languages,
-        ))
+        );
+        Ok(rotation_outcome.page_read(document))
     }
 }
 
@@ -2533,11 +2543,15 @@ impl PaddleOcrBackend {
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl OcrBackend for PaddleOcrBackend {
     async fn process_image(&self, image_bytes: &[u8], config: &OcrConfig) -> Result<ExtractedDocument> {
-        let page = PageInput::Encoded(bytes::Bytes::copy_from_slice(image_bytes));
-        self.process_page_input(page, config).await
+        self.process_image_owned(bytes::Bytes::copy_from_slice(image_bytes), config)
+            .await
     }
 
     async fn process_image_owned(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
+        self.process_page(image_bytes, config).await.map(|page| page.document)
+    }
+
+    async fn process_page(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<OcrPageRead> {
         self.process_page_input(PageInput::Encoded(image_bytes), config).await
     }
 
@@ -2546,7 +2560,9 @@ impl OcrBackend for PaddleOcrBackend {
         raster: Arc<crate::plugins::OcrRaster>,
         config: &OcrConfig,
     ) -> Result<ExtractedDocument> {
-        self.process_page_input(PageInput::Raster(raster), config).await
+        self.process_page_input(PageInput::Raster(raster), config)
+            .await
+            .map(|page| page.document)
     }
 
     async fn process_image_file(&self, path: &Path, config: &OcrConfig) -> Result<ExtractedDocument> {
@@ -4537,6 +4553,28 @@ mod tests {
             metadata.get(crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY),
             Some(&serde_json::json!(true))
         );
+    }
+
+    #[test]
+    fn paddle_page_read_uses_native_dimensions_without_a_typed_psm() {
+        let outcome = RotationOutcome::unrotated(13, 7);
+        let document = ExtractedDocument {
+            metadata: Metadata {
+                format: Some(FormatMetadata::Ocr(OcrMetadata {
+                    psm: 3,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let page = outcome.page_read(document);
+        assert_eq!(page.processed_size, Some((13, 7)));
+        assert_eq!(page.psm, None);
+        let Some(FormatMetadata::Ocr(metadata)) = page.document.metadata.format else {
+            panic!("expected public OCR metadata");
+        };
+        assert_eq!(metadata.psm, 3);
     }
 
     #[test]
