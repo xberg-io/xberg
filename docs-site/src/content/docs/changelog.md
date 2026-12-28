@@ -1582,6 +1582,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 - **ci:** the Khmer number-recovery task requires its named controls and accepts further tests instead of an exact count (#5135).
 - **build:** the `full` feature set compiles again, both where `ExtractedDocument.tables` became `Vec<Arc<Table>>` and where another crate enables the `text` feature of `usvg` (#4753).
+- **build:** explicit layout-page extraction boxes its nested layout future, so the public entrypoint stays within the future size bound in narrow PDF builds (#5430).
 - **docs:** the Open WebUI guide uses the `:core` image tag, sets `XBERG_API_TOKEN` and `EXTERNAL_DOCUMENT_LOADER_API_KEY`, and recommends the External engine; the Docling engine works too (#4443, #4442).
 - **docs:** the Unstructured migration example opts in to per-page output with `PageConfig(extract_pages=True)`, and the `cache warm --tessdata-only` and ONNX Runtime 1.24 guidance is labelled 2.0 with the v1.5.5 equivalents (#4439, #4441).
 - **ci:** The word check report treats a GitHub issue without a body as empty instead of crashing (#4436).
