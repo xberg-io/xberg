@@ -221,7 +221,7 @@ Pre-built binaries available for:
 {% elif language == "php" %}
 - **PHP 8.3+** required
 - The extension decodes HEIC, HEIF and AVIF with the pure-Rust heifer crate.
-- On glibc Linux, install both `xberg.so` and `libonnxruntime.so.1` from the same [Xberg release archive](https://github.com/xberg-io/xberg/releases) into PHP's `extension_dir`. Choose the archive for your PHP minor version, CPU architecture and non-thread-safe (NTS) build. PIE copies only `xberg.so`. Enable it with `extension=xberg.so` in the relevant PHP INI file and verify with `php --ri xberg`.
+- On glibc Linux, install both `xberg.so` and `libonnxruntime.so.1` from the same [Xberg release archive](https://github.com/xberg-io/xberg/releases) into the `extension_dir` of the PHP environment that will run Xberg. Choose the archive for your PHP minor version, CPU architecture and non-thread-safe (NTS) build. PIE copies only `xberg.so`. Add `extension=xberg.so` to the same environment's startup INI configuration. For CLI installations, verify with `php --ri xberg`.
 - On Apple Silicon (macOS 15 and later), the extension is a single self-contained file.
 - Optional: [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) for OCR functionality
 {% elif language == "csharp" %}
