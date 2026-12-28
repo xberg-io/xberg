@@ -487,8 +487,19 @@ jobs:
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
           XBERG_RUBY_COVERAGE: ${{ matrix.lang == 'ruby' && format('{0}/ruby-binding.info', runner.temp) || '' }}
 
+      # The collector writes the report only after checking its binding scope and hits.
+      # Keep the report when RSpec fails while retaining the failed test step.
+      - name: Check Ruby binding coverage report
+        id: ruby-coverage-report
+        if: ${{ !cancelled() && matrix.lang == 'ruby' }}
+        shell: bash
+        run: |
+          if [[ -s "$RUNNER_TEMP/ruby-binding.info" ]]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Upload Ruby binding line coverage
-        if: ${{ !cancelled() && matrix.lang == 'ruby' && steps.run-e2e.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.lang == 'ruby' && steps.ruby-coverage-report.outputs.available == 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: ruby-binding-coverage
