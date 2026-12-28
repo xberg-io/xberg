@@ -784,6 +784,11 @@ fn numeric_prefix(endpoint: &str) -> (Option<char>, Option<char>, bool, &str) {
         Some(amount) => (rest.chars().next(), amount),
         None => (None, rest),
     };
+    let (percent, rest) = if percent {
+        (true, rest)
+    } else {
+        rest.strip_prefix('%').map_or((false, rest), |rest| (true, rest))
+    };
     let (sign, magnitude) = if leading_sign.is_none() {
         match rest.strip_prefix(['-', '+']) {
             Some(amount) => (rest.chars().next(), amount),
@@ -822,7 +827,18 @@ fn numeric_endpoint(endpoint: &str) -> Option<(Option<char>, String)> {
     if !is_number(magnitude) && !fraction {
         return None;
     }
-    let magnitude = if magnitude
+    // Without a locale, three digits after a separator can be a thousands group.
+    let integer = magnitude.split_once(['.', ',']).and_then(|(whole, fraction)| {
+        (!whole.is_empty()
+            && whole.bytes().all(|c| c.is_ascii_digit())
+            && !fraction.is_empty()
+            && fraction.len() != 3
+            && fraction.bytes().all(|c| c == b'0'))
+        .then_some(whole)
+    });
+    let magnitude = if let Some(integer) = integer {
+        integer.to_string()
+    } else if magnitude
         .strip_prefix(['.', ','])
         .is_some_and(|fraction| fraction.chars().all(char::is_numeric))
     {
@@ -1410,23 +1426,42 @@ mod tests {
         assert_eq!(identity("-40€"), identity("-€40"));
         assert_eq!(identity("40£"), identity("£40"));
         assert_eq!(identity("40$"), identity("$40"));
+        assert_eq!(identity("€%40"), identity("€40%"));
+        assert_eq!(identity("-£%40"), identity("£-40%"));
+        assert_eq!(identity("€%40–€%50"), identity("€40%–€50%"));
+        assert_eq!(identity("%%40"), None);
+        assert_eq!(identity("%€%40"), None);
+        assert_eq!(identity("€%40%"), None);
         assert_eq!(identity("40€–50€"), identity("€40–€50"));
         assert_eq!(identity("40–50€"), identity("€40–50"));
         assert_ne!(identity("40€"), identity("40"));
     }
 
     #[test]
+    fn only_unambiguous_zero_fraction_decimals_share_integer_identity() {
+        let identity = super::numeric_identity;
+        assert_eq!(identity("10.0"), identity("10"));
+        assert_eq!(identity("10,00"), identity("10"));
+        assert_eq!(identity("-€10.0"), identity("€-10"));
+        assert_eq!(identity("10.0–20,00%"), identity("10–20%"));
+        assert_ne!(identity("1,000"), identity("1000"));
+        assert_ne!(identity("1.000"), identity("1"));
+        assert_ne!(identity("10.01"), identity("10"));
+        assert_ne!(identity("10.0.0"), identity("10"));
+    }
+
+    #[test]
     fn overlap_rewrite_preserves_unrepresented_numeric_words_and_nonnumeric_components() {
-        let represented = ["10-20", "40%", "50", "60%-70%"]
+        let represented = ["10-20", "40%", "50", "60%-70%", "10", "1", "1000"]
             .into_iter()
             .map(str::to_owned)
             .collect();
-        let text = "10–20 40% %50 60–70% 30€ foo-bar";
+        let text = "10–20 40% %50 60–70% 30€ 10.0 10,00 1,000 1.000 foo-bar";
         let tokens = super::tokens_with_ranges(text);
         let sequence = super::alignment_tokens("10–20 40% foo");
         assert_eq!(
             super::unheld_tokens(&sequence, &tokens, 0..tokens.len(), text, Some(&represented)),
-            "%50 30€ foo-bar",
+            "%50 30€ 1,000 1.000 foo-bar",
         );
     }
 
