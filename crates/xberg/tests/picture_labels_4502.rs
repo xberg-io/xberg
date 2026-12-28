@@ -33,4 +33,17 @@ fn a_schematic_keeps_both_copies_of_each_repeated_label() {
         let copies = words.iter().filter(|word| **word == label).count();
         assert_eq!(copies, 2, "{label} on page 2:\n{}", pages[1].content);
     }
+    assert_eq!(
+        words.iter().filter(|word| **word == "CONTROL").count(),
+        1,
+        "CONTROL on page 2:\n{}",
+        pages[1].content
+    );
+    for label in ["SET", "SELECT"] {
+        assert!(
+            words.contains(&label),
+            "{label} from the newer read on page 2:\n{}",
+            pages[1].content
+        );
+    }
 }
