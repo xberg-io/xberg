@@ -882,6 +882,20 @@ org/math/02_mcmc_246b17.org	tarea	1	0	the target of a link to a heading is not p
 org/math/02_mcmc_246b17.org	una	28	27	the target of a link to a heading is not printed; the text of the link stays
 org/math/02_mcmc_246b17.org	visto	3	2	the target of a link to a heading is not printed; the text of the link stays
 org/math/Org_Mode_885465.org	_underline_	2	1	Org underline marks are not printed as text
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	A0	2	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	R0	11	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	R00	8	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	a	458	441	the math italic alpha glyph is read as α rather than the ASCII letter a
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	d0	2	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	e0	4	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	i0	3	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	k0	14	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	m0	3	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	m00	3	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	n0	8	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	t0	4	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	u0	4	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	x0	5	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
 pdf/a_catalogue_of_optimizing_transformations_1971_allen_catalog.pdf	able	6	3	page 5 now joins the line-end avail- + able into available; the layout layer printed the fragment as a standalone word
 pdf/nougat_048.pdf	1https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
 pdf/nougat_048.pdf	2https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
@@ -1033,6 +1047,14 @@ vendored/docling/pdf/2206.01062.pdf	SSO	2	0	unmapped CID font glyph IDs are no l
 vendored/docling/pdf/2206.01062.pdf	SSURDFK	2	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
 vendored/markitdown/msg/test_outlook_msg.msg	00	3	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
 vendored/markitdown/test_outlook_msg.msg	00	3	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+vendored/pdfplumber/pdf/issue-982-example.pdf	bers	1	0	the page keeps its two columns and joins the line-end hyphen: num- + bers is numbers
+vendored/pdfplumber/pdf/issue-982-example.pdf	ence	1	0	the page keeps its two columns and joins the line-end hyphen: experi- + ence is experience
+vendored/pdfplumber/pdf/issue-982-example.pdf	experi	1	0	the page keeps its two columns and joins the line-end hyphen: experi- + ence is experience
+vendored/pdfplumber/pdf/issue-982-example.pdf	numlike	1	0	the page keeps its two columns, so the right-column num- joins bers and the left-column like stays whole
+vendored/pdfplumber/pdfs/issue-982-example.pdf	bers	1	0	the page keeps its two columns and joins the line-end hyphen: num- + bers is numbers
+vendored/pdfplumber/pdfs/issue-982-example.pdf	ence	1	0	the page keeps its two columns and joins the line-end hyphen: experi- + ence is experience
+vendored/pdfplumber/pdfs/issue-982-example.pdf	experi	1	0	the page keeps its two columns and joins the line-end hyphen: experi- + ence is experience
+vendored/pdfplumber/pdfs/issue-982-example.pdf	numlike	1	0	the page keeps its two columns, so the right-column num- joins bers and the left-column like stays whole
 vendored/unstructured/msg/fake-email-attachment.msg	00	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
 vendored/unstructured/msg/fake-email-attachment.msg	475	1	0	the date of the message keeps its fraction of a second and ends in Z: 31.9986382+00:00 is now 31.9986382Z
 vendored/unstructured/msg/fake-email-multiple-attachments.msg	00	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
