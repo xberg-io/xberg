@@ -83,6 +83,7 @@ pub(super) fn print_tables_of_read_pages(
                     table: None,
                     keep: span.keep.clone(),
                     contained: span.contained,
+                    keep_residual_numbers: span.keep_residual_numbers.clone(),
                 });
             }
         } else if let Some((first, rest)) = claim.spans.split_first() {
@@ -92,6 +93,7 @@ pub(super) fn print_tables_of_read_pages(
                 table: Some(element),
                 keep: first.keep.clone(),
                 contained: first.contained,
+                keep_residual_numbers: first.keep_residual_numbers.clone(),
             });
             for span in rest {
                 partials.push(PartialEdit {
@@ -100,6 +102,7 @@ pub(super) fn print_tables_of_read_pages(
                     table: None,
                     keep: span.keep.clone(),
                     contained: span.contained,
+                    keep_residual_numbers: span.keep_residual_numbers.clone(),
                 });
             }
         } else {
@@ -143,15 +146,15 @@ fn claim_lines(
             // A contained span can drop bare numbers outside its matched
             // cells. Keep the read paragraph when it holds the full table
             // and would otherwise lose an unrelated value.
-            let has_unmatched_value = found.spans.iter().any(|span| {
+            for span in found.spans.iter_mut().filter(|span| span.contained) {
                 let text = &elements[span.element].text;
-                span.contained
-                    && [&text[..span.start], &text[span.end..]]
-                        .into_iter()
-                        .flat_map(alignment_tokens)
-                        .any(|token| is_number(&token) && !words.contains_key(&token))
-            });
-            if !has_unmatched_value {
+                span.keep_residual_numbers = [&text[..span.start], &text[span.end..]]
+                    .into_iter()
+                    .flat_map(alignment_tokens)
+                    .filter(|token| is_number(token) && !words.contains_key(token))
+                    .collect();
+            }
+            if found.spans.iter().all(|span| span.keep_residual_numbers.is_empty()) {
                 continue;
             }
         }
@@ -245,6 +248,7 @@ struct SpanClaim {
     keep: String,
     /// Whether the whole read element lies inside the table's box.
     contained: bool,
+    keep_residual_numbers: Vec<String>,
 }
 
 /// A paragraph range a printing table removes, with the table element when it goes in that place.
@@ -254,6 +258,7 @@ struct PartialEdit {
     table: Option<InternalElement>,
     keep: String,
     contained: bool,
+    keep_residual_numbers: Vec<String>,
 }
 
 /// Whether `element` is text that a read found on `page`.
@@ -411,6 +416,7 @@ fn match_lines(
                 end: tokens[end].range.end,
                 keep,
                 contained,
+                keep_residual_numbers: Vec::new(),
             });
         }
     }
@@ -695,15 +701,25 @@ fn text_outside_ranges(text: &str, ranges: &[Range<usize>]) -> String {
 }
 
 /// The trimmed `piece`; inside a table block of the read, bare numbers and marks around the table
-/// cells are dropped, as the cells print the values. ~keep
-fn text_keeping_words(piece: &str, inside_table_block: bool) -> String {
+/// cells are dropped unless a rejected-page claim marked a number as unrepresented. ~keep
+fn text_keeping_words(
+    piece: &str,
+    inside_table_block: bool,
+    keep_residual_numbers: &ahash::AHashSet<String>,
+) -> String {
     let trimmed = piece.trim();
     if !inside_table_block {
         return trimmed.to_string();
     }
     trimmed
         .split_whitespace()
-        .filter(|word| word.chars().any(char::is_alphabetic))
+        .filter(|word| {
+            word.chars().any(char::is_alphabetic)
+                || (!keep_residual_numbers.is_empty()
+                    && alignment_tokens(word)
+                        .iter()
+                        .any(|token| keep_residual_numbers.contains(token)))
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -733,15 +749,21 @@ fn rewrite_elements(
         }
         if !removed[index] && !edits.is_empty() {
             let has_table = edits.iter().any(|edit| edit.table.is_some());
+            let contained = edits.iter().any(|edit| edit.contained);
+            // A surviving rejected-page claim can share its evidence with a
+            // withheld table. That still cannot justify dropping residual numbers.
+            let keep_residual_numbers: ahash::AHashSet<_> = edits
+                .iter()
+                .flat_map(|edit| edit.keep_residual_numbers.iter().cloned())
+                .collect();
             if has_table {
                 let mut cursor = 0usize;
                 let mut first_emitted = None;
-                let contained = edits.iter().any(|edit| edit.contained);
                 for edit in edits {
                     let start = edit.range.start.min(element.text.len());
                     let end = edit.range.end.min(element.text.len());
                     if start > cursor {
-                        let piece = text_keeping_words(&element.text[cursor..start], contained);
+                        let piece = text_keeping_words(&element.text[cursor..start], contained, &keep_residual_numbers);
                         if !piece.is_empty() {
                             let mut fragment = element.clone();
                             fragment.text = piece.to_string();
@@ -767,7 +789,11 @@ fn rewrite_elements(
                     }
                     cursor = cursor.max(end);
                 }
-                let piece = text_keeping_words(&element.text[cursor.min(element.text.len())..], contained);
+                let piece = text_keeping_words(
+                    &element.text[cursor.min(element.text.len())..],
+                    contained,
+                    &keep_residual_numbers,
+                );
                 if !piece.is_empty() {
                     let mut fragment = element.clone();
                     fragment.text = piece.to_string();
@@ -778,7 +804,6 @@ fn rewrite_elements(
                 }
                 moved[index] = first_emitted;
             } else {
-                let inside_table_block = edits.iter().any(|edit| edit.contained);
                 let mut replaced = element.text.clone();
                 let mut sorted = edits;
                 sorted.sort_by_key(|edit| std::cmp::Reverse(edit.range.start));
@@ -789,11 +814,8 @@ fn rewrite_elements(
                         replaced.replace_range(start..end, &edit.keep);
                     }
                 }
-                let words: Vec<&str> = replaced
-                    .split_whitespace()
-                    .filter(|word| !inside_table_block || word.chars().any(char::is_alphabetic))
-                    .collect();
-                let kept = words.join(" ");
+                let kept = text_keeping_words(&replaced, contained, &keep_residual_numbers);
+                let kept = kept.split_whitespace().collect::<Vec<_>>().join(" ");
                 if !kept.is_empty() {
                     let mut fragment = element;
                     fragment.text = kept;
@@ -991,6 +1013,26 @@ mod tests {
 
         assert!(withheld.contains(&0));
         assert_eq!(printed(&doc), [paragraph]);
+    }
+
+    #[test]
+    fn overlapping_rejected_tables_keep_numbers_outside_their_claims() {
+        let mut doc = InternalDocument::new("pdf");
+        // The extra 900 must survive, while the duplicate 10 is already in both tables.
+        doc.push_element(line(
+            "Alpha 10 Beta 20 Gamma 30 Delta 40 Epsilon 50 Extra 900 10",
+            420.0,
+            435.0,
+        ));
+        doc.tables = vec![
+            placed_table(400.0, 460.0, "Alpha 10 Beta 20 Gamma 30 Delta 40"),
+            placed_table(400.0, 450.0, "Alpha 10 Beta 20 Gamma 30 Delta 40 Epsilon 50"),
+        ];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+        assert!(withheld.contains(&0));
+        assert!(!withheld.contains(&1));
+        assert_eq!(printed(&doc), ["table 1 on 1", "Extra 900"]);
     }
 
     #[test]
