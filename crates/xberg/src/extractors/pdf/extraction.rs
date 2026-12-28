@@ -39,13 +39,21 @@ pub(crate) struct OutlinedPages {
     /// holds text: only the hidden-layer probe judges them, never the band rule.
     #[cfg_attr(not(ocr_native), allow(dead_code))]
     pub(crate) long_hidden_layer: Vec<u32>,
+    /// Pages whose painted native text leaves no visible glyph ink because later paint covers it, while
+    /// the page shows prose as outlines or strokes: OCR reads the visible page and no route keeps the
+    /// covered layer. ~keep
+    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(dead_code))]
+    pub(crate) covered_layer: Vec<u32>,
 }
 
 impl OutlinedPages {
     /// Whether the detector flagged any page.
     #[cfg_attr(not(feature = "ocr-pipeline"), allow(dead_code))]
     pub(crate) fn has_pages(&self) -> bool {
-        !(self.sparse_body.is_empty() && self.margin_only.is_empty() && self.long_hidden_layer.is_empty())
+        !(self.sparse_body.is_empty()
+            && self.margin_only.is_empty()
+            && self.long_hidden_layer.is_empty()
+            && self.covered_layer.is_empty())
     }
 }
 

@@ -821,6 +821,20 @@ fn glued_symbol_row_pattern(key: &str, whole: bool) -> Option<regex::Regex> {
         .then(|| marked_row_pattern_reading(key, whole, true))
         .flatten()
 }
+/// A literal of a marked row pattern whose `1`, `i` and `l` match the OCR confusions a read makes
+/// between a digit one and a letter. ~keep
+#[cfg(feature = "ocr-pipeline")]
+fn ocr_confusable_literal(literal: &str) -> String {
+    let mut out = String::new();
+    for ch in literal.chars() {
+        match ch {
+            '1' | 'i' | 'l' => out.push_str("[1il]"),
+            _ => out.push_str(&regex::escape(&ch.to_string())),
+        }
+    }
+    out
+}
+
 #[cfg(feature = "ocr-pipeline")]
 fn marked_row_pattern_reading(key: &str, whole: bool, symbols_glue: bool) -> Option<regex::Regex> {
     const UNKNOWN_RUN: &str = " ?[^ ]* ?";
@@ -837,7 +851,7 @@ fn marked_row_pattern_reading(key: &str, whole: bool, symbols_glue: bool) -> Opt
             .map_or(rest.len(), |run| start + run);
         let (before, run, after) = (&rest[..start], &rest[start..end], &rest[end..]);
         let at_word_edge = before.is_empty() || before.ends_with(' ') || after.is_empty() || after.starts_with(' ');
-        pattern.push_str(&regex::escape(before.trim()));
+        pattern.push_str(&ocr_confusable_literal(before.trim()));
         let token = if before.trim().is_empty() {
             "(?:[^ ]+ )?"
         } else if after.trim().is_empty() {
@@ -853,7 +867,7 @@ fn marked_row_pattern_reading(key: &str, whole: bool, symbols_glue: bool) -> Opt
         });
         rest = after;
     }
-    pattern.push_str(&regex::escape(rest.trim()));
+    pattern.push_str(&ocr_confusable_literal(rest.trim()));
     pattern.push_str(if whole { "$" } else { "(?: |$)" });
     regex::Regex::new(&pattern).ok()
 }
@@ -4128,13 +4142,35 @@ pub(crate) fn valid_page_boundary(native_text: &str, boundary: &crate::types::Pa
 /// page on its readable text: only a page the run may keep native (automatic mode, no configured
 /// pipeline, no hidden-layer probe) and whose native text the same page's ink corroborates. A
 /// page it refuses is judged as before the markers were kept. ~keep
-#[cfg(feature = "ocr-pipeline")]
+#[cfg(all(test, feature = "ocr-pipeline"))]
 pub(super) fn accepted_ocr_page_replacements(
     native_text: &str,
     boundaries: &[crate::types::PageBoundary],
     ocr_results: &ahash::AHashMap<u32, String>,
     thresholds: &OcrQualityThresholds,
     judge_marked_page: impl Fn(u32) -> bool,
+) -> ahash::AHashMap<u32, String> {
+    accepted_ocr_page_replacements_with_covered(
+        native_text,
+        boundaries,
+        ocr_results,
+        thresholds,
+        judge_marked_page,
+        |_| false,
+    )
+}
+
+/// The accepted OCR page replacements, with `covered_native_page` naming pages whose painted
+/// native text is mostly hidden by later paint: the visible OCR read replaces such a layer
+/// regardless of how much covered text it would drop. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(super) fn accepted_ocr_page_replacements_with_covered(
+    native_text: &str,
+    boundaries: &[crate::types::PageBoundary],
+    ocr_results: &ahash::AHashMap<u32, String>,
+    thresholds: &OcrQualityThresholds,
+    judge_marked_page: impl Fn(u32) -> bool,
+    mut covered_native_page: impl FnMut(u32) -> bool,
 ) -> ahash::AHashMap<u32, String> {
     let mut page_counts = std::collections::HashMap::new();
     for boundary in boundaries {
@@ -4201,6 +4237,15 @@ pub(super) fn accepted_ocr_page_replacements(
             let native_page = &native_text[byte_start..byte_end];
             let loss = destructive_ocr_information_loss(native_page, text, thresholds, judge_marked_page(**page));
             if let Some((native_alnum, ocr_alnum)) = loss {
+                if covered_native_page(**page) {
+                    tracing::debug!(
+                        page = **page,
+                        native_alnum,
+                        ocr_alnum,
+                        "replacing a covered native text layer with the visible OCR read"
+                    );
+                    return true;
+                }
                 tracing::warn!(
                     page = **page,
                     native_alnum,

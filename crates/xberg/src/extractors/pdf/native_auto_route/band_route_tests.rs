@@ -148,6 +148,7 @@ macro_rules! on_route {
             path: None,
             layout_pages: None,
             pdf_metadata: &metadata,
+            tables: &[],
             boundaries: Some(&boundaries),
             page_contents: None,
             has_pre_rendered_doc: false,
