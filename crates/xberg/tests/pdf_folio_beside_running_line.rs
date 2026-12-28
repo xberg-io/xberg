@@ -168,6 +168,26 @@ fn should_leave_a_line_whole_when_no_running_line_is_removed() {
 }
 
 #[test]
+fn should_keep_the_page_numbers_when_the_line_is_not_on_every_page() {
+    let pages: Vec<String> = (1..=6)
+        .map(|number| {
+            let footer = ![1, 4].contains(&number);
+            page(
+                number,
+                footer.then(|| (560.0, number.to_string())),
+                footer.then_some((130.0, LINE)),
+            )
+        })
+        .collect();
+    let content = extract(&pages, false);
+    let alone: Vec<&str> = content
+        .lines()
+        .filter(|line| !line.is_empty() && line.chars().all(|c| c.is_ascii_digit()))
+        .collect();
+    assert_eq!(alone, ["3", "5", "6"], "{content}");
+}
+
+#[test]
 fn should_print_a_running_heading_once_when_a_page_count_shares_its_line() {
     // The first page keeps its whole line. A later page must not print the heading again. ~keep
     let pages: Vec<String> = (1..=PAGES)

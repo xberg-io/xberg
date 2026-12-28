@@ -201,6 +201,7 @@ async fn ocr_input_sizes(
             path: None,
             layout_pages: None,
             pdf_metadata: &pdf_metadata,
+            tables: &[],
             boundaries: None,
             page_contents: None,
             has_pre_rendered_doc: false,

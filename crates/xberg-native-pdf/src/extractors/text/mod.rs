@@ -1839,6 +1839,8 @@ struct TjBuffer {
     is_monospace: bool,
     /// Per-character advance widths in text-space units (before user_h_scale).
     char_widths: Vec<f32>,
+    /// Per-character glyph widths without `Tc`, `Tw` or `TJ` adjustments, in the same units.
+    glyph_widths: Vec<f32>,
     /// Pre-computed user-space position (CTM applied to text matrix origin).
     /// Avoids two transform_point calls per flush.
     user_pos_x: f32,
@@ -2141,6 +2143,7 @@ impl TjBuffer {
             is_italic,
             is_monospace,
             char_widths: Vec::new(),
+            glyph_widths: Vec::new(),
             user_pos_x: user_pos.x,
             user_pos_y: user_pos.y,
             user_h_scale,
@@ -2341,6 +2344,13 @@ impl TjBuffer {
         }
     }
 
+    /// Record one glyph's own width per output letter it decodes to.
+    fn push_glyph_widths(&mut self, letter_count: usize, width: f32) {
+        for _ in 0..letter_count {
+            self.glyph_widths.push(width / letter_count as f32);
+        }
+    }
+
     /// Note a decode into the buffer: when the buffer was empty, the string held one character code,
     /// and that code gave a ligature's letters, the buffer is a lone ligature until more text follows.
     /// A path that cannot give such letters (the UTF-8 repair keeps a code point above U+00FF) skips it.
@@ -2493,6 +2503,7 @@ impl TjBuffer {
         }
         *width -= removed;
         self.char_widths.push(removed);
+        self.glyph_widths.push(0.0);
         self.push_inferred_space();
         true
     }
