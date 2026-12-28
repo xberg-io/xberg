@@ -256,6 +256,12 @@ pub(crate) fn glyph_share_over_full_page_picture(doc: &PdfDocument, page_index: 
         .then(|| glyphs.over as f64 / glyphs.visible as f64)
 }
 
+/// Whether all text lies under the last image that covers the page, painted or invisible. ~keep
+pub(crate) fn text_under_full_page_picture(doc: &PdfDocument, page_index: usize) -> bool {
+    doc.glyphs_over_covering_image(page_index, IMAGE_COVERAGE_FULL)
+        .is_some_and(|glyphs| glyphs.shown > 0 && glyphs.shown_over == 0)
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
 fn readable_glyph_count(spans: &[TextSpan]) -> usize {
     spans

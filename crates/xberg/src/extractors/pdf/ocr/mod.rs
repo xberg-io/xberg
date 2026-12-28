@@ -61,7 +61,7 @@ mod layer_token_recovery;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 mod native_word_coverage;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-pub(in crate::extractors::pdf) use native_word_coverage::native_page_layer_covered;
+pub(in crate::extractors::pdf) use native_word_coverage::{native_page_layer_covered, native_regions_covered};
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod number_recovery;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
