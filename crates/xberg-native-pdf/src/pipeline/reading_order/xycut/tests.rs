@@ -5234,7 +5234,11 @@ fn terminal_label_preserves_styled_left_column_continuation() {
     let order: Vec<_> = strategy.partition_indexed(&spans, &indices).into_iter().flatten().collect();
     let first_right = order.iter().position(|&i| spans[i].bbox.x == 315.0).unwrap();
     let last_right = order.iter().rposition(|&i| spans[i].bbox.x == 315.0).unwrap();
-    assert!(order.iter().position(|&i| Some(i) == continuation).unwrap() < first_right, "{order:?}");
+    let continuation = continuation.unwrap();
+    let prefix_position = order.iter().position(|&i| i == continuation - 1).unwrap();
+    let continuation_position = order.iter().position(|&i| i == continuation).unwrap();
+    assert_eq!(continuation_position, prefix_position + 1, "continuation must follow its left-line prefix: {order:?}");
+    assert!(continuation_position < first_right, "{order:?}");
     assert!(order.iter().position(|&i| i == label).unwrap() > last_right, "{order:?}");
 }
 
