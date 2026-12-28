@@ -74,10 +74,14 @@ pub(super) fn candidates(
         if !selected || nonspace == 0 {
             continue;
         }
-        let (allowance, margin_only) = native_allowance(body_nonspace(doc, index), nonspace);
+        let (body, text_only_in_margins) = native_text_layout(doc, index)
+            .map_or((None, false), |(body, text_only_in_margins)| {
+                (Some(body), text_only_in_margins)
+            });
+        let (allowance, margin_only) = native_allowance(body, nonspace);
         let covered_picture = crate::pdf::scan_detect::text_under_full_page_picture(doc, index)
             && raster.has_prose_picture_covering_text(doc, index);
-        if (!margin_only && covered_native_layer_candidate(doc, index, config)) || covered_picture {
+        if covered_picture || covered_native_layer_candidate(doc, index, config, text_only_in_margins) {
             pages.covered_layer.push(page);
             continue;
         }
@@ -132,6 +136,14 @@ pub(super) fn mark_covered_table_pages(
     config: &ExtractionConfig,
     tables: &[crate::types::Table],
 ) {
+    if config.effective_disable_ocr() {
+        return;
+    }
+    let force_all = config.ocr_mode.forces_all();
+    let forced_pages = config.requested_ocr_pages();
+    if !force_all && forced_pages.is_none() && !requested(config) {
+        return;
+    }
     let cancelled = || {
         config
             .runtime
@@ -148,7 +160,10 @@ pub(super) fn mark_covered_table_pages(
     table_pages.sort_unstable();
     table_pages.dedup();
     for page in table_pages {
-        if pages.covered_layer.contains(&page) || cancelled() {
+        if (!force_all && forced_pages.as_ref().is_some_and(|pages| !pages.contains(&page)))
+            || pages.covered_layer.contains(&page)
+            || cancelled()
+        {
             continue;
         }
         let Some(index) = page.checked_sub(1).map(|page| page as usize) else {
@@ -185,7 +200,12 @@ pub(super) fn mark_covered_table_pages(
 /// Whether the page's painted native text leaves no visible glyph ink while drawn prose stays on the
 /// page: the native layer was covered by later paint, so OCR must read the visible page and no route
 /// may print the layer. ~keep
-fn covered_native_layer_candidate(doc: &PdfDocument, index: usize, config: &ExtractionConfig) -> bool {
+fn covered_native_layer_candidate(
+    doc: &PdfDocument,
+    index: usize,
+    config: &ExtractionConfig,
+    text_only_in_margins: bool,
+) -> bool {
     let drawn = visible_outline_rows(doc, index).is_some_and(|rows| rows >= MIN_PROSE_ROWS)
         || visible_stroke_rows(doc, index).is_some_and(|rows| rows >= MIN_PROSE_ROWS);
     if !drawn {
@@ -198,7 +218,13 @@ fn covered_native_layer_candidate(doc: &PdfDocument, index: usize, config: &Extr
             .as_ref()
             .is_some_and(|token| token.is_cancelled())
     };
-    super::ocr::native_page_layer_covered(doc, index, super::ocr::preview_byte_limit(config), &cancelled)
+    let limit = super::ocr::preview_byte_limit(config);
+    if text_only_in_margins {
+        // A visible margin word keeps the coverage proof from rejecting the layer.
+        super::ocr::native_margin_layer_covered(doc, index, limit, &cancelled)
+    } else {
+        super::ocr::native_page_layer_covered(doc, index, limit, &cancelled)
+    }
 }
 
 /// Rows of glyph-sized filled contours that lie on the page, regardless of where native glyphs stand:
@@ -275,7 +301,7 @@ fn native_allowance(body: Option<usize>, nonspace: usize) -> (usize, bool) {
 /// wherever it sits, so a page whose margin holds only hidden text is not margin-only: OCR cannot
 /// read that text, so that page keeps the check that the OCR read holds every native line. `None`
 /// when the page cannot be read or has no spans.
-fn body_nonspace(doc: &PdfDocument, index: usize) -> Option<usize> {
+fn native_text_layout(doc: &PdfDocument, index: usize) -> Option<(usize, bool)> {
     let (_, bottom, _, top) = doc.get_page_media_box(index).ok()?;
     let spans = doc.extract_spans_shared(index).ok()?;
     if spans.is_empty() {
@@ -285,10 +311,18 @@ fn body_nonspace(doc: &PdfDocument, index: usize) -> Option<usize> {
     let body = nonspace(
         own_spans(&spans).filter(|span| span.bbox.y < top - band && span.bbox.y + span.bbox.height > bottom + band),
     );
-    if body == 0 && hides_text(doc, index, &spans) {
-        return Some(nonspace(own_spans(&spans)));
-    }
-    Some(body)
+    let text_only_in_margins = body == 0;
+    let body = if text_only_in_margins && hides_text(doc, index, &spans) {
+        nonspace(own_spans(&spans))
+    } else {
+        body
+    };
+    Some((body, text_only_in_margins))
+}
+
+#[cfg(test)]
+fn body_nonspace(doc: &PdfDocument, index: usize) -> Option<usize> {
+    native_text_layout(doc, index).map(|(body, _)| body)
 }
 
 /// Spans that are not artifact-typed.
@@ -1103,6 +1137,38 @@ mod tests {
     }
 
     #[test]
+    fn covered_table_proof_respects_ocr_page_selection() {
+        use crate::core::config::OcrMode;
+
+        let content = concat!(
+            "BT /F1 12 Tf 72 500 Td (alpha bravo charlie delta echo foxtrot) Tj ET\n",
+            "1 g 0 0 612 792 re f 0 g\n",
+        )
+        .to_string();
+        let doc = document_of_pages(&[content.clone(), content]);
+        let tables = [1, 2].map(|page_number| crate::types::Table {
+            page_number,
+            ..Default::default()
+        });
+
+        for (ocr_mode, expected) in [
+            (OcrMode::Disabled, vec![]),
+            (OcrMode::Auto, vec![]),
+            (OcrMode::ForcePages { pages: vec![2] }, vec![2]),
+            (OcrMode::Force, vec![1, 2]),
+        ] {
+            let config = ExtractionConfig {
+                ocr_mode,
+                ocr_near_empty_fallback: Some(false),
+                ..ocr_config()
+            };
+            let mut pages = OutlinedPages::default();
+            mark_covered_table_pages(&mut pages, &doc, &config, &tables);
+            assert_eq!(pages.covered_layer, expected, "{:?}", config.ocr_mode);
+        }
+    }
+
+    #[test]
     fn a_picture_of_prose_with_painted_body_text_is_a_sparse_body_candidate() {
         let body = "BT /F1 12 Tf 72 400 Td (Body line of the page) Tj ET\n";
         let pages = pages_of(&scanned_page(body), "Body line of the page");
@@ -1321,6 +1387,58 @@ mod tests {
             "Running header",
         );
         assert_eq!(pages.margin_only, vec![1]);
+    }
+
+    #[test]
+    fn a_covered_margin_header_is_rejected_but_a_visible_footer_preserves_the_band() {
+        let cover = "1 g 0 730 612 62 re f 0 g\n";
+        let content = header(&(cover.to_string() + &stroked_letters(3, false)));
+        let covered = pages_of(&page_with_content(&content), "Running header");
+        assert_eq!(covered.covered_layer, vec![1]);
+        assert!(covered.margin_only.is_empty());
+
+        let dark_footer = text_at(40, "Page number");
+        let light_footer = format!("0 g 0 0 612 64 re f 1 g\n{dark_footer}0 g\n");
+        let dark = pages_of(
+            &page_with_content(&(content.clone() + &dark_footer)),
+            "Running header\nPage number",
+        );
+        assert!(dark.covered_layer.is_empty());
+        assert_eq!(dark.margin_only, vec![1]);
+
+        let light = pages_of(
+            &page_with_content(&(content + &light_footer)),
+            "Running header\nPage number",
+        );
+        assert!(light.covered_layer.is_empty(), "visible white text keeps the layer");
+    }
+
+    #[test]
+    fn a_covered_long_margin_header_does_not_block_outlined_rows() {
+        let header_lines = [
+            "The municipal library planning committee convened on Monday morning",
+            "The advisory group considered improvements to the reading spaces",
+            "A public consultation will follow the review of the proposed plans",
+            "The project schedule includes another meeting before the end of May",
+        ];
+        let native_text = header_lines.join("\n");
+        assert!(nonspace_count(&native_text) > MAX_NATIVE_NONSPACE);
+        let mut content = String::new();
+        for (y, line) in [776, 761, 746, 731].into_iter().zip(header_lines) {
+            content.push_str(&text_at(y, line));
+        }
+        content.push_str("1 g 0 720 612 72 re f 0 g\n");
+        content.push_str(&outlined_rows_ops());
+        let doc = page_with_content(&content);
+
+        assert_eq!(
+            body_nonspace(&doc, 0),
+            Some(0),
+            "the header lies entirely in the margin"
+        );
+        let pages = pages_of(&doc, &native_text);
+        assert_eq!(pages.covered_layer, vec![1]);
+        assert!(pages.margin_only.is_empty() && pages.sparse_body.is_empty());
     }
 
     #[test]

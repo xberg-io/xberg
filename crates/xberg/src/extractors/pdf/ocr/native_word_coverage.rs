@@ -71,6 +71,7 @@ fn native_word_ink(
     pdf: &PdfDocument,
     page_index: usize,
     max_working_bytes: usize,
+    include_white_ink: bool,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<Vec<NativeWordInk>> {
     if super::VisibleRasterProof::paints_no_text(pdf, page_index) {
@@ -80,7 +81,7 @@ fn native_word_ink(
     let painted = pdf.extract_painting_spans(page_index).ok()?;
     let painted: Vec<xberg_native_pdf::geometry::Rect> = painted
         .iter()
-        .filter(|span| !span.text.trim().is_empty() && !span.color.is_white())
+        .filter(|span| !span.text.trim().is_empty() && (include_white_ink || !span.color.is_white()))
         .map(|span| span.bbox)
         .collect();
     if painted.is_empty() {
@@ -140,7 +141,7 @@ pub(in crate::extractors::pdf) fn native_page_layer_covered(
     max_working_bytes: usize,
     cancelled: &dyn Fn() -> bool,
 ) -> bool {
-    let Some(words) = native_word_ink(pdf, page_index, max_working_bytes, cancelled) else {
+    let Some(words) = native_word_ink(pdf, page_index, max_working_bytes, false, cancelled) else {
         return false;
     };
     let (hidden, visible) = words.iter().fold((0usize, 0usize), |(hidden, visible), word| {
@@ -153,6 +154,18 @@ pub(in crate::extractors::pdf) fn native_page_layer_covered(
     hidden > visible
 }
 
+/// Whether a margin-only text layer has painted words and none retain glyph ink.
+pub(in crate::extractors::pdf) fn native_margin_layer_covered(
+    pdf: &PdfDocument,
+    page_index: usize,
+    max_working_bytes: usize,
+    cancelled: &dyn Fn() -> bool,
+) -> bool {
+    // White glyphs can be visible on a dark margin.
+    native_word_ink(pdf, page_index, max_working_bytes, true, cancelled)
+        .is_some_and(|words| !words.is_empty() && words.iter().all(|word| !word.visible))
+}
+
 /// Whether most painted native words whose centre lies in each region are hidden by later paint. ~keep
 pub(in crate::extractors::pdf) fn native_regions_covered(
     pdf: &PdfDocument,
@@ -161,7 +174,7 @@ pub(in crate::extractors::pdf) fn native_regions_covered(
     cancelled: &dyn Fn() -> bool,
     regions: &[xberg_native_pdf::geometry::Rect],
 ) -> Vec<bool> {
-    let Some(words) = native_word_ink(pdf, page_index, max_working_bytes, cancelled) else {
+    let Some(words) = native_word_ink(pdf, page_index, max_working_bytes, false, cancelled) else {
         return vec![false; regions.len()];
     };
     regions

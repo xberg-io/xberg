@@ -116,14 +116,16 @@ impl VisibleRasterProof {
         if !others_in_margin {
             return None;
         }
-        // Text beside the picture covers none of its ink, whatever rows it shares with it. ~keep
         let mut boxes = painted_boxes(doc.extract_painting_spans(index))?;
-        boxes.retain(|b| b.intersects(&paint));
-        // Painted text under an opaque full-page picture is not visible over its ink: the picture
-        // hides it and OCR reads the visible picture. Only text painted after the picture must
-        // stay disjoint from the picture's prose bands. ~keep
         if covering_text && crate::pdf::scan_detect::text_under_full_page_picture(doc, index) {
+            // Paint order does not cover a visible span outside the image's bounds.
+            if !boxes.iter().all(|bbox| paint.contains_rect(bbox)) {
+                return None;
+            }
             boxes.clear();
+        } else {
+            // Text beside the picture covers none of its ink.
+            boxes.retain(|bbox| bbox.intersects(&paint));
         }
         let samples = if icc {
             super::decode_exact_flate(&source.data, pixels)?
@@ -1137,6 +1139,21 @@ mod tests {
             covering_proof(&doc),
             "a prose picture after text hides the text under it"
         );
+    }
+
+    #[test]
+    fn a_large_covering_picture_leaves_the_header_above_it_visible() {
+        let doc = prose_after(
+            |content| {
+                let draw = "q 612 0 0 792 0 0 cm /Panel Do Q";
+                let rest = content.replacen(draw, "", 1);
+                assert_ne!(rest, content);
+                format!("{rest}\nBT /F1 12 Tf 72 750 Td (Visible header) Tj ET\nq 612 0 0 650 0 0 cm /Panel Do Q")
+            },
+            None,
+        );
+        assert!(crate::pdf::scan_detect::text_under_full_page_picture(&doc, 0));
+        assert!(!covering_proof(&doc));
     }
 
     #[test]
