@@ -15,6 +15,7 @@ on:
       - "mise-tasks/**"
       - "pnpm-workspace.yaml"
       - "scripts/ci/wasm/**"
+      - "scripts/e2e/run-dart.sh"
       - "scripts/ci/install-system-deps/**"
       - ".github/actions/install-system-deps/**"
       - ".github/workflows/ci-e2e.yaml"
@@ -463,6 +464,7 @@ jobs:
           nohup bash -c 'while true; do { date -u +%FT%TZ; free -m; ps -eo pid,rss,etime,args --sort=-rss | head -8 | cut -c1-200; echo; } >> /tmp/kotlin-diag/sample.log; sleep 15; done' >/dev/null 2>&1 &
 
       - name: Run e2e tests
+        id: run-e2e
         if: matrix.lang != 'swift'
         run: |
           if [ "${{ matrix.lang }}" = "kotlin-android" ]; then
@@ -474,6 +476,8 @@ jobs:
               done ) &
             trap 'kill $!' EXIT
             timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e
+          elif [ "${{ matrix.lang }}" = "dart" ]; then
+            XBERG_DART_BINDING_COVERAGE="$RUNNER_TEMP/dart-binding.lcov" mise run dart:e2e
           else
             mise run ${{ matrix.lang }}:e2e
           fi
@@ -483,6 +487,57 @@ jobs:
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+
+      - name: Report Dart managed binding coverage
+        id: dart-binding-coverage
+        if: >-
+          ${{ !cancelled() && matrix.lang == 'dart' &&
+              (steps.run-e2e.outcome == 'success' || steps.run-e2e.outcome == 'failure') }}
+        shell: bash
+        env:
+          DART_E2E_OUTCOME: ${{ steps.run-e2e.outcome }}
+        run: |
+          profile="$RUNNER_TEMP/dart-binding.lcov"
+          if [[ ! -s "$profile" ]]; then
+            if [[ "$DART_E2E_OUTCOME" == success ]]; then
+              echo "::error::Successful Dart E2E run did not produce an LCOV profile"
+              exit 1
+            fi
+            exit 0
+          fi
+
+          root="$(realpath packages/dart/lib)/"
+          summary="$(awk -v root="$root" '
+            /^SF:/ {
+              if (index(substr($0, 4), root) != 1) bad = 1
+              files++
+            }
+            /^LF:[0-9]+$/ { total += substr($0, 4) }
+            /^LH:[0-9]+$/ { hit += substr($0, 4) }
+            END {
+              if (bad || !files || total <= 0 || hit <= 0 || hit > total) exit 1
+              printf "Dart wrapper line coverage: **%.1f%%** (%d/%d).\n", 100 * hit / total, hit, total
+            }
+          ' "$profile")" || {
+            echo "::error::Dart LCOV must contain executed lines only from packages/dart/lib"
+            exit 1
+          }
+          {
+            echo "### Dart managed binding coverage"
+            echo
+            echo "$summary"
+            echo
+            echo "E2E outcome: $DART_E2E_OUTCOME. Scope: loaded Dart code in package:xberg, including the generated Dart bridge. Native Rust FFI is outside this measurement."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "profile-present=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Dart managed binding coverage
+        if: ${{ !cancelled() && matrix.lang == 'dart' && steps.dart-binding-coverage.outputs.profile-present == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: dart-binding-coverage
+          path: ${{ runner.temp }}/dart-binding.lcov
+          if-no-files-found: error
 
       # Both use the binding the e2e task has just built. ~keep
       - name: Run Node binding tests
