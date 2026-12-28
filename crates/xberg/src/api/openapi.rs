@@ -261,6 +261,7 @@ struct PrometheusPaths;
         crate::api::types::DoclingCompatDocument,
         crate::api::types::DoclingCompatError,
         crate::api::types::DoclingTaskStatusResponse,
+        crate::api::openweb::DoclingMultipartForm,
     )),
     tags((name = "openweb", description = "OpenWebUI compatibility endpoints"))
 )]
@@ -341,6 +342,35 @@ fn add_auth(document: &mut utoipa::openapi::OpenApi) {
     }
 }
 
+/// Require an input in multipart forms without excluding any accepted spelling.
+/// The parser also accepts additional Docling settings as individual fields.
+#[cfg(feature = "api")]
+fn require_multipart_inputs(document: &mut utoipa::openapi::OpenApi) {
+    use utoipa::openapi::schema::{AllOfBuilder, AnyOfBuilder, ObjectBuilder};
+
+    let Some(components) = document.components.as_mut() else {
+        return;
+    };
+    let forms: &[(&str, &[&str])] = &[
+        ("ExtractMultipartForm", &["file", "files", "urls", "inputs"]),
+        #[cfg(feature = "api-compat")]
+        ("DoclingMultipartForm", &["file", "files"]),
+    ];
+    for &(name, fields) in forms {
+        let Some(form) = components.schemas.remove(name) else {
+            continue;
+        };
+        let mut alternatives = AnyOfBuilder::new();
+        for &field in fields {
+            alternatives = alternatives.item(ObjectBuilder::new().required(field));
+        }
+        components.schemas.insert(
+            name.to_string(),
+            AllOfBuilder::new().item(form).item(alternatives).into(),
+        );
+    }
+}
+
 /// Generate OpenAPI JSON schema.
 ///
 /// Returns the complete OpenAPI 3.1 specification as a JSON string.
@@ -365,6 +395,7 @@ pub fn openapi_json() -> String {
     #[cfg(feature = "prometheus")]
     document.merge(PrometheusPaths::openapi());
     add_auth(&mut document);
+    require_multipart_inputs(&mut document);
 
     document.to_pretty_json().unwrap_or_else(|_| "{}".to_string())
 }
@@ -884,7 +915,13 @@ mod tests {
         }
 
         let properties = |name: &str| {
-            let mut names: Vec<String> = document["components"]["schemas"][name]["properties"]
+            let schema = &document["components"]["schemas"][name];
+            let schema = if name == "ExtractMultipartForm" {
+                &schema["allOf"][0]
+            } else {
+                schema
+            };
+            let mut names: Vec<String> = schema["properties"]
                 .as_object()
                 .expect("an object schema")
                 .keys()
@@ -901,6 +938,43 @@ mod tests {
             ["config", "format", "include_image_data", "inputs"]
         );
         assert!(properties("JsonExtractInputObject").contains(&"type".to_string()));
+        assert_eq!(
+            document["components"]["schemas"]["JsonUnifiedExtractRequest"]["properties"]["inputs"]["minItems"],
+            1
+        );
+        let alternatives = |name: &str| {
+            document["components"]["schemas"][name]["allOf"][1]["anyOf"]
+                .as_array()
+                .expect("multipart input alternatives")
+                .iter()
+                .map(|schema| schema["required"][0].as_str().expect("required field"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            alternatives("ExtractMultipartForm"),
+            ["file", "files", "urls", "inputs"]
+        );
+        let fields = &document["components"]["schemas"]["ExtractMultipartForm"]["allOf"][0]["properties"];
+        assert_eq!(fields["files"]["type"], "array");
+        assert_eq!(fields["files"]["minItems"], 1);
+        for field in ["file", "urls", "inputs"] {
+            assert_eq!(fields[field]["type"], "string");
+        }
+        #[cfg(feature = "api-compat")]
+        {
+            assert_eq!(alternatives("DoclingMultipartForm"), ["file", "files"]);
+            let fields = &document["components"]["schemas"]["DoclingMultipartForm"]["allOf"][0]["properties"];
+            for field in ["file", "files"] {
+                assert_eq!(fields[field]["type"], "string");
+                assert_eq!(fields[field]["format"], "binary");
+            }
+            for path in ["/v1/convert/file", "/v1/convert/file/async"] {
+                assert_eq!(
+                    document["paths"][path]["post"]["requestBody"]["content"]["multipart/form-data"]["schema"]["$ref"],
+                    "#/components/schemas/DoclingMultipartForm"
+                );
+            }
+        }
     }
 
     #[test]

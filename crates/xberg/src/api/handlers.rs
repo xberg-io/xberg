@@ -232,6 +232,7 @@ fn validate_input_config_values(inputs: &serde_json::Value) -> Result<(), ApiErr
 #[serde(deny_unknown_fields)]
 pub(crate) struct JsonUnifiedExtractRequest {
     /// The documents to extract.
+    #[schema(min_items = 1)]
     inputs: Vec<JsonExtractInput>,
     /// Extraction settings merged over the server's.
     #[serde(default)]
@@ -318,14 +319,16 @@ pub(crate) struct JsonExtractInputObject {
 #[allow(dead_code)]
 pub(crate) struct ExtractMultipartForm {
     /// A document to extract; the field may repeat.
-    #[schema(value_type = Option<String>, format = Binary)]
+    #[schema(value_type = Option<String>, format = Binary, nullable = false)]
     file: Option<Vec<u8>>,
     /// Documents to extract; the field may repeat.
-    #[schema(value_type = Option<Vec<String>>, format = Binary)]
+    #[schema(value_type = Option<Vec<String>>, format = Binary, nullable = false, min_items = 1)]
     files: Option<Vec<u8>>,
     /// A JSON string or array of strings.
+    #[schema(nullable = false)]
     urls: Option<String>,
     /// JSON inputs, shaped as `inputs` of the JSON body.
+    #[schema(nullable = false)]
     inputs: Option<String>,
     /// JSON extraction settings merged over the server's.
     config: Option<String>,

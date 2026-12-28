@@ -474,8 +474,13 @@
         "operationId": "openweb_docling_handler",
         "requestBody": {
           "content": {
-            "multipart/form-data": {}
-          }
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/DoclingMultipartForm"
+              }
+            }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -579,8 +584,13 @@
         "operationId": "openweb_docling_async_handler",
         "requestBody": {
           "content": {
-            "multipart/form-data": {}
-          }
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/DoclingMultipartForm"
+              }
+            }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -2244,6 +2254,46 @@
           }
         }
       },
+      "DoclingMultipartForm": {
+        "allOf": [
+          {
+            "type": "object",
+            "description": "Multipart form shared by the synchronous and asynchronous Docling routes.\nAdditional named extraction settings are also accepted as form fields.",
+            "properties": {
+              "config": {
+                "type": ["string", "null"],
+                "description": "JSON extraction settings."
+              },
+              "file": {
+                "type": "string",
+                "format": "binary",
+                "description": "Document to convert, also accepted as `files`."
+              },
+              "files": {
+                "type": "string",
+                "format": "binary",
+                "description": "Document to convert, also accepted as `file`."
+              },
+              "parameters": {
+                "type": ["string", "null"],
+                "description": "Alternative name for the JSON extraction settings."
+              }
+            }
+          },
+          {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": ["file"]
+              },
+              {
+                "type": "object",
+                "required": ["files"]
+              }
+            ]
+          }
+        ]
+      },
       "DoclingTaskStatusResponse": {
         "type": "object",
         "description": "Docling-compatible task status response.\n\nReturned by `POST /v1/convert/file/async` and `GET /v1/status/poll/{task_id}`.",
@@ -2909,51 +2959,76 @@
         }
       },
       "ExtractMultipartForm": {
-        "type": "object",
-        "description": "The `multipart/form-data` body of the extract endpoints. It only describes the form, whose\nfields are read one by one.",
-        "properties": {
-          "config": {
-            "type": ["string", "null"],
-            "description": "JSON extraction settings merged over the server's."
+        "allOf": [
+          {
+            "type": "object",
+            "description": "The `multipart/form-data` body of the extract endpoints. It only describes the form, whose\nfields are read one by one.",
+            "properties": {
+              "config": {
+                "type": ["string", "null"],
+                "description": "JSON extraction settings merged over the server's."
+              },
+              "file": {
+                "type": "string",
+                "format": "binary",
+                "description": "A document to extract; the field may repeat."
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "binary"
+                },
+                "description": "Documents to extract; the field may repeat.",
+                "minItems": 1
+              },
+              "format": {
+                "type": ["string", "null"],
+                "description": "Response encoding: `json` (the default) or `toon`."
+              },
+              "include_image_data": {
+                "type": ["boolean", "null"],
+                "description": "Whether the response carries image bytes."
+              },
+              "inputs": {
+                "type": "string",
+                "description": "JSON inputs, shaped as `inputs` of the JSON body."
+              },
+              "output_format": {
+                "type": ["string", "null"],
+                "description": "`plain`, `markdown`, `djot`, `html`, `json` or `doctags`."
+              },
+              "pdf_password": {
+                "type": ["string", "null"],
+                "description": "A PDF password; the field may repeat."
+              },
+              "urls": {
+                "type": "string",
+                "description": "A JSON string or array of strings."
+              }
+            }
           },
-          "file": {
-            "type": ["string", "null"],
-            "format": "binary",
-            "description": "A document to extract; the field may repeat."
-          },
-          "files": {
-            "type": ["array", "null"],
-            "items": {
-              "type": "string",
-              "format": "binary"
-            },
-            "description": "Documents to extract; the field may repeat."
-          },
-          "format": {
-            "type": ["string", "null"],
-            "description": "Response encoding: `json` (the default) or `toon`."
-          },
-          "include_image_data": {
-            "type": ["boolean", "null"],
-            "description": "Whether the response carries image bytes."
-          },
-          "inputs": {
-            "type": ["string", "null"],
-            "description": "JSON inputs, shaped as `inputs` of the JSON body."
-          },
-          "output_format": {
-            "type": ["string", "null"],
-            "description": "`plain`, `markdown`, `djot`, `html`, `json` or `doctags`."
-          },
-          "pdf_password": {
-            "type": ["string", "null"],
-            "description": "A PDF password; the field may repeat."
-          },
-          "urls": {
-            "type": ["string", "null"],
-            "description": "A JSON string or array of strings."
+          {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": ["file"]
+              },
+              {
+                "type": "object",
+                "required": ["files"]
+              },
+              {
+                "type": "object",
+                "required": ["urls"]
+              },
+              {
+                "type": "object",
+                "required": ["inputs"]
+              }
+            ]
           }
-        }
+        ]
       },
       "ExtractedDocument": {
         "type": "object",
@@ -4819,7 +4894,8 @@
             "items": {
               "$ref": "#/components/schemas/JsonExtractInput"
             },
-            "description": "The documents to extract."
+            "description": "The documents to extract.",
+            "minItems": 1
           }
         },
         "additionalProperties": false
