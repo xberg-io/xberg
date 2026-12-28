@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 45609a94ac25a551bec38497ea09197db1e85756
+          ref: fcc36a20d0bb2003d7a8bf9e23897071dc339fba
           persist-credentials: false
           submodules: recursive
 
@@ -131,9 +131,12 @@ jobs:
           shopt -s nullglob
           reports=()
           for suite in "$RUNNER_TEMP"/zig-binding-raw/*; do
-            if [[ -s "$suite/kcov-merged/cobertura.xml" ]]; then
-              reports+=("$suite")
-            fi
+            for report in "$suite"/*/cobertura.xml; do
+              if [[ -s "$report" && "$report" != "$suite/kcov-merged/cobertura.xml" ]]; then
+                reports+=("$suite")
+                break
+              fi
+            done
           done
           if (( ${#reports[@]} == 0 )); then
             if [[ "$ZIG_E2E_OUTCOME" == success ]]; then
