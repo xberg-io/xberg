@@ -1782,7 +1782,11 @@ def test_extraction_smokes_run_from_the_workflow_revision_before_the_upload() ->
             continue
         [checkout] = [index for index, step in enumerate(steps) if step.get("with", {}).get("path") == ".smoke-tools"]
         assert steps[checkout]["with"]["ref"] == "${{ github.workflow_sha }}", name
-        assert steps[checkout]["with"]["sparse-checkout"] == "scripts/ci/", name
+        sparse_paths = steps[checkout]["with"]["sparse-checkout"].splitlines()
+        expected_paths = ["scripts/ci/"]
+        if name == "wasm-bindings":
+            expected_paths.append("fixtures/images/test_hello_world.png")
+        assert sparse_paths == expected_paths, name
         uploads = [index for index, step in enumerate(steps) if "actions/upload-artifact@" in step.get("uses", "")]
         assert checkout < smokes[0] < uploads[0], name
         checked += 1
