@@ -20,6 +20,7 @@ func TestLinuxSetupRequiresMatchingRuntimeName(t *testing.T) {
 	}
 	t.Run("rollback after publication failure", testLinuxDynamicPublicationRollback)
 	t.Run("preserve publication lock inode", testLinuxPublicationLockIsNotCopiedOrReplaced)
+	t.Run("read-only native cache", testLinuxReadOnlyNativeCache)
 	cc, err := exec.LookPath("cc")
 	if err != nil {
 		t.Skip("a native C compiler is required to make the ELF fixture")
@@ -234,6 +235,66 @@ func TestLinuxPublicationLockReleasedOnProcessExit(t *testing.T) {
 	}
 }
 
+func testLinuxReadOnlyNativeCache(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, existingLock := range []bool{false, true} {
+		name := "missing lock file"
+		if existingLock {
+			name = "read-only legacy lock file"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			library := filepath.Join(dir, selectedLibFilename("dynamic"))
+			// Use a normal Linux test executable as an ELF fixture. The cache
+			// verifier accepts ELF files without a SONAME.
+			if err := copyFile(executable, library); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(library, 0o444); err != nil {
+				t.Fatal(err)
+			}
+			lock := filepath.Join(dir, ".xberg-publish-lock")
+			var before os.FileInfo
+			if existingLock {
+				if err := os.WriteFile(lock, []byte("legacy"), 0o444); err != nil {
+					t.Fatal(err)
+				}
+				before, err = os.Stat(lock)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Chmod(dir, 0o555); err != nil {
+				t.Fatal(err)
+			}
+			defer os.Chmod(dir, 0o700)
+
+			available, err := nativeLibraryAvailable(dir, "dynamic")
+			if err != nil || !available {
+				t.Fatalf("read-only cache unavailable: %v, %v", available, err)
+			}
+			if err := verifyPublishedNativeLibrary(dir, "dynamic"); err != nil {
+				t.Fatalf("verify read-only cache: %v", err)
+			}
+			if existingLock {
+				after, err := os.Stat(lock)
+				if err != nil || !os.SameFile(before, after) {
+					t.Fatalf("legacy lock changed: %v", err)
+				}
+				data, err := os.ReadFile(lock)
+				if err != nil || string(data) != "legacy" {
+					t.Fatalf("legacy lock contents changed: %q, %v", data, err)
+				}
+			} else if _, err := os.Lstat(lock); !os.IsNotExist(err) {
+				t.Fatalf("read-only inspection created lock metadata: %v", err)
+			}
+		})
+	}
+}
+
 func testLinuxPublicationLockIsNotCopiedOrReplaced(t *testing.T) {
 	root := t.TempDir()
 	cache := filepath.Join(root, "cache")
@@ -260,13 +321,30 @@ func testLinuxPublicationLockIsNotCopiedOrReplaced(t *testing.T) {
 			t.Fatalf("copied publication lock %s: %v", name, err)
 		}
 	}
+	// Legacy metadata must survive publication even though Linux now locks
+	// the directory inode rather than either of these files.
+	legacy := make(map[string]os.FileInfo)
+	for _, name := range lockNames {
+		path := filepath.Join(live, name)
+		if err := os.WriteFile(path, []byte("legacy"), 0o444); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacy[name] = info
+	}
 	release, err := lockLinuxPublication(live)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer release()
-	lockPath := filepath.Join(live, lockNames[0])
-	before, err := os.Stat(lockPath)
+	defer func() {
+		if release != nil {
+			_ = release()
+		}
+	}()
+	before, err := os.Stat(live)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,12 +358,56 @@ func testLinuxPublicationLockIsNotCopiedOrReplaced(t *testing.T) {
 	if publishErr != nil || rollbackErr != nil {
 		t.Fatalf("publish error = %v, rollback error = %v", publishErr, rollbackErr)
 	}
-	after, err := os.Stat(lockPath)
+	after, err := os.Stat(live)
 	if err != nil || !os.SameFile(before, after) {
-		t.Fatalf("publication replaced the locked inode: %v", err)
+		t.Fatalf("publication replaced the locked directory inode: %v", err)
 	}
-	if _, err := os.Lstat(filepath.Join(live, lockNames[1])); !os.IsNotExist(err) {
-		t.Fatalf("publication installed fallback lock metadata: %v", err)
+	for _, name := range lockNames {
+		path := filepath.Join(live, name)
+		info, err := os.Stat(path)
+		if err != nil || !os.SameFile(legacy[name], info) {
+			t.Fatalf("publication replaced legacy lock %s: %v", name, err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != "legacy" {
+			t.Fatalf("publication changed legacy lock %s: %q, %v", name, data, err)
+		}
+	}
+	// Verify the directory remains locked after publication.
+	blocked := make(chan struct{})
+	acquired := make(chan func() error, 1)
+	failed := make(chan error, 1)
+	go func() {
+		other, err := lockLinuxPublicationWithWait(live, func() { close(blocked) })
+		if err != nil {
+			failed <- err
+			return
+		}
+		acquired <- other
+	}()
+	select {
+	case <-blocked:
+	case other := <-acquired:
+		_ = other()
+		t.Fatal("publication released the directory lock")
+	case err := <-failed:
+		t.Fatal(err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("contender did not attempt the directory lock")
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+	release = nil
+	select {
+	case other := <-acquired:
+		if err := other(); err != nil {
+			t.Fatal(err)
+		}
+	case err := <-failed:
+		t.Fatal(err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("contender did not acquire the released directory lock")
 	}
 	if data, err := os.ReadFile(filepath.Join(live, linker)); err != nil || string(data) != "cache" {
 		t.Fatalf("native library was not published: %q, %v", data, err)

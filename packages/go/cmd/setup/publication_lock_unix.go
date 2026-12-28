@@ -6,19 +6,29 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 )
 
-// Keep the lock inode in place so every writer locks the same file. The kernel
-// releases the lock when the descriptor closes, including on process exit.
+// Linux locks the stable cache directory itself, so read-only prepopulated
+// caches need no writable lock file. Other hosts retain the persistent file
+// protocol. The kernel releases either lock on descriptor close or exit.
+// Filesystems that cannot flock the directory fail closed.
 func lockLinuxPublication(dest string) (func() error, error) {
 	return lockLinuxPublicationWithWait(dest, nil)
 }
 
 func lockLinuxPublicationWithWait(dest string, onBlocked func()) (func() error, error) {
-	path := filepath.Join(dest, ".xberg-publish-lock")
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	path := dest
+	var file *os.File
+	var err error
+	if runtime.GOOS == "linux" {
+		file, err = os.Open(path)
+	} else {
+		path = filepath.Join(dest, ".xberg-publish-lock")
+		file, err = os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("open native publication lock %s: %w", path, err)
 	}
