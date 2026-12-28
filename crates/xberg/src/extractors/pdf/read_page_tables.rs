@@ -141,7 +141,14 @@ fn column_bands(table: &Table, elements: &[InternalElement]) -> Option<[Vec<usiz
         || !(2..=8).contains(&table.cells.first()?.len())
         || table.cells.iter().any(|row| row.len() != table.cells[0].len())
         || table.cells.iter().flatten().map(String::len).sum::<usize>() > 1_048_576
-        || table.cells.iter().flatten().flat_map(|cell| cell.split_whitespace()).take(2049).count() > 2048
+        || table
+            .cells
+            .iter()
+            .flatten()
+            .flat_map(|cell| cell.split_whitespace())
+            .take(2049)
+            .count()
+            > 2048
         || width <= 0.0
         || height <= 0.0
     {
@@ -154,7 +161,11 @@ fn column_bands(table: &Table, elements: &[InternalElement]) -> Option<[Vec<usiz
     let mut covered = ahash::AHashMap::<String, usize>::new();
     let mut tall = false;
     let mut edges = [bounds.x0, bounds.x1];
-    for (index, element) in elements.iter().enumerate().filter(|(_, element)| is_read_text(element, table.page_number)) {
+    for (index, element) in elements
+        .iter()
+        .enumerate()
+        .filter(|(_, element)| is_read_text(element, table.page_number))
+    {
         let Some(line) = element.bbox else {
             continue;
         };
@@ -235,16 +246,24 @@ struct ReadColumnWord {
 
 /// Align each spatial band with a contiguous group of native columns. Only a
 /// unique best alignment can place native-only words without changing the read. ~keep
-fn repair_read_columns(
-    table: &Table,
-    elements: &[InternalElement],
-) -> Option<(Vec<usize>, Vec<(usize, String)>)> {
+fn repair_read_columns(table: &Table, elements: &[InternalElement]) -> Option<(Vec<usize>, Vec<(usize, String)>)> {
     // Declared column labels carry a row-pairing contract even when the read split
     // the columns into separate blocks. Keep the ordinary grid rendering. ~keep
     if table.columns.is_some() {
         return None;
     }
     let bands = column_bands(table, elements)?;
+    // The matching keys omit standalone symbols, so a grid containing one must
+    // remain visible until the symbol can be accounted for. ~keep
+    if table
+        .cells
+        .iter()
+        .flatten()
+        .flat_map(|cell| cell.split_whitespace())
+        .any(|word| !word.chars().any(char::is_alphanumeric))
+    {
+        return None;
+    }
     let columns = table.cells.first()?.len();
     let read_words = bands.map(|mut indices| {
         indices.sort_by(|&a, &b| {
@@ -304,16 +323,16 @@ fn repair_read_columns(
                 }
                 words
             });
-            let Some(left) = align_column_words(&native[0], &read_words[0].1) else {
+            let Some((left, left_ambiguous)) = align_column_words(&native[0], &read_words[0].1) else {
                 continue;
             };
-            let Some(right) = align_column_words(&native[1], &read_words[1].1) else {
+            let Some((right, right_ambiguous)) = align_column_words(&native[1], &read_words[1].1) else {
                 continue;
             };
+            let pair_ambiguity = left_ambiguous || right_ambiguous;
             let pairs = [left, right];
             if (0..2).any(|side| {
-                pairs[side].len() * 5 < native[side].len() * 2
-                    || pairs[side].len() * 5 < read_words[side].1.len() * 3
+                pairs[side].len() * 5 < native[side].len() * 2 || pairs[side].len() * 5 < read_words[side].1.len() * 3
             }) {
                 continue;
             }
@@ -321,13 +340,13 @@ fn repair_read_columns(
             match &best {
                 Some((previous, _, _)) if score < *previous => {}
                 Some((previous, words, _)) if score == *previous => {
-                    if words != &native {
+                    if words != &native || pair_ambiguity {
                         ambiguous = true;
                     }
                 }
                 _ => {
                     best = Some((score, native, pairs));
-                    ambiguous = false;
+                    ambiguous = pair_ambiguity;
                 }
             }
         }
@@ -338,16 +357,20 @@ fn repair_read_columns(
     let (_, native, pairs) = best?;
     // An unpaired word may have moved in the read rather than disappeared. Inserting
     // it would duplicate that occurrence and withholding the grid would hide the pair. ~keep
+    let mut unpaired_read = ahash::AHashSet::new();
+    for side in 0..2 {
+        let matched_read: ahash::AHashSet<_> = pairs[side].iter().map(|&(_, j)| j).collect();
+        unpaired_read.extend(
+            read_words[side]
+                .1
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| !matched_read.contains(j))
+                .map(|(_, word)| word.key.as_str()),
+        );
+    }
     for side in 0..2 {
         let matched_native: ahash::AHashSet<_> = pairs[side].iter().map(|&(i, _)| i).collect();
-        let matched_read: ahash::AHashSet<_> = pairs[side].iter().map(|&(_, j)| j).collect();
-        let unpaired_read: ahash::AHashSet<_> = read_words[side]
-            .1
-            .iter()
-            .enumerate()
-            .filter(|(j, _)| !matched_read.contains(j))
-            .map(|(_, word)| word.key.as_str())
-            .collect();
         if native[side]
             .iter()
             .enumerate()
@@ -397,9 +420,7 @@ fn repair_read_columns(
     // text. Leave their elements intact rather than invalidate those offsets. ~keep
     if insertions.keys().any(|&index| {
         let element = &elements[index];
-        !element.annotations.is_empty()
-            || !element.ocr_source_spans.is_empty()
-            || element.without_table_lines.is_some()
+        !element.annotations.is_empty() || !element.ocr_source_spans.is_empty() || element.without_table_lines.is_some()
     }) {
         return None;
     }
@@ -418,7 +439,7 @@ fn repair_read_columns(
 }
 
 /// A bounded longest common subsequence keeps repeated occurrences distinct.
-fn align_column_words(native: &[(String, String)], read: &[ReadColumnWord]) -> Option<Vec<(usize, usize)>> {
+fn align_column_words(native: &[(String, String)], read: &[ReadColumnWord]) -> Option<(Vec<(usize, usize)>, bool)> {
     let (n, m) = (native.len(), read.len());
     if n == 0 || m == 0 || n > 2048 || m > 2048 || n.checked_mul(m)? > 1_000_000 {
         return None;
@@ -447,7 +468,42 @@ fn align_column_words(native: &[(String, String)], read: &[ReadColumnWord]) -> O
         }
     }
     pairs.reverse();
-    (!pairs.is_empty()).then_some(pairs)
+    if pairs.is_empty() {
+        return None;
+    }
+    // An alternative optimal pairing can exist even when the backtrack has
+    // no tied skip. A prefix and suffix score identify every pair belonging
+    // to an optimal alignment without enumerating alignments. ~keep
+    let mut chosen = vec![None; m];
+    for &(i, j) in &pairs {
+        chosen[j] = Some(i);
+    }
+    let mut native_run = vec![0; n];
+    for i in 1..n {
+        native_run[i] = if native[i] == native[i - 1] {
+            native_run[i - 1]
+        } else {
+            i
+        };
+    }
+    let mut suffix = vec![0u16; m + 1];
+    let mut current = vec![0u16; m + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            if native[i].0 == read[j].key {
+                if scores[i][j] + 1 + suffix[j + 1] == scores[n][m]
+                    && chosen[j].is_none_or(|k| native_run[k] != native_run[i])
+                {
+                    return Some((pairs, true));
+                }
+                current[j] = suffix[j + 1] + 1;
+            } else {
+                current[j] = suffix[j].max(current[j + 1]);
+            }
+        }
+        std::mem::swap(&mut suffix, &mut current);
+    }
+    Some((pairs, false))
 }
 
 /// Claims the lines of each table of `missing`, and returns which elements are claimed and the claim of
@@ -1282,7 +1338,10 @@ mod tests {
             element
         };
         let column = |side: usize, range: Range<usize>| {
-            range.map(|index| rows[index][side].as_str()).collect::<Vec<_>>().join(" ")
+            range
+                .map(|index| rows[index][side].as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
         };
         let elements = vec![
             text_block(column(0, 0..16), bounds(0.0, 20.0, 0.0, 100.0)),
@@ -1313,7 +1372,11 @@ mod tests {
         });
 
         assert!(!withheld.contains(&0));
-        assert!(doc.elements.iter().any(|element| matches!(element.kind, ElementKind::Table { table_index: 0 })));
+        assert!(
+            doc.elements
+                .iter()
+                .any(|element| matches!(element.kind, ElementKind::Table { table_index: 0 }))
+        );
         assert_eq!(doc.tables[0].cells[0], ["left0", "right0"]);
         assert_eq!(doc.tables.len(), 1);
     }
@@ -1327,8 +1390,66 @@ mod tests {
         elements[0].text = elements[0].text.replace("left5 left4", "readonly left4");
         let mut table = table;
         table.cells[5][0] = "nativeonly".into();
-        let edits = repair_read_columns(&table, &elements).expect("missing native word can be restored").1;
-        assert!(edits.iter().any(|(_, text)| text.contains("nativeonly") && text.contains("readonly")));
+        let edits = repair_read_columns(&table, &elements)
+            .expect("missing native word can be restored")
+            .1;
+        assert!(
+            edits
+                .iter()
+                .any(|(_, text)| text.contains("nativeonly") && text.contains("readonly"))
+        );
+    }
+
+    #[test]
+    fn column_repair_keeps_symbol_only_cells_in_the_grid() {
+        let (mut table, mut elements) = column_list();
+        table.cells[3][0] = "✓".into();
+        table.cells[4][0] = "nativeonly".into();
+        elements[0].text = elements[0].text.replace("left3 left4", "");
+        assert!(repair_read_columns(&table, &elements).is_none());
+
+        let mut doc = InternalDocument::new("pdf");
+        doc.elements = elements;
+        doc.tables = vec![table];
+        let withheld = print_tables(&mut doc, &reads(&[1]));
+        crate::extractors::pdf::reconcile::inject_unrepresented_table_elements(&mut doc, true, &withheld, |_| {
+            ElementSource::Native
+        });
+        assert!(
+            doc.elements
+                .iter()
+                .any(|element| matches!(element.kind, ElementKind::Table { table_index: 0 }))
+        );
+        assert_eq!(doc.tables[0].cells[3][0], "✓");
+    }
+
+    #[test]
+    fn column_repair_declines_when_a_word_moved_to_the_other_band() {
+        let (table, mut elements) = column_list();
+        elements[0].text = elements[0].text.replace("left4 ", "");
+        elements[1].text.push_str(" left4");
+        assert!(repair_read_columns(&table, &elements).is_none());
+    }
+
+    #[test]
+    fn column_alignment_rejects_distinct_optimal_pairings() {
+        let align = |native: &[&str], read: &[&str]| {
+            let native: Vec<_> = native.iter().map(|&word| (word.to_owned(), word.to_owned())).collect();
+            let read: Vec<_> = read
+                .iter()
+                .map(|&word| ReadColumnWord {
+                    key: word.to_owned(),
+                    element: 0,
+                    range: 0..0,
+                })
+                .collect();
+            align_column_words(&native, &read)
+                .expect("at least one matching word")
+                .1
+        };
+        assert!(align(&["a", "x", "a"], &["x", "a", "x"]));
+        assert!(!align(&["a", "a", "b"], &["a", "b"]));
+        assert!(!align(&["a", "x", "b"], &["a", "b"]));
     }
 
     #[test]
@@ -1340,11 +1461,24 @@ mod tests {
             row[0] = format!("label{index}");
             row[1] = (100 + index).to_string();
         }
-        elements[0].text = table.cells.iter().enumerate()
+        elements[0].text = table
+            .cells
+            .iter()
+            .enumerate()
             .filter(|(index, _)| *index != 5)
-            .map(|(_, row)| row[0].as_str()).collect::<Vec<_>>().join(" ");
-        elements[1].text = table.cells[..8].iter().map(|row| row[1].as_str()).collect::<Vec<_>>().join(" ");
-        elements[2].text = table.cells[8..].iter().map(|row| row[1].as_str()).collect::<Vec<_>>().join(" ");
+            .map(|(_, row)| row[0].as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        elements[1].text = table.cells[..8]
+            .iter()
+            .map(|row| row[1].as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        elements[2].text = table.cells[8..]
+            .iter()
+            .map(|row| row[1].as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
         assert!(repair_read_columns(&table, &elements).is_none());
 
         let mut doc = InternalDocument::new("pdf");
@@ -1352,7 +1486,11 @@ mod tests {
         doc.tables = vec![table];
         let withheld = print_tables(&mut doc, &reads(&[1]));
         assert!(!withheld.contains(&0));
-        assert!(doc.elements.iter().any(|element| matches!(element.kind, ElementKind::Table { table_index: 0 })));
+        assert!(
+            doc.elements
+                .iter()
+                .any(|element| matches!(element.kind, ElementKind::Table { table_index: 0 }))
+        );
         assert_eq!(doc.tables[0].cells[5], ["label5", "105"]);
     }
 
