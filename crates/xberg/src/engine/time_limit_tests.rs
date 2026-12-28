@@ -133,8 +133,11 @@ fn run<T: Send>(call: impl Future<Output = T> + Send) -> T {
     std::thread::scope(|scope| {
         let worker = move || {
             let _returned = returned;
+            let _clock = crate::core::clock::follow_timers();
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
+                // The threads of the blocking pool end with the runtime, so each follows the timers to its end. ~keep
+                .on_thread_start(|| std::mem::forget(crate::core::clock::follow_timers()))
                 .build()
                 .unwrap();
             runtime.block_on(async {

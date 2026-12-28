@@ -826,6 +826,7 @@ mod limit_tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_read_that_does_not_come_back_is_a_cut_stage() {
+        let _clock = crate::core::clock::follow_timers();
         let (config, token) = limited(Duration::from_millis(50));
         let mut routing = OcrRoutingState::default();
         let run = read_within_limit(&config, &mut routing, 1, std::future::pending::<()>()).await;
@@ -836,6 +837,7 @@ mod limit_tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_read_leaves_the_time_that_the_work_after_it_needs() {
+        let _clock = crate::core::clock::follow_timers();
         let (config, _) = limited(Duration::from_millis(600));
         // The work before the read took 400 ms, so the work after it needs more than the 200 ms left. ~keep
         tokio::time::sleep(Duration::from_millis(400)).await;
