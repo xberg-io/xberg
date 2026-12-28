@@ -129,10 +129,8 @@ fn matching_read_tokens<'a>(native: &[(&str, usize)], lines: &[Vec<&'a str>]) ->
         for &at in &damaged {
             let candidate = line[at];
             if !candidate.is_empty() && stripped(native[at].0) != candidate {
-                if comparable(&stripped(native[at].0)) != comparable(candidate) || stripped(native[at].0) != candidate {
-                    improved += 1;
-                    score += 3;
-                }
+                improved += 1;
+                score += 3;
             }
         }
         if improved == 0 {
