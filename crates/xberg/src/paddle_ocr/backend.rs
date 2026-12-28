@@ -827,13 +827,37 @@ impl RotationOutcome {
     }
 }
 
+#[derive(Debug)]
+enum OrientationFailure {
+    Detection(crate::XbergError),
+    RotationBudget(crate::XbergError),
+}
+
+impl OrientationFailure {
+    fn report_unrotated_read(self, warnings: &mut Vec<crate::types::ProcessingWarning>) {
+        use crate::ocr_metadata_keys::{OCR_ORIENTATION_FAILED_WARNING, OCR_ROTATION_BUDGET_WARNING};
+
+        let (error, warning) = match self {
+            Self::Detection(error) => {
+                // A detector that failed on this read may work on the next one. ~keep
+                crate::core::extractor::cacheability::block_outer_result_publication();
+                (error, OCR_ORIENTATION_FAILED_WARNING)
+            }
+            // The cache key includes the caller's image limits. ~keep
+            Self::RotationBudget(error) => (error, OCR_ROTATION_BUDGET_WARNING),
+        };
+        tracing::warn!("Proceeding without document orientation correction: {error}");
+        crate::core::diagnostics::push_warning(warnings, "paddle-ocr", warning);
+    }
+}
+
 /// Corrects `image` for the detected orientation and returns it with the outcome, so the caller
 /// recognizes the pixels it already holds instead of encoding and decoding them again.
 fn rotate_for_detected_orientation(
     image: Arc<image::RgbImage>,
     orientation: crate::doc_orientation::OrientationResult,
     limits: &crate::extractors::security::SecurityLimits,
-) -> Result<(RotationOutcome, Arc<image::RgbImage>)> {
+) -> std::result::Result<(RotationOutcome, Arc<image::RgbImage>), OrientationFailure> {
     let rotate: Option<fn(&image::RgbImage) -> image::RgbImage> =
         if orientation.confidence < crate::doc_orientation::MIN_CONFIDENCE {
             None
@@ -848,13 +872,8 @@ fn rotate_for_detected_orientation(
     let page = if let Some(rotate) = rotate {
         // A right-angle rotation preserves the pixel count while both buffers are live.
         let bytes = u64::try_from(image.as_raw().len()).unwrap_or(u64::MAX);
-        crate::extraction::image_decode::validate_image_live_bytes(
-            image.width(),
-            image.height(),
-            bytes,
-            bytes,
-            limits,
-        )?;
+        crate::extraction::image_decode::validate_image_live_bytes(image.width(), image.height(), bytes, bytes, limits)
+            .map_err(OrientationFailure::RotationBudget)?;
         Arc::new(rotate(image.as_ref()))
     } else {
         image
@@ -1480,7 +1499,7 @@ impl PaddleOcrBackend {
         context: Arc<PaddleModelContext>,
         acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
         security_limits: crate::extractors::security::SecurityLimits,
-    ) -> Result<(RotationOutcome, Arc<image::RgbImage>)> {
+    ) -> std::result::Result<(RotationOutcome, Arc<image::RgbImage>), OrientationFailure> {
         run_orientation_blocking(move || {
             let detector_cell = context
                 .doc_ori_detectors
@@ -1511,9 +1530,10 @@ impl PaddleOcrBackend {
                 confidence = orientation.confidence,
                 "Document orientation detected for PaddleOCR"
             );
-            rotate_for_detected_orientation(image, orientation, &security_limits)
+            Ok(rotate_for_detected_orientation(image, orientation, &security_limits))
         })
         .await
+        .map_err(OrientationFailure::Detection)?
     }
 
     /// Perform OCR on image bytes using the appropriate script family engine.
@@ -2376,15 +2396,8 @@ impl PaddleOcrBackend {
                     rotation_outcome = Some(outcome);
                     page = Some(PageInput::Decoded(corrected));
                 }
-                Err(e) => {
-                    tracing::warn!("Doc orientation detection failed, proceeding without rotation: {e}");
-                    crate::core::diagnostics::push_warning(
-                        &mut processing_warnings,
-                        "paddle-ocr",
-                        crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_WARNING,
-                    );
-                    // The model may load on the next run, so this read is not cached. ~keep
-                    crate::core::extractor::cacheability::block_outer_result_publication();
+                Err(failure) => {
+                    failure.report_unrotated_read(&mut processing_warnings);
                     rotation_outcome = Some(RotationOutcome::unrotated(decoded_width, decoded_height));
                 }
             }
@@ -4538,7 +4551,10 @@ mod tests {
             confidence: 1.0,
         };
         let rejected = rotate_for_detected_orientation(Arc::clone(&image), orientation, &limits);
-        assert!(matches!(rejected, Err(crate::XbergError::Validation { .. })));
+        assert!(matches!(
+            rejected,
+            Err(OrientationFailure::RotationBudget(crate::XbergError::Validation { .. }))
+        ));
 
         let (outcome, page) = rotate_for_detected_orientation(
             Arc::clone(&image),
@@ -4551,6 +4567,39 @@ mod tests {
         .unwrap();
         assert!(!outcome.rotated);
         assert!(Arc::ptr_eq(&page, &image));
+    }
+
+    #[tokio::test]
+    async fn paddle_rotation_budget_fallback_remains_cacheable() {
+        use crate::core::extractor::cacheability::{can_publish_outer_result, scope};
+        use crate::ocr_metadata_keys::{OCR_ORIENTATION_FAILED_WARNING, OCR_ROTATION_BUDGET_WARNING, is_clean_read};
+
+        let error = || crate::XbergError::Validation {
+            message: "orientation unavailable".to_owned(),
+            source: None,
+        };
+        for (failure, message, cacheable) in [
+            (
+                OrientationFailure::RotationBudget(error()),
+                OCR_ROTATION_BUDGET_WARNING,
+                true,
+            ),
+            (
+                OrientationFailure::Detection(error()),
+                OCR_ORIENTATION_FAILED_WARNING,
+                false,
+            ),
+        ] {
+            scope(async move {
+                let mut warnings = Vec::new();
+                failure.report_unrotated_read(&mut warnings);
+                assert_eq!(warnings.len(), 1);
+                assert_eq!(warnings[0].message, message);
+                assert!(is_clean_read(&warnings));
+                assert_eq!(can_publish_outer_result(), cacheable);
+            })
+            .await;
+        }
     }
 
     #[test]
