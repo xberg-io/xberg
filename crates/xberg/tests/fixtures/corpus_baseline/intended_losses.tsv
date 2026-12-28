@@ -882,6 +882,13 @@ org/math/02_mcmc_246b17.org	tarea	1	0	the target of a link to a heading is not p
 org/math/02_mcmc_246b17.org	una	28	27	the target of a link to a heading is not printed; the text of the link stays
 org/math/02_mcmc_246b17.org	visto	3	2	the target of a link to a heading is not printed; the text of the link stays
 org/math/Org_Mode_885465.org	_underline_	2	1	Org underline marks are not printed as text
+pdf/C.-G.-Jung-Collected-Works-Volume-16_-The-Practice-of-Psychotherapy.pdf	16	45	44	an old OCR read of 16 is no longer printed
+pdf/C.-G.-Jung-Collected-Works-Volume-16_-The-Practice-of-Psychotherapy.pdf	2	86	85	a superscript footnote marker joins its word as rerum2
+pdf/C.-G.-Jung-Collected-Works-Volume-16_-The-Practice-of-Psychotherapy.pdf	4	84	82	a superscript footnote marker joins its word as philosophorum4 and an old OCR read of 4 is no longer printed
+pdf/C.-G.-Jung-Collected-Works-Volume-16_-The-Practice-of-Psychotherapy.pdf	9	57	56	the superscript footnote marker joins ESP as ESP9
+pdf/C.-G.-Jung-Collected-Works-Volume-16_-The-Practice-of-Psychotherapy.pdf	ESP	1	0	the superscript footnote marker joins ESP as ESP9
+pdf/C.-G.-Jung-Collected-Works-Volume-16_-The-Practice-of-Psychotherapy.pdf	philosophorum	27	26	the superscript footnote marker joins philosophorum as philosophorum4
+pdf/C.-G.-Jung-Collected-Works-Volume-16_-The-Practice-of-Psychotherapy.pdf	rerum	3	2	the superscript footnote marker joins rerum as rerum2
 pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	0	354	338	formula blocks and diagram labels no longer print the reference layout as standalone zero tokens
 pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	11	63	61	ASCII diagram glyph runs are no longer concatenated into 11
 pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	2O	3	0	ASCII diagram glyph runs are no longer concatenated into 2O
@@ -914,6 +921,10 @@ pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pd
 pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	u0	4	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
 pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	x0	5	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
 pdf/a_catalogue_of_optimizing_transformations_1971_allen_catalog.pdf	able	6	3	page 5 now joins the line-end avail- + able into available; the layout layer printed the fragment as a standalone word
+pdf/assembly_language_for_beginners_al4_b_en.pdf	116	27	26	the footnote marker joins its URL as 116wikipedia
+pdf/assembly_language_for_beginners_al4_b_en.pdf	PID5	1	0	the superscript footnote marker 5 stands apart from PID
+pdf/assembly_language_for_beginners_al4_b_en.pdf	Short	12	6	the footnote marker joins Short as 33Short and repeated page text is no longer printed
+pdf/assembly_language_for_beginners_al4_b_en.pdf	zn	1	0	a formula block writes the Mandelbrot recurrence as z_{n+1}=z_{n}^{2}+c
 pdf/nougat_048.pdf	1https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
 pdf/nougat_048.pdf	2https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
 pdf/nougat_048.pdf	3https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
