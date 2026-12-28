@@ -228,6 +228,40 @@ fn detect_gutter_x(spans: &[&xberg_native_pdf::layout::TextSpan]) -> Option<f32>
         .then_some(best_mid)
 }
 
+/// Whether the spans crossing a fallback midpoint are a middle prose column rather than
+/// justified line fragments. A three-column page whose table rows cover both gutters has no
+/// clear corridor for `detect_gutter_x`; its middle column crosses the midpoint while its
+/// lines share one left edge and stand vertically beside the two outer columns.
+fn crossing_spans_form_column(crossing: &[&xberg_native_pdf::layout::TextSpan]) -> bool {
+    let lines = group_spans_into_lines(crossing);
+    let lefts: Vec<f32> = lines
+        .iter()
+        .filter(|line| !line_has_internal_gap(line))
+        .filter_map(|line| {
+            let joined = line.iter().map(|span| span.text.as_str()).collect::<Vec<_>>().join(" ");
+            let monospace_count = line.iter().filter(|span| span.is_monospace).count();
+            if !prose_like(&joined, monospace_count, line.len()) {
+                return None;
+            }
+            line.first().map(|span| span.bbox.x)
+        })
+        .collect();
+    if lefts.len() < MIN_PROSE_LINES_PER_SIDE {
+        return false;
+    }
+    let aligned = lefts
+        .iter()
+        .map(|left| {
+            lefts
+                .iter()
+                .filter(|other| (*other - *left).abs() <= MIN_COLUMN_GUTTER_PTS)
+                .count()
+        })
+        .max()
+        .unwrap_or(0);
+    aligned * 3 >= lefts.len() * 2
+}
+
 fn prose_like(text: &str, monospace_spans: usize, span_count: usize) -> bool {
     if monospace_spans * 2 >= span_count.max(1) {
         return false;
@@ -369,11 +403,14 @@ fn select_reading_order(
         Some(gutter_x) => gutter_x,
         None => {
             let midpoint = (content_min + content_max) * 0.5;
-            let crossing = body
+            let crossing: Vec<_> = body
                 .iter()
+                .copied()
                 .filter(|span| span.bbox.x < midpoint && span.bbox.x + span.bbox.width > midpoint)
-                .count();
-            if crossing as f32 > body.len() as f32 * MAX_GUTTER_FALLBACK_CROSSING_FRACTION {
+                .collect();
+            if crossing.len() as f32 > body.len() as f32 * MAX_GUTTER_FALLBACK_CROSSING_FRACTION
+                && !crossing_spans_form_column(&crossing)
+            {
                 return ReadingOrder::TopToBottom;
             }
             midpoint
@@ -3314,6 +3351,25 @@ mod tests {
             super::select_reading_order(&spans, 612.0, 792.0),
             ReadingOrder::TopToBottom,
             "fragments on both sides of a midpoint split do not form two columns when many cross it"
+        );
+    }
+
+    #[test]
+    fn a_three_column_page_with_crossing_middle_column_uses_column_aware() {
+        let mut spans = Vec::new();
+        for (x, label) in [(45.0, "Header"), (200.0, "Middle"), (370.0, "Values")] {
+            spans.push(text_span(label, x, 700.0, 170.0));
+        }
+        for index in 0..8 {
+            let y = 660.0 - index as f32 * 16.0;
+            spans.push(text_span("The left column carries body prose", 45.0, y, 155.0));
+            spans.push(text_span("The middle column carries body prose", 222.0, y, 158.0));
+            spans.push(text_span("The right column carries body prose", 399.0, y, 165.0));
+        }
+        assert_eq!(
+            super::select_reading_order(&spans, 612.0, 792.0),
+            ReadingOrder::ColumnAware,
+            "a middle column crossing the midpoint belongs to a three-column page"
         );
     }
 
