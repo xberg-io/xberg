@@ -2127,6 +2127,62 @@ impl XYCutStrategy {
             return None;
         }
 
+        // A short final label inside the right column is not a third column
+        // start. Exclude it from the start-cluster vote only when the two
+        // columns independently have several long lines, and the label sits
+        // below the right column's long lines within its horizontal extent.
+        // The label remains in the original spans for ordering and output.
+        let midpoint = (x_min + x_max) * 0.5;
+        let short_terminal_y = {
+            let candidates: Vec<usize> = indices
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    let span = &all_spans[i];
+                    let text = span.text.trim();
+                    span.bbox.left() >= midpoint
+                        && !text.is_empty()
+                        && text.chars().count() <= 8
+                        && text.chars().all(char::is_alphabetic)
+                })
+                .collect();
+            if let [candidate] = candidates.as_slice() {
+                let label = &all_spans[*candidate];
+                let key = label.bbox.top().round() as i32;
+                let alone = indices.iter().filter(|&&i| all_spans[i].bbox.top().round() as i32 == key).count() == 1;
+                let long_line = |i: usize| {
+                    let span = &all_spans[i];
+                    span.bbox.width >= region_width * 0.25 && span.text.split_whitespace().count() >= 3
+                };
+                let right: Vec<&TextSpan> = indices
+                    .iter()
+                    .copied()
+                    .filter(|&i| long_line(i) && all_spans[i].bbox.left() >= midpoint)
+                    .map(|i| &all_spans[i])
+                    .collect();
+                let right_start = right.iter().map(|s| s.bbox.left()).fold(f32::INFINITY, f32::min);
+                let right_end = right.iter().map(|s| s.bbox.right()).fold(f32::NEG_INFINITY, f32::max);
+                let aligned: Vec<&TextSpan> = right
+                    .into_iter()
+                    .filter(|s| (s.bbox.left() - right_start).abs() <= 30.0)
+                    .collect();
+                let left_count = indices
+                    .iter()
+                    .copied()
+                    .filter(|&i| long_line(i) && all_spans[i].bbox.right() <= midpoint)
+                    .count();
+                (alone
+                    && left_count >= 4
+                    && aligned.len() >= 4
+                    && label.bbox.left() > right_start + 30.0
+                    && label.bbox.right() <= right_end
+                    && aligned.iter().all(|s| s.bbox.top() > label.bbox.top()))
+                .then_some(key)
+            } else {
+                None
+            }
+        };
+
         // Cluster spans into lines by rounded Y. Keep PER-SPAN
         // (left, right) data so we can detect within-line gaps —
         // the canonical multi-column interleave puts
@@ -2138,6 +2194,9 @@ impl XYCutStrategy {
         for &i in indices {
             let s = &all_spans[i];
             let y_key = s.bbox.top().round() as i32;
+            if Some(y_key) == short_terminal_y {
+                continue;
+            }
             lines_spans
                 .entry(y_key)
                 .or_default()
