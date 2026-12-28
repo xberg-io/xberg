@@ -621,10 +621,7 @@ pub(crate) const PAGE_NUMBER_BACKEND_OPTION: &str = "page_number";
 ///
 /// Both routes that read a picture the PDF places on a page use it: the page-render route for a
 /// page-covering scan, and the embedded-picture route for every placed picture.
-#[cfg(any(
-    all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", feature = "ocr-pipeline")
-))]
+#[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
 pub(crate) fn with_source_dpi<'a>(
     plugins: &crate::plugins::set::PluginSet,
     config: &'a OcrConfig,
@@ -653,10 +650,7 @@ pub(crate) fn with_source_dpi<'a>(
 /// Record the true document page number on `config`, for the routes that know which page of a
 /// multi-page document they are reading. Page 1 stays unset because it is the default
 /// `TesseractConfig::page_number`.
-#[cfg(any(
-    all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", feature = "ocr-pipeline")
-))]
+#[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
 pub(crate) fn stamp_page_number_hint(
     plugins: &crate::plugins::set::PluginSet,
     config: &mut OcrConfig,
@@ -671,7 +665,7 @@ pub(crate) fn stamp_page_number_hint(
 
 /// `config` carrying `page_number` as its per-call page-number hint, or borrowed unchanged when
 /// the page has nothing beyond the default to report.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 pub(crate) fn with_page_number_hint<'a>(
     plugins: &crate::plugins::set::PluginSet,
     config: &'a OcrConfig,
@@ -737,7 +731,7 @@ impl Default for OcrPipelineStage {
 /// from the [`OcrConfig`] that produced the pipeline (see [`OcrConfig::pipeline_selection`]),
 /// so keeping it off the binding-facing config avoids a public API break and a full
 /// binding regeneration for a behavior-only fix (#1341).
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum OcrPipelineSelection {
     /// Return the highest-scoring stage result (default).
@@ -1710,7 +1704,7 @@ impl OcrConfig {
         }
     }
 
-    #[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
+    #[cfg(any(feature = "ocr", pdf_ocr))]
     pub(crate) fn apply_public_element_policy(&self, document: &mut crate::types::ExtractedDocument) {
         document.ocr_elements = self.select_public_elements(std::mem::take(&mut document.ocr_elements));
     }
@@ -1896,10 +1890,7 @@ impl OcrConfig {
     /// one is not built in. Options that are not a JSON object are the caller's to keep.
     ///
     /// Reads the OCR backend registry, so the caller must not hold its lock.
-    #[cfg(any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", feature = "ocr-pipeline")
-    ))]
+    #[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
     pub(crate) fn publish_call_hint(
         &mut self,
         plugins: &crate::plugins::set::PluginSet,
@@ -1920,7 +1911,7 @@ impl OcrConfig {
 
     /// Publish the recorded hints again, after [`Self::backend_options`] has been replaced. A
     /// `source_dpi` that the new options state is kept.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     pub(crate) fn republish_call_hints(&mut self, plugins: &crate::plugins::set::PluginSet) {
         let context = self.call_context;
         let states_source_dpi = self
@@ -1968,7 +1959,7 @@ impl OcrConfig {
     ///
     /// The native Tesseract backend reads the noise threshold of the script retry from it, so
     /// the method exists under `ocr` alone as well as on the PDF route.
-    #[cfg(any(feature = "ocr", all(feature = "ocr-pipeline", feature = "pdf")))]
+    #[cfg(any(feature = "ocr", pdf_ocr))]
     pub(crate) fn effective_thresholds(&self) -> OcrQualityThresholds {
         self.quality_thresholds.clone().unwrap_or_default()
     }
@@ -1991,7 +1982,7 @@ impl OcrConfig {
     ///
     /// Explicit non-default backend selections are honored as-is — a silent
     /// paddleocr fallback would mask errors from the chosen backend.
-    #[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
+    #[cfg(pdf_ocr)]
     pub(crate) fn effective_pipeline(&self) -> Option<OcrPipelineConfig> {
         if self.pipeline.is_some() {
             return self.pipeline.clone();
@@ -2071,7 +2062,7 @@ impl OcrConfig {
     ///
     /// Extracted so the vlm_fallback paths can fall through cleanly without
     /// duplicating the paddle-ocr conditional compilation block.
-    #[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
+    #[cfg(pdf_ocr)]
     fn effective_pipeline_classical(&self) -> Option<OcrPipelineConfig> {
         #[cfg(paddle_ocr)]
         {
@@ -2128,7 +2119,7 @@ impl OcrConfig {
     /// result should be the last non-empty stage rather than the highest-scoring one
     /// (#1341). Explicit pipelines and the classical paddle auto-fallback keep the
     /// score-based selection. Mirrors the branch structure of [`Self::effective_pipeline`].
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     pub(crate) fn pipeline_selection(&self) -> OcrPipelineSelection {
         // Explicit pipelines keep score-based selection regardless of vlm_fallback
         // (they take precedence in `effective_pipeline`).
@@ -2301,10 +2292,7 @@ fn default_eng() -> Vec<String> {
 mod tests {
     use super::*;
 
-    #[cfg(any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", feature = "ocr-pipeline")
-    ))]
+    #[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
     fn config_with_options(options: Option<serde_json::Value>) -> OcrConfig {
         OcrConfig {
             backend_options: options,
@@ -2313,10 +2301,7 @@ mod tests {
     }
 
     // The set holds no backend: other tests hold public backends named `tesseract` in the default one. ~keep
-    #[cfg(any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", feature = "ocr-pipeline")
-    ))]
+    #[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
     #[test]
     fn a_proven_resolution_reaches_a_built_in_backend_through_the_call_context() {
         let plugins = crate::plugins::set::PluginSet::without_ocr_backends();
@@ -2330,10 +2315,7 @@ mod tests {
         assert_eq!(from_none.backend_options, None);
     }
 
-    #[cfg(any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", feature = "ocr-pipeline")
-    ))]
+    #[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
     #[test]
     fn a_custom_backend_also_receives_the_proven_resolution_in_its_options() {
         let base = OcrConfig {
@@ -2350,10 +2332,10 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     struct StandInBackend;
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     impl crate::plugins::Plugin for StandInBackend {
         fn name(&self) -> &str {
             "paddle-ocr"
@@ -2369,7 +2351,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[async_trait::async_trait]
     impl crate::plugins::OcrBackend for StandInBackend {
         async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::types::ExtractedDocument> {
@@ -2383,7 +2365,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[test]
     fn a_backend_standing_in_for_a_built_in_one_receives_the_hints_in_its_options() {
         let plugins = crate::plugins::set::PluginSet::with_only_ocr_backend(std::sync::Arc::new(StandInBackend));
@@ -2402,7 +2384,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[test]
     fn replaced_options_get_the_recorded_hints_and_keep_a_stated_resolution() {
         let mut config = OcrConfig {
@@ -2428,10 +2410,7 @@ mod tests {
         );
     }
 
-    #[cfg(any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", feature = "ocr-pipeline")
-    ))]
+    #[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
     #[test]
     fn a_caller_set_resolution_or_no_proof_leaves_the_config_alone() {
         use std::borrow::Cow;
@@ -2456,10 +2435,7 @@ mod tests {
         ));
     }
 
-    #[cfg(any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", feature = "ocr-pipeline")
-    ))]
+    #[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
     #[test]
     fn options_that_are_not_an_object_are_kept() {
         let base = config_with_options(Some(serde_json::json!("opaque")));
@@ -3384,7 +3360,7 @@ model_tier = "server"
         );
     }
 
-    #[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
+    #[cfg(pdf_ocr)]
     #[test]
     fn should_leave_the_stage_language_unset_for_an_english_alias() {
         let config = OcrConfig {
