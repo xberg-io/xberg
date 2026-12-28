@@ -3169,3 +3169,18 @@ fn a_letter_by_letter_page_that_fails_another_clause_still_goes_to_ocr() {
 #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
 #[path = "reopen_password_route_tests.rs"]
 mod reopen_password_route_tests;
+
+/// A marked table row whose clean code OCR reads as letters (`B12` as `Bl2`) is the OCR row's row:
+/// restoring the native row with its marker stripped would replace the value with a broken one. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_marked_row_whose_clean_code_ocr_misreads_as_letters_keeps_the_ocr_read() {
+    let mut native = forty_rows();
+    native[0] = "filters B12 Willow \u{FFFD}12.50".to_string();
+    let mut read = forty_rows();
+    read[0] = "filters Bl2 Willow 612.50".to_string();
+    let read_text = read.join("\n");
+    for boxes in [None, Some(row_boxes(&native, &read))] {
+        assert_eq!(merged_page(&native.join("\n"), &read_text, boxes.as_ref()), read_text);
+    }
+}

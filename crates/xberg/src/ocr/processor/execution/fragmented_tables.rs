@@ -599,6 +599,8 @@ fn reconcile_proved_fragments(
     } else {
         Vec::new()
     };
+    // The lines of the read stay with the page: a claimed row left the text, not the read. ~keep
+    reconciled.ocr_word_lines.clone_from(&document.ocr_word_lines);
     Some((reconciled, bounds))
 }
 

@@ -666,11 +666,7 @@ fn reconcile_grouped_hocr_table_rows(
     if !groups_table_lines || table_retains_region_words(&document.elements, &bbox, &table.cells, mark_words) {
         return None;
     }
-    Some(parse_hocr_without_claimed_table_rows(
-        hocr,
-        page_number,
-        &bbox,
-        &table.cells,
-        ignore_marks,
-    ))
+    let mut reconciled = parse_hocr_without_claimed_table_rows(hocr, page_number, &bbox, &table.cells, ignore_marks);
+    reconciled.ocr_word_lines.clone_from(&document.ocr_word_lines);
+    Some(reconciled)
 }
