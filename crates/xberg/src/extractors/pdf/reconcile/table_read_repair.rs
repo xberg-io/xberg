@@ -128,11 +128,12 @@ fn matching_read_tokens<'a>(native: &[(&str, usize)], lines: &[Vec<&'a str>]) ->
         let mut improved = 0usize;
         for &at in &damaged {
             let candidate = line[at];
-            if !candidate.is_empty() && stripped(native[at].0) != candidate {
-                if comparable(&stripped(native[at].0)) != comparable(candidate) || stripped(native[at].0) != candidate {
-                    improved += 1;
-                    score += 3;
-                }
+            if !candidate.is_empty()
+                && stripped(native[at].0) != candidate
+                && (comparable(&stripped(native[at].0)) != comparable(candidate) || stripped(native[at].0) != candidate)
+            {
+                improved += 1;
+                score += 3;
             }
         }
         if improved == 0 {
@@ -238,8 +239,10 @@ mod tests {
                     filters Bl2 Willow -12.50\n\
                     ladders B13 Falcon 4\n\
                     engines B14 Juniper\n";
-        let mut routing = OcrRoutingState::default();
-        routing.results_map = Some(ahash::AHashMap::from([(1u32, read.to_string())]));
+        let routing = OcrRoutingState {
+            results_map: Some(ahash::AHashMap::from([(1u32, read.to_string())])),
+            ..Default::default()
+        };
         repair_tables_from_reads(&mut tables, &mut [], &routing);
         assert_eq!(
             tables[0].cells,
@@ -275,8 +278,10 @@ mod tests {
             page_number: 1,
             ..Default::default()
         }];
-        let mut routing = OcrRoutingState::default();
-        routing.results_map = Some(ahash::AHashMap::from([(1u32, "valves B10 Harbour 12.50".to_string())]));
+        let routing = OcrRoutingState {
+            results_map: Some(ahash::AHashMap::from([(1u32, "valves B10 Harbour 12.50".to_string())])),
+            ..Default::default()
+        };
         repair_tables_from_reads(&mut tables, &mut [], &routing);
         assert_eq!(tables[0].cells, cells);
     }
