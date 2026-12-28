@@ -166,6 +166,7 @@ fn table() -> Arc<Table> {
                 annotation,
             })
             .collect(),
+        ocr_read: Default::default(),
     })
 }
 

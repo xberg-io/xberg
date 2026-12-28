@@ -406,6 +406,14 @@ fn build_pending_ocr_tasks(
             // of the second. The caller's own element settings apply to the joined result. ~keep
             backgrounds::ask_for_words(&mut first_config);
             backgrounds::ask_for_words(second_config);
+            // Tesseract's automatic page segmentation drops isolated small labels of a diagram from
+            // its block layout; a picture with a second small-text read is read as one column, so
+            // its labels reach the first read and the second keeps the remaining small text. A
+            // configured engine setting keeps its own choice. ~keep
+            if builtin_tesseract && ocr_config.tesseract_config.is_none() && ocr_config.preprocessing.is_none() {
+                first_config.tesseract_config.get_or_insert_with(Default::default).psm =
+                    Some(crate::ocr::types::PSMMode::SingleColumn as i32);
+            }
         }
         groups.entry(key).or_default().push(pending.len());
         pending.push_back(PendingOcrTask {

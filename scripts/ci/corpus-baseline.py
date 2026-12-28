@@ -275,8 +275,11 @@ OFFICE = "office"
 OFFICE_EXT = frozenset("docx docm dotx dotm pptx pptm ppsx ppsm potx potm odt ott odp otp".split())
 OFFICE_PICTURE = re.compile(r"(?:(?:word|ppt)/media/|Pictures/)[^/]+\.(?:png|jpe?g|tiff?|bmp|gif|webp)", re.IGNORECASE)
 OFFICE_TEXT = re.compile(r"(?:(?:word|ppt)/.+|(?:.+?/)?content|styles)\.xml", re.IGNORECASE)
-OFFICE_BREAKS = frozenset({"p", "h", "tab", "ptab", "br", "cr", "line-break"})  # the elements that end a word, however its runs are split
-OFFICE_SIGNS = {"noBreakHyphen": "-", "softHyphen": "\u00ad"}
+# the elements that end a word, however its runs are split ~keep
+OFFICE_BREAKS = frozenset({"p", "h", "tab", "ptab", "br", "cr", "line-break"})
+# Stands for a comment mark, which the config can turn off. XML cannot hold this character. ~keep
+OFFICE_COMMENT = "\0"
+OFFICE_SIGNS = {"noBreakHyphen": "-", "commentReference": OFFICE_COMMENT}
 # Text inside a note or an annotation is read apart, never as part of the word it sits in or next to. ~keep
 OFFICE_NOTES = frozenset({"note", "annotation"})
 # MathML atoms are separate formula words. ~keep
@@ -626,29 +629,34 @@ def xml_part(raw: bytes) -> bytes | str:
 
 
 def office_symbol(attrs: dict[str, str]) -> str:
-    """The character a `w:sym` element names in its `w:char` attribute, or no character when it cannot be decoded."""
+    """The character a `w:sym` element names in its `w:char` attribute, or U+FFFD, as the product prints it."""
     raw = next((value for key, value in attrs.items() if key.rpartition(":")[2] == "char"), None)
     if raw is None:
-        return ""
+        return "\ufffd"
     digits = raw.strip().removeprefix("0x").removeprefix("0X")
     try:
         code = int(digits, 16)
     except ValueError:
-        return ""
-    if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
-        return ""
+        return "\ufffd"
+    if not 0 <= code <= 0x10FFFF or 0xD800 <= code <= 0xDFFF:
+        return "\ufffd"
     return chr(code)
 
 
 def office_words(path: Path) -> Counter[str] | None:
     """The words of every XML part of a Word, PowerPoint or OpenDocument file and of the text describing a picture.
 
-    Two readings, and the larger count of each word. One joins the runs of a word, which a change of format splits. The
-    other ends a word at every element, as the product does in a formula and at a symbol. They hold more than the
-    document shows (deleted text, a second form of a text box), so they can only confirm a loss.
+    Three readings, one for each way in which the product prints a word, and the largest count of each word. Two join
+    the runs of a word, which a change of format splits: `joined` is the body, where a page break does not end a word,
+    and `bare` is a text box, where a page break does and no hyphen, symbol or comment mark is printed. `apart` ends a
+    word at every element, as in a formula. The body counts in two forms, because a config can turn comments off: a
+    comment mark ends a word, or it is not there. A fourth, `noted`, holds the notes and comments of an OpenDocument
+    file, apart from the word they sit in. They hold more than the document shows (deleted text, a second form of a text
+    box), so they can only confirm a loss.
     None when a part cannot be read, because the words of that part would look like words of a picture.
     """
     joined: list[str] = []
+    bare: list[str] = []
     apart: list[str] = []
     noted: list[str] = []
     note_depth = 0
@@ -662,18 +670,24 @@ def office_words(path: Path) -> Counter[str] | None:
                 noted.append("\n")
             note_depth += 1
             return
-        target = noted if note_depth else joined
         if note_depth and local == "note-body":
             return
-        target.append("\n" if local in OFFICE_BREAKS or local in OFFICE_FORMULA_ATOMS else OFFICE_SIGNS.get(local, ""))
+        ends = local in OFFICE_BREAKS or local in OFFICE_FORMULA_ATOMS
+        page = any(key.rpartition(":")[2] == "type" and value == "page" for key, value in attrs.items())
+        body = noted if note_depth else joined
+        body.append("\n" if ends and not page else OFFICE_SIGNS.get(local, ""))
+        if not note_depth:
+            bare.append("\n" if ends else "")
         if local == "sym":
-            target.append(office_symbol(attrs))
+            body.append(office_symbol(attrs))
+        targets = (noted,) if note_depth else (joined, bare)
         if local == "s":
             count = next((value for key, value in attrs.items() if key.rpartition(":")[2] == "c"), "1")
             spaces = " " * min(int(count), 1024) if count.isdigit() and int(count) > 0 else " "
-            target.append(spaces)
-            apart.append(spaces)
-        target.extend(f"\n{attrs[key]}\n" for key in ("descr", "title") if key in attrs)
+            for reading in (*targets, apart):
+                reading.append(spaces)
+        for reading in targets:
+            reading.extend(f"\n{attrs[key]}\n" for key in ("descr", "title") if key in attrs)
 
     def end(name: str) -> None:
         nonlocal note_depth
@@ -686,12 +700,13 @@ def office_words(path: Path) -> Counter[str] | None:
             return
         if note_depth and local == "note-body":
             return
-        if local in OFFICE_BREAKS or local in OFFICE_FORMULA_ATOMS:
-            (noted if note_depth else joined).append("\n")
+        if local in ("p", "h") or local in OFFICE_FORMULA_ATOMS:
+            for reading in (noted,) if note_depth else (joined, bare):
+                reading.append("\n")
 
     def characters(text: str) -> None:
-        apart.append(text)
-        (noted if note_depth else joined).append(text)
+        for reading in (noted, apart) if note_depth else (joined, bare, apart):
+            reading.append(text)
 
     try:
         with zipfile.ZipFile(path) as book:
@@ -704,9 +719,13 @@ def office_words(path: Path) -> Counter[str] | None:
                 parser.CharacterDataHandler = characters
                 parser.Parse(xml_part(book.read(part)), True)
                 joined.append("\n")
+                bare.append("\n")
     except (*ZIP_ERRORS, expat.ExpatError, LookupError, ValueError):
         return None
-    return words_of("".join(joined)) | words_of("".join(apart)) | words_of("".join(noted))
+    body = "".join(joined)
+    texts = [body.replace(OFFICE_COMMENT, mark) for mark in ("\n", "")]
+    texts += ["".join(reading) for reading in (bare, apart, noted)]
+    return functools.reduce(Counter.__or__, map(words_of, texts))
 
 
 def page_count(path: Path) -> int:
@@ -2632,7 +2651,8 @@ def grade_document(
             if (f, "*", was, is_now) in ledger:
                 accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
             else:
-                grew = f"{was} words before, {is_now} now, and no page that was read holds the new text"
+                short = "the pages that were read do not hold all of the new text"
+                grew = f"{was} words before, {is_now} now, and {short}"
                 found += [] if unsure else [unread_scan(f, 0, f"{missing}; {grew}")]
     # No reading can judge this text. `grown` is not enough: a text of the same length with other words has it too. ~keep
     elif base and now.words.total() - base.words.total() > REPEAT_LIMIT * base.words.total():
