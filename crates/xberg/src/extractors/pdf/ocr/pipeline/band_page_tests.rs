@@ -126,7 +126,7 @@ async fn selected_page_with(
         native,
         &boundaries,
         MixedOcrPageSelection {
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
             ocr: &[1],
             single_block: &[],
@@ -136,7 +136,7 @@ async fn selected_page_with(
             refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: None,
             raster_dpis: None,
         },
@@ -162,7 +162,7 @@ async fn whole_document_page(band_kept: &[u32]) -> String {
         "",
         &boundaries,
         MixedOcrPageSelection {
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
             ocr: &[1],
             single_block: &[],
@@ -172,7 +172,7 @@ async fn whole_document_page(band_kept: &[u32]) -> String {
             refused_layer: &[],
             native_layers: Some(Arc::new(ahash::AHashMap::from([(1, HEADER.to_owned())]))),
             hidden_layer_backend: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: None,
             raster_dpis: None,
         },

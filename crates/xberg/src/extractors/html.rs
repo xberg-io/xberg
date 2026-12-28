@@ -844,7 +844,7 @@ mod tests {
         assert_eq!(texts(&inline), texts(&batch));
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[tokio::test]
     async fn extract_path_matches_extract_content() {
         let html = b"<html><body><h1>Title</h1><p>Body <b>text</b></p></body></html>";

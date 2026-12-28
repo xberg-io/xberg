@@ -66,7 +66,7 @@ pub(super) enum GatedPageHandling {
     ///
     /// Only the OCR entry point constructs this, so builds without an OCR
     /// feature see the variant as unused.
-    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+    #[cfg_attr(not(feature = "ocr-pipeline"), allow(dead_code))]
     RenderWithoutInference,
 }
 
@@ -1797,7 +1797,7 @@ pub(super) fn layout_failure_warning(error: &crate::XbergError) -> crate::types:
 /// take; it keeps every raster unless OCR is off.
 #[cfg(feature = "layout-detection")]
 fn markdown_gated_handling(config: &ExtractionConfig) -> GatedPageHandling {
-    if cfg!(any(feature = "ocr", feature = "ocr-pipeline")) && !config.effective_disable_ocr() {
+    if cfg!(feature = "ocr-pipeline") && !config.effective_disable_ocr() {
         GatedPageHandling::SkipRenderKeepRasters
     } else {
         GatedPageHandling::SkipRender
@@ -2556,7 +2556,7 @@ mod tests {
                 .dimensions()
         };
 
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         {
             let ocr_on = crate::core::config::ExtractionConfig::default();
             assert_eq!(raster_after(&ocr_on), (100, 120));
@@ -2611,7 +2611,7 @@ mod tests {
         assert_eq!(markdown_layout_raster(&ocr_disabled_in_its_config).await, placeholder);
 
         let ocr_default = crate::core::config::ExtractionConfig::default();
-        let expected = if cfg!(any(feature = "ocr", feature = "ocr-pipeline")) {
+        let expected = if cfg!(feature = "ocr-pipeline") {
             (100, 120)
         } else {
             placeholder

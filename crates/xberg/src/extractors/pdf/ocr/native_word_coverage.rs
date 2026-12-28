@@ -734,7 +734,7 @@ fn ground_spread(
 /// routes that read a page make. A page that is not kept for its band (`band`: the kept pages and the page
 /// number) has none: its rows are never paired, and the proof costs two renders. A page with raw margins is
 /// not read from its whole raster, so the boxes of its words are not fractions of the page. ~keep
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 pub(super) fn redrawn_rows_of_read(
     page: (&PdfDocument, usize),
     band: (&[u32], u32),

@@ -564,7 +564,7 @@ impl StringGrowthValidator {
     }
 
     /// Check whether more bytes would fit without updating the counter.
-    #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+    #[cfg(pdf_ocr)]
     pub(crate) fn check_additional(&self, len: usize) -> Result<(), SecurityError> {
         self.check_size(self.current_size.saturating_add(len))
     }

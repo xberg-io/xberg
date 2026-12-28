@@ -150,20 +150,20 @@ pub(crate) fn open_file_bytes(path: &Path) -> Result<FileBytes> {
 // the helper is simply allowed to be unused there. ~keep
 #[allow(dead_code)]
 pub(crate) async fn read_file_async(path: impl AsRef<Path>) -> Result<Vec<u8>> {
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     {
         tokio::fs::read(path.as_ref()).await.map_err(crate::XbergError::from)
     }
     // wasm32, or native without the async runtime: no runtime to block, so the sync reader
     // is the correct choice (and `tokio::fs` is unavailable on wasm32 regardless). ~keep
-    #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    #[cfg(not(async_native))]
     {
         std::fs::read(path.as_ref()).map_err(crate::XbergError::from)
     }
 }
 
 /// Parses file bytes into the pipeline representation.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) type ParseBytes =
     fn(&[u8], &str, &crate::core::config::ExtractionConfig) -> Result<crate::types::internal::InternalDocument>;
 
@@ -173,7 +173,7 @@ pub(crate) type ParseBytes =
 /// async worker never waits on the parse or the read.
 // Unused when no feature that routes a path extractor through it is enabled. ~keep
 #[allow(dead_code)]
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) async fn extract_path_blocking(
     path: &Path,
     mime_type: &str,
@@ -210,7 +210,7 @@ pub(crate) fn note_payload_copy(len: usize) {
 
 /// The caller's shared handle when it has one, otherwise a copy of the borrowed slice.
 #[cfg_attr(
-    not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))),
+    not(async_native),
     allow(dead_code, reason = "only the blocking-hop extractors call it")
 )]
 pub(crate) fn owned_or_copy(owned: Option<bytes::Bytes>, content: &[u8]) -> bytes::Bytes {
@@ -392,7 +392,7 @@ mod tests {
     use std::io::Write;
     use tempfile::tempdir;
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[test]
     fn extract_bytes_offloaded_parses_large_input_off_the_calling_thread_and_small_inline() {
         use crate::core::runtime::{OFFLOAD_MIN_TEXT_BYTES, block_on_shared_runtime};
@@ -429,7 +429,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[tokio::test]
     async fn extract_path_blocking_parses_off_the_calling_thread() {
         use std::sync::Mutex;

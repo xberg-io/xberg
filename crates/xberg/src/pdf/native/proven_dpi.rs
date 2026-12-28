@@ -1,6 +1,6 @@
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 use crate::extraction::image_decode::probe_standard_image_with_security_limits;
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 use crate::extractors::security::SecurityLimits;
 
 /// Fraction of the page a painted image must cover for its scale to stand for the page's scan.
@@ -19,13 +19,13 @@ const POINTS_PER_INCH: f64 = 72.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ProvenPlacement {
     dpi: f64,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     declared_width: u32,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     declared_height: u32,
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 impl ProvenPlacement {
     /// The proven resolution, only when the bytes handed to the backend have the pixel size the
     /// dictionary declared. A dictionary that disagrees with its stream proves nothing about the
@@ -110,9 +110,9 @@ impl PageFrame {
                 handle.paint_order,
                 ProvenPlacement {
                     dpi,
-                    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+                    #[cfg(feature = "ocr-pipeline")]
                     declared_width: handle.width,
-                    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+                    #[cfg(feature = "ocr-pipeline")]
                     declared_height: handle.height,
                 },
             );
@@ -234,7 +234,7 @@ pub(crate) fn placed_picture_dpis(
     dpis
 }
 
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(test, feature = "ocr-pipeline"))]
 mod proven_source_dpi_tests {
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     use super::placed_source_dpis;

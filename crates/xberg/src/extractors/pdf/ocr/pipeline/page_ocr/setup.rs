@@ -50,21 +50,21 @@ pub(super) async fn prepare<'a>(
     let resolved_ocr_config = pre_page_ocr_config(config);
     let base_ocr_config = resolved_ocr_config.as_ref();
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let can_retry_orientation;
     let no_admitted_images = false;
     #[cfg(not(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32"))))]
     let can_prove_no_admitted_images = false;
     #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
     let can_prove_no_admitted_images;
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let forced_layout_frames: Option<&[bool]> = {
         page_ocr_hints
             .as_ref()
             .filter(|_| config.ocr_mode.forces_all() && has_layout_detections && base_ocr_config.auto_rotate.is_none())
             .and_then(|hints| hints.layout_rasters_in_page_frame.as_deref())
     };
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let builtin_tesseract;
     let backend = {
         let registry = config.plugins().ocr();
@@ -82,7 +82,7 @@ pub(super) async fn prepare<'a>(
                 && images.is_some_and(|images| images.len() == 1)
                 && registry.is_builtin_tesseract(&backend);
         }
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         {
             builtin_tesseract = registry.is_builtin_tesseract(&backend);
             can_retry_orientation = !has_layout_detections && builtin_tesseract;
@@ -511,7 +511,7 @@ pub(super) async fn prepare<'a>(
     // Judged per page just before the OCR text is accepted, so a drawing page contributes
     // nothing instead of contributing invented words. See `is_ocr_recognition_noise`.
     let ocr_output_thresholds = base_ocr_config.quality_thresholds.clone().unwrap_or_default();
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let orientation_retry = if can_retry_orientation || (builtin_tesseract && forced_layout_frames.is_some()) {
         detached_page
             .and_then(|source| source.orientation_retry.cloned())
@@ -583,9 +583,9 @@ pub(super) async fn prepare<'a>(
         ocr_config_owned,
         ocr_output_thresholds,
         backend,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         builtin_tesseract,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         can_retry_orientation,
         can_prove_no_admitted_images,
         no_admitted_images,
@@ -655,7 +655,7 @@ pub(super) async fn prepare<'a>(
         detached_table_pair,
         #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
         collected_table_grids,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         orientation_retry,
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         matched_layer_occurrences,

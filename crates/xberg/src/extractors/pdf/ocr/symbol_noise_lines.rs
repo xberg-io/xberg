@@ -371,7 +371,7 @@ fn prune_element_text(element: &mut crate::types::internal::InternalElement) -> 
     prune_element_text_with_retention(element, None)
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 fn prune_element_text_with_retention(
     element: &mut crate::types::internal::InternalElement,
     retained: Option<&str>,
@@ -441,18 +441,18 @@ pub(crate) fn prune_standalone_image_noise(
 
 /// Whether a document's text elements can be pruned: relationships refer to elements by
 /// position, so removing one would leave them pointing at the wrong element.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 pub(super) fn elements_are_prunable(document: &crate::types::internal::InternalDocument) -> bool {
     document.relationships.is_empty()
 }
 
 /// Prunes the text elements of a document, unless [`elements_are_prunable`] is false.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 pub(super) fn prune_document_elements(document: &mut crate::types::internal::InternalDocument) {
     prune_document_elements_with_retention(document, None);
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 fn prune_document_elements_with_retention(
     document: &mut crate::types::internal::InternalDocument,
     retained: Option<&str>,
@@ -465,7 +465,7 @@ fn prune_document_elements_with_retention(
         .retain_mut(|element| !is_prunable_element(element) || prune_element_text_with_retention(element, retained));
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 fn is_prunable_element(element: &crate::types::internal::InternalElement) -> bool {
     use crate::types::internal::ElementKind;
     matches!(

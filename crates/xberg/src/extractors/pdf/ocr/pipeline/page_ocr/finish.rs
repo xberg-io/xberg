@@ -33,9 +33,9 @@ impl PageOcrContext<'_> {
             ocr_config_owned: _,
             mut ocr_output_thresholds,
             mut backend,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
                 builtin_tesseract: _,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             mut can_retry_orientation,
             can_prove_no_admitted_images: _,
             mut no_admitted_images,
@@ -105,7 +105,7 @@ impl PageOcrContext<'_> {
             mut detached_table_pair,
             #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
             mut collected_table_grids,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
                 orientation_retry: _,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             mut matched_layer_occurrences,

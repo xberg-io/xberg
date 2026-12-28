@@ -480,7 +480,7 @@ mod tests {
     /// A gateway can put `openai.com` in its path. Only the hostname decides whether an
     /// `openai/` model is stripped, so this request must reach the gateway verbatim — the
     /// hostname-based OpenAI classification itself is unit-tested in `client::tests`.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[tokio::test]
     async fn test_vlm_ocr_keeps_model_verbatim_for_a_gateway_path_containing_openai_com() {
         use wiremock::matchers::{method, path};
@@ -539,7 +539,7 @@ mod tests {
     /// the `org/model` id, so a configured `openai/<model>` must reach it verbatim — the
     /// guarantee the deleted `test_normalize_vlm_model_keeps_prefix_for_gateway_base_url`
     /// encoded for the old helper. The loopback mock stands in for the gateway's host.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[tokio::test]
     async fn test_vlm_ocr_sends_verbatim_model_to_gateway_endpoint() {
         use wiremock::matchers::{method, path};

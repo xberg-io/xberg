@@ -7,9 +7,9 @@ use super::*;
 use crate::extractors::pdf::ocr::rendering::{EncodedPage, raster_page_from_image};
 // rayon's work-stealing pool needs OS threads; wasm32 has none, so the parallel encode
 // path below falls back to sequential `.iter()` there. Gate the import to match. ~keep
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 use crate::core::config::concurrency::ForkSafeCollect as _;
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 use rayon::prelude::*;
 
 /// A render of a run of the named backend that starts at this batch takes this much longer.
@@ -41,9 +41,9 @@ impl<'a> PageOcrContext<'a> {
             mut ocr_config_owned,
             mut ocr_output_thresholds,
             mut backend,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             mut builtin_tesseract,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             mut can_retry_orientation,
             mut can_prove_no_admitted_images,
             mut no_admitted_images,
@@ -113,7 +113,7 @@ impl<'a> PageOcrContext<'a> {
             mut detached_table_pair,
             #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
             mut collected_table_grids,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             mut orientation_retry,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             mut matched_layer_occurrences,
@@ -187,7 +187,7 @@ impl<'a> PageOcrContext<'a> {
             validate_png_encode_pages_individually(slice.iter(), security_limits)?;
             // The caller's pages stay borrowed, so each raster is a copy of its page's RGB8
             // pixels, admitted exactly as the PNG encode of that page was. ~keep
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             let encoded: crate::Result<Vec<EncodedPage>> = slice
                 .par_iter()
                 .enumerate()
@@ -224,13 +224,13 @@ impl<'a> PageOcrContext<'a> {
                     .filter(|(name, start, _)| *name == backend_name.as_str() && *start == batch_start)
                     .map(|(_, _, delay)| delay);
                 let rendered = async {
-                    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+                    #[cfg(async_native)]
                     {
                         page_permits = crate::extractors::pdf::ocr::page_permits::page_raster_pool(config)
                             .acquire(batch_end - batch_start, wait_token.as_ref())
                             .await?;
                     }
-                    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+                    #[cfg(async_native)]
                     let hold = page_permits.clone();
                     #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
                     let hold = None::<()>;
@@ -260,14 +260,14 @@ impl<'a> PageOcrContext<'a> {
                     Ok(rendered) => rendered,
                     // The time limit interrupted the render of a whole-document run: the batch
                     // loop records its pages as unread. ~keep
-                    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+                    #[cfg(async_native)]
                     Err(crate::XbergError::Timeout { .. })
                         if document_page_loop_token(config, content, detached_page.is_some()).is_some() =>
                     {
                         Default::default()
                     }
                     Err(error) => {
-                        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                        #[cfg(ocr_native)]
                         let error = diagnose_djot_budget_refusal(
                             error,
                             doc,
@@ -323,9 +323,9 @@ impl<'a> PageOcrContext<'a> {
                 ocr_config_owned,
                 ocr_output_thresholds,
                 backend,
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 builtin_tesseract,
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 can_retry_orientation,
                 can_prove_no_admitted_images,
                 no_admitted_images,
@@ -395,7 +395,7 @@ impl<'a> PageOcrContext<'a> {
                 detached_table_pair,
                 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
                 collected_table_grids,
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 orientation_retry,
                 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 matched_layer_occurrences,

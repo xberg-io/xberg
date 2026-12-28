@@ -67,9 +67,9 @@ fn a_discarded_whole_read_keeps_its_usage() {
         total_chars: 0,
         alnum_ws_chars: 0,
         alnum_ws_ratio: 0.0,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         probe_reads: None,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         picture_candidates: Vec::new(),
     };
     let mut routing = OcrRoutingState::default();

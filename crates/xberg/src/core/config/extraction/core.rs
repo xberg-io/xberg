@@ -843,7 +843,7 @@ impl ExtractionConfig {
     /// their own token for explicit cancellation.
     ///
     /// Gated like the time limit itself, which needs a native Tokio runtime.
-    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    #[cfg(any(test, async_native))]
     pub(crate) fn ensure_cancel_token(&mut self) {
         if self.extraction_timeout_secs > 0 && self.runtime.cancel_token.is_none() {
             self.runtime.cancel_token = Some(crate::cancellation::CancellationToken::default());
