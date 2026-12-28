@@ -92,6 +92,55 @@ func TestLinuxSetupRequiresMatchingRuntimeName(t *testing.T) {
 	}
 }
 
+func TestLinuxCacheInspectionHoldsPublicationLock(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux publication contract")
+	}
+	dir := t.TempDir()
+	blocked := make(chan struct{})
+	acquired := make(chan func() error, 1)
+	failed := make(chan error, 1)
+	err := withNativePublicationLock(dir, "dynamic", func() error {
+		go func() {
+			release, err := lockLinuxPublicationWithWait(dir, func() { close(blocked) })
+			if err != nil {
+				failed <- err
+				return
+			}
+			acquired <- release
+		}()
+		select {
+		case <-blocked:
+			return nil
+		case release := <-acquired:
+			_ = release()
+			t.Fatal("writer acquired while cache inspection held the lock")
+		case err := <-failed:
+			t.Fatal(err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("writer did not attempt the lock")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case release := <-acquired:
+		if err := release(); err != nil {
+			t.Fatal(err)
+		}
+	case err := <-failed:
+		t.Fatal(err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("writer did not acquire the released lock")
+	}
+	available, err := nativeLibraryAvailable(dir, "dynamic")
+	if err != nil || available {
+		t.Fatalf("empty cache availability = %v, %v", available, err)
+	}
+}
+
 func TestLinuxPublicationWritersSerialize(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux publication contract")

@@ -91,11 +91,18 @@ func run() error {
 		return fmt.Errorf("determine native cache directory: %w", err)
 	}
 
-	if opts.force || verifyNativeLibrary(cacheDir, opts.link) != nil {
+	available := false
+	if !opts.force {
+		available, err = nativeLibraryAvailable(cacheDir, opts.link)
+		if err != nil {
+			return fmt.Errorf("inspect native cache: %w", err)
+		}
+	}
+	if !available {
 		if err := downloadAndVerify(cacheDir, platform, opts.link); err != nil {
 			return fmt.Errorf("download native library: %w", err)
 		}
-		if err := verifyNativeLibrary(cacheDir, opts.link); err != nil {
+		if err := verifyPublishedNativeLibrary(cacheDir, opts.link); err != nil {
 			return fmt.Errorf("verify native library: %w", err)
 		}
 	}
@@ -220,6 +227,44 @@ func nativeCacheDir(platform, link string) (string, error) {
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
+}
+
+// Hold the writer lock while inspecting a published Linux dynamic cache.
+// Private staging directories are verified directly before publication.
+func withNativePublicationLock(dir, link string, operation func() error) (err error) {
+	if runtime.GOOS != "linux" || link != "dynamic" {
+		return operation()
+	}
+	release, err := lockLinuxPublication(dir)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if releaseErr := release(); releaseErr != nil {
+			err = errors.Join(err, fmt.Errorf("release native publication lock: %w", releaseErr))
+		}
+	}()
+	return operation()
+}
+
+func nativeLibraryAvailable(dir, link string) (bool, error) {
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	var verificationErr error
+	lockErr := withNativePublicationLock(dir, link, func() error {
+		verificationErr = verifyNativeLibrary(dir, link)
+		return nil
+	})
+	return verificationErr == nil && lockErr == nil, lockErr
+}
+
+func verifyPublishedNativeLibrary(dir, link string) error {
+	return withNativePublicationLock(dir, link, func() error {
+		return verifyNativeLibrary(dir, link)
+	})
 }
 
 // A Linux dynamic link can require a second, versioned filename at startup.
@@ -638,7 +683,14 @@ func vendorMode(cacheDir, libDir, platform, link string) error {
 
 	if runtime.GOOS == "linux" && link == "dynamic" {
 		if err := stageLinuxDynamic(dest, func(stage string) error {
-			return copyNativeFiles(cacheDir, stage, link)
+			// Release the source lock before stageLinuxDynamic acquires the
+			// destination lock, including when both paths identify the same cache.
+			return withNativePublicationLock(cacheDir, link, func() error {
+				if err := verifyNativeLibrary(cacheDir, link); err != nil {
+					return fmt.Errorf("verify source cache: %w", err)
+				}
+				return copyNativeFiles(cacheDir, stage, link)
+			})
 		}); err != nil {
 			return fmt.Errorf("refresh vendored native library: %w", err)
 		}
