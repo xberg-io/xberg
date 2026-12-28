@@ -1,4 +1,4 @@
-name: Kotlin Android ARM64 binding coverage proof
+name: Kotlin Android ARM64 binding coverage retry
 
 on:
   workflow_dispatch:
@@ -10,7 +10,9 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
-  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_BUILD_JOBS: "2"
   RUST_BACKTRACE: full
   RUST_MIN_STACK: 16777216
   ORT_VERSION: "1.32.0"
@@ -91,27 +93,24 @@ jobs:
         env:
           RUSTFLAGS: ""
 
-      # The kotlin-android runner dies at ~1h50 with no log (#2163). Sample memory and
-      # processes so a failure leaves evidence, and cap the run below the death point so
-      # the post steps still execute. ~keep
-      - name: Start resource sampler (kotlin-android)
+      - name: Native FFI release preflight
         shell: bash
         run: |
-          mkdir -p /tmp/kotlin-diag
-          nohup bash -c 'while true; do { date -u +%FT%TZ; free -m; ps -eo pid,rss,etime,args --sort=-rss | head -8 | cut -c1-200; echo; } >> /tmp/kotlin-diag/sample.log; sleep 15; done' >/dev/null 2>&1 &
+          set +e
+          timeout --signal=TERM --kill-after=60 100m cargo build --release -p xberg-ffi >/dev/null 2>&1
+          status=$?
+          echo "Native FFI preflight exit=$status"
+          exit "$status"
 
       - name: Run e2e tests
         id: run-e2e
         run: |
-          # The runner is killed at ~69m before the post steps run, so the artifact never
-          # uploads; a heartbeat in the step's own stdout is the only evidence that survives. ~keep
-          ( while true; do
-              echo "[diag] $(date -u +%T) $(free -m | awk '/Mem:/{printf "avail=%sMB ", $7} /Swap:/{printf "swap_used=%sMB ", $3}') load=$(cut -d' ' -f1 /proc/loadavg) $(df -m / | awk 'NR==2{printf "disk_free=%sMB ", $4}') top=$(ps -eo rss,comm --sort=-rss | awk 'NR==2{printf "%s:%sKB", $2, $1}')"
-              sleep 60
-            done ) &
-          trap 'kill $!' EXIT
+          set +e
           XBERG_KOTLIN_BINDING_COVERAGE="$RUNNER_TEMP/kotlin-binding.xml" \
-            timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e
+            timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e >/dev/null 2>&1
+          status=$?
+          echo "Kotlin E2E exit=$status"
+          exit "$status"
         shell: bash
         env:
           PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
@@ -168,29 +167,3 @@ jobs:
           name: kotlin-android-binding-coverage
           path: ${{ runner.temp }}/kotlin-binding.xml
           if-no-files-found: error
-
-      - name: Upload kotlin-android diagnostics
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: kotlin-android-diag
-          path: /tmp/kotlin-diag/**
-          if-no-files-found: warn
-
-      - name: Upload e2e diagnostics on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: e2e-diagnostics-kotlin-android
-          path: |
-            e2e/**/*.log
-            e2e/**/*.trace
-            e2e/**/TestResults/**
-            e2e/**/test-results/**
-            e2e/**/build/reports/**
-            e2e/**/hs_err_pid*.log
-            test_documents/hs_err_pid*.log
-            e2e/java/target/surefire-reports/*.dump
-            e2e/java/target/surefire-reports/*.dumpstream
-          if-no-files-found: ignore
-          retention-days: 7
