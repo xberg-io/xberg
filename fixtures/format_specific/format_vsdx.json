@@ -1,0 +1,28 @@
+{
+  "id": "format_vsdx",
+  "category": "format_specific",
+  "description": "Extract stored page-shape text from a synthetic Visio drawing",
+  "docs": {
+    "topic": "format_specific",
+    "title": "Visio drawing text extraction",
+    "description": "Extract stored shape text in Visio drawing page order. Explicit shape HideText is respected. Layer visibility and inherited shape visibility are not evaluated.",
+    "side_effects": "safe"
+  },
+  "tags": ["format_specific", "vsdx", "text_extraction"],
+  "call": "extract",
+  "skip": {
+    "languages": ["c", "python", "node", "go", "ruby", "elixir", "wasm", "java", "csharp", "php", "dart", "kotlin_android", "swift", "zig", "homebrew"],
+    "reason": "The fixture uses the Rust suite's local checkout and explicit office feature"
+  },
+  "input": {
+    "kind": "uri",
+    "uri": "../../crates/xberg/tests/fixtures/office/ordered-shapes.vsdx"
+  },
+  "config": {},
+  "assertions": [
+    {"type": "not_error"},
+    {"type": "contains", "field": "results[0].content", "value": "Orchard & garden"},
+    {"type": "contains", "field": "results[0].content", "value": "Nested label"},
+    {"type": "contains", "field": "results[0].content", "value": "Harbor inventory"}
+  ]
+}
