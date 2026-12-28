@@ -35,6 +35,7 @@ impl Plugin for MboxExtractor {
 struct ParsedMailbox {
     messages: Vec<EmailExtractionResult>,
     nested_messages: Vec<crate::extraction::email::NestedMessagePayload>,
+    nested_message_owners: Vec<usize>,
     warnings: Vec<ProcessingWarning>,
 }
 
@@ -53,6 +54,7 @@ fn parse_messages(content: &[u8], config: &ExtractionConfig, include_nested: boo
     let mut mailbox = ParsedMailbox {
         messages: Vec::new(),
         nested_messages: Vec::new(),
+        nested_message_owners: Vec::new(),
         warnings: Vec::new(),
     };
     let mut message = Vec::new();
@@ -80,6 +82,10 @@ fn parse_messages(content: &[u8], config: &ExtractionConfig, include_nested: boo
         } else {
             crate::extraction::email::extract_email_content(message, "message/rfc822", None, &limits, cancel)?
         };
+        let message_index = mailbox.messages.len();
+        mailbox
+            .nested_message_owners
+            .extend(std::iter::repeat_n(message_index, parsed.nested_messages.len()));
         mailbox.messages.push(parsed.result);
         mailbox.nested_messages.extend(parsed.nested_messages);
         mailbox.warnings.extend(parsed.warnings);
@@ -173,16 +179,32 @@ async fn extract_with_owner(
     if include_nested {
         // Both sorts of child share the mailbox's remaining depth and byte budget.
         let child_config = config.child_for_container();
-        let attachments: Vec<_> = mailbox
-            .messages
-            .into_iter()
-            .flat_map(|message| message.attachments)
-            .collect();
-        let (mut children, warnings) =
-            crate::extractors::email::extract_attachment_children(&attachments, &child_config).await;
+        let mut attachments = Vec::new();
+        let mut attachment_owners = Vec::new();
+        for (message_index, message) in mailbox.messages.into_iter().enumerate() {
+            for (attachment_index, attachment) in message.attachments.into_iter().enumerate() {
+                attachment_owners.push((message_index, attachment_index));
+                attachments.push(attachment);
+            }
+        }
+        let (attachments, warnings) =
+            crate::extractors::email::extract_indexed_attachment_children(&attachments, &child_config).await;
+        let mut children = Vec::with_capacity(attachments.len());
+        for (index, mut child) in attachments {
+            let (message_index, attachment_index) = attachment_owners[index];
+            // Filenames can repeat within and across messages. Keep the original
+            // filename as the last component and leave descendants untouched.
+            child.path = format!("message_{message_index}/attachment_{attachment_index}/{}", child.path);
+            children.push(child);
+        }
         let (nested, nested_warnings) =
-            crate::extractors::email::extract_nested_message_children(&mailbox.nested_messages, &child_config).await;
-        children.extend(nested);
+            crate::extractors::email::extract_indexed_nested_message_children(&mailbox.nested_messages, &child_config)
+                .await;
+        for (index, mut child) in nested {
+            let message_index = mailbox.nested_message_owners[index];
+            child.path = format!("message_{message_index}/{}", child.path);
+            children.push(child);
+        }
         if !children.is_empty() {
             doc.children = Some(children);
         }
@@ -266,6 +288,53 @@ mod tests {
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     #[tokio::test]
+    async fn mbox_attachment_paths_keep_message_identity_on_repeat_extraction() {
+        let mailbox = b"From first@example.org Sat Jan  1 00:00:00 2022\r\n\
+From: first@example.org\r\n\
+Subject: First\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=first\r\n\r\n\
+--first\r\nContent-Type: text/plain\r\n\r\nFirst body.\r\n\
+--first\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=notes.txt\r\n\r\nAlpha payload.\r\n\
+--first--\r\n\
+From second@example.org Sat Jan  1 00:00:00 2022\r\n\
+From: second@example.org\r\n\
+Subject: Second\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=second\r\n\r\n\
+--second\r\nContent-Type: text/plain\r\n\r\nSecond body.\r\n\
+--second\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=notes.txt\r\n\r\nBeta payload.\r\n\
+--second--\r\n";
+        let config = ExtractionConfig {
+            max_archive_depth: 1,
+            use_cache: false,
+            ..Default::default()
+        };
+        let mut previous = None;
+        for _ in 0..2 {
+            let doc = MboxExtractor
+                .extract_content(mailbox, "application/mbox", &config)
+                .await
+                .unwrap();
+            let children = doc.children.unwrap();
+            let entries: Vec<_> = children
+                .iter()
+                .map(|child| (child.path.clone(), child.result.content.clone()))
+                .collect();
+            assert_eq!(entries.len(), 2);
+            assert_eq!(entries[0].0, "message_0/attachment_0/notes.txt");
+            assert_eq!(entries[1].0, "message_1/attachment_0/notes.txt");
+            assert!(entries[0].1.contains("Alpha payload."));
+            assert!(entries[1].1.contains("Beta payload."));
+            if let Some(previous) = &previous {
+                assert_eq!(&entries, previous);
+            }
+            previous = Some(entries);
+        }
+    }
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
     async fn mbox_preserves_nested_email_children_within_limits() {
         let mailbox = b"From parent@example.org Sat Jan  1 00:00:00 2022\r\n\
 From: parent@example.org\r\n\
@@ -297,6 +366,7 @@ The telescope is ready.\r\n\
             .unwrap();
         let children = doc.children.unwrap();
         assert_eq!(children.len(), 1);
+        assert_eq!(children[0].path, "message_0/nested_message_0.eml");
         assert_eq!(children[0].mime_type, "message/rfc822");
         assert!(children[0].result.content.contains("The telescope is ready."));
 
