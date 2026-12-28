@@ -79,7 +79,10 @@ impl<'doc> TextExtractor<'doc> {
             if run.len() >= 4 && rtl_count >= 4 {
                 // Move each base with its trailing marks while preserving numeric runs.
                 let groups: Vec<_> = (0..chars.len())
-                    .filter(|&j| j == 0 || !is_rtl_diacritic(chars[j] as u32))
+                    .filter(|&j| {
+                        let code = chars[j] as u32;
+                        j == 0 || !(is_rtl_diacritic(code) || (0x0591..=0x05af).contains(&code))
+                    })
                     .collect();
                 let heads: Vec<_> = groups.iter().map(|&j| chars[j]).collect();
                 let order: Vec<_> = crate::text::bidi::reverse_rtl_indices(&heads)
@@ -1166,6 +1169,16 @@ mod reversed_glyph_tests {
                 ..Default::default()
             })
             .collect()
+    }
+
+    #[test]
+    fn reversed_hebrew_cantillation_stays_with_each_base() {
+        let mut extractor = TextExtractor::new();
+        extractor.spans = glyph_run("ד\u{0591}ג\u{0591}ב\u{0591}א\u{0591}");
+        extractor.repair_reversed_glyph_runs(0, 0);
+        let [span] = extractor.spans.as_slice() else { panic!("expected one repaired run") };
+        assert_eq!(span.text, "א\u{0591}ב\u{0591}ג\u{0591}ד\u{0591}");
+        assert_eq!(span.char_x_offsets, [36.0, 42.0, 24.0, 30.0, 12.0, 18.0, 0.0, 6.0]);
     }
 
     #[test]

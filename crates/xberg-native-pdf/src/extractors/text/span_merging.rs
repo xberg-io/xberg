@@ -215,9 +215,10 @@ impl<'doc> TextExtractor<'doc> {
                 }
             };
 
-            // Keep a repaired logical run separate from visual text that still needs reversal.
+            // Each repaired run retains its own glyph positions and logical order.
             if !Self::tags_can_join(current.artifact_type.as_ref(), span.artifact_type.as_ref())
-                || (self.saw_reversed_chars && current.rtl_draw_logical != span.rtl_draw_logical)
+                || current.rtl_draw_logical
+                || span.rtl_draw_logical
             {
                 merged.push(current);
                 tally = FoldTally::of(&span);

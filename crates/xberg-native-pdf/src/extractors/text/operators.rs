@@ -1566,4 +1566,29 @@ mod reversed_scope_tests {
         assert_eq!(extractor.spans[1].text, "הוזח");
         assert!(extractor.reversed_chars_starts.is_empty());
     }
+
+    #[test]
+    fn adjacent_reversed_scopes_keep_their_own_glyph_positions_after_folding() {
+        let mut extractor = TextExtractor::new();
+        for (word_index, word) in ["דגבא", "חזוה"].into_iter().enumerate() {
+            extractor.op_begin_marked_content("ReversedChars".into()).unwrap();
+            let start = extractor.spans.len();
+            for (index, ch) in word.chars().enumerate() {
+                extractor.spans.push(TextSpan {
+                    text: ch.to_string(),
+                    bbox: Rect::new((word_index * 20 + index * 5) as f32, 100.0, 5.0, 10.0),
+                    font_size: 10.0,
+                    sequence: start + index,
+                    ..Default::default()
+                });
+            }
+            extractor.op_end_marked_content().unwrap();
+        }
+        extractor.merge_adjacent_spans();
+        let [left, right] = extractor.spans.as_slice() else { panic!("expected separate logical runs") };
+        assert_eq!(left.text, "אבגד");
+        assert_eq!(right.text, "הוזח");
+        assert_eq!(left.char_x_offsets, [15.0, 10.0, 5.0, 0.0]);
+        assert_eq!(right.char_x_offsets, [35.0, 30.0, 25.0, 20.0]);
+    }
 }

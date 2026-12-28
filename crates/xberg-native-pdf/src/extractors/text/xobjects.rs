@@ -381,10 +381,12 @@ impl<'doc> TextExtractor<'doc> {
         // Cached spans carry no hold identity. A placed scope or a character
         // verdict pass must walk the form to preserve its groups. ~keep
         // Spans drawn under an inherited MCID carry this caller's id and scope. ~keep
+        // ReversedChars repair is depth-limited, so inherited scopes change the result. ~keep
         let span_cache_open = self.extract_spans
             && !has_filters
             && !self.verdict_run
             && !self.inside_placed_pdf
+            && self.reversed_chars_starts.is_empty()
             && self.current_mcid.is_none();
         if span_cache_open {
             let max_form_depth = self.max_form_depth();
