@@ -1334,6 +1334,8 @@ mod tests {
             ("application/x-7z-compressed", archives),
             ("application/vnd.shp+zip", archives && office),
             ("message/rfc822", email),
+            ("application/mbox", email),
+            ("application/x-mbox", email),
             ("application/vnd.ms-outlook", email),
             ("application/vnd.ms-outlook-pst", email),
             (docx, office),
