@@ -524,9 +524,12 @@ jobs:
           shopt -s nullglob
           reports=()
           for suite in "$RUNNER_TEMP"/zig-binding-raw/*; do
-            if [[ -s "$suite/kcov-merged/cobertura.xml" ]]; then
-              reports+=("$suite")
-            fi
+            for report in "$suite"/*/cobertura.xml; do
+              if [[ -s "$report" && "$report" != "$suite/kcov-merged/cobertura.xml" ]]; then
+                reports+=("$suite")
+                break
+              fi
+            done
           done
           if (( ${#reports[@]} == 0 )); then
             if [[ "$ZIG_E2E_OUTCOME" == success ]]; then
