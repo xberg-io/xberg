@@ -30,6 +30,7 @@ mod space_span_weight;
 mod stretched_text;
 mod style_marks;
 mod style_redraw;
+mod tc_word_gaps;
 mod tj_array_scans;
 mod tracking_word_gaps;
 mod turned_runs;

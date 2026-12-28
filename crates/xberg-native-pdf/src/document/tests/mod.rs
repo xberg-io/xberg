@@ -20,6 +20,7 @@ mod escaped_placed_forms;
 mod escaped_placed_page;
 mod extract_api;
 mod fonts;
+mod form_bbox_clip;
 mod form_budget;
 mod form_cache_depth;
 mod form_cache_page_context;
