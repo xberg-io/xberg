@@ -633,38 +633,14 @@ pub fn render_text_ink_rasters(
     max_working_bytes: usize,
     cancelled: impl Fn() -> bool,
 ) -> Result<Option<TextInkRasters>> {
-    render_text_ink_rasters_impl(doc, page_num, dpi, max_working_bytes, cancelled, false)
-}
-
-/// Render a margin proof with both outline and Type 3 glyph paint removed.
-#[doc(hidden)]
-pub fn render_margin_text_ink_rasters(
-    doc: &crate::document::PdfDocument,
-    page_num: usize,
-    dpi: u32,
-    max_working_bytes: usize,
-    cancelled: impl Fn() -> bool,
-) -> Result<Option<TextInkRasters>> {
-    render_text_ink_rasters_impl(doc, page_num, dpi, max_working_bytes, cancelled, true)
-}
-
-fn render_text_ink_rasters_impl(
-    doc: &crate::document::PdfDocument,
-    page_num: usize,
-    dpi: u32,
-    max_working_bytes: usize,
-    cancelled: impl Fn() -> bool,
-    suppress_type3: bool,
-) -> Result<Option<TextInkRasters>> {
     let render = |without_glyphs: bool| {
-        render_luminance_mode(
+        render_luminance(
             doc,
             page_num,
             dpi,
             max_working_bytes,
             (!without_glyphs, true, true),
             None,
-            suppress_type3,
         )
     };
     if cancelled() {
@@ -685,6 +661,71 @@ fn render_text_ink_rasters_impl(
         height,
         drawn,
         without_glyphs,
+    }))
+}
+
+/// One byte per pixel, set when removing glyph paint changes the rendered color.
+#[doc(hidden)]
+pub struct MarginTextInkMask {
+    pub width: u32,
+    pub height: u32,
+    pub changed: Vec<u8>,
+}
+
+/// Compare full-color pixels for a margin proof, including Type 3 glyph paint.
+#[doc(hidden)]
+pub fn render_margin_text_ink_rasters(
+    doc: &crate::document::PdfDocument,
+    page_num: usize,
+    dpi: u32,
+    max_working_bytes: usize,
+    cancelled: impl Fn() -> bool,
+) -> Result<Option<MarginTextInkMask>> {
+    let render = |without_glyphs: bool, budget: usize| {
+        let _scope = crate::extractors::recovery_tally::RecoveryScope::enter(doc.recovery_counts());
+        let mut renderer = PageRenderer::new(RenderOptions::with_dpi(dpi).as_raw());
+        if without_glyphs {
+            renderer = renderer.without_text_ink().without_type3_ink();
+        }
+        let budget = page_renderer::PngRenderBudget {
+            max_working_bytes: budget,
+            minimum_dpi: dpi,
+        };
+        renderer
+            .render_page_with_budget(page_num, doc, Some(budget))
+            .map(|(image, _)| image)
+    };
+    if cancelled() {
+        return Ok(None);
+    }
+    let drawn = render(false, max_working_bytes)?;
+    if cancelled() {
+        return Ok(None);
+    }
+    let pixels = drawn.data.len() / 4;
+    // The second render and mask coexist with the first raw raster.
+    let remaining = max_working_bytes
+        .checked_sub(drawn.data.capacity())
+        .and_then(|bytes| bytes.checked_sub(pixels))
+        .ok_or_else(|| crate::Error::InvalidOperation("margin ink proof exceeds memory budget".to_string()))?;
+    let bare = render(true, remaining)?;
+    if (drawn.width, drawn.height) != (bare.width, bare.height) || drawn.data.len() != bare.data.len() {
+        return Err(crate::Error::InvalidOperation(
+            "glyph-free render differs in size from the drawn render".to_string(),
+        ));
+    }
+    let changed = drawn
+        .data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(bare.data.as_chunks::<4>().0)
+        .map(|(drawn, bare)| u8::from(drawn != bare))
+        .collect();
+    Ok(Some(MarginTextInkMask {
+        width: drawn.width,
+        height: drawn.height,
+        changed,
     }))
 }
 
@@ -749,26 +790,6 @@ fn render_luminance(
     (glyphs, images, annotations): (bool, bool, bool),
     suppressed_font: Option<&str>,
 ) -> Result<(u32, u32, Vec<u8>)> {
-    render_luminance_mode(
-        doc,
-        page_num,
-        dpi,
-        max_working_bytes,
-        (glyphs, images, annotations),
-        suppressed_font,
-        false,
-    )
-}
-
-fn render_luminance_mode(
-    doc: &crate::document::PdfDocument,
-    page_num: usize,
-    dpi: u32,
-    max_working_bytes: usize,
-    (glyphs, images, annotations): (bool, bool, bool),
-    suppressed_font: Option<&str>,
-    suppress_type3: bool,
-) -> Result<(u32, u32, Vec<u8>)> {
     let budget = page_renderer::PngRenderBudget {
         max_working_bytes,
         minimum_dpi: dpi,
@@ -779,9 +800,6 @@ fn render_luminance_mode(
     let mut renderer = PageRenderer::new(options);
     if !glyphs {
         renderer = renderer.without_text_ink();
-        if suppress_type3 {
-            renderer = renderer.without_type3_ink();
-        }
     }
     if let Some(font) = suppressed_font {
         renderer = renderer.without_font_ink(font);

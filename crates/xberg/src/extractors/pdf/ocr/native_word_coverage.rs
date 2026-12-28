@@ -67,6 +67,35 @@ struct NativeWordInk {
     line_index: usize,
 }
 
+enum WordInkRasters {
+    Weighted(xberg_native_pdf::rendering::TextInkRasters),
+    Margin(xberg_native_pdf::rendering::MarginTextInkMask),
+}
+
+impl WordInkRasters {
+    fn dimensions(&self) -> (u32, u32) {
+        match self {
+            Self::Weighted(rasters) => (rasters.width, rasters.height),
+            Self::Margin(mask) => (mask.width, mask.height),
+        }
+    }
+
+    fn visible(&self, placed: &LineBox, media: Rect, scale: f32) -> bool {
+        match self {
+            Self::Weighted(rasters) => glyph_ink_in(rasters, placed, media, scale),
+            Self::Margin(mask) => {
+                let width = mask.width as usize;
+                let (columns, mut rows) = pixel_window(mask.width, mask.height, placed, media, scale);
+                !columns.is_empty()
+                    && rows.any(|row| {
+                        let at = row * width;
+                        mask.changed[at + columns.start..at + columns.end].contains(&1)
+                    })
+            }
+        }
+    }
+}
+
 /// The painted native words of a page with their glyph ink and final-render visibility. ~keep
 fn native_word_ink(
     pdf: &PdfDocument,
@@ -122,27 +151,33 @@ fn native_word_ink(
         return None;
     }
     let rasters = if margin_proof {
-        xberg_native_pdf::rendering::render_margin_text_ink_rasters(
-            pdf,
-            page_index,
-            INK_PROOF_DPI,
-            max_working_bytes,
-            cancelled,
+        WordInkRasters::Margin(
+            xberg_native_pdf::rendering::render_margin_text_ink_rasters(
+                pdf,
+                page_index,
+                INK_PROOF_DPI,
+                max_working_bytes,
+                cancelled,
+            )
+            .ok()??,
         )
     } else {
-        xberg_native_pdf::rendering::render_text_ink_rasters(
-            pdf,
-            page_index,
-            INK_PROOF_DPI,
-            max_working_bytes,
-            cancelled,
+        WordInkRasters::Weighted(
+            xberg_native_pdf::rendering::render_text_ink_rasters(
+                pdf,
+                page_index,
+                INK_PROOF_DPI,
+                max_working_bytes,
+                cancelled,
+            )
+            .ok()??,
         )
-    }
-    .ok()??;
+    };
     let scale = INK_PROOF_DPI as f32 / 72.0;
+    let (width, height) = rasters.dimensions();
     if margin_proof
         && words.iter().any(|(_, _, placed)| {
-            let (columns, rows) = pixel_window(&rasters, placed, media, scale);
+            let (columns, rows) = pixel_window(width, height, placed, media, scale);
             columns.is_empty() || rows.is_empty()
         })
     {
@@ -154,11 +189,7 @@ fn native_word_ink(
             .map(|(line_index, text, placed)| {
                 let weight = text.chars().filter(|c| c.is_alphanumeric()).count()
                     + text.matches(super::super::unmapped_glyphs::is_lost_glyph).count();
-                let visible = if margin_proof {
-                    glyph_difference_in(&rasters, &placed, media, scale, 1)
-                } else {
-                    glyph_ink_in(&rasters, &placed, media, scale)
-                };
+                let visible = rasters.visible(&placed, media, scale);
                 NativeWordInk {
                     placed,
                     weight,
@@ -754,12 +785,13 @@ fn native_word_glues_separate_cells(native: &[(String, LineBox)], read: &[(Strin
 }
 
 fn pixel_window(
-    rasters: &xberg_native_pdf::rendering::TextInkRasters,
+    width: u32,
+    height: u32,
     placed: &LineBox,
     media: Rect,
     scale: f32,
 ) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
-    let (width, height) = (rasters.width as usize, rasters.height as usize);
+    let (width, height) = (width as usize, height as usize);
     let columns = (placed.left * scale).floor().max(0.0) as usize..((placed.right * scale).ceil() as usize).min(width);
     let rows = ((media.height - placed.bottom) * scale).floor().max(0.0) as usize
         ..(((media.height - placed.top) * scale).ceil() as usize).min(height);
@@ -774,25 +806,15 @@ pub(super) fn glyph_ink_in(
     media: Rect,
     scale: f32,
 ) -> bool {
-    glyph_difference_in(rasters, placed, media, scale, MIN_VISIBLE_CONTRAST)
-}
-
-fn glyph_difference_in(
-    rasters: &xberg_native_pdf::rendering::TextInkRasters,
-    placed: &LineBox,
-    media: Rect,
-    scale: f32,
-    minimum: u8,
-) -> bool {
     let width = rasters.width as usize;
-    let (columns, rows) = pixel_window(rasters, placed, media, scale);
+    let (columns, rows) = pixel_window(rasters.width, rasters.height, placed, media, scale);
     !columns.is_empty()
         && rows.clone().any(|row| {
             let at = row * width;
             rasters.drawn[at + columns.start..at + columns.end]
                 .iter()
                 .zip(&rasters.without_glyphs[at + columns.start..at + columns.end])
-                .any(|(drawn, bare)| drawn.abs_diff(*bare) >= minimum)
+                .any(|(drawn, bare)| drawn.abs_diff(*bare) >= MIN_VISIBLE_CONTRAST)
         })
 }
 
@@ -942,7 +964,7 @@ fn ground_spread(
     scale: f32,
 ) -> Option<u8> {
     let width = rasters.width as usize;
-    let (columns, rows) = pixel_window(rasters, placed, media, scale);
+    let (columns, rows) = pixel_window(rasters.width, rasters.height, placed, media, scale);
     if columns.is_empty() || rows.is_empty() {
         return None;
     }

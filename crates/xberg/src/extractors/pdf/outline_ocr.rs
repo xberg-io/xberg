@@ -93,15 +93,17 @@ pub(super) fn candidates(
         if !automatic {
             continue;
         }
+        // The visibility proof applies on both sides of the thin-layer limit.
+        // Otherwise a short mixed header/footer can restore its covered rows.
+        if text_only_in_margins
+            && drawn
+            && let Some(visible) = visible_margin_lines(doc, index, config, page_text)
+        {
+            pages.margin_only.push(page);
+            pages.visible_margin_layers.insert(page, visible);
+            continue;
+        }
         if nonspace > MAX_NATIVE_NONSPACE {
-            if text_only_in_margins
-                && drawn
-                && let Some(visible) = visible_margin_lines(doc, index, config, page_text)
-            {
-                pages.margin_only.push(page);
-                pages.visible_margin_layers.insert(page, visible);
-                continue;
-            }
             // A long layer may still not be the text of the page: when it paints nothing and the page is one
             // picture of prose, only the hidden-layer probe judges it. The band rule would keep its lines
             // beside the picture's words, so those pages never enter the margin-only list. A layer of only
@@ -257,23 +259,27 @@ fn visible_margin_lines(doc: &PdfDocument, index: usize, config: &ExtractionConf
     };
     let rows =
         super::ocr::native_margin_row_visibility(doc, index, super::ocr::preview_byte_limit(config), &cancelled)?;
-    let mut visibility = ahash::AHashMap::with_capacity(rows.len());
-    for (row, visible) in &rows {
-        if visibility.insert(row.trim(), *visible).is_some() {
-            return None;
-        }
-    }
+    visible_rows_in_source_order(&rows, page_text)
+}
 
+/// Bind visibility to the native extractor's authoritative row order. Repeated
+/// text is safe only when the complete ordered sequence agrees with the page.
+fn visible_rows_in_source_order(rows: &[(String, bool)], page_text: &str) -> Option<String> {
+    let mut source = page_text.lines().filter(|row| !row.trim().is_empty());
     let mut kept = Vec::new();
     let mut had_covered = false;
-    for row in page_text.lines().filter(|row| !row.trim().is_empty()) {
-        if visibility.remove(row.trim())? {
+    for (native, visible) in rows {
+        let row = source.next()?;
+        if row.trim() != native.trim() {
+            return None;
+        }
+        if *visible {
             kept.push(row);
         } else {
             had_covered = true;
         }
     }
-    (had_covered && !kept.is_empty() && visibility.is_empty()).then(|| kept.join("\n"))
+    (source.next().is_none() && had_covered && !kept.is_empty()).then(|| kept.join("\n"))
 }
 
 /// Rows of glyph-sized filled contours that lie on the page, regardless of where native glyphs stand:
@@ -1559,6 +1565,59 @@ mod tests {
         assert!(mixed.covered_layer.is_empty());
         assert_eq!(mixed.margin_only, vec![1]);
         assert_eq!(mixed.visible_margin_layers.get(&1).map(String::as_str), Some(footer));
+    }
+
+    #[test]
+    fn mixed_margin_visibility_is_preserved_at_the_thin_layer_boundary() {
+        for total in [199, 200, 201] {
+            let footer = "Visible footer";
+            let mut remaining = total - nonspace_count(footer);
+            let mut content = String::new();
+            let mut rows = Vec::new();
+            for y in [780, 765, 750, 735] {
+                let count = remaining.min(50);
+                if count == 0 {
+                    break;
+                }
+                let row = "x".repeat(count);
+                content.push_str(&text_at(y, &row));
+                rows.push(row);
+                remaining -= count;
+            }
+            assert_eq!(remaining, 0);
+            content.push_str("1 g 0 720 612 72 re f 0 g\n");
+            content.push_str(&stroked_letters(3, false));
+            content.push_str(&text_at(40, footer));
+            rows.push(footer.to_string());
+            let text = rows.join("\n");
+            assert_eq!(nonspace_count(&text), total);
+            let pages = pages_of(&page_with_content(&content), &text);
+            assert!(pages.covered_layer.is_empty(), "a visible footer remains at {total}");
+            assert_eq!(pages.margin_only, vec![1], "mixed layer at {total}");
+            assert_eq!(pages.visible_margin_layers.get(&1).map(String::as_str), Some(footer));
+        }
+    }
+
+    #[test]
+    fn repeated_margin_rows_keep_their_own_visibility_in_source_order() {
+        let repeated = "Repeated label";
+        let content = text_at(780, repeated)
+            + "1 g 0 720 612 72 re f 0 g\n"
+            + &stroked_letters(3, false)
+            + &text_at(40, repeated);
+        let text = format!("{repeated}\n{repeated}");
+        let doc = page_with_content(&content);
+        assert_eq!(
+            visible_margin_lines(&doc, 0, &ocr_config(), &text).as_deref(),
+            Some(repeated)
+        );
+        let pages = pages_of(&doc, &text);
+        assert_eq!(pages.margin_only, vec![1]);
+        assert_eq!(pages.visible_margin_layers.get(&1).map(String::as_str), Some(repeated));
+
+        let rows = vec![("First".to_string(), false), ("Second".to_string(), true)];
+        assert_eq!(visible_rows_in_source_order(&rows, "Second\nFirst"), None);
+        assert_eq!(visible_rows_in_source_order(&rows, "First\nSecond\nExtra"), None);
     }
 
     #[test]

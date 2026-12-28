@@ -108,21 +108,43 @@ fn margin_proof_separates_faint_text_and_a_gray_cover() {
     let faint = render_margin_text_ink_rasters(&faint, 0, 72, 1 << 26, || false)
         .unwrap()
         .unwrap();
-    let differences: Vec<_> = faint
-        .drawn
-        .iter()
-        .zip(&faint.without_glyphs)
-        .map(|(a, b)| a.abs_diff(*b))
-        .collect();
-    assert!(differences.iter().any(|&delta| delta > 0));
-    assert!(differences.iter().all(|&delta| delta < 51));
+    assert!(faint.changed.contains(&1));
 
     let covered = text_pdf("0 g BT /F1 60 Tf 20 80 Td (HHH) Tj ET 0.5 g 0 0 200 200 re f");
     let covered = render_margin_text_ink_rasters(&covered, 0, 72, 1 << 26, || false)
         .unwrap()
         .unwrap();
-    assert_eq!(covered.drawn, covered.without_glyphs, "the gray cover is not glyph ink");
-    assert!(covered.without_glyphs.iter().any(|&pixel| pixel < 255));
+    assert!(
+        covered.changed.iter().all(|&pixel| pixel == 0),
+        "the gray cover is not glyph ink"
+    );
+}
+
+#[test]
+fn margin_proof_detects_different_colors_with_equal_luminance() {
+    let red = [244, 0, 0, 255];
+    let purple = [168, 0, 216, 255];
+    assert_eq!(
+        super::text_contrast_probe::luminance(&red),
+        super::text_contrast_probe::luminance(&purple)
+    );
+    let document = text_pdf(
+        "0.6588235294 0 0.8470588235 rg 0 0 200 200 re f \
+         0.9568627451 0 0 rg BT /F1 60 Tf 20 80 Td (HHH) Tj ET",
+    );
+    let mask = render_margin_text_ink_rasters(&document, 0, 72, 1 << 26, || false)
+        .unwrap()
+        .unwrap();
+    assert!(mask.changed.iter().filter(|&&pixel| pixel == 1).count() > 100);
+    let gray = render_text_ink_rasters(&document, 0, 72, 1 << 26, || false)
+        .unwrap()
+        .unwrap();
+    assert!(
+        gray.drawn
+            .iter()
+            .zip(&gray.without_glyphs)
+            .all(|(a, b)| a.abs_diff(*b) < 51)
+    );
 }
 
 #[test]
@@ -135,8 +157,7 @@ fn margin_proof_removes_type3_glyphs_but_preserves_their_cover() {
     let visible = render_margin_text_ink_rasters(&visible, 0, 72, 1 << 26, || false)
         .unwrap()
         .unwrap();
-    assert!(dark(&visible.drawn) > 100);
-    assert_eq!(dark(&visible.without_glyphs), 0);
+    assert!(visible.changed.iter().filter(|&&pixel| pixel == 1).count() > 100);
 
     let covered = pdf(
         "BT /F1 60 Tf 20 80 Td (aaa) Tj ET 0.5 g 0 0 200 200 re f",
@@ -146,7 +167,7 @@ fn margin_proof_removes_type3_glyphs_but_preserves_their_cover() {
     let covered = render_margin_text_ink_rasters(&covered, 0, 72, 1 << 26, || false)
         .unwrap()
         .unwrap();
-    assert_eq!(covered.drawn, covered.without_glyphs);
+    assert!(covered.changed.iter().all(|&pixel| pixel == 0));
 }
 
 #[test]

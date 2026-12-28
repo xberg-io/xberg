@@ -4204,6 +4204,7 @@ pub(super) fn accepted_ocr_page_replacements(
         thresholds,
         judge_marked_page,
         |_| false,
+        |_| false,
     )
 }
 
@@ -4218,6 +4219,7 @@ pub(super) fn accepted_ocr_page_replacements_with_covered(
     thresholds: &OcrQualityThresholds,
     judge_marked_page: impl Fn(u32) -> bool,
     mut covered_native_page: impl FnMut(u32) -> bool,
+    defer_visible_margin_retention: impl Fn(u32) -> bool,
 ) -> ahash::AHashMap<u32, String> {
     let mut page_counts = std::collections::HashMap::new();
     for boundary in boundaries {
@@ -4280,6 +4282,9 @@ pub(super) fn accepted_ocr_page_replacements_with_covered(
                     "rejecting mixed OCR page whose OCR output is blank; keeping native text for this page"
                 );
                 return false;
+            }
+            if defer_visible_margin_retention(**page) {
+                return true;
             }
             let native_page = &native_text[byte_start..byte_end];
             let loss = destructive_ocr_information_loss(native_page, text, thresholds, judge_marked_page(**page));
