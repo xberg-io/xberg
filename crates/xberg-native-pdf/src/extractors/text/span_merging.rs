@@ -16,6 +16,10 @@ use crate::text::complex_script_detector::is_han_or_kana;
 mod ink_rows;
 mod tally;
 
+/// The overlap, in em, under which a "1" that follows a "1" in one font is the same number. Arial and Times pull
+/// the pair together by up to 0.074 em.
+const MAX_ONE_ONE_OVERLAP_EM: f32 = 0.1;
+
 /// The measured seam between two adjacent spans.
 #[derive(Clone, Copy)]
 struct PairGap {
@@ -382,6 +386,27 @@ impl<'doc> TextExtractor<'doc> {
                 && span.bbox.x > current.bbox.x + current.bbox.width * 0.5
                 && current.text.chars().next_back().is_some_and(char::is_alphanumeric)
                 && span.text.chars().next().is_some_and(char::is_alphanumeric);
+            // Some fonts pull the second "1" of "11" closer, and a producer such as Chrome or Edge then starts a new
+            // run there. A raised "1" is a footnote mark, and OCR-layer boxes say nothing about kerning. ~keep
+            let kerned_ones = same_line
+                && is_same_font
+                && same_mcid
+                && current.text.ends_with('1')
+                && span.text.starts_with('1')
+                && gap < self.merging_config.severe_overlap_threshold_pt
+                && gap > -(font_size_ref * MAX_ONE_ONE_OVERLAP_EM)
+                && y_diff < font_size_ref * 0.04
+                && current.text_rise == span.text_rise
+                && !(preceding_is_ocr_layer && span_is_ocr_layer)
+                && !current.is_monospace
+                && !span.is_monospace
+                && current.artifact_type == span.artifact_type
+                && self
+                    .fonts
+                    .get(current.font_name.as_str())
+                    .is_some_and(|f| f.has_explicit_widths() || f.has_standard_font_metrics())
+                && !ink_rows.has_script_in_gap(&current.bbox, &span.bbox)
+                && span.bbox.x > current.bbox.x + current.bbox.width * 0.5;
             let should_merge = (same_line
                 && is_same_font
                 && same_mcid
@@ -389,6 +414,7 @@ impl<'doc> TextExtractor<'doc> {
                 && !large_gap_indicates_column
                 && !ink_rows.has_script_in_gap(&current.bbox, &span.bbox))
                 || kerned_continuation
+                || kerned_ones
                 || (same_line && has_split_boundary && same_mcid)
                 || (cross_font_word_glue && same_mcid)
                 || (small_caps_glue && same_mcid);
