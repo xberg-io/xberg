@@ -55,7 +55,11 @@ async fn read_bytes(
         security_limits,
         ..Default::default()
     };
-    let output = xberg::extract(ExtractInput::from_bytes(bytes, "application/pdf", None), &config)
+    read_with(bytes, &config).await
+}
+
+async fn read_with(bytes: Vec<u8>, config: &ExtractionConfig) -> xberg::ExtractedDocument {
+    let output = xberg::extract(ExtractInput::from_bytes(bytes, "application/pdf", None), config)
         .await
         .expect("extract the scan");
     assert!(output.errors.is_empty(), "{:?}", output.errors);
@@ -159,14 +163,19 @@ async fn a_page_with_a_short_junk_layer_is_read_without_a_share_of_the_ceiling()
     for &row in &rows[1..] {
         scan[row + 1..row + ROW.len() - 1].fill(b' ');
     }
-    let document = read_bytes(
-        scan,
-        Some(xberg::extractors::security::SecurityLimits {
+    let config = ExtractionConfig {
+        use_cache: false,
+        ocr: Some(OcrConfig::default()),
+        security_limits: Some(xberg::extractors::security::SecurityLimits {
             max_iterations: PER_PAGE_ONE_SCAN_AND_A_BIT,
             ..Default::default()
         }),
-    )
-    .await;
+        // The first page is read after the other six are probed. A debug build uses more than half of the default
+        // time limit by then, and the page would keep its layer for that reason. ~keep
+        extraction_timeout_secs: 0,
+        ..Default::default()
+    };
+    let document = read_with(scan, &config).await;
     for word in SEVEN_PAGE_WORDS {
         assert!(
             document.content.contains(word),
