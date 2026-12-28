@@ -465,7 +465,7 @@ fn strip_lost_glyphs_and_select_tables(
     )]
     config: &ExtractionConfig,
 ) {
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     if let Some(document) = state.native_document.as_mut() {
         table_read_repair::repair_tables_from_reads(&mut state.tables, &mut document.tables, &state.routing);
     } else {
@@ -829,23 +829,30 @@ fn attach_unrepresented_content(
     let table_source = |_: &crate::types::Table| ElementSource::Native;
     // Before the injection, which appends at the end and leaves the read's lines of the table in place. ~keep
     #[cfg(feature = "ocr-pipeline")]
+    let rejected = |page: u32| rejected_text_layer_pages.contains(&page);
+    #[cfg(feature = "ocr-pipeline")]
+    let handles_rejected = match selected.origin {
+        PdfDocumentOrigin::Mixed => routing.results_map.is_some(),
+        PdfDocumentOrigin::Ocr => !ocr_tables.every_table,
+        PdfDocumentOrigin::Native => false,
+    };
+    #[cfg(feature = "ocr-pipeline")]
     let mut withheld = match selected.origin {
         PdfDocumentOrigin::Mixed => match routing.results_map.as_ref() {
-            Some(read_pages) => super::read_page_tables::print_tables_of_read_pages(doc, &|page| {
-                !rejected_text_layer_pages.contains(&page)
-                    && read_pages.get(&page).is_some_and(|text| !text.trim().is_empty())
-            }),
+            Some(read_pages) => super::read_page_tables::print_tables_of_read_pages(
+                doc,
+                &|page| read_pages.get(&page).is_some_and(|text| !text.trim().is_empty()),
+                &rejected,
+            ),
             None => ahash::AHashSet::new(),
         },
         PdfDocumentOrigin::Ocr if !ocr_tables.every_table => {
-            super::read_page_tables::print_tables_of_read_pages(doc, &|page| {
-                page > 0 && !rejected_text_layer_pages.contains(&page)
-            })
+            super::read_page_tables::print_tables_of_read_pages(doc, &|page| page > 0, &rejected)
         }
         PdfDocumentOrigin::Ocr | PdfDocumentOrigin::Native => ahash::AHashSet::new(),
     };
     #[cfg(feature = "ocr-pipeline")]
-    {
+    if !handles_rejected {
         let read_page = |page: u32| match selected.origin {
             PdfDocumentOrigin::Mixed => routing
                 .results_map

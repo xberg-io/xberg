@@ -624,7 +624,7 @@ where
         .map_err(crate::core::runtime::join_error)?
 }
 
-#[cfg(all(feature = "pdf", any(not(feature = "tokio-runtime"), target_arch = "wasm32")))]
+#[cfg(all(feature = "pdf", not(async_native)))]
 async fn spawn_pdf_blocking<F, T>(work: F) -> Result<T>
 where
     F: FnOnce() -> Result<T>,
@@ -721,7 +721,7 @@ where
     }
 }
 
-#[cfg(all(feature = "pdf", any(not(feature = "tokio-runtime"), target_arch = "wasm32")))]
+#[cfg(all(feature = "pdf", not(async_native)))]
 #[cfg_attr(not(feature = "ocr-pipeline"), allow(dead_code))]
 pub(crate) async fn spawn_pdf_blocking_until_stopped<F, T>(
     token: Option<&crate::cancellation::CancellationToken>,
@@ -1678,7 +1678,11 @@ type OcrLayoutGateDecisions = (Option<Vec<u32>>, Option<Vec<String>>);
 /// Reuse is therefore allowed only when every page ran the model and no page
 /// has an effective `/Rotate`; otherwise OCR reruns layout with normalized
 /// rasters. ~keep
-#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "ocr-pipeline"))]
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "ocr-pipeline"
+))]
 fn markdown_layout_reusable_for_ocr(
     decisions: Option<&[crate::pdf::layout_gate::PageGateDecision]>,
     page_rotations: &[u32],
@@ -1694,7 +1698,11 @@ fn markdown_layout_reusable_for_ocr(
 /// recognition maps them against the MediaBox (`page_box_pt`). Its layout hints are in the
 /// displayed frame too (`displayed_page_dimensions`), so region VLM would match a region against
 /// native text in the unrotated one.
-#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "ocr-pipeline"))]
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "ocr-pipeline"
+))]
 fn markdown_layout_page_usable_for_native(rotation: u32) -> bool {
     rotation.is_multiple_of(360)
 }
@@ -1778,7 +1786,11 @@ struct PageOcrLayoutContext<'a> {
 
 /// What the layout pass ahead of OCR found. A field that is `None` leaves the caller's value as it
 /// was.
-#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "ocr-pipeline"))]
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "ocr-pipeline"
+))]
 #[derive(Default)]
 struct OcrLayoutPass {
     layout: Option<(
@@ -1796,7 +1808,11 @@ struct OcrLayoutPass {
 }
 
 /// Run layout detection for OCR. A failure is logged and reported as a warning.
-#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "ocr-pipeline"))]
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "ocr-pipeline"
+))]
 async fn run_layout_pass_for_ocr(
     content: &bytes::Bytes,
     config: &ExtractionConfig,
@@ -3962,7 +3978,7 @@ fn attach_ocr_text_page_marks(doc: &mut InternalDocument, ocr_text_pages: Vec<u3
 }
 
 #[cfg(feature = "ocr-pipeline")]
-fn automatic_unmapped_text_hints(metadata: &crate::pdf::metadata::PdfExtractionMetadata) -> Option<ocr::PageOcrHints> {
+fn unmapped_text_hints(metadata: &crate::pdf::metadata::PdfExtractionMetadata) -> Option<ocr::PageOcrHints> {
     let pages = metadata.pdf_specific.fabricated_text_pages.as_ref()?;
     (!pages.is_empty()).then(|| ocr::PageOcrHints {
         source_dpi: None,
@@ -3993,7 +4009,7 @@ fn whole_document_ocr_hints(
         layers.entry(page).or_insert(layer);
     }
     let layers = (!layers.is_empty()).then(|| std::sync::Arc::new(layers));
-    let mut hints = automatic_unmapped_text_hints(metadata);
+    let mut hints = unmapped_text_hints(metadata);
     if !band_kept.is_empty() {
         hints.get_or_insert_with(Default::default).band_kept = band_kept.to_vec();
     }
@@ -4080,17 +4096,26 @@ fn layout_rasters_read_after_routing(config: &ExtractionConfig) -> bool {
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 use unreadable_script::{dropped_script_warnings, every_page_dropped_script, pages_that_dropped_script};
 
-#[cfg(all(feature = "ocr-pipeline", not(all(feature = "ocr", not(target_arch = "wasm32")))))]
+#[cfg(all(
+    feature = "ocr-pipeline",
+    not(all(feature = "ocr", not(target_arch = "wasm32")))
+))]
 fn every_page_dropped_script(_: &[u32], _: &str, _: Option<&[crate::types::PageBoundary]>, _: &[String]) -> bool {
     false
 }
 
-#[cfg(all(feature = "ocr-pipeline", not(all(feature = "ocr", not(target_arch = "wasm32")))))]
+#[cfg(all(
+    feature = "ocr-pipeline",
+    not(all(feature = "ocr", not(target_arch = "wasm32")))
+))]
 fn pages_that_dropped_script(_: &[u32], _: &str, _: Option<&[crate::types::PageBoundary]>, _: &[String]) -> Vec<u32> {
     Vec::new()
 }
 
-#[cfg(all(feature = "ocr-pipeline", not(all(feature = "ocr", not(target_arch = "wasm32")))))]
+#[cfg(all(
+    feature = "ocr-pipeline",
+    not(all(feature = "ocr", not(target_arch = "wasm32")))
+))]
 fn dropped_script_warnings(
     _: &[u32],
     _: &str,
