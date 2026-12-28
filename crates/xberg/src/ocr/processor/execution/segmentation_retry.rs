@@ -512,21 +512,25 @@ fn text_holds_every_word(text: &str, other: &str) -> bool {
         .all(|(word, count)| held.get(word).is_some_and(|held| held >= count))
 }
 
-/// The words of `text` and how often each occurs, in lower case. A token with a digit counts whole,
-/// with its sign and decimal separator; any other token counts as its runs of letters. A single
-/// character counts. ~keep
+/// A token with a digit counts whole, with its sign and decimal separator; any
+/// other token counts as its runs of letters. Compare in lowercase, including
+/// single characters.
+fn word_keys(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split_whitespace().flat_map(|token| {
+        let numeric = token.chars().any(char::is_numeric);
+        let numeric_key = numeric.then(|| number_key(token));
+        let words = token
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(move |word| !numeric && !word.is_empty())
+            .map(str::to_lowercase);
+        numeric_key.into_iter().chain(words)
+    })
+}
+
 fn word_counts(text: &str) -> HashMap<String, usize> {
     let mut counts = HashMap::new();
-    for token in text.split_whitespace() {
-        if token.chars().any(char::is_numeric) {
-            *counts.entry(number_key(token)).or_default() += 1;
-            continue;
-        }
-        for word in token.split(|c: char| !c.is_alphanumeric()) {
-            if !word.is_empty() {
-                *counts.entry(word.to_lowercase()).or_default() += 1;
-            }
-        }
+    for word in word_keys(text) {
+        *counts.entry(word).or_default() += 1;
     }
     counts
 }
@@ -718,9 +722,10 @@ fn in_reading_order(assigned: &[(usize, WordReading)]) -> Vec<WordReading> {
     pieces.into_iter().flat_map(|(_, _, words)| words).collect()
 }
 
-/// Whether the first-read lines of a place, with the words that `reflow_place` gave them, still hold
-/// every word the first read holds there. A second-read word that fits no first-read line is not
-/// placed, so a place whose own words were dropped keeps the first read instead of the whole page.
+/// Require every first-read word and preserve the body words' order within this
+/// place. Other places (including independent second-only rows) stay eligible.
+/// A detached list marker may deliberately move to the front of its item; it
+/// still has to survive the occurrence check.
 fn reflow_holds_first_words(place: &Place, first: &[Line], reflowed: &HashMap<[u32; 4], Vec<WordReading>>) -> bool {
     let first_text = place
         .first
@@ -736,7 +741,17 @@ fn reflow_holds_first_words(place: &Place, first: &[Line], reflowed: &HashMap<[u
         .map(|word| word.text.as_str())
         .collect::<Vec<_>>()
         .join(" ");
-    text_holds_every_word(&reflowed_text, &first_text)
+    if !text_holds_every_word(&reflowed_text, &first_text) {
+        return false;
+    }
+    let mut reflowed_words = word_keys(&reflowed_text);
+    place
+        .first
+        .iter()
+        .map(|&id| &first[id])
+        .filter(|line| !is_detached_marker_line(line))
+        .flat_map(|line| word_keys(&line.text))
+        .all(|word| reflowed_words.by_ref().any(|candidate| candidate == word))
 }
 
 /// Merges the two hOCR reads of one page place by place, or `None` when the first read stays: no
@@ -1123,6 +1138,59 @@ mod tests {
         assert_eq!(text, "charlie delta");
         assert_eq!(lines.len(), 2, "the summaries list every line of the read");
         assert_eq!(lines[0].text, "alpha bravo");
+    }
+
+    #[test]
+    fn audit_4683_weak_implicit_scan_is_eligible_for_the_automatic_read() {
+        let config = TesseractConfig {
+            psm: SPARSE_SEGMENTATION_PSM,
+            automatic_segmentation_retry: true,
+            output_format: "text".to_owned(),
+            ..Default::default()
+        };
+        let first = "The clerk counted the wooden boxes before the rest of the crew carried                      the boxes to the warehouse on the other side of the river.";
+        assert!(applies(&config));
+        assert!(first_read_is_poor(first, 35));
+        assert!(!applies(&TesseractConfig {
+            automatic_segmentation_retry: false,
+            ..config
+        }));
+    }
+
+    #[test]
+    fn audit_4683_automatic_merge_preserves_the_order_of_first_read_words() {
+        let first_lines = [
+            ([10, 10, 310, 40], 35, "alpha bravo charlie"),
+            ([10, 90, 310, 120], 35, "the parcel stays here"),
+        ];
+        let second_lines = [
+            ([10, 10, 410, 40], 95, "bravo alpha charlie delta"),
+            ([10, 90, 310, 120], 90, "the parcel stays here"),
+            ([10, 190, 310, 220], 90, "the depot closes"),
+        ];
+        let first_text = text_of(&first_lines);
+        let merged = merge_reads(&hocr(&first_lines), &hocr(&second_lines), None, 0, &first_text)
+            .expect("the independent second-only row should still be added");
+
+        assert!(text_holds_every_word(&merged.text, &first_text));
+        assert!(merged.text.contains("the depot closes"));
+        let mut ordered_words = merged.text.split_whitespace();
+        let in_order = first_text
+            .split_whitespace()
+            .all(|word| ordered_words.by_ref().any(|after| after == word));
+        assert!(in_order, "the merged page kept the first-read words but reordered them");
+    }
+
+    #[test]
+    fn audit_4683_ordered_reflow_keeps_repeated_words_and_adds_new_words() {
+        let first = hocr(&[([10, 10, 310, 40], 35, "alpha bravo alpha")]);
+        let second = hocr(&[
+            ([10, 10, 310, 40], 95, "alpha bravo alpha delta"),
+            ([410, 10, 710, 40], 95, "another column"),
+        ]);
+        let merged = merge_reads(&first, &second, None, 0, "alpha bravo alpha")
+            .expect("ordered reflow and a separate column are eligible");
+        assert_eq!(merged.text, "alpha bravo alpha delta\n\nanother column");
     }
 
     #[test]
