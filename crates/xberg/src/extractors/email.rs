@@ -782,7 +782,10 @@ pub(crate) async fn extract_indexed_attachment_children(
 ) -> (Vec<(usize, ArchiveEntry)>, Vec<ProcessingWarning>) {
     let (children, warnings) = extract_inlinable_attachments(attachments, child_config).await;
     (
-        children.into_iter().map(|child| (child.source_index, child.entry)).collect(),
+        children
+            .into_iter()
+            .map(|child| (child.source_index, child.entry))
+            .collect(),
         warnings,
     )
 }
