@@ -30,6 +30,11 @@ const LINE_ON_ALL_PAGES: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_48
 const RUNNING_LINE: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/running_line_of_typed_pages.pdf");
 /// A typed page, a page of drawn letters over covered typed lines, and the drawn letters of `TABLE`.
 const COVERED: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/covered_beside_added.pdf");
+/// A typed page, a picture of prose painted over a typed header and foot, and the drawn letters of `TABLE`.
+const PICTURE_OVER_TEXT: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/picture_over_text_beside_added.pdf");
+/// The typed pages of `TABLE`, a page of drawn letters with a typed table under a white box, and the drawn letters of
+/// `TABLE`.
+const COVERED_TABLE: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/covered_table_beside_added.pdf");
 /// Typed pages with a table on pages 1 and 4, and the drawn letters of `TABLE` on page 2.
 const TABLES_AROUND: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/tables_around.pdf");
 const LONG: &str =
@@ -178,6 +183,46 @@ async fn a_covered_line_does_not_print_when_another_page_is_added() {
         }
         assert!(!read[1].contains("Withdrawn"), "{output_format:?}: {}", read[1]);
         assert!(read[2].contains("Quarterly bulletin"), "{output_format:?}: {}", read[2]);
+    }
+}
+
+/// Typed text that a picture of the whole page covers does not print beside an added page. The picture is read.
+#[tokio::test]
+async fn text_under_a_picture_of_the_page_does_not_print_when_another_page_is_added() {
+    for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let read = pages(PICTURE_OVER_TEXT, output_format.clone(), true).await;
+        assert_eq!(read.len(), 3, "{output_format:?}");
+        assert!(!read[1].contains("Withdrawn"), "{output_format:?}: {}", read[1]);
+        assert!(read[1].contains("lantern"), "{output_format:?}: {}", read[1]);
+        assert!(read[2].contains("pump house"), "{output_format:?}: {}", read[2]);
+    }
+}
+
+/// A typed table under a white box does not print when its page and an added page are read. The read of the covered page
+/// is not the read of an added page, so the typed pages print their structure.
+#[tokio::test]
+async fn a_covered_table_does_not_print_beside_an_added_page() {
+    for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let read = pages(COVERED_TABLE, output_format.clone(), true).await;
+        for page in &read[TYPED_PAGES..] {
+            assert!(page.contains("pump house"), "{output_format:?}: {page}");
+            assert_eq!(
+                page.matches("Quarterly bulletin").count(),
+                1,
+                "{output_format:?}: {page}"
+            );
+        }
+        for covered in ["731", "864", "408", "297", "615"] {
+            assert!(
+                read.iter().all(|page| !page.contains(covered)),
+                "{output_format:?}: {covered}: {read:?}"
+            );
+        }
+        if output_format == OutputFormat::Markdown {
+            let is_row =
+                |line: &&str| line.starts_with('|') && ["Valve", "316", "9,635"].iter().all(|cell| line.contains(cell));
+            assert_eq!(read[2].lines().filter(is_row).count(), 1, "{}", read[2]);
+        }
     }
 }
 

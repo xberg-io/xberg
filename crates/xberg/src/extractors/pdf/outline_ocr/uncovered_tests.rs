@@ -614,6 +614,44 @@ fn a_page_with_a_covered_layer_goes_to_no_other_list() {
     }
 }
 
+/// The pages with a covered layer and the added pages that the extraction of `pdf` finds.
+fn covered_and_added(pdf: &[u8]) -> (Vec<u32>, Vec<u32>) {
+    let mut doc = crate::pdf::native::NativeDocument::open_bytes(pdf).unwrap();
+    let extraction = crate::extractors::pdf::extraction::extract_all_from_native_document(
+        &mut doc,
+        &ocr_config(),
+        &[],
+        false,
+        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        &mut Default::default(),
+        #[cfg(feature = "layout-detection")]
+        crate::extractors::pdf::extraction::NativeLayoutInput {
+            hints: None,
+            images: None,
+            results: None,
+            acceleration: None,
+            region_text: None,
+        },
+    )
+    .unwrap();
+    let pages = extraction.outlined_ocr_pages;
+    (pages.covered_layer, pages.uncovered)
+}
+
+/// The drawn letters of page 9 stand over a typed table that a white box covers, and those of page 10 over no table.
+#[test]
+fn a_page_with_a_covered_table_is_no_added_page() {
+    let pdf = include_bytes!("../../../../tests/fixtures/ocr/mixed_structure_4836/covered_table_beside_added.pdf");
+    assert_eq!(covered_and_added(pdf), (vec![9], vec![10]));
+}
+
+/// The picture of page 2 is painted over the typed text of the page, and page 3 holds drawn letters.
+#[test]
+fn a_page_whose_text_lies_under_its_picture_is_no_added_page() {
+    let pdf = include_bytes!("../../../../tests/fixtures/ocr/mixed_structure_4836/picture_over_text_beside_added.pdf");
+    assert_eq!(covered_and_added(pdf), (vec![2], vec![3]));
+}
+
 #[test]
 fn every_outlined_page_of_a_long_document_is_sent() {
     let pages = candidates_of_pages(&vec![outlined_page(); 40], &ocr_config());

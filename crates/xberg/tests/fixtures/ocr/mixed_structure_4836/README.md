@@ -5,6 +5,8 @@ Synthetic documents of eight typed pages and a ninth page of large drawn letters
 - `table.pdf`: 12 English words a page, so less than 70 %, and a ruled typed table on page 3.
 - `small_letters.pdf`: as `table.pdf`, with drawn letters that the check of the page operators finds without a render.
 - `both_checks.pdf`: as `small_letters.pdf`, with the large drawn letters of `table.pdf` on a tenth page.
+- `picture_over_text_beside_added.pdf`: a typed page, a picture of prose that covers a typed header and foot, and a page of large drawn letters.
+- `covered_table_beside_added.pdf`: the eight typed pages of `table.pdf`, a page of large drawn letters with a typed table under a white box, and a page of large drawn letters.
 - `repeated_hidden_line_3.pdf`: three pages of large drawn letters without typed text that shows. A small drawn line at the foot is the same on each page, and an invisible text layer holds only that line.
 - `repeated_hidden_line_6.pdf`: six such pages.
 - `repeated_long_hidden_line.pdf`: three such pages with a line of more than 80 letters and digits.

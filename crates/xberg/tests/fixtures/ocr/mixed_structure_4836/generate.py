@@ -43,6 +43,7 @@ WORDS = [
     "pepper",
 ]
 STOCK = [("Item", "Units", "Cost"), ("Pump", "482", "1,274"), ("Valve", "316", "9,635"), ("Gasket", "57", "2,018")]
+OLD_STOCK = [("A", "B", "C"), ("1", "731", "408"), ("2", "864", "297"), ("3", "95", "615")]
 LEFT, TOP, WIDTH, HEIGHT = 72, 440, 90, 24
 REPEATED = "Minutes of the harbour board 4,821"
 LONG = "Minutes of the harbour board and its working groups for moorings, dredging, storage and ferry services 4,821"
@@ -88,8 +89,8 @@ def write(path, contents):
     pathlib.Path(path).write_bytes(out)
 
 
-def table():
-    """A ruled typed table."""
+def table(stock=STOCK):
+    """A ruled typed table with the cells of `stock`."""
     ops = "0.8 w 0 G\n"
     for row in range(5):
         ops += f"{LEFT} {TOP - HEIGHT * row} m {LEFT + 3 * WIDTH} {TOP - HEIGHT * row} l S\n"
@@ -98,7 +99,7 @@ def table():
     return ops + g.typed(
         [
             (LEFT + 6 + WIDTH * column, TOP - 16 - HEIGHT * row, 10, cell)
-            for row, cells in enumerate(STOCK)
+            for row, cells in enumerate(stock)
             for column, cell in enumerate(cells)
         ]
     )
@@ -115,12 +116,12 @@ def page(number, count):
     return ops + g.typed([(300, 30, 10, str(number))])
 
 
-def drawn(number, size):
-    """Two typed lines and the page number over seven lines of drawn letters."""
+def drawn(number, size, more=(), step=70):
+    """Two typed lines and the page number over seven lines of drawn letters and the lines `more`."""
     lines = ["The pump house needs a valve", "Two bids came in on Friday", "Crews repaired 48 hydrants"]
     lines += ["Volunteers planted 315 trees", "The clerk moves in October", "The library lent 9,630 books"]
-    lines += ["The ferry sails from pier 12"]
-    ops = "".join(g.lettering(line, 72, 620 - 70 * row, size, "f") for row, line in enumerate(lines))
+    lines += ["The ferry sails from pier 12", *more]
+    ops = "".join(g.lettering(line, 72, 620 - step * row, size, "f") for row, line in enumerate(lines))
     return ops + g.typed(
         [(72, 730, 14, "Quarterly bulletin"), (72, 708, 10, "Issued by the clerk"), (300, 30, 10, str(number))]
     )
@@ -132,6 +133,16 @@ def covered(number):
     return g.typed(lines) + "1 1 1 rg 0 0 612 792 re f 0 0 0 rg\n" + drawn(number, 30)
 
 
+def covered_table(number):
+    """A typed table under a white box, and `drawn` with five more lines, some of them on the box.
+
+    The drawn letters outweigh the typed ones, so the check for unread text would add the page if it held no table.
+    """
+    more = ["The board meets on Monday", "Work starts in the spring", "The market opens at seven"]
+    more += ["Two pumps arrive in March", "The road is closed at noon"]
+    return table(OLD_STOCK) + "1 1 1 rg 60 330 300 120 re f 0 0 0 rg\n" + drawn(number, 34, more, 50)
+
+
 def drawn_with_hidden_line(number, hidden, size=12):
     """Five lines of large drawn letters over the small drawn line `hidden`, which the invisible text layer holds too."""
     lines = [" ".join(WORDS[(number * 6 + 3 * row + k) % 20] for k in range(3)) for row in range(5)]
@@ -139,21 +150,36 @@ def drawn_with_hidden_line(number, hidden, size=12):
     return ops + g.lettering(hidden, 72, 40, size, "f") + "3 Tr\n" + g.typed([(72, 40, size, hidden)])
 
 
-def scanned_with_hidden_line(number, hidden):
-    """A picture of 24 lines of prose over the small line `hidden`, which the invisible text layer holds too."""
-    ops = g.lettering(hidden, 62, 34, 8, "f")
+def picture_of_prose(number, ops, gray=False):
+    """The picture of a page that holds the drawing `ops` and 24 lines of prose, with 1 bit or 8 bits a pixel."""
     for row in range(24):
         words = " ".join(WORDS[(number * 7 + row * 5 + k * 3 + (row * k) % 4) % 20] for k in range(11))
         ops += g.lettering(words, 72, 674 - 17 * row - 88 * (row // 8), 11, "f")
     g.pdf("source.pdf", ops)
-    subprocess.run([PDFTOPPM, "-mono", "-r", "200", "-singlefile", "source.pdf", "page"], check=True)
-    _, size, bits = pathlib.Path("page.pbm").read_bytes().split(b"\n", 2)
-    data = zlib.compress(bits, 9)
-    scan = (
-        b"<< /Type /XObject /Subtype /Image /ColorSpace /DeviceGray /BitsPerComponent 1 /Decode [1 0] /Width %s "
-        b"/Height %s /Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream" % (*size.split(), len(data), data)
+    kind = ["-gray", "-r", "150"] if gray else ["-mono", "-r", "200"]
+    subprocess.run([PDFTOPPM, *kind, "-singlefile", "source.pdf", "page"], check=True)
+    _, size, samples = pathlib.Path("page.pgm" if gray else "page.pbm").read_bytes().split(b"\n", 2)
+    samples = samples.removeprefix(b"255\n") if gray else samples
+    data = zlib.compress(samples, 9)
+    depth = b"8" if gray else b"1 /Decode [1 0]"
+    return (
+        b"<< /Type /XObject /Subtype /Image /ColorSpace /DeviceGray /BitsPerComponent %s /Width %s "
+        b"/Height %s /Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream"
+        % (depth, *size.split(), len(data), data)
     )
+
+
+def scanned_with_hidden_line(number, hidden):
+    """A picture of 24 lines of prose over the small line `hidden`, which the invisible text layer holds too."""
+    scan = picture_of_prose(number, g.lettering(hidden, 62, 34, 8, "f"))
     return "q 612 0 0 792 0 0 cm /S Do Q\n3 Tr\n" + g.typed([(62, 34, 8, hidden)]), scan
+
+
+def typed_under_picture(number):
+    """A typed header and foot under a picture of prose that covers the page and has a new header in the same place."""
+    old = [(72, 746, 11, "Withdrawn header of the old page"), (72, 40, 11, "Withdrawn foot of the old page")]
+    scan = picture_of_prose(number, g.lettering("Harbour board bulletin", 72, 744, 14, "f"), gray=True)
+    return g.typed(old) + "q 612 0 0 792 0 0 cm /S Do Q\n", scan
 
 
 def typed_with_line(number):
@@ -174,6 +200,9 @@ if __name__ == "__main__":
     document("small_letters.pdf", 12, table_on=3, sizes=(30,))
     document("both_checks.pdf", 12, table_on=3, sizes=(30, 34))
     write("covered_beside_added.pdf", [page(1, 12), covered(2), drawn(3, 34)])
+    write("picture_over_text_beside_added.pdf", [page(1, 12), typed_under_picture(2), drawn(3, 34)])
+    typed = [page(number, 12) + (table() if number == 3 else "") for number in range(1, 9)]
+    write("covered_table_beside_added.pdf", [*typed, covered_table(9), drawn(10, 34)])
     around = [page(1, 12) + table(), drawn(2, 34), page(3, 12), page(4, 12) + table()]
     write("tables_around.pdf", around)
     write("repeated_hidden_line_3.pdf", [drawn_with_hidden_line(number, REPEATED) for number in range(3)])
