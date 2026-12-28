@@ -15,6 +15,7 @@ on:
       - "mise-tasks/**"
       - "pnpm-workspace.yaml"
       - "scripts/ci/wasm/**"
+      - "scripts/e2e/run-node-tests.sh"
       - "scripts/ci/install-system-deps/**"
       - ".github/actions/install-system-deps/**"
       - ".github/workflows/ci-e2e.yaml"
@@ -463,6 +464,7 @@ jobs:
           nohup bash -c 'while true; do { date -u +%FT%TZ; free -m; ps -eo pid,rss,etime,args --sort=-rss | head -8 | cut -c1-200; echo; } >> /tmp/kotlin-diag/sample.log; sleep 15; done' >/dev/null 2>&1 &
 
       - name: Run e2e tests
+        id: run-e2e
         if: matrix.lang != 'swift'
         run: |
           if [ "${{ matrix.lang }}" = "kotlin-android" ]; then
@@ -483,6 +485,58 @@ jobs:
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+          XBERG_NODE_BINDING_COVERAGE_DIR: ${{ matrix.lang == 'node' && format('{0}/node-binding-coverage', runner.temp) || '' }}
+
+      - name: Report Node binding E2E coverage
+        id: node-binding-coverage
+        if: >-
+          ${{ !cancelled() && matrix.lang == 'node' &&
+              (steps.run-e2e.outcome == 'success' || steps.run-e2e.outcome == 'failure') }}
+        shell: bash
+        working-directory: e2e/node
+        env:
+          NODE_E2E_OUTCOME: ${{ steps.run-e2e.outcome }}
+        run: |
+          reports="$RUNNER_TEMP/node-binding-coverage"
+          if [[ ! -s "$reports/coverage-summary.json" || ! -s "$reports/lcov.info" ]]; then
+            if [[ "$NODE_E2E_OUTCOME" == success ]]; then
+              echo "::error::Successful Node E2E run did not produce both binding coverage reports"
+              exit 1
+            fi
+            exit 0
+          fi
+          node --input-type=module - "$reports/coverage-summary.json" <<'NODE'
+          import fs from "node:fs";
+          import path from "node:path";
+
+          const { total, ...files } = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const binding = fs.realpathSync("../../crates/xberg-node");
+          const expected = fs.readdirSync(binding, { withFileTypes: true })
+            .filter(entry => entry.isFile() && /\.(?:cjs|js|mjs)$/.test(entry.name))
+            .map(entry => path.join(binding, entry.name));
+          const measured = new Set(Object.keys(files).map(file => fs.realpathSync(file)));
+          if (expected.length !== measured.size || !expected.every(file => measured.has(file))
+              || !(total.lines.total > 0) || !(total.lines.covered > 0)) {
+            throw new Error("Coverage must contain all and only the Node wrapper files, with executed lines");
+          }
+          const { lines } = total;
+          fs.appendFileSync(
+            process.env.GITHUB_STEP_SUMMARY,
+            `### Node binding E2E coverage\n\nWrapper line coverage: **${lines.pct}%** (${lines.covered}/${lines.total}).\n\n`
+              + `E2E outcome: ${process.env.NODE_E2E_OUTCOME}. Scope: JavaScript entry points and loaders in `
+              + "`crates/xberg-node` exercised by the generated E2E suite. Native N-API/Rust code and the "
+              + "later binding-test step are outside this measurement.\n",
+          );
+          NODE
+          echo "profile-present=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Node binding E2E coverage
+        if: ${{ !cancelled() && matrix.lang == 'node' && steps.node-binding-coverage.outputs.profile-present == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: node-binding-coverage
+          path: ${{ runner.temp }}/node-binding-coverage/lcov.info
+          if-no-files-found: error
 
       # Both use the binding the e2e task has just built. ~keep
       - name: Run Node binding tests
