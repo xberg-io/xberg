@@ -174,25 +174,12 @@ fn claim_lines(
 /// distinct rows. Two exact label words and the same number of values establish
 /// a row comparison. Missing or ambiguous reads supply no evidence.
 fn read_contradicts_table_numbers(table: &Table, elements: &[InternalElement]) -> bool {
-    // Keep labels from rows without values as well, so they participate in
-    // ambiguity checks even though they cannot establish a contradiction.
-    let labels_and_values: Vec<_> = table
+    let native: Vec<Vec<_>> = table
         .cells
         .iter()
-        .filter_map(|row| {
-            let tokens: Vec<_> = row.iter().flat_map(|cell| signed_alignment_tokens(cell)).collect();
-            let label_end = tokens.iter().rposition(|(token, _)| !is_number(token))? + 1;
-            if label_end < 2 {
-                return None;
-            }
-            let label = [tokens[label_end - 2].0.clone(), tokens[label_end - 1].0.clone()];
-            if !label.iter().all(|token| token.chars().any(char::is_alphabetic)) {
-                return None;
-            }
-            Some((label, tokens[label_end..].to_vec()))
-        })
+        .map(|row| row.iter().flat_map(|cell| signed_alignment_tokens(cell)).collect())
         .collect();
-    if labels_and_values.len() < 2 {
+    if native.len() < 2 {
         return false;
     }
 
@@ -224,14 +211,35 @@ fn read_contradicts_table_numbers(table: &Table, elements: &[InternalElement]) -
         .collect();
 
     let mut contradictions = 0;
-    for (label, values) in &labels_and_values {
-        if values.is_empty() || labels_and_values.iter().filter(|(other, _)| other == label).count() != 1 {
+    for row in &native {
+        let Some(last_label) = row.iter().rposition(|(token, _)| !is_number(token)) else {
+            continue;
+        };
+        let values = &row[last_label + 1..];
+        if last_label == 0 || values.is_empty() {
+            continue;
+        }
+        let label = [&row[last_label - 1].0, &row[last_label].0];
+        if !label.iter().all(|token| token.chars().any(char::is_alphabetic)) {
+            continue;
+        }
+        let matches_label = |words: &[(String, Option<bool>)]| &words[0].0 == label[0] && &words[1].0 == label[1];
+        // A label followed by a placeholder is still ambiguous, even though
+        // that row cannot provide a numeric comparison itself.
+        if native
+            .iter()
+            .flat_map(|row| row.windows(2))
+            .filter(|words| matches_label(words))
+            .take(2)
+            .count()
+            != 1
+        {
             continue;
         }
         let mut matches = read.iter().flat_map(|line| {
-            line.windows(2).enumerate().filter_map(move |(offset, words)| {
-                (words[0].0 == label[0] && words[1].0 == label[1]).then_some((line, offset))
-            })
+            line.windows(2)
+                .enumerate()
+                .filter_map(move |(offset, words)| matches_label(words).then_some((line, offset)))
         });
         let Some((line, offset)) = matches.next() else {
             continue;
@@ -1097,6 +1105,20 @@ mod tests {
             cells: vec![
                 vec!["blue crane".into(), "12".into()],
                 vec!["blue crane".into()],
+                vec!["red crane".into(), "13".into()],
+            ],
+            ..placed_table(400.0, 450.0, "")
+        };
+        let read = [line("blue crane 90", 430.0, 445.0), line("red crane 91", 415.0, 430.0)];
+        assert!(!super::read_contradicts_table_numbers(&table, &read));
+    }
+
+    #[test]
+    fn a_label_followed_by_a_placeholder_still_makes_the_label_ambiguous() {
+        let table = Table {
+            cells: vec![
+                vec!["blue crane".into(), "12".into()],
+                vec!["blue crane".into(), "N/A".into()],
                 vec!["red crane".into(), "13".into()],
             ],
             ..placed_table(400.0, 450.0, "")
