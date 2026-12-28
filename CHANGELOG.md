@@ -1628,6 +1628,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** a three-column page whose table spans cross the midpoint keeps column-aware reading order when its middle column lines share a left edge, so Federal Register pages no longer interleave their columns and merge footnotes (#5347).
 - **pdf:** a short line that mixes font sizes, such as a superscript beside its base, is not taken for a standalone title above a wider paragraph, so a lecture slide keeps `g1` and `h1` (#5335).
 - **pdf:** a descender from the line above no longer counts as ink inside a narrow word gap, so a figure label such as `IPv4 link local address` keeps its space between `link` and `local` (#5308).
+- **pdf,ocr:** a table read from a scanned page earlier in the document no longer comes after a native table of a later page in the public `tables` list in Markdown output (#5504).
 - **pdf:** removing a running header or footer no longer leaves its page number printed alone when the numbering restarts or an outline names the running title (#5343).
 - **pdf:** splitting a page number off a running line now keeps only the split lines and their marks for undo instead of copying every page, so peak memory on a long PDF returns near its level before #5144 (#5346).
 - **pdf,ocr:** a page with lost glyphs inside a noticeable share of its words routes to OCR even when the letters are not isolated or the whole word is gone (#5344).
