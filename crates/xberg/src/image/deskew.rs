@@ -67,6 +67,12 @@ where
     image
 }
 
+#[cfg(paddle_ocr)]
+pub(crate) enum PaddleDeskewFailure {
+    Budget,
+    Allocation(std::collections::TryReserveError),
+}
+
 /// Apply Paddle's deskew only when its scratch and output fit alongside the live rasters.
 #[cfg(paddle_ocr)]
 pub(crate) fn deskew_paddle_page(
@@ -74,7 +80,7 @@ pub(crate) fn deskew_paddle_page(
     image: std::sync::Arc<RgbImage>,
     retained_source_bytes: u64,
     limits: &crate::extractors::security::SecurityLimits,
-) -> (std::sync::Arc<RgbImage>, Option<std::collections::TryReserveError>) {
+) -> (std::sync::Arc<RgbImage>, Option<PaddleDeskewFailure>) {
     deskew_paddle_page_with_reservation(enabled, image, retained_source_bytes, limits, Vec::try_reserve_exact)
 }
 
@@ -85,22 +91,22 @@ fn deskew_paddle_page_with_reservation(
     retained_source_bytes: u64,
     limits: &crate::extractors::security::SecurityLimits,
     reserve: impl FnOnce(&mut Vec<(f32, f32)>, usize) -> Result<(), std::collections::TryReserveError>,
-) -> (std::sync::Arc<RgbImage>, Option<std::collections::TryReserveError>) {
+) -> (std::sync::Arc<RgbImage>, Option<PaddleDeskewFailure>) {
     if !enabled {
         return (image, None);
     }
     let (width, height) = image.dimensions();
     let source_bytes = u64::try_from(image.as_raw().len()).unwrap_or(u64::MAX);
     let Some(live_bytes) = source_bytes.checked_add(retained_source_bytes) else {
-        return (image, None);
+        return (image, Some(PaddleDeskewFailure::Budget));
     };
     let Some(scratch_bytes) = deskew_scratch_bytes(width, height) else {
-        return (image, None);
+        return (image, Some(PaddleDeskewFailure::Budget));
     };
     if crate::extraction::image_decode::validate_image_live_bytes(width, height, live_bytes, scratch_bytes, limits)
         .is_err()
     {
-        return (image, None);
+        return (image, Some(PaddleDeskewFailure::Budget));
     }
 
     let gray = sample_gray(&image);
@@ -110,7 +116,7 @@ fn deskew_paddle_page_with_reservation(
     let mut ink = Vec::new();
     // Reserve the exact number of dark points to avoid overlapping old and new Vec buffers.
     if let Err(error) = reserve(&mut ink, dark_pixels(&gray, threshold).count()) {
-        return (image, Some(error));
+        return (image, Some(PaddleDeskewFailure::Allocation(error)));
     }
     ink.extend(dark_pixels(&gray, threshold));
     drop(gray);
@@ -312,12 +318,12 @@ mod tests {
             ..Default::default()
         };
         let (skipped, error) = deskew_paddle_page(true, std::sync::Arc::clone(&image), 0, &limits);
-        assert!(error.is_none());
+        assert!(matches!(error, Some(PaddleDeskewFailure::Budget)));
         assert!(std::sync::Arc::ptr_eq(&skipped, &image));
 
         limits.max_content_size = peak;
         let (skipped, error) = deskew_paddle_page(true, std::sync::Arc::clone(&image), source_bytes as u64, &limits);
-        assert!(error.is_none());
+        assert!(matches!(error, Some(PaddleDeskewFailure::Budget)));
         assert!(std::sync::Arc::ptr_eq(&skipped, &image));
 
         limits.max_content_size += source_bytes;
@@ -339,7 +345,22 @@ mod tests {
             |ink, _| ink.try_reserve_exact(usize::MAX),
         );
         assert!(std::sync::Arc::ptr_eq(&fallback, &image));
-        assert!(error.is_some());
+        assert!(matches!(error, Some(PaddleDeskewFailure::Allocation(_))));
+    }
+
+    #[cfg(paddle_ocr)]
+    #[test]
+    fn paddle_deskew_disabled_or_without_skew_has_no_failure() {
+        let image = std::sync::Arc::new(RgbImage::new(32, 32));
+        let tiny_limit = crate::extractors::security::SecurityLimits {
+            max_content_size: 1,
+            ..Default::default()
+        };
+        for (enabled, limits) in [(false, tiny_limit), (true, Default::default())] {
+            let (page, failure) = deskew_paddle_page(enabled, std::sync::Arc::clone(&image), 0, &limits);
+            assert!(std::sync::Arc::ptr_eq(&page, &image));
+            assert!(failure.is_none());
+        }
     }
 
     /// `lines` text rows of `length` pixels each, sloping by `degrees`, in sample coordinates.

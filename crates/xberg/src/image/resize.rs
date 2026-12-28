@@ -17,12 +17,27 @@ use fast_image_resize::{
 #[cfg(any(
     feature = "layout-detection",
     feature = "layout-tract",
+    all(test, any(feature = "auto-rotate", feature = "auto-rotate-tract"))
+))]
+pub(crate) fn resize_rgb_triangle(img: &image::RgbImage, new_width: u32, new_height: u32) -> image::RgbImage {
+    try_resize_rgb_triangle(img, new_width, new_height)
+        .unwrap_or_else(|| reference_triangle_resize(img, new_width, new_height))
+}
+
+/// Try the fast path without retaining its destination or scratch on failure.
+#[cfg(any(
+    feature = "layout-detection",
+    feature = "layout-tract",
     feature = "auto-rotate",
     feature = "auto-rotate-tract"
 ))]
-pub(crate) fn resize_rgb_triangle(img: &image::RgbImage, new_width: u32, new_height: u32) -> image::RgbImage {
+pub(crate) fn try_resize_rgb_triangle(
+    img: &image::RgbImage,
+    new_width: u32,
+    new_height: u32,
+) -> Option<image::RgbImage> {
     if new_width == 0 || new_height == 0 {
-        return image::imageops::resize(img, new_width, new_height, image::imageops::FilterType::Triangle);
+        return None;
     }
     let (width, height) = img.dimensions();
     let mut destination = FirImage::new(new_width, new_height, PixelType::U8x3);
@@ -37,9 +52,9 @@ pub(crate) fn resize_rgb_triangle(img: &image::RgbImage, new_width: u32, new_hei
         Err(_) => false,
     };
     if resized && let Some(resized) = image::RgbImage::from_raw(new_width, new_height, destination.into_vec()) {
-        return resized;
+        return Some(resized);
     }
-    reference_triangle_resize(img, new_width, new_height)
+    None
 }
 
 #[cfg(any(
@@ -48,7 +63,7 @@ pub(crate) fn resize_rgb_triangle(img: &image::RgbImage, new_width: u32, new_hei
     feature = "auto-rotate",
     feature = "auto-rotate-tract"
 ))]
-fn reference_triangle_resize(img: &image::RgbImage, new_width: u32, new_height: u32) -> image::RgbImage {
+pub(crate) fn reference_triangle_resize(img: &image::RgbImage, new_width: u32, new_height: u32) -> image::RgbImage {
     image::imageops::resize(img, new_width, new_height, image::imageops::FilterType::Triangle)
 }
 

@@ -12,7 +12,6 @@ use async_trait::async_trait;
 use std::borrow::Cow;
 #[cfg(feature = "paddle-ocr-ort")]
 use std::cell::RefCell;
-use std::collections::TryReserveError;
 use std::collections::VecDeque;
 use std::panic::catch_unwind;
 use std::path::{Path, PathBuf};
@@ -117,6 +116,7 @@ use crate::Result;
 use crate::core::config::OcrConfig;
 use crate::core::config::ocr::options::{PaddleOptions, parse_backend_options};
 use crate::error::{ClassifiedFailure, FailureKind};
+use crate::image::deskew::PaddleDeskewFailure;
 use crate::models::download::VerifiedSnapshot;
 use crate::ocr::conversion::{detailed_text_block_to_elements, elements_to_hocr_words};
 use crate::ocr::table::drop_document_elements_claimed_by_tables;
@@ -807,7 +807,7 @@ struct PaddleRasterOcr {
     height: u32,
     repair: PaddleRuledRepair,
     omitted_regions: usize,
-    deskew_allocation_failure: Option<TryReserveError>,
+    deskew_failure: Option<PaddleDeskewFailure>,
 }
 
 #[derive(Default)]
@@ -838,7 +838,7 @@ struct PaddlePageOcr {
     processed_height: u32,
     row_recovery: Option<ruled_punctuation::split_rows::RowRecovery>,
     omitted_regions: usize,
-    deskew_allocation_failure: Option<TryReserveError>,
+    deskew_failure: Option<PaddleDeskewFailure>,
 }
 
 impl RotationOutcome {
@@ -880,14 +880,21 @@ impl OrientationFailure {
     }
 }
 
-fn report_deskew_allocation_failure(error: TryReserveError, warnings: &mut Vec<crate::types::ProcessingWarning>) {
-    crate::core::extractor::cacheability::block_outer_result_publication();
-    tracing::warn!("Proceeding without PaddleOCR deskew: {error}");
-    crate::core::diagnostics::push_warning(
-        warnings,
-        "paddle-ocr",
-        crate::ocr_metadata_keys::OCR_DESKEW_ALLOCATION_WARNING,
-    );
+fn report_deskew_failure(failure: PaddleDeskewFailure, warnings: &mut Vec<crate::types::ProcessingWarning>) {
+    use crate::ocr_metadata_keys::{OCR_DESKEW_ALLOCATION_WARNING, OCR_DESKEW_BUDGET_WARNING};
+
+    let warning = match failure {
+        PaddleDeskewFailure::Budget => {
+            tracing::warn!("Proceeding without PaddleOCR deskew: the image memory limit would be exceeded");
+            OCR_DESKEW_BUDGET_WARNING
+        }
+        PaddleDeskewFailure::Allocation(error) => {
+            crate::core::extractor::cacheability::block_outer_result_publication();
+            tracing::warn!("Proceeding without PaddleOCR deskew: {error}");
+            OCR_DESKEW_ALLOCATION_WARNING
+        }
+    };
+    crate::core::diagnostics::push_warning(warnings, "paddle-ocr", warning);
 }
 
 /// Corrects `image` for the detected orientation and returns it with the outcome, so the caller
@@ -1619,7 +1626,7 @@ impl PaddleOcrBackend {
 
         let (processed_width, processed_height) = (raster.width, raster.height);
         let omitted_regions = raster.omitted_regions;
-        let deskew_allocation_failure = raster.deskew_allocation_failure.take();
+        let deskew_failure = raster.deskew_failure.take();
         let (mut text_blocks, row_recovery) = raster.adopt_ruled_repair();
 
         let vertical_cjk = Self::sort_vertical_cjk_blocks(&mut text_blocks, language);
@@ -1652,7 +1659,7 @@ impl PaddleOcrBackend {
             processed_height,
             row_recovery,
             omitted_regions,
-            deskew_allocation_failure,
+            deskew_failure,
         })
     }
 
@@ -1987,7 +1994,7 @@ impl PaddleOcrBackend {
             message: e.to_string(),
             source: Some(Box::new(e)),
         })?;
-        let (img, deskew_allocation_failure) =
+        let (img, deskew_failure) =
             crate::image::deskew::deskew_paddle_page(deskew, img, retained_source_bytes, security_limits);
         let processed_width = img.width();
         let processed_height = img.height();
@@ -2110,7 +2117,7 @@ impl PaddleOcrBackend {
             height: processed_height,
             repair,
             omitted_regions,
-            deskew_allocation_failure,
+            deskew_failure,
         })
     }
 
@@ -2475,7 +2482,7 @@ impl PaddleOcrBackend {
             processed_height,
             row_recovery,
             omitted_regions,
-            deskew_allocation_failure,
+            deskew_failure,
         } = Self::do_ocr(
             page,
             paddle_lang,
@@ -2489,8 +2496,8 @@ impl PaddleOcrBackend {
             ruled_repairs,
         )
         .await?;
-        if let Some(error) = deskew_allocation_failure {
-            report_deskew_allocation_failure(error, &mut processing_warnings);
+        if let Some(failure) = deskew_failure {
+            report_deskew_failure(failure, &mut processing_warnings);
         }
         let rotation_outcome =
             rotation_outcome.unwrap_or_else(|| RotationOutcome::unrotated(processed_width, processed_height));
@@ -4679,23 +4686,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn paddle_deskew_allocation_fallback_warns_and_blocks_publication() {
+    async fn paddle_deskew_fallback_warns_and_only_budget_refusal_remains_cacheable() {
         use crate::core::extractor::cacheability::{can_publish_outer_result, scope};
+        use crate::ocr_metadata_keys::{OCR_DESKEW_ALLOCATION_WARNING, OCR_DESKEW_BUDGET_WARNING, is_clean_read};
 
-        scope(async {
-            let error = Vec::<u32>::new().try_reserve_exact(usize::MAX).unwrap_err();
-            let mut warnings = Vec::new();
-            assert!(can_publish_outer_result());
-            report_deskew_allocation_failure(error, &mut warnings);
-            assert_eq!(warnings.len(), 1);
-            assert_eq!(
-                warnings[0].message,
-                crate::ocr_metadata_keys::OCR_DESKEW_ALLOCATION_WARNING
-            );
-            assert!(crate::ocr_metadata_keys::is_clean_read(&warnings));
-            assert!(!can_publish_outer_result());
-        })
-        .await;
+        let error = Vec::<u32>::new().try_reserve_exact(usize::MAX).unwrap_err();
+        for (failure, message, cacheable) in [
+            (PaddleDeskewFailure::Budget, OCR_DESKEW_BUDGET_WARNING, true),
+            (
+                PaddleDeskewFailure::Allocation(error),
+                OCR_DESKEW_ALLOCATION_WARNING,
+                false,
+            ),
+        ] {
+            scope(async move {
+                let mut warnings = Vec::new();
+                assert!(can_publish_outer_result());
+                report_deskew_failure(failure, &mut warnings);
+                assert_eq!(warnings.len(), 1);
+                assert_eq!(warnings[0].message, message);
+                assert!(is_clean_read(&warnings));
+                assert_eq!(can_publish_outer_result(), cacheable);
+            })
+            .await;
+        }
     }
 
     #[test]
