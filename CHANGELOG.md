@@ -725,6 +725,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### Rust and language bindings
 
+- **Breaking, rust:** `InternalDocument` has a new public field, `ocr_word_lines_filtered`. Code outside `xberg` that builds the document with a struct literal must set it; `false` is the value for a document that no OCR backend made (#4825).
 - **langchain:** `XbergLoader.lazy_load` and `alazy_load` extract a multi-input load in groups of 32 and yield each group's documents before reading the next, instead of holding the whole directory's results (#3885).
 - **wasm:** `XbergEngine.extract` reads a `Uint8Array` `bytes` field with one copy instead of deserialising it byte by byte through the JS iterator, which cost seconds for a multi-megabyte document. Retaining the layout and orientation models across calls and enabling `simd128` are not part of this change (#3871).
 - **wasm:** The Tesseract WebAssembly backend keeps one initialised engine per model and language and shares its cached tessdata, instead of rebuilding the engine and copying about 4 MB of tessdata for every page. Caller-supplied tessdata still builds a fresh engine per call (#3884).
@@ -1105,6 +1106,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### OCR and layout
 
+- **ocr:** on a page read with OCR and layout detection, the OCR engine and the layout model each build a table from the words of one read. A table no longer prints twice when one table of the other builder prints each word of its cells at the same place, in at least as many cells and with a row that is at least as wide. A value that the page prints at two places stays at both. The text beside a table of the layout model is compared line by line with its rows, as for a table of the OCR engine. A read without word boxes changes nothing. Cached OCR results of the old kind are dropped (#4825).
 - **ocr:** a sideways scanned page with two tables keeps both tables when the two reads together hold more words than one captured read may hold, so a scan lying on its side no longer prints only noise (#5189).
 - **ocr:** a camera photo whose Tesseract read is only one or two stray characters, even with word confidences above 0.30, is still handed to the PaddleOCR fallback, so a receipt no longer loses its text to a two-character first read (#5195).
 

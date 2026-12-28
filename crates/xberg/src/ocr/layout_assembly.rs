@@ -7,6 +7,7 @@
 
 use crate::layout::models::tatr::{self, TatrModel};
 use crate::layout::types::{BBox, DetectionResult, LayoutClass, LayoutDetection, RecognizedTable};
+use crate::types::OcrCellWord;
 use crate::types::internal::table_grid::TableGridSidecar;
 use crate::types::{BoundingBox, GridCell, OcrElement, OcrElementLevel, Table, TableGrid};
 
@@ -32,9 +33,26 @@ pub(crate) struct RecognizedTablesOutcome {
     pub(crate) unrecognized_table_text: Vec<String>,
     /// Index-aligned with tables; cell boxes use the same top-left page-image pixels. ~keep
     pub(crate) grids: Vec<Option<TableGrid>>,
+    /// Index-aligned with tables: the words of the read in the region of each table. ~keep
+    pub(crate) cell_words: Vec<Vec<OcrCellWord>>,
 }
 
 impl RecognizedTablesOutcome {
+    /// The record of the words that the table at `index` prints, or none when they are not known.
+    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-wasm")))]
+    pub(crate) fn read_at(&self, index: usize) -> crate::types::TableOcrRead {
+        let words = self.cell_words.get(index).zip(self.tables.get(index));
+        crate::types::TableOcrRead(words.map(|(words, table)| {
+            let (cell_words, cell_words_complete) = OcrCellWord::printed_by(&table.cells, words.clone());
+            std::sync::Arc::new(crate::types::OcrTableRead {
+                cell_words,
+                cell_words_complete,
+                from_layout: true,
+                ..Default::default()
+            })
+        }))
+    }
+
     pub(crate) fn grid_sidecars(&self, page_number: u32) -> Vec<TableGridSidecar> {
         (0..self.tables.len())
             .filter_map(|index| self.sidecar_at(index, page_number))
@@ -95,6 +113,13 @@ pub(crate) fn recognize_page_tables_with_fallback(
                     markdown,
                 });
                 outcome.grids.push(grid);
+                let frame = (f64::from(page_image.width()), f64::from(page_image.height()));
+                let words = select_table_elements(elements, &det.bbox).into_iter().map(|element| {
+                    let (left, top, width, height) = element.geometry.to_aabb();
+                    let bounds = [left, top, left + width, top + height].map(f64::from);
+                    OcrCellWord::placed(&element.text, bounds, frame)
+                });
+                outcome.cell_words.push(words.collect());
             }
             TableRegionOutcome::FallbackText(text) => outcome.unrecognized_table_text.push(text),
             TableRegionOutcome::Empty => {}

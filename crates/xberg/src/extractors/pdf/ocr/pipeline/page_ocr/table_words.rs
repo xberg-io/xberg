@@ -1,0 +1,461 @@
+//! Two tables of one page read by OCR that print the same words of the read.
+//!
+//! The OCR engine and the layout model each build a table from the words of one read. Each table
+//! records the words that its cells print, with their place on the page. A table leaves the page
+//! only when one table of the other builder holds every one of its words. A value that the page
+//! prints at two places is two words of the read, so both prints stay. ~keep
+
+use crate::types::internal::table_grid::TableGridSidecar;
+use crate::types::{OcrCellWord, OcrTableRead, Table};
+
+/// Remove each table of `tables[from..]` that a table of the other builder holds, with its grid.
+/// The tables that stay are numbered again, because the number of a table is its place on its page.
+pub(super) fn drop_tables_held_by_another(tables: &mut Vec<Table>, grids: &mut Vec<TableGridSidecar>, from: usize) {
+    let page = tables.get(from..).unwrap_or_default();
+    let held = tables_held_by_another(page);
+    if !held.contains(&true) {
+        return;
+    }
+    let mut kept = Vec::with_capacity(tables.len());
+    for (index, mut table) in std::mem::take(tables).into_iter().enumerate() {
+        let leaves = index >= from && held[index - from];
+        let old_id = table.table_id.clone();
+        if leaves {
+            grids.retain(|grid| grid.table.page_number != table.page_number || grid.table.table_id != old_id);
+            continue;
+        }
+        if index >= from {
+            let on_page = kept
+                .iter()
+                .filter(|kept: &&Table| kept.page_number == table.page_number)
+                .count();
+            table.table_id = Some(format!("table-{}", on_page + 1));
+            for grid in grids.iter_mut() {
+                if grid.table.page_number == table.page_number && grid.table.table_id == old_id {
+                    grid.table.table_id.clone_from(&table.table_id);
+                }
+            }
+        }
+        kept.push(table);
+    }
+    *tables = kept;
+}
+
+/// For each table of a page, whether it leaves. A table with no record of its words stays, and so
+/// does a table whose record does not hold every word of its cells. The smallest table is asked
+/// first, and only against tables that stay. When two tables hold the same words, the table of the
+/// layout model leaves. A table leaves only for a table with at least as many filled cells: a table
+/// that joins the rows of the other into one cell holds the words and loses which value belongs to
+/// which row, so both stay. It also leaves only for a table with a row of at least as many filled
+/// cells as its own widest row: a table that prints two columns of the page in one cell holds the
+/// words and loses which label belongs to which value. Only a table of the same page holds a word.
+fn tables_held_by_another(tables: &[Table]) -> Vec<bool> {
+    let filled_in_rows = |table: &Table| -> Vec<usize> {
+        let filled = |row: &Vec<String>| row.iter().filter(|cell| !cell.trim().is_empty()).count();
+        table.cells.iter().map(filled).collect()
+    };
+    let rows: Vec<Vec<usize>> = tables.iter().map(filled_in_rows).collect();
+    let filled: Vec<usize> = rows.iter().map(|row| row.iter().sum()).collect();
+    let widest: Vec<usize> = rows.iter().map(|row| row.iter().copied().max().unwrap_or(0)).collect();
+    let reads: Vec<Option<&OcrTableRead>> = tables.iter().map(|table| table.ocr_read.0.as_deref()).collect();
+    let mut order: Vec<usize> = (0..tables.len()).collect();
+    order.sort_by_key(|&index| {
+        let read = reads[index];
+        (
+            read.map_or(0, |read| read.cell_words.len()),
+            read.is_some_and(|read| !read.from_layout),
+        )
+    });
+    let mut leaves = vec![false; tables.len()];
+    for &index in &order {
+        let Some(read) = reads[index].filter(|read| read.cell_words_complete && !read.cell_words.is_empty()) else {
+            continue;
+        };
+        leaves[index] = (0..tables.len()).any(|other| {
+            other != index
+                && !leaves[other]
+                && tables[other].page_number == tables[index].page_number
+                && filled[other] >= filled[index]
+                && widest[other] >= widest[index]
+                && reads[other]
+                    .is_some_and(|holder| holder.from_layout != read.from_layout && holds(holder, &read.cell_words))
+        });
+    }
+    leaves
+}
+
+/// Whether `holder` prints each of `words`, a word of the holder for each of them.
+fn holds(holder: &OcrTableRead, words: &[OcrCellWord]) -> bool {
+    let mut used = vec![false; holder.cell_words.len()];
+    words.iter().all(|word| {
+        let found = holder
+            .cell_words
+            .iter()
+            .enumerate()
+            .position(|(index, candidate)| !used[index] && same_word(candidate, word));
+        found.is_some_and(|index| {
+            used[index] = true;
+            true
+        })
+    })
+}
+
+/// Whether `one` and `other` are the same word of the read: the same text, and the centre of each in
+/// the box of the other. The boxes differ by a pixel between the frames, never by half a word.
+fn same_word(one: &OcrCellWord, other: &OcrCellWord) -> bool {
+    let centred = |inner: &OcrCellWord, outer: &OcrCellWord| {
+        let x = (u32::from(inner.bounds[0]) + u32::from(inner.bounds[2])) / 2;
+        let y = (u32::from(inner.bounds[1]) + u32::from(inner.bounds[3])) / 2;
+        (u32::from(outer.bounds[0])..=u32::from(outer.bounds[2])).contains(&x)
+            && (u32::from(outer.bounds[1])..=u32::from(outer.bounds[3])).contains(&y)
+    };
+    one.text == other.text && centred(one, other) && centred(other, one)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{GridCell, TableGrid, TableOcrRead};
+    use std::slice::from_ref;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_small_box_in_the_corner_of_a_large_box_is_another_word() {
+        let word = |bounds| OcrCellWord {
+            text: "7".to_owned(),
+            bounds,
+        };
+        let large = word([0, 0, 100, 100]);
+        let small = word([0, 0, 20, 20]);
+        assert!(!same_word(&small, &large));
+        assert!(!same_word(&large, &small));
+        assert!(same_word(&small, &word([1, 0, 21, 20])));
+    }
+
+    /// A word of 40 by 20 units at column `x` and row `y` of the page.
+    fn word(text: &str, x: u16, y: u16) -> OcrCellWord {
+        OcrCellWord {
+            text: text.to_string(),
+            bounds: [x * 100, y * 100, x * 100 + 40, y * 100 + 20],
+        }
+    }
+
+    fn table(id: usize, from_layout: bool, complete: bool, words: &[OcrCellWord]) -> Table {
+        Table {
+            cells: vec![words.iter().map(|word| word.text.clone()).collect()],
+            page_number: 3,
+            table_id: Some(format!("table-{id}")),
+            ocr_read: TableOcrRead(Some(Arc::new(OcrTableRead {
+                cell_words: words.to_vec(),
+                cell_words_complete: complete,
+                from_layout,
+                ..Default::default()
+            }))),
+            ..Default::default()
+        }
+    }
+
+    fn ids(tables: &[Table]) -> Vec<(&str, usize)> {
+        tables
+            .iter()
+            .map(|table| (table.table_id.as_deref().unwrap_or(""), table.cells[0].len()))
+            .collect()
+    }
+
+    #[test]
+    fn a_layout_table_with_the_words_of_an_engine_table_leaves_with_its_grid() {
+        let words = [word("Year", 1, 1), word("1997", 1, 2), word("North", 2, 1)];
+        let earlier = Table {
+            cells: vec![vec!["Other page".to_string()]],
+            page_number: 2,
+            table_id: Some("table-1".to_string()),
+            ..Default::default()
+        };
+        let layout = table(2, true, true, &words);
+        let grid = |table: &Table| TableGridSidecar {
+            table: table.clone(),
+            grid: TableGrid {
+                rows: 1,
+                cols: 1,
+                cells: Vec::<GridCell>::new(),
+            },
+        };
+        let last = table(3, true, true, &[word("Late", 5, 5)]);
+        let mut grids = vec![grid(&earlier), grid(&layout), grid(&last)];
+        let mut tables = vec![earlier, table(1, false, true, &words), layout, last];
+        drop_tables_held_by_another(&mut tables, &mut grids, 1);
+        assert_eq!(ids(&tables), [("table-1", 1), ("table-1", 3), ("table-2", 1)]);
+        assert_eq!(grids.len(), 2);
+        assert_eq!(
+            (grids[0].table.page_number, grids[0].table.table_id.as_deref()),
+            (2, Some("table-1"))
+        );
+        assert_eq!(
+            (grids[1].table.page_number, grids[1].table.table_id.as_deref()),
+            (3, Some("table-2"))
+        );
+    }
+
+    #[test]
+    fn the_grid_of_another_page_with_the_number_of_a_table_that_leaves_stays() {
+        let words = [word("Year", 1, 1), word("1997", 1, 2)];
+        let layout = table(2, true, true, &words);
+        let earlier = Table {
+            page_number: 2,
+            ..layout.clone()
+        };
+        let grid = |table: &Table| TableGridSidecar {
+            table: table.clone(),
+            grid: TableGrid {
+                rows: 1,
+                cols: 1,
+                cells: Vec::<GridCell>::new(),
+            },
+        };
+        let mut grids = vec![grid(&earlier), grid(&layout)];
+        let mut tables = vec![table(1, false, true, &words), layout];
+        drop_tables_held_by_another(&mut tables, &mut grids, 0);
+        assert_eq!(ids(&tables), [("table-1", 2)]);
+        assert_eq!(grids.len(), 1);
+        assert_eq!(grids[0].table.page_number, 2);
+    }
+
+    #[test]
+    fn an_engine_table_inside_a_larger_layout_table_leaves() {
+        let words = [word("Year", 1, 1), word("1997", 1, 2), word("North", 2, 1)];
+        let mut tables = vec![table(1, false, true, &words[..2]), table(2, true, true, &words)];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(ids(&tables), [("table-1", 3)]);
+    }
+
+    #[test]
+    fn a_table_with_one_word_that_no_other_table_holds_stays() {
+        let shared = [word("Year", 1, 1), word("1997", 1, 2)];
+        let engine = [shared[0].clone(), shared[1].clone(), word("Total", 1, 9)];
+        let layout = [
+            shared[0].clone(),
+            shared[1].clone(),
+            word("North", 2, 1),
+            word("South", 3, 1),
+        ];
+        let mut tables = vec![table(1, false, true, &engine), table(2, true, true, &layout)];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(ids(&tables), [("table-1", 3), ("table-2", 4)]);
+    }
+
+    #[test]
+    fn a_value_at_two_places_of_the_page_is_two_words() {
+        // The page prints `12` in two cells and in the total. The layout table holds two of them.
+        let engine = [word("12", 1, 1), word("12", 1, 2), word("12", 1, 3)];
+        let mut tables = vec![table(1, false, true, &engine), table(2, true, true, &engine[..2])];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(ids(&tables), [("table-1", 3)]);
+
+        // The same value at another place is not held.
+        let elsewhere = [word("12", 1, 1), word("12", 7, 7)];
+        let mut tables = vec![table(1, false, true, &engine), table(2, true, true, &elsewhere)];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(tables.len(), 2);
+    }
+
+    #[test]
+    fn a_word_of_the_holder_holds_one_word_only() {
+        // The layout table prints the word at one place twice. The engine table prints it once.
+        let twice = [word("12", 1, 1), word("12", 1, 1), word("Sum", 2, 1)];
+        let once = [word("12", 1, 1), word("Sum", 2, 1), word("Year", 3, 1)];
+        let mut tables = vec![table(1, false, true, &once), table(2, true, true, &twice)];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(ids(&tables), [("table-1", 3), ("table-2", 3)]);
+    }
+
+    #[test]
+    fn a_table_with_a_complete_record_of_no_word_stays() {
+        let words = [word("Year", 1, 1), word("1997", 1, 2)];
+        for from_layout in [false, true] {
+            let mut tables = vec![table(1, from_layout, true, &[]), table(2, !from_layout, true, &words)];
+            drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+            assert_eq!(ids(&tables), [("table-1", 0), ("table-2", 2)]);
+        }
+    }
+
+    #[test]
+    fn the_smallest_table_is_asked_first() {
+        // An engine table inside a layout table inside an engine table. The layout table leaves for the
+        // largest one, so the smallest has to be asked while the layout table is still there.
+        let words = [word("Year", 1, 1), word("1997", 1, 2), word("Total", 1, 3)];
+        let mut tables = vec![
+            table(1, false, true, &words[..1]),
+            table(2, true, true, &words[..2]),
+            table(3, false, true, &words),
+        ];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(ids(&tables), [("table-1", 3)]);
+    }
+
+    #[test]
+    fn tables_without_a_record_of_their_words_stay() {
+        let words = [word("Year", 1, 1), word("1997", 1, 2)];
+        let bare = |id: usize| Table {
+            cells: vec![vec!["Year".to_string(), "1997".to_string()]],
+            page_number: 3,
+            table_id: Some(format!("table-{id}")),
+            ..Default::default()
+        };
+        let mut tables = vec![bare(1), bare(2)];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(tables.len(), 2);
+
+        let mut tables = vec![bare(1), table(2, true, true, &words)];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(tables.len(), 2);
+    }
+
+    #[test]
+    fn a_table_that_prints_a_word_outside_its_record_stays() {
+        let words = [word("Year", 1, 1), word("1997", 1, 2)];
+        let mut tables = vec![table(1, false, false, &words), table(2, true, true, &words)];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        // The layout table leaves, because the engine table holds its words. The engine table stays.
+        assert_eq!(ids(&tables), [("table-1", 2)]);
+
+        let larger = [words[0].clone(), words[1].clone(), word("North", 2, 1)];
+        let mut tables = vec![table(1, false, false, &words), table(2, true, true, &larger)];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(tables.len(), 2);
+    }
+
+    #[test]
+    fn a_table_stays_when_the_table_that_holds_its_words_joins_them_into_fewer_cells() {
+        let words = [
+            word("Tier", 1, 1),
+            word("$100", 2, 1),
+            word("Tier", 1, 2),
+            word("$200", 2, 2),
+        ];
+        let mut joined = table(2, true, false, &words);
+        joined.cells = vec![vec!["Tier Tier".to_string(), "$100 $200".to_string()]];
+        let mut tables = vec![table(1, false, true, &words), joined];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(tables.len(), 2);
+    }
+
+    #[test]
+    fn the_order_of_the_two_tables_does_not_change_which_one_leaves() {
+        let words = [word("Year", 1, 1), word("1997", 1, 2), word("North", 2, 1)];
+        // The same words in the same number of cells: the layout table leaves, wherever it stands.
+        let mut tables = vec![table(1, false, true, &words), table(2, true, true, &words)];
+        assert_eq!(tables_held_by_another(&tables), [false, true]);
+        tables.reverse();
+        assert_eq!(tables_held_by_another(&tables), [true, false]);
+
+        // A smaller table inside a larger one leaves, wherever it stands.
+        let mut tables = vec![table(1, false, true, &words[..2]), table(2, true, true, &words)];
+        assert_eq!(tables_held_by_another(&tables), [true, false]);
+        tables.reverse();
+        assert_eq!(tables_held_by_another(&tables), [false, true]);
+    }
+
+    #[test]
+    fn two_tables_of_one_builder_stay() {
+        let words = [word("Year", 1, 1), word("1997", 1, 2)];
+        let mut tables = vec![table(1, true, true, &words), table(2, true, true, &words)];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(tables.len(), 2);
+    }
+
+    #[test]
+    fn a_word_that_the_other_table_reads_differently_at_its_place_is_another_word() {
+        let of_the_engine = [word("Pay", 1, 1), word("1,424", 2, 1)];
+        let of_the_layout = [word("Pay", 1, 1), word("1,474", 2, 1)];
+        assert!(!same_word(&of_the_engine[1], &of_the_layout[1]));
+        let mut tables = vec![
+            table(1, false, true, &of_the_engine),
+            table(2, true, true, &of_the_layout),
+        ];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(ids(&tables), [("table-1", 2), ("table-2", 2)]);
+    }
+
+    #[test]
+    fn a_table_of_another_page_with_the_same_words_at_the_same_places_holds_no_word() {
+        let words = [word("Year", 1, 1), word("1997", 1, 2)];
+        let earlier = Table {
+            page_number: 2,
+            ..table(1, false, true, &words)
+        };
+        let mut tables = vec![earlier, table(1, true, true, &words)];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(tables.len(), 2);
+    }
+
+    /// A table with these rows of cells; each cell prints its words.
+    fn table_of_rows(id: usize, from_layout: bool, rows: &[&[&[OcrCellWord]]]) -> Table {
+        let words: Vec<OcrCellWord> = rows
+            .iter()
+            .flat_map(|row| row.iter())
+            .flat_map(|cell| cell.iter().cloned())
+            .collect();
+        let cell_text =
+            |cell: &&[OcrCellWord]| cell.iter().map(|word| word.text.as_str()).collect::<Vec<_>>().join(" ");
+        Table {
+            cells: rows.iter().map(|row| row.iter().map(cell_text).collect()).collect(),
+            ..table(id, from_layout, true, &words)
+        }
+    }
+
+    #[test]
+    fn a_table_stays_when_the_table_that_holds_its_words_has_no_row_as_wide_as_its_widest_row() {
+        let (code, name, size, value) = (
+            word("Code", 1, 1),
+            word("Name", 2, 1),
+            word("Size", 3, 1),
+            word("750", 3, 2),
+        );
+        let (more, last) = (word("More", 1, 3), word("Last", 1, 4));
+        // Four columns in the table of the engine. The table of the layout model holds each word in more
+        // filled cells, and prints two columns of the page in one cell.
+        let of_the_engine = table_of_rows(
+            1,
+            false,
+            &[&[from_ref(&code), from_ref(&name), from_ref(&size), from_ref(&value)]],
+        );
+        let of_the_layout = table_of_rows(2, true, &[&[&[code], &[name, size]], &[&[value], &[more]], &[&[last]]]);
+        let mut tables = vec![of_the_engine, of_the_layout];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(tables.len(), 2);
+    }
+
+    #[test]
+    fn a_table_leaves_for_a_table_with_a_wider_row_or_with_a_row_as_wide() {
+        let (code, name, size, value) = (
+            word("Code", 1, 1),
+            word("Name", 2, 1),
+            word("Size", 1, 2),
+            word("750", 2, 2),
+        );
+        let more = word("More", 1, 3);
+        let wide: &[&[&[OcrCellWord]]] = &[
+            &[from_ref(&code), from_ref(&name), from_ref(&size), from_ref(&value)],
+            &[from_ref(&more)],
+        ];
+        let as_wide: &[&[&[OcrCellWord]]] = &[
+            &[from_ref(&code), from_ref(&name)],
+            &[from_ref(&size), from_ref(&value)],
+            &[from_ref(&more)],
+        ];
+        for holder in [wide, as_wide] {
+            let of_the_engine = table_of_rows(
+                1,
+                false,
+                &[
+                    &[from_ref(&code), from_ref(&name)],
+                    &[from_ref(&size), from_ref(&value)],
+                ],
+            );
+            let mut tables = vec![of_the_engine, table_of_rows(2, true, holder)];
+            drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+            assert_eq!(tables.len(), 1);
+            assert_eq!(tables[0].cells.len(), holder.len());
+        }
+    }
+}

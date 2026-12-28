@@ -942,15 +942,18 @@ fn paragraph_is_covered_and_carried_by_table(
         // A title or a label can have the words of a longer cell that did not print it. For a table with a
         // record of its OCR read, a line inside one cell counts only when it is one whole line of a cell that
         // the table holds on several lines, or when the record shows that the cell got its words from this
-        // line. Beside a table without a record, a part of a cell counts too. ~keep
+        // line. Beside a table without a record, a part of a cell counts too. The record of a table of the
+        // layout model has the words of its cells and no line that built a cell, so it counts as none. ~keep
         && paragraph_line_texts(paragraph, text, hyphen_witnesses)
             .iter()
             .enumerate()
             .all(|(index, line)| {
                 let horizontal = paragraph.lines.get(index).is_none_or(line_is_horizontal);
                 let read_line = coverage.read_lines.contains(&ocr_table_lines::items_in_order(line));
-                let line_may_run_in_cell =
-                    horizontal && (table.ocr_read.0.is_none() || is_a_whole_line_of_a_cell(line, table) || read_line);
+                let line_may_run_in_cell = horizontal
+                    && (table.ocr_read.0.as_deref().is_none_or(|read| read.from_layout)
+                        || is_a_whole_line_of_a_cell(line, table)
+                        || read_line);
                 line_is_carried_by_rows_oriented(
                     line,
                     &coverage.rows,

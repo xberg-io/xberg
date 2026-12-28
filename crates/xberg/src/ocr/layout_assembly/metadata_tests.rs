@@ -66,6 +66,7 @@ pub(crate) fn recognized_fixture(header_rows: usize, span: Option<[f32; 4]>) -> 
                 markdown,
             }],
             grids: vec![grid],
+            cell_words: vec![],
             unrecognized_table_text: vec![],
         },
         elements,

@@ -798,6 +798,8 @@ impl PageOcrContext<'_> {
                 resolved_ocr_layout_dimensions(&ocr_result.metadata, encoded_batch[offset].2, encoded_batch[offset].3);
             rescale_ocr_bboxes_to_page_box(None, &mut backend_tables, table_px_width, table_px_height, page_box);
         }
+        #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+        let page_tables_from = collected_tables.len();
         collected_tables.append(&mut backend_tables);
 
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -1294,6 +1296,20 @@ impl PageOcrContext<'_> {
                 &mut collected_tables,
                 &mut collected_table_grids,
             );
+            // The engine and the layout model can both build a table from the same words of the read.
+            super::table_words::drop_tables_held_by_another(
+                &mut collected_tables,
+                &mut collected_table_grids,
+                page_tables_from,
+            );
+            // A layout table that stays takes the lines of the read at its place, as an engine table has them.
+            #[cfg(feature = "ocr")]
+            if let Some(document) = ocr_result.ocr_internal_document.as_ref() {
+                crate::ocr::table_reads::add_lines_to_layout_tables(
+                    &mut collected_tables[page_tables_from..],
+                    document,
+                );
+            }
 
             if let Some(ref ocr_doc) = ocr_result.ocr_internal_document {
                 // Same lookup as the per-page `page_rotation_degrees` computed above for

@@ -667,6 +667,7 @@ fn reconcile_grouped_hocr_table_rows(
         return None;
     }
     let mut reconciled = parse_hocr_without_claimed_table_rows(hocr, page_number, &bbox, &table.cells, ignore_marks);
+    // The lines of the read stay with the page: a claimed row left the text, not the read. ~keep
     reconciled.ocr_word_lines.clone_from(&document.ocr_word_lines);
     Some(reconciled)
 }

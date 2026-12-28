@@ -3,7 +3,7 @@
 use super::tesseract_backend::DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY;
 use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
 use crate::types::internal::OcrWordBox;
-use crate::types::{OcrExtractionResult, OcrTableBoundingBox, OcrTableRead};
+use crate::types::{OcrCellWord, OcrExtractionResult, OcrTableBoundingBox, OcrTableRead};
 
 /// The read behind each table of `result`, by index: `None` for a table with no box. There is no entry at
 /// all when the lines of the read are not known, or when the dictionary filter judged one of them: a
@@ -25,8 +25,80 @@ pub(super) fn of(result: &OcrExtractionResult) -> Vec<Option<OcrTableRead>> {
     result
         .tables
         .iter()
-        .map(|table| Some(read_at(table.bounding_box.as_ref()?, raster, lines)))
+        .map(|table| {
+            let place = table.bounding_box.as_ref()?;
+            let mut read = read_at(place, raster, lines);
+            (read.cell_words, read.cell_words_complete) = cell_words(&table.cells, place, raster, lines);
+            Some(read)
+        })
         .collect()
+}
+
+/// Note on the document of `result` whether the dictionary filter judged a line of the read. The mark in
+/// the metadata does not leave the backend. ~keep
+pub(super) fn mark_filtered_lines(result: &mut OcrExtractionResult) {
+    let filtered = result
+        .metadata
+        .contains_key(DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY);
+    if let Some(document) = result.internal_document.as_mut() {
+        document.ocr_word_lines_filtered = filtered;
+    }
+}
+
+/// Give each table of the layout model in `tables` the lines of the read at its place, so that the page
+/// assembly can ask them as it asks the lines at a table of the engine. The place is the box around the
+/// words of the cells. Nothing is added when the lines are not known or the dictionary filter judged one. ~keep
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+pub(crate) fn add_lines_to_layout_tables(
+    tables: &mut [crate::types::Table],
+    document: &crate::types::internal::InternalDocument,
+) {
+    let lines = &document.ocr_word_lines;
+    if lines.is_empty() || document.ocr_word_lines_filtered {
+        return;
+    }
+    for table in tables {
+        let Some(read) = table.ocr_read.0.as_mut().filter(|read| read.from_layout) else {
+            continue;
+        };
+        let bounds = read.cell_words.iter().map(|word| word.bounds.map(u32::from));
+        let Some([left, top, right, bottom]) =
+            bounds.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+        else {
+            continue;
+        };
+        let place = OcrTableBoundingBox {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let placed = read_at(&place, (65535.0, 65535.0), lines);
+        let read = std::sync::Arc::make_mut(read);
+        (read.inside, read.outside, read.strays) = (placed.inside, placed.outside, placed.strays);
+    }
+}
+
+/// The words of `lines` with their centre in the box `table` that `cells` print, and whether these are
+/// all the words of the cells. ~keep
+fn cell_words(
+    cells: &[Vec<String>],
+    table: &OcrTableBoundingBox,
+    (width, height): (f64, f64),
+    lines: &[Vec<OcrWordBox>],
+) -> (Vec<OcrCellWord>, bool) {
+    let [from_x, from_y, to_x, to_y] = [table.left, table.top, table.right, table.bottom].map(f64::from);
+    let in_box = lines
+        .iter()
+        .flatten()
+        .filter(|word| word.bounds != [0.0; 4])
+        .filter(|word| {
+            let x = (f64::from(word.bounds[0]) + f64::from(word.bounds[2])) / 2.0 * width;
+            let y = (f64::from(word.bounds[1]) + f64::from(word.bounds[3])) / 2.0 * height;
+            (from_x..=to_x).contains(&x) && (from_y..=to_y).contains(&y)
+        })
+        .map(|word| OcrCellWord::placed(&word.text, word.bounds.map(f64::from), (1.0, 1.0)));
+    OcrCellWord::printed_by(cells, in_box.collect())
 }
 
 /// `lines` sorted by their place at `table`. A line with no box is not in the table. ~keep
@@ -125,8 +197,144 @@ mod tests {
             .map(String::from)
             .to_vec(),
             strays: vec!["note".to_string()],
+            ..Default::default()
         };
-        assert_eq!(of(&result()), [None, Some(expected)]);
+        let reads = of(&result());
+        let lines_of = |read: &OcrTableRead| OcrTableRead {
+            cell_words: Vec::new(),
+            cell_words_complete: false,
+            ..read.clone()
+        };
+        assert_eq!(
+            reads.iter().map(|read| read.as_ref().map(lines_of)).collect::<Vec<_>>(),
+            [None, Some(expected)]
+        );
+    }
+
+    fn word_box(text: &str, [left, top, right, bottom]: [u32; 4]) -> OcrWordBox {
+        let bounds = [
+            left as f32 / 1000.0,
+            top as f32 / 500.0,
+            right as f32 / 1000.0,
+            bottom as f32 / 500.0,
+        ];
+        OcrWordBox {
+            text: text.into(),
+            bounds,
+        }
+    }
+
+    const TABLE: OcrTableBoundingBox = OcrTableBoundingBox {
+        left: 5,
+        top: 5,
+        right: 200,
+        bottom: 100,
+    };
+
+    fn texts(words: &[OcrCellWord]) -> Vec<&str> {
+        words.iter().map(|word| &*word.text).collect()
+    }
+
+    #[test]
+    fn the_words_of_the_cells_are_the_words_of_the_read_in_the_box_that_the_cells_print() {
+        let read = of(&result()).remove(1).expect("the table has a box");
+        assert_eq!(texts(&read.cell_words), ["Ada", "38"]);
+        assert!(read.cell_words_complete);
+        assert!(!read.from_layout);
+        let ada = OcrCellWord::placed("Ada", [10.0, 10.0, 50.0, 30.0], (1000.0, 500.0));
+        assert_eq!(read.cell_words[0], ada);
+    }
+
+    #[test]
+    fn a_placed_word_has_no_space_around_its_text() {
+        let word = OcrCellWord::placed(" Ada ", [0.0, 0.0, 50.0, 20.0], (100.0, 100.0));
+        assert_eq!(word.text, "Ada");
+    }
+
+    #[test]
+    fn a_word_that_the_read_has_more_often_than_the_cells_is_not_a_word_of_the_cells() {
+        let lines = [
+            vec![word_box("Early", [10, 10, 50, 30]), word_box("crew", [60, 10, 90, 30])],
+            vec![word_box("Ada", [10, 40, 50, 60]), word_box("crew", [60, 40, 90, 60])],
+        ];
+        let cells = [vec!["Ada".to_string(), "crew".to_string()]];
+        let (words, complete) = cell_words(&cells, &TABLE, (1000.0, 500.0), &lines);
+        assert_eq!(texts(&words), ["Ada"]);
+        assert!(!complete, "the cells print one of two `crew`, and no box says which");
+    }
+
+    #[test]
+    fn a_table_with_a_word_that_the_read_lacks_has_not_all_its_words() {
+        let lines = [vec![word_box("Ada", [10, 10, 50, 30])]];
+        let cells = [vec!["Ada".to_string(), "38".to_string()]];
+        let (words, complete) = cell_words(&cells, &TABLE, (1000.0, 500.0), &lines);
+        assert_eq!(texts(&words), ["Ada"]);
+        assert!(!complete);
+    }
+
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[test]
+    fn a_layout_table_takes_the_lines_at_the_box_of_its_words() {
+        let mut document = super::super::hocr_parser::parse_hocr_to_internal_document(
+            &[
+                r#"<div class="ocr_page" title="bbox 0 0 1000 500; ppageno 0">"#.to_string(),
+                line(&[("Ada", [10, 10, 50, 30]), ("38", [60, 10, 90, 30])]),
+                line(&[("Posted", [10, 300, 90, 320])]),
+                "</div>".to_string(),
+            ]
+            .concat(),
+        );
+        let place = |text: &str, bounds: [f64; 4]| OcrCellWord::placed(text, bounds, (1000.0, 500.0));
+        let record = |from_layout| {
+            crate::types::TableOcrRead(Some(std::sync::Arc::new(OcrTableRead {
+                cell_words: vec![
+                    place("Ada", [10.0, 10.0, 50.0, 30.0]),
+                    place("38", [60.0, 10.0, 90.0, 30.0]),
+                ],
+                cell_words_complete: true,
+                from_layout,
+                ..Default::default()
+            })))
+        };
+        let table = |from_layout| crate::types::Table {
+            ocr_read: record(from_layout),
+            ..Default::default()
+        };
+        let mut tables = [table(true), table(false), crate::types::Table::default()];
+        add_lines_to_layout_tables(&mut tables, &document);
+        let read = tables[0].ocr_read.0.as_deref().expect("the record stays");
+        assert_eq!(
+            (&read.inside, &read.outside),
+            (&vec!["Ada 38".to_string()], &vec!["Posted".to_string()])
+        );
+        assert_eq!(read.cell_words.len(), 2);
+        assert!(
+            tables[1].ocr_read.0.as_deref().unwrap().inside.is_empty(),
+            "an engine table has its own read"
+        );
+
+        document.ocr_word_lines_filtered = true;
+        let mut tables = [table(true)];
+        add_lines_to_layout_tables(&mut tables, &document);
+        assert!(
+            tables[0].ocr_read.0.as_deref().unwrap().inside.is_empty(),
+            "not all lines are known"
+        );
+    }
+
+    #[test]
+    fn a_word_with_no_box_is_not_a_word_of_a_table_at_the_corner_of_the_page() {
+        let corner = OcrTableBoundingBox {
+            left: 0,
+            top: 0,
+            right: 200,
+            bottom: 100,
+        };
+        let cells = [vec!["Ada".to_string(), "38".to_string()]];
+        let lines = [vec![word_box("Ada", [10, 10, 50, 30]), word_box("38", [0, 0, 0, 0])]];
+        let (words, complete) = cell_words(&cells, &corner, (1000.0, 500.0), &lines);
+        assert_eq!(words.iter().map(|word| &*word.text).collect::<Vec<_>>(), ["Ada"]);
+        assert!(!complete);
     }
 
     #[test]

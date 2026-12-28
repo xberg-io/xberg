@@ -26,7 +26,7 @@ pub(super) fn without_printed_lines(
     hyphen_witnesses: &HyphenWitnesses,
     gone: &mut HashSet<usize>,
 ) -> Option<Vec<PdfParagraph>> {
-    if tables.iter().all(|(table, _)| table.ocr_read.0.is_none()) {
+    if tables.iter().all(|(table, _)| engine_read(table).is_none()) {
         return None;
     }
     let texts: Vec<Vec<String>> = paragraphs
@@ -48,7 +48,7 @@ pub(super) fn without_printed_lines(
     };
     let gone_before = gone.len();
     for (table, _) in tables {
-        let Some(bbox) = table.bounding_box.filter(|_| table.ocr_read.0.is_some()) else {
+        let Some(bbox) = table.bounding_box.filter(|_| engine_read(table).is_some()) else {
             continue;
         };
         // A block with one line outside the box stays, and a block that the other check took pays first. ~keep
@@ -117,6 +117,13 @@ pub(super) fn without_printed_lines(
         }
     }
     Some(kept_paragraphs)
+}
+
+/// The read of the lines at `table`, when the record of the table holds lines. A table of the layout model
+/// has its words only until the page that owns it adds the lines.
+fn engine_read(table: &Table) -> Option<&crate::types::OcrTableRead> {
+    let has_lines = |read: &&crate::types::OcrTableRead| !read.inside.is_empty() || !read.outside.is_empty();
+    table.ocr_read.0.as_deref().filter(has_lines)
 }
 
 /// The words, the numbers with their signs and the lone signs of `text`, in order.
@@ -422,7 +429,7 @@ fn count_both_forms<'a>(items: impl IntoIterator<Item = &'a String>) -> TokenCou
 /// neither the box of a line, nor the box of a paragraph that is built again from such lines. The
 /// place of a line comes from the read of the page that found the table. ~keep
 fn lines_printed_by(table: &Table, open: &[PageLine], blocks: &[&[String]]) -> HashSet<(usize, usize)> {
-    let Some(read) = table.ocr_read.0.as_deref().filter(|_| table.bounding_box.is_some()) else {
+    let Some(read) = engine_read(table).filter(|_| table.bounding_box.is_some()) else {
         return HashSet::new();
     };
     let items = |lines: &[String]| -> Vec<String> { items_of(lines).into_iter().map(|(_, item)| item).collect() };

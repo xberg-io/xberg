@@ -11374,6 +11374,7 @@ fn append_recognized_tables(
             .unwrap_or_else(|| recognized_table_to_public_table(recognized, page_number, page_index));
         table.table_id = Some(format!("table-{}", page_index + 1));
         page_index += 1;
+        table.ocr_read = outcome.read_at(index);
         frame.place(&mut table, sidecar.as_mut().map(|sidecar| &mut sidecar.grid));
         if let Some(mut sidecar) = sidecar {
             sidecar.table = table.clone();

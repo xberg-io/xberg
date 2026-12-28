@@ -1,0 +1,151 @@
+//! A scanned page read with OCR, table detection and the layout model prints each word of a table as
+//! often as the page has it (GH#4825).
+
+#![cfg(all(
+    feature = "ocr",
+    feature = "pdf",
+    feature = "layout-detection",
+    not(target_arch = "wasm32")
+))]
+
+mod helpers;
+use helpers::extract_bytes_document_blocking;
+use std::collections::BTreeMap;
+use xberg::core::config::layout::LayoutDetectionConfig;
+use xberg::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
+use xberg::types::TesseractConfig;
+
+/// A picture of a page with two ruled tables of six columns, 12 and 14 rows, and no text layer. The
+/// two OCR reads of the page give each number alike. ~keep
+const TWO_TABLES: &[u8] = include_bytes!("fixtures/ocr/scan_two_ruled_tables_read_alike.pdf");
+/// The same page with 774 as the total of row 6 of the first table. The second OCR read gives that
+/// number as 714, and a page prints both numbers when its two reads differ (#4963). ~keep
+const TWO_TABLES_READ_IN_TWO_WAYS: &[u8] = include_bytes!("fixtures/ocr/scan_two_ruled_tables.pdf");
+/// A picture of a page with one ruled table and a sentence below it. The amount 425 stands in two
+/// cells of the table and in the sentence. ~keep
+const AMOUNT_AT_THREE_PLACES: &[u8] = include_bytes!("fixtures/ocr/scan_amount_at_three_places.pdf");
+
+/// Markdown: layout detection refuses plain output.
+fn config() -> ExtractionConfig {
+    ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        use_cache: false,
+        ocr_mode: xberg::OcrMode::Force,
+        layout: Some(LayoutDetectionConfig::default()),
+        ocr: Some(OcrConfig {
+            backend: "tesseract".to_string(),
+            language: vec!["eng".to_string()],
+            tesseract_config: Some(TesseractConfig {
+                enable_table_detection: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn word_counts(content: &str) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    let is_gap = |c: char| !(c.is_alphanumeric() || c == '.');
+    for word in content.split(is_gap).map(|word| word.trim_matches('.')) {
+        if !word.is_empty() {
+            *counts.entry(word.to_string()).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
+/// The words of the two tables of the scan, as its generator writes them. `total_of_row_six` is the
+/// total of row 6 of the first table, the one number in which the two pages differ.
+fn words_of_the_two_tables(total_of_row_six: usize) -> BTreeMap<String, usize> {
+    let mut words = Vec::new();
+    for (rows, offset) in [(12, 0), (14, 451)] {
+        words.extend(["Year", "North", "South", "East", "West", "Total"].map(str::to_string));
+        for row in 1..=rows {
+            words.push(row.to_string());
+            words.extend((0..5).map(|column| {
+                let by_rule = (offset + row * 37 + column * 113) % 900 + 100;
+                let value = if (offset, row, column) == (0, 6, 4) {
+                    total_of_row_six
+                } else {
+                    by_rule
+                };
+                value.to_string()
+            }));
+        }
+    }
+    word_counts(&words.join(" "))
+}
+
+#[test]
+fn each_word_of_two_scanned_tables_is_printed_as_often_as_the_page_has_it() {
+    let document =
+        extract_bytes_document_blocking(TWO_TABLES, "application/pdf", &config()).expect("the page must be read");
+    let printed = word_counts(&document.content);
+    for (word, count) in words_of_the_two_tables(264) {
+        let found = printed.get(&word).copied().unwrap_or(0);
+        // Tesseract does not read the years of one digit on this page, so they are asked for repeats only. ~keep
+        if word.len() == 1 {
+            assert!(found <= count, "{word} is printed {found} times: {}", document.content);
+        } else {
+            assert_eq!(found, count, "{word}: {}", document.content);
+        }
+    }
+    assert_eq!(document.tables.len(), 2, "{}", document.content);
+}
+
+/// The layout model's table of the first table holds the second reading 714 and the OCR engine's
+/// table does not, so neither holds each word of the other and both print. The second table of
+/// the page has no such number and prints once. ~keep
+#[test]
+fn a_table_with_a_second_reading_of_a_number_prints_twice_and_loses_no_word() {
+    let document = extract_bytes_document_blocking(TWO_TABLES_READ_IN_TWO_WAYS, "application/pdf", &config())
+        .expect("the page must be read");
+    let printed = word_counts(&document.content);
+    for (word, count) in words_of_the_two_tables(774) {
+        let found = printed.get(&word).copied().unwrap_or(0);
+        assert!(
+            word.len() == 1 || found >= count,
+            "{word} is printed {found} times: {}",
+            document.content
+        );
+    }
+    assert_eq!(document.tables.len(), 3, "{}", document.content);
+}
+
+#[test]
+fn an_amount_in_two_cells_and_in_a_sentence_is_printed_three_times() {
+    let document = extract_bytes_document_blocking(AMOUNT_AT_THREE_PLACES, "application/pdf", &config())
+        .expect("the page must be read");
+    let counts = word_counts(&document.content);
+    assert_eq!(counts.get("425"), Some(&3), "{}", document.content);
+    for (word, count) in [
+        ("Rent", 2),
+        ("March", 2),
+        ("Repairs", 1),
+        ("239", 1),
+        ("deposit", 1),
+        ("flat", 1),
+    ] {
+        assert_eq!(counts.get(word), Some(&count), "{word}: {}", document.content);
+    }
+    assert_eq!(document.tables.len(), 1, "{}", document.content);
+}
+
+/// A table without cell borders in a column of a Federal Register page. The OCR engine builds no
+/// table there, so the table of the layout model stays and has to take the lines of the read. ~keep
+#[test]
+fn a_table_that_only_the_layout_model_builds_is_printed_once() {
+    let page = helpers::get_test_file_path("pdf/regression_pages/fr-2025-04604-nofa-p5.pdf");
+    let pdf = std::fs::read(&page).expect("the page must be in the test documents");
+    let mut config = config();
+    config.ocr.as_mut().expect("the config has OCR").tesseract_config = None;
+    let document = extract_bytes_document_blocking(&pdf, "application/pdf", &config).expect("the page must be read");
+    let counts = word_counts(&document.content);
+    for word in [
+        "Canola", "Cotton", "Lentils", "Sesame", "31.83", "84.74", "19.30", "16.83",
+    ] {
+        assert_eq!(counts.get(word), Some(&1), "{word}: {}", document.content);
+    }
+}

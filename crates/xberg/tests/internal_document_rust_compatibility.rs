@@ -45,6 +45,8 @@ fn downstream_callers_can_construct_internal_document_exhaustively() {
         ocr_text_claimed_by_tables: false,
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
         ocr_word_lines: Vec::new(),
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        ocr_word_lines_filtered: false,
     };
     assert_eq!(document.source_format, "pdf");
 }

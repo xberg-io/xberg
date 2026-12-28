@@ -803,6 +803,7 @@ impl TesseractBackend {
         })?;
         normalize_vertical_cjk_result(&mut ocr_result, &tess_config.language, &tess_config.output_format);
         let mut table_reads = super::table_reads::of(&ocr_result);
+        super::table_reads::mark_filtered_lines(&mut ocr_result);
 
         let resolved_language = ocr_result
             .metadata
@@ -951,6 +952,7 @@ impl OcrBackend for TesseractBackend {
         })?;
         normalize_vertical_cjk_result(&mut ocr_result, &tess_config.language, &tess_config.output_format);
         let mut table_reads = super::table_reads::of(&ocr_result);
+        super::table_reads::mark_filtered_lines(&mut ocr_result);
 
         let resolved_language = ocr_result
             .metadata
@@ -2834,6 +2836,41 @@ mod tests {
             for table in &document.tables {
                 let read = table.ocr_read.0.as_ref().expect("the table must carry its read");
                 assert!(!read.inside.is_empty());
+            }
+        }
+    }
+
+    /// Each entry of the backend notes on the document of the read whether the dictionary filter judged a
+    /// line, because the count in the metadata does not leave the backend. The first page has a removed
+    /// line and the second has none. The test needs the bundled English data.
+    #[cfg(all(
+        feature = "bundle-tessdata-eng",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    #[tokio::test]
+    async fn each_entry_notes_a_read_with_a_judged_line_on_its_document() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let pages = [
+            ("ocr_numeral_noise_2851/noise.png", true),
+            ("ocr/gh1785_shaded_rows.png", false),
+        ];
+        for (page, judged) in pages {
+            let path = fixtures.join(page);
+            let config = OcrConfig::default();
+            let backend = TesseractBackend::new();
+            let by_path = backend.process_image_file(&path, &config).await.unwrap();
+            let by_bytes = backend
+                .process_image(&std::fs::read(&path).unwrap(), &config)
+                .await
+                .unwrap();
+            for (entry, document) in [("path", by_path), ("bytes", by_bytes)] {
+                let read = document.ocr_internal_document.expect("the read has a document");
+                assert!(
+                    !read.ocr_word_lines.is_empty(),
+                    "{page} by {entry}: the lines are known"
+                );
+                assert_eq!(read.ocr_word_lines_filtered, judged, "{page} by {entry}");
             }
         }
     }
