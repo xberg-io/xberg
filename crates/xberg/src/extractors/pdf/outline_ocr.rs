@@ -75,7 +75,9 @@ pub(super) fn candidates(
             continue;
         }
         let (allowance, margin_only) = native_allowance(body_nonspace(doc, index), nonspace);
-        if !margin_only && covered_native_layer_candidate(doc, index, config) {
+        let covered_picture = crate::pdf::scan_detect::text_under_full_page_picture(doc, index)
+            && raster.has_prose_picture_covering_text(doc, index);
+        if (!margin_only && covered_native_layer_candidate(doc, index, config)) || covered_picture {
             pages.covered_layer.push(page);
             continue;
         }
@@ -827,6 +829,32 @@ mod tests {
         PdfDocument::from_bytes(bytes).unwrap()
     }
 
+    /// The scan fixture with its picture moved after the text, the picture covering the painted or
+    /// invisible text. ~keep
+    fn picture_after_text(hidden: bool) -> PdfDocument {
+        let mut pdf = lopdf::Document::load_mem(SCAN).unwrap();
+        let page = pdf.get_pages()[&1];
+        let [stream] = <[_; 1]>::try_from(pdf.get_page_contents(page)).unwrap();
+        let content = String::from_utf8(pdf.get_page_content(page)).unwrap();
+        let draw = "q 612 0 0 792 0 0 cm /Panel Do Q";
+        let rest = content.replacen(draw, "", 1);
+        assert_ne!(rest, content, "the fixture holds the picture draw");
+        let text = if hidden {
+            rest.replace("BT /F1 12 Tf", "BT /F1 12 Tf 3 Tr")
+        } else {
+            rest
+        };
+        let content = format!("{}\n{draw}", text.trim_end());
+        pdf.get_object_mut(stream)
+            .unwrap()
+            .as_stream_mut()
+            .unwrap()
+            .set_plain_content(content.into_bytes());
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        PdfDocument::from_bytes(bytes).unwrap()
+    }
+
     fn pages_of(doc: &PdfDocument, text: &str) -> OutlinedPages {
         let config = ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Plain,
@@ -971,6 +999,16 @@ mod tests {
         let content = text_at(780, "Quarterly report") + &chart + &text_at(20, "Page 1");
         let pages = pages_of(&page_with_content(&content), "Quarterly report Page 1");
         assert!(pages.margin_only.is_empty() && pages.sparse_body.is_empty());
+    }
+
+    #[test]
+    fn a_picture_after_the_text_makes_the_page_a_covered_candidate() {
+        for hidden in [false, true] {
+            let page = picture_after_text(hidden);
+            let pages = pages_of(&page, SCAN_TEXT);
+            assert_eq!(pages.covered_layer, vec![1], "hidden={hidden}");
+            assert!(pages.margin_only.is_empty() && pages.sparse_body.is_empty());
+        }
     }
 
     #[test]
