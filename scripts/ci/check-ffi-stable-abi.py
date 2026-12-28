@@ -264,6 +264,15 @@ def excluded_exports(cbindgen: dict, source: str, additional: tuple[str, ...] = 
         exported_name = export_names[0] if export_names else name
         if exported_name in result:
             raise ValueError(f"duplicate excluded Rust export: {exported_name}")
+        # Attributes in the argument list were masked for declaration matching.
+        # Conditional parameters change the ABI and cannot be discarded.
+        args_start, args_end = match.span("args")
+        if any(
+            args_start <= start < end <= args_end
+            and re.match(r"#\s*\[\s*cfg(?:_attr)?\s*\(", code[start:end])
+            for end, start in outer_attributes.items()
+        ):
+            raise ValueError(f"conditional excluded Rust parameter is unsupported: {name}")
         params = []
         for param in match["args"].split(","):
             if not param.strip():

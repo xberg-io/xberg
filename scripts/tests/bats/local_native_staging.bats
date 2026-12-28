@@ -222,10 +222,12 @@ assert_staging() {
 	mkdir -p "$XBERG_WORK/scripts/e2e" "$XBERG_WORK/packages/zig" "$XBERG_WORK/build products/custom"
 	cp "$REPOSITORY_ROOT/scripts/e2e/run-zig-tests.sh" "$XBERG_WORK/scripts/e2e/"
 	export ZIG_FFI_DIR="$XBERG_WORK/build products/custom"
+	export ALEF_FFI_ARTIFACT_DIR="$ZIG_FFI_DIR"
 	printf 'shared library fixture\n' >"$ZIG_FFI_DIR/libxberg_ffi.so"
 	export ZIG_CARGO_MESSAGE
 	ZIG_CARGO_MESSAGE="$(python3 -c 'import json, sys; print(json.dumps({"reason":"compiler-artifact","target":{"name":"xberg_ffi","crate_types":["cdylib"]},"filenames":[sys.argv[1]]}))' "$ZIG_FFI_DIR/libxberg_ffi.so")"
 	xberg_stub cargo '[[ "$*" == "build --release -p xberg-ffi --message-format=json-render-diagnostics" ]] || exit 98' \
+		'[[ -z "${ALEF_FFI_ARTIFACT_DIR+x}" ]] || exit 98' \
 		'printf "%s\n" "$ZIG_CARGO_MESSAGE"'
 	xberg_stub zig '[[ "$PWD" == "$XBERG_WORK/packages/zig" && "$1" == build && "$2" == test ]] || exit 98' \
 		'[[ "$3" == "-Dffi_path=$ZIG_FFI_DIR" && "$4" == "-Dffi_include_path=$XBERG_WORK/crates/xberg-ffi/include" ]] || exit 98' \
@@ -234,6 +236,10 @@ assert_staging() {
 	xberg_assert_status 0
 	[ ! -L "$ZIG_FFI_DIR/libxberg_ffi.so.1" ]
 	[ ! "$ZIG_FFI_DIR/libxberg_ffi.so.1" -ef "$ZIG_FFI_DIR/libxberg_ffi.so" ]
+	xberg_assert_file "$ZIG_FFI_DIR/libxberg_ffi.so.1" "shared library fixture"
+	# A subsequent build must not ask the build hook to replace this snapshot.
+	run bash "$XBERG_WORK/scripts/e2e/run-zig-tests.sh" package
+	xberg_assert_status 0
 	xberg_assert_file "$ZIG_FFI_DIR/libxberg_ffi.so.1" "shared library fixture"
 }
 

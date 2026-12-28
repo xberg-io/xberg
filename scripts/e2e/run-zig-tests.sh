@@ -10,6 +10,9 @@ fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo_root"
+# This wrapper stages the final Cargo artifact below. A build-hook alias would
+# conflict with the independent runtime snapshot installed by that staging.
+unset ALEF_FFI_ARTIFACT_DIR
 library="$(cargo build --release -p xberg-ffi --message-format=json-render-diagnostics | python3 -c '
 import json
 import sys

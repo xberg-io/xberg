@@ -305,6 +305,28 @@ pub unsafe extern "C" fn xberg_hidden(data: *const u8, len: usize) -> *mut u8 {
                 rust_source=source.replace("#[unsafe(no_mangle)]", '#[doc = "unfinished"\n#[unsafe(no_mangle)]'),
             )
 
+    def test_should_reject_conditional_excluded_parameters(self):
+        cbindgen = {"export": {"exclude": ["xberg_hidden"]}}
+        source = (
+            '#[unsafe(no_mangle)]\n'
+            'pub extern "C" fn xberg_hidden(first: u32, out: *mut u32) -> u32 { 0 }'
+        )
+        baseline = read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=source)
+        for attribute in ('#[cfg(feature = "pdf")]', '#[cfg_attr(unix, cfg(feature = "pdf"))]'):
+            with self.subTest(attribute=attribute), self.assertRaisesRegex(
+                ValueError, "conditional excluded Rust parameter"
+            ):
+                changed = source.replace("out:", f"{attribute} out:")
+                read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=changed)
+        # Text in comments and attribute strings is not a conditional attribute.
+        documented = source.replace("out:", '/* #[cfg(unix)] */ #[doc = "#[cfg(unix)]"] out:')
+        self.assertEqual(
+            incompatible_changes(
+                baseline, read_abi(HEADER, config(), cbindgen=cbindgen, rust_source=documented)
+            ),
+            [],
+        )
+
     def test_should_reject_conditional_excluded_export_names(self):
         source = (
             '#[cfg_attr(feature = "pdf", unsafe(export_name = "xberg_renamed"))]\n'
