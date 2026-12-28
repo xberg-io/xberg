@@ -32,13 +32,13 @@ const CONTROL_LINES: [&str; 3] = [
 ];
 const COVERED_ROWS: usize = 20;
 
-/// Twenty distinct plausible sentences of the covered layer: together more than twice the letters
-/// and digits of the visible sentences, so the visible read keeps under half of the layer. ~keep
-fn covered_lines() -> Vec<String> {
+/// Distinct plausible sentences of the covered layer; twenty of them together hold more than twice
+/// the letters and digits of the visible sentences, so the visible read keeps under half. ~keep
+fn covered_lines_of(rows: usize) -> Vec<String> {
     let who = ["warehouse workers", "gardener", "captain", "musician", "baker"];
     let what = ["engine", "furniture", "roses", "melody", "ropes"];
     let place = ["river", "harbour", "station", "orchard"];
-    (0..COVERED_ROWS)
+    (0..rows)
         .map(|n| {
             format!(
                 "The {} checked the {} near the {} on day {} of the long survey.",
@@ -86,34 +86,38 @@ fn marker_font(pdf: &mut Document) -> ObjectId {
     )
 }
 
-/// The covered layer: the twenty sentences and eight unmapped Type0 glyphs. ~keep
-fn covered_layer_form(pdf: &mut Document) -> ObjectId {
+/// The covered layer: `rows` sentences and `markers` unmapped Type0 glyphs. ~keep
+fn covered_layer_form(pdf: &mut Document, rows: usize, markers: usize) -> ObjectId {
     let ordinary = pdf.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
-    let markers = marker_font(pdf);
+    let mut fonts = dictionary! { "F1" => ordinary };
     let mut content = "BT /F1 11 Tf 60 740 Td ".to_owned();
-    for line in covered_lines() {
+    for line in covered_lines_of(rows) {
         content.push_str(&format!("({line}) Tj 0 -18 Td "));
     }
-    content.push_str("ET BT /F2 12 Tf 60 360 Td <00440044004400440044004400440044> Tj ET");
+    content.push_str("ET");
+    if markers > 0 {
+        fonts.set("F2", marker_font(pdf));
+        content.push_str(&format!(" BT /F2 12 Tf 60 360 Td <{}> Tj ET", "0044".repeat(markers)));
+    }
     pdf.add_object(Stream::new(
         dictionary! {
             "Type" => "XObject", "Subtype" => "Form", "FormType" => 1,
             "BBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
-            "Resources" => dictionary! { "Font" => dictionary! { "F1" => ordinary, "F2" => markers } },
+            "Resources" => dictionary! { "Font" => fonts },
         },
         content.into_bytes(),
     ))
 }
 
 /// The outline page with the covered layer drawn under opaque white before the visible source. ~keep
-fn covered_page() -> Vec<u8> {
+fn covered_page_with(rows: usize, markers: usize) -> Vec<u8> {
     assert_eq!(
         hex::encode(Sha256::digest(OUTLINED)),
         "106b3839dbb131d5b0ee8bd5c065eeb10247e59dcf4b3927cf7f83a668bd82f6"
     );
     let mut pdf = Document::load_mem(OUTLINED).unwrap();
     let page = pdf.get_pages()[&1];
-    let form = covered_layer_form(&mut pdf);
+    let form = covered_layer_form(&mut pdf, rows, markers);
     let resources = pdf.get_dictionary(page).unwrap().get(b"Resources").unwrap().clone();
     let mut resources = match resources {
         Object::Reference(id) => pdf.get_dictionary(id).unwrap().clone(),
@@ -136,8 +140,8 @@ fn covered_page() -> Vec<u8> {
 }
 
 /// The covered page and a clean native sibling, in either order. ~keep
-fn two_page_document(covered_first: bool) -> Vec<u8> {
-    let mut pdf = Document::load_mem(&covered_page()).unwrap();
+fn two_page_document_with(covered_first: bool, rows: usize, markers: usize) -> Vec<u8> {
+    let mut pdf = Document::load_mem(&covered_page_with(rows, markers)).unwrap();
     assert_eq!(pdf.get_pages().len(), 1);
     let source_root = pdf.catalog().unwrap().get(b"Pages").unwrap().as_reference().unwrap();
     let root = pdf.new_object_id();
@@ -172,9 +176,10 @@ fn two_page_document(covered_first: bool) -> Vec<u8> {
 }
 
 /// The oracle of the fixture, from the native extractor and the renderer, not from the code under
-/// test: the covered page holds the twenty sentences and eight markers, no visible sentence, more
-/// than twice the letters and digits of the visible sentences, and paints the original page. ~keep
-fn assert_fixture(bytes: &[u8], covered: usize) {
+/// test: the covered page holds the covered sentences and markers, no visible sentence, for the
+/// long layer more than twice the letters and digits of the visible sentences, and paints the
+/// original page. ~keep
+fn assert_fixture(bytes: &[u8], covered: usize, rows: usize, markers: usize) {
     let source = xberg_native_pdf::PdfDocument::from_bytes(OUTLINED.to_vec()).unwrap();
     let mixed = xberg_native_pdf::PdfDocument::from_bytes(bytes.to_vec()).unwrap();
     assert_eq!(mixed.page_count().unwrap(), 2);
@@ -185,17 +190,19 @@ fn assert_fixture(bytes: &[u8], covered: usize) {
         .into_iter()
         .map(|span| span.text)
         .collect();
-    assert_eq!(text.matches(char::REPLACEMENT_CHARACTER).count(), 8);
-    for line in covered_lines() {
+    assert_eq!(text.matches(char::REPLACEMENT_CHARACTER).count(), markers);
+    for line in covered_lines_of(rows) {
         assert_eq!(text.matches(line.as_str()).count(), 1, "{line}");
     }
     for line in VISIBLE {
         assert_eq!(text.matches(line).count(), 0, "{line}");
     }
-    assert!(
-        2 * alnum(&VISIBLE.concat()) < alnum(&covered_lines().concat()),
-        "the visible read keeps under half of the covered layer"
-    );
+    if markers > 0 {
+        assert!(
+            2 * alnum(&VISIBLE.concat()) < alnum(&covered_lines_of(rows).concat()),
+            "the visible read keeps under half of the covered layer"
+        );
+    }
     let options = RenderOptions::with_dpi(150);
     let original = render_page(&source, 0, &options).unwrap();
     let painted = render_page(&mixed, covered, &options).unwrap();
@@ -252,7 +259,7 @@ fn extract(bytes: &[u8], base: &ExtractionConfig, format: OutputFormat, mode: Mo
 
 /// The failures of one result: on the covered page and in the whole content, each visible
 /// sentence once, no covered sentence and no marker. ~keep
-fn read_wins(label: &str, document: &ExtractedDocument, covered: usize) -> Vec<String> {
+fn read_wins(label: &str, document: &ExtractedDocument, covered: usize, rows: usize, markers: usize) -> Vec<String> {
     let page = &document.pages[covered];
     let mut failures = Vec::new();
     for (scope, content) in [("page", &page.content), ("content", &document.content)] {
@@ -262,14 +269,14 @@ fn read_wins(label: &str, document: &ExtractedDocument, covered: usize) -> Vec<S
                 failures.push(format!("{label} {scope}: visible {line:?} printed {count} times"));
             }
         }
-        let kept = covered_lines()
+        let kept = covered_lines_of(rows)
             .iter()
             .filter(|line| content.contains(line.as_str()))
             .count();
         if kept > 0 {
             failures.push(format!("{label} {scope}: {kept} covered sentences printed"));
         }
-        if content.contains(char::REPLACEMENT_CHARACTER) {
+        if markers > 0 && content.contains(char::REPLACEMENT_CHARACTER) {
             failures.push(format!("{label} {scope}: a marker printed"));
         }
     }
@@ -277,23 +284,24 @@ fn read_wins(label: &str, document: &ExtractedDocument, covered: usize) -> Vec<S
 }
 
 fn short_visible_read_wins(covered_first: bool) {
-    let bytes = two_page_document(covered_first);
+    short_visible_read_wins_with(covered_first, COVERED_ROWS, 8)
+}
+
+fn short_visible_read_wins_with(covered_first: bool, rows: usize, markers: usize) {
+    let bytes = two_page_document_with(covered_first, rows, markers);
     let covered = usize::from(!covered_first);
-    assert_fixture(&bytes, covered);
+    assert_fixture(&bytes, covered, rows, markers);
     let models = tempfile::tempdir().unwrap();
     let config = pinned_config(models.path());
     let mut failures = Vec::new();
     for format in [OutputFormat::Plain, OutputFormat::Markdown] {
         let native = extract(&bytes, &config, format.clone(), Mode::Native);
         let source = &native.pages[covered].content;
-        let held = covered_lines()
+        let held = covered_lines_of(rows)
             .iter()
             .filter(|line| source.contains(line.as_str()))
             .count();
-        assert_eq!(
-            held, COVERED_ROWS,
-            "{format:?}: the native route prints the covered layer"
-        );
+        assert_eq!(held, rows, "{format:?}: the native route prints the covered layer");
         let automatic = extract(&bytes, &config, format.clone(), Mode::Automatic);
         if automatic.extraction_method != Some(ExtractionMethod::Mixed) {
             failures.push(format!(
@@ -301,7 +309,13 @@ fn short_visible_read_wins(covered_first: bool) {
                 automatic.extraction_method
             ));
         }
-        failures.extend(read_wins(&format!("{format:?} automatic"), &automatic, covered));
+        failures.extend(read_wins(
+            &format!("{format:?} automatic"),
+            &automatic,
+            covered,
+            rows,
+            markers,
+        ));
         let sibling = |document: &ExtractedDocument| document.pages[1 - covered].content.clone();
         if sibling(&automatic) != sibling(&native) {
             failures.push(format!("{format:?} automatic: the clean sibling changed"));
@@ -317,7 +331,13 @@ fn short_visible_read_wins(covered_first: bool) {
             ));
         }
         let selected = extract(&bytes, &config, format.clone(), Mode::Selected(covered as u32 + 1));
-        failures.extend(read_wins(&format!("{format:?} selected"), &selected, covered));
+        failures.extend(read_wins(
+            &format!("{format:?} selected"),
+            &selected,
+            covered,
+            rows,
+            markers,
+        ));
     }
     assert!(failures.is_empty(), "the short visible read must win: {failures:#?}");
 }
@@ -332,4 +352,10 @@ fn a_short_visible_read_replaces_a_long_covered_marker_layer_when_it_is_first() 
 #[serial_test::serial]
 fn a_short_visible_read_replaces_a_long_covered_marker_layer_when_it_is_second() {
     short_visible_read_wins(false);
+}
+
+#[test]
+#[serial_test::serial]
+fn a_short_visible_read_replaces_five_covered_rows_without_markers() {
+    short_visible_read_wins_with(true, 5, 0);
 }

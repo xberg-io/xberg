@@ -925,7 +925,9 @@ pdf/regression_pages/nist-sp800-22r1a-p49.pdf	Ψ32	1	0	the superscript 2 stands 
 pdf/regression_pages/ntrs-19940027557-p11.pdf	dCifa_	1	0	a subscript run is now separate from its base: dCi fa_
 pdf/regression_pages/openstax-introductory-business-statistics-1e-p362.pdf	2	7	6	an index is joined to its symbol: Zα 2 is now Zα2
 pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	F	7	0	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
-pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	T	3	0	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
+pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	H	3	2	a split heading letter is joined to its word after a kerning overlap across font aliases
+pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	Le	1	0	a split heading prefix is joined to its word after a kerning overlap across font aliases
+pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	T	3	1	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
 pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	f	14	10	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
 pdf/xerox_alta_link_series_mfp_sag_en_us_2.pdf	o	2	1	a split word is whole again: F ax is now Fax, T ext is now Text, f ollowing is now following
 rst/math/fitting_71d4d8.rst	fit	51	50	the target of a role, link or label is not printed; the text that the page shows stays

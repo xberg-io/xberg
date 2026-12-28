@@ -12,6 +12,8 @@ mod primary_output;
 #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
 #[path = "execution/segmentation_retry.rs"]
 mod segmentation_retry;
+#[cfg(all(test, feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+pub(crate) use segmentation_retry::merged_page_without_table;
 
 #[cfg(feature = "pdf")]
 use crate::ocr::hocr_parser::parse_hocr_without_proved_table_fragments;
@@ -1147,6 +1149,12 @@ pub(super) fn perform_ocr_source(
         );
     }
     request.adopt_inline_tables(&mut page, tsv_data_for_tables);
+    #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+    if merge_inputs.is_some()
+        && let Some(document) = page.hocr_document.as_mut()
+    {
+        segmentation_retry::drop_lines_without_table(document, &page.tables);
+    }
     #[cfg(feature = "pdf")]
     request.join_scanned_wraps(
         &mut page,
