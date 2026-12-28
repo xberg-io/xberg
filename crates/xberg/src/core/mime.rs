@@ -1059,6 +1059,11 @@ static FORMATS: &[FormatEntry] = &[
         aliases: &[],
     },
     FormatEntry {
+        extensions: &["mov"],
+        mime_type: "video/quicktime",
+        aliases: &[],
+    },
+    FormatEntry {
         extensions: &["mpeg", "mpg", "mpe"],
         mime_type: "video/mpeg",
         aliases: &[],
@@ -4552,6 +4557,15 @@ mod tests {
             detect_mime_type_from_bytes(&[0x00, 0x00, 0x01, 0xBA, 0x44, 0x00]).unwrap(),
             "video/mpeg"
         );
+    }
+
+    #[test]
+    fn detects_quicktime_without_claiming_mp4() {
+        let quicktime = b"\0\0\0\x14ftypqt  \0\0\0\0qt  ";
+        let mp4 = b"\0\0\0\x14ftypisom\0\0\0\0isom";
+        assert_eq!(detect_mime_type_from_bytes(quicktime).unwrap(), "video/quicktime");
+        assert_eq!(detect_mime_type_from_bytes(mp4).unwrap(), "video/mp4");
+        assert_eq!(detect_mime_type("recording.mov", false).unwrap(), "video/quicktime");
     }
 
     #[test]
