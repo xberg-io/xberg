@@ -112,8 +112,7 @@ fn page_targets(doc: &Document<'_>, cancel: Option<&CancellationToken>) -> Resul
     let mut targets = AHashMap::new();
     for relation in doc.root_element().children() {
         check_cancelled(cancel)?;
-        if !relation.has_tag_name((PACKAGE_REL_NS, "Relationship"))
-            || relation.attribute("Type") != Some(PAGE_REL_TYPE)
+        if !relation.has_tag_name((PACKAGE_REL_NS, "Relationship")) || relation.attribute("Type") != Some(PAGE_REL_TYPE)
         {
             continue;
         }
@@ -228,10 +227,7 @@ mod tests {
             crate::detect_mime_type("drawing.vsdx".to_owned(), false).unwrap(),
             VSDX_MIME_TYPE
         );
-        assert_eq!(
-            crate::detect_mime_type_from_bytes(DRAWING).unwrap(),
-            VSDX_MIME_TYPE
-        );
+        assert_eq!(crate::detect_mime_type_from_bytes(DRAWING).unwrap(), VSDX_MIME_TYPE);
 
         let document = extract(DRAWING, VSDX_MIME_TYPE, &ExtractionConfig::default()).unwrap();
         let text: Vec<_> = document.elements.iter().map(|element| element.text.as_str()).collect();
@@ -244,7 +240,10 @@ mod tests {
 
         for (page, message) in [
             ("<Page/>", "Missing VSDX page relationship ID"),
-            (r#"<Page><Rel r:id="unknown"/></Page>"#, "Unknown VSDX page relationship"),
+            (
+                r#"<Page><Rel r:id="unknown"/></Page>"#,
+                "Unknown VSDX page relationship",
+            ),
         ] {
             let pages = format!(r#"<Pages xmlns="{VISIO_NS}" xmlns:r="{OFFICE_REL_NS}">{page}</Pages>"#);
             let rels = format!(r#"<Relationships xmlns="{PACKAGE_REL_NS}"/>"#);
@@ -254,7 +253,9 @@ mod tests {
                 ("visio/pages/pages.xml", pages.as_str()),
                 ("visio/pages/_rels/pages.xml.rels", rels.as_str()),
             ] {
-                writer.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                writer
+                    .start_file(name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
                 writer.write_all(value.as_bytes()).unwrap();
             }
             let bytes = writer.finish().unwrap().into_inner();

@@ -90,6 +90,7 @@
     "c/format_specific/format_tar_xz.md",
     "c/format_specific/format_tar_zst.md",
     "c/format_specific/format_vcf.md",
+    "c/format_specific/format_vsdx.md",
     "c/format_specific/format_xlsx.md",
     "c/language-detection/language_detection_config.md",
     "c/language-detection/language_detection_multilingual.md",
@@ -233,6 +234,7 @@
     "csharp/format_specific/format_tar_xz.md",
     "csharp/format_specific/format_tar_zst.md",
     "csharp/format_specific/format_vcf.md",
+    "csharp/format_specific/format_vsdx.md",
     "csharp/format_specific/format_xlsx.md",
     "csharp/language-detection/language_detection_config.md",
     "csharp/language-detection/language_detection_multilingual.md",
@@ -373,6 +375,7 @@
     "dart/format_specific/format_tar_xz.md",
     "dart/format_specific/format_tar_zst.md",
     "dart/format_specific/format_vcf.md",
+    "dart/format_specific/format_vsdx.md",
     "dart/format_specific/format_xlsx.md",
     "dart/language-detection/language_detection_config.md",
     "dart/language-detection/language_detection_multilingual.md",
@@ -516,6 +519,7 @@
     "elixir/format_specific/format_tar_xz.md",
     "elixir/format_specific/format_tar_zst.md",
     "elixir/format_specific/format_vcf.md",
+    "elixir/format_specific/format_vsdx.md",
     "elixir/format_specific/format_xlsx.md",
     "elixir/language-detection/language_detection_config.md",
     "elixir/language-detection/language_detection_multilingual.md",
@@ -659,6 +663,7 @@
     "go/format_specific/format_tar_xz.md",
     "go/format_specific/format_tar_zst.md",
     "go/format_specific/format_vcf.md",
+    "go/format_specific/format_vsdx.md",
     "go/format_specific/format_xlsx.md",
     "go/language-detection/language_detection_config.md",
     "go/language-detection/language_detection_multilingual.md",
@@ -802,6 +807,7 @@
     "java/format_specific/format_tar_xz.md",
     "java/format_specific/format_tar_zst.md",
     "java/format_specific/format_vcf.md",
+    "java/format_specific/format_vsdx.md",
     "java/format_specific/format_xlsx.md",
     "java/language-detection/language_detection_config.md",
     "java/language-detection/language_detection_multilingual.md",
@@ -943,6 +949,7 @@
     "kotlin-android/format_specific/format_tar_xz.md",
     "kotlin-android/format_specific/format_tar_zst.md",
     "kotlin-android/format_specific/format_vcf.md",
+    "kotlin-android/format_specific/format_vsdx.md",
     "kotlin-android/format_specific/format_xlsx.md",
     "kotlin-android/language-detection/language_detection_config.md",
     "kotlin-android/language-detection/language_detection_multilingual.md",
@@ -1086,6 +1093,7 @@
     "php/format_specific/format_tar_xz.md",
     "php/format_specific/format_tar_zst.md",
     "php/format_specific/format_vcf.md",
+    "php/format_specific/format_vsdx.md",
     "php/format_specific/format_xlsx.md",
     "php/language-detection/language_detection_config.md",
     "php/language-detection/language_detection_multilingual.md",
@@ -1229,6 +1237,7 @@
     "python/format_specific/format_tar_xz.md",
     "python/format_specific/format_tar_zst.md",
     "python/format_specific/format_vcf.md",
+    "python/format_specific/format_vsdx.md",
     "python/format_specific/format_xlsx.md",
     "python/language-detection/language_detection_config.md",
     "python/language-detection/language_detection_multilingual.md",
@@ -1372,6 +1381,7 @@
     "ruby/format_specific/format_tar_xz.md",
     "ruby/format_specific/format_tar_zst.md",
     "ruby/format_specific/format_vcf.md",
+    "ruby/format_specific/format_vsdx.md",
     "ruby/format_specific/format_xlsx.md",
     "ruby/language-detection/language_detection_config.md",
     "ruby/language-detection/language_detection_multilingual.md",
@@ -1515,6 +1525,7 @@
     "rust/format_specific/format_tar_xz.md",
     "rust/format_specific/format_tar_zst.md",
     "rust/format_specific/format_vcf.md",
+    "rust/format_specific/format_vsdx.md",
     "rust/format_specific/format_xlsx.md",
     "rust/language-detection/language_detection_config.md",
     "rust/language-detection/language_detection_multilingual.md",
@@ -1666,6 +1677,7 @@
     "swift/format_specific/format_tar_xz.md",
     "swift/format_specific/format_tar_zst.md",
     "swift/format_specific/format_vcf.md",
+    "swift/format_specific/format_vsdx.md",
     "swift/format_specific/format_xlsx.md",
     "swift/language-detection/language_detection_config.md",
     "swift/language-detection/language_detection_multilingual.md",
@@ -1809,6 +1821,7 @@
     "typescript/format_specific/format_tar_xz.md",
     "typescript/format_specific/format_tar_zst.md",
     "typescript/format_specific/format_vcf.md",
+    "typescript/format_specific/format_vsdx.md",
     "typescript/format_specific/format_xlsx.md",
     "typescript/language-detection/language_detection_config.md",
     "typescript/language-detection/language_detection_multilingual.md",
@@ -1942,6 +1955,7 @@
     "wasm/format_specific/format_tar_xz.md",
     "wasm/format_specific/format_tar_zst.md",
     "wasm/format_specific/format_vcf.md",
+    "wasm/format_specific/format_vsdx.md",
     "wasm/format_specific/format_xlsx.md",
     "wasm/language-detection/language_detection_config.md",
     "wasm/language-detection/language_detection_multilingual.md",
@@ -2085,6 +2099,7 @@
     "zig/format_specific/format_tar_xz.md",
     "zig/format_specific/format_tar_zst.md",
     "zig/format_specific/format_vcf.md",
+    "zig/format_specific/format_vsdx.md",
     "zig/format_specific/format_xlsx.md",
     "zig/language-detection/language_detection_config.md",
     "zig/language-detection/language_detection_multilingual.md",
@@ -3201,6 +3216,18 @@
         "language": "c"
       },
       "path": "c/format_specific/format_vcf.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vsdx",
+        "language": "c"
+      },
+      "path": "c/format_specific/format_vsdx.md",
       "language": "c",
       "target": "c",
       "session": "c",
@@ -4925,6 +4952,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_vsdx",
+        "language": "csharp"
+      },
+      "path": "csharp/format_specific/format_vsdx.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_xlsx",
         "language": "csharp"
       },
@@ -6597,6 +6636,18 @@
         "language": "dart"
       },
       "path": "dart/format_specific/format_vcf.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vsdx",
+        "language": "dart"
+      },
+      "path": "dart/format_specific/format_vsdx.md",
       "language": "dart",
       "target": "dart",
       "session": "dart",
@@ -8321,6 +8372,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_vsdx",
+        "language": "elixir"
+      },
+      "path": "elixir/format_specific/format_vsdx.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_xlsx",
         "language": "elixir"
       },
@@ -10029,6 +10092,18 @@
         "language": "go"
       },
       "path": "go/format_specific/format_vcf.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vsdx",
+        "language": "go"
+      },
+      "path": "go/format_specific/format_vsdx.md",
       "language": "go",
       "target": "go",
       "session": "go",
@@ -11753,6 +11828,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_vsdx",
+        "language": "java"
+      },
+      "path": "java/format_specific/format_vsdx.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_xlsx",
         "language": "java"
       },
@@ -13437,6 +13524,18 @@
         "language": "kotlin_android"
       },
       "path": "kotlin-android/format_specific/format_vcf.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vsdx",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/format_specific/format_vsdx.md",
       "language": "kotlin",
       "target": "kotlin_android",
       "session": "kotlin_android",
@@ -15161,6 +15260,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_vsdx",
+        "language": "php"
+      },
+      "path": "php/format_specific/format_vsdx.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_xlsx",
         "language": "php"
       },
@@ -16877,6 +16988,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_vsdx",
+        "language": "python"
+      },
+      "path": "python/format_specific/format_vsdx.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_xlsx",
         "language": "python"
       },
@@ -18585,6 +18708,18 @@
         "language": "ruby"
       },
       "path": "ruby/format_specific/format_vcf.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vsdx",
+        "language": "ruby"
+      },
+      "path": "ruby/format_specific/format_vsdx.md",
       "language": "ruby",
       "target": "ruby",
       "session": "ruby",
@@ -20567,6 +20702,21 @@
     },
     {
       "key": {
+        "fixture_id": "format_vsdx",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_vsdx.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_xlsx",
         "language": "rust"
       },
@@ -22454,6 +22604,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_vsdx",
+        "language": "swift"
+      },
+      "path": "swift/format_specific/format_vsdx.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_xlsx",
         "language": "swift"
       },
@@ -24170,6 +24332,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_vsdx",
+        "language": "node"
+      },
+      "path": "typescript/format_specific/format_vsdx.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_xlsx",
         "language": "node"
       },
@@ -25758,6 +25932,18 @@
         "language": "wasm"
       },
       "path": "wasm/format_specific/format_vcf.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vsdx",
+        "language": "wasm"
+      },
+      "path": "wasm/format_specific/format_vsdx.md",
       "language": "typescript",
       "target": "wasm",
       "session": "wasm",
@@ -27474,6 +27660,18 @@
         "language": "zig"
       },
       "path": "zig/format_specific/format_vcf.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_vsdx",
+        "language": "zig"
+      },
+      "path": "zig/format_specific/format_vsdx.md",
       "language": "zig",
       "target": "zig",
       "session": "zig",
@@ -33272,6 +33470,66 @@
     },
     {
       "fixture_id": "format_vcf",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_vsdx",
       "language": "zig"
     },
     {
@@ -41822,6 +42080,66 @@
     },
     {
       "fixture_id": "format_vcf",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_vsdx",
       "language": "zig"
     },
     {

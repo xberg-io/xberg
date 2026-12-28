@@ -2845,9 +2845,7 @@ fn detect_ooxml_content_type<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -
 #[cfg(feature = "office")]
 fn ooxml_package_mime(part_name: &str, content_type: &str) -> Option<&'static str> {
     match part_name {
-        "/visio/document.xml" if content_type == "application/vnd.ms-visio.drawing.main+xml" => {
-            Some(VSDX_MIME_TYPE)
-        }
+        "/visio/document.xml" if content_type == "application/vnd.ms-visio.drawing.main+xml" => Some(VSDX_MIME_TYPE),
         "/word/document.xml" => wordprocessing_package_mime(content_type),
         "/ppt/presentation.xml" => presentation_package_mime(content_type),
         "/xl/workbook.xml" | "/xl/workbook.bin" => spreadsheet_package_mime(content_type),
