@@ -74,7 +74,8 @@ pub(super) fn candidates(
         if !selected || nonspace == 0 {
             continue;
         }
-        if covered_native_layer_candidate(doc, index, config) {
+        let (allowance, margin_only) = native_allowance(body_nonspace(doc, index), nonspace);
+        if !margin_only && covered_native_layer_candidate(doc, index, config) {
             pages.covered_layer.push(page);
             continue;
         }
@@ -95,7 +96,6 @@ pub(super) fn candidates(
             }
             continue;
         }
-        let (allowance, margin_only) = native_allowance(body_nonspace(doc, index), nonspace);
         let outlined = outline_rows(doc, index, allowance, margin_only).is_some_and(|rows| rows >= MIN_PROSE_ROWS);
         let stroked = !outlined && stroke_rows(doc, index, allowance).is_some_and(|rows| rows >= MIN_PROSE_ROWS);
         // A page of one picture of prose under a thin text layer, whether that layer is a running header,
