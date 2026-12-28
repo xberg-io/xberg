@@ -15,6 +15,7 @@ on:
       - "mise-tasks/**"
       - "pnpm-workspace.yaml"
       - "scripts/ci/wasm/**"
+      - "scripts/ci/run-java-binding-coverage.sh"
       - "scripts/ci/install-system-deps/**"
       - ".github/actions/install-system-deps/**"
       - ".github/workflows/ci-e2e.yaml"
@@ -474,6 +475,8 @@ jobs:
               done ) &
             trap 'kill $!' EXIT
             timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e
+          elif [ "${{ matrix.lang }}" = "java" ]; then
+            bash scripts/ci/run-java-binding-coverage.sh
           else
             mise run ${{ matrix.lang }}:e2e
           fi
@@ -483,6 +486,14 @@ jobs:
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+
+      - name: Upload Java managed binding coverage
+        if: ${{ success() && matrix.lang == 'java' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: java-binding-coverage
+          path: coverage/java-binding.xml
+          if-no-files-found: error
 
       # Both use the binding the e2e task has just built. ~keep
       - name: Run Node binding tests
