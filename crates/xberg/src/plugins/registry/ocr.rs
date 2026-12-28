@@ -176,8 +176,8 @@ impl OcrBackendRegistry {
     /// Create a new OCR backend registry with default backends.
     ///
     /// Registers the Tesseract backend by default if the "ocr" feature is enabled,
-    /// PaddleOCR if the "paddle-ocr" feature is enabled, and Sceptre if the
-    /// "sceptre-ocr" feature is enabled.
+    /// PaddleOCR if the "ocr-paddle" feature is enabled, and Sceptre if the
+    /// "ocr-sceptre" feature is enabled.
     ///
     /// If a backend fails to initialize or register it is skipped with a warning,
     /// allowing the process to continue with whichever backends are available.
@@ -191,7 +191,7 @@ impl OcrBackendRegistry {
     /// Register the built-in OCR backends whose names are free in this registry.
     ///
     /// Registers whichever backends the active feature set enables — Tesseract
-    /// (`ocr`/`ocr-wasm`), PaddleOCR (`paddle-ocr`), Sceptre (`sceptre-ocr`),
+    /// (`ocr`/`ocr-wasm`), PaddleOCR (`ocr-paddle`), Sceptre (`ocr-sceptre`),
     /// and the VLM backend (`liter-llm`). Each backend is registered independently:
     /// if one fails to initialize it is skipped with a warning so the remaining
     /// backends still register. A built-in whose name is already registered is
