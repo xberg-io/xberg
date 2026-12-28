@@ -57,6 +57,8 @@ additional_licenses = [
 
 [workspace.ownership]
 user_owned = [
+  # Keep the C example curated until Alef presents JSON results. ~keep
+  "docs-site/src/snippets-generated/c/contract/embed_texts.md",
   # Keep the Elixir example curated until Alef supports tagged result presentation. ~keep
   "docs-site/src/snippets-generated/elixir/contract/embed_texts.md",
   "e2e/csharp/Xberg.E2eTests.csproj",
