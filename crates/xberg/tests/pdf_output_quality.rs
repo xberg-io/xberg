@@ -207,6 +207,25 @@ fn test_iso_21111_10_layout_extraction_completes() {
     );
 }
 
+/// A line of the figure above overlaps the gap between two words by a fraction of a point;
+/// its descender must not count as ink inside the gap and glue `link local` together (#5308).
+#[test]
+fn iso_21111_figure_label_keeps_link_local_space() {
+    if !test_documents_available() {
+        return;
+    }
+    let path = get_test_file_path("pdf/iso_21111_10_2021_road_vehicles_in_vehicle_ethernet_conformance_test_plans.pdf");
+    if !path.exists() {
+        return;
+    }
+    let document = xberg_native_pdf::PdfDocument::open(&path).expect("open ISO 21111-10 document");
+    let text = document.extract_text(90).expect("page 91 text");
+    assert!(
+        text.contains("Pv4 link local address"),
+        "page 91 figure label lost the space in link local: {text}"
+    );
+}
+
 /// Regression test for reading-order inversion caused by coordinate system mismatch.
 ///
 /// xberg_native_pdf returns bounding boxes in PDF coordinates (y=0 at bottom of page, y increases
