@@ -119,7 +119,7 @@ impl VisibleRasterProof {
         let mut boxes = painted_boxes(doc.extract_painting_spans(index))?;
         if covering_text && crate::pdf::scan_detect::text_under_full_page_picture(doc, index) {
             // Paint order does not cover a visible span outside the image's bounds.
-            if !boxes.iter().all(|bbox| paint.contains_rect(bbox)) {
+            if !boxes.iter().all(|bbox| span_is_under_picture(bbox, &frame, &paint)) {
                 return None;
             }
             boxes.clear();
@@ -261,6 +261,12 @@ fn valid_gray_curve(data: &[u8]) -> Option<bool> {
 
 fn icc_u32(bytes: &[u8]) -> Option<usize> {
     usize::try_from(u32::from_be_bytes(bytes.try_into().ok()?)).ok()
+}
+
+/// Only the part of a span on the visible page can remain beside the picture.
+fn span_is_under_picture(span: &Rect, frame: &Rect, picture: &Rect) -> bool {
+    span.intersection(frame)
+        .is_none_or(|visible| picture.contains_rect(&visible))
 }
 
 /// The boxes of the text that paints, which is the text a reader sees over the picture. Text in render
@@ -814,6 +820,27 @@ mod tests {
             limited.work_left = work_left;
             assert_eq!(limited.has_prose_picture(&prose, 0), accepted, "{work_left} units left");
         }
+    }
+
+    #[test]
+    fn picture_containment_uses_only_the_visible_part_of_a_span() {
+        let frame = Rect::new(0.0, 0.0, 612.0, 792.0);
+        let picture = Rect::new(0.0, 400.0, 612.0, 392.0);
+        assert!(span_is_under_picture(
+            &Rect::new(72.0, 790.0, 30.0, 12.0),
+            &frame,
+            &picture
+        ));
+        assert!(!span_is_under_picture(
+            &Rect::new(72.0, 395.0, 30.0, 12.0),
+            &frame,
+            &picture
+        ));
+        assert!(span_is_under_picture(
+            &Rect::new(72.0, 800.0, 30.0, 12.0),
+            &frame,
+            &picture
+        ));
     }
 
     #[test]

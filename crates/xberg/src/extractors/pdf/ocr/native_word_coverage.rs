@@ -71,7 +71,7 @@ fn native_word_ink(
     pdf: &PdfDocument,
     page_index: usize,
     max_working_bytes: usize,
-    include_white_ink: bool,
+    margin_proof: bool,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<Vec<NativeWordInk>> {
     if super::VisibleRasterProof::paints_no_text(pdf, page_index) {
@@ -81,7 +81,7 @@ fn native_word_ink(
     let painted = pdf.extract_painting_spans(page_index).ok()?;
     let painted: Vec<xberg_native_pdf::geometry::Rect> = painted
         .iter()
-        .filter(|span| !span.text.trim().is_empty() && (include_white_ink || !span.color.is_white()))
+        .filter(|span| !span.text.trim().is_empty() && (margin_proof || !span.color.is_white()))
         .map(|span| span.bbox)
         .collect();
     if painted.is_empty() {
@@ -100,7 +100,9 @@ fn native_word_ink(
         .filter(|word| center_in(&word.bbox))
         .map(|word| (word.text.clone(), native_box(word.bbox)))
         .filter(|(text, _)| {
-            text.chars().any(char::is_alphanumeric) || text.contains(super::super::unmapped_glyphs::is_lost_glyph)
+            margin_proof
+                || text.chars().any(char::is_alphanumeric)
+                || text.contains(super::super::unmapped_glyphs::is_lost_glyph)
         })
         .collect();
     if words.is_empty() || cancelled() {
@@ -118,7 +120,12 @@ fn native_word_ink(
             .map(|(text, placed)| {
                 let weight = text.chars().filter(|c| c.is_alphanumeric()).count()
                     + text.matches(super::super::unmapped_glyphs::is_lost_glyph).count();
-                let visible = glyph_ink_in(&rasters, &placed, media, scale);
+                // Type 3 glyphs are painted in both rasters. A nonwhite pixel in the
+                // glyph-free raster may therefore be visible Type 3 ink. For the margin
+                // proof, conservatively retain the layer when that ink cannot be separated
+                // from other page paint. The page and region weight proofs remain unchanged.
+                let visible = glyph_ink_in(&rasters, &placed, media, scale)
+                    || (margin_proof && bare_ink_in(&rasters, &placed, media, scale));
                 NativeWordInk {
                     placed,
                     weight,
@@ -709,6 +716,24 @@ pub(super) fn glyph_ink_in(
                 .iter()
                 .zip(&rasters.without_glyphs[at + columns.start..at + columns.end])
                 .any(|(drawn, bare)| drawn.abs_diff(*bare) >= MIN_VISIBLE_CONTRAST)
+        })
+}
+
+/// Whether paint remains in the glyph-free raster within a word's bounds.
+fn bare_ink_in(
+    rasters: &xberg_native_pdf::rendering::TextInkRasters,
+    placed: &LineBox,
+    media: Rect,
+    scale: f32,
+) -> bool {
+    let width = rasters.width as usize;
+    let (columns, mut rows) = pixel_window(rasters, placed, media, scale);
+    !columns.is_empty()
+        && rows.any(|row| {
+            let at = row * width;
+            rasters.without_glyphs[at + columns.start..at + columns.end]
+                .iter()
+                .any(|&pixel| pixel < 255)
         })
 }
 

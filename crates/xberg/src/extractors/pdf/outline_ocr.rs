@@ -141,7 +141,12 @@ pub(super) fn mark_covered_table_pages(
     }
     let force_all = config.ocr_mode.forces_all();
     let forced_pages = config.requested_ocr_pages();
-    if !force_all && forced_pages.is_none() && !requested(config) {
+    // ScannedPages has its own page selector, but a covered native table must also
+    // be checked when that automatic OCR route is enabled.
+    let scanned = config.requests_scanned_pages()
+        && config.ocr_near_empty_fallback != Some(false)
+        && (config.ocr.is_some() || crate::plugins::registry::automatic_ocr_backend_is_registered(config.plugins()));
+    if !force_all && forced_pages.is_none() && !requested(config) && !scanned {
         return;
     }
     let cancelled = || {
@@ -1169,6 +1174,27 @@ mod tests {
     }
 
     #[test]
+    fn covered_table_proof_runs_for_scanned_pages_strategy() {
+        let content = concat!(
+            "BT /F1 12 Tf 72 500 Td (alpha bravo charlie delta echo foxtrot) Tj ET\n",
+            "1 g 0 0 612 792 re f 0 g\n",
+        )
+        .to_string();
+        let doc = page_with_content(&content);
+        let tables = [crate::types::Table {
+            page_number: 1,
+            ..Default::default()
+        }];
+        let config = ExtractionConfig {
+            ocr_mode: crate::OcrMode::ScannedPages { min_confidence: 0.5 },
+            ..ocr_config()
+        };
+        let mut pages = OutlinedPages::default();
+        mark_covered_table_pages(&mut pages, &doc, &config, &tables);
+        assert_eq!(pages.covered_layer, vec![1]);
+    }
+
+    #[test]
     fn a_picture_of_prose_with_painted_body_text_is_a_sparse_body_candidate() {
         let body = "BT /F1 12 Tf 72 400 Td (Body line of the page) Tj ET\n";
         let pages = pages_of(&scanned_page(body), "Body line of the page");
@@ -1411,6 +1437,47 @@ mod tests {
             "Running header\nPage number",
         );
         assert!(light.covered_layer.is_empty(), "visible white text keeps the layer");
+    }
+
+    #[test]
+    fn a_visible_punctuation_footer_keeps_the_margin_layer() {
+        let cover = "1 g 0 730 612 62 re f 0 g\n";
+        let content = header(&(cover.to_string() + &stroked_letters(3, false))) + &text_at(40, "***");
+        let page = page_with_content(&content);
+        let cancelled = || false;
+        assert!(
+            !super::super::ocr::native_margin_layer_covered(&page, 0, 1 << 26, &cancelled),
+            "visible punctuation is part of the margin layer",
+        );
+    }
+
+    #[test]
+    fn a_visible_type3_footer_keeps_the_margin_layer() {
+        let content = header("1 g 0 730 612 62 re f 0 g\n") + "BT /F3 12 Tf 72 40 Td (a) Tj ET\n";
+        let glyph = "1000 0 0 0 800 800 d1 0 0 800 800 re f";
+        let page = pdf_of_objects(&[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+             /Resources << /Font << /F1 5 0 R /F3 6 0 R >> >> >>"
+                .to_string(),
+            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+            "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] \
+             /CharProcs << /a 7 0 R >> /Encoding << /Type /Encoding /Differences [97 /a] >> \
+             /FirstChar 97 /LastChar 97 /Widths [1000] >>"
+                .to_string(),
+            format!("<< /Length {} >>\nstream\n{glyph}\nendstream", glyph.len()),
+        ]);
+        let lines = page.extract_text_lines(0).expect("native text");
+        assert!(
+            lines.iter().flat_map(|line| &line.words).any(|word| word.text == "a"),
+            "the Type 3 footer must be present in the native layer",
+        );
+        assert!(
+            !super::super::ocr::native_margin_layer_covered(&page, 0, 1 << 26, &|| false),
+            "visible Type 3 paint remains in the glyph-free raster",
+        );
     }
 
     #[test]
