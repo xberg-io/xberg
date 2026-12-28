@@ -146,10 +146,13 @@ fn a_right_number_stays_beside_a_table_that_misreads_it() {
 
 #[test]
 fn a_replaced_page_keeps_its_table_rows_beside_a_page_that_keeps_its_text() {
-    let alone = table_lines(PAGE_40, OcrMode::Auto);
+    let (_, auto_ocr_used) = markdown(PAGE_40, OcrMode::Auto);
+    assert!(!auto_ocr_used, "the automatic gate keeps the text layer of page 40");
+
+    let alone = table_lines(PAGE_40, OcrMode::ForcePages { pages: vec![1] });
     assert!(alone > 0, "the table of the page is printed");
-    for document in [TEXT_THEN_PAGE_40, PAGE_40_THEN_TEXT] {
-        let (content, ocr_used) = markdown(document, OcrMode::Auto);
+    for (document, page) in [(TEXT_THEN_PAGE_40, 2), (PAGE_40_THEN_TEXT, 1)] {
+        let (content, ocr_used) = markdown(document, OcrMode::ForcePages { pages: vec![page] });
         assert!(ocr_used, "OCR reads the scanned page");
         assert!(content.contains("ordinary running text that keeps its own words"));
         assert_eq!(rows(&content).len(), alone);
@@ -197,7 +200,7 @@ fn an_automatic_read_prints_no_table_of_a_junk_text_layer() {
     let holds_a_value = |row: &&str| row.chars().any(char::is_alphanumeric);
     let (layer, _) = markdown(PAGE_25, OcrMode::Disabled);
     let layer_rows: Vec<&str> = rows(&layer).into_iter().filter(holds_a_value).collect();
-    assert!(!layer_rows.is_empty(), "the layer of the page reads as a table");
+    assert!(layer_rows.is_empty(), "the junk text layer gives no table row");
 
     let (content, ocr_used) = markdown(PAGE_25, OcrMode::Auto);
 
@@ -207,6 +210,40 @@ fn an_automatic_read_prints_no_table_of_a_junk_text_layer() {
         .filter(|row| layer_rows.contains(row))
         .collect();
     assert_eq!(printed, Vec::<&str>::new());
+}
+
+#[test]
+fn an_ocr_read_of_a_number_table_prints_its_numbers_only_in_the_table() {
+    let check = |content: &str, mode: &str| {
+        let standalone = content
+            .lines()
+            .filter(|line| {
+                let line = line.trim();
+                !line.is_empty() && line.chars().all(|character| character.is_ascii_digit())
+            })
+            .count();
+        assert!(
+            standalone < 80,
+            "{mode}: {standalone} standalone number lines:\n{content}"
+        );
+        let count_3044 = content
+            .split(|character: char| !character.is_ascii_alphanumeric())
+            .filter(|word| *word == "3044")
+            .count();
+        assert_eq!(count_3044, 1, "{mode}: 3044 must print once:\n{content}");
+        for repeated in ["7226", "8032", "7149", "7982"] {
+            assert!(
+                !content.lines().any(|line| line.trim() == repeated),
+                "{mode}: {repeated} printed below the table:\n{content}"
+            );
+        }
+    };
+    for ocr_mode in [OcrMode::Auto, OcrMode::Force] {
+        let (content, ocr_used) = markdown(PAGE_25, ocr_mode.clone());
+        assert!(ocr_used, "{ocr_mode:?}: OCR reads the page");
+        check(&content, &format!("{ocr_mode:?} Markdown"));
+    }
+    check(&plain(PAGE_25, OcrMode::Force), "Force Plain");
 }
 
 /// One US letter page with two ruled tables and a correct text layer, none of whose words is a common
@@ -327,6 +364,60 @@ fn markdown_tables(content: &str) -> usize {
         .zip(after_other)
         .filter(|(row, previous)| **row && !previous)
         .count()
+}
+
+fn covered_table_pdf() -> Vec<u8> {
+    let mut content = String::from("0.5 w\n");
+    let mut y = 740.0;
+    let columns = [45.0, 150.0, 260.0, 350.0, 460.0];
+    for (index, row) in [
+        ["Item", "Shelf", "Team", "Owner", "Amount"],
+        ["valves", "B10", "Harbour", "Falcon", "30.51"],
+        ["bearings", "B11", "Granite", "Willow", "41.55"],
+        ["filters", "B12", "Juniper", "Copper", "52.59"],
+    ]
+    .iter()
+    .enumerate()
+    {
+        let cells: [&[&str]; 5] = row.each_ref().map(std::slice::from_ref);
+        ruled_row(&mut content, &mut y, &columns, &cells);
+        let _ = index;
+    }
+    // Opaque white paint over the table, then the visible page prose.
+    writeln!(content, "1 g 0 0 612 792 re f 0 g").unwrap();
+    text(
+        &mut content,
+        60.0,
+        300.0,
+        "The committee met on Tuesday to review plans for our bus routes.",
+    );
+    text(
+        &mut content,
+        60.0,
+        282.0,
+        "Members asked about schedules, budgets and parking for drivers.",
+    );
+    one_page_pdf(&content)
+}
+
+#[test]
+fn a_ruled_table_under_opaque_paint_is_not_printed() {
+    let pdf = covered_table_pdf();
+    for ocr_mode in [OcrMode::Auto, OcrMode::Force] {
+        let result = extract(&pdf, ocr_mode.clone(), OutputFormat::Plain, ResultFormat::Unified);
+        assert!(
+            result.content.contains("The committee met on Tuesday"),
+            "{ocr_mode:?}: {}",
+            result.content
+        );
+        for covered in ["Item", "valves", "B10", "Harbour", "30.51", "Juniper"] {
+            assert!(
+                !result.content.contains(covered),
+                "{ocr_mode:?}: covered table word {covered:?} printed: {}",
+                result.content
+            );
+        }
+    }
 }
 
 fn assert_two_ruled_tables_are_printed(ocr_mode: OcrMode) {

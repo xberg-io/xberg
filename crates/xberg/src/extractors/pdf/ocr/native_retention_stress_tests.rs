@@ -1032,11 +1032,13 @@ fn bullet_rows_ocr_read_with_another_marker_are_not_put_first() {
     let read_rows: Vec<String> = read.iter().map(|row| row.to_string()).collect();
     let boxes = row_boxes(&native, &read_rows);
     let read_text = read_rows.join("\n");
-    assert_eq!(
-        merged_page(&native.join("\n"), &read_text, Some(&boxes)),
-        read_text,
-        "a misread bullet keeps the OCR row in its place instead of restoring the native row"
-    );
+    for boxes in [None, Some(&boxes)] {
+        assert_eq!(
+            merged_page(&native.join("\n"), &read_text, boxes),
+            read_text,
+            "a misread bullet keeps the OCR row in its place instead of restoring the native row"
+        );
+    }
 }
 
 #[cfg(feature = "ocr-pipeline")]
@@ -1058,11 +1060,13 @@ fn rows_with_a_repeated_letter_bullet_and_another_marker_keep_the_ocr_row() {
     let read_rows: Vec<String> = read.iter().map(|row| row.to_string()).collect();
     let boxes = row_boxes(&native, &read_rows);
     let read_text = read_rows.join("\n");
-    assert_eq!(
-        merged_page(&native.join("\n"), &read_text, Some(&boxes)),
-        read_text,
-        "a repeated single-character bullet is a marker, not missing content"
-    );
+    for boxes in [None, Some(&boxes)] {
+        assert_eq!(
+            merged_page(&native.join("\n"), &read_text, boxes),
+            read_text,
+            "a repeated single-character bullet is a marker, not missing content"
+        );
+    }
 }
 
 #[cfg(feature = "ocr-pipeline")]
@@ -1110,6 +1114,80 @@ fn a_value_sign_before_a_number_is_not_a_list_marker() {
 }
 
 #[cfg(feature = "ocr-pipeline")]
+#[test]
+fn an_unplaced_marker_row_takes_the_ocr_row_that_holds_it_after_the_marker() {
+    let topics = [
+        "• Database speed and growth",
+        "• Advanced query training",
+        "• Business reports and charts",
+        "• Web forms for clerks",
+        "• Printing without delays",
+        "• Moving old programs",
+        "• Data models and design",
+        "• Very large archives",
+        "• Partner education",
+        "• Backup and recovery",
+    ];
+    let read = [
+        "Database speed and growth",
+        "e Advanced query training",
+        "¢ Business reports and charts",
+        "¢ Web forms for clerks",
+        "¢ Printing without delays",
+        "¢ Moving old programs",
+        "« Data models and design",
+        "¢ Very large archives",
+        "e Partner education",
+        "* Backup and recovery",
+    ];
+    let native: Vec<String> = topics.iter().map(|row| row.to_string()).collect();
+    let read_rows: Vec<String> = read.iter().map(|row| row.to_string()).collect();
+    let mut segments = native.clone();
+    segments[3] = format!("{} and more", segments[3]);
+    let boxes = row_boxes(&segments, &read_rows);
+    let read_text = read_rows.join("\n");
+    assert_eq!(
+        merged_page(&native.join("\n"), &read_text, Some(&boxes)),
+        read_text,
+        "an unplaced marker row is covered by the OCR row after its marker"
+    );
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_claimed_ocr_row_is_released_before_a_misread_is_chosen() {
+    let base = forty_rows();
+    let row = base[3].clone();
+    let cases = [
+        (
+            "whole row",
+            format!("{row} 12 cm3"),
+            format!("{row} 12 cm3"),
+            format!("{row} 12 cm3 extra"),
+        ),
+        ("marker row", format!("• {row}"), row.clone(), format!("• {row} extra")),
+    ];
+    for (name, a, read_a, b) in cases {
+        let mut native = base.clone();
+        native[3] = a;
+        native[4] = b.clone();
+        let mut read = base.clone();
+        read[3] = read_a;
+        read[4] = "worker four inspected the valve carefully and logged the reading".to_string();
+        let mut segments = native.clone();
+        segments[3] = format!("{} and more", segments[3]);
+        segments[4] = format!("{} and more", segments[4]);
+        let boxes = row_boxes(&segments, &read);
+        let read_text = read.join("\n");
+        assert_eq!(
+            merged_page(&native.join("\n"), &read_text, Some(&boxes)),
+            format!("{b}\n\n{read_text}"),
+            "{name}: a row that claimed its OCR row keeps it out of the misread pool"
+        );
+    }
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[test]
 fn a_marker_row_does_not_take_a_longer_prose_row_with_its_first_word() {
     let filler = "The archive keeps the records in order.\n".repeat(8);
