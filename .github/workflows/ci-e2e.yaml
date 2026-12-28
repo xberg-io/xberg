@@ -462,7 +462,32 @@ jobs:
           mkdir -p /tmp/kotlin-diag
           nohup bash -c 'while true; do { date -u +%FT%TZ; free -m; ps -eo pid,rss,etime,args --sort=-rss | head -8 | cut -c1-200; echo; } >> /tmp/kotlin-diag/sample.log; sleep 15; done' >/dev/null 2>&1 &
 
+      - name: Install kcov for Zig binding coverage
+        if: matrix.lang == 'zig'
+        shell: bash
+        env:
+          KCOV_COMMIT: d58aaa2e4d1e7448a138fb86504f21001d9294f6
+          KCOV_SHA256: 0e0017eb3db84f9121bd9b0a98368f3ef68cf856c20f3ef0586751c9cca571c9
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends binutils-dev build-essential cmake \
+            libssl-dev libcurl4-openssl-dev libelf-dev zlib1g-dev libdw-dev libiberty-dev
+
+          source_dir="$RUNNER_TEMP/kcov-src"
+          archive="$RUNNER_TEMP/kcov.tar.gz"
+          prefix="$RUNNER_TEMP/kcov"
+          mkdir -p "$source_dir"
+          curl --fail --show-error --silent --location --retry 3 \
+            "https://codeload.github.com/SimonKagstrom/kcov/tar.gz/$KCOV_COMMIT" --output "$archive"
+          echo "$KCOV_SHA256  $archive" | sha256sum --check
+          tar -xf "$archive" -C "$source_dir" --strip-components=1
+          cmake -S "$source_dir" -B "$RUNNER_TEMP/kcov-build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix"
+          cmake --build "$RUNNER_TEMP/kcov-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/kcov-build"
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+
       - name: Run e2e tests
+        id: run-e2e
         if: matrix.lang != 'swift'
         run: |
           if [ "${{ matrix.lang }}" = "kotlin-android" ]; then
@@ -474,6 +499,9 @@ jobs:
               done ) &
             trap 'kill $!' EXIT
             timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e
+          elif [ "${{ matrix.lang }}" = "zig" ]; then
+            mkdir -p "$RUNNER_TEMP/zig-binding-raw"
+            XBERG_ZIG_BINDING_COVERAGE="$RUNNER_TEMP/zig-binding-raw" mise run zig:e2e
           else
             mise run ${{ matrix.lang }}:e2e
           fi
@@ -483,6 +511,78 @@ jobs:
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+
+      - name: Report Zig binding coverage
+        id: zig-binding-coverage
+        if: >-
+          ${{ !cancelled() && matrix.lang == 'zig' &&
+              (steps.run-e2e.outcome == 'success' || steps.run-e2e.outcome == 'failure') }}
+        shell: bash
+        env:
+          ZIG_E2E_OUTCOME: ${{ steps.run-e2e.outcome }}
+        run: |
+          shopt -s nullglob
+          reports=()
+          for suite in "$RUNNER_TEMP"/zig-binding-raw/*; do
+            for report in "$suite"/*/cobertura.xml; do
+              if [[ -s "$report" && "$report" != "$suite/kcov-merged/cobertura.xml" ]]; then
+                reports+=("$suite")
+                break
+              fi
+            done
+          done
+          if (( ${#reports[@]} == 0 )); then
+            if [[ "$ZIG_E2E_OUTCOME" == success ]]; then
+              echo "::error::Successful Zig E2E run did not produce kcov reports"
+              exit 1
+            fi
+            exit 0
+          fi
+
+          wrapper="$(realpath packages/zig/src/xberg.zig)"
+          merged="$RUNNER_TEMP/zig-binding-merged"
+          kcov --merge --configure=cobertura-full-paths=1 "$merged" "${reports[@]}"
+          profile="$merged/kcov-merged/cobertura.xml"
+          python3 - "$profile" "$wrapper" "${#reports[@]}" <<'PYTHON'
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          profile, wrapper, report_count = sys.argv[1:]
+          report = ET.parse(profile)
+          classes = report.findall(".//class")
+          if any(Path(item.attrib["filename"]).resolve() != Path(wrapper) for item in classes):
+              sys.exit("Zig coverage contains sources outside packages/zig/src/xberg.zig")
+
+          lines = {}
+          for item in classes:
+              for line in item.findall("./lines/line"):
+                  number = int(line.attrib["number"])
+                  lines[number] = lines.get(number, False) or int(line.attrib["hits"]) > 0
+          hit = sum(lines.values())
+          if not hit:
+              if os.environ["ZIG_E2E_OUTCOME"] == "success":
+                  sys.exit("Successful Zig E2E run did not record executed wrapper lines")
+              sys.exit(0)
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("### Zig binding coverage\n\n")
+              summary.write(f"Executable wrapper line coverage: **{hit / len(lines):.1%}** ({hit}/{len(lines)}).\n\n")
+              summary.write(f"E2E outcome: {os.environ['ZIG_E2E_OUTCOME']}. Reports merged: {report_count}.\n\n")
+              summary.write("Scope: executable lines in packages/zig/src/xberg.zig emitted to DWARF across "
+                            "linked test executables. Native Rust FFI is outside this measurement.\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write("profile-present=true\n")
+          PYTHON
+
+      - name: Upload Zig binding coverage
+        if: ${{ !cancelled() && matrix.lang == 'zig' && steps.zig-binding-coverage.outputs.profile-present == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: zig-binding-coverage
+          path: ${{ runner.temp }}/zig-binding-merged/kcov-merged/cobertura.xml
+          if-no-files-found: error
 
       # Both use the binding the e2e task has just built. ~keep
       - name: Run Node binding tests
