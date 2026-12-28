@@ -4122,6 +4122,8 @@ def test_the_registry_smoke_covers_every_language_the_task_knows() -> None:
         "zig",
         "swift",
     ]
+    assert workflow["permissions"] == {"contents": "read"}
+    assert all("permissions" not in job for name, job in workflow["jobs"].items() if name != "report")
     report = workflow["jobs"]["report"]
     assert report["permissions"] == {"actions": "read", "issues": "write"}
     assert needs_of(report) == ["smoke"]
