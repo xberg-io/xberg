@@ -243,15 +243,15 @@ fn clipped_group_kept(x: i32, filler: usize) -> (bool, bool) {
     (spans.contains('Z'), chars.contains('Z'))
 }
 
-/// Spans keep a line whose centre is in the box whole, and chars cut it at the box.
-/// The two views still reach one verdict, in both directions of that difference.
+/// Spans and chars both cut each line at the box, so the two views count the
+/// same characters and reach one verdict on either side of the size gate.
 #[test]
 fn test_clipped_group_gets_one_verdict_in_spans_and_chars() {
-    assert_eq!(clipped_group_kept(20, 400), (true, true), "centre in, spans count more");
+    assert_eq!(clipped_group_kept(20, 400), (false, false), "cut line under the gate");
     assert_eq!(
         clipped_group_kept(200, 664),
-        (false, false),
-        "centre out, chars count more"
+        (true, true),
+        "cut line plus filler reaches the gate"
     );
     assert_eq!(
         clipped_group_kept(200, 800),

@@ -1179,7 +1179,10 @@ fn should_skip_msg_streams_beyond_the_archive_size_limit_with_a_warning() {
 fn should_write_the_msg_submit_time_as_rfc3339_or_nothing() {
     use std::io::Write;
 
-    let cases = [(133_549_776_009_999_999_u64, Some("2024-03-15T12:00:00Z")), (0, None)];
+    let cases = [
+        (133_549_776_009_999_999_u64, Some("2024-03-15T12:00:00.9999999Z")),
+        (0, None),
+    ];
     for (filetime, expected) in cases {
         let mut properties = vec![0u8; 32];
         properties.extend_from_slice(&0x0040_u16.to_le_bytes());

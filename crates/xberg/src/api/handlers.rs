@@ -1545,19 +1545,21 @@ pub(super) async fn settle_job<F>(
     if let Some(token) = &cancel_token {
         token.set_job_limit(timeout);
     }
+    let timeout_error = || {
+        job_error(
+            ErrorCode::Timeout,
+            format!("extraction timed out after {}s", timeout.as_secs()),
+        )
+    };
     tokio::pin!(extraction);
     match timeout_extraction(timeout, cancel_token, &mut extraction).await {
         Ok(Ok(value)) => store.complete(job_id, value, super::jobs::now_rfc3339()),
+        Ok(Err(e)) if e.code == ErrorCode::Timeout => {
+            store.fail(job_id, timeout_error(), super::jobs::now_rfc3339());
+        }
         Ok(Err(e)) => store.fail(job_id, e, super::jobs::now_rfc3339()),
         Err(_elapsed) => {
-            store.fail(
-                job_id,
-                job_error(
-                    ErrorCode::Timeout,
-                    format!("extraction timed out after {}s", timeout.as_secs()),
-                ),
-                super::jobs::now_rfc3339(),
-            );
+            store.fail(job_id, timeout_error(), super::jobs::now_rfc3339());
             let _ = extraction.await;
         }
     }
@@ -2373,7 +2375,10 @@ mod tests {
             username: Some("operator".to_string()),
             password: Some("operator-secret".to_string()),
         });
-        operator.url.crawl.browser.endpoint = Some("ws://operator-browser.internal/devtools".to_string());
+        // A build without the feature refuses an endpoint before the request is resolved. ~keep
+        if cfg!(feature = "url-ingestion-browser") {
+            operator.url.crawl.browser.endpoint = Some("ws://operator-browser.internal/devtools".to_string());
+        }
         operator.url.crawl.browser.session_affinity = false;
         operator.url.crawl.document_output_dir = Some("/operator/documents".into());
         operator.url.crawl.warc_output = Some("/operator/archive.warc".into());

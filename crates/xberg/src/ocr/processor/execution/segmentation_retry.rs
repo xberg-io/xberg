@@ -63,8 +63,8 @@ pub(super) fn applies(config: &TesseractConfig) -> bool {
 /// What a later stage needs to merge the two reads again once the tables of the page are known.
 #[derive(Debug)]
 pub(super) struct MergeInputs {
-    first_hocr: String,
-    second_hocr: String,
+    pub(super) first_hocr: String,
+    pub(super) second_hocr: String,
     first_text: String,
     page_offset: u32,
     markdown: bool,
@@ -75,12 +75,10 @@ pub(super) struct MergeInputs {
 /// Merges the second read into `output` when the first read is poor and the second read gives a
 /// better reading of at least one place. Any failure keeps the first read whole.
 pub(super) fn apply(source: &Source<'_>, output: &mut Output, mean_text_conf: i32) {
-    if !first_read_is_poor(&output.raw_content, mean_text_conf) {
-        return;
-    }
+    let poor = first_read_is_poor(&output.raw_content, mean_text_conf);
     let markdown = source.config.output_format == "markdown";
     let first_filtered = output.dictionary_filtered_line_count > 0;
-    match read_and_merge(source, &output.raw_content, markdown, first_filtered) {
+    match read_and_merge(source, &output.raw_content, markdown, first_filtered, poor) {
         Ok(Some((merged, inputs))) => {
             output.raw_content = merged.text;
             output.merged_tsv = Some(merged.tsv);
@@ -125,6 +123,7 @@ fn read_and_merge(
     first_text: &str,
     markdown: bool,
     first_filtered: bool,
+    poor: bool,
 ) -> Result<Option<(Merged, MergeInputs)>, OcrError> {
     if crate::core::extractor::cacheability::ocr_stop_requested() {
         return Ok(None);
@@ -133,6 +132,9 @@ fn read_and_merge(
         .api
         .get_hocr_text(0)
         .map_err(|error| engine_error("first hOCR", error))?;
+    if !poor && !first_read_may_lose_list_markers(&first_hocr) {
+        return Ok(None);
+    }
     let image = source
         .api
         .thresholded_image()
@@ -201,6 +203,26 @@ pub(super) fn rebuild_with_table(
         protected,
     )
     .map(|merged| (merged.text, merged.document))
+}
+
+/// Takes the lines of both reads from a merged page with no table. They are there for the record of the
+/// tables. Without them, the band pass of a margin-only page finds no redrawn row in a merged page. ~keep
+pub(super) fn drop_lines_without_table(document: &mut InternalDocument, tables: &[crate::types::OcrTable]) {
+    if tables.is_empty() {
+        document.ocr_word_lines.clear();
+    }
+}
+
+/// The text and the document of two merged reads, as the processor leaves them when it finds no table.
+#[cfg(test)]
+pub(crate) fn merged_page_without_table(
+    first_hocr: &str,
+    second_hocr: &str,
+    first_text: &str,
+) -> (String, InternalDocument) {
+    let mut merged = merge_reads(first_hocr, second_hocr, None, 0, first_text).expect("the second read has more");
+    drop_lines_without_table(&mut merged.document, &[]);
+    (merged.text, merged.document)
 }
 
 /// The merged read: the text of the merged document, the document itself and the word table of its
@@ -315,9 +337,10 @@ impl Line {
         self.bottom - self.top > DISPLAY_LINE_HEIGHT_RATIO * median
     }
 
-    /// What the line is worth as a reading: its words that are letters, weighted by confidence.
+    /// What the line is worth as a reading: its words that are letters and its leading list
+    /// markers, weighted by confidence.
     fn worth(&self) -> f64 {
-        alphabetic_words(&self.text) as f64 * self.confidence
+        (alphabetic_words(&self.text) + leading_list_marker_count(&self.text)) as f64 * self.confidence
     }
 }
 
@@ -326,6 +349,84 @@ fn alphabetic_words(text: &str) -> usize {
     text.split_whitespace()
         .filter(|word| word.chars().nth(1).is_some() && word.chars().all(char::is_alphabetic))
         .count()
+}
+
+/// A list marker token at the start of a line: `a.`, `1.`, `A)` or `(a)`.
+fn is_list_marker_token(token: &str) -> bool {
+    let token = token.trim();
+    if let Some(inner) = token.strip_prefix('(').and_then(|token| token.strip_suffix(')')) {
+        return (inner.chars().count() == 1 && inner.chars().all(|character| character.is_ascii_alphabetic()))
+            || (!inner.is_empty()
+                && inner.chars().count() <= 3
+                && inner.chars().all(|character| character.is_ascii_digit()));
+    }
+    let Some(last) = token.chars().last() else {
+        return false;
+    };
+    if !matches!(last, '.' | ')' | ':') {
+        return false;
+    }
+    let body = &token[..token.len() - last.len_utf8()];
+    (body.chars().count() == 1 && body.chars().all(|character| character.is_ascii_alphabetic()))
+        || (!body.is_empty() && body.chars().count() <= 3 && body.chars().all(|character| character.is_ascii_digit()))
+}
+
+/// The marker tokens at the start of `text`.
+fn leading_list_marker_count(text: &str) -> usize {
+    text.split_whitespace()
+        .take_while(|token| is_list_marker_token(token))
+        .count()
+}
+
+/// Whether the line is a detached bare marker such as PSM 11 reads beside a list item.
+fn is_detached_marker_line(line: &Line) -> bool {
+    let mut tokens = line.text.split_whitespace();
+    let Some(token) = tokens.next() else {
+        return false;
+    };
+    tokens.next().is_none() && (is_list_marker_token(token) || token.chars().count() == 1)
+}
+
+/// Whether a healthy page may be a list whose markers the sparse first read dropped or detached:
+/// at least two lines share an indented left margin well inside the page's body margin.
+fn first_read_may_lose_list_markers(hocr: &str) -> bool {
+    const INDENT_LINE_HEIGHTS: f64 = 1.5;
+    const INDENT_PAGE_WIDTH_SHARE: f64 = 0.04;
+    const SAME_MARGIN_LINE_HEIGHTS: f64 = 0.5;
+    let lines = hocr_line_summaries(hocr, None, None);
+    let usable: Vec<_> = lines
+        .iter()
+        .filter(|line| {
+            let [left, top, right, bottom] = line.bbox;
+            !line.text.trim().is_empty() && right > left && bottom > top
+        })
+        .collect();
+    if usable.len() < 3 {
+        return false;
+    }
+    let mut heights: Vec<f64> = usable
+        .iter()
+        .map(|line| f64::from(line.bbox[3] - line.bbox[1]))
+        .collect();
+    heights.sort_by(f64::total_cmp);
+    let median_height = heights[heights.len() / 2].max(1.0);
+    let min_left = usable.iter().map(|line| line.bbox[0]).min().unwrap_or(0);
+    let max_right = usable.iter().map(|line| line.bbox[2]).max().unwrap_or(min_left);
+    let width = f64::from(max_right.saturating_sub(min_left));
+    let threshold = (median_height * INDENT_LINE_HEIGHTS).max(width * INDENT_PAGE_WIDTH_SHARE);
+    let indented: Vec<f64> = usable
+        .iter()
+        .map(|line| f64::from(line.bbox[0]))
+        .filter(|left| *left > f64::from(min_left) + threshold)
+        .collect();
+    let tolerance = (median_height * SAME_MARGIN_LINE_HEIGHTS).max(1.0);
+    indented.iter().any(|left| {
+        indented
+            .iter()
+            .filter(|other| (*other - *left).abs() <= tolerance)
+            .count()
+            >= 2
+    })
 }
 
 /// A set of lines of the two reads that cover one place.
@@ -386,12 +487,16 @@ fn better_reading(place: &Place, first: &[Line], second: &[Line]) -> Reading {
             .join(" ")
     };
     let noise = |lines: &[Line], ids: &[usize]| ids.iter().filter(|&&id| is_symbol_noise_line(&lines[id].text)).count();
+    let markers = |lines: &[Line], ids: &[usize]| -> usize {
+        ids.iter().map(|&id| leading_list_marker_count(&lines[id].text)).sum()
+    };
     if place.first.is_empty() {
         Reading::Second
     } else if place.second.is_empty()
-        || worth(second, &place.second) <= worth(first, &place.first)
         || !text_holds_every_word(&text(second, &place.second), &text(first, &place.first))
         || noise(second, &place.second) > noise(first, &place.first)
+        || (worth(second, &place.second) <= worth(first, &place.first)
+            && markers(second, &place.second) <= markers(first, &place.first))
     {
         Reading::First
     } else {
@@ -453,6 +558,69 @@ fn words_coincide(a: &WordReading, b: &WordReading) -> bool {
     a.text.eq_ignore_ascii_case(&b.text) && width * height >= MIN_ALIGNED_SHARE * area(a).min(area(b))
 }
 
+/// The first-read line with the nearest middle height among `candidates` whose row and column are
+/// beside `word`; a word far off in another column is not joined to a line by height alone.
+fn nearest_slot(first: &[Line], place: &Place, word: &WordReading, candidates: &[usize]) -> Option<usize> {
+    let y = f64::from(word.bbox[1] + word.bbox[3]) / 2.0;
+    candidates
+        .iter()
+        .copied()
+        .filter(|&slot| {
+            let line = &first[place.first[slot]];
+            let beside = (line.left - f64::from(word.bbox[2]))
+                .max(f64::from(word.bbox[0]) - line.right)
+                .max(0.0);
+            beside <= line.bottom - line.top
+        })
+        .min_by(|&a, &b| {
+            let center = |slot: usize| {
+                let line = &first[place.first[slot]];
+                (line.top + line.bottom) / 2.0
+            };
+            (center(a) - y).abs().total_cmp(&(center(b) - y).abs())
+        })
+}
+
+/// The body line of the place that a list marker belongs to: one that holds its middle, then one
+/// that shares its word box, then the nearest body line on its row.
+fn marker_slot(place: &Place, first: &[Line], word: &WordReading, body_slots: &[usize]) -> Option<usize> {
+    let x = f64::from(word.bbox[0] + word.bbox[2]) / 2.0;
+    let y = f64::from(word.bbox[1] + word.bbox[3]) / 2.0;
+    let attach = |slot: usize| -> Option<f64> {
+        let line = &first[place.first[slot]];
+        let height = (line.bottom - line.top).max(1.0);
+        if y < line.top - height * 0.25 || y > line.bottom + height * 0.25 {
+            return None;
+        }
+        let gap = line.left - f64::from(word.bbox[2]);
+        let limit = height * 2.0 + f64::from(word.bbox[2].saturating_sub(word.bbox[0]));
+        (gap <= limit && gap >= -limit).then_some(gap.abs())
+    };
+    body_slots
+        .iter()
+        .copied()
+        .find(|&slot| {
+            let line = &first[place.first[slot]];
+            x >= line.left && x <= line.right && y >= line.top && y <= line.bottom
+        })
+        .or_else(|| {
+            body_slots.iter().copied().find(|&slot| {
+                first[place.first[slot]]
+                    .words
+                    .iter()
+                    .any(|known| words_coincide(known, word))
+            })
+        })
+        .or_else(|| {
+            body_slots
+                .iter()
+                .copied()
+                .filter_map(|slot| attach(slot).map(|gap| (gap, slot)))
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, slot)| slot)
+        })
+}
+
 /// The words of the second read of a place go into the first-read lines of the place. A word goes
 /// to the line that holds its middle, else to the line with the nearest middle height. A first-read
 /// line that gets no word has no entry and is dropped. A line whose new words read as symbol noise
@@ -465,38 +633,40 @@ fn reflow_place(
 ) {
     // Each word with the second-read line it comes from. ~keep
     let mut assigned: Vec<Vec<(usize, WordReading)>> = vec![Vec::new(); place.first.len()];
+    let all_slots: Vec<usize> = (0..place.first.len()).collect();
+    let body_slots: Vec<usize> = place
+        .first
+        .iter()
+        .enumerate()
+        .filter(|&(_, &id)| !is_detached_marker_line(&first[id]))
+        .map(|(slot, _)| slot)
+        .collect();
     for &second_id in &place.second {
-        for word in &second[second_id].words {
+        let markers = leading_list_marker_count(&second[second_id].text);
+        for (word_index, word) in second[second_id].words.iter().enumerate() {
             let x = f64::from(word.bbox[0] + word.bbox[2]) / 2.0;
             let y = f64::from(word.bbox[1] + word.bbox[3]) / 2.0;
-            let same_word = place
-                .first
-                .iter()
-                .position(|&id| first[id].words.iter().any(|known| words_coincide(known, word)));
-            let holding = place.first.iter().position(|&id| {
-                let line = &first[id];
+            let is_marker = word_index < markers;
+            let holding = |slot: usize| {
+                let line = &first[place.first[slot]];
                 x >= line.left && x <= line.right && y >= line.top && y <= line.bottom
-            });
-            let nearest = || {
-                place
-                    .first
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, id)| {
-                        // A word beside the line, not one far off in another column at the same height. ~keep
-                        let line = &first[**id];
-                        let beside = (line.left - f64::from(word.bbox[2]))
-                            .max(f64::from(word.bbox[0]) - line.right)
-                            .max(0.0);
-                        beside <= line.bottom - line.top
-                    })
-                    .min_by(|a, b| {
-                        let gap = |id: usize| ((first[id].top + first[id].bottom) / 2.0 - y).abs();
-                        gap(*a.1).total_cmp(&gap(*b.1))
-                    })
-                    .map(|(slot, _)| slot)
             };
-            if let Some(slot) = same_word.or(holding).or_else(nearest) {
+            let same_word = place.first.iter().position(|&id| {
+                (!is_marker || !is_detached_marker_line(&first[id]))
+                    && first[id].words.iter().any(|known| words_coincide(known, word))
+            });
+            let slot = if is_marker {
+                // A marker read to the left of the item line joins the nearest body line on its row,
+                // never the bare marker line the first read split off. ~keep
+                marker_slot(place, first, word, &body_slots)
+                    .or_else(|| nearest_slot(first, place, word, &body_slots))
+                    .or_else(|| nearest_slot(first, place, word, &all_slots))
+            } else {
+                same_word
+                    .or_else(|| all_slots.iter().copied().find(|&slot| holding(slot)))
+                    .or_else(|| nearest_slot(first, place, word, &all_slots))
+            };
+            if let Some(slot) = slot {
                 assigned[slot].push((second_id, word.clone()));
             }
         }
@@ -709,6 +879,18 @@ fn merge_reads_claiming(
     if from_second == 0 {
         return None;
     }
+    let parse = |hocr: &str, keep: &HashSet<[u32; 4]>, replacements: Option<&HashMap<[u32; 4], Vec<WordReading>>>| {
+        parse_hocr_merge_lines(hocr, filter, page_offset, keep, replacements, protected)
+    };
+    // The lines of the page before the table takes any: a claimed row leaves the text, not the read.
+    // With a line that the dictionary filter judged, the list is not whole, and the page gets none. ~keep
+    let unclaimed = [
+        parse(first_hocr, &keep_first, Some(&replacements)),
+        parse(second_hocr, &keep_second, None),
+    ];
+    let whole = unclaimed.iter().all(|read| read.dictionary_filtered_line_count == 0);
+    let word_lines = unclaimed.into_iter().filter(|_| whole);
+    let word_lines = word_lines.flat_map(|read| read.document.ocr_word_lines).collect();
     let claimed = table.is_some_and(|table| {
         claim_lines_held_by_cells(
             table,
@@ -717,19 +899,10 @@ fn merge_reads_claiming(
             &replacements,
         )
     });
-    let mut first_document = parse_hocr_merge_lines(
-        first_hocr,
-        filter,
-        page_offset,
-        &keep_first,
-        Some(&replacements),
-        protected,
-    )
-    .document;
-    let second_document =
-        parse_hocr_merge_lines(second_hocr, filter, page_offset, &keep_second, None, protected).document;
+    let mut first_document = parse(first_hocr, &keep_first, Some(&replacements)).document;
+    let second_document = parse(second_hocr, &keep_second, None).document;
     if !replacements.is_empty() {
-        let unworded = parse_hocr_merge_lines(first_hocr, filter, page_offset, &keep_first, None, protected).document;
+        let unworded = parse(first_hocr, &keep_first, None).document;
         record_first_read_text(&mut first_document.elements, &unworded.elements);
     }
 
@@ -773,6 +946,7 @@ fn merge_reads_claiming(
 
     let mut document = InternalDocument::new("ocr");
     document.mime_type = "application/x-hocr".to_string();
+    document.ocr_word_lines = word_lines;
     for (index, (_, element)) in placed.into_iter().enumerate() {
         if matches!(element.kind, ElementKind::PageBreak) {
             continue;
@@ -841,6 +1015,99 @@ mod tests {
     /// The text of a read, one paragraph per line as the processor flattens it.
     fn text_of(lines: &[([u32; 4], u32, &str)]) -> String {
         lines.iter().map(|(_, _, text)| *text).collect::<Vec<_>>().join("\n\n")
+    }
+
+    #[test]
+    fn list_markers_are_a_letter_or_number_with_a_mark() {
+        for token in ["a.", "z.", "A)", "1.", "12.", "(a)", "(12)"] {
+            assert!(is_list_marker_token(token), "{token} is a list mark");
+        }
+        for token in ["a", "1", ".a", "(a", "alpha.", "1.2", "()", "(ab)"] {
+            assert!(!is_list_marker_token(token), "{token} is not a list mark");
+        }
+    }
+
+    #[test]
+    fn a_healthy_page_with_two_lines_at_an_indented_margin_may_hold_a_list() {
+        let list = hocr(&[
+            ([10, 10, 900, 40], 80, "The garden club keeps a shed"),
+            ([100, 100, 900, 130], 80, "Water the young trees"),
+            ([100, 200, 900, 230], 80, "Return every key"),
+            ([10, 300, 900, 330], 80, "The keeper reads the list"),
+        ]);
+        assert!(first_read_may_lose_list_markers(&list));
+        let prose = hocr(&[
+            ([10, 10, 900, 40], 80, "The garden club keeps a shed"),
+            ([10, 100, 900, 130], 80, "Water the young trees"),
+            ([10, 200, 900, 230], 80, "Return every key"),
+            ([10, 300, 900, 330], 80, "The keeper reads the list"),
+        ]);
+        assert!(!first_read_may_lose_list_markers(&prose));
+    }
+
+    #[test]
+    fn a_second_read_that_prints_list_markers_takes_the_list_lines() {
+        let first_lines = [
+            ([10, 10, 900, 40], 80, "The garden club keeps a shed"),
+            ([100, 100, 900, 130], 80, "Water the young trees"),
+            ([100, 200, 900, 230], 80, "Return every key"),
+            ([10, 300, 900, 330], 80, "The keeper reads the list"),
+        ];
+        let second_lines = [
+            ([10, 10, 900, 40], 90, "The garden club keeps a shed"),
+            ([70, 100, 900, 130], 90, "a. Water the young trees"),
+            ([70, 200, 900, 230], 90, "b. Return every key"),
+            ([10, 300, 900, 330], 90, "The keeper reads the list"),
+        ];
+        let merged = merge_reads(
+            &hocr(&first_lines),
+            &hocr(&second_lines),
+            None,
+            0,
+            &text_of(&first_lines),
+        )
+        .expect("the marked list lines replace the first read");
+        assert!(merged.text.contains("a. Water the young trees"), "{}", merged.text);
+        assert!(merged.text.contains("b. Return every key"), "{}", merged.text);
+    }
+
+    #[test]
+    fn a_detached_marker_line_of_the_first_read_joins_its_item_line() {
+        let first = vec![
+            line_of(
+                [100, 100, 400, 130],
+                &[
+                    ("Water", [100, 100, 180, 130]),
+                    ("the", [190, 100, 240, 130]),
+                    ("trees", [250, 100, 400, 130]),
+                ],
+            ),
+            line_of([70, 100, 85, 130], &[("d.", [70, 100, 85, 130])]),
+        ];
+        let second = vec![line_of(
+            [70, 100, 400, 130],
+            &[
+                ("d.", [70, 100, 85, 130]),
+                ("Water", [100, 100, 180, 130]),
+                ("the", [190, 100, 240, 130]),
+                ("trees", [250, 100, 400, 130]),
+            ],
+        )];
+        let place = Place {
+            first: vec![0, 1],
+            second: vec![0],
+        };
+        let mut replacements = HashMap::new();
+        reflow_place(&place, &first, &second, &mut replacements);
+        let words: Vec<&str> = replacements[&first[0].key]
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect();
+        assert_eq!(words, ["d.", "Water", "the", "trees"]);
+        assert!(
+            !replacements.contains_key(&first[1].key),
+            "the detached marker line receives no word and leaves the page"
+        );
     }
 
     #[test]
@@ -1429,6 +1696,64 @@ mod tests {
         assert_eq!(page.content, "", "with a table, the text of the page stays as it was");
     }
 
+    fn word_line_texts(document: &InternalDocument) -> Vec<String> {
+        let text = |line: &Vec<crate::types::internal::OcrWordBox>| {
+            let words: Vec<&str> = line.iter().map(|word| &*word.text).collect();
+            words.join(" ")
+        };
+        document.ocr_word_lines.iter().map(text).collect()
+    }
+
+    /// The first read misses the line "bravo 34" and reads "zulu yankee" short. The merged page has one
+    /// line for each line that it prints, from either read, before and after the table takes its rows.
+    #[test]
+    fn a_merged_page_keeps_the_lines_of_both_reads_when_its_table_takes_some() {
+        let first_lines = [
+            ([10, 10, 210, 40], 60, "Hours"),
+            ([10, 100, 210, 130], 60, "alpha 12"),
+            ([600, 950, 700, 980], 20, "zulu"),
+        ];
+        let first = hocr(&first_lines);
+        let second = hocr(&[
+            ([12, 12, 212, 42], 60, "Hours"),
+            ([12, 102, 212, 132], 60, "alpha 12"),
+            ([10, 200, 210, 230], 95, "bravo 34"),
+            ([600, 950, 700, 980], 95, "zulu yankee"),
+        ]);
+        let lines = ["Hours", "alpha 12", "zulu yankee", "bravo 34"];
+        let merged = merge_reads(&first, &second, None, 0, &text_of(&first_lines)).expect("the second read has more");
+        assert_eq!(word_line_texts(&merged.document), lines);
+        let cells = vec![
+            vec!["alpha".to_owned(), "12".to_owned()],
+            vec!["bravo".to_owned(), "34".to_owned()],
+        ];
+        let page = rebuilt_page(&first, &second, &text_of(&first_lines), cells, (0, 0, 500, 900));
+        assert_eq!(
+            element_texts(&page),
+            ["Hours", "zulu yankee"],
+            "the control: the table took one line of each read"
+        );
+        assert_eq!(word_line_texts(page.hocr_document.as_ref().expect("merged")), lines);
+    }
+
+    /// The dictionary filter takes the line "zzqx zzqy" out of the read, so the list would not be whole.
+    #[test]
+    fn a_merged_page_with_a_filtered_line_has_no_lines_of_its_reads() {
+        let first_lines = [([10, 10, 210, 40], 40, "zzqx zzqy"), ([600, 950, 700, 980], 20, "zulu")];
+        let first = hocr(&first_lines);
+        let second = hocr(&[([600, 950, 700, 980], 95, "zulu yankee")]);
+        let merged = |is_valid_word: &dyn Fn(&str) -> Option<bool>| {
+            let filter = DictionaryLineFilter {
+                is_valid_word,
+                max_invalid_ratio: 0.5,
+            };
+            let merged = merge_reads_claiming(&first, &second, Some(&filter), 0, "zulu", None, None);
+            word_line_texts(&merged.expect("the second read has more").document)
+        };
+        assert_eq!(merged(&|_| Some(true)), ["zzqx zzqy", "zulu yankee"], "the control");
+        assert_eq!(merged(&|word| Some(!word.starts_with("zz"))), Vec::<String>::new());
+    }
+
     #[test]
     fn a_line_the_cells_hold_in_full_leaves_the_rebuilt_page_to_the_table() {
         let first_lines = [
@@ -1632,11 +1957,10 @@ mod tests {
         );
     }
 
-    /// The top of an invoice: its heading lies inside the box of the one table, and no cell holds it.
-    /// The whole route runs, so the test covers the processor's own call for the table.
+    /// The top of an invoice, with a heading and one table. Its first read is poor, so it is read twice.
+    /// The whole route runs, so a test covers the processor's own call for the table.
     #[cfg(feature = "bundle-tessdata-eng")]
-    #[test]
-    fn a_page_read_twice_prints_its_heading_once_beside_its_table() {
+    fn read_invoice_top(output_format: &str, enable_table_detection: bool) -> crate::types::OcrExtractionResult {
         use super::super::{ImageOcrPolicy, process_image_with_cache_and_policy};
         use crate::core::config::OutputFormat;
 
@@ -1656,20 +1980,47 @@ mod tests {
             psm: SPARSE_SEGMENTATION_PSM,
             automatic_segmentation_retry: true,
             known_full_page_scan: true,
-            output_format: "text".to_owned(),
+            output_format: output_format.to_owned(),
+            enable_table_detection,
             use_cache: false,
             tessdata_path: Some(directory.path().into()),
             ..Default::default()
         };
-        let result = process_image_with_cache_and_policy(
+        process_image_with_cache_and_policy(
             top.get_ref(),
             &config,
             &crate::ocr::cache::OcrCache::new(Some(directory.path().join("cache"))).unwrap(),
             &crate::ocr::processor::api_pool::TesseractApiPool::new(),
-            Some(OutputFormat::Plain),
+            Some(if output_format == "markdown" {
+                OutputFormat::Markdown
+            } else {
+                OutputFormat::Plain
+            }),
             ImageOcrPolicy::Default,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    /// A page that is read once always has its lines, so an empty list also shows that the page was read twice.
+    #[cfg(feature = "bundle-tessdata-eng")]
+    #[test]
+    fn a_page_read_twice_has_the_lines_of_its_reads_only_with_a_table() {
+        let lines = |tables: bool| {
+            let result = read_invoice_top("markdown", tables);
+            assert_eq!(result.tables.len(), usize::from(tables));
+            let document = result.internal_document.expect("a markdown read has a document");
+            assert!(!document.elements.is_empty(), "the page has text beside its table");
+            document.ocr_word_lines.len()
+        };
+        assert!(lines(true) > 0, "the control: the record of the table needs them");
+        assert_eq!(lines(false), 0);
+    }
+
+    /// The heading lies inside the box of the one table, and no cell holds it.
+    #[cfg(feature = "bundle-tessdata-eng")]
+    #[test]
+    fn a_page_read_twice_prints_its_heading_once_beside_its_table() {
+        let result = read_invoice_top("text", true);
         assert_eq!(result.tables.len(), 1);
         let document = result.internal_document.expect("the heading stays beside the table");
         let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();

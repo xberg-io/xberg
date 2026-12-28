@@ -66,6 +66,7 @@ jobs:
           scripts/ci/test_corpus_reach.py scripts/ci/test_corpus_report.py scripts/ci/test_corpus_report_flow.py
           scripts/ci/test_corpus_baseline_retry.py scripts/ci/test_corpus_grading.py
           scripts/ci/test_corpus_grading_inputs.py scripts/ci/test_corpus_blind_spots.py scripts/ci/test_corpus_readings.py
+          scripts/ci/test_corpus_office.py
 
   build-cli:
     if: ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' }}
@@ -223,13 +224,16 @@ jobs:
             fi
             jq -r '[.[].artifacts[] | select((.expired | not) and (.workflow_run | .head_branch == "main"
               and .head_repository_id != null and .head_repository_id == .repository_id))]
-              | sort_by(.created_at) | reverse | .[0] | select(.)
+              | sort_by(.created_at) | .[]
               | "\(.created_at) \(.workflow_run.id) \(.name)"' <<<"$pages" >> readings.txt
           done
+          # The newest set of a shard can miss a scan that moved to the other shard, or that was copied before a
+          # cancel. Every live set of both shards is merged oldest first, so the newest reading of each scan wins.
           sort -o readings.txt readings.txt
           while read -r _ run_id name; do
-            if gh run download "$run_id" --name "$name" --dir "parts/$name" </dev/null; then
-              cp -R "parts/$name/." readings/
+            folder="parts/$name-$run_id"
+            if gh run download "$run_id" --name "$name" --dir "$folder" </dev/null; then
+              cp -R "$folder/." readings/
             else
               echo "::warning::$name of run $run_id cannot be downloaded. The run reads those scans again."
               whole=false

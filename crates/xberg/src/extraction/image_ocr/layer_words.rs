@@ -535,15 +535,15 @@ enum Held {
 impl Held {
     /// `lines` are the lines of the text of the read, which the word boxes of `elements` follow.
     fn by_place<'a>(
-        lines: impl Iterator<Item = &'a str>,
+        _lines: impl Iterator<Item = &'a str>,
         elements: &[OcrElement],
         image: &ExtractedImage,
         read: &ExtractedDocument,
         layer: &LayerWords,
         printed: &[Printed],
     ) -> Self {
-        let words = layer.under_picture.iter();
-        let copies: Vec<&LayerWord> = words.filter(|word| printed[word.on_page] != Printed::No).collect();
+        let copies: Vec<&LayerWord> = layer.under_picture.iter().collect();
+        let allowed: Vec<bool> = copies.iter().map(|word| printed[word.on_page] != Printed::No).collect();
         let has_words = elements.iter().any(|element| element.level == OcrElementLevel::Word);
         let level = if has_words {
             OcrElementLevel::Word
@@ -559,36 +559,39 @@ impl Held {
         };
         let scale = (raster.0.recip(), raster.1.recip());
         let turn = applied_turn(&read.metadata);
-        let words: Vec<(String, Extent)> = elements
+        let placed: Vec<(Extent, Vec<String>)> = elements
             .iter()
             .filter(|element| element.level == level)
-            .flat_map(|element| {
+            .map(|element| {
                 let place = turned_back(extent(element, scale), turn);
-                let keys = element.text.split_whitespace().filter_map(key_of);
-                keys.map(move |key| (key, place))
+                let keys = element.text.split_whitespace().filter_map(key_of).collect();
+                (place, keys)
             })
             .collect();
-        let mut lines_of: HashMap<String, VecDeque<usize>> = HashMap::new();
-        let mut line_count = 0;
-        for line in lines {
-            let keys: Vec<String> = line.split_whitespace().filter_map(key_of).collect();
-            line_count += usize::from(!keys.is_empty());
+        let line_of_box = box_line_numbers(&placed);
+        let mut words = Vec::new();
+        let mut word_lines = Vec::new();
+        for ((place, keys), line) in placed.into_iter().zip(line_of_box) {
             for key in keys {
-                lines_of.entry(key).or_default().push_back(line_count);
+                words.push((key, place));
+                word_lines.push(line);
             }
         }
-        let read_words: Vec<runs::ReadWord<'_>> = words
-            .iter()
-            .map(|(key, place)| runs::ReadWord {
-                key,
-                place: *place,
-                line: lines_of.get_mut(key).and_then(VecDeque::pop_front),
-            })
-            .collect();
-        let found = if has_words {
-            runs::copies_of(&read_words, &copies)
-        } else {
-            runs::copies_in_line_boxes(&read_words, &copies)
+        let found = {
+            let read_words: Vec<runs::ReadWord<'_>> = words
+                .iter()
+                .zip(&word_lines)
+                .map(|((key, place), line)| runs::ReadWord {
+                    key: key.as_str(),
+                    place: *place,
+                    line: *line,
+                })
+                .collect();
+            if has_words {
+                runs::copies_of_allowed(&read_words, &copies, &allowed)
+            } else {
+                runs::copies_in_line_boxes_allowed(&read_words, &copies, &allowed)
+            }
         };
         let Some(found) = found else {
             return Self::by_own_place(words, &copies, printed);
@@ -607,8 +610,9 @@ impl Held {
         let mut unknown: HashMap<&str, Vec<Extent>> = HashMap::new();
         for copy in copies {
             let free = match printed[copy.on_page] {
+                Printed::No => continue,
                 Printed::Unknown => &mut unknown,
-                _ => &mut on_paper,
+                Printed::Yes => &mut on_paper,
             };
             free.entry(&copy.key).or_default().push(copy.place);
         }
@@ -674,6 +678,36 @@ impl Held {
             }
         }
     }
+}
+
+/// The line number of each box, from where the box stands: boxes whose vertical centers lie in
+/// one row get the same line, and the rows count from the top. A read merges several OCR passes,
+/// so the order of its boxes is not the order of its text lines. ~keep
+fn box_line_numbers(placed: &[(Extent, Vec<String>)]) -> Vec<Option<usize>> {
+    let mut order: Vec<usize> = (0..placed.len()).collect();
+    let center = |index: usize| {
+        let place = placed[index].0;
+        (place[1] + place[3]) / 2.0
+    };
+    let height = |index: usize| (placed[index].0[3] - placed[index].0[1]).abs();
+    order.sort_by(|&left, &right| center(left).total_cmp(&center(right)).then(left.cmp(&right)));
+    let mut line_of = vec![None; placed.len()];
+    let mut row = 0usize;
+    let mut anchor = f64::NAN;
+    let mut anchor_height: f64 = 0.0;
+    for index in order {
+        let distance = (center(index) - anchor).abs();
+        let close = distance
+            .partial_cmp(&(anchor_height.max(height(index)) * 0.5))
+            .is_none_or(|order| order.is_le());
+        if row == 0 || !close {
+            row += 1;
+            anchor = center(index);
+            anchor_height = height(index);
+        }
+        line_of[index] = Some(row);
+    }
+    line_of
 }
 
 /// A box of a read that the engine made on a raster turned by `turn` degrees, in the raster as it
@@ -1329,6 +1363,19 @@ mod tests {
         // The box of the layer ends before the sign of the read.
         let (line, other) = ("Granite 21.0 % 14.2", "Granite 21.0 14.2 %");
         assert_eq!(new_beside_slanted(other, &[line], 0.3), other);
+    }
+
+    /// A slanted line of the layer stands under the read. The output prints its sign, and not the values.
+    #[test]
+    fn a_sign_beside_words_that_the_output_lacks_is_not_the_sign_of_the_layer() {
+        let (mut layer, _) = layer(&["21.0 % 7.5", "14.2"]);
+        for word in &mut layer.under_picture[..3] {
+            (word.place[0], word.place[2]) = (0.01, 0.29);
+        }
+        layer.under_picture[3].place = [0.11, 0.01, 0.19, 0.09];
+        let printed = [Printed::No, Printed::Yes, Printed::No, Printed::Yes];
+        let read = "% 14.2";
+        assert_eq!(new_text(read, &boxes(read), &layer, &printed), read);
     }
 
     /// The line above is new, so its last word stands before no copy of the sign.

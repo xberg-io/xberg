@@ -58,12 +58,22 @@ pub(super) fn tree_options(options: &ConversionOptions) -> ConversionOptions {
     options.escape_ascii = true;
     options.br_in_tables = true;
     options.wrap = false;
+    // A link whose text is its address is written as an autolink, which has no room for a break
+    // inside the link, so the conversion would drop it. ~keep
+    options.autolinks = false;
+    // Emphasis delimiters need flanking Markdown accepts; a run that touches a letter or
+    // punctuation is written literally and the parse below cannot see it as a mark. Preserve the
+    // tags verbatim so every run becomes an element. ~keep
+    for tag in ["b", "strong", "i", "em", "del", "s", "strike"] {
+        if !options.preserve_tags.iter().any(|kept| kept.eq_ignore_ascii_case(tag)) {
+            options.preserve_tags.push(tag.to_string());
+        }
+    }
     options.bullets = "-".to_string();
     options.list_indent_type = ListIndentType::Spaces;
     options.list_indent_width = 4;
     options.code_language = String::new();
     options.url_escape_style = UrlEscapeStyle::Angle;
-    options.extract_metadata = false;
     // The page passed the size limit under the caller's options; the marks must not push it over. ~keep
     options.max_input_size = None;
     options
@@ -285,6 +295,82 @@ struct Picture {
     url: String,
     title: Option<String>,
     link: Option<(String, Option<String>)>,
+}
+
+/// One start or end tag of the HTML left in Markdown when the conversion keeps a mark verbatim.
+struct HtmlTag<'a> {
+    name: &'a str,
+    closing: bool,
+    attributes: &'a str,
+}
+
+impl<'a> HtmlTag<'a> {
+    fn parse(html: &'a str) -> Option<Self> {
+        let inner = html.strip_prefix('<')?.strip_suffix('>')?.trim();
+        if inner.is_empty() || inner.starts_with('!') || inner.starts_with('?') {
+            return None;
+        }
+        let (closing, rest) = match inner.strip_prefix('/') {
+            Some(rest) => (true, rest.trim_start()),
+            None => (false, inner),
+        };
+        let end = rest
+            .find(|character: char| character.is_ascii_whitespace() || character == '/')
+            .unwrap_or(rest.len());
+        let name = &rest[..end];
+        if name.is_empty() {
+            return None;
+        }
+        Some(Self {
+            name,
+            closing,
+            attributes: &rest[end..],
+        })
+    }
+
+    fn attribute(&self, wanted: &str) -> Option<String> {
+        let mut rest = self.attributes;
+        while let Some((name, value, remaining)) = Self::next_attribute(rest) {
+            if name.eq_ignore_ascii_case(wanted) {
+                return value.map(|value| crate::extraction::html::decode_attribute(value).into_owned());
+            }
+            rest = remaining;
+        }
+        None
+    }
+
+    fn next_attribute(input: &str) -> Option<(&str, Option<&str>, &str)> {
+        let input = input.trim_start_matches(|character: char| character.is_ascii_whitespace() || character == '/');
+        if input.is_empty() {
+            return None;
+        }
+        let name_end = input
+            .find(|character: char| character.is_ascii_whitespace() || matches!(character, '=' | '/'))
+            .unwrap_or(input.len());
+        let name = &input[..name_end];
+        if name.is_empty() {
+            return None;
+        }
+        let rest = input[name_end..].trim_start();
+        let Some(rest) = rest.strip_prefix('=') else {
+            return Some((name, None, rest));
+        };
+        let rest = rest.trim_start();
+        let (value, rest) = match rest.chars().next().filter(|character| matches!(character, '"' | '\'')) {
+            Some(quote) => {
+                let body = &rest[1..];
+                match body.find(quote) {
+                    Some(end) => (&body[..end], &body[end + 1..]),
+                    None => (body, ""),
+                }
+            }
+            None => {
+                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                (&rest[..end], &rest[end..])
+            }
+        };
+        Some((name, Some(value), rest))
+    }
 }
 
 impl Inline {
@@ -517,17 +603,39 @@ impl Inline {
             self.push_literal(html);
             return;
         }
+        if html.starts_with("<!--") || html.starts_with("<!") {
+            return;
+        }
         match html {
             "<br>" | "<br/>" | "<br />" => {
                 self.hard_break |= line_break == '\n';
                 self.text.push(line_break);
+                return;
             }
-            "<sup>" => self.open(AnnotationKind::Superscript),
-            "<sub>" => self.open(AnnotationKind::Subscript),
-            "<u>" | "<ins>" => self.open(AnnotationKind::Underline),
-            "<mark>" => self.open(AnnotationKind::Highlight),
-            "</sup>" => self.close(|kind| matches!(kind, AnnotationKind::Superscript)),
-            "</sub>" => self.close(|kind| matches!(kind, AnnotationKind::Subscript)),
+            "<sup>" => {
+                self.open(AnnotationKind::Superscript);
+                return;
+            }
+            "<sub>" => {
+                self.open(AnnotationKind::Subscript);
+                return;
+            }
+            "<u>" | "<ins>" => {
+                self.open(AnnotationKind::Underline);
+                return;
+            }
+            "<mark>" => {
+                self.open(AnnotationKind::Highlight);
+                return;
+            }
+            "</sup>" => {
+                self.close(|kind| matches!(kind, AnnotationKind::Superscript));
+                return;
+            }
+            "</sub>" => {
+                self.close(|kind| matches!(kind, AnnotationKind::Subscript));
+                return;
+            }
             "</u>" | "</ins>" => {
                 let ends_insertion = self
                     .open
@@ -539,10 +647,99 @@ impl Inline {
                     self.close(is_inserted_annotation);
                 }
                 self.close(|kind| matches!(kind, AnnotationKind::Underline));
+                return;
             }
-            "</mark>" => self.close(|kind| matches!(kind, AnnotationKind::Highlight)),
-            _ => self.text.push_str(html),
+            "</mark>" => {
+                self.close(|kind| matches!(kind, AnnotationKind::Highlight));
+                return;
+            }
+            _ => {}
         }
+        if self.read_mark_tag(html) {
+            return;
+        }
+        if let Some(tag) = HtmlTag::parse(html) {
+            self.read_html_tag(&tag, line_break);
+            return;
+        }
+        self.text.push_str(html);
+    }
+
+    fn read_html_tag(&mut self, tag: &HtmlTag<'_>, line_break: char) {
+        let name = tag.name.to_ascii_lowercase();
+        match name.as_str() {
+            "br" if !tag.closing => {
+                self.hard_break |= line_break == '\n';
+                self.text.push(line_break);
+            }
+            "a" if tag.closing => self.close(|kind| matches!(kind, AnnotationKind::Link { .. })),
+            "a" => {
+                if let Some(href) = tag.attribute("href").filter(|href| !href.is_empty()) {
+                    let title = tag.attribute("title");
+                    self.open(AnnotationKind::Link { url: href, title });
+                }
+            }
+            "img" if !tag.closing => {
+                let Some(url) = tag.attribute("src").filter(|url| !url.is_empty()) else {
+                    return;
+                };
+                let alt = tag.attribute("alt").unwrap_or_default();
+                let title = tag.attribute("title");
+                let picture = Picture {
+                    offset: self.text.len(),
+                    alt,
+                    url,
+                    title,
+                    link: self.open_link(),
+                };
+                if self.pictures_in_text {
+                    self.write_picture(picture);
+                } else {
+                    self.images.push(picture);
+                }
+            }
+            "code" if tag.closing => self.close(|kind| matches!(kind, AnnotationKind::Code)),
+            "code" => self.open(AnnotationKind::Code),
+            _ => {}
+        }
+    }
+
+    /// Take a preserved bold, italic or strikethrough tag as its annotation.
+    fn read_mark_tag(&mut self, html: &str) -> bool {
+        let Some(inner) = html.strip_prefix('<').and_then(|tag| tag.strip_suffix('>')) else {
+            return false;
+        };
+        let inner = inner.trim();
+        if inner.ends_with('/') {
+            return false;
+        }
+        let (closing, name) = match inner.strip_prefix('/') {
+            Some(rest) => (true, rest),
+            None => (false, inner),
+        };
+        let name = name
+            .split(|c: char| c.is_ascii_whitespace() || c == '/')
+            .next()
+            .unwrap_or_default();
+        let matched = match name.to_ascii_lowercase().as_str() {
+            "b" | "strong" => Some(AnnotationKind::Bold),
+            "i" | "em" => Some(AnnotationKind::Italic),
+            "del" | "s" | "strike" => Some(AnnotationKind::Strikethrough),
+            _ => None,
+        };
+        let Some(kind) = matched else {
+            return false;
+        };
+        if closing {
+            match kind {
+                AnnotationKind::Bold => self.close(|kind| matches!(kind, AnnotationKind::Bold)),
+                AnnotationKind::Italic => self.close(|kind| matches!(kind, AnnotationKind::Italic)),
+                _ => self.close(|kind| matches!(kind, AnnotationKind::Strikethrough)),
+            }
+        } else {
+            self.open(kind);
+        }
+        true
     }
 
     /// Drop the definition marks and the blanks at both ends, moving the annotations and the

@@ -12,6 +12,8 @@ mod primary_output;
 #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
 #[path = "execution/segmentation_retry.rs"]
 mod segmentation_retry;
+#[cfg(all(test, feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+pub(crate) use segmentation_retry::merged_page_without_table;
 
 #[cfg(feature = "pdf")]
 use crate::ocr::hocr_parser::parse_hocr_without_proved_table_fragments;
@@ -586,6 +588,15 @@ fn find_token_sequence_end(haystack: &[&str], start: usize, needle: &[&str]) -> 
 /// `column_positions` describing a grid that no longer existed. Both call sites must run all
 /// three steps or neither. ~keep
 fn reconstruct_cleaned_table(words: &[HocrWord], config: &TesseractConfig) -> (Vec<Vec<String>>, Vec<u32>) {
+    let (table, column_positions, _) = reconstruct_cleaned_table_with_caption(words, config);
+    (table, column_positions)
+}
+
+/// [`reconstruct_cleaned_table`] and whether a dropped leading caption row was removed from the cells.
+fn reconstruct_cleaned_table_with_caption(
+    words: &[HocrWord],
+    config: &TesseractConfig,
+) -> (Vec<Vec<String>>, Vec<u32>, bool) {
     // A sparse-text read admits a table through its own row proof, which takes the grid of the
     // boxes as read: a grid widened here would pass as a table without that proof. A single-block
     // read keeps its rows as text for the same reason. ~keep
@@ -594,9 +605,9 @@ fn reconstruct_cleaned_table(words: &[HocrWord], config: &TesseractConfig) -> (V
     let grid = |boxes: &[HocrWord]| {
         let (mut table, mut column_positions) =
             reconstruct_table_with_columns(boxes, config.table_column_threshold, config.table_row_threshold_ratio);
-        drop_leading_caption_row(&mut table);
+        let caption_dropped = drop_leading_caption_row(&mut table);
         merge_disjoint_numeric_columns(&mut table, &mut column_positions, median_word_height(words));
-        (table, column_positions)
+        (table, column_positions, caption_dropped)
     };
     let as_read = grid(words);
     if keeps_boxes_as_read {
@@ -1138,6 +1149,12 @@ pub(super) fn perform_ocr_source(
         );
     }
     request.adopt_inline_tables(&mut page, tsv_data_for_tables);
+    #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+    if merge_inputs.is_some()
+        && let Some(document) = page.hocr_document.as_mut()
+    {
+        segmentation_retry::drop_lines_without_table(document, &page.tables);
+    }
     #[cfg(feature = "pdf")]
     request.join_scanned_wraps(
         &mut page,
@@ -1840,11 +1857,15 @@ impl OcrRequest<'_> {
             .take(200)
             .collect();
 
-        let (mut table, mut column_positions) = reconstruct_cleaned_table(&region.words, config);
+        let (mut table, mut column_positions, mut caption_dropped) =
+            reconstruct_cleaned_table_with_caption(&region.words, config);
         let retry_region = quantity_retry_candidate(&region.words, &table, &column_positions, config, (width, height));
         if let Some(recovered) = self.recover_region_quantity(retry_region.as_ref(), detection) {
             region.push(recovered);
-            (table, column_positions) = reconstruct_cleaned_table(&region.words, config);
+            (table, column_positions, caption_dropped) = reconstruct_cleaned_table_with_caption(&region.words, config);
+        }
+        if caption_dropped {
+            region.drop_leading_row(config.table_row_threshold_ratio);
         }
         orient_table_for_reading_order(&mut table, &mut column_positions, &region.words);
         tracing::debug!(

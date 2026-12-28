@@ -49,6 +49,10 @@ docker build -f docker/Dockerfile.core -t xberg:core .
 docker build -f docker/Dockerfile.full -t xberg:full .
 ```
 
+Both images are built with `url-ingestion-browser`, so `url.crawl.browser.endpoint` can name a browser in another
+container. They ship no browser. See the
+[URL extraction guide](https://docs.xberg.io/guides/url-extraction/#connect-to-an-external-browser).
+
 ### 3. tessdata_best twins (`--target best`)
 
 Both Dockerfiles have a `best` target: the same image plus the `tessdata_best` Tesseract models for

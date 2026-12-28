@@ -24,13 +24,15 @@ const MIN_PLACED_LINE_TOKEN_SHARE: f64 = 0.5;
 /// for stays beside its table, so that no word is lost. A paragraph that holds a table's words beside other
 /// text loses the span of those words while the rest of the paragraph stays; a paragraph inside the table's
 /// box goes whole when its words are mostly the table's. A table is left out, and keeps its text, only when
-/// the text that stays holds every word of it. Where a table of the read covers a native one, only the read's
-/// table prints. ~keep
+/// the text that stays holds every word of it. A table of a page whose text layer was rejected is left out
+/// unless the read aligns with or holds its words. Where a table of the read covers a native one, only the
+/// read's table prints. ~keep
 ///
 /// Returns the tables of read pages that got no element, because the read prints their text. ~keep
 pub(super) fn print_tables_of_read_pages(
     doc: &mut InternalDocument,
     is_read: &dyn Fn(u32) -> bool,
+    is_rejected: &dyn Fn(u32) -> bool,
 ) -> ahash::AHashSet<u32> {
     let mut printed = vec![false; doc.tables.len()];
     for element in &doc.elements {
@@ -61,7 +63,7 @@ pub(super) fn print_tables_of_read_pages(
     let top = |table: &Table| table.bounding_box.map_or(0.0, |bbox| bbox.y1);
     missing.sort_by(|(_, a), (_, b)| a.page_number.cmp(&b.page_number).then(top(b).total_cmp(&top(a))));
 
-    let (claimed, claims) = claim_lines(&missing, &doc.elements);
+    let (claimed, claims) = claim_lines(&missing, &doc.elements, is_rejected);
 
     let mut inserted = Vec::with_capacity(missing.len());
     let mut partials: Vec<PartialEdit> = Vec::new();
@@ -79,6 +81,8 @@ pub(super) fn print_tables_of_read_pages(
                     element: span.element,
                     range: span.start..span.end,
                     table: None,
+                    keep: span.keep.clone(),
+                    contained: span.contained,
                 });
             }
         } else if let Some((first, rest)) = claim.spans.split_first() {
@@ -86,12 +90,16 @@ pub(super) fn print_tables_of_read_pages(
                 element: first.element,
                 range: first.start..first.end,
                 table: Some(element),
+                keep: first.keep.clone(),
+                contained: first.contained,
             });
             for span in rest {
                 partials.push(PartialEdit {
                     element: span.element,
                     range: span.start..span.end,
                     table: None,
+                    keep: span.keep.clone(),
+                    contained: span.contained,
                 });
             }
         } else {
@@ -106,7 +114,11 @@ pub(super) fn print_tables_of_read_pages(
 
 /// Claims the lines of each table of `missing`, and returns which elements are claimed and the claim of
 /// each table, `None` for a table that is left out.
-fn claim_lines(missing: &[(u32, &Table)], elements: &[InternalElement]) -> (Vec<bool>, Vec<Option<Claim>>) {
+fn claim_lines(
+    missing: &[(u32, &Table)],
+    elements: &[InternalElement],
+    is_rejected: &dyn Fn(u32) -> bool,
+) -> (Vec<bool>, Vec<Option<Claim>>) {
     let mut claimed = vec![false; elements.len()];
     let mut claims: Vec<Option<Claim>> = missing
         .iter()
@@ -120,6 +132,16 @@ fn claim_lines(missing: &[(u32, &Table)], elements: &[InternalElement]) -> (Vec<
             continue;
         };
         let words = token_multiset(table.cells.iter().flatten().map(String::as_str));
+        if is_rejected(table.page_number) {
+            let aligned = !found.lines.is_empty() || !found.spans.is_empty();
+            if !aligned && !read_holds_table_words(&words, table.page_number, elements) {
+                for &line in &found.lines {
+                    claimed[line] = false;
+                }
+                *claim = None;
+            }
+            continue;
+        }
         let rows_stay = rows_stay_in_the_read(table, found, elements, &claimed);
         let may_be_left_out = rows_stay
             || (found.lines.is_empty()
@@ -141,6 +163,28 @@ fn claim_lines(missing: &[(u32, &Table)], elements: &[InternalElement]) -> (Vec<
         }
     }
     (claimed, claims)
+}
+
+/// Whether the read of `page` holds enough of `words` to corroborate a native table of a rejected text
+/// layer. A table from a layer whose words OCR does not read is left out. ~keep
+fn read_holds_table_words(words: &ahash::AHashMap<String, usize>, page: u32, elements: &[InternalElement]) -> bool {
+    let total: usize = words.values().sum();
+    if total < OCR_MERGE_POLICY.min_table_tokens_for_containment {
+        return false;
+    }
+    let read = token_multiset(
+        elements
+            .iter()
+            .filter(|element| element.page.is_none_or(|own| own == page))
+            .filter(|element| element.source != Some(ElementSource::Native))
+            .filter(|element| !matches!(element.kind, ElementKind::Table { .. } | ElementKind::Image { .. }))
+            .map(|element| element.text.as_str()),
+    );
+    let matched: usize = words
+        .iter()
+        .map(|(word, count)| (*count).min(read.get(word).copied().unwrap_or_default()))
+        .sum();
+    matched as f64 / total as f64 >= OCR_MERGE_POLICY.min_table_token_representation
 }
 
 /// Whether the text of `page` that stays without the table of `claim`, its own lines included, holds every
@@ -179,11 +223,15 @@ struct Claim {
 }
 
 /// A byte range of one read element that holds text of the table.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct SpanClaim {
     element: usize,
     start: usize,
     end: usize,
+    /// Words in the range that the table cells do not hold, kept as text.
+    keep: String,
+    /// Whether the whole read element lies inside the table's box.
+    contained: bool,
 }
 
 /// A paragraph range a printing table removes, with the table element when it goes in that place.
@@ -191,6 +239,8 @@ struct PartialEdit {
     element: usize,
     range: Range<usize>,
     table: Option<InternalElement>,
+    keep: String,
+    contained: bool,
 }
 
 /// Whether `element` is text that a read found on `page`.
@@ -341,15 +391,14 @@ fn match_lines(
                 }
             }
             words.retain(|_, count| *count > 0);
-            if contained {
-                lines.push(index);
-            } else {
-                spans.push(SpanClaim {
-                    element: index,
-                    start: tokens[start].range.start,
-                    end: tokens[end].range.end,
-                });
-            }
+            let keep = unheld_tokens(&sequence, &tokens, start..end + 1, &element.text);
+            spans.push(SpanClaim {
+                element: index,
+                start: tokens[start].range.start,
+                end: tokens[end].range.end,
+                keep,
+                contained,
+            });
         }
     }
     lines.sort_unstable();
@@ -360,6 +409,30 @@ fn match_lines(
         uncovered: words,
     };
     (claim, unaccounted)
+}
+
+/// The words of `tokens[range]` that the table cells do not hold, in order and without duplicates
+/// from one source word. They stay beside the table, so a removed range loses no word that the
+/// table does not print. ~keep
+fn unheld_tokens(sequence: &[String], tokens: &[TextToken], range: std::ops::Range<usize>, text: &str) -> String {
+    let held: ahash::AHashSet<&str> = sequence.iter().map(String::as_str).collect();
+    let mut keep = String::new();
+    let mut kept_range: Option<&Range<usize>> = None;
+    for token in tokens.iter().take(range.end).skip(range.start) {
+        let word = &text[token.range.clone()];
+        if held.contains(token.token.as_str())
+            || !word.chars().any(char::is_alphabetic)
+            || kept_range.is_some_and(|own| own == &token.range)
+        {
+            continue;
+        }
+        if !keep.is_empty() {
+            keep.push(' ');
+        }
+        keep.push_str(word);
+        kept_range = Some(&token.range);
+    }
+    keep
 }
 
 /// A token of read text with its byte range in the element.
@@ -495,9 +568,30 @@ fn misread_distance(read: &str, word: &str) -> Option<usize> {
     if is_number(read) {
         return None;
     }
-    let longest = read.chars().count().max(word.chars().count());
-    let distance = strsim::levenshtein(read, word);
+    let has_digit = read.chars().chain(word.chars()).any(|c| c.is_ascii_digit());
+    let read_folded = ocr_confusable_digits(read, has_digit);
+    let word_folded = ocr_confusable_digits(word, has_digit);
+    let longest = read_folded.chars().count().max(word_folded.chars().count());
+    let distance = strsim::levenshtein(&read_folded, &word_folded);
     (distance <= (longest / 4).max(1) && distance < longest).then_some(distance)
+}
+
+/// Fold OCR confusions of digits and letters when one side of a table comparison holds a digit:
+/// `Bll` reads `B11`, `lO` reads `10`. ~keep
+fn ocr_confusable_digits(token: &str, has_digit: bool) -> String {
+    if !has_digit {
+        return token.to_string();
+    }
+    token
+        .chars()
+        .map(|c| match c {
+            'l' | 'i' => '1',
+            'o' => '0',
+            's' => '5',
+            'b' => '8',
+            _ => c,
+        })
+        .collect()
 }
 
 /// Whether unclaimed text of the read holds most of the cell words that the claimed lines lack. Text wholly
@@ -587,6 +681,20 @@ fn text_outside_ranges(text: &str, ranges: &[Range<usize>]) -> String {
     kept
 }
 
+/// The trimmed `piece`; inside a table block of the read, bare numbers and marks around the table
+/// cells are dropped, as the cells print the values. ~keep
+fn text_keeping_words(piece: &str, inside_table_block: bool) -> String {
+    let trimmed = piece.trim();
+    if !inside_table_block {
+        return trimmed.to_string();
+    }
+    trimmed
+        .split_whitespace()
+        .filter(|word| word.chars().any(char::is_alphabetic))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Drops the `removed` elements, puts each element of `inserted` before the element at its index,
 /// trims the paragraph `partials` and puts their tables in place, and moves the relationships along.
 /// A relationship of a dropped element goes with it.
@@ -615,11 +723,12 @@ fn rewrite_elements(
             if has_table {
                 let mut cursor = 0usize;
                 let mut first_emitted = None;
+                let contained = edits.iter().any(|edit| edit.contained);
                 for edit in edits {
                     let start = edit.range.start.min(element.text.len());
                     let end = edit.range.end.min(element.text.len());
                     if start > cursor {
-                        let piece = element.text[cursor..start].trim();
+                        let piece = text_keeping_words(&element.text[cursor..start], contained);
                         if !piece.is_empty() {
                             let mut fragment = element.clone();
                             fragment.text = piece.to_string();
@@ -635,9 +744,17 @@ fn rewrite_elements(
                         }
                         doc.elements.push(table);
                     }
+                    if !edit.keep.is_empty() {
+                        let mut fragment = element.clone();
+                        fragment.text = edit.keep;
+                        if first_emitted.is_none() {
+                            first_emitted = Some(doc.elements.len() as u32);
+                        }
+                        doc.elements.push(fragment);
+                    }
                     cursor = cursor.max(end);
                 }
-                let piece = element.text[cursor.min(element.text.len())..].trim();
+                let piece = text_keeping_words(&element.text[cursor.min(element.text.len())..], contained);
                 if !piece.is_empty() {
                     let mut fragment = element.clone();
                     fragment.text = piece.to_string();
@@ -648,9 +765,22 @@ fn rewrite_elements(
                 }
                 moved[index] = first_emitted;
             } else {
-                let ranges: Vec<Range<usize>> = edits.iter().map(|edit| edit.range.clone()).collect();
-                let text = text_outside_ranges(&element.text, &ranges);
-                let kept = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let inside_table_block = edits.iter().any(|edit| edit.contained);
+                let mut replaced = element.text.clone();
+                let mut sorted = edits;
+                sorted.sort_by_key(|edit| std::cmp::Reverse(edit.range.start));
+                for edit in sorted {
+                    let start = edit.range.start.min(replaced.len());
+                    let end = edit.range.end.min(replaced.len());
+                    if start <= end {
+                        replaced.replace_range(start..end, &edit.keep);
+                    }
+                }
+                let words: Vec<&str> = replaced
+                    .split_whitespace()
+                    .filter(|word| !inside_table_block || word.chars().any(char::is_alphabetic))
+                    .collect();
+                let kept = words.join(" ");
                 if !kept.is_empty() {
                     let mut fragment = element;
                     fragment.text = kept;
@@ -698,6 +828,10 @@ mod tests {
         move |page| pages.contains(&page)
     }
 
+    fn print_tables(doc: &mut InternalDocument, is_read: &dyn Fn(u32) -> bool) -> ahash::AHashSet<u32> {
+        super::print_tables_of_read_pages(doc, is_read, &|_| false)
+    }
+
     /// The text of each element, and the page and index of each table.
     fn printed(doc: &InternalDocument) -> Vec<String> {
         let shown = |element: &InternalElement| match element.kind {
@@ -724,7 +858,7 @@ mod tests {
             kind: RelationshipKind::FootnoteReference,
         });
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1, 2]));
+        print_tables(&mut doc, &reads(&[1, 2]));
 
         assert_eq!(
             printed(&doc),
@@ -743,7 +877,7 @@ mod tests {
         doc.tables = vec![table(1, "3.06 2489"), table(1, "3,06 2489"), table(2, "3.08 2416")];
         doc.push_element(InternalElement::text(ElementKind::Table { table_index: 1 }, "", 0).with_page(1));
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["one", "two", "table 1 on 1"]);
     }
@@ -764,7 +898,7 @@ mod tests {
             let mut doc = two_read_pages();
             doc.tables = vec![placed(100.0, 700.0, "3.06 2489"), read];
             doc.push_element(InternalElement::text(ElementKind::Table { table_index: 1 }, "", 0).with_page(1));
-            print_tables_of_read_pages(&mut doc, &reads(&[1]));
+            print_tables(&mut doc, &reads(&[1]));
             printed(&doc)
         };
         assert_eq!(
@@ -804,7 +938,7 @@ mod tests {
         doc.push_element(InternalElement::text(ElementKind::Paragraph, ROWS, 0).with_page(1));
         doc.tables = vec![table(1, ROWS)];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["table 0 on 1"]);
     }
@@ -816,7 +950,7 @@ mod tests {
         doc.push_element(InternalElement::text(ElementKind::Paragraph, prose.clone(), 0).with_page(1));
         doc.tables = vec![table(1, ROWS)];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), [prose]);
     }
@@ -828,7 +962,7 @@ mod tests {
         doc.push_element(InternalElement::text(ElementKind::Paragraph, paragraph.clone(), 0).with_page(1));
         doc.tables = vec![table(1, &format!("{ROWS} 1.2071 0.4152 33.6"))];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), [paragraph]);
     }
@@ -841,7 +975,7 @@ mod tests {
         }
         doc.tables = vec![table(1, "Total 100")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["table 0 on 1", "Total"]);
     }
@@ -865,7 +999,7 @@ mod tests {
             kind: RelationshipKind::FootnoteReference,
         });
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(
             printed(&doc),
@@ -888,7 +1022,7 @@ mod tests {
         doc.push_element(line("below", 100.0, 115.0));
         doc.tables = vec![placed_table(400.0, 450.0, ROWS)];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["above", "table 0 on 1", "below"]);
     }
@@ -900,7 +1034,7 @@ mod tests {
         doc.push_element(line("Op Tuple NA ModRM", 720.0, 735.0));
         doc.tables = vec![placed_table(400.0, 450.0, "Op Tuple NA ModRM")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["Op Tuple NA ModRM", "table 0 on 1"]);
     }
@@ -912,7 +1046,7 @@ mod tests {
         doc.push_element(line("Net revenue 120 135", 420.0, 435.0));
         doc.tables = vec![placed_table(400.0, 450.0, "Net revenue")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["Net revenue 120 135"]);
     }
@@ -925,7 +1059,7 @@ mod tests {
         doc.push_element(line("120", 420.0, 435.0));
         doc.tables = vec![placed_table(400.0, 450.0, "Total 120")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["Total 130", "120"]);
     }
@@ -937,7 +1071,7 @@ mod tests {
         doc.push_element(line("Beta 20 Gamma 30", 300.0, 435.0));
         doc.tables = vec![placed_table(400.0, 450.0, "Alpha 10 Beta 20 Gamma 30")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["Alpha 10", "Beta 20 Gamma 30"]);
     }
@@ -950,7 +1084,7 @@ mod tests {
         doc.push_element(line("the gamma rays", 100.0, 115.0));
         doc.tables = vec![placed_table(400.0, 450.0, "Alpha 10 Beta Gamma")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["table 0 on 1", "the gamma rays"]);
     }
@@ -961,7 +1095,7 @@ mod tests {
         doc.push_element(line("Net revenue 12O 135", 420.0, 435.0));
         doc.tables = vec![placed_table(400.0, 450.0, "Net revenue 120 135")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["table 0 on 1"]);
     }
@@ -979,7 +1113,7 @@ mod tests {
             "8.45 .7170 2.367983 8.46 .7115 2.368166 8.47 .7060 2.368348",
         )];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["table 0 on 1", "8.46 .7115 8.47 .7060"]);
     }
@@ -991,7 +1125,7 @@ mod tests {
         doc.push_element(line("8.46 .7115 coat", 420.0, 435.0));
         doc.tables = vec![placed_table(400.0, 450.0, "8.45 .7170 2.367983 8.46 .7115 2.368166")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["table 0 on 1", "8.46 .7115 coat"]);
     }
@@ -1002,7 +1136,7 @@ mod tests {
         doc.push_element(line("8.55 3397 491", 420.0, 435.0));
         doc.tables = vec![placed_table(400.0, 450.0, "8.55 .3307 491")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["8.55 3397 491", "table 0 on 1"]);
     }
@@ -1013,7 +1147,7 @@ mod tests {
         doc.push_element(line("349.8 491", 420.0, 435.0));
         doc.tables = vec![placed_table(400.0, 450.0, "340.8 491")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["349.8 491", "table 0 on 1"]);
     }
@@ -1025,7 +1159,7 @@ mod tests {
         doc.push_element(line("8.46 .7115 coat", 420.0, 435.0));
         doc.tables = vec![placed_table(400.0, 450.0, "8.45 .7170 2.367983 8.46 .7115 2.368166")];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["table 0 on 1", "8.46 .7115 coat"]);
     }
@@ -1038,7 +1172,7 @@ mod tests {
         doc.push_element(InternalElement::text(ElementKind::Paragraph, prose.clone(), 0).with_page(1));
         doc.tables = vec![table(1, ROWS), table(1, ROWS)];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), [prose, "table 1 on 1".to_owned()]);
     }
@@ -1057,9 +1191,22 @@ mod tests {
         doc.push_element(paragraph);
         doc.tables = vec![placed_table(400.0, 450.0, &format!("{ROWS} missed"))];
 
-        print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), ["Lead words", "table 0 on 1", "tail words"]);
+    }
+
+    #[test]
+    fn words_that_the_table_does_not_hold_stay_when_its_paragraph_gives_way() {
+        let mut doc = InternalDocument::new("pdf");
+        let prose = "stray words beside the table stay printed once";
+        doc.push_element(line("3.06 2489", 435.0, 450.0));
+        doc.push_element(line(&format!("{ROWS} {prose}"), 420.0, 435.0));
+        doc.tables = vec![placed_table(400.0, 450.0, ROWS)];
+
+        print_tables(&mut doc, &reads(&[1]));
+
+        assert_eq!(printed(&doc), ["table 0 on 1", prose]);
     }
 
     /// The later injection appends the tables of a document that prints none.
@@ -1069,11 +1216,18 @@ mod tests {
         doc.push_element(line("Net revenue 120 135", 680.0, 695.0));
         doc.tables = vec![placed_table(400.0, 700.0, "Net revenue")];
 
-        let withheld = print_tables_of_read_pages(&mut doc, &reads(&[1]));
+        let withheld = print_tables(&mut doc, &reads(&[1]));
         crate::extractors::pdf::reconcile::inject_unrepresented_table_elements(&mut doc, true, &withheld, |_| {
             ElementSource::Native
         });
 
         assert_eq!(printed(&doc), ["Net revenue 120 135"]);
+    }
+
+    #[test]
+    fn an_ocr_misread_digit_as_letter_is_a_misread_of_the_cell_word() {
+        assert_eq!(misread_distance("bll", "b11"), Some(0));
+        assert_eq!(misread_distance("bl2", "b12"), Some(0));
+        assert_eq!(misread_distance("10", "70"), None);
     }
 }

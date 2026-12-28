@@ -858,6 +858,8 @@ async fn run_pipeline_impl(
     if config.redaction.is_some() {
         return Err(crate::core::config::redaction::redaction_feature_missing_error());
     }
+    // Before any step here renders or copies the document. ~keep
+    crate::extraction::derive::take_out_table_lines(&mut doc);
     let source_page_count = if builtin_extractor == Some(BuiltinExtractor::Pdf)
         && config
             .runtime
@@ -1074,6 +1076,7 @@ async fn run_pipeline_impl(
                     let mut embedded_ocr_positions = Vec::new();
                     for ((had_read, position), image) in had_read.into_iter().zip(image_positions).zip(processed) {
                         if !had_read
+                            && crate::extraction::metafile::kind(&image.data, &image.format).is_none()
                             && image
                                 .ocr_result
                                 .as_deref()
@@ -2282,7 +2285,7 @@ fn embedded_image_ocr_is_rendered(doc: &InternalDocument, positions: &[usize]) -
         .tables
         .iter()
         .flat_map(|table| &table.cells)
-        .flat_map(|row| row)
+        .flatten()
         .filter(|cell| is_markdown_image_reference(cell))
         .count();
     inline.iter().any(|&position| has_ocr(position)) && placeholder_paragraphs + placeholder_cells > 0

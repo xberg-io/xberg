@@ -82,6 +82,7 @@ mod column_edge;
 mod column_join;
 mod hard_ends;
 mod loose_entries;
+mod margin_folios;
 mod numbered_listing;
 mod prose_rows;
 mod script_evidence;
@@ -2811,8 +2812,31 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
             !at_block_pitch[index] && advance > leading + pair_height * PARAGRAPH_SPACING_HEIGHT_FACTOR && recurs();
         let next_pitch = advances.get(index + 1).copied().unwrap_or(0.0);
         let next_size = segments[lines[index + 1].last].font_size.max(1.0);
+        let line_width = right_of(&lines[index]) - left_of(&lines[index]);
+        let next_width = right_of(&lines[index + 1]) - left_of(&lines[index + 1]);
+        let line_words: usize = lines[index]
+            .members
+            .iter()
+            .map(|&member| segments[member].text.split_whitespace().count())
+            .sum();
+        let line_has_letter = lines[index]
+            .members
+            .iter()
+            .any(|&member| segments[member].text.chars().any(char::is_alphabetic));
+        let next_opens_with_letter = segments[lines[index + 1].first]
+            .text
+            .trim_start()
+            .chars()
+            .next()
+            .is_some_and(char::is_alphabetic);
         let apart_short_line = next_pitch > 0.0
             && advance >= next_pitch * super::paragraphs::short_entry::APART_PITCH_FACTOR
+            && line_words >= 2
+            && line_has_letter
+            && next_opens_with_letter
+            && line_width > 0.0
+            && next_width > 0.0
+            && line_width < next_width * super::paragraphs::short_entry::APART_SHORT_LINE_WIDTH_FACTOR
             && left_of(&lines[index]) - left_of(&lines[index + 1])
                 >= next_size * super::paragraphs::short_entry::APART_INDENT_FONT_FACTOR;
         if (gap > gap_threshold
@@ -6975,23 +6999,37 @@ fn build_document_structure_with_native(
     demote_heading_runs(&mut all_page_paragraphs);
     split_colon_semicolon_run_in_lists(&mut all_page_paragraphs);
 
-    if !used_structure_tree {
-        classify_running_margin_regions(
+    let mark_running_lines = |pages: &mut [Vec<PdfParagraph>]| {
+        if !used_structure_tree {
+            classify_running_margin_regions(pages, &page_band_frames, include_headers, include_footers, layout_hints);
+        }
+        if strip_repeating_text {
+            mark_cross_page_repeating_text(pages, &page_band_frames, include_headers, include_footers);
+            mark_cross_page_repeating_short_text(pages);
+        }
+    };
+    // OCR text keeps its page numbers, so it has no number to separate. ~keep
+    let marked_on_split_lines = !ocr_text
+        && margin_folios::split_margin_folios(
             &mut all_page_paragraphs,
             &page_band_frames,
-            include_headers,
-            include_footers,
-            layout_hints,
+            outline_entries,
+            mark_running_lines,
+            |pages, removals| {
+                mark_validated_page_numbers(pages, &page_heights, include_headers, include_footers);
+                for (page_index, page) in pages.iter_mut().enumerate() {
+                    retain_page_furniture_safely_with(page, |page, keep| removals.retain(page_index, page, keep));
+                    // A header or footer layer that the caller did not ask for is not printed. ~keep
+                    removals.retain(page_index, page, |paragraph| match paragraph.layout_class {
+                        Some(LayoutHintClass::PageHeader) => include_headers,
+                        Some(LayoutHintClass::PageFooter) => include_footers,
+                        _ => true,
+                    });
+                }
+            },
         );
-    }
-    if strip_repeating_text {
-        mark_cross_page_repeating_text(
-            &mut all_page_paragraphs,
-            &page_band_frames,
-            include_headers,
-            include_footers,
-        );
-        mark_cross_page_repeating_short_text(&mut all_page_paragraphs);
+    if !marked_on_split_lines {
+        mark_running_lines(&mut all_page_paragraphs);
     }
     if !include_watermarks {
         mark_arxiv_noise(&mut all_page_paragraphs);
@@ -8310,6 +8348,15 @@ fn label_furniture_by_page_half(pages: &mut [Vec<PdfParagraph>], frames: &[PageB
 /// misclassifying body text as page furniture on non-standard document types
 /// (e.g., legal transcripts, cover pages).
 fn retain_page_furniture_safely(paragraphs: &mut Vec<PdfParagraph>) {
+    retain_page_furniture_safely_with(paragraphs, |paragraphs, keep| paragraphs.retain(keep));
+}
+
+/// As [`retain_page_furniture_safely`], with the removal handed to `retain` so a trial can keep
+/// the paragraphs it removes for its undo. ~keep
+fn retain_page_furniture_safely_with(
+    paragraphs: &mut Vec<PdfParagraph>,
+    mut retain: impl FnMut(&mut Vec<PdfParagraph>, &mut dyn FnMut(&PdfParagraph) -> bool),
+) {
     let total = paragraphs.len();
     let furniture_count = paragraphs.iter().filter(|p| p.is_page_furniture).count();
 
@@ -8337,12 +8384,13 @@ fn retain_page_furniture_safely(paragraphs: &mut Vec<PdfParagraph>) {
         return;
     }
 
-    paragraphs.retain(|p| {
+    let mut keep = |p: &PdfParagraph| {
         if !p.is_page_furniture {
             return true;
         }
         paragraph_alphanum_len(p) > MIN_SUBSTANTIVE_CHARS
-    });
+    };
+    retain(paragraphs, &mut keep);
 }
 
 fn page_furniture_exceeds_budget(

@@ -375,7 +375,7 @@ async fn selected_scan_keeps_repeated_table_captions_and_plain_rows() {
         revenues < taxes[0] && taxes[0] < spending && spending < taxes[1],
         "{body}"
     );
-    let lines: Vec<&str> = body.lines().map(str::trim).collect();
+    let lines: Vec<&str> = body.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
     let label_line = |label: &str| lines.iter().position(|line| *line == label).unwrap();
     for label in ["Revenues", "Spending"] {
         let next = lines[label_line(label) + 1];

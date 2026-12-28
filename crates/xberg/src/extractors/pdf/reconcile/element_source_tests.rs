@@ -390,6 +390,53 @@ fn should_not_inject_the_native_table_of_a_rejected_text_layer() {
 fn should_not_print_the_native_table_of_a_page_whose_text_layer_was_rejected() {
     let mut doc = InternalDocument::new("pdf");
     doc.push_element(InternalElement::text(ElementKind::Paragraph, "native words", 0).with_page(1));
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "read words", 0).with_page(2));
+    doc.elements[0].source = Some(ElementSource::Native);
+    doc.elements[1].source = Some(ElementSource::Ocr);
+    doc.push_table(crate::types::Table {
+        cells: vec![WORDS.split(' ').map(str::to_string).collect()],
+        page_number: 2,
+        ..Default::default()
+    });
+    let mut selected = SelectedDocument {
+        doc,
+        is_structured: true,
+        origin: PdfDocumentOrigin::Mixed,
+        backend_metadata: Default::default(),
+    };
+    let routing = OcrRoutingState {
+        results_map: Some(ahash::AHashMap::from([(2, "read words".to_string())])),
+        ..Default::default()
+    };
+
+    attach_unrepresented_content(
+        &mut selected,
+        Vec::new(),
+        Vec::new(),
+        &Default::default(),
+        &ExtractionConfig::default(),
+        &OcrTables {
+            every_table: false,
+            pages: Default::default(),
+            source: ElementSource::Ocr,
+        },
+        &routing,
+        &ahash::AHashSet::from([2]),
+    );
+
+    assert!(
+        selected
+            .doc
+            .elements
+            .iter()
+            .all(|element| !matches!(element.kind, ElementKind::Table { .. }))
+    );
+}
+
+#[test]
+fn should_print_the_native_table_of_a_rejected_text_layer_that_ocr_corroborates() {
+    let mut doc = InternalDocument::new("pdf");
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "native words", 0).with_page(1));
     doc.push_element(InternalElement::text(ElementKind::Paragraph, WORDS, 0).with_page(2));
     doc.elements[0].source = Some(ElementSource::Native);
     doc.elements[1].source = Some(ElementSource::Ocr);
@@ -424,12 +471,18 @@ fn should_not_print_the_native_table_of_a_page_whose_text_layer_was_rejected() {
         &ahash::AHashSet::from([2]),
     );
 
+    assert_eq!(
+        sourced_text(&selected.doc),
+        [("native words", Some(ElementSource::Native))],
+        "the corroborated table element replaces the read paragraph"
+    );
     assert!(
         selected
             .doc
             .elements
             .iter()
-            .all(|element| !matches!(element.kind, ElementKind::Table { .. }))
+            .any(|element| matches!(element.kind, ElementKind::Table { table_index: 0 })),
+        "the corroborated table keeps its structure"
     );
 }
 

@@ -51,7 +51,8 @@ has no such reading counts all its lost words when no build read it through OCR,
 
 Three newer rules see what a count of words does not. Tesseract alone is the reading of an image or a PDF that OCR read
 and that has no other reading. A number is compared as it is printed, with its sign and its separators (`numbers/`). A
-document that prints much of its text twice fails (`REPEATED`). A reference from before these rules has no lists for
+document that prints much of its text twice fails (`REPEATED`), and so does one that grew as much and has no reading
+(`GREW`). A reference from before these rules has no lists for
 them: `run` then grades the words as before and prints `NOTGRADED`. `since` adds the lists of a red run to such a
 reference, so the rules grade from the next run on, and no difference from before them becomes an issue.
 
@@ -76,6 +77,7 @@ import hashlib
 import html
 import importlib.util
 import json
+import lzma
 import os
 import re
 import shutil
@@ -268,9 +270,29 @@ SCAN_EXT = frozenset(
     "pdf png jpg jpeg jpe tif tiff bmp gif webp jp2 jpg2 jpx jpm j2k j2c jpc mj2 "
     "jb2 jbig2 pnm pbm pgm ppm heic heics heif heifs hif avif avcs".split()
 )
+# A Word, PowerPoint or OpenDocument file with pictures: OCR reads the pictures, and `ocr_used` can be false. ~keep
+OFFICE = "office"
+OFFICE_EXT = frozenset("docx docm dotx dotm pptx pptm ppsx ppsm potx potm odt ott odp otp".split())
+OFFICE_PICTURE = re.compile(r"(?:(?:word|ppt)/media/|Pictures/)[^/]+\.(?:png|jpe?g|tiff?|bmp|gif|webp)", re.IGNORECASE)
+OFFICE_TEXT = re.compile(r"(?:(?:word|ppt)/.+|(?:.+?/)?content|styles)\.xml", re.IGNORECASE)
+# the elements that end a word, however its runs are split ~keep
+OFFICE_BREAKS = frozenset({"p", "h", "tab", "ptab", "br", "cr", "line-break"})
+# Stands for a comment mark, which the config can turn off. XML cannot hold this character. ~keep
+OFFICE_COMMENT = "\0"
+OFFICE_SIGNS = {"noBreakHyphen": "-", "commentReference": OFFICE_COMMENT}
+# Text inside a note or an annotation is read apart, never as part of the word it sits in or next to. ~keep
+OFFICE_NOTES = frozenset({"note", "annotation"})
+# MathML atoms are separate formula words. ~keep
+OFFICE_FORMULA_ATOMS = frozenset({"mi", "mn", "mo", "mtext", "ms", "mspace"})
+OFFICE_LIMIT = 256 * 2**20  # bytes, unpacked: of all text parts, and of one picture
+# What the zipfile module raises for a file that it cannot read; RuntimeError holds NotImplementedError, and a damaged
+# name of a member is a UnicodeError. ~keep
+ZIP_ERRORS = (OSError, zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, RuntimeError, UnicodeError)
 # The extra copies in a document, as a share of its text, above which it prints its text twice. Between two builds of the
 # public corpus the true repeats are above 0.34, and every other document is under 0.25. ~keep
 REPEAT_LIMIT = 0.3
+# A shorter text is not graded for growth: there, one to three more words can be over the limit. ~keep
+MIN_GROWN_WORDS = 10
 FINDINGS = "findings.json"
 # The reference and the run read the content at one output format: the config file names it, and the manifest of a
 # reference records it. Without it the default of the extractor moves the comparison. ~keep
@@ -554,8 +576,162 @@ def scan_page(image: Path, language: str = OCR_LANGUAGE) -> str | None:
     return "\n".join(" ".join(line) for line in lines.values()) if sure * 2 >= every else ""
 
 
+def is_office(path: Path) -> bool:
+    return path.suffix.lower().removeprefix(".") in OFFICE_EXT
+
+
+def office_pictures(path: Path) -> list[str]:
+    """The pictures of a Word, PowerPoint or OpenDocument file that Tesseract can read, sorted by name.
+
+    A file has none here when it embeds another document or when its media folder holds any other file: the product
+    can read text from those (it reads an EMF without OCR) and no reading holds it, so each lost word of the file counts.
+    """
+    if not is_office(path):
+        return []
+    try:
+        with zipfile.ZipFile(path) as book:
+            names = sorted(set(book.namelist()))
+    except ZIP_ERRORS:
+        return []
+    if any("/embeddings/" in f"/{name.lower()}" for name in names):
+        return []
+    odf = path.suffix.lower().removeprefix(".") in {"odt", "ott", "odp", "otp"}
+    if odf:
+        media = [name for name in names if name.lower().startswith("pictures/") and not name.endswith("/")]
+    else:
+        media = [name for name in names if "/media/" in f"/{name.lower()}" and not name.endswith("/")]
+    return media if all(OFFICE_PICTURE.fullmatch(name) for name in media) else []
+
+
+def read_picture(path: Path, number: int, language: str) -> str | None:
+    """What Tesseract reads on one picture of an Office file; none when the file or the tool fails."""
+    name = office_pictures(path)[number - 1]
+    with tempfile.TemporaryDirectory(prefix="corpus-picture-") as folder:
+        image = Path(folder) / f"picture-{number}{Path(name).suffix.lower()}"
+        try:
+            with zipfile.ZipFile(path) as book:
+                if book.getinfo(name).file_size > OFFICE_LIMIT:
+                    return None
+                image.write_bytes(book.read(name))
+        except ZIP_ERRORS:
+            return None
+        return scan_page(image, language)
+
+
+def xml_part(raw: bytes) -> bytes | str:
+    """An XML part for expat, which knows no encoding with more than one byte for a letter except UTF-8 and UTF-16.
+
+    A part that names its encoding is decoded here, and expat then ignores the name. An encoding that Python does not
+    know, and bytes that are not in the named one, are an error: a guess could lose a word, and its loss with it.
+    """
+    named = xml_encoding(raw[:DECLARATION_BYTES].decode("latin-1"))
+    return raw.decode(named) if named else raw
+
+
+def office_symbol(attrs: dict[str, str]) -> str:
+    """The character a `w:sym` element names in its `w:char` attribute, or U+FFFD, as the product prints it."""
+    raw = next((value for key, value in attrs.items() if key.rpartition(":")[2] == "char"), None)
+    if raw is None:
+        return "\ufffd"
+    digits = raw.strip().removeprefix("0x").removeprefix("0X")
+    try:
+        code = int(digits, 16)
+    except ValueError:
+        return "\ufffd"
+    if not 0 <= code <= 0x10FFFF or 0xD800 <= code <= 0xDFFF:
+        return "\ufffd"
+    return chr(code)
+
+
+def office_words(path: Path) -> Counter[str] | None:
+    """The words of every XML part of a Word, PowerPoint or OpenDocument file and of the text describing a picture.
+
+    Three readings, one for each way in which the product prints a word, and the largest count of each word. Two join
+    the runs of a word, which a change of format splits: `joined` is the body, where a page break does not end a word,
+    and `bare` is a text box, where a page break does and no hyphen, symbol or comment mark is printed. `apart` ends a
+    word at every element, as in a formula. The body counts in two forms, because a config can turn comments off: a
+    comment mark ends a word, or it is not there. A fourth, `noted`, holds the notes and comments of an OpenDocument
+    file, apart from the word they sit in. They hold more than the document shows (deleted text, a second form of a text
+    box), so they can only confirm a loss.
+    None when a part cannot be read, because the words of that part would look like words of a picture.
+    """
+    joined: list[str] = []
+    bare: list[str] = []
+    apart: list[str] = []
+    noted: list[str] = []
+    note_depth = 0
+
+    def start(name: str, attrs: dict[str, str]) -> None:
+        nonlocal note_depth
+        local = name.rpartition(":")[2]
+        apart.append(" ")
+        if local in OFFICE_NOTES:
+            if note_depth == 0:
+                noted.append("\n")
+            note_depth += 1
+            return
+        if note_depth and local == "note-body":
+            return
+        ends = local in OFFICE_BREAKS or local in OFFICE_FORMULA_ATOMS
+        page = any(key.rpartition(":")[2] == "type" and value == "page" for key, value in attrs.items())
+        body = noted if note_depth else joined
+        body.append("\n" if ends and not page else OFFICE_SIGNS.get(local, ""))
+        if not note_depth:
+            bare.append("\n" if ends else "")
+        if local == "sym":
+            body.append(office_symbol(attrs))
+        targets = (noted,) if note_depth else (joined, bare)
+        if local == "s":
+            count = next((value for key, value in attrs.items() if key.rpartition(":")[2] == "c"), "1")
+            spaces = " " * min(int(count), 1024) if count.isdigit() and int(count) > 0 else " "
+            for reading in (*targets, apart):
+                reading.append(spaces)
+        for reading in targets:
+            reading.extend(f"\n{attrs[key]}\n" for key in ("descr", "title") if key in attrs)
+
+    def end(name: str) -> None:
+        nonlocal note_depth
+        local = name.rpartition(":")[2]
+        apart.append(" ")
+        if local in OFFICE_NOTES:
+            note_depth -= 1
+            if note_depth == 0:
+                noted.append("\n")
+            return
+        if note_depth and local == "note-body":
+            return
+        if local in ("p", "h") or local in OFFICE_FORMULA_ATOMS:
+            for reading in (noted,) if note_depth else (joined, bare):
+                reading.append("\n")
+
+    def characters(text: str) -> None:
+        for reading in (noted, apart) if note_depth else (joined, bare, apart):
+            reading.append(text)
+
+    try:
+        with zipfile.ZipFile(path) as book:
+            texts = [part for part in book.infolist() if OFFICE_TEXT.fullmatch(part.filename)]
+            if sum(part.file_size for part in texts) > OFFICE_LIMIT:
+                return None
+            for part in texts:
+                parser = expat.ParserCreate()
+                parser.StartElementHandler, parser.EndElementHandler = start, end
+                parser.CharacterDataHandler = characters
+                parser.Parse(xml_part(book.read(part)), True)
+                joined.append("\n")
+                bare.append("\n")
+    except (*ZIP_ERRORS, expat.ExpatError, LookupError, ValueError):
+        return None
+    body = "".join(joined)
+    texts = [body.replace(OFFICE_COMMENT, mark) for mark in ("\n", "")]
+    texts += ["".join(reading) for reading in (bare, apart, noted)]
+    return functools.reduce(Counter.__or__, map(words_of, texts))
+
+
 def page_count(path: Path) -> int:
-    """The pages of a scan: one for an image, and none for a PDF that poppler cannot open."""
+    """The pages of a scan: one for an image, none for a PDF that poppler cannot open, the pictures of an Office file."""
+    if is_office(path):
+        return len(office_pictures(path))
     if path.suffix.lower() != ".pdf":
         return 1
     try:
@@ -567,7 +743,11 @@ def page_count(path: Path) -> int:
 
 
 def read_page(path: Path, page: int, language: str) -> str | None:
-    """What Tesseract alone reads on an image, or on one page of a PDF; none when a tool fails."""
+    """What Tesseract alone reads on an image, on one page of a PDF or on one picture of an Office file; none when a
+    tool fails.
+    """
+    if is_office(path):
+        return read_picture(path, page, language)
     if path.suffix.lower() != ".pdf":
         return scan_page(path, language)
     with tempfile.TemporaryDirectory(prefix="corpus-page-") as folder:
@@ -629,8 +809,8 @@ class ScanReading(NamedTuple):
     missing: str = ""
 
 
-def failed_pages(reading: Record) -> str:
-    """Which pages of a scan have no reading, for a finding; empty when there is none."""
+def failed_pages(reading: Record, unit: str = "page") -> str:
+    """Which pages of a scan, or pictures of an Office file, have no reading, for a finding; empty when there is none."""
     count = reading["pages"]
     if not count:
         return "poppler finds no page in the PDF"
@@ -638,9 +818,9 @@ def failed_pages(reading: Record) -> str:
     if not failed:
         return ""
     if count == 1:
-        return "the reading failed or timed out on its only page"
+        return f"the reading failed or timed out on its only {unit}"
     listed = failed[0] if len(failed) == 1 else f"{', '.join(failed[:-1])} and {failed[-1]}"
-    return f"the reading failed or timed out on {'page' if len(failed) == 1 else 'pages'} {listed} of {count}"
+    return f"the reading failed or timed out on {unit if len(failed) == 1 else f'{unit}s'} {listed} of {count}"
 
 
 class Readings:
@@ -663,11 +843,31 @@ class Readings:
         """Copy the held reading of each of `files` to `out`, so that a run that does not need it hands it on.
 
         Only the documents of this run: a shard that copied the reading of another one would write an old copy over the
-        pages that the other shard reads now.
+        pages that the other shard reads now. The copy is built in a staging folder and takes its final name only after
+        every file is copied, so a step cancelled during the copy uploads no partial folder over the earlier readings.
         """
-        for rel in files if self.held else []:
-            if reading := stored_reading(self.held / f"{rel}.json", self.root / rel):
-                self.save(rel, reading)
+        if not self.held or not files:
+            return
+        parent = self.out.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=f".{self.out.name}.", dir=parent))
+        try:
+            for rel in files:
+                if reading := stored_reading(self.held / f"{rel}.json", self.root / rel):
+                    file = staging / f"{rel}.json"
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text(json.dumps(reading, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+            if not self.out.exists():
+                staging.replace(self.out)
+                return
+            for file in staging.rglob("*.json"):
+                target = self.out / file.relative_to(staging)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                file.replace(target)
+            shutil.rmtree(staging)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
 
     def text(self, rel: str, *, renew: bool = False) -> ScanReading:
         """The text of a scan, and why a part of it is missing.
@@ -675,6 +875,7 @@ class Readings:
         A page that has a text serves whatever version of Tesseract read it, unless `renew` asks for a reading of this
         version and language. A second call reads nothing more, so a run makes one try at a page.
         """
+        unit = "picture" if is_office(self.root / rel) else "page"
         again = rel in self.read_now
         folder = self.out if again else self.held
         reading = stored_reading(folder / f"{rel}.json", self.root / rel) if folder else None
@@ -684,12 +885,14 @@ class Readings:
         if not again and (self.limit is None or self.spent < self.limit) and not (reading and is_whole(reading)):
             reading = self.read_on(rel, reading)
         if reading is None or not (reading["pages"] or "0" in reading["failed"]):
-            return ScanReading(None, "the time for scans ended before its first page")
+            return ScanReading(None, f"the time for scans ended before its first {unit}")
         numbers = range(1, reading["pages"] + 1)
         tried = {*reading["texts"], *reading["failed"]}
         if untried := next((page for page in numbers if str(page) not in tried), None):
-            return ScanReading(None, f"the time for scans ended before page {untried} of {reading['pages']}")
-        return ScanReading("\n".join(reading["texts"].get(str(page), "") for page in numbers), failed_pages(reading))
+            return ScanReading(None, f"the time for scans ended before {unit} {untried} of {reading['pages']}")
+        return ScanReading(
+            "\n".join(reading["texts"].get(str(page), "") for page in numbers), failed_pages(reading, unit)
+        )
 
     def read_on(self, rel: str, reading: Record | None) -> Record:
         """Try each page that is not settled once, up to the limit.
@@ -778,7 +981,7 @@ def epub_text(epub: Path) -> str:
                     if name in sealed:
                         return ""
                     parts.append(html_text(decode_text(book.read(name), page_encoding), EPUB_VALUES))
-    except (OSError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError):  # RuntimeError holds NotImplementedError
+    except ZIP_ERRORS:
         return ""
     return "\n".join(parts)
 
@@ -1247,10 +1450,18 @@ def rst_normalize(name: str) -> str:
     return " ".join(name.split()).lower()
 
 
+def rst_role_text(match: re.Match[str]) -> str:
+    """The text a role prints: its content without an explicit `<target>` title."""
+    role, content = match.group(1).lower(), match.group(2)
+    if role != "math":
+        content = re.sub(r"\s*<[^<>]*>\s*$", "", content)
+    return content
+
+
 def rst_inline(text: str, targets: set[str], substitutions: dict[str, str]) -> str:
     """The text of an RST paragraph with its inline markup removed, keeping the words a reader sees."""
-    # A role name is markup; its content is text (an equation for `:math:`).
-    text = re.sub(r":([A-Za-z][A-Za-z0-9_+:.-]*):`([^`]*)`", r"\2", text)
+    # A role name is markup; its content is text (an equation for `:math:`), without a trailing target title.
+    text = re.sub(r":([A-Za-z][A-Za-z0-9_+:.-]*):`([^`]*)`", rst_role_text, text)
     # An explicit link shows its text, not the address in angle brackets.
     text = re.sub(r"`([^`<]*?)\s*<[^<>]*>`_{0,2}", r"\1", text)
     # A named link or interpreted text shows only its content.
@@ -1711,6 +1922,43 @@ def beyond_target_lines(
     """
     left = {w: n - min(max(core[f"_{w}"] - want[f"_{w}"], 0), reading[f"_{w}"]) for w, n in lost.items()}
     return {w: n for w, n in left.items() if n > 0}
+
+
+class Office(NamedTuple):
+    """The two readings of an Office or OpenDocument file with pictures: its text parts, and its pictures by Tesseract."""
+
+    typed: Callable[[], Counter[str] | None]
+    pictures: Callable[[], ScanReading]
+
+
+class OfficeLoss(NamedTuple):
+    counted: dict[str, int]
+    unsure: int = 0
+    missing: str = ""
+
+
+def office_of(path: Path, pictures: Callable[[], ScanReading]) -> Office | None:
+    return Office(functools.partial(office_words, path), pictures) if office_pictures(path) else None
+
+
+def office_loss(lost: dict[str, int], core: Counter[str], office: Office) -> OfficeLoss:
+    """The lost words of an Office file that count, and how many are open because a picture is not read.
+
+    Every lost copy of a word counts when a text part holds the word: a copy beyond those of the text stood on a
+    picture, and a word of the document is seldom a misread one. Another word counts when Tesseract is sure of it on a
+    picture. The rest can be misread, because the product reads the pictures by OCR. A word with a digit always counts:
+    a wrong number costs more than a red run. The pictures are read only for a word that is not proven without them.
+    """
+    typed = office.typed()
+    if typed is None:
+        return OfficeLoss(dict(lost))
+    counted = {w: n for w, n in lost.items() if w in typed or any(c.isdigit() for c in w)}
+    if counted == lost:
+        return OfficeLoss(counted)
+    seen, missing = office.pictures()
+    sure = scan_words(seen or "")
+    counted |= {w: min(n, sure[w] - core[w]) for w, n in lost.items() if w not in counted and sure[w] > core[w]}
+    return OfficeLoss(counted, sum(lost.values()) - sum(counted.values()) if missing else 0, missing)
 
 
 def tsv_of(counts: Counter[str]) -> str:
@@ -2270,15 +2518,21 @@ def lost_numbers(
     return lost
 
 
-def repeated_share(want: Counter[str], core: Counter[str], reading: Counter[str]) -> float:
+def repeated_share(want: Counter[str], core: Counter[str], reading: Counter[str], *, partial: bool = False) -> float:
     """The share of a document that is a second copy of its text.
 
-    A copy is extra when neither the reference nor the reading holds it. Only words of the reading count, less the words
-    that neither side has: a document that now reads text that it did not read before has many of those, and a document
-    that prints its text twice has none.
+    A copy is extra when neither the reference nor the reading holds it. When the reading is partial, every word of
+    the document counts, less one copy of each new word that neither side has, so a second copy on a page that the
+    reading did not reach is seen. With a whole reading only words of the reading count, less the new words that
+    neither side has: a document that now reads text that it did not read before has many of those, and a document
+    that prints its text twice has more.
     """
-    copies = sum(max(0, core[w] - max(want[w], n)) for w, n in reading.items())
-    fresh = sum(n for w, n in core.items() if w not in want and w not in reading)
+    if partial:
+        copies = sum(max(0, n - max(want[w], reading[w])) for w, n in core.items())
+        fresh = sum(1 for w in core if w not in want and w not in reading)
+    else:
+        copies = sum(max(0, core[w] - max(want[w], n)) for w, n in reading.items())
+        fresh = sum(n for w, n in core.items() if w not in want and w not in reading)
     return (copies - fresh) / max(want.total(), reading.total(), 1)
 
 
@@ -2308,13 +2562,18 @@ def grade_document(
     ledger: Ledger,
     read: Callable[[], tuple[str, str]],
     scan: Callable[[], ScanReading] | None,
+    office: Office | None,
 ) -> Grade:
     """Grade one document that reads ok against the reference (`old`) and the lists of the newer rules (`base`).
+
+    Growth that no reading can judge fails (`GREW`), because the text can stand there twice: a person compares it. In a
+    scan with an unread page, growth that the other pages do not hold fails too (`UNREAD-SCAN`).
 
     `read` makes the independent reading and `scan` the one of Tesseract, for a scan that has no other. Both cost time,
     so a document that lost nothing and did not grow is not read. A loss that only Tesseract can confirm is a newer
     rule, so it is a loss against `base`, which can hold words that `old` lacks. A scan that Tesseract did not read to
-    its end fails while a lost word is not confirmed: a green run would take that loss into the reference.
+    its end fails while a lost word is not confirmed: a green run would take that loss into the reference. `office`
+    holds the readings of an Office file with pictures, which `office_loss` compares.
     """
     accepted: list[str] = []
     lost = lost_words(f, old.words, now.words, (old.other, now.other), ledger, accepted)
@@ -2341,10 +2600,17 @@ def grade_document(
             if seen := scan_words(text):
                 source, reading, lost, want = TESSERACT, seen, newly, base
                 accepted += [line for line in again if line not in accepted]
-    ocr = bool(first["ocr"] or ref[f]["ocr"])
-    named = beyond_target_lines(lost, want.words, now.words, reading) if f.lower().endswith(".rst") else lost
-    counted = counted_loss(named, now.words, reading, source, ocr)
-    unsure = sum(max(0, n - counted.get(w, 0)) for w, n in newly.items()) if missing else 0
+    witness = source
+    ocr = bool(first["ocr"] or ref[f]["ocr"]) and not is_office(
+        Path(f)
+    )  # a lost number of an Office file always counts
+    if source == NO_READING and office:
+        witness = OFFICE
+        counted, unsure, missing = office_loss(lost, now.words, office)
+    else:
+        named = beyond_target_lines(lost, want.words, now.words, reading) if f.lower().endswith(".rst") else lost
+        counted = counted_loss(named, now.words, reading, source, ocr)
+        unsure = sum(max(0, n - counted.get(w, 0)) for w, n in newly.items()) if missing else 0
     copies: dict[str, int] = {}  # each lost copy of a number, also one that is gone with its digits and no finding
     if base:
         told = +Counter({w: min(n, base.words[w] - now.words[w]) for w, n in counted.items()})
@@ -2365,10 +2631,12 @@ def grade_document(
         if unsure or (missing and any(n > copies.get(w, 0) for w, n in gone.items())):
             row["partial"] = True  # it names only the losses that the pages that were read prove
     elif tokens and not unsure:
-        notes.append(f"UNCONFIRMED {f} reading={source}: {tokens} lost tokens, none counted")
+        notes.append(f"UNCONFIRMED {f} reading={witness}: {tokens} lost tokens, none counted")
     repeat_open = bool(grown and missing)  # a page that is not read can hold the text that stands there twice
     if base and grown and source != NO_READING:
-        share, was, is_now = repeated_share(base.words, now.words, reading), base.words.total(), now.words.total()
+        share = repeated_share(base.words, now.words, reading, partial=bool(missing))
+        was, is_now = base.words.total(), now.words.total()
+        read_new = sum(max(0, min(n, reading[w]) - base.words[w]) for w, n in now.words.items())
         if share > REPEAT_LIMIT and (f, "*", was, is_now) in ledger:
             accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
         elif share > REPEAT_LIMIT and missing:  # the page that is not read can hold the second copy itself
@@ -2378,6 +2646,21 @@ def grade_document(
         elif share > REPEAT_LIMIT:
             found.append(f"REPEATED {f} prints {share:.0%} of its text twice: {was} words before, {is_now} now")
             row = {**row, "twice": True} if row else regression_row(f, ref, first, "repeated", {})
+        # The rule of `GREW` below, less the new words that the pages that were read hold. ~keep
+        elif missing and is_now >= MIN_GROWN_WORDS and is_now - was - read_new > REPEAT_LIMIT * was:
+            if (f, "*", was, is_now) in ledger:
+                accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
+            else:
+                short = "the pages that were read do not hold all of the new text"
+                grew = f"{was} words before, {is_now} now, and {short}"
+                found += [] if unsure else [unread_scan(f, 0, f"{missing}; {grew}")]
+    # No reading can judge this text. `grown` is not enough: a text of the same length with other words has it too. ~keep
+    elif base and now.words.total() - base.words.total() > REPEAT_LIMIT * base.words.total():
+        was, is_now = base.words.total(), now.words.total()
+        if (f, "*", was, is_now) in ledger:
+            accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
+        elif is_now >= MIN_GROWN_WORDS:
+            found.append(f"GREW {f} no independent reading of the new text: {was} words before, {is_now} now")
     if repeat_open and row:
         row = {**row, "repeat_open": True}
     return Grade(found, notes, accepted, row, unread=bool(unsure) or repeat_open)
@@ -2483,6 +2766,7 @@ def judge(
             ledger=ledger,
             read=functools.partial(oracle_of, a.root, f, twins, plain=plain),
             scan=functools.partial(readings.text, f) if scanned else None,
+            office=office_of(a.root / f, functools.partial(readings.text, f)),
         )
         found += grade.found
         notes += grade.notes
@@ -2642,7 +2926,7 @@ def cmd_run(a: argparse.Namespace) -> int:
 
 
 def cmd_readings(a: argparse.Namespace) -> int:
-    """Read every scan that has no other reading, and keep what `--out` holds already.
+    """Read every scan, and the pictures of every Office file, that have no other reading. Keep what `--out` holds.
 
     A second call goes on where the first stopped. It reads a scan again when its bytes, the rules, the language or the
     version of Tesseract changed.
@@ -2658,9 +2942,10 @@ def cmd_readings(a: argparse.Namespace) -> int:
         chosen = {ln for ln in a.only.read_text(encoding="utf-8").split("\n") if ln}
         if unknown := sorted(chosen - set(everyone)):
             sys.exit(f"the corpus does not hold {len(unknown)} documents of the --only file, first {unknown[0]}")
-    files = [f for f in everyone if f in chosen and f.rsplit(".", 1)[-1].lower() in SCAN_EXT]
+    files = [f for f in everyone if f in chosen and f.rsplit(".", 1)[-1].lower() in SCAN_EXT | OFFICE_EXT]
     if gone := missing_files(a.root, files):
         sys.exit(f"{len(gone)} scans are not on the disk, first {sorted(gone)[0]}")
+    files = [f for f in files if not is_office(a.root / f) or office_pictures(a.root / f)]
     twins = twins_of(everyone)
     readings = Readings(a.root, a.out, a.out, language=a.ocr_language)
 
@@ -3272,17 +3557,29 @@ def group_table(state: Record) -> str:
 def fitted(state: Record) -> Record:
     """The state with the lost-word lists (`back`) of the largest documents left out until it takes at most half the
     budget of a body. A document left out cannot close its group after a rebaseline; a person closes it. The state names
-    the documents that it leaves out (`cut`), so a later run does not write the same body again to add them back.
+    the documents that it leaves out (`cut`), so a later run does not write the same body again to add them back. A
+    group too large for its counts keeps the example words of its top table rows and names the run artifacts for all.
     """
     if "back" not in state:
         return state
     full = state["back"]
     order = sorted(sorted(full, reverse=True), key=lambda p: len(full[p]))  # the largest last
 
+    def trim_examples(candidate: Record) -> Record:
+        counts = candidate.get("counts")
+        if not counts:
+            return candidate
+        totals = sorted(counts, key=lambda p: (-((counts[p] or [0])[0]), p))
+        shown = set(totals[:TABLE_ROWS])
+        return {
+            **candidate,
+            "counts": {p: (c if p in shown or not c or len(c) < 2 else [c[0], [], *c[2:]]) for p, c in counts.items()},
+        }
+
     def with_first(n: int) -> Record:
         back = {p: full[p] for p in order[:n]}
         cut = sorted(({*state.get("cut", []), *full} & state["docs"].keys()) - back.keys())
-        return {**state, "back": back, "cut": cut}
+        return trim_examples({**state, "back": back, "cut": cut})
 
     # a search by halves: one try for each list took a minute for 300 lists of 1,000 words ~keep
     sizes = range(len(order) + 1)
@@ -3314,10 +3611,16 @@ def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: R
     tail = f"\n<!-- corpus-regression: {mime} {red} -->\n<!-- corpus-regression-state: {encode_state(state)} -->\n"
     for limit in range(len(listed), -1, -25):
         shown = listed[:limit]
-        if docs > limit:
+        cut_list = docs > limit
+        if cut_list:
             shown.append(f"- and {docs - limit} more documents")
         details = f"{DETAILS_OPEN}{chr(10).join(shown)}{DETAILS_CLOSE}\n\n" if shown else ""
-        body = f"{start}{details}{repro}"
+        artifacts = (
+            f"The full document list and word lists are in the run's `corpus-findings-part-*` artifacts: {a.run_url}.\n\n"
+            if cut_list
+            else ""
+        )
+        body = f"{start}{details}{artifacts}{repro}"
         if len(body) + len(tail) < BODY_BUDGET:
             return body + tail
     sys.exit("a group does not fit one issue body")
@@ -3921,6 +4224,37 @@ class Reporter:
         self.comment(issue, " ".join(parts))
         self.call("PATCH", f"issues/{issue['number']}", {"body": body})
 
+    def closed_since(self, ref: str) -> dict[tuple[str, str], int]:
+        """The documents of each group that closed after the checked commit was made: path and row digest to the issue.
+
+        A run can take hours. A fix that merges in that time closes the issue, and this run still finds the loss,
+        because its commit is older than the fix. GitHub closes the issue a few seconds after it makes the merge commit,
+        so the time alone does not say that the commit lacks the fix. When main had no newer commit than the checked one
+        at the closing, this run holds everything that could have closed the issue, and the loss is filed.
+        """
+        try:
+            made = self.call("GET", f"commits/{self.a.commit}")["commit"]["committer"]["date"]
+        except GhError as err:
+            print(f"WARN the date of {self.a.commit[:7]} is unknown, so the report files each loss: {err}")
+            return {}
+        found: dict[tuple[str, str], int] = {}
+        for issue in self.open_issues("bug,testing", f"closed&since={made}"):
+            # GitHub lists by the last update, so an issue that closed before the commit can be in the list ~keep
+            if "<!-- corpus-regression: " not in issue["body"] or issue["closed_at"] <= made:
+                continue
+            state = decode_state(issue["body"])
+            if state.get("ref") != ref:
+                continue
+            try:
+                newest = self.call("GET", f"commits?sha=main&until={issue['closed_at']}&per_page=1")[0]["sha"]
+            except GhError as err:
+                at = f"the commit at the closing of #{issue['number']}"
+                print(f"WARN {at} is unknown, so the report files its losses: {err}")
+                continue
+            if newest != self.a.commit:
+                found |= dict.fromkeys(state.get("rows", {}).items(), issue["number"])
+        return found
+
     def sync(self, failures: list[str], ref: str) -> None:
         listing = self.open_issues("bug,testing")
         groups = [i for i in listing if "<!-- corpus-regression: " in i["body"]]
@@ -3962,8 +4296,12 @@ class Reporter:
             self.update_group(issue, state, owner, applied)
         taken = owner.keys() | {p for s in held for p in s["docs"]}
         fresh: dict[str, list[Record]] = {}
-        for r in self.rows:
-            if r["path"] not in taken:
+        new = [r for r in self.rows if r["path"] not in taken]
+        closed = self.closed_since(ref) if new else {}
+        for r in new:
+            if number := closed.get((r["path"], row_digest(r))):
+                print(f"SKIP {r['path']}: #{number} held the same loss and closed after {self.a.commit[:7]} was made")
+            else:
                 fresh.setdefault(r["mime"] or NO_MIME, []).append(r)
         self.refresh_epic(fresh, self.open_groups(fresh, ref), applied if self.partial else self.a.commit)
         self.refresh_nights()

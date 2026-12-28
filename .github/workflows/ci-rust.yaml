@@ -247,6 +247,11 @@ jobs:
         run: cargo check --locked -p xberg-cli --features all
         shell: bash
 
+      # The Core and Full images add this feature to `all`. ~keep
+      - name: Check xberg-cli --features all,url-ingestion-browser
+        run: cargo check --locked -p xberg-cli --features all,url-ingestion-browser
+        shell: bash
+
       # #762: the per-feature xberg-cli clippy legs used to live here as the LAST step of
       # this 20+-step job. Steps in a job run sequentially with no continue-on-error, so any
       # earlier failure in this job (clippy on the main workspace, the unit-test run, a

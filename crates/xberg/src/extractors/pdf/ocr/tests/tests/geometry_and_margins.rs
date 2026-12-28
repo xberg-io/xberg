@@ -916,11 +916,8 @@ fn test_multi_page_garbage_threshold_routes_only_failing_page() {
     use crate::types::PageBoundary;
 
     let thresholds = t();
-    let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars);
-    let first_page = format!(
-        "This first page contains reliable searchable measurements and explanatory text. \
-             The native layer remains useful despite a few replacement characters {garbage}."
-    );
+    let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars * 8);
+    let first_page = format!("Page one heading {garbage} end");
     let second_page = "This second page contains reliable searchable measurements and explanatory text. \
                            Its native text layer should remain untouched by OCR.";
     let text = format!("{first_page}{second_page}");
@@ -958,7 +955,7 @@ fn test_multi_page_garbage_threshold_routes_only_failing_page() {
 #[test]
 fn test_multi_page_garbage_threshold_without_boundaries_uses_aggregate_fallback() {
     let thresholds = t();
-    let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars);
+    let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars * 64);
     let text = format!(
         "This multi-page document contains reliable searchable measurements and explanatory text. \
              Its replacement characters still require aggregate fallback without page boundaries {garbage}."
@@ -977,7 +974,7 @@ fn test_multi_page_garbage_threshold_with_invalid_boundaries_uses_aggregate_fall
     use crate::types::PageBoundary;
 
     let thresholds = t();
-    let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars);
+    let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars * 64);
     let text = format!(
         "This multi-page document contains reliable searchable measurements and explanatory text. \
              Its replacement characters still require aggregate fallback with stale boundaries {garbage}."
@@ -1004,7 +1001,7 @@ fn test_multi_page_garbage_threshold_with_invalid_boundaries_uses_aggregate_fall
 
 #[cfg(feature = "ocr")]
 #[test]
-fn test_multi_page_garbage_threshold_outside_boundaries_uses_aggregate_fallback() {
+fn test_multi_page_garbage_threshold_outside_boundaries_keeps_readable_pages() {
     use crate::types::PageBoundary;
 
     let thresholds = t();
@@ -1027,8 +1024,11 @@ fn test_multi_page_garbage_threshold_outside_boundaries_uses_aggregate_fallback(
 
     let decision = evaluate_per_page_ocr(&text, Some(&boundaries), Some(2), &thresholds);
 
-    assert!(decision.fallback);
-    assert!(decision.whole_doc_failure);
+    assert!(
+        !decision.fallback,
+        "a few markers between readable pages do not replace their text"
+    );
+    assert!(!decision.whole_doc_failure);
     assert!(decision.failing_pages.is_empty());
 }
 
