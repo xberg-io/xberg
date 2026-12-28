@@ -420,6 +420,7 @@ mod tests {
 
     fn segment(text: &str, x: f32, baseline: f32, monospace: bool) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x,
             y: baseline,
@@ -534,7 +535,7 @@ mod tests {
     }
 
     #[test]
-    fn a_listing_keeps_a_sigil_the_ligature_repair_would_rewrite() {
+    fn a_listing_keeps_a_sigil_before_a_word() {
         let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("pdf");
         builder.push_code("1 # key: value, #default", None, None, None);
         let mut element = builder.build().elements.remove(0);

@@ -1,4 +1,5 @@
 use super::analysis::TextAnalyzer;
+use crate::text::token_reduction::sentences::{join_sentences, split_sentences, without_terminator};
 
 /// Handles sentence selection and filtering based on importance scoring.
 pub struct SentenceSelector;
@@ -6,11 +7,7 @@ pub struct SentenceSelector;
 impl SentenceSelector {
     /// Applies sentence selection to keep only the most important sentences.
     pub(crate) fn apply_sentence_selection(text: &str) -> String {
-        let sentences: Vec<&str> = text
-            .split(['.', '!', '?'])
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .collect();
+        let sentences = split_sentences(text);
 
         if sentences.len() <= 2 {
             return text.to_string();
@@ -20,7 +17,7 @@ impl SentenceSelector {
             .iter()
             .enumerate()
             .map(|(i, sentence)| {
-                let score = TextAnalyzer::score_sentence_importance(sentence, i, sentences.len());
+                let score = TextAnalyzer::score_sentence_importance(without_terminator(sentence), i, sentences.len());
                 (i, score, *sentence)
             })
             .collect();
@@ -41,7 +38,7 @@ impl SentenceSelector {
         if selected_sentences.is_empty() {
             text.to_string()
         } else {
-            selected_sentences.join(". ")
+            join_sentences(&selected_sentences)
         }
     }
 }
@@ -57,6 +54,15 @@ mod tests {
 
         assert!(result.len() < input.len());
         assert!(result.split(". ").count() < 4);
+    }
+
+    #[test]
+    fn should_keep_whole_sentences_with_their_punctuation() {
+        let input = "The dose is 2.5 mg for version 1.2.3! Yes? No.";
+
+        let result = SentenceSelector::apply_sentence_selection(input);
+
+        assert_eq!(result, "The dose is 2.5 mg for version 1.2.3! No.");
     }
 
     #[test]

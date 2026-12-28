@@ -63,6 +63,24 @@ Requires the `classification` Cargo feature. Included in `full`. Requires `liter
 </TabItem>
 </Tabs>
 
+## Limiting Calls per Document
+
+Classification makes one LLM call per non-empty page. `max_pages` classifies only the first that many
+pages and adds a `page_classification` processing warning such as `classified 3 of 10 pages (max_pages = 3)`.
+It is unset (unlimited) by default, and `0` is rejected.
+
+```toml title="xberg.toml"
+[page_classification]
+labels = ["invoice", "contract"]
+max_pages = 20
+
+[page_classification.llm]
+model = "openai/gpt-4o-mini"
+```
+
+An answer that the provider cuts off at the token limit is an error. When a call fails, no page labels
+are returned, and `llm_usage` still records the calls already made.
+
 ## Custom Prompt (Minijinja)
 
 Override the default classification prompt with a Minijinja template:
@@ -90,7 +108,9 @@ config = ExtractionConfig(
 | `{{ page_text }}` | The page's extracted text. |
 | `{{ multi_label }}` | Boolean — `true` when multi-label. |
 
-The output is JSON-schema-enforced: the response must be a JSON array of strings drawn from the configured `labels`.
+A custom template must use `{{ page_text }}`; a template without it is a validation error.
+
+The output is JSON-schema-enforced. A single-label response is an object with `label` and an optional `confidence`. A multi-label response is an object whose `labels` array holds such objects. Each `label` is one of the configured `labels`.
 
 ## Output Shape
 

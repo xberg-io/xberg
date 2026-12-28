@@ -1,6 +1,6 @@
 //! Integration tests for the OpenWebUI compatibility endpoints.
 
-#![cfg(feature = "api")]
+#![cfg(feature = "api-compat")]
 
 use axum::{
     body::Body,
@@ -426,7 +426,7 @@ mod slow_fixture_extractor {
 /// Regression test for #1273: `xberg serve`'s OpenWebUI-compatible routes
 /// returned HTTP 500 after ~60s on large/slow (VLM) documents because the
 /// hard `extraction_timeout_secs` default fired regardless of what a
-/// deployment configured. This proves `create_router` threads a
+/// deployment configured. This proves `router` threads a
 /// caller-supplied `extraction_timeout_secs` all the way through to the
 /// timeout actually enforced around extraction on the `/process` route — not
 /// a hardcoded default — by configuring a timeout (1s) far below both the
@@ -447,7 +447,7 @@ async fn test_openweb_process_honors_configured_extraction_timeout_not_hard_defa
     let _guard = FixtureGuard::register();
 
     let config = ExtractionConfig {
-        extraction_timeout_secs: Some(1),
+        extraction_timeout_secs: 1,
         ..ExtractionConfig::default()
     };
     let app = create_router(config);
@@ -476,7 +476,7 @@ async fn test_openweb_process_honors_configured_extraction_timeout_not_hard_defa
         .await
         .expect("Failed to read HTTP response body");
     let json: serde_json::Value = serde_json::from_slice(&body).expect("Failed to deserialize JSON response");
-    assert_eq!(json["error_type"], "TimeoutError");
+    assert_eq!(json["code"], "timeout");
     let message = json["message"].as_str().expect("the error carries a message");
     assert!(
         message.contains("(limit: 1000ms)"),
@@ -511,8 +511,7 @@ async fn test_openweb_process_maps_a_security_refusal_to_422() {
         .await
         .expect("Failed to read HTTP response body");
     let json: serde_json::Value = serde_json::from_slice(&body).expect("Failed to deserialize JSON response");
-    assert_eq!(json["error_type"], "SecurityError");
-    assert_eq!(json["status_code"], 422);
+    assert_eq!(json["code"], "security");
 }
 
 /// A missing optional dependency reaches `POST /v1/convert/file` as 501, not 500.
@@ -550,7 +549,7 @@ async fn test_openweb_docling_maps_a_missing_dependency_to_501() {
         .await
         .expect("Failed to read HTTP response body");
     let json: serde_json::Value = serde_json::from_slice(&body).expect("Failed to deserialize JSON response");
-    assert_eq!(json["error_type"], "MissingDependencyError");
+    assert_eq!(json["code"], "missing_dependency");
 }
 
 /// Test that the external engine response structure matches what OpenWebUI expects.
@@ -742,19 +741,18 @@ async fn test_openweb_docling_async_unknown_task_returns_404() {
             .await
             .expect("Failed to read HTTP response body");
         let json: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
-        assert_eq!(json["error_type"], "NotFoundError", "{uri}");
-        assert_eq!(json["status_code"], 404, "{uri}");
+        assert_eq!(json["code"], "not_found", "{uri}");
     }
 }
 
 #[tokio::test]
 async fn test_openweb_docling_async_requires_and_accepts_x_api_key() {
     const TOKEN: &str = "s3cret-token";
-    let app = xberg::api::create_router_with_auth(
-        ExtractionConfig::default(),
-        xberg::api::ApiSizeLimits::default(),
-        xberg::api::ApiAuth::new(Some(TOKEN), false),
-    );
+    let server = xberg::ServerConfig {
+        api_token: Some(TOKEN.to_string()),
+        ..Default::default()
+    };
+    let app = xberg::api::router(ExtractionConfig::default(), server).expect("valid server configuration");
     let boundary = "authedboundary";
 
     let unauthenticated = app
@@ -904,7 +902,7 @@ async fn test_openweb_docling_async_cancelled_task_status_and_result() {
         .oneshot(
             Request::builder()
                 .method("DELETE")
-                .uri(format!("/jobs/{task_id}"))
+                .uri(format!("/v2/jobs/{task_id}"))
                 .body(Body::empty())
                 .expect("valid cancel request"),
         )
@@ -934,7 +932,7 @@ async fn test_openweb_docling_async_timeout_fails_task() {
 
     let _guard = FixtureGuard::register();
     let config = ExtractionConfig {
-        extraction_timeout_secs: Some(1),
+        extraction_timeout_secs: 1,
         ..ExtractionConfig::default()
     };
     let app = create_router(config);
@@ -966,7 +964,7 @@ async fn test_openweb_docling_async_timeout_fails_task() {
     let message = status["error_message"]
         .as_str()
         .expect("timeout failure must carry a message");
-    assert!(message.contains("timed out"), "unexpected timeout message: {message}");
+    assert_eq!(message, "extraction timed out after 1s");
 
     let response = get_with_optional_header(&app, &format!("/v1/result/{task_id}"), None).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -975,11 +973,10 @@ async fn test_openweb_docling_async_timeout_fails_task() {
         .expect("Failed to read HTTP response body");
     let result: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
     assert_eq!(result["status"], "failure");
-    assert!(
-        result["errors"][0]["error_message"]
-            .as_str()
-            .is_some_and(|message| message.contains("timed out")),
-        "timeout result must carry the timeout error: {result}"
+    assert_eq!(
+        result["errors"][0]["error_message"].as_str(),
+        Some("extraction timed out after 1s"),
+        "timeout result must carry the same timeout message: {result}"
     );
 }
 
@@ -1013,7 +1010,10 @@ mod docling_async_limits {
         assert_eq!(root.as_os_str(), "byte_budget");
 
         let _guard = FixtureGuard::register();
-        let app = create_router(ExtractionConfig::default());
+        let mut server = xberg::ServerConfig::default();
+        server.apply_env_overrides().expect("valid server environment");
+        server.api_token = None;
+        let app = xberg::api::router(ExtractionConfig::default(), server).expect("valid server configuration");
         let boundary = "budgetboundary";
         let first = app
             .clone()
@@ -1042,7 +1042,7 @@ mod docling_async_limits {
             .await
             .expect("Failed to read HTTP response body");
         let error: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
-        assert_eq!(error["status_code"], 429);
+        assert_eq!(error["code"], "too_many_requests");
         assert!(
             error["message"]
                 .as_str()
@@ -1102,7 +1102,7 @@ mod docling_async_limits {
             .await
             .expect("Failed to read HTTP response body");
         let error: serde_json::Value = serde_json::from_slice(&bytes).expect("Failed to deserialize JSON response");
-        assert_eq!(error["status_code"], 429);
+        assert_eq!(error["code"], "too_many_requests");
         assert!(
             error["message"]
                 .as_str()
@@ -1112,11 +1112,50 @@ mod docling_async_limits {
     }
 }
 
-/// Router with authentication pinned off, so the test does not depend on `XBERG_API_TOKEN`.
+async fn error_response(request: Request<Body>) -> (StatusCode, serde_json::Value, serde_json::Value) {
+    let response = create_router(ExtractionConfig::default())
+        .oneshot(request)
+        .await
+        .expect("Failed to send HTTP request");
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("Failed to read HTTP response body");
+    let mut error: serde_json::Value = serde_json::from_slice(&body).expect("Failed to deserialize error response");
+    (status, error["code"].take(), error["message"].take())
+}
+
+/// The config parses, so only `ExtractionConfig::validate` can refuse it.
+#[tokio::test]
+async fn a_config_that_fails_validation_gets_the_same_error_on_process_as_on_extract() {
+    let config = r#"{"max_concurrent_extractions":0}"#;
+    let extract = Request::builder()
+        .method("POST")
+        .uri("/v2/extract")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"inputs":[{{"text":"Hello","mime_type":"text/plain"}}],"config":{config}}}"#
+        )))
+        .expect("Failed to create HTTP request body");
+    let process = Request::builder()
+        .method("PUT")
+        .uri("/process")
+        .header("content-type", "text/plain")
+        .header("X-Config", config)
+        .body(Body::from("Hello"))
+        .expect("Failed to create HTTP request body");
+
+    let expected = error_response(extract).await;
+    let actual = error_response(process).await;
+
+    assert_eq!(expected.0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        expected.2,
+        "Validation error: max_concurrent_extractions must be greater than zero"
+    );
+    assert_eq!(actual, expected);
+}
+
 fn create_router(config: ExtractionConfig) -> axum::Router {
-    xberg::api::create_router_with_auth(
-        config,
-        xberg::api::ApiSizeLimits::default(),
-        xberg::api::ApiAuth::new(None, false),
-    )
+    xberg::api::router(config, xberg::ServerConfig::default()).expect("valid server configuration")
 }

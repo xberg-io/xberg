@@ -39,14 +39,25 @@ impl HocrWord {
     /// Get the right edge position.
     #[inline]
     pub(crate) fn right(&self) -> u32 {
-        self.left + self.width
+        self.left.saturating_add(self.width)
     }
 
     /// Get the bottom edge position.
-    #[cfg(test)]
     #[inline]
     pub(crate) fn bottom(&self) -> u32 {
-        self.top + self.height
+        self.top.saturating_add(self.height)
+    }
+
+    /// Horizontal midpoint in whole pixels, rounded down.
+    #[inline]
+    pub(crate) fn mid_x(&self) -> u32 {
+        self.left.saturating_add(self.width / 2)
+    }
+
+    /// Vertical midpoint in whole pixels, rounded down.
+    #[inline]
+    pub(crate) fn mid_y(&self) -> u32 {
+        self.top.saturating_add(self.height / 2)
     }
 
     /// Get the vertical center position.
@@ -158,15 +169,29 @@ pub(crate) struct ColumnTrack {
     /// 24. Keeping each track's own left edge leaves membership exactly as it was before the
     /// fold. ~keep
     lefts: Vec<u32>,
-    /// The rows in which the column holds a number ([`text_is_value`]), of every track it was
-    /// folded from. Two numbers in one row are two cells, so two tracks that both hold a number
-    /// in the same row never fold.
-    number_rows: Vec<usize>,
+    /// The rows in which the column holds a number ([`text_is_value`]) and that number's right
+    /// edge, of every track it was folded from. Two numbers in one row are two cells, so two
+    /// tracks that both hold a number ending at their own right edge in the same row do not
+    /// fold. A number a track holds in that row at another column's edge is not a cell of the
+    /// shared edge and does not stop the fold (xberg-io/xberg#5036). ~keep
+    number_rows: Vec<NumberRow>,
+}
+
+/// A row in which a track holds a number, with the right edge of that number and of the track
+/// that collected it. The track's own edge is recorded because folding widens the merged column's
+/// right edge to the furthest track, which would otherwise hide a number that ended at a narrower
+/// folded track's edge. ~keep
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NumberRow {
+    row: usize,
+    right: u32,
+    track_right: u32,
 }
 
 impl ColumnTrack {
     /// A column anchored on `left`, for the direct-assignment seam and fixed-width fields that
     /// carry only a left position.
+    #[cfg(any(feature = "pdf", test))]
     fn left_aligned(left: u32) -> Self {
         Self {
             left,
@@ -243,15 +268,12 @@ fn right_edge(word: &HocrWord) -> u32 {
 
 /// Whether two of `group`'s tokens sit in the same row.
 fn shares_a_row(group: &[&HocrWord], row_positions: &[u32]) -> bool {
-    let mut seen = vec![false; row_positions.len()];
-    group
+    let mut rows: Vec<usize> = group
         .iter()
         .filter_map(|word| find_row_index(row_positions, word))
-        .any(|row| {
-            let already = seen[row];
-            seen[row] = true;
-            already
-        })
+        .collect();
+    rows.sort_unstable();
+    rows.windows(2).any(|pair| pair[0] == pair[1])
 }
 
 /// Split a left-edge group that holds two columns (xberg-io/xberg#1909).
@@ -295,9 +317,12 @@ fn split_row_sharing_groups<'a>(
 /// table's rows, and a split that did not read them would leave two close text columns in one
 /// cell. ~keep
 fn header_band_row_count(words: &[HocrWord], row_positions: &[u32]) -> usize {
-    number_rows(words, row_positions)
-        .first()
-        .map_or(1, |&first_value_row| first_value_row.max(1))
+    words
+        .iter()
+        .filter(|word| text_is_value(word.text.trim()))
+        .filter_map(|word| find_row_index(row_positions, word))
+        .min()
+        .map_or(1, |first_value_row| first_value_row.max(1))
 }
 
 /// Split `group` into its header-band tokens (the first `header_rows` rows) and its data tokens.
@@ -367,10 +392,11 @@ fn reads_as_values(group: &[&HocrWord], row_positions: &[u32], header_rows: usiz
 /// left of them and forms one (xberg-io/xberg#1909). ~keep
 fn column_track(group: &[&HocrWord], row_positions: &[u32], header_rows: usize) -> ColumnTrack {
     let left = median_of(group.iter().map(|word| word.left).collect());
+    let right = median_of(group.iter().map(|word| right_edge(word)).collect());
     let (header, data) = split_header_band(group, row_positions, header_rows);
     ColumnTrack {
         left,
-        right: median_of(group.iter().map(|word| right_edge(word)).collect()),
+        right,
         right_aligned: reads_as_values(group, row_positions, header_rows),
         has_data: !data.is_empty(),
         label_rows: header
@@ -378,18 +404,29 @@ fn column_track(group: &[&HocrWord], row_positions: &[u32], header_rows: usize) 
             .filter_map(|word| find_row_index(row_positions, word))
             .collect(),
         lefts: vec![left],
-        number_rows: number_rows(group.iter().copied(), row_positions),
+        number_rows: number_rows(group.iter().copied(), row_positions, right),
     }
 }
 
-/// The rows in which `words` hold a number ([`text_is_value`]), sorted and without repeats.
-fn number_rows<'a>(words: impl IntoIterator<Item = &'a HocrWord>, row_positions: &[u32]) -> Vec<usize> {
-    let mut rows: Vec<usize> = words
+/// The rows in which `words` hold a number ([`text_is_value`]) with each number's right edge and
+/// the right edge of the track at `track_right`, sorted and without repeats.
+fn number_rows<'a>(
+    words: impl IntoIterator<Item = &'a HocrWord>,
+    row_positions: &[u32],
+    track_right: u32,
+) -> Vec<NumberRow> {
+    let mut rows: Vec<NumberRow> = words
         .into_iter()
         .filter(|word| text_is_value(word.text.trim()))
-        .filter_map(|word| find_row_index(row_positions, word))
+        .filter_map(|word| {
+            find_row_index(row_positions, word).map(|row| NumberRow {
+                row,
+                right: right_edge(word),
+                track_right,
+            })
+        })
         .collect();
-    rows.sort_unstable();
+    rows.sort_unstable_by_key(|number| (number.row, number.right));
     rows.dedup();
     rows
 }
@@ -414,9 +451,11 @@ fn number_rows<'a>(words: impl IntoIterator<Item = &'a HocrWord>, row_positions:
 /// head two columns, such as an empty note column beside a quantity column, and folding them
 /// would put both labels in one cell (see [`ColumnTrack::label_rows`]). A header word clustered
 /// with data values does not stop them folding either (see [`column_track`]). Two tracks that
-/// each hold a number in one row are two columns, such as a code column next to a quantity
-/// column, and never fold (see [`ColumnTrack::number_rows`]). A rule mark or nil dash beside a
-/// value does not count: it holds no digit. ~keep
+/// each hold a number ending at their shared right edge in one row are two columns, such as a
+/// code column next to a quantity column, and do not fold (see [`ColumnTrack::number_rows`]). A
+/// number one track holds in that row at another column's edge is a stray token of the row, not
+/// a cell of the shared edge, and does not stop the fold (xberg-io/xberg#5036). A rule mark or
+/// nil dash beside a value does not count: it holds no digit. ~keep
 fn fold_right_aligned_tracks(columns: &mut Vec<ColumnTrack>, column_threshold: u32) {
     let mut index = 0;
     while index + 1 < columns.len() {
@@ -425,9 +464,12 @@ fn fold_right_aligned_tracks(columns: &mut Vec<ColumnTrack>, column_threshold: u
         let label_meets_values = ((!current.has_data && next.right_aligned)
             || (current.right_aligned && !next.has_data))
             && !share_a_label_row(current, next);
+        let right_delta = current.right.abs_diff(next.right);
+        let coincident_edge = right_delta <= SAME_RIGHT_EDGE_TOLERANCE;
         let foldable = (values_meet || label_meets_values)
-            && current.right.abs_diff(next.right) <= column_threshold
-            && !share_a_number_row(current, next);
+            && right_delta <= column_threshold
+            && (!share_a_number_row(current, next)
+                || (values_meet && coincident_edge && !share_a_number_row_at_edge(current, next)));
         if foldable {
             let next = columns.remove(index + 1);
             let current = &mut columns[index];
@@ -450,9 +492,27 @@ fn fold_right_aligned_tracks(columns: &mut Vec<ColumnTrack>, column_threshold: u
     }
 }
 
+/// Widest difference between two right edges that still reads as one shared right-aligned edge
+/// (glyph rounding), not two edges near one another.
+const SAME_RIGHT_EDGE_TOLERANCE: u32 = 2;
+
 /// Whether `left` and `right` both hold a number in some row.
 fn share_a_number_row(left: &ColumnTrack, right: &ColumnTrack) -> bool {
-    left.number_rows.iter().any(|row| right.number_rows.contains(row))
+    left.number_rows
+        .iter()
+        .any(|left_row| right.number_rows.iter().any(|right_row| left_row.row == right_row.row))
+}
+
+/// Whether both tracks hold a number ending at their own right edge in some shared row.
+fn share_a_number_row_at_edge(left: &ColumnTrack, right: &ColumnTrack) -> bool {
+    let at_edge = |number: &NumberRow| number.track_right.abs_diff(number.right) <= SAME_RIGHT_EDGE_TOLERANCE;
+    left.number_rows.iter().any(|left_row| {
+        at_edge(left_row)
+            && right
+                .number_rows
+                .iter()
+                .any(|right_row| left_row.row == right_row.row && at_edge(right_row))
+    })
 }
 
 fn share_a_label_row(left: &ColumnTrack, right: &ColumnTrack) -> bool {
@@ -540,20 +600,27 @@ pub(crate) fn detect_rows(words: &[HocrWord], row_threshold_ratio: f64) -> Vec<u
         .iter()
         .filter_map(|group| median_row_position(group))
         .collect();
+    rows.sort_unstable();
     let half_height = median_height / 2;
     for word in tall_words {
         let bottom = word.top.saturating_add(word.height);
-        let overlaps_seeded_row = rows.iter().any(|&row_y| {
-            let band_top = row_y.saturating_sub(half_height);
-            let band_bottom = row_y.saturating_add(half_height);
-            bottom.min(band_bottom).saturating_sub(word.top.max(band_top)) > 0
-        });
+        // A seeded row overlaps the word only when its band starts above the word's bottom and
+        // ends below the word's top; both are monotone in `row_y`, so only this window can hold
+        // an overlapping row. ~keep
+        let start = rows.partition_point(|&row_y| row_y.saturating_add(half_height) <= word.top);
+        let end = rows.partition_point(|&row_y| row_y.saturating_sub(half_height) < bottom);
+        let overlaps_seeded_row = start < end
+            && rows[start..end].iter().any(|&row_y| {
+                let band_top = row_y.saturating_sub(half_height);
+                let band_bottom = row_y.saturating_add(half_height);
+                bottom.min(band_bottom).saturating_sub(word.top.max(band_top)) > 0
+            });
         if !overlaps_seeded_row {
-            rows.push(word.y_center() as u32);
+            let at = rows.partition_point(|&row_y| row_y < word.y_center() as u32);
+            rows.insert(at, word.y_center() as u32);
         }
     }
 
-    rows.sort_unstable();
     rows
 }
 
@@ -830,6 +897,7 @@ fn group_words_into_cell_tokens<'a>(
 }
 
 /// The cell tokens of [`group_words_into_cell_tokens`], one list per row of `row_positions`.
+#[cfg(feature = "pdf")]
 fn cell_token_rows<'a>(words: &'a [HocrWord], row_positions: &[u32]) -> Vec<Vec<(HocrWord, Vec<&'a HocrWord>)>> {
     cell_token_rows_with_mode(words, row_positions, false, false)
 }
@@ -883,37 +951,44 @@ fn adopt_small_row_neighbours(rows: &mut [Vec<&HocrWord>], median_height: u32, m
         return;
     }
     let small_limit = median_height.saturating_mul(4) / 5;
+    let max_dy = f64::from(median_height);
+    // Index the possible bases by vertical band so each small word only looks at bases within
+    // one median height of its own centre instead of scanning the whole page. ~keep
+    let mut bases: HashMap<i64, Vec<(usize, usize, &HocrWord)>> = HashMap::new();
+    let band = |center: f64| (center / max_dy).floor() as i64;
+    for (row_index, row) in rows.iter().enumerate() {
+        for (position, &word) in row.iter().enumerate() {
+            if word.height > 0 && word.text.trim_end().ends_with(char::is_alphabetic) {
+                bases
+                    .entry(band(word.y_center()))
+                    .or_default()
+                    .push((row_index, position, word));
+            }
+        }
+    }
     let mut moves: Vec<(*const HocrWord, usize, usize)> = Vec::new();
     for (from, row) in rows.iter().enumerate() {
         for &word in row {
             if word.height == 0 || word.height > small_limit {
                 continue;
             }
-            let mut best: Option<(usize, u32)> = None;
-            for (target, other_row) in rows.iter().enumerate() {
-                if target == from {
-                    continue;
-                }
-                for &base in other_row {
-                    if base.height <= word.height
-                        || base.left > word.left
-                        || !base.text.trim_end().ends_with(char::is_alphabetic)
-                    {
-                        continue;
-                    }
-                    let gap = word.left.saturating_sub(base.left.saturating_add(base.width));
-                    if f64::from(gap) > merge_gap {
-                        continue;
-                    }
-                    if (base.y_center() - word.y_center()).abs() > f64::from(median_height) {
-                        continue;
-                    }
-                    if best.is_none_or(|(_, left)| base.left > left) {
-                        best = Some((target, base.left));
-                    }
-                }
-            }
-            if let Some((target, _)) = best {
+            let center = word.y_center();
+            let center_band = band(center);
+            let best = [center_band - 1, center_band, center_band + 1]
+                .into_iter()
+                .filter_map(|lookup_band| bases.get(&lookup_band))
+                .flatten()
+                .copied()
+                .filter(|&(target, _, base)| {
+                    target != from
+                        && base.height > word.height
+                        && base.left <= word.left
+                        && f64::from(word.left.saturating_sub(base.left.saturating_add(base.width))) <= merge_gap
+                        && (base.y_center() - center).abs() <= max_dy
+                })
+                // Most outstretched valid base; the earliest row/position breaks a tie. ~keep
+                .max_by_key(|&(target, position, base)| (base.left, std::cmp::Reverse((target, position))));
+            if let Some((target, _, _)) = best {
                 moves.push((word as *const HocrWord, from, target));
             }
         }
@@ -1082,8 +1157,8 @@ fn rows_crossing_edge(rows: &[Vec<&HocrWord>], low: u32, high: u32, tolerance: u
     rows.iter()
         .filter(|row_words| {
             row_words.iter().any(|word| {
-                word.left + tolerance < low
-                    && word.right() > high + tolerance
+                word.left.saturating_add(tolerance) < low
+                    && word.right() > high.saturating_add(tolerance)
                     && word.text.chars().any(char::is_alphanumeric)
                     && !text_is_value(&word.text)
                     && row_words.len() > 1
@@ -1150,7 +1225,7 @@ fn allowed_merge_gap(
 ) -> (f64, bool) {
     if is_pure_punctuation(&word.text) {
         let bridges_forward = next_word.is_some_and(|next| {
-            let gap_to_next = next.left as f64 - (word.left + word.width) as f64;
+            let gap_to_next = next.left as f64 - word.right() as f64;
             gap_to_next <= base_gap * PUNCTUATION_GLUE_GAP_MULTIPLIER
         });
         return if bridges_forward {
@@ -1190,12 +1265,12 @@ fn merge_row_into_cell_tokens<'a>(
                 } else {
                     0.0
                 };
-                let gap = word.left as f64 - (token.left + token.width) as f64 - space_share;
+                let gap = word.left as f64 - token.right() as f64 - space_share;
                 let (allowed_gap, is_connector) = allowed_merge_gap(word, next_word, merge_gap, previous_was_connector);
                 if gap <= allowed_gap && !column_edges.contains(&std::ptr::from_ref(word)) {
                     let unspaced = crate::table_core::word_spacing::hocr_words_join_without_space(&token, word);
-                    let new_right = (word.left + word.width).max(token.left + token.width);
-                    let new_bottom = (word.top + word.height).max(token.top + token.height);
+                    let new_right = word.right().max(token.right());
+                    let new_bottom = word.bottom().max(token.bottom());
                     token.top = token.top.min(word.top);
                     token.width = new_right.saturating_sub(token.left);
                     token.height = new_bottom.saturating_sub(token.top);
@@ -1267,8 +1342,29 @@ pub(crate) fn reconstruct_table_with_columns(
     reconstruct_table_with_columns_mode(words, column_threshold, row_threshold_ratio, false, false)
 }
 
+/// Most columns a reconstructed grid may hold.
+const MAX_GRID_COLUMNS: usize = 512;
+
+/// Most cells (rows times columns) a reconstructed grid may hold.
+const MAX_GRID_CELLS: usize = 2_000_000;
+
+/// Whether a grid of `rows` by `columns` is too large to allocate. Such a region is reported as
+/// holding no table.
+fn grid_exceeds_bound(rows: usize, columns: usize) -> bool {
+    let exceeds = columns > MAX_GRID_COLUMNS || rows.saturating_mul(columns) > MAX_GRID_CELLS;
+    if exceeds {
+        tracing::warn!(
+            rows,
+            columns,
+            "table grid is over the size bound; no table reconstructed"
+        );
+    }
+    exceeds
+}
+
 /// [`reconstruct_table_with_columns`] with the column tracks fixed by the caller, as for a
 /// monospaced Fortran fixed-width record whose field boundaries are known from its character grid.
+#[cfg(feature = "pdf")]
 pub(crate) fn reconstruct_table_with_fixed_columns(
     words: &[HocrWord],
     columns: &[u32],
@@ -1280,6 +1376,9 @@ pub(crate) fn reconstruct_table_with_fixed_columns(
     let median_height = median_word_height(words);
     let (row_positions, stacked_header) =
         collapse_stacked_header_band(words, detect_rows(words, row_threshold_ratio), median_height);
+    if grid_exceeds_bound(row_positions.len(), columns.len()) {
+        return (Vec::new(), Vec::new());
+    }
     let groups = group_words_into_cell_tokens(words, &row_positions, false, false);
     let tracks: Vec<ColumnTrack> = columns.iter().copied().map(ColumnTrack::left_aligned).collect();
     let result = assign_grouped_words_to_cells(&groups, &row_positions, median_height, &tracks, stacked_header);
@@ -1307,6 +1406,7 @@ pub(crate) fn reconstruct_table_with_columns_for_turned_page(
 /// [`reconstruct_table_with_columns`] for a borderless ledger whose text column is capitalised:
 /// a capitalised word's box takes half of the space after it, and free text crossing a recurring
 /// left edge vetoes that edge, so a description stays one cell instead of splitting into columns.
+#[cfg(feature = "pdf")]
 pub(crate) fn reconstruct_table_with_columns_for_ledger(
     words: &[HocrWord],
     column_threshold: u32,
@@ -1333,7 +1433,7 @@ fn reconstruct_table_with_columns_mode(
     let cell_tokens: Vec<HocrWord> = groups.iter().map(|(token, _)| token.clone()).collect();
     let columns = detect_columns(&cell_tokens, &row_positions, column_threshold);
 
-    if columns.is_empty() || row_positions.is_empty() {
+    if columns.is_empty() || row_positions.is_empty() || grid_exceeds_bound(row_positions.len(), columns.len()) {
         return (Vec::new(), Vec::new());
     }
 
@@ -1413,6 +1513,36 @@ pub(crate) fn hocr_words_are_rtl<'a>(words: impl Iterator<Item = &'a HocrWord>) 
         return rtl_count > ltr_count;
     }
     rtl_count > 0 && rtl_x * ltr_count as u64 > ltr_x * rtl_count as u64
+}
+
+/// Restore the order of each left-to-right phrase of a line ordered from the right: the words from a
+/// left-to-right word to the last one before the next right-to-left word, numbers between included.
+pub(crate) fn keep_left_to_right_phrases<T>(words: &mut [T], text: impl Fn(&T) -> &str) {
+    let is_right_to_left = |word: &T| {
+        text(word).chars().any(|c| {
+            matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}')
+                && c.is_alphabetic()
+        })
+    };
+    let is_left_to_right = |word: &T| !is_right_to_left(word) && text(word).chars().any(char::is_alphabetic);
+    let mut start = 0;
+    while start < words.len() {
+        if !is_left_to_right(&words[start]) {
+            start += 1;
+            continue;
+        }
+        let mut end = start;
+        for (index, word) in words.iter().enumerate().skip(start + 1) {
+            if is_right_to_left(word) {
+                break;
+            }
+            if is_left_to_right(word) {
+                end = index;
+            }
+        }
+        words[start..=end].reverse();
+        start = end + 1;
+    }
 }
 
 #[cfg(any(feature = "ocr", test))]
@@ -1624,6 +1754,7 @@ fn order_cell_words_in_reading_order(mut cell_words: Vec<&HocrWord>) -> Vec<&Hoc
     for line in &mut lines {
         if hocr_words_are_rtl(line.iter().copied()) {
             line.sort_by_key(|word| std::cmp::Reverse(word.left));
+            keep_left_to_right_phrases(line, |word| &word.text);
         } else {
             line.sort_by_key(|word| word.left);
         }
@@ -1886,12 +2017,12 @@ fn is_bridging_decimal_separator(previous: &HocrWord, separator: &HocrWord, next
 
     let rounding = NUMERIC_CONTINUATION_ROUNDING_TOLERANCE;
     let band_top = previous.top.saturating_sub(rounding);
-    let band_bottom = previous.top + previous.height + rounding;
+    let band_bottom = previous.bottom().saturating_add(rounding);
     let tolerance = numeric_gap_tolerance(previous, next);
     previous.top.abs_diff(next.top) <= rounding
         && previous.height.abs_diff(next.height) <= rounding
         && separator.top >= band_top
-        && separator.top + separator.height <= band_bottom
+        && separator.bottom() <= band_bottom
         && horizontal_gap(previous, separator).abs() <= tolerance
         && horizontal_gap(separator, next).abs() <= tolerance
 }
@@ -2000,10 +2131,11 @@ pub(crate) fn cluster_word_indices_into_table_regions(words: &[HocrWord]) -> Vec
     sorted.sort_by(|&a, &b| words[a].top.cmp(&words[b].top).then(words[a].left.cmp(&words[b].left)));
 
     let avg_height: u32 = {
-        let total: u32 = words.iter().map(|w| w.height).sum();
-        (total / words.len() as u32).max(1)
+        // Summed in `u64`: the mean of `u32` heights fits, their sum may not. ~keep
+        let total: u64 = words.iter().map(|w| u64::from(w.height)).sum();
+        u32::try_from(total / words.len() as u64).map_or(u32::MAX, |mean| mean.max(1))
     };
-    let region_gap_threshold = avg_height * TABLE_REGION_GAP_HEIGHT_MULTIPLIER;
+    let region_gap_threshold = avg_height.saturating_mul(TABLE_REGION_GAP_HEIGHT_MULTIPLIER);
 
     let mut regions: Vec<Vec<usize>> = Vec::new();
     let mut current_region: Vec<usize> = Vec::new();
@@ -2011,7 +2143,7 @@ pub(crate) fn cluster_word_indices_into_table_regions(words: &[HocrWord]) -> Vec
 
     for index in sorted {
         let word = &words[index];
-        let word_bottom = word.top + word.height;
+        let word_bottom = word.bottom();
         let is_new_region =
             !current_region.is_empty() && word.top.saturating_sub(current_bottom) > region_gap_threshold;
 
@@ -2057,7 +2189,7 @@ fn merge_aligned_regions(regions: &mut Vec<Vec<usize>>, words: &[HocrWord], tole
         if merged[index].len() < MIN_TABLE_CANDIDATE_WORDS
             && columns_align(&merged[index + 1], &merged[index], words, tolerance, 2)
             && region_gap(&merged[index + 1], &merged[index], words)
-                <= tolerance.saturating_mul(MAX_ALIGNED_FRAGMENT_GAP_HEIGHT_MULTIPLIER)
+                <= tolerance.saturating_mul(fragment_gap_multiplier(&merged[index], words))
         {
             let fragment = merged.remove(index);
             merged[index].extend(fragment);
@@ -2073,7 +2205,7 @@ fn regions_continue(first: &[usize], second: &[usize], words: &[HocrWord], toler
     let small = second.len() < MIN_TABLE_CANDIDATE_WORDS;
     let min_columns = if small { 2 } else { 3 };
     let max_gap = if small {
-        MAX_ALIGNED_FRAGMENT_GAP_HEIGHT_MULTIPLIER
+        fragment_gap_multiplier(first, words)
     } else {
         MAX_ALIGNED_FULL_REGION_GAP_HEIGHT_MULTIPLIER
     };
@@ -2082,6 +2214,31 @@ fn regions_continue(first: &[usize], second: &[usize], words: &[HocrWord], toler
     (small || first_row_has_two_values(second, words, tolerance))
         && columns_align(first, second, words, tolerance, min_columns)
         && region_gap(first, second, words) <= tolerance.saturating_mul(max_gap)
+}
+
+/// The widest gap, in word heights, across which a fragment may join a table. The word starts of one
+/// line of running text line up with columns by chance, so such a line joins only a table close by.
+#[cfg(any(feature = "ocr", paddle_ocr))]
+fn fragment_gap_multiplier(fragment: &[usize], words: &[HocrWord]) -> u32 {
+    if is_one_phrase(fragment, words) {
+        MAX_ALIGNED_FULL_REGION_GAP_HEIGHT_MULTIPLIER
+    } else {
+        MAX_ALIGNED_FRAGMENT_GAP_HEIGHT_MULTIPLIER
+    }
+}
+
+/// Whether `region` is two or more words on one line with only word spaces between them.
+#[cfg(any(feature = "ocr", paddle_ocr))]
+fn is_one_phrase(region: &[usize], words: &[HocrWord]) -> bool {
+    let mut line: Vec<&HocrWord> = region.iter().map(|&index| &words[index]).collect();
+    line.sort_by_key(|word| word.left);
+    line.len() >= 2
+        && line.windows(2).all(|pair| {
+            let height = pair[0].height.max(pair[1].height);
+            let same_line = (pair[0].y_center() - pair[1].y_center()).abs() <= f64::from(height) / 2.0;
+            let gap = pair[1].left.saturating_sub(pair[0].right());
+            same_line && f64::from(gap) <= f64::from(height) * CELL_MERGE_GAP_HEIGHT_RATIO
+        })
 }
 
 #[cfg(any(feature = "ocr", paddle_ocr))]
@@ -2119,6 +2276,13 @@ fn region_gap(first: &[usize], second: &[usize], words: &[HocrWord]) -> u32 {
 /// A scan's column jitter is a fraction of a word's height, so callers pass the average word height.
 #[cfg(any(feature = "ocr", paddle_ocr))]
 fn columns_align(anchor: &[usize], fragment: &[usize], words: &[HocrWord], tolerance: u32, minimum: usize) -> bool {
+    let mut anchor_lefts: Vec<u32> = anchor.iter().map(|&index| words[index].left).collect();
+    anchor_lefts.sort_unstable();
+    let aligns = |left: u32| {
+        let at = anchor_lefts.partition_point(|&anchor_left| anchor_left < left);
+        at < anchor_lefts.len() && anchor_lefts[at].abs_diff(left) <= tolerance
+            || at > 0 && anchor_lefts[at - 1].abs_diff(left) <= tolerance
+    };
     let mut matched = 0usize;
     let mut seen: Vec<u32> = Vec::new();
     for &fragment_index in fragment {
@@ -2127,10 +2291,7 @@ fn columns_align(anchor: &[usize], fragment: &[usize], words: &[HocrWord], toler
             continue;
         }
         seen.push(left);
-        if anchor
-            .iter()
-            .any(|&anchor_index| words[anchor_index].left.abs_diff(left) <= tolerance)
-        {
+        if aligns(left) {
             matched += 1;
             if matched >= minimum {
                 return true;
@@ -2176,6 +2337,24 @@ fn looks_like_amount(cell: &str) -> bool {
 #[cfg(feature = "ocr")]
 fn has_no_alphanumeric(cell: &str) -> bool {
     !cell.chars().any(char::is_alphanumeric)
+}
+
+/// Whether `cell` is nothing but a sign or section mark that belongs in front of the value behind it.
+#[cfg(feature = "ocr")]
+fn is_lone_value_sign(cell: &str) -> bool {
+    matches!(
+        cell,
+        ">" | "<" | "+" | "~" | "\u{b1}" | "\u{2264}" | "\u{2265}" | "\u{2248}" | "\u{a7}"
+    )
+}
+
+/// Whether the first letter or digit of `cell` is a digit, so any currency mark, sign or bracket may
+/// precede the number and a unit or a note may follow it.
+#[cfg(feature = "ocr")]
+fn starts_with_number(cell: &str) -> bool {
+    cell.chars()
+        .find(|ch| ch.is_alphanumeric())
+        .is_some_and(char::is_numeric)
 }
 
 /// Count of header rows above the data: row 0, plus every following row up to the first row that
@@ -2254,7 +2433,8 @@ fn at_most_one_column_has_its_own_header(table: &[Vec<String>], header_rows: usi
 /// Fold column `right` into column `left` in place, then drop column `right` from every row.
 ///
 /// When only one of a row's two cells carries a letter or digit, that cell wins and the other
-/// (empty, or a rule mark such as `-` or `:`) is dropped. Callers only reach here after
+/// (empty, or a rule mark such as `-` or `:`) is dropped. A value sign in front of a number
+/// ([`is_lone_value_sign`]) is part of the value and stays. Callers only reach here after
 /// [`columns_are_disjoint_and_numeric`] and [`at_most_one_column_has_its_own_header`] confirm
 /// that no row, header included, has a value on both sides. When neither cell has a letter or
 /// digit, their non-empty text joins with a space (order preserved), so a lone `-` nil marker
@@ -2267,7 +2447,9 @@ fn merge_column_into(table: &mut [Vec<String>], left: usize, right: usize) {
         let left_cell = row[left].trim();
         row[left] = match (has_no_alphanumeric(left_cell), has_no_alphanumeric(right_cell)) {
             (false, true) => left_cell.to_string(),
-            (true, false) => right_cell.to_string(),
+            (true, false) if !(is_lone_value_sign(left_cell) && starts_with_number(right_cell)) => {
+                right_cell.to_string()
+            }
             _ => [left_cell, right_cell]
                 .into_iter()
                 .filter(|cell| !cell.is_empty())
@@ -2342,13 +2524,13 @@ pub(crate) fn merge_disjoint_numeric_columns(
 /// two-row summary card, which has no separate caption to begin with), the first row's only
 /// non-empty cell in column 0, and the second row populating at least 3 columns.
 #[cfg(feature = "ocr")]
-pub(crate) fn drop_leading_caption_row(table: &mut Vec<Vec<String>>) {
+pub(crate) fn drop_leading_caption_row(table: &mut Vec<Vec<String>>) -> bool {
     if table.len() < 3 {
-        return;
+        return false;
     }
     let column_count = table[0].len();
     if column_count < 3 {
-        return;
+        return false;
     }
     let first_non_empty: Vec<usize> = table[0]
         .iter()
@@ -2359,6 +2541,9 @@ pub(crate) fn drop_leading_caption_row(table: &mut Vec<Vec<String>>) {
     let second_non_empty_count = table[1].iter().filter(|cell| !cell.trim().is_empty()).count();
     if first_non_empty == [0] && second_non_empty_count >= 3 {
         table.remove(0);
+        true
+    } else {
+        false
     }
 }
 
@@ -2467,6 +2652,51 @@ mod tests {
                 word("w", index * 7 % 400, top, 10, height)
             })
             .collect()
+    }
+
+    #[test]
+    fn should_return_no_grid_when_the_columns_exceed_the_bound() {
+        // Two words on each of 2,048 rows, every word on a left edge of its own.
+        let words: Vec<HocrWord> = (0..4096)
+            .map(|index| word("ab", index * 100, index / 2 * 30, 10, 10))
+            .collect();
+
+        let (table, columns) = reconstruct_table_with_columns(&words, 20, 0.5);
+
+        assert_eq!(table, Vec::<Vec<String>>::new());
+        assert_eq!(columns, Vec::<u32>::new());
+    }
+
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn should_return_no_grid_when_the_fixed_columns_exceed_the_bound() {
+        let lefts: Vec<u32> = (0..513).map(|column| column * 100).collect();
+        let words: Vec<HocrWord> = lefts.iter().map(|&left| word("ab", left, 0, 10, 10)).collect();
+
+        let result = reconstruct_table_with_fixed_columns(&words, &lefts, 0.5);
+
+        assert_eq!(result, (Vec::<Vec<String>>::new(), Vec::<u32>::new()));
+    }
+
+    #[test]
+    fn should_keep_every_cell_of_a_200_by_30_grid() {
+        let words: Vec<HocrWord> = (0..200 * 30)
+            .map(|index| word("ab", index % 30 * 100, index / 30 * 30, 10, 10))
+            .collect();
+
+        let (table, columns) = reconstruct_table_with_columns(&words, 20, 0.5);
+
+        assert_eq!(table, vec![vec!["ab".to_string(); 30]; 200]);
+        assert_eq!(columns, (0..30).map(|column| column * 100).collect::<Vec<u32>>());
+    }
+
+    #[test]
+    fn should_bound_a_grid_by_columns_and_by_cells() {
+        assert!(!grid_exceeds_bound(1, 512));
+        assert!(grid_exceeds_bound(1, 513));
+        assert!(!grid_exceeds_bound(4_000, 500));
+        assert!(grid_exceeds_bound(4_001, 500));
+        assert!(grid_exceeds_bound(usize::MAX, 2));
     }
 
     #[test]
@@ -2613,6 +2843,24 @@ mod tests {
         assert_eq!(
             ordered.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(),
             ["שלבי", "הבדיקה"]
+        );
+    }
+
+    #[test]
+    fn a_left_to_right_phrase_in_a_right_to_left_cell_keeps_its_order() {
+        let words = [
+            word("גרסה", 100, 0, 40, 20),
+            word("Windows", 200, 0, 80, 20),
+            word("Server", 300, 0, 60, 20),
+            word("מערכת", 400, 0, 50, 20),
+            word("שם", 500, 0, 30, 20),
+        ];
+
+        let ordered = order_cell_words_in_reading_order(words.iter().collect());
+
+        assert_eq!(
+            ordered.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(),
+            ["שם", "מערכת", "Windows", "Server", "גרסה"]
         );
     }
 
@@ -3934,7 +4182,7 @@ mod tests {
             ],
         ];
 
-        drop_leading_caption_row(&mut table);
+        assert!(drop_leading_caption_row(&mut table));
 
         assert_eq!(table.len(), 2, "the caption row must be dropped");
         assert_eq!(table[0], vec!["DATE", "DESCRIPTION", "BALANCE"]);
@@ -3958,7 +4206,7 @@ mod tests {
             ],
         ];
 
-        drop_leading_caption_row(&mut table);
+        assert!(!drop_leading_caption_row(&mut table));
 
         assert_eq!(table.len(), 2, "a two-row table has no caption to drop");
         assert_eq!(table[0][0], "ACCOUNT TYPE");
@@ -4070,6 +4318,68 @@ mod tests {
                 vec!["Item 2".to_string(), symbol.to_string(), "87".to_string()]
             );
         }
+    }
+
+    /// The word boxes Tesseract returns for a column that holds `> 2.45` in every other row: the
+    /// sign stands just beyond the cell-merge gap from its number, so the two start as columns.
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn a_value_sign_read_apart_from_its_number_stays_with_it() {
+        for sign in [">", "+", "~"] {
+            let mut words = vec![word("Mark", 1765, 286, 98, 32)];
+            let mut expected = vec![vec!["Mark".to_string(), String::new()]];
+            for row in 0..17_u32 {
+                let top = 336 + 50 * row;
+                let turn = format!("2.{:02}", 10 + row);
+                let number = format!("8.{:02}", 10 + row);
+                words.push(word(&turn, 1764, top, 88, 32));
+                if row % 2 == 0 {
+                    words.push(word(sign, 2041, top + 8, 26, 21));
+                    words.push(word(&number, 2087, top, 87, 32));
+                    expected.push(vec![turn, format!("{sign} {number}")]);
+                } else {
+                    words.push(word(&number, 2039, top, 87, 32));
+                    expected.push(vec![turn, number]);
+                }
+            }
+
+            let (mut table, mut positions) = reconstruct_table_with_columns(&words, 50, 0.5);
+            merge_disjoint_numeric_columns(&mut table, &mut positions, median_word_height(&words));
+
+            assert_eq!(table, expected, "{sign:?}");
+        }
+    }
+
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn a_lone_sign_stays_with_a_number_and_not_with_a_label() {
+        let mut table: Vec<Vec<String>> = [
+            ["Item", "~", "Column B"],
+            ["a", ">", "2.45 mm"],
+            ["b", "<", "$5"],
+            ["c", "+", "n/a"],
+            ["d", "~", "\u{20b9}500"],
+            ["e", ">", "\u{b1}0.5"],
+            ["f", "\u{a7}", "12"],
+        ]
+        .iter()
+        .map(|row| row.iter().map(ToString::to_string).collect())
+        .collect();
+
+        merge_column_into(&mut table, 1, 2);
+
+        assert_eq!(
+            table,
+            [
+                ["Item", "Column B"],
+                ["a", "> 2.45 mm"],
+                ["b", "< $5"],
+                ["c", "n/a"],
+                ["d", "~ \u{20b9}500"],
+                ["e", "> \u{b1}0.5"],
+                ["f", "\u{a7} 12"],
+            ]
+        );
     }
 
     /// Rule marks do not count as support: the merged column keeps the position of the track that
@@ -4586,6 +4896,94 @@ mod tests {
                 "third code {third_code}"
             );
         }
+    }
+
+    /// Precision guard for the fold (xberg-io/xberg#5036): two value tracks that both hold a
+    /// number ending at their shared right edge in one row are two cells, so they stay separate
+    /// even when their median right edges differ by at most 2px.
+    ///
+    /// TEST HONESTY: without the number-row check, the two tracks fold into one column.
+    #[test]
+    fn a_shared_number_row_at_a_coincident_right_edge_keeps_columns_apart() {
+        let number_row = |row, right, track_right| NumberRow {
+            row,
+            right,
+            track_right,
+        };
+        let mut columns = vec![
+            ColumnTrack {
+                left: 300,
+                right: 385,
+                right_aligned: true,
+                has_data: true,
+                label_rows: Vec::new(),
+                lefts: vec![300],
+                number_rows: vec![number_row(1, 385, 385), number_row(2, 385, 385)],
+            },
+            ColumnTrack {
+                left: 370,
+                right: 386,
+                right_aligned: true,
+                has_data: true,
+                label_rows: Vec::new(),
+                lefts: vec![370],
+                number_rows: vec![number_row(1, 386, 386), number_row(2, 386, 386)],
+            },
+        ];
+
+        fold_right_aligned_tracks(&mut columns, 50);
+
+        assert_eq!(
+            columns.len(),
+            2,
+            "two numeric columns sharing a right edge must stay apart"
+        );
+        assert_eq!(columns[0].left, 300);
+        assert_eq!(columns[1].left, 370);
+    }
+
+    /// Precision guard for a fold after an earlier fold (xberg-io/xberg#5036): track A ends at
+    /// 370 with a row-1 number at that edge and track B ends at 390 with a row-2 number at its
+    /// edge, so A+B fold and the merged column takes right 390. Track C ends at 390 with a row-1
+    /// number at its edge. Row 1 then holds a number from A and a number from C, so C must stay
+    /// apart even though the merged column's current right edge now coincides with C's.
+    ///
+    /// TEST HONESTY: when `at_edge` reads the merged column's current right edge, A's row-1
+    /// number (ending at 370) reads as off-edge and C folds into A+B, putting both row-1 numbers
+    /// in one column.
+    #[test]
+    fn a_folded_tracks_number_at_its_own_edge_still_keeps_a_later_track_apart() {
+        let number_row = |row, right, track_right| NumberRow {
+            row,
+            right,
+            track_right,
+        };
+        let track = |left, right, numbers| ColumnTrack {
+            left,
+            right,
+            right_aligned: true,
+            has_data: true,
+            label_rows: Vec::new(),
+            lefts: vec![left],
+            number_rows: numbers,
+        };
+        let mut columns = vec![
+            track(200, 370, vec![number_row(1, 370, 370)]),
+            track(250, 390, vec![number_row(2, 390, 390)]),
+            track(300, 390, vec![number_row(1, 390, 390)]),
+        ];
+
+        fold_right_aligned_tracks(&mut columns, 50);
+
+        assert_eq!(
+            columns.len(),
+            2,
+            "A+B folds, but C must stay apart from its merged column"
+        );
+        assert_eq!(columns[0].left, 200);
+        assert_eq!(columns[1].left, 300);
+        assert_eq!(columns[0].number_rows.len(), 2);
+        assert_eq!(columns[1].number_rows.len(), 1);
     }
 
     /// xberg-io/xberg#1909: a one-digit amount of one column starts within the threshold of an
@@ -5143,6 +5541,17 @@ mod tests {
         assert_eq!(rows_crossing_edge(&rows, 200, 200, 6), 12);
     }
 
+    #[test]
+    fn column_edge_sums_saturate_at_the_coordinate_limit() {
+        let words = [
+            word("wide", 10, 100, u32::MAX, 32),
+            word("last", u32::MAX - 2, 100, 60, 32),
+        ];
+        let rows: Vec<Vec<&HocrWord>> = vec![words.iter().collect()];
+
+        assert_eq!(rows_crossing_edge(&rows, 100, u32::MAX - 2, 6), 0);
+    }
+
     /// A chart legend: a marker glyph, then its label, whose left edge repeats in ten rows. The
     /// `•` markers' boxes reach past that edge in six rows, but a glyph is not text running across
     /// a column, so the label edge stays blocked even in a ledger.
@@ -5244,5 +5653,407 @@ mod tests {
         let table = reconstruct_table(&words, 20, 0.5);
         assert_eq!(table[0].len(), 2);
         assert!(table[0][0].starts_with("ROW0001 "));
+    }
+
+    #[test]
+    fn small_marker_moves_to_the_row_of_the_touching_taller_word() {
+        let base = word("specifications", 100, 100, 120, 32);
+        let marker = word("33", 224, 94, 16, 12);
+        let other = word("another", 100, 200, 120, 32);
+        let mut rows = vec![vec![&base], vec![&marker], vec![&other]];
+        adopt_small_row_neighbours(&mut rows, 32, 19.2);
+        assert_eq!(rows[0].len(), 2);
+        assert!(std::ptr::eq(rows[0][1], &marker));
+        assert!(rows[1].is_empty());
+    }
+
+    #[test]
+    fn small_marker_adoption_keeps_the_earliest_base_on_a_left_tie() {
+        let first = word("alpha", 100, 100, 120, 32);
+        let marker = word("33", 224, 100, 16, 12);
+        let later = word("beta", 100, 110, 120, 32);
+        let mut rows = vec![vec![&first], vec![&marker], vec![&later]];
+        adopt_small_row_neighbours(&mut rows, 32, 19.2);
+        assert_eq!(rows[0].len(), 2);
+        assert!(std::ptr::eq(rows[0][1], &marker));
+        assert_eq!(rows[1].len(), 0, "the marker must move once to the earliest tied base");
+    }
+
+    /// `adopt_small_row_neighbours` as the original whole-page scan: strict `>` keeps the first
+    /// encountered base on a left-edge tie, so the spatial index's tie ordering can be compared
+    /// against it independently.
+    fn adopt_small_row_neighbours_oracle(rows: &mut [Vec<&HocrWord>], median_height: u32, merge_gap: f64) {
+        if median_height == 0 {
+            return;
+        }
+        let small_limit = median_height.saturating_mul(4) / 5;
+        let mut moves: Vec<(*const HocrWord, usize, usize)> = Vec::new();
+        for (from, row) in rows.iter().enumerate() {
+            for &word in row {
+                if word.height == 0 || word.height > small_limit {
+                    continue;
+                }
+                let mut best: Option<(usize, u32)> = None;
+                for (target, base) in rows
+                    .iter()
+                    .enumerate()
+                    .filter(|&(target, _)| target != from)
+                    .flat_map(|(target, other_row)| other_row.iter().map(move |&base| (target, base)))
+                {
+                    if base.height <= word.height
+                        || base.left > word.left
+                        || !base.text.trim_end().ends_with(char::is_alphabetic)
+                    {
+                        continue;
+                    }
+                    let gap = word.left.saturating_sub(base.left.saturating_add(base.width));
+                    if f64::from(gap) > merge_gap {
+                        continue;
+                    }
+                    if (base.y_center() - word.y_center()).abs() > f64::from(median_height) {
+                        continue;
+                    }
+                    if best.is_none_or(|(_, left)| base.left > left) {
+                        best = Some((target, base.left));
+                    }
+                }
+                if let Some((target, _)) = best {
+                    moves.push((word as *const HocrWord, from, target));
+                }
+            }
+        }
+        for (pointer, from, to) in moves {
+            if let Some(position) = rows[from].iter().position(|word| std::ptr::eq(*word, pointer)) {
+                let word = rows[from].remove(position);
+                rows[to].push(word);
+            }
+        }
+    }
+
+    #[test]
+    fn spatially_indexed_small_marker_adoption_matches_the_whole_page_scan() {
+        let mut rng = Xorshift(0x005e_eda1_1ce5_u64);
+        let mut moved_cases = 0usize;
+        for case in 0..200 {
+            let words: Vec<HocrWord> = (0..120)
+                .map(|index| {
+                    let height = match rng.below(5) {
+                        0 => 0,
+                        1 => 16 + rng.below(30),
+                        _ => 5 + rng.below(9),
+                    };
+                    let text = match rng.below(4) {
+                        0 => format!("{index}"),
+                        1 => format!("w{index} "),
+                        _ => format!("word{index}a"),
+                    };
+                    word(&text, rng.below(900), rng.below(160), 8 + rng.below(70), height)
+                })
+                .collect();
+            let row_count = 1 + rng.below(15) as usize;
+            let assignments: Vec<usize> = (0..words.len()).map(|_| rng.below(row_count as u32) as usize).collect();
+            let build = || {
+                let mut rows: Vec<Vec<&HocrWord>> = vec![Vec::new(); row_count];
+                for (word, &row) in words.iter().zip(&assignments) {
+                    rows[row].push(word);
+                }
+                rows
+            };
+            let median_height = 5 + rng.below(45);
+            let merge_gap = f64::from(median_height) * 0.6;
+            let mut actual = build();
+            let mut expected = build();
+            adopt_small_row_neighbours(&mut actual, median_height, merge_gap);
+            adopt_small_row_neighbours_oracle(&mut expected, median_height, merge_gap);
+            let pointers = |rows: &[Vec<&HocrWord>]| {
+                rows.iter()
+                    .map(|row| row.iter().map(|word| *word as *const HocrWord).collect::<Vec<_>>())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(pointers(&actual), pointers(&expected), "case {case}");
+            let mut original_counts = vec![0usize; row_count];
+            for &row in &assignments {
+                original_counts[row] += 1;
+            }
+            if actual.iter().map(Vec::len).ne(original_counts.iter().copied()) {
+                moved_cases += 1;
+            }
+        }
+        assert!(moved_cases > 100, "too few moving cases: {moved_cases}");
+    }
+
+    /// `shares_a_row` as the original per-word scan, keeping its row-index `seen` table.
+    fn shares_a_row_oracle(group: &[&HocrWord], row_positions: &[u32]) -> bool {
+        let mut seen = vec![false; row_positions.len()];
+        group
+            .iter()
+            .filter_map(|word| find_row_index(row_positions, word))
+            .any(|row| {
+                let already = seen[row];
+                seen[row] = true;
+                already
+            })
+    }
+
+    #[test]
+    fn shares_a_row_matches_its_linear_scan() {
+        let mut rng = Xorshift(0x0051_a2e5_a0d1);
+        let mut shared_cases = 0usize;
+        let mut duplicate_group_cases = 0usize;
+        for case in 0..600 {
+            let words = random_row_words(&mut rng);
+            let rows = detect_rows(&words, [0.0, 0.5, 1.0][case % 3]);
+            let mut duplicated = rows.clone();
+            duplicated.extend(rows.iter().step_by(2).copied());
+            duplicated.sort_unstable();
+            let extremes = vec![0, 0, 1, u32::MAX - 1, u32::MAX, u32::MAX];
+            let empty = Vec::new();
+            for positions in [&rows, &duplicated, &extremes, &empty] {
+                for _ in 0..4 {
+                    let len = rng.below(9) as usize;
+                    let group: Vec<&HocrWord> = if words.is_empty() {
+                        Vec::new()
+                    } else {
+                        (0..len)
+                            .map(|_| &words[rng.below(words.len() as u32) as usize])
+                            .collect()
+                    };
+                    let expected = shares_a_row_oracle(&group, positions);
+                    assert_eq!(
+                        shares_a_row(&group, positions),
+                        expected,
+                        "case {case}, rows {positions:?}, group {group:?}"
+                    );
+                    shared_cases += usize::from(expected);
+                    duplicate_group_cases += usize::from(group.windows(2).any(|pair| std::ptr::eq(pair[0], pair[1])));
+                }
+                if !words.is_empty() {
+                    let group = vec![&words[0], &words[0], &words[0]];
+                    assert_eq!(
+                        shares_a_row(&group, positions),
+                        shares_a_row_oracle(&group, positions),
+                        "duplicate row indices: case {case}, rows {positions:?}"
+                    );
+                    duplicate_group_cases += usize::from(!positions.is_empty());
+                }
+            }
+        }
+        assert!(shared_cases > 100, "too few shared-row cases: {shared_cases}");
+        assert!(
+            duplicate_group_cases > 100,
+            "too few duplicate-group cases: {duplicate_group_cases}"
+        );
+    }
+
+    /// `columns_align` as the original whole-fragment scan over every anchor left.
+    #[cfg(any(feature = "ocr", paddle_ocr))]
+    fn columns_align_oracle(
+        anchor: &[usize],
+        fragment: &[usize],
+        words: &[HocrWord],
+        tolerance: u32,
+        minimum: usize,
+    ) -> bool {
+        let mut matched = 0usize;
+        let mut seen: Vec<u32> = Vec::new();
+        for &fragment_index in fragment {
+            let left = words[fragment_index].left;
+            if seen.iter().any(|&seen_left| seen_left.abs_diff(left) <= tolerance) {
+                continue;
+            }
+            seen.push(left);
+            if anchor
+                .iter()
+                .any(|&anchor_index| words[anchor_index].left.abs_diff(left) <= tolerance)
+            {
+                matched += 1;
+                if matched >= minimum {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// A report's opening line, a table title and a table, the way a 300 dpi scan reads them.
+    #[cfg(any(feature = "ocr", paddle_ocr))]
+    fn opening_line_title_and_table() -> Vec<HocrWord> {
+        let mut words = vec![
+            word("Quarterly", 202, 73, 290, 73),
+            word("report", 515, 85, 190, 61),
+            word("introduction", 728, 73, 400, 60),
+            word("Six-Year", 283, 496, 210, 47),
+            word("Summary", 512, 496, 240, 47),
+            word("(synthetic,", 770, 496, 270, 47),
+            word("in", 1060, 496, 40, 35),
+            word("thousands)", 1118, 496, 290, 47),
+        ];
+        for row in 0..8 {
+            let top = 655 + row * 42;
+            words.push(word("Label", 283, top, 126, 27));
+            for column in 0..6 {
+                words.push(word("48,210", 1120 + column * 200, top, 116, 27));
+            }
+        }
+        words
+    }
+
+    #[cfg(any(feature = "ocr", paddle_ocr))]
+    #[test]
+    fn a_line_of_prose_far_above_a_table_stays_out_of_it_and_a_near_title_joins() {
+        let words = opening_line_title_and_table();
+        let regions = cluster_word_indices_into_table_regions(&words);
+        assert_eq!(regions.len(), 2, "{regions:?}");
+        let mut prose = regions[0].clone();
+        prose.sort_unstable();
+        assert_eq!(prose, [0, 1, 2]);
+        assert!((3..words.len()).all(|index| regions[1].contains(&index)));
+    }
+
+    #[cfg(any(feature = "ocr", paddle_ocr))]
+    #[test]
+    fn words_of_the_largest_height_share_one_region() {
+        let words = vec![word("a", 0, 0, 10, u32::MAX), word("b", 100, 0, 10, u32::MAX)];
+        assert_eq!(cluster_word_indices_into_table_regions(&words), [[0, 1]]);
+    }
+
+    #[cfg(any(feature = "ocr", paddle_ocr))]
+    #[test]
+    fn a_far_row_of_separate_cells_still_joins_its_table() {
+        let mut words = opening_line_title_and_table();
+        words.drain(..8);
+        words.push(word("Label", 283, 1300, 126, 27));
+        words.push(word("48,210", 1120, 1300, 116, 27));
+        assert_eq!(cluster_word_indices_into_table_regions(&words).len(), 1);
+    }
+
+    #[cfg(any(feature = "ocr", paddle_ocr))]
+    #[test]
+    fn columns_align_matches_its_linear_scan_across_duplicates_and_boundaries() {
+        let words = vec![
+            word("anchor-a", 10, 0, 8, 8),
+            word("duplicate-left", 10, 8, 8, 8),
+            word("anchor-far", 40, 16, 8, 8),
+            word("at-minus", 5, 24, 8, 8),
+            word("past-minus", 4, 32, 8, 8),
+            word("at-plus", 15, 40, 8, 8),
+            word("past-plus", 16, 48, 8, 8),
+            word("far-at-minus", 35, 56, 8, 8),
+            word("far-past-minus", 34, 64, 8, 8),
+            word("edge-max", u32::MAX, 72, 8, 8),
+            word("edge-max-near", u32::MAX - 5, 80, 8, 8),
+        ];
+        let anchor = [2, 1, 0];
+        assert!(columns_align(&anchor, &[3], &words, 5, 1));
+        assert!(!columns_align(&anchor, &[4], &words, 5, 1));
+        assert!(columns_align(&anchor, &[5], &words, 5, 1));
+        assert!(!columns_align(&anchor, &[6], &words, 5, 1));
+        assert!(columns_align(&[2, 0], &[7], &words, 5, 1));
+        assert!(!columns_align(&[2, 0], &[8], &words, 5, 1));
+        assert!(columns_align(&[9], &[10], &words, 5, 1));
+        assert_eq!(
+            columns_align(&anchor, &[3, 5], &words, 5, 2),
+            columns_align_oracle(&anchor, &[3, 5], &words, 5, 2)
+        );
+
+        let mut rng = Xorshift(0x0c01_2026);
+        let lefts = [
+            0u32,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            15,
+            20,
+            u32::MAX - 5,
+            u32::MAX - 1,
+            u32::MAX,
+        ];
+        let mut true_cases = 0usize;
+        let mut false_cases = 0usize;
+        for case in 0..1200 {
+            let words: Vec<HocrWord> = (0..24)
+                .map(|_| {
+                    let left = lefts[rng.below(lefts.len() as u32) as usize];
+                    word("w", left, 0, 5, 5)
+                })
+                .collect();
+            let tolerance = rng.below(7);
+            let anchor_len = rng.below(8) as usize;
+            let anchor: Vec<usize> = (0..anchor_len)
+                .map(|_| rng.below(words.len() as u32) as usize)
+                .collect();
+            let fragment_len = rng.below(8) as usize;
+            let fragment: Vec<usize> = (0..fragment_len)
+                .map(|_| rng.below(words.len() as u32) as usize)
+                .collect();
+            let minimum = rng.below(4) as usize;
+            let expected = columns_align_oracle(&anchor, &fragment, &words, tolerance, minimum);
+            assert_eq!(
+                columns_align(&anchor, &fragment, &words, tolerance, minimum),
+                expected,
+                "case {case}, tolerance {tolerance}, minimum {minimum}, anchor {anchor:?}, \
+                 fragment {fragment:?}, lefts {:?}",
+                words.iter().map(|word| word.left).collect::<Vec<_>>()
+            );
+            if expected {
+                true_cases += 1;
+            } else {
+                false_cases += 1;
+            }
+        }
+        assert!(true_cases > 200, "too few aligned cases: {true_cases}");
+        assert!(false_cases > 200, "too few unaligned cases: {false_cases}");
+    }
+
+    /// A noisy scan's word soup can hold more than twelve thousand false words in one region.
+    /// Reconstructing it must stay near-linear rather than comparing every small word against
+    /// every word on the page (GH#4876).
+    #[test]
+    fn noisy_word_soup_reconstructs_quickly() {
+        let mut state = 0xd17e_d17e_u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 32) as u32
+        };
+        let mut words = Vec::with_capacity(12_486);
+        for index in 0..12_486u32 {
+            let left = next() % 2_800;
+            let top = next() % 4_000;
+            let width = 10 + next() % 70;
+            let height = if index % 3 == 0 {
+                18 + next() % 24
+            } else {
+                6 + next() % 8
+            };
+            words.push(HocrWord {
+                text: if index % 5 == 0 {
+                    "12".to_string()
+                } else {
+                    format!("w{index}")
+                },
+                left,
+                top,
+                width,
+                height,
+                confidence: 0.0,
+            });
+        }
+        let started = web_time::Instant::now();
+        let _ = reconstruct_table_with_columns(&words, 50, 0.5);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "noisy OCR table reconstruction took {:?} for {} words",
+            started.elapsed(),
+            words.len()
+        );
     }
 }

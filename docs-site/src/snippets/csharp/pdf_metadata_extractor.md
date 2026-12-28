@@ -1,6 +1,7 @@
 ```csharp title="C#"
 using Xberg;
 using System;
+using System.Threading;
 
 var processor = new PdfMetadataExtractor();
 PostProcessorRegistry.RegisterPostProcessor(processor);
@@ -19,9 +20,10 @@ public class PdfMetadataExtractor : IPostProcessor
 
     public ulong EstimatedDurationMs(ExtractedDocument result) => 1;
 
-    public void Process(ExtractedDocument result, ExtractionConfig config)
+    public ExtractedDocument Process(ExtractedDocument result, ExtractionConfig config)
     {
-        _processedCount++;
+        Interlocked.Increment(ref _processedCount);
+        return result;
     }
 
     public void Initialize()

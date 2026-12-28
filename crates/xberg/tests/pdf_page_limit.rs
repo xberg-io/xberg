@@ -1,19 +1,19 @@
 #![cfg(all(feature = "pdf", feature = "tokio-runtime"))]
 
-use xberg::{ExtractInput, ExtractInputWithOptions, ExtractedDocument, ExtractionConfig, FormatMetadata};
+use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, FormatMetadata};
 
-fn input(limit: Option<i64>) -> ExtractInputWithOptions {
-    let mut input = ExtractInputWithOptions::new(ExtractInput::from_bytes(PDF.to_vec(), "application/pdf", None));
+fn input(limit: Option<i64>) -> ExtractInput {
+    let mut input = ExtractInput::from_bytes(PDF.to_vec(), "application/pdf", None);
     input.pdf_page_limit = limit;
     input
 }
 
-fn run(input: ExtractInputWithOptions, config: &ExtractionConfig) -> xberg::Result<ExtractedDocument> {
+fn run(input: ExtractInput, config: &ExtractionConfig) -> xberg::Result<ExtractedDocument> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
-    let mut output = runtime.block_on(xberg::extract_batch_with_input_options(vec![input], config))?;
+    let mut output = runtime.block_on(xberg::extract_batch(vec![input], config))?;
     if let Some(error) = output.errors.pop() {
         return Err(xberg::XbergError::Other(error.message));
     }
@@ -35,7 +35,7 @@ fn config(backend: &str) -> ExtractionConfig {
 
 fn check_prefix(backend: &str) {
     let full = run(input(None), &config(backend)).unwrap();
-    let all_boundaries = full.metadata.pages.unwrap().boundaries.unwrap();
+    let all_boundaries = full.metadata.pages.unwrap().boundaries;
     assert_eq!(all_boundaries.last().unwrap().page_number, 3);
     for (limit, visible) in [(Some(1), 1), (Some(2), 2), (Some(3), 3), (Some(8), 3), (None, 3)] {
         let doc = run(input(limit), &config(backend)).unwrap();
@@ -68,17 +68,17 @@ fn check_prefix(backend: &str) {
         assert_eq!(run(input(limit), &no_metadata).unwrap().counts.pages, expected_count);
         assert!(doc.content.contains("First page body"));
         assert_eq!(doc.content.contains("Last page body"), visible == 3);
-        assert!(doc.pages.iter().flatten().all(|p| p.page_number as usize <= visible));
+        assert!(doc.pages.iter().all(|p| p.page_number as usize <= visible));
         let pages = doc.metadata.pages.unwrap();
         assert_eq!(pages.total_count, 3);
         let expected = all_boundaries
             .iter()
             .map(|p| p.page_number)
             .take_while(|&p| p as usize <= visible);
-        assert!(pages.boundaries.unwrap().iter().map(|p| p.page_number).eq(expected));
+        assert!(pages.boundaries.iter().map(|p| p.page_number).eq(expected));
         assert!(matches!(doc.metadata.format, Some(FormatMetadata::Pdf(pdf)) if pdf.page_count == Some(3)));
         if backend == "native" {
-            let returned = doc.pages.unwrap();
+            let returned = doc.pages;
             assert_eq!(returned.len(), visible);
             if visible >= 2 {
                 assert!(returned[1].content.trim().is_empty());
@@ -107,24 +107,23 @@ fn page_limit_applies_when_extract_pages_is_disabled() {
     );
 }
 
-#[allow(deprecated)] // sets the token through the config field, as 1.x callers do
 #[tokio::test]
 async fn timed_inputs_preserve_caller_cancellation_and_isolate_page_limits() {
-    use xberg::cancellation::CancellationToken;
-    use xberg::core::extract::extract_with_input_options;
+    use xberg::cancellation::{CancellationToken, ExtractOptions};
+    use xberg::core::extract::extract_with_options;
 
     let token = CancellationToken::new();
+    let options = ExtractOptions::new().with_cancel(token.clone());
     let mut cfg = config("native");
-    cfg.cancel_token = Some(token.clone());
-    cfg.extraction_timeout_secs = Some(30);
+    cfg.extraction_timeout_secs = 30;
 
-    let limited = extract_with_input_options(input(Some(1)), &cfg).await.unwrap();
+    let limited = extract_with_options(input(Some(1)), &cfg, &options).await.unwrap();
     assert!(limited.results[0].content.contains("First page body"));
     assert!(!limited.results[0].content.contains("Last page body"));
-    let full = extract_with_input_options(input(None), &cfg).await.unwrap();
+    let full = extract_with_options(input(None), &cfg, &options).await.unwrap();
     assert!(full.results[0].content.contains("Last page body"));
 
-    let batch = xberg::extract_batch_with_input_options(vec![input(Some(1)), input(None)], &cfg)
+    let batch = xberg::extract_batch_with_options(vec![input(Some(1)), input(None)], &cfg, &options)
         .await
         .unwrap();
     assert!(batch.errors.is_empty());
@@ -134,7 +133,7 @@ async fn timed_inputs_preserve_caller_cancellation_and_isolate_page_limits() {
 
     token.cancel();
     assert!(matches!(
-        extract_with_input_options(input(Some(1)), &cfg).await,
+        extract_with_options(input(Some(1)), &cfg, &options).await,
         Err(xberg::XbergError::Cancelled)
     ));
 }
@@ -156,11 +155,11 @@ fn parent_limit_does_not_truncate_an_attached_pdf() {
     );
     let mut bytes = Vec::new();
     parent.save_to(&mut bytes).unwrap();
-    let mut request = ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes, "application/pdf", None));
+    let mut request = ExtractInput::from_bytes(bytes, "application/pdf", None);
     request.pdf_page_limit = Some(1);
     let parent = run(request, &config("native")).unwrap();
     assert!(!parent.content.contains("Last page body"));
-    let children = parent.children.unwrap();
+    let children = parent.children;
     assert_eq!(children.len(), 1);
     let child = &children[0].result;
     assert!(child.content.contains("Last page body"));
@@ -184,11 +183,10 @@ fn bookmark_to_a_missing_page_dictionary_respects_its_position_in_kids() {
     let mut bytes = Vec::new();
     pdf.save_to(&mut bytes).unwrap();
     for limit in [2, 1] {
-        let mut request =
-            ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes.clone(), "application/pdf", None));
+        let mut request = ExtractInput::from_bytes(bytes.clone(), "application/pdf", None);
         request.pdf_page_limit = Some(limit);
         let result = run(request, &config("native")).unwrap();
-        let uris = result.uris.unwrap_or_default();
+        let uris = result.uris;
         let links: Vec<_> = uris
             .iter()
             .filter(|uri| uri.label.as_deref() == Some("Second page"))
@@ -266,10 +264,9 @@ fn truncated_pdf_does_not_inherit_a_visible_page_for_an_out_of_range_figure() {
         config.images = Some(serde_json::from_value(serde_json::json!({"extract_images": true})).unwrap());
         for limit in [None, Some(1), Some(3), Some(4)] {
             let truncated = limit == Some(1);
-            let mut request =
-                ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes.clone(), "application/pdf", None));
+            let mut request = ExtractInput::from_bytes(bytes.clone(), "application/pdf", None);
             request.pdf_page_limit = limit;
-            let images = run(request, &config).unwrap().images.unwrap();
+            let images = run(request, &config).unwrap().images;
             let expected = if has_explicit_page && truncated {
                 None
             } else {
@@ -351,8 +348,7 @@ fn a_retained_child_value_does_not_select_a_different_ancestor_value() {
     let mut cfg = config("native");
     cfg.output_format = xberg::core::config::OutputFormat::Markdown;
     for limit in [None, Some(1)] {
-        let mut request =
-            ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes.clone(), "application/pdf", None));
+        let mut request = ExtractInput::from_bytes(bytes.clone(), "application/pdf", None);
         request.pdf_page_limit = limit;
         let result = run(request, &cfg).unwrap();
         assert!(
@@ -376,7 +372,7 @@ fn a_retained_child_value_does_not_select_a_different_ancestor_value() {
 fn assert_page_limited_button_unset(mut pdf: lopdf::Document) {
     let mut bytes = Vec::new();
     pdf.save_to(&mut bytes).unwrap();
-    let mut request = ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes, "application/pdf", None));
+    let mut request = ExtractInput::from_bytes(bytes, "application/pdf", None);
     request.pdf_page_limit = Some(1);
     let result = run(request, &config("native")).unwrap();
     let answer = result.form_fields.iter().find(|field| field.name == "answer").unwrap();
@@ -419,7 +415,7 @@ fn null_widget_appearance_inherits_like_an_omitted_state() {
         }
         let mut bytes = Vec::new();
         pdf.save_to(&mut bytes).unwrap();
-        let mut request = ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes, "application/pdf", None));
+        let mut request = ExtractInput::from_bytes(bytes, "application/pdf", None);
         request.pdf_page_limit = Some(1);
         let result = run(request, &config("native")).unwrap();
         let answer = result.form_fields.iter().find(|field| field.name == "answer").unwrap();
@@ -470,8 +466,7 @@ fn button_without_appearance_state_only_inherits_a_supported_value() {
         let mut bytes = Vec::new();
         pdf.save_to(&mut bytes).unwrap();
         for limit in [None, Some(1)] {
-            let mut request =
-                ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes.clone(), "application/pdf", None));
+            let mut request = ExtractInput::from_bytes(bytes.clone(), "application/pdf", None);
             request.pdf_page_limit = limit;
             let result = run(request, &cfg).unwrap();
             let output_value = if selected == "Yes" { "true" } else { selected };
@@ -561,7 +556,7 @@ fn shared_button_value_respects_retained_widget_appearance_states() {
             .set("AS", Object::Name(last_state.as_bytes().to_vec()));
         let mut bytes = Vec::new();
         pdf.save_to(&mut bytes).unwrap();
-        let request = ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes, "application/pdf", None));
+        let request = ExtractInput::from_bytes(bytes, "application/pdf", None);
         let full = run(request.clone(), &cfg).unwrap();
         let full_value = match selected {
             "Off" => "false",
@@ -640,7 +635,7 @@ fn native_page_limit_only_returns_fields_on_visible_pages() {
     let mut bytes = Vec::new();
     pdf.save_to(&mut bytes).unwrap();
 
-    let mut request = ExtractInputWithOptions::new(ExtractInput::from_bytes(bytes, "application/pdf", None));
+    let mut request = ExtractInput::from_bytes(bytes, "application/pdf", None);
     let mut cfg = config("native");
     cfg.output_format = xberg::core::config::OutputFormat::Markdown;
     let full = run(request.clone(), &cfg).unwrap();
@@ -667,8 +662,10 @@ fn native_page_limit_only_returns_fields_on_visible_pages() {
     }
 }
 
+// Serial with the cached batch below, which a registered backend would keep out of the cache. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[test]
+#[serial_test::serial]
 fn truncated_pdf_only_sends_the_first_render_to_ocr() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -716,7 +713,7 @@ fn truncated_pdf_only_sends_the_first_render_to_ocr() {
     });
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/repros/blank-page-coverage/empty-middle.pdf");
-    let mut request = ExtractInputWithOptions::new(ExtractInput::from_uri(path.to_string_lossy().into_owned()));
+    let mut request = ExtractInput::from_uri(path.to_string_lossy().into_owned());
     request.pdf_page_limit = Some(1);
     let result = run(request, &cfg);
     unregister_ocr_backend(backend.name()).unwrap();
@@ -759,44 +756,41 @@ fn page_limit_rejects_nonpositive_values_and_preserves_the_security_limit() {
 
 #[tokio::test]
 async fn single_input_entry_rejects_nonpositive_limits_instead_of_extracting_in_full() {
-    use xberg::core::extract::extract_with_input_options;
+    use xberg::core::extract::extract;
 
     for invalid in [0, -1, i64::MIN] {
-        let error = extract_with_input_options(input(Some(invalid)), &config("native"))
-            .await
-            .unwrap_err();
+        let error = extract(input(Some(invalid)), &config("native")).await.unwrap_err();
         assert!(matches!(error, xberg::XbergError::Validation { .. }), "{error:?}");
         assert!(error.to_string().contains("pdf_page_limit"), "{error}");
     }
 }
 
 #[tokio::test]
+#[serial_test::serial]
 async fn mixed_batch_keeps_per_input_limits_and_cached_results_separate() {
     let mut cfg = config("native");
     cfg.use_cache = true;
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/repros/blank-page-coverage/empty-middle.pdf");
-    let legacy: ExtractInputWithOptions = serde_json::from_value(serde_json::json!({
-        "input": { "kind": "uri", "uri": path.to_string_lossy() }
+    let unlimited: ExtractInput = serde_json::from_value(serde_json::json!({
+        "kind": "uri", "uri": path.to_string_lossy()
     }))
     .unwrap();
-    assert_eq!(legacy.pdf_page_limit, None);
+    assert_eq!(unlimited.pdf_page_limit, None);
     let mut items = vec![];
     for limit in [Some(1), Some(2), None] {
-        let mut uri = legacy.clone();
+        let mut uri = unlimited.clone();
         uri.pdf_page_limit = limit;
         items.extend([input(limit), uri]);
     }
     let mut first_results = None;
     for _ in 0..2 {
-        let batch = xberg::extract_batch_with_input_options(items.clone(), &cfg)
-            .await
-            .unwrap();
+        let batch = xberg::extract_batch(items.clone(), &cfg).await.unwrap();
         assert!(batch.errors.is_empty(), "{:?}", batch.errors);
         assert_eq!(batch.results.len(), items.len());
         for (doc, request) in batch.results.iter().zip(&items) {
             let visible = usize::try_from(request.pdf_page_limit.unwrap_or(3)).unwrap();
-            assert_eq!(doc.pages.as_ref().unwrap().len(), visible);
+            assert_eq!(doc.pages.len(), visible);
             assert_eq!(doc.content.contains("Last page body"), visible == 3);
             assert_eq!(doc.counts.pages, 3);
         }
@@ -816,14 +810,12 @@ async fn mixed_batch_keeps_per_input_limits_and_cached_results_separate() {
 #[tokio::test]
 async fn json_inputs_limit_only_pdfs() {
     let config = config("native");
-    let mut text = ExtractInputWithOptions::new(ExtractInput::from_bytes(b"Plain text".to_vec(), "text/plain", None));
+    let mut text = ExtractInput::from_bytes(b"Plain text".to_vec(), "text/plain", None);
     text.pdf_page_limit = Some(1);
     let json = serde_json::to_string(&[input(Some(2)), text]).unwrap();
-    let output = xberg::extract_batch_with_input_options_json(&json, &config)
-        .await
-        .unwrap();
+    let output = xberg::extract_batch_json(&json, &config).await.unwrap();
     assert!(output.errors.is_empty(), "{:?}", output.errors);
-    assert_eq!(output.results[0].pages.as_ref().unwrap().len(), 2);
+    assert_eq!(output.results[0].pages.len(), 2);
     assert_eq!(output.results[1].content.trim(), "Plain text");
     assert!(
         output.results[1]

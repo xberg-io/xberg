@@ -78,8 +78,6 @@ fn assert_spatial_rows(doc: &ExtractedDocument, expected: &[Vec<&str>]) {
     use xberg::types::{OcrBoundingGeometry, OcrElementLevel};
     let mut words: Vec<_> = doc
         .ocr_elements
-        .as_ref()
-        .unwrap()
         .iter()
         .filter_map(|element| {
             if element.level != OcrElementLevel::Word {
@@ -118,7 +116,7 @@ fn assert_html_table(doc: &ExtractedDocument, expected: &[Vec<&str>]) {
         panic!("expected one certified HTML table; got {}", doc.tables.len());
     };
     assert_eq!(table.cells, expected);
-    let [page] = doc.pages.as_deref().unwrap() else {
+    let [page] = doc.pages.as_slice() else {
         panic!("one source page")
     };
     assert_eq!(page.tables.len(), 1);
@@ -214,7 +212,7 @@ fn html_page_transcript_keeps_every_certified_row_on_one_line() {
     let result = extract(IMAGE, &config(OutputFormat::Html));
     let expected = expected_rows(false);
     assert_spatial_rows(&result, &expected);
-    let [page] = result.pages.as_deref().unwrap() else {
+    let [page] = result.pages.as_slice() else {
         panic!("one source page")
     };
     let text = expected.iter().map(|row| row.join(" ")).collect::<Vec<_>>().join("\n");
@@ -233,6 +231,7 @@ fn styled_html_uses_the_same_certified_source_cells() {
     assert_eq!(result.tables[0].cells, expected);
     assert!(result.content.contains("kb-table"));
     assert_eq!(result.content.matches("<tr").count(), 13);
+    let rows_on_one_line = result.content.replace('\n', "");
     for (index, row) in expected.iter().enumerate() {
         let tag = if index == 0 { "th" } else { "td" };
         let cells = row
@@ -240,9 +239,9 @@ fn styled_html_uses_the_same_certified_source_cells() {
             .map(|cell| format!(r#"<{tag} class="kb-{tag}">{cell}</{tag}>"#))
             .collect::<String>();
         let html = format!(r#"<tr class="kb-tr">{cells}</tr>"#);
-        assert_eq!(result.content.matches(&html).count(), 1, "source row {index}");
+        assert_eq!(rows_on_one_line.matches(&html).count(), 1, "source row {index}");
     }
-    let [page] = result.pages.as_deref().unwrap() else {
+    let [page] = result.pages.as_slice() else {
         panic!("one source page")
     };
     assert_eq!(page.tables[0].cells, expected);
@@ -314,16 +313,16 @@ fn explicit_sparse_mode_publishes_stock_rows_in_plain_page_text() {
         assert_spatial_rows(&with_words, &rows);
         config.ocr.as_mut().unwrap().element_config = None;
         let doc = extract(bytes, &config);
-        assert!(doc.ocr_elements.is_none());
+        assert!(doc.ocr_elements.is_empty());
         assert_eq!(doc.metadata.additional["psm"], "11");
         let expected = rows.iter().map(|row| row.join(" ")).collect::<Vec<_>>().join("\n");
         assert_eq!(doc.tables.len(), 1);
         assert_eq!(doc.tables[0].cells, rows);
         assert_eq!(doc.content.trim(), expected);
-        let pages = doc.pages.unwrap();
+        let pages = doc.pages;
         assert_eq!(pages.len(), 1);
         assert_eq!(pages[0].content.trim(), expected, "complete stock rows on the page");
-        assert_eq!(with_words.pages.unwrap()[0].content, pages[0].content);
+        assert_eq!(with_words.pages[0].content, pages[0].content);
     }
 }
 
@@ -340,7 +339,7 @@ fn explicit_auto_mode_publishes_existing_table_rows_in_plain_page_text() {
     let expected = ROWS.replace('\t', " ");
     assert_eq!(doc.content.trim(), expected.trim());
     assert_eq!(
-        doc.pages.unwrap()[0].content.trim(),
+        doc.pages[0].content.trim(),
         expected.trim(),
         "published table rows on the page"
     );
@@ -372,7 +371,7 @@ fn implicit_sparse_mode_certifies_tinted_leader_rows_in_plain_and_html() {
             panic!("expected exactly one document table");
         };
         assert_eq!(table.cells, expected);
-        let [page] = result.pages.as_deref().unwrap() else {
+        let [page] = result.pages.as_slice() else {
             panic!("expected exactly one page");
         };
         let [page_table] = page.tables.as_slice() else {
@@ -403,7 +402,7 @@ fn explicit_sparse_and_single_block_modes_keep_the_stock_tinted_leader_transcrip
             assert!(result.metadata.ocr_used);
             assert_eq!(result.metadata.additional["psm"], psm.to_string());
             assert!(result.tables.is_empty());
-            let [page] = result.pages.as_deref().unwrap() else {
+            let [page] = result.pages.as_slice() else {
                 panic!("expected exactly one page");
             };
             assert!(page.tables.is_empty());

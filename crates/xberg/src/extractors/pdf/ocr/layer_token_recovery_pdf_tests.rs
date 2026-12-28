@@ -68,7 +68,7 @@ fn read_where(
             .map(|word| word.text.as_str())
             .collect::<Vec<_>>()
             .join(" "),
-        ocr_elements: Some(words),
+        ocr_elements: words,
         metadata,
         ..Default::default()
     }

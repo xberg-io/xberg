@@ -14,23 +14,23 @@ acid (PFHpS) fonic acid (M8PFOS)
 
 unfiltered, recoverable, nanograms per liter
 
-## Perfluoroheptanoic acid 58–159 Perfluoro[1,2,3,4-13C4]Hepta-
+Perfluoroheptanoic acid 58–159 Perfluoro[1,2,3,4-13C4]Hepta-
 
 30–139 Yes 54229 LM105 MA-AALM Perfluoroheptanoate (PFHpA), linear, water, unfil-
 
-## (PFHpA) noic acid (M4PFHpA)
+(PFHpA) noic acid (M4PFHpA)
 
 tered, recoverable, nanograms per liter
 
-## Perfluorohexanoic acid 69–168 Perfluoro[1,2,3,4,6-13C5]
+Perfluorohexanoic acid 69–168 Perfluoro[1,2,3,4,6-13C5]
 
 21–145 Yes 54230 LM105 MA-AALM Perfluorohexanoate (PFHxA), linear, water, unfil-
 
-## (PFHxA) Hexanoic acid (M5PFHxA)
+(PFHxA) Hexanoic acid (M5PFHxA)
 
 tered, recoverable, nanograms per liter
 
-## Perfluorononanesulfonic 48–150 Perfluoro[13C8]Octanesul-
+Perfluorononanesulfonic 48–150 Perfluoro[13C8]Octanesul-
 
 42–146 Yes 54231 LM105 MA-AALM Perfluorononanesulfonate (PFNS), linear, water,
 
@@ -38,7 +38,7 @@ acid (PFNS) fonic acid (M8PFOS)
 
 unfiltered, recoverable, nanograms per liter
 
-## Perfluorononanoic acid 68–171 Perfluoro[13C9]Nonanoic acid
+Perfluorononanoic acid 68–171 Perfluoro[13C9]Nonanoic acid
 
 34–146 Yes 54232 LM105 MA-AALM Perfluorononanoate (PFNA), linear, water, unfil-
 
@@ -46,7 +46,7 @@ unfiltered, recoverable, nanograms per liter
 
 tered, recoverable, nanograms per liter
 
-## Perfluorooctanesulfon- 46–170 Perfluoro[13C8]Octanesulfon-
+Perfluorooctanesulfon- 46–170 Perfluoro[13C8]Octanesulfon-
 
 1–87 Yes 54233 LM105 MA-AALM Perfluorooctanesulfonamide (PFOSA, also called
 
@@ -54,7 +54,7 @@ amide (FOSA) amide (M8FOSA)
 
 FOSA), linear, water, unfiltered, recoverable, nanograms per liter
 
-## Perfluoropentanesulfonic 52–156 Perfluoro[1,2,3-13C3]Hexane-
+Perfluoropentanesulfonic 52–156 Perfluoro[1,2,3-13C3]Hexane-
 
 47–153 Yes 54234 LM105 MA-AALM Perfluoropentanesulfonate (PFPeS), linear, water,
 
@@ -62,7 +62,7 @@ acid (PFPeS) sulfonic acid (M3PFHxS)
 
 unfiltered, recoverable, nanograms per liter
 
-## Perfluoropentanoic acid 63–161 Perfluoro[13C5]Pentanoic acid
+Perfluoropentanoic acid 63–161 Perfluoro[13C5]Pentanoic acid
 
 16–173 Yes 54235 LM105 MA-AALM Perfluoropentanoate (PFPeA), linear, water, unfil-
 
@@ -70,7 +70,7 @@ unfiltered, recoverable, nanograms per liter
 
 tered, recoverable, nanograms per liter
 
-## Perfluorotetradecanoic
+Perfluorotetradecanoic
 
 59–182 Perfluoro[1,2-13C2]Tetradecanoic acid 33–143 Yes 54236 LM105 MA-AALM Perfluorotetradecanoate (PFTeA), linear, water,
 
@@ -78,7 +78,7 @@ acid (PFTA)
 
 (M2PFTEDA) unfiltered, recoverable, nanograms per liter
 
-## Perfluorotridecanoic acid
+Perfluorotridecanoic acid
 
 48–158 Perfluoro[1,2-13C2]Dodecanoic acid 24–161 Yes 54237 LM105 MA-AALM Perfluorotridecanoate (PFTrDA), linear, water,
 
@@ -86,10 +86,10 @@ acid (PFTA)
 
 (MPFDOA) unfiltered, recoverable, nanograms per liter
 
-## Perfluoroundecanoic acid
+Perfluoroundecanoic acid
 
 60–153 Perfluoro[1,2,3,4,5,6,7-13C7] 40–144 Yes 54238 LM105 MA-AALM Perfluoroundecanoate (PFUnA), linear, water,
 
-## (PFUnA)
+(PFUnA)
 
 Undecanoic acid (M7PFUDA) unfiltered, recoverable, nanograms per liter

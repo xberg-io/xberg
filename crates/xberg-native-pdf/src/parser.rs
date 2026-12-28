@@ -30,15 +30,6 @@ use std::collections::HashMap;
 /// no limit, which overflows the call stack. A stack overflow is a
 /// SIGSEGV/abort, not a catchable panic, so it takes down the whole host
 /// process — no `catch_unwind` at any extractor boundary can contain it.
-///
-/// NOTE: `ParserOptions::max_nesting` and `ParserOptions::max_recursion_depth`
-/// (see `parser_config.rs`) look like the natural home for this bound (both
-/// default to 100, same as this constant), but neither `parse_object`,
-/// `parse_array`, nor `parse_dictionary` takes a `ParserOptions` parameter.
-/// Threading one through would change `parse_object`'s public signature,
-/// which is called from `objstm.rs`, `xref.rs`, and `document.rs` outside
-/// this module — out of scope for this fix. Those two config fields remain
-/// dead; do not assume changing them affects this guard.
 const MAX_OBJECT_NESTING_DEPTH: usize = 100;
 const MAX_CONTAINER_ENTRIES: usize = 1_000_000;
 
@@ -146,9 +137,8 @@ pub fn decode_literal_string_escapes(raw: &[u8]) -> Vec<u8> {
                         i += 1;
                     }
                 }
-                // Unknown escape: keep backslash literal (PDF spec allows this) ~keep
+                // ISO 32000-1 §7.3.4.2: the backslash of an undefined escape is ignored ~keep
                 _ => {
-                    result.push(b'\\');
                     i += 1;
                 }
             }
@@ -205,14 +195,21 @@ fn checked_reference(id: i64, generation: i64) -> Option<ObjectRef> {
 /// into this function for an element/value. See [`MAX_OBJECT_NESTING_DEPTH`]
 /// for why this exists.
 fn parse_object_at_depth(input: &[u8], depth: usize, strict: bool) -> IResult<&[u8], Object> {
-    parse_object_at_depth_with(input, depth, strict, None)
+    parse_object_at_depth_with(input, depth, strict, None, None)
 }
+
+/// Reads the byte count held by the object an indirect stream `/Length` names.
+pub(crate) type LengthOf<'f> = &'f dyn Fn(ObjectRef) -> Option<usize>;
 
 /// Parse one lenient object whose stream payload, when `input` lies inside `source`, is a
 /// zero-copy slice of `source` rather than a copy. Falls back to copying for any payload
-/// outside `source`.
-pub(crate) fn parse_object_shared<'a>(input: &'a [u8], source: &bytes::Bytes) -> IResult<&'a [u8], Object> {
-    parse_object_at_depth_with(input, 0, false, Some(source))
+/// outside `source`. `length_of` resolves an indirect `/Length`.
+pub(crate) fn parse_object_shared<'a>(
+    input: &'a [u8],
+    source: &bytes::Bytes,
+    length_of: LengthOf<'_>,
+) -> IResult<&'a [u8], Object> {
+    parse_object_at_depth_with(input, 0, false, Some(source), Some(length_of))
 }
 
 /// The bytes of `data`: a slice of `source` when `data` lies inside it, a copy otherwise.
@@ -235,6 +232,7 @@ fn parse_object_at_depth_with<'a>(
     depth: usize,
     strict: bool,
     source: Option<&bytes::Bytes>,
+    length_of: Option<LengthOf<'_>>,
 ) -> IResult<&'a [u8], Object> {
     let object_input = input;
     let (input, tok) = token(input)?;
@@ -303,7 +301,7 @@ fn parse_object_at_depth_with<'a>(
                     }
                 };
 
-                let (final_input, stream_data) = parse_stream_data(stream_input, &dict)?;
+                let (final_input, stream_data) = parse_stream_data(stream_input, &dict, length_of)?;
 
                 return Ok((
                     final_input,
@@ -334,6 +332,72 @@ pub(crate) fn declared_stream_end_at(input: &[u8], length: usize) -> bool {
     remaining.starts_with(b"endstream") && matches!(token(remaining), Ok((_, Token::StreamEnd)))
 }
 
+/// How far past an `endobj` it skipped the scan still looks for another one. A string that never
+/// closes hides every keyword after it, so the first one skipped then ends the object.
+const MAX_SKIPPED_ENDOBJ_REACH: usize = 64 * 1024;
+
+/// Finds the `endobj` that ends an object, passing over the ones inside literal strings and
+/// comments. Past a `stream` keyword the bytes are payload, where the first match counts.
+#[derive(Default)]
+pub(crate) struct EndobjScanner {
+    string_depth: usize,
+    escaped: bool,
+    in_comment: bool,
+    in_stream: bool,
+    /// The first `endobj` passed over, for an object that turns out to have no other.
+    pub(crate) skipped: Option<usize>,
+}
+
+impl EndobjScanner {
+    /// Scan the next `chunk` of the object, which starts at offset `base` and splits no keyword.
+    /// Returns the offset of the object's end once it is known.
+    pub(crate) fn scan(&mut self, chunk: &[u8], base: usize) -> Option<usize> {
+        if self.in_stream {
+            return memchr::memmem::find(chunk, b"endobj").map(|position| base + position);
+        }
+        for (i, &byte) in chunk.iter().enumerate() {
+            if byte == b'e' && chunk[i..].starts_with(b"endobj") {
+                if self.in_stream || (self.string_depth == 0 && !self.in_comment) {
+                    return Some(base + i);
+                }
+                self.skipped.get_or_insert(base + i);
+            }
+            if self.in_stream {
+                continue;
+            }
+            if self.in_comment {
+                self.in_comment = !matches!(byte, b'\r' | b'\n');
+            } else if self.string_depth > 0 {
+                match byte {
+                    _ if self.escaped => self.escaped = false,
+                    b'\\' => self.escaped = true,
+                    b'(' => self.string_depth += 1,
+                    b')' => self.string_depth -= 1,
+                    _ => {}
+                }
+            } else {
+                match byte {
+                    b'(' => self.string_depth = 1,
+                    b'%' => self.in_comment = true,
+                    b's' => self.in_stream = is_stream_keyword(chunk, i),
+                    _ => {}
+                }
+            }
+        }
+        self.skipped
+            .filter(|&skipped| base + chunk.len() - skipped > MAX_SKIPPED_ENDOBJ_REACH)
+    }
+}
+
+/// Whether the `stream` keyword, not `endstream` or a name, starts at `chunk[at]`.
+fn is_stream_keyword(chunk: &[u8], at: usize) -> bool {
+    chunk[at..].starts_with(b"stream")
+        && chunk[..at]
+            .last()
+            .is_none_or(|&byte| byte.is_ascii_whitespace() || byte == b'>')
+        && chunk.get(at + 6).is_none_or(u8::is_ascii_whitespace)
+}
+
 /// Parse stream data after the `stream` keyword.
 ///
 /// Stream data starts after a newline following `stream` and ends with `endstream`.
@@ -341,12 +405,26 @@ pub(crate) fn declared_stream_end_at(input: &[u8], length: usize) -> bool {
 ///
 /// PDF Spec: ISO 32000-1:2008, Section 7.3.8.1 - Stream Objects
 /// The keyword stream must be followed by either a CRLF or LF sequence, but not CR alone.
-fn parse_stream_data<'a>(input: &'a [u8], dict: &HashMap<String, Object>) -> IResult<&'a [u8], &'a [u8]> {
+fn parse_stream_data<'a>(
+    input: &'a [u8],
+    dict: &HashMap<String, Object>,
+    length_of: Option<LengthOf<'_>>,
+) -> IResult<&'a [u8], &'a [u8]> {
+    let indirect_length = match dict.get("Length") {
+        Some(Object::Reference(reference)) => length_of.and_then(|length_of| length_of(*reference)),
+        _ => None,
+    };
+    let declared_length = indirect_length.or_else(|| {
+        dict.get("Length")
+            .and_then(Object::as_integer)
+            .map(|length| length as usize)
+    });
+
     // SPEC COMPLIANCE: PDF Spec ISO 32000-1:2008, Section 7.3.8.1 states that
     // the 'stream' keyword must be followed by either CRLF or LF, but NOT CR alone.
     //
     // We accept CR alone in lenient mode for compatibility with malformed PDFs,
-    // but log a warning. In strict mode, this should be an error (requires ParserOptions). ~keep
+    // but log a warning, although the spec allows neither. ~keep
 
     let padding = input.iter().take_while(|&&byte| matches!(byte, b' ' | b'\t')).count();
     let after_padding = &input[padding..];
@@ -359,10 +437,6 @@ fn parse_stream_data<'a>(input: &'a [u8], dict: &HashMap<String, Object>) -> IRe
         if padding == 0 {
             return true;
         }
-        let declared_length = dict
-            .get("Length")
-            .and_then(Object::as_integer)
-            .and_then(|length| usize::try_from(length).ok());
         !declared_length
             .is_some_and(|length| !declared_stream_end_at(payload, length) && declared_stream_end_at(input, length))
     });
@@ -395,20 +469,18 @@ fn parse_stream_data<'a>(input: &'a [u8], dict: &HashMap<String, Object>) -> IRe
     };
 
     if let Some(msg) = warning {
-        tracing::warn!("{}", msg);
-        crate::extractors::warnings::record_warning(crate::extractors::warnings::Warning {
-            category: crate::extractors::warnings::WarningCategory::SpecViolation,
+        crate::diagnostics::diag_warn!("{}", msg);
+        crate::diagnostics::warnings::record_warning(crate::diagnostics::warnings::Warning {
+            category: crate::diagnostics::warnings::WarningCategory::SpecViolation,
             page: None,
             message: msg.to_string(),
             spec_section: Some("7.3.8.1"),
         });
     }
 
-    if let Some(length_obj) = dict.get("Length")
-        && let Some(length) = length_obj.as_integer()
-    {
-        let length = length as usize;
-        if length <= input.len() {
+    if let Some(length) = declared_length {
+        // An indirect length that does not land on `endstream` is not trusted. ~keep
+        if length <= input.len() && (indirect_length.is_none() || declared_stream_end_at(input, length)) {
             let stream_data = &input[..length];
             let remaining = &input[length..];
 
@@ -423,9 +495,9 @@ fn parse_stream_data<'a>(input: &'a [u8], dict: &HashMap<String, Object>) -> IRe
 
         // /Length was wrong — fall back to scanning for 'endstream' ~keep
         let msg = format!("Stream /Length {} is incorrect, falling back to endstream scan", length);
-        tracing::warn!("{}", msg);
-        crate::extractors::warnings::record_warning(crate::extractors::warnings::Warning {
-            category: crate::extractors::warnings::WarningCategory::SpecViolation,
+        crate::diagnostics::diag_warn!("{}", msg);
+        crate::diagnostics::warnings::record_warning(crate::diagnostics::warnings::Warning {
+            category: crate::diagnostics::warnings::WarningCategory::SpecViolation,
             page: None,
             message: msg,
             spec_section: Some("7.3.8.2"),
@@ -453,8 +525,7 @@ fn parse_stream_data<'a>(input: &'a [u8], dict: &HashMap<String, Object>) -> IRe
     // Rationale: Many malformed PDFs in the wild lack correct /Length values.
     // This heuristic makes parsing more robust at the cost of spec compliance.
     //
-    // Proper implementation: Only use this fallback in lenient mode (ParserOptions).
-    // In strict mode, should fail with error when /Length is missing/invalid.
+    // A strict reader would fail here instead when /Length is missing/invalid.
     //
     // If no Length or invalid Length, scan for 'endstream' keyword
     // This is less reliable but acts as fallback ~keep
@@ -581,6 +652,77 @@ pub(crate) fn parse_stream_header(input: &[u8]) -> Option<(&[u8], HashMap<String
     Some((payload, dict))
 }
 
+/// Marks a dictionary error that no enclosing dictionary may resume from: the input holds a string
+/// that never closes, so there is no next key, and every level that tried would read it again. ~keep
+const NO_NEXT_KEY: nom::error::ErrorKind = nom::error::ErrorKind::Not;
+
+/// Tokens a lenient dictionary skips in search of the key after an unparsable value. The bound keeps a
+/// stream of broken dictionaries from reading the rest of the data once for each of them. ~keep
+const MAX_RESYNC_TOKENS: usize = 256;
+
+fn no_next_key(input: &[u8]) -> nom::Err<nom::error::Error<&[u8]>> {
+    nom::Err::Error(nom::error::Error::new(input, NO_NEXT_KEY))
+}
+
+fn is_no_next_key(error: &nom::Err<nom::error::Error<&[u8]>>) -> bool {
+    matches!(error, nom::Err::Error(inner) if inner.code == NO_NEXT_KEY)
+}
+
+/// The search for the next key after a dictionary drops a value it cannot parse.
+#[derive(Default)]
+struct Resync {
+    active: bool,
+    /// The closer each container opened during the search still waits for.
+    open: Vec<Token<'static>>,
+    tokens: usize,
+}
+
+impl Resync {
+    fn start(&mut self) {
+        *self = Resync {
+            active: true,
+            ..Resync::default()
+        };
+    }
+
+    /// Whether `token` is skipped. A container opened on the way is skipped whole, so its names are
+    /// not read as keys. `None` once the search has read more than [`MAX_RESYNC_TOKENS`], at a `>>` inside an
+    /// unclosed array, where which dictionary it ends cannot be told, and at a `]` the search did not see open,
+    /// which closes an array around the dictionary. ~keep
+    fn skips(&mut self, token: &Token) -> Option<bool> {
+        // `endobj` or `stream` means the dictionary was never closed. ~keep
+        let unclosed = matches!(token, Token::ObjEnd | Token::StreamStart);
+        let next_key = self.open.is_empty() && matches!(token, Token::Name(_) | Token::DictEnd);
+        if !self.active || unclosed || next_key {
+            return Some(false);
+        }
+        match token {
+            Token::ArrayStart => self.open.push(Token::ArrayEnd),
+            Token::DictStart => self.open.push(Token::DictEnd),
+            Token::ArrayEnd if self.open.pop() != Some(Token::ArrayEnd) => return None,
+            Token::DictEnd if self.open.pop() != Some(Token::DictEnd) => return None,
+            _ => {}
+        }
+        self.count().then_some(true)
+    }
+
+    /// Step over one byte that starts no token. `None` at an unclosed string, or past the bound. ~keep
+    fn skip_byte<'a>(&mut self, input: &'a [u8]) -> Option<&'a [u8]> {
+        // A commented delimiter is not one, so the comment goes whole. ~keep
+        let (input, _) = crate::lexer::skip_ws(input).ok()?;
+        match input {
+            [] => None,
+            [b'(', ..] => None,
+            [_, rest @ ..] => self.count().then_some(rest),
+        }
+    }
+
+    fn count(&mut self) -> bool {
+        self.tokens += 1;
+        self.tokens <= MAX_RESYNC_TOKENS
+    }
+}
+
 /// Parse a PDF dictionary: `<< /Key1 value1 /Key2 value2 ... >>`
 ///
 /// Dictionary keys must be names (starting with /). Values can be any PDF object.
@@ -615,12 +757,17 @@ fn parse_dictionary(input: &[u8], depth: usize, strict: bool) -> IResult<&[u8], 
 
     let mut dict = HashMap::new();
     let mut remaining = input;
+    let mut resync = Resync::default();
 
     loop {
         let token_result = token(remaining);
 
         match token_result {
             Ok((inp, tok)) => {
+                if resync.skips(&tok).ok_or_else(|| no_next_key(remaining))? {
+                    remaining = inp;
+                    continue;
+                }
                 if tok == Token::DictEnd {
                     return Ok((inp, Object::Dictionary(dict)));
                 }
@@ -637,7 +784,7 @@ fn parse_dictionary(input: &[u8], depth: usize, strict: bool) -> IResult<&[u8], 
                         // Parse the value; fall back to lenient token for bare words
                         // (e.g. `OBJR` without a `/` prefix in malformed PDFs) ~keep
                         let value_result = parse_object_at_depth(inp, depth + 1, strict).or_else(|error| {
-                            if strict {
+                            if strict || matches!(error, nom::Err::Failure(_)) || is_no_next_key(&error) {
                                 return Err(error);
                             }
                             token_lenient(inp).and_then(|(inp2, tok)| {
@@ -657,13 +804,31 @@ fn parse_dictionary(input: &[u8], depth: usize, strict: bool) -> IResult<&[u8], 
                                     )));
                                 }
                                 remaining = inp;
+                                resync.active = false;
                             }
                             Err(e) => {
                                 if !strict && inp.is_empty() {
                                     // Incomplete dictionary, return what we have ~keep
                                     return Ok((inp, Object::Dictionary(dict)));
                                 }
-                                return Err(e);
+                                // A nesting or size limit is not an entry that can be dropped. ~keep
+                                if strict || matches!(e, nom::Err::Failure(_)) || is_no_next_key(&e) {
+                                    return Err(e);
+                                }
+                                // Without these a page reads as empty or wrong, so the object stays corrupt. ~keep
+                                if matches!(
+                                    key.as_str(),
+                                    "Contents" | "DecodeParms" | "Filter" | "Kids" | "Resources"
+                                ) {
+                                    return Err(e);
+                                }
+                                // A value that opens a string fails only when the string never closes. ~keep
+                                if inp.trim_ascii_start().first() == Some(&b'(') {
+                                    return Err(no_next_key(inp));
+                                }
+                                crate::diagnostics::diag_warn!(key = %key, "dropping a dictionary entry whose value cannot be parsed");
+                                remaining = inp;
+                                resync.start();
                             }
                         }
                     }
@@ -684,6 +849,7 @@ fn parse_dictionary(input: &[u8], depth: usize, strict: bool) -> IResult<&[u8], 
                 // Hit EOF before closing dictionary - return what we have ~keep
                 return Ok((remaining, Object::Dictionary(dict)));
             }
+            Err(_) if resync.active => remaining = resync.skip_byte(remaining).ok_or_else(|| no_next_key(remaining))?,
             Err(e) => return Err(e),
         }
     }
@@ -714,7 +880,8 @@ fn parse_dictionary(input: &[u8], depth: usize, strict: bool) -> IResult<&[u8], 
 pub fn decode_hex(hex_bytes: &[u8]) -> Result<Vec<u8>> {
     let hex_str: Vec<u8> = hex_bytes
         .iter()
-        .filter(|&&c| !c.is_ascii_whitespace())
+        // NUL is PDF white space too (ISO 32000-1 §7.2.2) ~keep
+        .filter(|&&c| !c.is_ascii_whitespace() && c != 0)
         .copied()
         .collect();
 

@@ -8,7 +8,7 @@ use crate::extractors::SyncExtractor;
 use crate::extractors::html::HtmlExtractor;
 use crate::plugins::{Plugin, PostProcessor};
 use async_trait::async_trait;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Mutex, RecursiveRwLock as RwLock};
 
 #[derive(Clone, Copy)]
 enum Edit {
@@ -80,16 +80,10 @@ fn actual_html(config: &ExtractionConfig) -> DerivedResult {
         .extract_sync(b"<p>Jane<strong>Doe</strong> tail</p>", "text/html", config)
         .unwrap();
     assert!(source.elements.iter().any(|element| element.text == "JaneDoe tail"));
-    assert!(
-        source
-            .pre_rendered_content
-            .as_deref()
-            .unwrap()
-            .contains("Jane**Doe** tail")
-    );
+    assert_eq!(crate::rendering::render_markdown(&source), "Jane**Doe** tail\n");
     let result = derive_with_surfaces(source, false, OutputFormat::Markdown, true);
     assert_eq!(result.content, "JaneDoe tail");
-    assert!(result.pages.is_none());
+    assert!(result.pages.is_empty());
     assert!(result.redaction_report.is_none());
     result
 }

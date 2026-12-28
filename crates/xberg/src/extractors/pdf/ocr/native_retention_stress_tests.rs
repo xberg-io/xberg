@@ -164,7 +164,7 @@ fn should_report_public_recipe_native_quality_and_language_routing() {
     let root = std::path::PathBuf::from(std::env::var_os("XBERG_2439_RECIPE_ROOT").expect("public recipe root"));
     let native: crate::types::ExtractedDocument =
         serde_json::from_slice(&std::fs::read(root.join("candidate-native.json")).unwrap()).unwrap();
-    let pages = native.pages.as_ref().unwrap();
+    let pages = &native.pages;
     assert_eq!(pages.len(), 8);
     let thresholds = OcrQualityThresholds::default();
     let p8 = &pages[7].content;
@@ -591,6 +591,106 @@ fn type0_retention_counts_meaningful_literal_occurrences_and_requires_markers() 
     ));
 }
 
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[test]
+fn type0_retention_keeps_broken_words_that_the_read_does_not_recover() {
+    use super::super::document::native_survives_type0_ink_loss;
+    let native = "The committee met on Tuesd\u{FFFD}y to review the pl\u{FFFD}n for the new libr\u{FFFD}ry. \
+                  Members read the report about the budget and the parking.";
+    let same_words = "The committee met on Tuesd y to review the pl n forthe new libr ry. \
+                      Members read the report about the budget and the parking.";
+    let thresholds = crate::core::config::OcrQualityThresholds::default();
+    let survives = |read: &str| native_survives_type0_ink_loss(native, read, &thresholds);
+
+    assert!(survives(same_words), "the read holds the same broken words");
+    assert!(
+        !survives(&same_words.replace("Tuesd y", "Tuesday")),
+        "the read recovers a broken word"
+    );
+    assert!(
+        !survives(&format!("{same_words} 4815")),
+        "the read holds a number the layer lacks"
+    );
+    assert!(
+        !survives(&format!("{same_words} parking")),
+        "the read holds a word more often than the layer"
+    );
+    assert!(
+        !survives(
+            &same_words
+                .replace("Tuesd y", "Tuesday")
+                .replace("pl n", "plan")
+                .replace("libr ry", "library")
+        ),
+        "the read recovers each of the broken words"
+    );
+    // Each pair is what the layer adds to its broken words and what OCR saw there.
+    for (lost, seen) in [
+        ("\u{FFFD}500", "500"),
+        ("1\u{FFFD}5", "1.5"),
+        ("price \u{FFFD} high", "price \u{20AC} high"),
+    ] {
+        assert!(
+            !native_survives_type0_ink_loss(
+                &format!("{native} {lost}"),
+                &format!("{same_words} {seen}"),
+                &thresholds
+            ),
+            "the read can hold the lost sign: {seen}"
+        );
+    }
+    assert!(
+        native_survives_type0_ink_loss(
+            &format!("{native} price \u{FFFD} high"),
+            &format!("{same_words} price high"),
+            &thresholds
+        ),
+        "a lost glyph that OCR does not read either changes nothing"
+    );
+}
+
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[test]
+fn a_noisy_read_that_repairs_few_broken_words_does_not_replace_a_clean_type0_layer() {
+    use super::super::document::{native_survives_noisy_type0_read, native_survives_type0_ink_loss};
+    let native = "The committee met on Tuesd\u{FFFD}y to review the pl\u{FFFD}n for the new libr\u{FFFD}ry. \
+                  Members read the report about the budget and the parking.";
+    let noisy = "The committee met on Tuesd y to review the pl n for the new libr ry. \
+                 Members read the report about the budget and the parking. . \"8 aos ld oo";
+    let thresholds = crate::core::config::OcrQualityThresholds::default();
+
+    assert!(!native_survives_type0_ink_loss(native, noisy, &thresholds));
+    assert!(native_survives_noisy_type0_read(native, noisy, &thresholds));
+    assert!(!native_survives_noisy_type0_read(
+        native,
+        &noisy.replace("Tuesd y", "Tuesday").replace("pl n", "plan"),
+        &thresholds
+    ));
+    assert!(!native_survives_noisy_type0_read(
+        &format!("{native} \u{FFFD}500"),
+        noisy,
+        &thresholds
+    ));
+}
+
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[test]
+fn a_noisy_read_that_repairs_lost_ligatures_is_not_judged_a_second_copy() {
+    use super::super::document::native_survives_noisy_type0_read;
+    let native = "The committee met in the of\u{FFFD}ce to review the \u{FFFD}nal plan for the new library. \
+                  Members read the report about the budget and \u{FFFD}led it with the clerk.";
+    let repaired = "The committee met in the office to review the final plan for the new library. \
+                    Members read the report about the budget and filed it with the clerk. . \"8 aos ld oo";
+    let thresholds = crate::core::config::OcrQualityThresholds::default();
+
+    assert!(!native_survives_noisy_type0_read(native, repaired, &thresholds));
+    assert!(native_survives_noisy_type0_read(
+        native,
+        &repaired.replace("office", "of ce").replace("filed", "led"),
+        &thresholds
+    ));
+}
+
 /// A readable page that lost six glyphs: the lost-glyph markers sit between its words.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn readable_page_with_lost_glyphs() -> String {
@@ -598,12 +698,12 @@ fn readable_page_with_lost_glyphs() -> String {
                  for every branch library after the long public meeting about the shared reading room";
     let mut page = String::new();
     for (at, word) in words.split(' ').enumerate() {
+        page.push_str(word);
+        page.push(' ');
         if at % 3 == 0 && at < 18 {
             page.push('\u{FFFD}');
             page.push(' ');
         }
-        page.push_str(word);
-        page.push(' ');
     }
     assert_eq!(page.matches('\u{FFFD}').count(), 6, "the fixture holds six markers");
     page
@@ -716,7 +816,8 @@ fn marked_cases() -> Vec<(&'static str, Vec<String>, Vec<String>)> {
             )
         }),
         ("a whole word", |_, row| {
-            (row.replacen("approved", &"\u{FFFD}".repeat(8), 1), row.to_string())
+            // Ten marked rows out of forty need more than eight markers each to pass the 5% share. ~keep
+            (row.replacen("approved", &"\u{FFFD}".repeat(16), 1), row.to_string())
         }),
     ];
     cases
@@ -784,6 +885,7 @@ fn spanning_row_boxes(native: &[String], read: &[(String, usize)]) -> super::sup
     use crate::pdf::hierarchy::SegmentData;
     use crate::pdf::structure::types::{PdfLine, PdfParagraph};
     let tall_segment = |text: &str, row: usize, x: f32, width: f32, rows: usize| SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x,
         y: row as f32 * 12.0,
@@ -829,6 +931,7 @@ fn spanning_row_boxes(native: &[String], read: &[(String, usize)]) -> super::sup
             dominant_font_size: 10.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         })
         .collect();
     let paragraph = PdfParagraph {
@@ -896,6 +999,246 @@ fn a_marked_row_is_judged_at_its_own_ocr_row_not_at_a_row_elsewhere() {
         format!("total 1 0 for the year\n\n{read}"),
         "the OCR row at the marked row misreads it, so the row is put first"
     );
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn bullet_rows_ocr_read_with_another_marker_are_not_put_first() {
+    let topics = [
+        "• Database speed and growth",
+        "• Advanced query training",
+        "• Business reports and charts",
+        "• Web forms for clerks",
+        "• Printing without delays",
+        "• Moving old programs",
+        "• Data models and design",
+        "• Very large archives",
+        "• Partner education",
+        "• Backup and recovery",
+    ];
+    let read = [
+        "Database speed and growth",
+        "e Advanced query training",
+        "¢ Business reports and charts",
+        "¢ Web forms for clerks",
+        "¢ Printing without delays",
+        "¢ Moving old programs",
+        "« Data models and design",
+        "¢ Very large archives",
+        "e Partner education",
+        "* Backup and recovery",
+    ];
+    let native: Vec<String> = topics.iter().map(|row| row.to_string()).collect();
+    let read_rows: Vec<String> = read.iter().map(|row| row.to_string()).collect();
+    let boxes = row_boxes(&native, &read_rows);
+    let read_text = read_rows.join("\n");
+    for boxes in [None, Some(&boxes)] {
+        assert_eq!(
+            merged_page(&native.join("\n"), &read_text, boxes),
+            read_text,
+            "a misread bullet keeps the OCR row in its place instead of restoring the native row"
+        );
+    }
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn rows_with_a_repeated_letter_bullet_and_another_marker_keep_the_ocr_row() {
+    let topics = [
+        "r Database performance and scalability",
+        "r Advanced SQL knowledge",
+        "r Business intelligence and analytics",
+        "r DB2 Web Query",
+    ];
+    let read = [
+        "¢ Database performance and scalability",
+        "e Advanced SQL knowledge",
+        "e Business intelligence and analytics",
+        "¢ DB2 Web Query",
+    ];
+    let native: Vec<String> = topics.iter().map(|row| row.to_string()).collect();
+    let read_rows: Vec<String> = read.iter().map(|row| row.to_string()).collect();
+    let boxes = row_boxes(&native, &read_rows);
+    let read_text = read_rows.join("\n");
+    for boxes in [None, Some(&boxes)] {
+        assert_eq!(
+            merged_page(&native.join("\n"), &read_text, boxes),
+            read_text,
+            "a repeated single-character bullet is a marker, not missing content"
+        );
+    }
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_misread_prose_row_does_not_let_a_bullet_claim_the_same_ocr_row() {
+    let bullet = "• Comprehensive annual planning committee report was published";
+    let prose = "A comprehensive annual planning committee report was published.";
+    let read = "A comprehensive annual planning committee report was published";
+    let boxes = super::super::document::PageLineBoxes {
+        layer: Vec::new(),
+        ocr: vec![super::super::document::LineAt::new(
+            read,
+            super::super::document::LineBox {
+                left: 0.0,
+                top: 0.0,
+                right: 500.0,
+                bottom: 10.0,
+            },
+        )],
+    };
+    for (first, second) in [(bullet, prose), (prose, bullet)] {
+        let layer = format!("{first}\n{second}");
+        let merged = merged_page(&layer, read, Some(&boxes));
+        assert_eq!(
+            merged.to_lowercase().matches("comprehensive annual planning").count(),
+            2,
+            "{merged}"
+        );
+        assert!(merged.contains(bullet), "{merged}");
+        assert!(merged.contains(prose), "{merged}");
+        assert_eq!(merged.lines().filter(|line| !line.is_empty()).count(), 2, "{merged}");
+    }
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_value_sign_before_a_number_is_not_a_list_marker() {
+    let layer = "≤ 100 units of stock remain in the warehouse today";
+    let read = "100 units of stock remain in the warehouse today";
+    assert_eq!(
+        merged_page(layer, read, None),
+        layer,
+        "the sign before a number is content, so the native row comes back"
+    );
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn an_unplaced_marker_row_takes_the_ocr_row_that_holds_it_after_the_marker() {
+    let topics = [
+        "• Database speed and growth",
+        "• Advanced query training",
+        "• Business reports and charts",
+        "• Web forms for clerks",
+        "• Printing without delays",
+        "• Moving old programs",
+        "• Data models and design",
+        "• Very large archives",
+        "• Partner education",
+        "• Backup and recovery",
+    ];
+    let read = [
+        "Database speed and growth",
+        "e Advanced query training",
+        "¢ Business reports and charts",
+        "¢ Web forms for clerks",
+        "¢ Printing without delays",
+        "¢ Moving old programs",
+        "« Data models and design",
+        "¢ Very large archives",
+        "e Partner education",
+        "* Backup and recovery",
+    ];
+    let native: Vec<String> = topics.iter().map(|row| row.to_string()).collect();
+    let read_rows: Vec<String> = read.iter().map(|row| row.to_string()).collect();
+    let mut segments = native.clone();
+    segments[3] = format!("{} and more", segments[3]);
+    let boxes = row_boxes(&segments, &read_rows);
+    let read_text = read_rows.join("\n");
+    assert_eq!(
+        merged_page(&native.join("\n"), &read_text, Some(&boxes)),
+        read_text,
+        "an unplaced marker row is covered by the OCR row after its marker"
+    );
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_claimed_ocr_row_is_released_before_a_misread_is_chosen() {
+    let base = forty_rows();
+    let row = base[3].clone();
+    let cases = [
+        (
+            "whole row",
+            format!("{row} 12 cm3"),
+            format!("{row} 12 cm3"),
+            format!("{row} 12 cm3 extra"),
+        ),
+        ("marker row", format!("• {row}"), row.clone(), format!("• {row} extra")),
+    ];
+    for (name, a, read_a, b) in cases {
+        let mut native = base.clone();
+        native[3] = a;
+        native[4] = b.clone();
+        let mut read = base.clone();
+        read[3] = read_a;
+        read[4] = "worker four inspected the valve carefully and logged the reading".to_string();
+        let mut segments = native.clone();
+        segments[3] = format!("{} and more", segments[3]);
+        segments[4] = format!("{} and more", segments[4]);
+        let boxes = row_boxes(&segments, &read);
+        let read_text = read.join("\n");
+        assert_eq!(
+            merged_page(&native.join("\n"), &read_text, Some(&boxes)),
+            format!("{b}\n\n{read_text}"),
+            "{name}: a row that claimed its OCR row keeps it out of the misread pool"
+        );
+    }
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_marker_row_does_not_take_a_longer_prose_row_with_its_first_word() {
+    let filler = "The archive keeps the records in order.\n".repeat(8);
+    let layer = format!("• Backup\n{filler}Backup runs daily");
+    let read = format!("{filler}Backup runs daily with logging");
+    let merged = merged_page(&layer, &read, None);
+    assert!(merged.contains("• Backup"), "{merged}");
+    assert!(merged.contains("Backup runs daily with logging"), "{merged}");
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn repeated_uppercase_i_is_not_a_bullet_marker() {
+    let layer = "I approve the annual budget\nI support the library plans\nI recommend the revised schedule";
+    let read = "I approve the annual budget\nI support the library plans\nrecommend the revised schedule";
+    let merged = merged_page(layer, read, None);
+    assert!(merged.contains("I recommend the revised schedule"), "{merged}");
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_minus_sign_before_a_number_is_content_not_a_list_marker() {
+    let prose = "The harbour team checks the valves before the granite meeting in spring. ".repeat(4);
+    let layer = format!("{prose}\n- 12.50\n- 18.75\n- 40.00");
+    let read = format!("{prose}\n12.50\n18.75\n40.00");
+    let merged = merged_page(&layer, &read, None);
+    for row in ["- 12.50", "- 18.75", "- 40.00"] {
+        assert!(merged.contains(row), "{row} in {merged}");
+    }
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn repeated_lowercase_letters_before_capitalized_words_are_content_not_markers() {
+    let layer = "Notes\nx Invoice received\nx Goods inspected\nx Payment approved";
+    let read = "Notes\nInvoice received\nGoods inspected\nPayment approved";
+    let merged = merged_page(layer, read, None);
+    for row in ["x Invoice received", "x Goods inspected", "x Payment approved"] {
+        assert!(merged.contains(row), "{row} in {merged}");
+    }
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn repeated_uppercase_letters_before_names_are_content_not_markers() {
+    let layer = "Names\nI Smith\nI Jones\nI Brown\nA Smith\nA Jones\nA Brown";
+    let read = "Names\n| Smith\n| Jones\n| Brown\n/ Smith\n/ Jones\n/ Brown";
+    let merged = merged_page(layer, read, None);
+    for row in ["I Smith", "I Jones", "I Brown", "A Smith", "A Jones", "A Brown"] {
+        assert!(merged.contains(row), "{row} in {merged}");
+    }
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -1870,6 +2213,7 @@ fn mixed_route_config(backend: &str, pipeline: bool) -> crate::core::config::Ext
                     backend: backend.to_string(),
                     priority: 100,
                     language: None,
+                    preprocessing: None,
                     tesseract_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
@@ -1891,17 +2235,16 @@ fn mixed_route_config(backend: &str, pipeline: bool) -> crate::core::config::Ext
 /// layer. A forced page and a configured pipeline replace it too. ~keep
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[tokio::test]
-#[serial_test::serial]
 async fn the_mixed_route_replaces_a_marked_page_its_ink_does_not_corroborate() {
     use super::super::pipeline::extract_mixed_ocr_native;
+    use crate::extractors::pdf::page_model::MixedOcrPages;
     const BACKEND: &str = "marked-page-route-backend";
     const READ: &str = "two stray words only";
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(super::StageBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(super::StageBackend {
         name: BACKEND,
         text: READ,
         noisy: false,
-    }))
-    .unwrap();
+    })]);
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
     let page = readable_page_with_lost_glyphs();
     let mut results = Vec::new();
@@ -1910,7 +2253,7 @@ async fn the_mixed_route_replaces_a_marked_page_its_ink_does_not_corroborate() {
         ("pipeline", true, false),
         ("forced", false, true),
     ] {
-        let mut config = mixed_route_config(BACKEND, pipeline);
+        let mut config = mixed_route_config(BACKEND, pipeline).with_plugin_set(plugins.clone());
         if forced {
             config.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] };
         }
@@ -1925,10 +2268,13 @@ async fn the_mixed_route_replaces_a_marked_page_its_ink_does_not_corroborate() {
         .await;
         results.push((name, run));
     }
-    crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
     assert_eq!(results.len(), 3);
     for (name, run) in results {
-        let (text, replaced, ..) = run.unwrap();
+        let MixedOcrPages {
+            text,
+            results_map: replaced,
+            ..
+        } = run.unwrap();
         assert!(
             replaced.get(&1).is_some_and(|text| text.contains(READ)),
             "{name}: the uncorroborated marked page is replaced: {text:?} {replaced:?}"
@@ -1971,20 +2317,19 @@ fn blank_two_page_pdf() -> Vec<u8> {
 /// output format. The whole text is compared, so a row printed twice fails. ~keep
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[tokio::test]
-#[serial_test::serial]
 async fn a_long_marked_layer_nothing_corroborates_gives_way_to_the_short_correct_read() {
     use super::super::pipeline::extract_mixed_ocr_native;
     use crate::core::config::OutputFormat;
+    use crate::extractors::pdf::page_model::MixedOcrPages;
     const BACKEND: &str = "covered-layer-route-backend";
     const READ: &str = "visible invoice total";
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(super::StageBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(super::StageBackend {
         name: BACKEND,
         text: READ,
         noisy: false,
-    }))
-    .unwrap();
+    })]);
     let pdf = blank_two_page_pdf();
-    let (_, marked_rows, _) = marked_cases().swap_remove(0);
+    let (_, marked_rows, _) = marked_cases().swap_remove(4);
     let marked = format!("{}\n", marked_rows[..20].join("\n"));
     let clean = format!("{}\n", forty_rows()[20..].join("\n"));
     let mut runs = Vec::new();
@@ -2012,7 +2357,7 @@ async fn a_long_marked_layer_nothing_corroborates_gives_way_to_the_short_correct
                     page_number: 2,
                 },
             ];
-            let mut config = mixed_route_config(BACKEND, false);
+            let mut config = mixed_route_config(BACKEND, false).with_plugin_set(plugins.clone());
             config.output_format = format.clone();
             let run = extract_mixed_ocr_native(
                 &native,
@@ -2026,10 +2371,13 @@ async fn a_long_marked_layer_nothing_corroborates_gives_way_to_the_short_correct
             runs.push((format!("{:?}", config.output_format), marked_first, marked_page, run));
         }
     }
-    crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
     assert_eq!(runs.len(), 4);
     for (format, marked_first, marked_page, run) in runs {
-        let (text, replaced, ..) = run.unwrap();
+        let MixedOcrPages {
+            text,
+            results_map: replaced,
+            ..
+        } = run.unwrap();
         let label = format!("{format}, marked first: {marked_first}");
         let expected = if marked_first {
             format!("{READ}{clean}")
@@ -2058,7 +2406,7 @@ fn the_ink_gate_decides_whether_a_short_read_replaces_a_long_marked_layer() {
     const READ: &str = "visible invoice total";
     let thresholds = crate::core::config::OcrQualityThresholds::default();
     let config = mixed_route_config("tesseract", false);
-    let (_, marked_rows, _) = marked_cases().swap_remove(0);
+    let (_, marked_rows, _) = marked_cases().swap_remove(4);
     let marked = format!("{}\n", marked_rows[..20].join("\n"));
     let clean = format!("{}\n", forty_rows()[20..].join("\n"));
     for marked_first in [true, false] {
@@ -2156,7 +2504,7 @@ fn a_marked_page_is_judged_on_readable_text_only_in_automatic_mode_with_ink() {
 fn only_the_corroborated_marked_page_keeps_its_native_text() {
     use super::super::document::accepted_ocr_page_replacements;
     let thresholds = crate::core::config::OcrQualityThresholds::default();
-    let (_, marked, _) = marked_cases().swap_remove(0);
+    let (_, marked, _) = marked_cases().swap_remove(4);
     let page = format!("{}\n", marked[..20].join("\n"));
     let native = format!("{page}{page}");
     let boundaries = vec![
@@ -2878,10 +3226,8 @@ fn a_letter_by_letter_page_that_fails_another_clause_still_goes_to_ocr() {
     let thresholds = crate::core::config::OcrQualityThresholds::default();
     let (labels_text, labels) = letter_by_letter_labels(300);
     // Replacement characters count as garbage when the page is not judged on its readable text. ~keep
-    let native = format!(
-        "{labels_text}\n{}",
-        "\u{FFFD}".repeat(thresholds.min_garbage_chars + 10)
-    );
+    let readable = labels_text.chars().filter(|c| !c.is_whitespace()).count();
+    let native = format!("{labels_text}\n{}", "\u{FFFD}".repeat(readable / 3));
     let without = crate::core::config::OcrQualityThresholds {
         critical_fragmented_word_ratio: f64::INFINITY,
         ..thresholds.clone()
@@ -2901,3 +3247,18 @@ fn a_letter_by_letter_page_that_fails_another_clause_still_goes_to_ocr() {
 #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
 #[path = "reopen_password_route_tests.rs"]
 mod reopen_password_route_tests;
+
+/// A marked table row whose clean code OCR reads as letters (`B12` as `Bl2`) is the OCR row's row:
+/// restoring the native row with its marker stripped would replace the value with a broken one. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_marked_row_whose_clean_code_ocr_misreads_as_letters_keeps_the_ocr_read() {
+    let mut native = forty_rows();
+    native[0] = "filters B12 Willow \u{FFFD}12.50".to_string();
+    let mut read = forty_rows();
+    read[0] = "filters Bl2 Willow 612.50".to_string();
+    let read_text = read.join("\n");
+    for boxes in [None, Some(row_boxes(&native, &read))] {
+        assert_eq!(merged_page(&native.join("\n"), &read_text, boxes.as_ref()), read_text);
+    }
+}

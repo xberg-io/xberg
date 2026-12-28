@@ -114,6 +114,11 @@ fn assert_serialized_paint(bytes: &[u8], expected: &[u8], encoding: PaintEncodin
 }
 
 fn config() -> (tempfile::TempDir, ExtractionConfig) {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     let models = tempfile::tempdir().unwrap();
     let english = xberg_tesseract::bundled_eng_traineddata().unwrap();
     assert_eq!(
@@ -124,8 +129,7 @@ fn config() -> (tempfile::TempDir, ExtractionConfig) {
     let config = serde_json::from_value(serde_json::json!({
         "use_cache": false,
         "ocr": {"backend": "tesseract", "language": ["eng"], "tessdata_path": models.path()},
-        "pages": {"extract_pages": true},
-        "concurrency": {"max_threads": 1}
+        "pages": {"extract_pages": true}
     }))
     .unwrap();
     (models, config)
@@ -171,7 +175,7 @@ fn neutral_rgb_scan_recovers_the_same_words_after_lossless_page_paint_compressio
         assert!(result.metadata.ocr_used);
         assert!(used_strips(&result), "{:?}", result.processing_warnings);
         assert_eq!(words(&result.content), expected);
-        let pages = result.pages.as_ref().unwrap();
+        let pages = &result.pages;
         assert_eq!(pages.len(), 1);
         assert_eq!(words(&pages[0].content), expected);
     }
@@ -205,7 +209,7 @@ fn assert_large_text_recovery(input: &[u8], source_width: u64) {
     let result = extract(input, &config);
     assert!(used_strips(&result), "{:?}", result.processing_warnings);
     assert_eq!(words(&result.content), expected);
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(words(&pages[0].content), expected);
     let frames = result.metadata.additional["ocr_source_strip_original_frames"]

@@ -1,7 +1,7 @@
 //! The automatic OCR route of the native PDF path: the per-page quality gate and the fallbacks it selects.
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-use super::extraction_method_after_mixed_ocr;
+use ahash::{AHashMap, AHashSet};
+
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 use super::ink_probe;
 #[cfg(all(
@@ -14,24 +14,31 @@ use super::native_layout_readers_configured;
     any(feature = "formula-recognition", feature = "liter-llm")
 ))]
 use super::native_routing::NativeOnlyLayoutInputs;
-use super::native_routing::{OcrRouteInputs, OcrRoutingState, adopt_mixed_run};
+use super::native_routing::{
+    NativePageSources, OcrRouteInputs, OcrRoutingState, adopt_mixed_run, restore_discarded_pages,
+};
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+use super::page_model::MixedOcrPages;
+use super::page_model::WholePageOcr;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 use super::picture_layer;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 use super::unreadable_script;
 use super::{
-    PageOcrLayoutContext, WholePageOcrOutput, automatic_page_acceptance_supported, dropped_script_warnings,
-    ensure_pdf_not_cancelled, every_page_dropped_script, failed_ocr_fallback_is_total_loss, loses_whole_read, ocr,
-    pages_that_dropped_script, run_ocr_with_layout_pages, unmapped_glyphs, whole_document_ocr_hints,
-    with_native_page_acceptance,
+    PageOcrLayoutContext, automatic_page_acceptance_supported, dropped_script_warnings, ensure_pdf_not_cancelled,
+    every_page_dropped_script, failed_ocr_fallback_is_total_loss, loses_whole_read, ocr, pages_that_dropped_script,
+    run_ocr_with_layout_pages, unmapped_glyphs, whole_document_ocr_hints, with_native_page_acceptance,
 };
 use crate::Result;
+use crate::core::config::ExtractionConfig;
 use crate::types::ExtractionMethod;
 
 struct AutoGate {
     failing_pages: Vec<u32>,
     fallback: bool,
     native_script_pages: Vec<u32>,
+    /// Pages whose read proved the text layer wrong: no route may print their layer. ~keep
+    refused_layer_pages: Vec<u32>,
     total_chars: usize,
     alnum_ws_chars: usize,
     alnum_ws_ratio: f64,
@@ -57,11 +64,14 @@ pub(super) async fn route_auto_fallback(
     routing: &mut OcrRoutingState,
     native_text: String,
     scope: GateScope,
+    no_text: &[u32],
 ) -> Result<(String, ExtractionMethod)> {
     let (decision, thresholds) = independent_gate_decision(route, &native_text, scope);
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    let hidden_layers = judge_hidden_layers_first(route, &native_text, &decision).await?;
-    let (outcome, gate) = evaluate_auto_gate(route, routing, &native_text, scope, (decision, thresholds)).await?;
+    let mut hidden_layers = judge_hidden_layers_first(route, &native_text, &decision).await?;
+    let independent = (decision, thresholds);
+    let (outcome, gate) = evaluate_auto_gate(route, routing, &native_text, scope, independent, no_text).await?;
+    routing.refused_layer_pages = gate.refused_layer_pages.clone();
     let (total_chars, alnum_ws_chars, alnum_ws_ratio) = (gate.total_chars, gate.alnum_ws_chars, gate.alnum_ws_ratio);
     let routed = match outcome {
         ocr::OcrGateOutcome::SkipNonText => {
@@ -82,17 +92,29 @@ pub(super) async fn route_auto_fallback(
                 ocr_fallback = gate.fallback,
                 "Skipping OCR: pre-rendered structured doc available with substantive native text"
             );
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            {
+                let probe = probe_hidden_layers(route, &native_text, &hidden_layers.judged, &[]).await?;
+                hidden_layers.reads.extend(probe);
+            }
             (native_text, ExtractionMethod::Native)
         }
         ocr::OcrGateOutcome::RunFallback => run_whole_document_fallback(route, routing, native_text, &gate).await?,
         ocr::OcrGateOutcome::RunFallbackOnPages(pages) => {
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            {
+                let probe = probe_hidden_layers(route, &native_text, &hidden_layers.judged, &pages).await?;
+                hidden_layers.reads.extend(probe);
+            }
             run_selected_pages_fallback(route, routing, native_text, pages, &gate).await?
         }
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         ocr::OcrGateOutcome::UseNative => (native_text, ExtractionMethod::Native),
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         ocr::OcrGateOutcome::UseNative => {
-            probe_hidden_layers(route, routing, native_text, &hidden_layers.judged).await?
+            let probe = probe_hidden_layers(route, &native_text, &hidden_layers.judged, &[]).await?;
+            hidden_layers.reads.extend(probe);
+            (native_text, ExtractionMethod::Native)
         }
     };
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -158,6 +180,7 @@ async fn evaluate_auto_gate(
     native_text: &str,
     scope: GateScope,
     (mut decision, thresholds): (ocr::OcrFallbackDecision, crate::core::config::OcrQualityThresholds),
+    no_text: &[u32],
 ) -> Result<(ocr::OcrGateOutcome, AutoGate)> {
     let boundaries = route.boundaries;
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -165,6 +188,7 @@ async fn evaluate_auto_gate(
     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
     let mut script = ScriptProbe {
         native_script_pages: Vec::new(),
+        refused_layer_pages: Vec::new(),
     };
     if scope == GateScope::Full {
         union_flagged_pages(
@@ -184,6 +208,13 @@ async fn evaluate_auto_gate(
             has_boundaries,
         );
     }
+    script
+        .refused_layer_pages
+        .extend(route.outlined_ocr_pages.covered_layer.iter().copied());
+    script.refused_layer_pages.sort_unstable();
+    script.refused_layer_pages.dedup();
+    flag_table_marker_pages(route, &mut decision);
+    flag_no_text_pages(&mut decision, no_text, route.pdf_metadata.pdf_specific.page_count);
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     script
         .picture_candidates
@@ -204,6 +235,7 @@ async fn evaluate_auto_gate(
             failing_pages: decision.failing_pages,
             fallback: decision.fallback,
             native_script_pages: script.native_script_pages,
+            refused_layer_pages: script.refused_layer_pages,
             total_chars,
             alnum_ws_chars,
             alnum_ws_ratio,
@@ -215,8 +247,109 @@ async fn evaluate_auto_gate(
     ))
 }
 
+/// Adds the pages whose native table cell holds a lost-glyph marker to the pages to read. A table
+/// cell missing a digit or a sign is text the page prints and the native table cannot show, at any
+/// column and under any header, so the page's read can recover it. ~keep
+fn flag_table_marker_pages(route: &OcrRouteInputs<'_>, decision: &mut ocr::OcrFallbackDecision) {
+    let mut pages: Vec<u32> = route
+        .tables
+        .iter()
+        .filter(|table| {
+            table
+                .cells
+                .iter()
+                .flatten()
+                .any(|cell| cell.chars().any(unmapped_glyphs::is_lost_glyph))
+        })
+        .map(|table| table.page_number)
+        .filter(|page| *page > 0)
+        .collect();
+    pages.sort_unstable();
+    pages.dedup();
+    let has_boundaries = route.boundaries.is_some_and(|boundaries| !boundaries.is_empty());
+    ocr::apply_flagged_pages(
+        decision,
+        &pages,
+        has_boundaries,
+        route.pdf_metadata.pdf_specific.page_count,
+    );
+}
+
+/// Adds the pages whose layer holds no text to the pages to read. A failure of the whole document
+/// already reads them, and its own page list stays as it is.
+fn flag_no_text_pages(decision: &mut ocr::OcrFallbackDecision, no_text: &[u32], page_count: Option<u32>) {
+    if !decision.whole_doc_failure {
+        ocr::apply_flagged_pages(decision, no_text, !no_text.is_empty(), page_count);
+    }
+}
+
+/// The pages the scan detector lists whose text layer holds no text, so the picture is the only source of
+/// their words. Empty when the caller switched the near-empty fallback off.
+pub(super) fn no_text_pages(
+    config: &ExtractionConfig,
+    scanned_pages: &[u32],
+    boundaries: Option<&[crate::types::PageBoundary]>,
+    native_text: &str,
+) -> Vec<u32> {
+    if config.ocr_near_empty_fallback == Some(false) {
+        return Vec::new();
+    }
+    boundaries
+        .unwrap_or(&[])
+        .iter()
+        .filter(|boundary| scanned_pages.contains(&boundary.page_number))
+        .filter(|boundary| {
+            native_text
+                .get(boundary.byte_start..boundary.byte_end)
+                .is_some_and(layer_holds_no_text)
+        })
+        .map(|boundary| boundary.page_number)
+        .collect()
+}
+
+/// Whether the layer is text whose letters all turned into one symbol. Letters and digits are under a tenth
+/// of the non-whitespace characters, one symbol is at least nine tenths of the others, and the tokens that
+/// hold a symbol come in at least eight different lengths, as words do. Tally marks, rows of arrows, sums of
+/// operators and tables of dashes fail one of these. A run of four or more equal leader characters is a ruled
+/// line of a form and does not count. An empty layer is not judged here: the blank-text route covers it.
+pub(crate) fn layer_holds_no_text(layer: &str) -> bool {
+    const LEADERS: &str = "._-·…–—=";
+    const WORD_LENGTHS: usize = 8;
+    let (mut counted, mut alphanumeric) = (0_usize, 0_usize);
+    let mut symbols: AHashMap<char, usize> = AHashMap::new();
+    let mut lengths: AHashSet<usize> = AHashSet::new();
+    for token in layer.split_whitespace() {
+        let (mut length, mut holds_symbol) = (0_usize, false);
+        let mut rest = token.chars().peekable();
+        while let Some(c) = rest.next() {
+            let mut run = 1;
+            while rest.next_if_eq(&c).is_some() {
+                run += 1;
+            }
+            if run >= 4 && LEADERS.contains(c) {
+                continue;
+            }
+            counted += run;
+            length += run;
+            if c.is_alphanumeric() {
+                alphanumeric += run;
+            } else {
+                *symbols.entry(c).or_default() += run;
+                holds_symbol = true;
+            }
+        }
+        if holds_symbol {
+            lengths.insert(length);
+        }
+    }
+    let marks: usize = symbols.values().sum();
+    let main = symbols.values().copied().max().unwrap_or(0);
+    alphanumeric * 10 < counted && main * 10 >= marks * 9 && lengths.len() >= WORD_LENGTHS
+}
+
 struct ScriptProbe {
     native_script_pages: Vec<u32>,
+    refused_layer_pages: Vec<u32>,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     probe_reads: Option<std::sync::Arc<ocr::read_reuse::ProbeReads>>,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -238,6 +371,7 @@ async fn probe_native_script(
         route.boundaries,
     );
     let mut picture_candidates = Vec::new();
+    let refused_layer_pages;
     let probe_reads = {
         let layer = unreadable_script::NativeLayer {
             text: native_text,
@@ -252,12 +386,14 @@ async fn probe_native_script(
             &mut routing.fallback_warnings,
             unreadable_script::retain_unreadable_script_pages(decision, layer, content, config, &ink.contradicted),
         );
+        refused_layer_pages = ink.refuted;
         reads
     };
     let native_script_pages =
         unreadable_script::native_script_pages(decision, native_text, boundaries, content, config);
     Ok(ScriptProbe {
         native_script_pages,
+        refused_layer_pages,
         probe_reads,
         picture_candidates,
     })
@@ -353,6 +489,7 @@ fn apply_outlined_pages(
     has_boundaries: bool,
 ) {
     let margin_only = std::mem::take(&mut outlined.margin_only);
+    let covered = outlined.covered_layer.clone();
     // A page that already fails, such as one with garbled text or an invented font mapping, keeps the
     // checks of an ordinary failing page: the band rule would put its native lines back without them.
     // A page that fails only for its native script is the exception: the script rule would keep the
@@ -361,16 +498,20 @@ fn apply_outlined_pages(
         .iter()
         .copied()
         .filter(|page| {
-            !decision.failing_pages.contains(page) || (native_script.contains(page) && !misread.contains(page))
+            !covered.contains(page)
+                && (!decision.failing_pages.contains(page) || (native_script.contains(page) && !misread.contains(page)))
         })
         .collect();
-    native_script.retain(|page| !outlined.band_kept.contains(page));
+    native_script.retain(|page| !outlined.band_kept.contains(page) && !covered.contains(page));
+    // A covered native layer is not content of the page: the OCR read replaces it with no native line
+    // kept, and the layer is refused so neither a whole-document read nor a selected one prints it. ~keep
+    ocr::apply_flagged_pages(decision, &covered, has_boundaries, None);
     if decision.whole_doc_failure {
         outlined.sparse_body.clear();
     } else {
         outlined
             .sparse_body
-            .retain(|page| !decision.failing_pages.contains(page));
+            .retain(|page| !decision.failing_pages.contains(page) && !covered.contains(page));
         // Keep the selected-page acceptance check even when every page qualifies. ~keep
         ocr::apply_flagged_pages(decision, &outlined.sparse_body, has_boundaries, None);
         // A page with only margin text is an ordinary failing page: OCR replaces it without the
@@ -412,6 +553,7 @@ fn native_text_shape(native_text: &str) -> (usize, usize, f64) {
     (total_chars, alnum_ws_chars, alnum_ws_ratio)
 }
 
+/// The gate's outcome, with a read of the whole document turned into page reads where page acceptance applies.
 fn gate_outcome(
     route: &OcrRouteInputs<'_>,
     native_text: &str,
@@ -506,7 +648,7 @@ async fn read_whole_document(
     route: &mut OcrRouteInputs<'_>,
     #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))] gate: &AutoGate,
     native_text: &str,
-) -> ocr::OcrRunResult<WholePageOcrOutput> {
+) -> ocr::OcrRunResult<WholePageOcr> {
     let (content, config, path, layout_pages) = (route.content, route.config, route.path, route.layout_pages);
     // `images.run_ocr_on_images` controls whether extracted images are
     // separately OCR'd (`core/pipeline/mod.rs`); it does not gate this
@@ -546,11 +688,7 @@ async fn read_whole_document(
 
 /// The hints of the whole-document read. The margin-only pages that keep their native band lines come
 /// from the route itself, so no caller can hand the read another list.
-fn whole_read_hints(
-    route: &OcrRouteInputs<'_>,
-    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))] gate: &AutoGate,
-    native_text: &str,
-) -> Option<ocr::PageOcrHints> {
+fn whole_read_hints(route: &OcrRouteInputs<'_>, gate: &AutoGate, native_text: &str) -> Option<ocr::PageOcrHints> {
     #[allow(unused_mut)]
     let mut hints = whole_document_ocr_hints(
         route.pdf_metadata,
@@ -559,6 +697,17 @@ fn whole_read_hints(
         route.config,
         &route.outlined_ocr_pages.band_kept,
     );
+    if !gate.refused_layer_pages.is_empty()
+        && let Some(hints) = &mut hints
+    {
+        hints.native_page_layers =
+            ocr::layers_without_refused(hints.native_page_layers.take(), &gate.refused_layer_pages);
+        // Set only for a one-page document, so a refused page is that page. ~keep
+        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+        {
+            hints.single_native_type0_page = None;
+        }
+    }
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     if let Some(reads) = &gate.probe_reads {
         hints.get_or_insert_with(Default::default).probe_reads = Some(std::sync::Arc::clone(reads));
@@ -571,7 +720,7 @@ async fn retry_dropped_script_pages(
     routing: &mut OcrRoutingState,
     native_text: &str,
     gate: &AutoGate,
-    whole_read: &ocr::OcrRunResult<WholePageOcrOutput>,
+    whole_read: &ocr::OcrRunResult<WholePageOcr>,
 ) -> Result<Option<(String, ExtractionMethod)>> {
     let (config, boundaries) = (route.config, route.boundaries);
     // Some marked pages lost their script to the whole read while others did not
@@ -584,31 +733,7 @@ async fn retry_dropped_script_pages(
     let targeted_retry = targeted_script_retry(route, native_text, gate, &dropped_pages).await;
     let retried = match targeted_retry {
         Some(Ok(mixed_run)) => {
-            // A page the retry could not read that the whole read did read would come out
-            // empty, so the retry is discarded and the whole read used. ~keep
-            let whole_read_pages = whole_read.as_ref().ok().map(|read| read.5.as_slice());
-            let retry_page_failures = mixed_run.output.9.as_slice();
-            let whole_read_loses = loses_whole_read(whole_read_pages, retry_page_failures, &dropped_pages);
-            if whole_read_loses {
-                tracing::warn!(
-                    target: "xberg::extractors::pdf",
-                    failing_pages = ?gate.failing_pages,
-                    "Targeted OCR could not read a page the whole-document read had read; \
-                    using the whole-document read"
-                );
-                routing.fallback_warnings.push(crate::types::ProcessingWarning {
-                    source: std::borrow::Cow::Borrowed("ocr"),
-                    message: std::borrow::Cow::Owned(format!(
-                        "Pages {dropped_pages:?} are in a script that the OCR read did not \
-                                         produce, and the targeted OCR that keeps their native text could not \
-                                         read every other page; their native text was replaced by the \
-                                         whole-document OCR read."
-                    )),
-                });
-                None
-            } else {
-                Some(adopt_mixed_run(routing, mixed_run))
-            }
+            settle_targeted_retry(routing, mixed_run, whole_read, &dropped_pages, &gate.failing_pages)
         }
         Some(Err(error @ crate::XbergError::Cancelled)) => return Err(error),
         Some(Err(error)) => {
@@ -635,15 +760,55 @@ async fn retry_dropped_script_pages(
     Ok(retried)
 }
 
+/// Adopts the targeted retry, or returns `None` when the whole read must be used. Both runs were
+/// billed, so the usage of the run that is not used is kept too.
+fn settle_targeted_retry(
+    routing: &mut OcrRoutingState,
+    mixed_run: ocr::MixedOcrRun,
+    whole_read: &ocr::OcrRunResult<WholePageOcr>,
+    dropped_pages: &[u32],
+    failing_pages: &[u32],
+) -> Option<(String, ExtractionMethod)> {
+    // A page the retry could not read that the whole read did read would come out
+    // empty, so the retry is discarded and the whole read used. ~keep
+    let whole_read_pages = whole_read.as_ref().ok().map(|read| read.page_texts.as_slice());
+    let retry_page_failures = mixed_run.pages.page_failures.as_slice();
+    if loses_whole_read(whole_read_pages, retry_page_failures, dropped_pages) {
+        tracing::warn!(
+            target: "xberg::extractors::pdf",
+            failing_pages = ?failing_pages,
+            "Targeted OCR could not read a page the whole-document read had read; \
+            using the whole-document read"
+        );
+        routing.fallback_warnings.push(crate::types::ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("ocr"),
+            message: std::borrow::Cow::Owned(format!(
+                "Pages {dropped_pages:?} are in a script that the OCR read did not \
+                 produce, and the targeted OCR that keeps their native text could not \
+                 read every other page; their native text was replaced by the \
+                 whole-document OCR read."
+            )),
+        });
+        routing.llm_usage.extend(mixed_run.pages.llm_usage);
+        None
+    } else {
+        let adopted = adopt_mixed_run(routing, mixed_run);
+        if let Ok(read) = whole_read {
+            routing.llm_usage.extend_from_slice(&read.llm_usage);
+        }
+        Some(adopted)
+    }
+}
+
 fn dropped_script_pages(
     gate: &AutoGate,
     native_text: &str,
-    whole_read: &ocr::OcrRunResult<WholePageOcrOutput>,
+    whole_read: &ocr::OcrRunResult<WholePageOcr>,
     boundaries: Option<&[crate::types::PageBoundary]>,
 ) -> Vec<u32> {
     match (whole_read, boundaries) {
         (Ok(read), Some(bounds)) if !bounds.is_empty() => {
-            let read_pages = &read.5;
+            let read_pages = &read.page_texts;
             if every_page_dropped_script(&gate.native_script_pages, native_text, Some(bounds), read_pages) {
                 Vec::new()
             } else {
@@ -690,6 +855,7 @@ async fn targeted_script_retry(
                     preserve_native: outlined_ocr_pages,
                     native_script: &gate.native_script_pages,
                     band_kept,
+                    refused_layer: &gate.refused_layer_pages,
                 },
             )
             .await,
@@ -703,12 +869,21 @@ fn settle_whole_read(
     routing: &mut OcrRoutingState,
     native_text: String,
     gate: &AutoGate,
-    whole_read: ocr::OcrRunResult<WholePageOcrOutput>,
+    whole_read: ocr::OcrRunResult<WholePageOcr>,
 ) -> Result<(String, ExtractionMethod)> {
     let (config, pdf_metadata, boundaries) = (route.config, route.pdf_metadata, route.boundaries);
     match whole_read {
-        Ok(read) if !every_page_dropped_script(&gate.native_script_pages, &native_text, boundaries, &read.5) => {
-            Ok(adopt_whole_read(routing, pdf_metadata, native_text, read))
+        Ok(read)
+            if !every_page_dropped_script(&gate.native_script_pages, &native_text, boundaries, &read.page_texts) =>
+        {
+            Ok(adopt_whole_read(
+                routing,
+                route.page_sources(),
+                pdf_metadata,
+                native_text,
+                read,
+                &gate.refused_layer_pages,
+            ))
         }
         Ok(read) => Ok(discard_whole_read(routing, boundaries, native_text, gate, read)),
         Err(failed_run) => {
@@ -758,26 +933,29 @@ fn settle_whole_read(
 
 fn adopt_whole_read(
     routing: &mut OcrRoutingState,
+    sources: NativePageSources<'_>,
     pdf_metadata: &crate::pdf::metadata::PdfExtractionMetadata,
     native_text: String,
-    read: WholePageOcrOutput,
+    read: WholePageOcr,
+    refused_layer_pages: &[u32],
 ) -> (String, ExtractionMethod) {
-    let (
-        ocr_text,
-        ocr_tbls,
-        ocr_elems,
-        ocr_doc,
+    let WholePageOcr {
+        text: mut ocr_text,
+        tables: ocr_tbls,
+        elements: ocr_elems,
+        document: mut ocr_doc,
         llm_usage,
-        ocr_pts,
-        ocr_rstrs,
+        page_texts: ocr_pts,
+        page_rasters: ocr_rstrs,
         formulas,
-        preprocessing,
-        page_ocr_confidence,
-        gate_audit,
+        preprocessing_by_page: preprocessing,
+        confidence_by_page: page_ocr_confidence,
+        layout_gate_audit: gate_audit,
         layout_warning,
-        layout_glyph_drop_warnings,
+        layout_render_warnings: layout_glyph_drop_warnings,
         discarded_visible_native_page,
-    ) = read;
+    } = read;
+    routing.llm_usage.extend(llm_usage);
     if let Some(warning) = layout_warning {
         crate::core::diagnostics::push_warning_deduped(&mut routing.fallback_warnings, warning);
     }
@@ -785,25 +963,25 @@ fn adopt_whole_read(
         crate::core::diagnostics::push_warning_deduped(&mut routing.fallback_warnings, warning);
     }
     // A blank OCR read replaces nothing: keeping the native page text matches the mixed
-    // route's blank-page rejection and the forced route's restore of discarded reads. ~keep
+    // route's blank-page rejection and the forced route's restore of discarded reads. Page
+    // rasters carry no text, so they do not make a read any less blank. ~keep
     let ocr_read_is_blank = !ocr_pts.is_empty()
         && ocr_pts.iter().all(|text| text.trim().is_empty())
         && ocr_tbls.is_empty()
         && ocr_elems.is_empty()
-        && formulas.is_empty()
-        && ocr_rstrs.is_none();
+        && formulas.is_empty();
+    // A check that is switched off flags no page.
+    let specific = &pdf_metadata.pdf_specific;
+    let untrusted_pages: Vec<u32> = [&specific.fabricated_text_pages, &specific.implausible_text_pages]
+        .into_iter()
+        .flatten()
+        .flatten()
+        .chain(refused_layer_pages)
+        .copied()
+        .collect();
     let preserve_native_after_discard = (discarded_visible_native_page || ocr_read_is_blank)
         && !super::native_text_holds_no_content(&native_text)
-        && pdf_metadata
-            .pdf_specific
-            .fabricated_text_pages
-            .as_ref()
-            .is_some_and(Vec::is_empty)
-        && pdf_metadata
-            .pdf_specific
-            .implausible_text_pages
-            .as_ref()
-            .is_some_and(Vec::is_empty);
+        && untrusted_pages.is_empty();
     if preserve_native_after_discard {
         if let Some(warning) = unmapped_glyphs::unrecovered_page_glyph_warning(
             1,
@@ -816,13 +994,22 @@ fn adopt_whole_read(
             .unwrap_or_default();
         crate::core::diagnostics::dedup_extend_warnings(&mut routing.fallback_warnings, warnings);
         routing.page_failures.extend(failures);
+        routing.page_rasters = ocr_rstrs;
         (native_text, ExtractionMethod::Native)
     } else {
+        restore_discarded_pages(
+            sources,
+            &untrusted_pages,
+            routing,
+            &native_text,
+            &mut ocr_text,
+            &mut ocr_doc,
+            &ocr_pts,
+        );
         routing.layout_gate_audit = gate_audit;
         routing.tables = ocr_tbls;
         routing.elements = ocr_elems;
         routing.internal_doc = ocr_doc;
-        routing.llm_usage = llm_usage;
         routing.page_texts = Some(ocr_pts);
         routing.page_rasters = ocr_rstrs;
         routing.formulas = formulas;
@@ -837,15 +1024,20 @@ fn discard_whole_read(
     boundaries: Option<&[crate::types::PageBoundary]>,
     native_text: String,
     gate: &AutoGate,
-    read: WholePageOcrOutput,
+    read: WholePageOcr,
 ) -> (String, ExtractionMethod) {
-    let (_, _, _, ocr_doc, _, _, _, _, _, _, _, _, _, _) = read;
+    let WholePageOcr {
+        document: ocr_doc,
+        llm_usage,
+        ..
+    } = read;
+    routing.llm_usage.extend(llm_usage);
     let (warnings, failures) = ocr_doc
         .map(|doc| (doc.processing_warnings, doc.ocr_page_failures))
         .unwrap_or_default();
     // The discarded read's text is not in the result: its failures were not
-    // recovered by it, and layout inputs and llm_usage go with it, as in the
-    // sibling arms.
+    // recovered by it, and layout inputs go with it, as in the sibling arms.
+    // Its requests were billed, so their usage stays.
     crate::core::diagnostics::dedup_extend_warnings(
         &mut routing.fallback_warnings,
         warnings
@@ -911,6 +1103,25 @@ async fn run_targeted_pages_ocr(
         .fabricated_text_pages
         .as_deref()
         .unwrap_or(&[]);
+    #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+    let has_native_layout = route.layout.images.is_some() && route.layout.detections.is_some();
+    #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+    let native_prepared_layout = if has_native_layout {
+        route
+            .layout
+            .images
+            .as_deref()
+            .zip(route.layout.detections.as_deref())
+            .and_then(|(images, detections)| ocr::prepare_layout_inputs_for_pages(images, detections, pages))
+    } else {
+        None
+    };
+    #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+    let prepared_layout_inputs = if has_native_layout {
+        native_prepared_layout.as_ref()
+    } else {
+        route.probe_layout_inputs.as_ref()
+    };
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let selected_run = ocr::extract_mixed_ocr_native_with_probe_reads(
         native_text,
@@ -919,11 +1130,14 @@ async fn run_targeted_pages_ocr(
         content,
         config,
         layout_pages,
+        #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+        prepared_layout_inputs,
         (
             ocr::NativeKeptPages {
                 preserve_native: outlined_ocr_pages,
                 native_script: &gate.native_script_pages,
                 band_kept,
+                refused_layer: &gate.refused_layer_pages,
             },
             gate.probe_reads.clone(),
         ),
@@ -941,13 +1155,14 @@ async fn run_targeted_pages_ocr(
             preserve_native: outlined_ocr_pages,
             native_script: &gate.native_script_pages,
             band_kept,
+            refused_layer: &gate.refused_layer_pages,
         },
     )
     .await;
     selected_run
 }
 
-fn selected_pages_failed(
+pub(super) fn selected_pages_failed(
     routing: &mut OcrRoutingState,
     native_text: String,
     bounds: &[crate::types::PageBoundary],
@@ -988,13 +1203,13 @@ fn selected_pages_without_boundaries(
         "Targeted OCR requested but no page boundaries available; using native text"
     );
     if failed_ocr_fallback_is_total_loss(&native_text) {
-        return Err(crate::XbergError::Plugin {
-            message: format!(
+        return Err(crate::XbergError::inference(
+            "ocr",
+            format!(
                 "Targeted OCR was required for pages {pages:?} but no page boundaries \
                                      were available, and no native text could be recovered"
             ),
-            plugin_name: "ocr".to_string(),
-        });
+        ));
     }
     routing.fallback_warnings.push(crate::types::ProcessingWarning {
         source: std::borrow::Cow::Borrowed("ocr"),
@@ -1007,13 +1222,24 @@ fn selected_pages_without_boundaries(
     Ok((native_text, ExtractionMethod::Native))
 }
 
+#[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+fn hidden_layer_probe_layout<'a>(route: &'a OcrRouteInputs<'_>) -> ocr::HiddenLayerProbeLayout<'a> {
+    let images = route.layout.images.as_deref();
+    let detections = route.layout.detections.as_deref();
+    ocr::HiddenLayerProbeLayout {
+        images: images.filter(|_| detections.is_some()),
+        detections,
+        pages: route.layout_pages,
+    }
+}
+
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 async fn probe_hidden_layers(
     route: &OcrRouteInputs<'_>,
-    routing: &mut OcrRoutingState,
-    native_text: String,
+    native_text: &str,
     judged: &[u32],
-) -> Result<(String, ExtractionMethod)> {
+    already_read: &[u32],
+) -> Result<HiddenLayerReads> {
     let (content, config, pdf_metadata, boundaries) =
         (route.content, route.config, route.pdf_metadata, route.boundaries);
     let scanned: Vec<u32> = pdf_metadata
@@ -1023,19 +1249,22 @@ async fn probe_hidden_layers(
         .unwrap_or(&[])
         .iter()
         .copied()
-        .filter(|page| !judged.contains(page))
+        .filter(|page| !judged.contains(page) && !already_read.contains(page))
         .collect();
-    let probe =
-        ocr::probe_incomplete_hidden_layers(&native_text, boundaries.unwrap_or(&[]), &scanned, content, config).await?;
-    Ok(if let Some(mixed_run) = probe {
-        let (text, reads) = HiddenLayerReads::from_run(mixed_run);
-        let replacements = reads.adopt(routing);
-        let method = extraction_method_after_mixed_ocr(&replacements);
-        routing.results_map = Some(replacements);
-        (text, method)
-    } else {
-        (native_text, ExtractionMethod::Native)
-    })
+    let probe = ocr::probe_incomplete_hidden_layers(
+        native_text,
+        boundaries.unwrap_or(&[]),
+        &scanned,
+        content,
+        config,
+        #[cfg(feature = "layout-detection")]
+        hidden_layer_probe_layout(route),
+    )
+    .await?;
+    let Some(mixed_run) = probe else {
+        return Ok(HiddenLayerReads::default());
+    };
+    Ok(HiddenLayerReads::from_run(mixed_run).1)
 }
 
 /// What a run of the hidden-layer probe put in place of the layers it replaced, kept apart from the routing
@@ -1044,6 +1273,7 @@ async fn probe_hidden_layers(
 #[derive(Default)]
 struct HiddenLayerReads {
     pages: ahash::AHashMap<u32, String>,
+    structured_pages: ahash::AHashMap<u32, crate::types::internal::InternalDocument>,
     preprocessing: ahash::AHashMap<u32, crate::types::ImagePreprocessingMetadata>,
     confidence: ahash::AHashMap<u32, crate::types::page::PageOcrConfidence>,
     warnings: Vec<crate::types::ProcessingWarning>,
@@ -1052,11 +1282,23 @@ struct HiddenLayerReads {
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 impl HiddenLayerReads {
-    /// The probe's text and its reads. The probe publishes text only, so the tables of its read are dropped.
+    /// The probe's text and its reads. The structured page documents let the renderer replace the hidden
+    /// layer with the same paragraphs as the page content, and let Plain write a table as rows and not as
+    /// the Markdown of the transcript. ~keep
     fn from_run(run: ocr::MixedOcrRun) -> (String, Self) {
-        let (text, pages, _, _, _, _, preprocessing, confidence, warnings, page_failures) = run.output;
+        let MixedOcrPages {
+            text,
+            results_map: pages,
+            structured_pages,
+            preprocessing_by_page: preprocessing,
+            confidence_by_page: confidence,
+            warnings,
+            page_failures,
+            ..
+        } = run.pages;
         let reads = Self {
             pages,
+            structured_pages,
             preprocessing,
             confidence,
             warnings,
@@ -1065,10 +1307,31 @@ impl HiddenLayerReads {
         (text, reads)
     }
 
+    /// Merges another probe's reads into this one.
+    fn extend(&mut self, other: Self) {
+        self.pages.extend(other.pages);
+        self.structured_pages.extend(other.structured_pages);
+        self.preprocessing.extend(other.preprocessing);
+        self.confidence.extend(other.confidence);
+        self.warnings.extend(other.warnings);
+        self.page_failures.extend(other.page_failures);
+    }
+
     /// Moves the warnings, the page failures and the per-page OCR facts of the kept pages into `routing`,
     /// and returns the kept pages' reads.
     fn adopt(self, routing: &mut OcrRoutingState) -> ahash::AHashMap<u32, String> {
         let pages = self.pages;
+        let structured_pages: ahash::AHashMap<_, _> = self
+            .structured_pages
+            .into_iter()
+            .filter(|(page, _)| pages.contains_key(page))
+            .collect();
+        if !structured_pages.is_empty() {
+            routing
+                .structured_pages
+                .get_or_insert_with(Default::default)
+                .extend(structured_pages);
+        }
         routing.preprocessing_by_page.extend(
             self.preprocessing
                 .into_iter()
@@ -1101,7 +1364,8 @@ struct HiddenLayerJudgement {
 
 /// Lets the hidden-layer probe judge the pages whose text layer paints nothing before the band rule reads
 /// them. A page whose layer the probe completes or replaces leaves the margin-only list; the band rule
-/// reads the others: a font the probe cannot audit, or a layer that holds words the read lacks. A page
+/// reads the others: a font the probe cannot audit, or a layer that holds words the read lacks. A long
+/// hidden layer is judged only here, so the probe leaves it native when it does not replace it. A page
 /// that the quality gate sends to OCR is not probed: the fallback reads it. ~keep
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 async fn judge_hidden_layers_first(
@@ -1110,6 +1374,9 @@ async fn judge_hidden_layers_first(
     decision: &ocr::OcrFallbackDecision,
 ) -> Result<HiddenLayerJudgement> {
     let mut judged = std::mem::take(&mut route.outlined_ocr_pages.hidden_layer);
+    judged.extend(std::mem::take(&mut route.outlined_ocr_pages.long_hidden_layer));
+    judged.sort_unstable();
+    judged.dedup();
     judged.retain(|&page| !gate_reads_page(decision, page));
     let probe = ocr::probe_incomplete_hidden_layers(
         native_text,
@@ -1117,9 +1384,21 @@ async fn judge_hidden_layers_first(
         &judged,
         route.content,
         route.config,
+        #[cfg(feature = "layout-detection")]
+        hidden_layer_probe_layout(route),
     )
     .await?;
-    let reads = probe.map(|run| HiddenLayerReads::from_run(run).1).unwrap_or_default();
+    let reads = if let Some(run) = probe {
+        #[cfg(feature = "layout-detection")]
+        let mut run = run;
+        #[cfg(feature = "layout-detection")]
+        if let Some(inputs) = run.layout_inputs.take() {
+            route.probe_layout_inputs = Some(inputs);
+        }
+        HiddenLayerReads::from_run(run).1
+    } else {
+        HiddenLayerReads::default()
+    };
     route
         .outlined_ocr_pages
         .margin_only
@@ -1282,12 +1561,41 @@ mod outlined_pages_tests {
     }
 
     #[test]
+    fn a_covered_native_layer_page_becomes_failing_and_keeps_no_native_lines() {
+        let mut outlined = OutlinedPages {
+            covered_layer: vec![2],
+            sparse_body: vec![2],
+            margin_only: vec![2],
+            ..Default::default()
+        };
+        let mut decision = decision(vec![], false);
+        let mut native_script = vec![2];
+        apply_outlined_pages(&mut outlined, &mut decision, &mut native_script, &[], true);
+        assert_eq!(decision.failing_pages, vec![2]);
+        assert!(decision.fallback);
+        assert!(outlined.band_kept.is_empty());
+        assert!(outlined.sparse_body.is_empty());
+        assert!(native_script.is_empty());
+    }
+
+    #[test]
     fn a_misread_margin_only_page_in_a_native_script_keeps_the_script_rule() {
         let (mut outlined, mut decision) = (pages(&[], &[2]), decision(vec![2], false));
         let mut native_script = vec![2];
         apply_outlined_pages(&mut outlined, &mut decision, &mut native_script, &[2], true);
         assert!(outlined.band_kept.is_empty());
         assert_eq!(native_script, vec![2]);
+    }
+
+    #[test]
+    fn a_whole_document_failure_takes_no_page_list_from_the_symbol_layers() {
+        let mut whole = decision(Vec::new(), true);
+        flag_no_text_pages(&mut whole, &[2], Some(4));
+        assert!(whole.failing_pages.is_empty(), "{:?}", whole.failing_pages);
+
+        let mut pages = decision(vec![1], false);
+        flag_no_text_pages(&mut pages, &[2], Some(4));
+        assert_eq!(pages.failing_pages, vec![1, 2]);
     }
 
     #[test]
@@ -1364,6 +1672,7 @@ mod held_inputs_tests {
             path: None,
             layout_pages: None,
             pdf_metadata: &metadata,
+            tables: &[],
             boundaries: None,
             page_contents: None,
             has_pre_rendered_doc: false,
@@ -1376,11 +1685,14 @@ mod held_inputs_tests {
                 degraded_pages: &[],
                 native_only: &mut native_only,
             },
+            #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+            probe_layout_inputs: None,
         };
         let gate = AutoGate {
             failing_pages: Vec::new(),
             fallback: false,
             native_script_pages,
+            refused_layer_pages: Vec::new(),
             total_chars: 0,
             alnum_ws_chars: 0,
             alnum_ws_ratio: 0.0,
@@ -1400,6 +1712,153 @@ mod held_inputs_tests {
     #[test]
     fn the_automatic_route_holds_nothing_when_no_page_keeps_native_text() {
         assert_eq!(held_provider(Vec::new()), None);
+    }
+}
+
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[path = "native_auto_route/usage_tests.rs"]
+mod usage_tests;
+
+#[cfg(test)]
+mod no_text_pages_tests {
+    use super::*;
+
+    const SYMBOLS: &str = "? ?? ??? ???? ????? ?????? ??????? ???????? ????????? ??????????";
+
+    fn pages_of(layers: &[&str]) -> (String, Vec<crate::types::PageBoundary>) {
+        let mut text = String::new();
+        let boundaries = (1..)
+            .zip(layers)
+            .map(|(page_number, layer)| {
+                let byte_start = text.len();
+                text.push_str(layer);
+                crate::types::PageBoundary {
+                    byte_start,
+                    byte_end: text.len(),
+                    page_number,
+                }
+            })
+            .collect();
+        (text, boundaries)
+    }
+
+    /// Words of the given lengths, every letter turned into `glyph`.
+    fn words_of(glyph: char, lengths: impl IntoIterator<Item = usize>) -> String {
+        let words: Vec<String> = lengths
+            .into_iter()
+            .map(|length| String::from(glyph).repeat(length))
+            .collect();
+        words.join(" ")
+    }
+
+    #[test]
+    fn a_layer_of_one_symbol_in_words_holds_no_text() {
+        assert!(layer_holds_no_text(SYMBOLS));
+        assert!(layer_holds_no_text(&format!("A {SYMBOLS}")), "one stray letter");
+        assert!(
+            !layer_holds_no_text(&format!("Page 12 and 345678 {SYMBOLS}")),
+            "a label among symbols"
+        );
+        assert!(!layer_holds_no_text(""), "an empty layer");
+        assert!(!layer_holds_no_text(" \n\t "), "a blank layer");
+        assert!(!layer_holds_no_text("abcdefghi#"), "ordinary text");
+    }
+
+    #[test]
+    fn one_symbol_must_be_nine_tenths_of_the_symbols() {
+        let words = words_of('?', 1..=12);
+        assert!(layer_holds_no_text(&format!("{words} !@%^&*")), "78 of 84");
+        assert!(!layer_holds_no_text(&format!("{words} !@%^&*+~#")), "78 of 87");
+    }
+
+    #[test]
+    fn the_symbol_tokens_must_have_eight_lengths() {
+        let seven = words_of('?', 1..=7);
+        assert!(!layer_holds_no_text(&format!("{seven} {seven} {seven}")));
+        assert!(layer_holds_no_text(&format!("{seven} ????????")));
+    }
+
+    #[test]
+    fn marks_that_are_not_words_hold_text() {
+        for (name, rows) in [
+            ("tally marks", "| || ||| |||| ||||| |||| |||\n"),
+            ("arrows", "→ → ← ↑ ↓ →→ ← → ↑\n"),
+            ("operators", "+ - = / < > += -= <= >= <>\n"),
+            (
+                "rows of number signs with a word",
+                "################ total ################\n",
+            ),
+            ("zero amounts", "$ -    $ -    ( $ - )    % -    ** $ -\n"),
+            ("number sign and colon", "# : # : # :\n"),
+            ("ditto marks and bullets", "\" \" \" • • • □ □ □ ? ?\n"),
+        ] {
+            assert!(!layer_holds_no_text(&rows.repeat(12)), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_ruled_line_does_not_count() {
+        for leader in "._-·…–—=".chars() {
+            assert!(
+                !layer_holds_no_text(&words_of(leader, 4..=20)),
+                "rules of {leader:?} in many lengths"
+            );
+            assert!(
+                layer_holds_no_text(&format!(
+                    "{} {}",
+                    words_of('?', 1..=8),
+                    String::from(leader).repeat(200)
+                )),
+                "a rule of {leader:?} under words"
+            );
+        }
+        assert!(!layer_holds_no_text("S u r n a m e"), "letter-spaced text");
+        let labelled: Vec<String> = (4..=15).map(|width| format!("{}:", "_".repeat(width))).collect();
+        assert!(
+            !layer_holds_no_text(&labelled.join("\n")),
+            "rules of many widths that end in a colon have one length without the rule"
+        );
+    }
+
+    /// The stated limit of the rule: a document that draws words or bars of many widths from one symbol is
+    /// read by OCR although its layer is correct.
+    #[test]
+    fn a_bar_chart_of_one_symbol_counts_as_a_layer_without_text() {
+        let chart: Vec<String> = [12, 25, 18, 31, 22, 40, 15, 28]
+            .iter()
+            .enumerate()
+            .map(|(row, &width)| format!("Q{row} {}", "*".repeat(width)))
+            .collect();
+        assert!(layer_holds_no_text(&chart.join("\n")));
+    }
+
+    #[test]
+    fn a_masked_document_counts_as_a_layer_without_text() {
+        assert!(layer_holds_no_text(&words_of('#', [4, 2, 7, 3, 9, 5, 1, 11, 6, 8])));
+    }
+
+    #[test]
+    fn a_symbol_page_the_scan_detector_does_not_list_is_not_selected() {
+        let (text, boundaries) = pages_of(&[SYMBOLS, SYMBOLS, "A page of ordinary words."]);
+        let config = ExtractionConfig::default();
+        assert_eq!(no_text_pages(&config, &[2, 3], Some(&boundaries), &text), vec![2]);
+        assert!(no_text_pages(&config, &[], Some(&boundaries), &text).is_empty());
+        assert!(no_text_pages(&config, &[1, 2], None, &text).is_empty());
+    }
+
+    #[test]
+    fn near_empty_fallback_false_selects_no_symbol_page() {
+        let (text, boundaries) = pages_of(&[SYMBOLS]);
+        let selected = |ocr_near_empty_fallback| {
+            let config = ExtractionConfig {
+                ocr_near_empty_fallback,
+                ..Default::default()
+            };
+            no_text_pages(&config, &[1], Some(&boundaries), &text)
+        };
+        assert_eq!(selected(None), vec![1]);
+        assert_eq!(selected(Some(true)), vec![1]);
+        assert!(selected(Some(false)).is_empty());
     }
 }
 

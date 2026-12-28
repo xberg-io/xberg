@@ -75,7 +75,7 @@ fn test_no_decompression_trace_when_images_disabled() {
     });
 
     assert!(
-        result.images.as_ref().is_none_or(|v| v.is_empty()),
+        result.images.is_empty(),
         "images must be absent when extract_images=false"
     );
 
@@ -133,13 +133,11 @@ fn test_ocr_inline_images_enters_decompression_path() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let result = rt.block_on(extract_uri_document(&path, None, &config)).unwrap();
 
-    let images = result.images.as_ref().expect(
-        "result.images must be Some when ocr_inline_images=true, \
-         even if extract_images=false — the extraction branch must be entered",
-    );
+    let images = &result.images;
     assert!(
         !images.is_empty(),
         "embedded_images_tables.pdf has embedded images; result.images must be non-empty \
+         even if extract_images=false, \
          when ocr_inline_images=true forces entry into the decompression branch"
     );
 }
@@ -161,8 +159,7 @@ fn test_include_page_rasters_produces_rasters_on_force_ocr_pdf() {
     use xberg::types::ImageKind;
 
     let path = test_documents_dir().join("pdf/fake_memo.pdf");
-    if !path.exists() {
-        eprintln!("SKIP: test_documents/pdf/fake_memo.pdf not present");
+    if crate::helpers::skip_if_missing("pdf/fake_memo.pdf") {
         return;
     }
 
@@ -183,10 +180,7 @@ fn test_include_page_rasters_produces_rasters_on_force_ocr_pdf() {
 
     let result = extract_uri_document_blocking(&path, None, &config).expect("force_ocr extraction must succeed");
 
-    let images = result
-        .images
-        .as_ref()
-        .expect("images must be Some when include_page_rasters=true");
+    let images = &result.images;
 
     let rasters: Vec<_> = images
         .iter()
@@ -251,8 +245,7 @@ fn test_include_page_rasters_false_does_not_capture_rasters() {
     use xberg::types::ImageKind;
 
     let path = test_documents_dir().join("pdf/fake_memo.pdf");
-    if !path.exists() {
-        eprintln!("SKIP: test_documents/pdf/fake_memo.pdf not present");
+    if crate::helpers::skip_if_missing("pdf/fake_memo.pdf") {
         return;
     }
 
@@ -275,13 +268,9 @@ fn test_include_page_rasters_false_does_not_capture_rasters() {
 
     let raster_count = result
         .images
-        .as_ref()
-        .map(|imgs| {
-            imgs.iter()
-                .filter(|i| i.image_kind == Some(ImageKind::PageRaster))
-                .count()
-        })
-        .unwrap_or(0);
+        .iter()
+        .filter(|i| i.image_kind == Some(ImageKind::PageRaster))
+        .count();
 
     assert_eq!(
         raster_count, 0,
@@ -303,8 +292,7 @@ fn test_include_page_rasters_on_force_ocr_pages_path() {
     use xberg::types::ImageKind;
 
     let path = test_documents_dir().join("pdf/fake_memo.pdf");
-    if !path.exists() {
-        eprintln!("SKIP: test_documents/pdf/fake_memo.pdf not present");
+    if crate::helpers::skip_if_missing("pdf/fake_memo.pdf") {
         return;
     }
 
@@ -325,10 +313,7 @@ fn test_include_page_rasters_on_force_ocr_pages_path() {
 
     let result = extract_uri_document_blocking(&path, None, &config).expect("force_ocr_pages extraction must succeed");
 
-    let images = result
-        .images
-        .as_ref()
-        .expect("images must be Some when include_page_rasters=true");
+    let images = &result.images;
 
     let rasters: Vec<_> = images
         .iter()
@@ -377,8 +362,7 @@ fn test_include_page_rasters_no_warning_on_out_of_range_pages() {
     use xberg::core::config::{ImageExtractionConfig, OcrConfig};
 
     let path = test_documents_dir().join("pdf/fake_memo.pdf");
-    if !path.exists() {
-        eprintln!("SKIP: test_documents/pdf/fake_memo.pdf not present");
+    if crate::helpers::skip_if_missing("pdf/fake_memo.pdf") {
         return;
     }
 
@@ -438,8 +422,7 @@ fn test_include_page_rasters_emits_warning_on_document_level_ocr_bypass() {
     use xberg::types::ExtractedDocument;
 
     let pdf_path = test_documents_dir().join("pdf/fake_memo.pdf");
-    if !pdf_path.exists() {
-        eprintln!("SKIP: test_documents/pdf/fake_memo.pdf not present");
+    if crate::helpers::skip_if_missing("pdf/fake_memo.pdf") {
         return;
     }
 
@@ -542,8 +525,7 @@ fn test_regression_1077_raw_pdf_images_re_encoded_as_png() {
     use xberg::core::config::ImageExtractionConfig;
 
     let path = test_documents_dir().join("user_reports/mp_axmp_rec_en.pdf");
-    if !path.exists() {
-        eprintln!("SKIP: user_reports/mp_axmp_rec_en.pdf not present");
+    if crate::helpers::skip_if_missing("user_reports/mp_axmp_rec_en.pdf") {
         return;
     }
 
@@ -560,10 +542,7 @@ fn test_regression_1077_raw_pdf_images_re_encoded_as_png() {
         .block_on(extract_uri_document(&path, None, &config))
         .expect("extraction of mp_axmp_rec_en.pdf must succeed without probe errors");
 
-    let images = result
-        .images
-        .as_ref()
-        .expect("images must be Some when extract_images=true");
+    let images = &result.images;
 
     assert!(
         !images.is_empty(),
@@ -615,13 +594,11 @@ fn test_chunk_image_indices_empty_when_images_disabled() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let result = rt.block_on(extract_uri_document(&path, None, &config)).unwrap();
 
-    if let Some(chunks) = result.chunks.as_ref() {
-        for chunk in chunks {
-            assert!(
-                chunk.metadata.image_indices.is_empty(),
-                "chunk must have no image_indices when extract_images=false"
-            );
-        }
+    for chunk in &result.chunks {
+        assert!(
+            chunk.metadata.image_indices.is_empty(),
+            "chunk must have no image_indices when extract_images=false"
+        );
     }
 }
 
@@ -703,24 +680,22 @@ fn test_ocr_only_config_returns_no_images() {
     let result = extract_uri_document_blocking(&path, None, &config).expect("extraction must succeed");
 
     assert!(
-        result.images.as_ref().map(|v| v.is_empty()).unwrap_or(true),
+        result.images.is_empty(),
         "ocr-only config (images: None) must not retain embedded image bytes; got {} image(s)",
-        result.images.as_ref().map(|v| v.len()).unwrap_or(0)
+        result.images.len()
     );
     assert_eq!(
         result.counts.images, 1,
         "DocumentCounts::images is documented as always populated, so dropping the bytes must not zero it"
     );
 
-    if let Some(pages) = result.pages.as_ref() {
-        for page in pages {
-            assert!(
-                page.image_indices.is_empty(),
-                "page {} image_indices must be empty once images are dropped, got {:?}",
-                page.page_number,
-                page.image_indices
-            );
-        }
+    for page in &result.pages {
+        assert!(
+            page.image_indices.is_empty(),
+            "page {} image_indices must be empty once images are dropped, got {:?}",
+            page.page_number,
+            page.image_indices
+        );
     }
 
     assert!(
@@ -806,7 +781,7 @@ fn images_after_embedded_image_ocr(pdf_extract_images: bool, backend_name: &'sta
 
     let result = extract_uri_document_blocking(&path, None, &config).expect("extraction must succeed");
 
-    result.images.as_ref().map(Vec::len)
+    Some(result.images.len()).filter(|&count| count > 0)
 }
 
 /// GH#4348: `pdf_options.extract_images` asks for the images in the result, so running OCR on
@@ -910,10 +885,10 @@ fn test_ocr_only_config_with_placeholders_preserves_ocr_text() {
     let result = extract_uri_document_blocking(&path, None, &config).expect("extraction must succeed");
 
     assert!(
-        result.images.as_ref().map(|v| v.is_empty()).unwrap_or(true),
+        result.images.is_empty(),
         "extract_images=false must not retain embedded image bytes even though OCR ran; \
          got {} image(s)",
-        result.images.as_ref().map(|v| v.len()).unwrap_or(0)
+        result.images.len()
     );
     assert!(
         result.content.contains(SENTINEL_OCR_TEXT),

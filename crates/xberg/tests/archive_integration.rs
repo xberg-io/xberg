@@ -8,7 +8,7 @@
 
 use std::io::{Cursor, Write};
 use tar::Builder as TarBuilder;
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 use zip::write::{FileOptions, ZipWriter};
 
 mod helpers;
@@ -17,7 +17,10 @@ use helpers::{extract_bytes_document, extract_bytes_document_blocking};
 /// Test basic ZIP extraction with single file.
 #[tokio::test]
 async fn test_zip_basic_extraction() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let zip_bytes = create_simple_zip();
 
@@ -26,8 +29,11 @@ async fn test_zip_basic_extraction() {
         .expect("Should extract ZIP successfully");
 
     assert_eq!(result.mime_type, "application/zip");
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
     assert!(result.tables.is_empty(), "Archive should not have tables");
 
     assert!(result.content.contains("ZIP Archive"));
@@ -72,8 +78,11 @@ async fn test_zip_multiple_files() {
         .await
         .expect("Should extract multi-file ZIP");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
     assert!(result.tables.is_empty(), "Archive should not have tables");
 
     assert!(result.content.contains("file1.txt"));
@@ -124,8 +133,11 @@ async fn test_zip_nested_directories() {
         .await
         .expect("Should extract nested ZIP");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
     assert!(result.tables.is_empty(), "Archive should not have tables");
 
     assert!(result.content.contains("dir1/"));
@@ -156,7 +168,10 @@ async fn test_zip_nested_directories() {
 /// Test TAR extraction.
 #[tokio::test]
 async fn test_tar_extraction() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let tar_bytes = create_simple_tar();
 
@@ -165,8 +180,11 @@ async fn test_tar_extraction() {
         .expect("Should extract TAR successfully");
 
     assert_eq!(result.mime_type, "application/x-tar");
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
     assert!(result.tables.is_empty(), "Archive should not have tables");
 
     assert!(result.content.contains("TAR Archive"));
@@ -196,8 +214,11 @@ async fn test_tar_gz_extraction() {
         .await
         .expect("Should extract TAR");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
     assert!(result.tables.is_empty(), "Archive should not have tables");
 
     assert!(result.content.contains("TAR Archive"));
@@ -216,10 +237,10 @@ async fn test_tar_gz_extraction() {
         .expect("Should extract with alternative MIME type");
 
     assert!(
-        result2.chunks.is_none(),
+        result2.chunks.is_empty(),
         "Chunks should be None without chunking config"
     );
-    assert!(result2.detected_languages.is_none(), "Language detection not enabled");
+    assert!(result2.detected_languages.is_empty(), "Language detection not enabled");
     assert!(result2.tables.is_empty(), "Archive should not have tables");
 
     assert!(result2.content.contains("TAR Archive"));
@@ -296,8 +317,11 @@ async fn test_nested_archive() {
         .await
         .expect("Should extract nested ZIP");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
     assert!(result.tables.is_empty(), "Archive should not have tables");
 
     assert!(result.content.contains("inner.zip"));
@@ -344,8 +368,11 @@ async fn test_archive_mixed_formats() {
         .await
         .expect("Should extract mixed-format ZIP");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
     assert!(result.tables.is_empty(), "Archive should not have tables");
 
     assert!(result.content.contains("document.txt"));
@@ -436,8 +463,11 @@ async fn test_large_archive() {
         .await
         .expect("Should extract large ZIP");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
     assert!(result.tables.is_empty(), "Archive should not have tables");
 
     assert!(result.metadata.format.is_some());
@@ -489,8 +519,11 @@ async fn test_archive_with_special_characters() {
         .await
         .expect("Should extract ZIP with special characters");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
     assert!(result.tables.is_empty(), "Archive should not have tables");
 
     assert!(result.content.contains("测试文件.txt") || result.content.contains("txt"));
@@ -525,8 +558,11 @@ async fn test_empty_archive() {
         .await
         .expect("Should extract empty ZIP");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
     assert!(result.tables.is_empty(), "Archive should not have tables");
 
     assert!(result.content.contains("ZIP Archive"));
@@ -543,14 +579,20 @@ async fn test_empty_archive() {
 /// Test synchronous archive extraction.
 #[test]
 fn test_archive_extraction_sync() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let zip_bytes = create_simple_zip();
     let result = extract_bytes_document_blocking(&zip_bytes, "application/zip", &config)
         .expect("Should extract ZIP synchronously");
 
-    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
-    assert!(result.detected_languages.is_none(), "Language detection not enabled");
+    assert!(
+        result.chunks.is_empty(),
+        "Chunks should be None without chunking config"
+    );
+    assert!(result.detected_languages.is_empty(), "Language detection not enabled");
     assert!(result.tables.is_empty(), "Archive should not have tables");
 
     assert!(result.content.contains("ZIP Archive"));

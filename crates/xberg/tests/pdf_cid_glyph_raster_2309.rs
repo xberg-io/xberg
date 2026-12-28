@@ -63,10 +63,8 @@ fn assert_real_ocr_returns_the_source_words(fixtures: &[(&str, &[u8])]) {
                 }),
                 ocr: Some(OcrConfig {
                     tessdata_path: Some(tessdata.path().to_path_buf()),
-                    tesseract_config: Some(TesseractConfig {
-                        use_cache: false,
-                        ..Default::default()
-                    }),
+                    tesseract_config: Some(TesseractConfig::default()),
+                    backend_options: Some(serde_json::json!({ "use_cache": false })),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -79,7 +77,7 @@ fn assert_real_ocr_returns_the_source_words(fixtures: &[(&str, &[u8])]) {
                 );
             }
             assert_eq!(words(&result.content), expected, "{name} force_ocr={force_ocr}");
-            let pages = result.pages.as_ref().expect("requested page results");
+            let pages = &result.pages;
             assert_eq!(pages.len(), 1);
             assert_eq!(words(&pages[0].content), expected, "page {name} force_ocr={force_ocr}");
             jobs += 1;
@@ -104,7 +102,7 @@ fn should_preserve_good_tounicode_in_automatic_and_forced_ocr_with_embedded_cmap
 #[test]
 fn should_read_all_reporter_words_from_a_local_pdf_through_default_ocr() {
     const CHILD: &str = "XBERG_CID_OCR_2535_CHILD";
-    const COMPLETE: &str = "CID reporter OCR completed 2 jobs";
+    const COMPLETE: &str = "CID reporter OCR completed 3 jobs";
     let Some(fixture) = std::env::var_os(CHILD) else {
         let directory = tempfile::tempdir().unwrap();
         write_english_tessdata(directory.path());
@@ -138,27 +136,27 @@ fn should_read_all_reporter_words_from_a_local_pdf_through_default_ocr() {
     assert!(tessdata.join("eng.traineddata").is_file());
     let expected = words(&SENTENCES.repeat(5).join(" "));
     assert_eq!(expected.len(), 245);
-    for (force_ocr, json) in [
-        (false, r#"{"ocr":{"backend":"tesseract"}}"#),
-        (true, r#"{"ocr":{"backend":"tesseract"},"force_ocr":true}"#),
+    // Default OCR keeps the eligible native pages beside the OCR read (#2779) in every output format;
+    // only `force_ocr` replaces every page. ~keep
+    for (case, json, method) in [
+        ("default", r#"{"ocr":{"backend":"tesseract"}}"#, ExtractionMethod::Mixed),
+        (
+            "plain",
+            r#"{"ocr":{"backend":"tesseract"},"output_format":"plain"}"#,
+            ExtractionMethod::Mixed,
+        ),
+        (
+            "force_ocr",
+            r#"{"ocr":{"backend":"tesseract"},"force_ocr":true}"#,
+            ExtractionMethod::Ocr,
+        ),
     ] {
         let config = serde_json::from_str(json).unwrap();
         let result = helpers::extract_uri_document_blocking(&fixture, None, &config).unwrap();
         let actual = words(&result.content);
-        // Default OCR keeps the eligible native pages beside the OCR read (#2779); only force_ocr
-        // replaces every page.
-        let method = if force_ocr {
-            ExtractionMethod::Ocr
-        } else {
-            ExtractionMethod::Mixed
-        };
-        assert_eq!(
-            result.extraction_method,
-            Some(method),
-            "method with force_ocr={force_ocr}"
-        );
-        assert_eq!(actual.len(), 245, "source word count with force_ocr={force_ocr}");
-        assert_eq!(actual, expected, "ordered source words with force_ocr={force_ocr}");
+        assert_eq!(result.extraction_method, Some(method), "method of the {case} case");
+        assert_eq!(actual.len(), 245, "source word count of the {case} case");
+        assert_eq!(actual, expected, "ordered source words of the {case} case");
     }
     use std::io::Write as _;
     writeln!(std::io::stdout().lock(), "{COMPLETE}").unwrap();
@@ -213,8 +211,8 @@ fn single_page_automatic_ocr_keeps_native_text_when_type0_ink_is_missing() {
             Some(xberg::types::ExtractionMethod::Native)
         );
         assert_eq!(automatic.content, native.content);
-        assert_eq!(automatic.pages.as_ref().unwrap().len(), 1);
-        assert_eq!(automatic.pages.unwrap()[0].content, native.pages.unwrap()[0].content);
+        assert_eq!(automatic.pages.len(), 1);
+        assert_eq!(automatic.pages[0].content, native.pages[0].content);
         for word in ["budget", "building", "design"] {
             assert_eq!(
                 words(&automatic.content).iter().filter(|token| *token == word).count(),
@@ -264,10 +262,10 @@ fn mixed_automatic_ocr_of_redp5110_page_3_keeps_every_native_word() {
         )
         .unwrap();
         let automatic = helpers::extract_bytes_document_blocking(&bytes, "application/pdf", &config).unwrap();
-        let pages = automatic.pages.unwrap();
+        let pages = automatic.pages;
         assert_eq!(pages.len(), 18);
         assert_eq!(pages[2].page_number, 3);
-        let native_page = &native.pages.unwrap()[2];
+        let native_page = &native.pages[2];
         assert_eq!(
             native_page.content.split_whitespace().count(),
             native_words,

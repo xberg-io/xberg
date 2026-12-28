@@ -478,7 +478,7 @@ pub(crate) fn discover_page_spot_inks(doc: &PdfDocument, page_index: usize) -> V
     match doc.get_page_inks_deep(page_index) {
         Ok(inks) => inks,
         Err(error) => {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 page_index,
                 error_code = error.telemetry_code(),
                 error_offset = ?error.telemetry_offset(),
@@ -806,6 +806,9 @@ fn soft_light_component(c_b: f32, c_s: f32) -> f32 {
 /// The returned ordering matches the source declaration order so the
 /// caller can pair component-index N with colorant-index N.
 pub(crate) fn extract_paint_spot_inks(space: &Object, components: &[f32], doc: &PdfDocument) -> Vec<(String, f32)> {
+    let Some(_nesting) = crate::nesting::NestingGuard::enter() else {
+        return Vec::new();
+    };
     let arr = match space.as_array() {
         Some(a) => a,
         None => return Vec::new(),
@@ -865,6 +868,11 @@ pub(crate) fn extract_paint_spot_inks(space: &Object, components: &[f32], doc: &
             // (e.g. /Pattern [/Separation /PMS185 /DeviceCMYK
             // <tint>]), the recursive call handles the /Separation
             // arm and surfaces (PMS185, components[0]). ~keep
+            // The underlying space shall not be another Pattern space, and recursing into one
+            // that names itself would overflow the stack. ~keep
+            if underlying.as_array().and_then(|a| a.first()).and_then(Object::as_name) == Some("Pattern") {
+                return Vec::new();
+            }
             extract_paint_spot_inks(&underlying, components, doc)
         }
         "DeviceN" => {
@@ -1063,7 +1071,7 @@ pub(crate) fn extract_process_paint_cmyk(
     for c in proc_components {
         let name = c.as_name()?;
         let Some(idx) = name_index(name) else {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 "DeviceN /Process /Components entry {:?} is not present in /Names; \
                  source violates ISO 32000-1 §8.6.6.5 ('leading prefix' requirement). \
                  Falling through to the §10.3.5 RGB-inverse path. See \
@@ -1339,7 +1347,7 @@ fn embedded_process_profile(
         .filter(|n| *n == 4)
         .map(|n| n as u8)?;
     let parse = || {
-        let bytes = resolved_stream.decode_stream_data().ok()?;
+        let bytes = doc.decode_stream(resolved_stream).ok()?;
         crate::color::IccProfile::parse(bytes, declared_n)
     };
     match stream_obj.as_reference() {
@@ -1479,7 +1487,7 @@ pub(crate) fn initial_colour_for_space(
             // and the rasteriser will clamp downstream anyway. ~keep
             //
             // `/N` is document-declared and otherwise unbounded (`as_integer`
-            // returns an i64): `project_iccbased_to_rgb` in page_renderer.rs
+            // returns an i64): `project_iccbased_to_rgb` in function_eval.rs
             // already clamps it to `0..=255` before trusting it
             // (`n.clamp(0, 255) as u8`) rather than letting a single `/N
             // 999999999999` dictionary entry size a `Vec<f32>` allocation. ~keep
@@ -1948,6 +1956,22 @@ mod tests {
             Some("invalid_pdf")
         );
         assert!(!records[0].fields.contains_key("error"));
+    }
+
+    #[test]
+    fn extract_paint_spot_inks_stops_at_a_self_referencing_pattern_space() {
+        let pdf: Vec<u8> = b"%PDF-1.4\n\
+                             1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+                             2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n\
+                             3 0 obj\n[/Pattern 3 0 R]\nendobj\n\
+                             trailer\n<< /Size 4 /Root 1 0 R >>\n%%EOF\n"
+            .to_vec();
+        let doc = PdfDocument::from_bytes(pdf).expect("synthetic PDF parses");
+        let space = doc
+            .load_object(crate::object::ObjectRef::new(3, 0))
+            .expect("object 3 loads");
+
+        assert!(extract_paint_spot_inks(&space, &[0.5], &doc).is_empty());
     }
 
     /// Round 5 / B2: `extract_paint_spot_inks` for a Pattern colour
@@ -2454,14 +2478,13 @@ mod tests {
         Object::Dictionary(HashMap::from([("ca".to_string(), Object::Real(0.5))]))
     }
 
-    /// A document whose object 4 has an xref offset past the end of the file, so loading it
-    /// fails. Returns the document and a reference to that object, which the shared parser refuses.
+    /// A document whose object 4 has an xref offset past the end of the file and no header in the
+    /// body, so loading it fails. Returns the document and a reference to that object, which the shared parser refuses.
     fn doc_with_unreadable_state() -> (PdfDocument, Object) {
         let objects = [
             "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
             "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
             "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> >>\nendobj\n",
-            "4 0 obj\n<< /Type /ExtGState /ca 0.5 >>\nendobj\n",
         ];
         let mut buf = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();

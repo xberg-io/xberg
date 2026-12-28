@@ -203,7 +203,7 @@ fn split_columns_at_y_gaps(spans: &[TextSpan], column_indices: &[Vec<usize>]) ->
             continue;
         }
         let mut sorted = column.clone();
-        sorted.sort_by(|&a, &b| crate::utils::safe_float_cmp(spans[b].bbox.y, spans[a].bbox.y));
+        sorted.sort_by(|&a, &b| crate::utils::safe_float_cmp(spans[b].reading_order_y(), spans[a].reading_order_y()));
 
         if sorted.len() == 1 {
             sub_groups.push(sorted);
@@ -212,7 +212,7 @@ fn split_columns_at_y_gaps(spans: &[TextSpan], column_indices: &[Vec<usize>]) ->
 
         let mut gaps: Vec<f32> = Vec::new();
         for i in 1..sorted.len() {
-            let gap = spans[sorted[i - 1]].bbox.y - spans[sorted[i]].bbox.y;
+            let gap = spans[sorted[i - 1]].reading_order_y() - spans[sorted[i]].reading_order_y();
             if gap > 0.0 {
                 gaps.push(gap);
             }
@@ -227,7 +227,7 @@ fn split_columns_at_y_gaps(spans: &[TextSpan], column_indices: &[Vec<usize>]) ->
 
         let mut current_sub = vec![sorted[0]];
         for i in 1..sorted.len() {
-            let gap = spans[sorted[i - 1]].bbox.y - spans[sorted[i]].bbox.y;
+            let gap = spans[sorted[i - 1]].reading_order_y() - spans[sorted[i]].reading_order_y();
             if gap > threshold {
                 sub_groups.push(current_sub);
                 current_sub = vec![sorted[i]];
@@ -253,7 +253,13 @@ impl ReadingOrderStrategy for GeometricStrategy {
         // resolves the form-style false-column-detection bug. ~keep
         if !is_likely_columnar(&spans) {
             let mut indexed: Vec<(usize, TextSpan)> = spans.into_iter().enumerate().collect();
-            indexed.sort_by(|(_, a), (_, b)| crate::utils::row_aware_span_cmp(a.bbox.y, a.bbox.x, b.bbox.y, b.bbox.x));
+            crate::layout::column_tail::sort_by_reading_order(
+                &mut indexed,
+                |(_, span)| span.reading_order_y(),
+                |(_, span)| span.bbox.x,
+                |(_, span)| span.wmode != 0,
+                |(_, span)| !span.text.trim().is_empty(),
+            );
             return Ok(indexed
                 .into_iter()
                 .enumerate()

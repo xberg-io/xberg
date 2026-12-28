@@ -15,6 +15,8 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![cfg(all(feature = "structured", feature = "pdf", not(target_arch = "wasm32")))]
 
+mod helpers;
+
 use serde_json::json;
 
 use xberg::{ExtractInput, ExtractionConfig, LlmConfig, StructuredExtractionConfig, extract};
@@ -27,7 +29,7 @@ macro_rules! require_env {
         match std::env::var($var) {
             Ok(value) if !value.is_empty() => value,
             _ => {
-                eprintln!("SKIP: {} not set, skipping live test", $var);
+                helpers::require_or_skip("XBERG_REQUIRE_LLM", $var);
                 return;
             }
         }
@@ -121,10 +123,7 @@ async fn run_structured_memo(model: &str, api_key: String, strict: bool) {
         "summary must be a non-empty string, got: {structured_output}"
     );
 
-    let usage = result
-        .llm_usage
-        .as_ref()
-        .expect("structured extraction should record LLM usage");
+    let usage = result.llm_usage.as_slice();
     assert!(!usage.is_empty(), "llm_usage must be non-empty");
     assert!(
         usage.iter().any(|entry| entry.source == "structured_extraction"),

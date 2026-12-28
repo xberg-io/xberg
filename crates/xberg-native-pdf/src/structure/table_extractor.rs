@@ -17,6 +17,7 @@ use crate::geometry::Rect;
 use crate::layout::{Color, FontWeight, TextBlock, TextSpan};
 use crate::structure::types::{McidScope, StructChild, StructElem, StructType};
 use crate::text::cjk_ranges::suppress_table_cell_space;
+use std::collections::HashMap;
 
 /// A complete extracted table with rows and optional header information.
 #[derive(Debug, Clone)]
@@ -310,6 +311,75 @@ impl Table {
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
+
+    /// Whether any cell covers more than one column or row.
+    pub(crate) fn has_spans(&self) -> bool {
+        self.rows
+            .iter()
+            .flat_map(|row| &row.cells)
+            .any(|cell| cell.colspan > 1 || cell.rowspan > 1)
+    }
+
+    /// Keeps the declared spans of a tagged table only if they lay out a full rectangle, and then
+    /// counts the columns of that rectangle. Otherwise every cell covers one column and one row.
+    fn settle_spans(&mut self) {
+        if !self.has_spans() {
+            return;
+        }
+        match spanned_width(&self.rows) {
+            Some(width) => self.col_count = width,
+            None => {
+                for cell in self.rows.iter_mut().flat_map(|row| &mut row.cells) {
+                    cell.colspan = 1;
+                    cell.rowspan = 1;
+                }
+            }
+        }
+    }
+}
+
+/// The most positions a grid with spanned cells may hold. Declared spans size the grid, so they
+/// are not followed past this.
+const MAX_SPANNED_GRID_SLOTS: usize = 1 << 16;
+
+/// The column count of `rows` when their spans fill every position of a rectangle exactly once
+/// and a cell starts in every column, so the columns never outnumber the cells. A rowspan may
+/// reach past the last row.
+fn spanned_width(rows: &[TableRow]) -> Option<usize> {
+    let max_width = MAX_SPANNED_GRID_SLOTS / rows.len().max(1);
+    // For each column, the first row that the cells above leave free. ~keep
+    let mut taken_until: Vec<usize> = Vec::new();
+    let mut starts: Vec<bool> = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        let mut column = 0;
+        for cell in &row.cells {
+            while taken_until.get(column).is_some_and(|&until| until > index) {
+                column += 1;
+            }
+            let end = column.checked_add(cell.colspan as usize)?;
+            if end > max_width || (index > 0 && end > taken_until.len()) {
+                return None;
+            }
+            if end > taken_until.len() {
+                taken_until.resize(end, 0);
+                starts.resize(end, false);
+            }
+            if let Some(start) = starts.get_mut(column) {
+                *start = true;
+            }
+            for until in &mut taken_until[column..end] {
+                if *until > index {
+                    return None;
+                }
+                *until = index.saturating_add(cell.rowspan as usize);
+            }
+            column = end;
+        }
+        if taken_until.iter().any(|&until| until <= index) {
+            return None;
+        }
+    }
+    starts.iter().all(|&start| start).then_some(taken_until.len())
 }
 
 impl TableRow {
@@ -413,25 +483,109 @@ pub fn find_table_elements_all_pages(
 ) -> std::collections::HashMap<u32, Vec<StructElem>> {
     find_table_elements_all_pages_shared(struct_tree)
         .into_iter()
-        .map(|(page, elems)| (page, elems.iter().map(|e| StructElem::clone(e)).collect()))
+        .map(|(page, tables)| {
+            (
+                page,
+                tables.iter().map(|table| StructElem::clone(&table.elem)).collect(),
+            )
+        })
         .collect()
 }
+
+/// A `Table` element of the structure tree, shared by every page it has content on.
+#[derive(Debug, Clone)]
+pub(crate) struct DeclaredTable {
+    /// The `Table` element.
+    pub(crate) elem: std::sync::Arc<StructElem>,
+    /// The longest row of this table on any page. LibreOffice Calc starts a new `Table` on each
+    /// page of a sheet, so for Calc this is the longest row of the sheet.
+    pub(crate) longest_row: Option<std::sync::Arc<LongestRow>>,
+}
+
+/// The first row with the most `TH` and `TD` children in a declared table or a Calc sheet.
+#[derive(Debug)]
+pub(crate) struct LongestRow {
+    /// Its number of cells.
+    pub(crate) cells: usize,
+    /// The `Table` element that holds it.
+    pub(crate) table: std::sync::Arc<StructElem>,
+    /// The first page the row has content on.
+    pub(crate) page: Option<u32>,
+    /// Whether any of its cells covers more than one column or row.
+    pub(crate) spanned: bool,
+    /// The horizontal extent of each of its cells, read once when a shorter row needs it.
+    pub(crate) columns: std::sync::OnceLock<Option<Vec<(f32, f32)>>>,
+}
+
+/// The declared tables with content on each page, in the order of the structure tree.
+pub(crate) type DeclaredTablesByPage = std::collections::HashMap<u32, Vec<DeclaredTable>>;
 
 /// Like [`find_table_elements_all_pages`], but each `Table` subtree is copied
 /// once and shared by every page bucket it appears in.
 pub(crate) fn find_table_elements_all_pages_shared(
     struct_tree: &crate::structure::types::StructTreeRoot,
-) -> std::collections::HashMap<u32, Vec<std::sync::Arc<StructElem>>> {
+) -> DeclaredTablesByPage {
     let mut by_page = std::collections::HashMap::new();
     for elem in &struct_tree.root_elements {
-        collect_table_elements_all_pages(elem, &mut by_page);
+        collect_table_elements_all_pages(elem, None, &mut by_page);
     }
     by_page
 }
 
+/// The role LibreOffice Calc gives the parent of all `Table` elements of one sheet.
+const SHEET_ROLE: &str = "Worksheet";
+
+/// The first row with the most cells at or below `elem`: its cell count, the `Table` element
+/// that holds it, and the `TR` element.
+fn find_longest_row<'a>(
+    elem: &'a StructElem,
+    table: Option<&'a StructElem>,
+) -> Option<(usize, &'a StructElem, &'a StructElem)> {
+    let table = table.or_else(|| (elem.struct_type == StructType::Table).then_some(elem));
+    let children = elem.children.iter().filter_map(|child| match child {
+        StructChild::StructElem(child) => Some(&**child),
+        _ => None,
+    });
+    if elem.struct_type == StructType::TR {
+        let cells = children
+            .filter(|cell| matches!(cell.struct_type, StructType::TH | StructType::TD))
+            .count();
+        return table.map(|table| (cells, table, elem));
+    }
+    children
+        .filter_map(|child| find_longest_row(child, table))
+        .reduce(|longest, row| if row.0 > longest.0 { row } else { longest })
+}
+
+/// The longest row at or below `elem`. `shared` is a `Table` element already copied; the row
+/// shares that copy when it is in it.
+fn longest_row(
+    elem: &StructElem,
+    shared: Option<(&StructElem, &std::sync::Arc<StructElem>)>,
+) -> Option<std::sync::Arc<LongestRow>> {
+    let (cells, table, row) = find_longest_row(elem, None)?;
+    let table = match shared {
+        Some((source, copy)) if std::ptr::eq(source, table) => std::sync::Arc::clone(copy),
+        _ => std::sync::Arc::new(table.clone()),
+    };
+    let mut pages = std::collections::BTreeSet::new();
+    collect_content_pages(row, &mut pages);
+    Some(std::sync::Arc::new(LongestRow {
+        cells,
+        table,
+        page: pages.first().copied(),
+        spanned: declared_row(row)
+            .iter()
+            .any(|&(colspan, rowspan)| colspan > 1 || rowspan > 1),
+        columns: std::sync::OnceLock::new(),
+    }))
+}
+
+/// `sheet_row` is the longest row of the Calc sheet that holds `elem`, if one does.
 fn collect_table_elements_all_pages(
     elem: &StructElem,
-    by_page: &mut std::collections::HashMap<u32, Vec<std::sync::Arc<StructElem>>>,
+    sheet_row: Option<&std::sync::Arc<LongestRow>>,
+    by_page: &mut DeclaredTablesByPage,
 ) {
     if elem.struct_type == StructType::Table {
         // Pages this table (or any descendant) has content on — the exact set
@@ -440,16 +594,25 @@ fn collect_table_elements_all_pages(
         collect_content_pages(elem, &mut pages);
         if !pages.is_empty() {
             let shared = std::sync::Arc::new(elem.clone());
+            let table = DeclaredTable {
+                longest_row: sheet_row.cloned().or_else(|| longest_row(elem, Some((elem, &shared)))),
+                elem: shared,
+            };
             for p in pages {
-                by_page.entry(p).or_default().push(std::sync::Arc::clone(&shared));
+                by_page.entry(p).or_default().push(table.clone());
             }
         }
         return; // mirror collect_table_elements: don't recurse into table children ~keep
     }
 
+    // A sheet inside a sheet keeps the outer one's row, so one table is copied once. ~keep
+    let own_sheet_row = (sheet_row.is_none() && elem.source_role.as_deref() == Some(SHEET_ROLE))
+        .then(|| longest_row(elem, None))
+        .flatten();
+    let sheet_row = own_sheet_row.as_ref().or(sheet_row);
     for child in &elem.children {
         if let StructChild::StructElem(child_elem) = child {
-            collect_table_elements_all_pages(child_elem, by_page);
+            collect_table_elements_all_pages(child_elem, sheet_row, by_page);
         }
     }
 }
@@ -622,6 +785,7 @@ pub fn extract_table_on_page(
     page: Option<u32>,
 ) -> Result<Table, Error> {
     let mut table = Table::new();
+    let blocks = McidBlocks::new(text_blocks);
 
     let has_thead = table_elem
         .children
@@ -639,17 +803,17 @@ pub fn extract_table_on_page(
                     if page.is_some_and(|p| !element_has_page_content(elem, p)) {
                         continue;
                     }
-                    let row = extract_row(elem, text_blocks, false, page)?;
+                    let row = extract_row(elem, &blocks, false, page)?;
                     table.add_row(row);
                 }
                 StructType::THead => {
-                    extract_row_group(elem, text_blocks, true, &mut table, page)?;
+                    extract_row_group(elem, &blocks, true, &mut table, page)?;
                 }
                 StructType::TBody => {
-                    extract_row_group(elem, text_blocks, false, &mut table, page)?;
+                    extract_row_group(elem, &blocks, false, &mut table, page)?;
                 }
                 StructType::TFoot => {
-                    extract_row_group(elem, text_blocks, false, &mut table, page)?;
+                    extract_row_group(elem, &blocks, false, &mut table, page)?;
                 }
                 _ => {}
             },
@@ -658,13 +822,51 @@ pub fn extract_table_on_page(
         }
     }
 
+    table.settle_spans();
     Ok(table)
+}
+
+/// One page's blocks indexed by MCID, so a cell looks only at the runs carrying its own ids.
+struct McidBlocks<'a> {
+    blocks: &'a [TextBlock],
+    by_mcid: HashMap<u32, Vec<usize>>,
+}
+
+impl<'a> McidBlocks<'a> {
+    fn new(blocks: &'a [TextBlock]) -> Self {
+        let mut by_mcid: HashMap<u32, Vec<usize>> = HashMap::new();
+        for (index, block) in blocks.iter().enumerate() {
+            if let Some(mcid) = block.mcid {
+                by_mcid.entry(mcid).or_default().push(index);
+            }
+        }
+        Self { blocks, by_mcid }
+    }
+
+    /// The blocks a cell's references name, in content-stream order.
+    fn belonging(&self, scoped: &[(McidScope, u32)]) -> Vec<&'a TextBlock> {
+        let mut mcids: Vec<u32> = scoped.iter().map(|(_, mcid)| *mcid).collect();
+        mcids.sort_unstable();
+        mcids.dedup();
+        let mut indices: Vec<usize> = mcids
+            .iter()
+            .filter_map(|mcid| self.by_mcid.get(mcid))
+            .flatten()
+            .copied()
+            .collect();
+        indices.sort_unstable();
+        indices
+            .into_iter()
+            .map(|index| &self.blocks[index])
+            .filter(|block| block_belongs(block, scoped))
+            .collect()
+    }
 }
 
 /// Extract rows from a row group (THead, TBody, TFoot).
 fn extract_row_group(
     group_elem: &StructElem,
-    text_blocks: &[TextBlock],
+    text_blocks: &McidBlocks<'_>,
     is_header: bool,
     table: &mut Table,
     page_filter: Option<u32>,
@@ -687,7 +889,7 @@ fn extract_row_group(
 /// Extract a single row (TR element).
 fn extract_row(
     tr_elem: &StructElem,
-    text_blocks: &[TextBlock],
+    text_blocks: &McidBlocks<'_>,
     force_header: bool,
     page_filter: Option<u32>,
 ) -> Result<TableRow, Error> {
@@ -717,7 +919,7 @@ fn extract_row(
 /// Extract a single cell (TH or TD element).
 fn extract_cell(
     cell_elem: &StructElem,
-    text_blocks: &[TextBlock],
+    text_blocks: &McidBlocks<'_>,
     is_header: bool,
     page_filter: Option<u32>,
 ) -> Result<TableCell, Error> {
@@ -744,7 +946,7 @@ fn extract_cell(
     // while advancing toward decreasing x. Projecting onto those axes
     // recovers reading order for upright, rotated and RTL cells alike, where
     // a fixed y-then-x sort reverses the last two. ~keep
-    let mut blocks: Vec<&TextBlock> = text_blocks.iter().filter(|b| block_belongs(b, &scoped_mcids)).collect();
+    let mut blocks = text_blocks.belonging(&scoped_mcids);
 
     let (sin, cos) = cell_rotation_degrees(&blocks).to_radians().sin_cos();
     let direction = if blocks.iter().any(|b| crate::text::bidi::looks_rtl(&b.text)) {
@@ -904,8 +1106,100 @@ fn extract_cell(
     let mut cell = TableCell::new(cell_text.trim().to_string(), is_header);
     cell.mcids = mcids;
     cell.spans = cell_spans;
+    cell.colspan = declared_span(cell_elem, "ColSpan");
+    cell.rowspan = declared_span(cell_elem, "RowSpan");
 
     Ok(cell)
+}
+
+/// The span a cell element declares under `name`; 1 when it declares none or no positive integer.
+fn declared_span(cell_elem: &StructElem, name: &str) -> u32 {
+    cell_elem
+        .attributes
+        .get(name)
+        .and_then(crate::object::Object::as_integer)
+        .and_then(|span| u32::try_from(span).ok())
+        .filter(|&span| span > 0)
+        .unwrap_or(1)
+}
+
+/// The column and row span that each cell of a `TR` element declares.
+fn declared_row(tr_elem: &StructElem) -> Vec<(u32, u32)> {
+    tr_elem
+        .children
+        .iter()
+        .filter_map(|child| match child {
+            StructChild::StructElem(cell) if matches!(cell.struct_type, StructType::TH | StructType::TD) => {
+                Some((declared_span(cell, "ColSpan"), declared_span(cell, "RowSpan")))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The declared spans of the rows that [`extract_table_from_spans_on_page`] reads from
+/// `table_elem`, in the same order.
+fn declared_rows(table_elem: &StructElem, page: Option<u32>) -> Vec<Vec<(u32, u32)>> {
+    fn elements(elem: &StructElem) -> impl Iterator<Item = &StructElem> {
+        elem.children.iter().filter_map(|child| match child {
+            StructChild::StructElem(child) => Some(&**child),
+            _ => None,
+        })
+    }
+    let mut rows = Vec::new();
+    for child in elements(table_elem) {
+        let group: Vec<&StructElem> = match child.struct_type {
+            StructType::TR => vec![child],
+            StructType::THead | StructType::TBody | StructType::TFoot => elements(child)
+                .filter(|row| row.struct_type == StructType::TR)
+                .collect(),
+            _ => continue,
+        };
+        rows.extend(
+            group
+                .into_iter()
+                .filter(|row| page.is_none_or(|page| element_has_page_content(row, page)))
+                .map(declared_row),
+        );
+    }
+    rows
+}
+
+/// Lays out rows whose spans [`Table`] dropped because no cell of the page starts in one of the
+/// columns, such as a continuation page where every row has the same double-width cell (#5103).
+/// `longest`, a row without spans, proves the column count: the spans of each row must add up
+/// to it, and no cell may cover more than one row. Returns whether the tags decide the columns:
+/// rows with identical spans stay as they are, and rows whose spans differ keep them. No memory
+/// is sized from a span value.
+pub(crate) fn follow_declared_columns(
+    table: &mut Table,
+    table_elem: &StructElem,
+    page: Option<u32>,
+    longest: &LongestRow,
+) -> bool {
+    let width = longest.cells;
+    if longest.spanned || table.has_spans() || table.rows.len().saturating_mul(width) > MAX_SPANNED_GRID_SLOTS {
+        return false;
+    }
+    let rows = declared_rows(table_elem, page);
+    let fills_width =
+        |row: &Vec<(u32, u32)>| row.iter().map(|&(colspan, _)| u64::from(colspan)).sum::<u64>() == width as u64;
+    let applies = rows.len() == table.rows.len()
+        && rows.iter().flatten().any(|&(colspan, _)| colspan > 1)
+        && rows.iter().flatten().all(|&(_, rowspan)| rowspan == 1)
+        && rows.iter().all(fills_width);
+    if !applies {
+        return false;
+    }
+    if rows.windows(2).any(|pair| pair[0] != pair[1]) {
+        for (row, spans) in table.rows.iter_mut().zip(&rows) {
+            for (cell, &(colspan, _)) in row.cells.iter_mut().zip(spans) {
+                cell.colspan = colspan;
+            }
+        }
+        table.col_count = width;
+    }
+    true
 }
 
 /// Whether a numeral keeps left-to-right order inside right-to-left text —
@@ -1015,6 +1309,8 @@ fn collect_scoped_mcids(elem: &StructElem, page_filter: Option<u32>, out: &mut V
 /// common — the MCID number alone decides, so those cells keep their text
 /// instead of emptying.
 fn block_belongs(block: &TextBlock, scoped: &[(McidScope, u32)]) -> bool {
+    #[cfg(test)]
+    BLOCKS_TESTED.with(|count| count.set(count.get() + 1));
     let Some(mcid) = block.mcid else { return false };
     let named: Vec<&McidScope> = scoped.iter().filter(|(_, m)| *m == mcid).map(|(s, _)| s).collect();
     if named.is_empty() {
@@ -1034,9 +1330,47 @@ fn block_belongs(block: &TextBlock, scoped: &[(McidScope, u32)]) -> bool {
 }
 
 #[cfg(test)]
+thread_local! {
+    static BLOCKS_TESTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::structure::types::StructTreeRoot;
+
+    /// One row of cells for each entry, with the given column spans.
+    fn rows_of(spans: &[&[u32]]) -> Vec<TableRow> {
+        spans
+            .iter()
+            .map(|row| {
+                let mut built = TableRow::new(false);
+                for &span in *row {
+                    built.add_cell(TableCell::new("x".to_string(), false).with_colspan(span));
+                }
+                built
+            })
+            .collect()
+    }
+
+    #[test]
+    fn spans_are_not_followed_into_a_column_where_no_cell_starts() {
+        assert_eq!(spanned_width(&rows_of(&[&[1, 1, 1], &[1, 2]])), Some(3));
+        assert_eq!(spanned_width(&rows_of(&[&[1, 2], &[1, 2]])), None);
+        assert_eq!(spanned_width(&rows_of(&[&[1, 1000], &[1, 1000]])), None);
+    }
+
+    /// The declared row span may pass the last row, whatever its value: it is compared, never allocated.
+    #[test]
+    fn a_very_large_row_span_covers_the_rows_that_the_table_has() {
+        for span in [3, u32::MAX] {
+            let mut rows = rows_of(&[&[1, 1, 1], &[1, 1], &[1, 1]]);
+            rows[0].cells[0].rowspan = span;
+            assert_eq!(spanned_width(&rows), Some(3), "{span}");
+            rows[2] = rows_of(&[&[1, 1, 1]]).remove(0);
+            assert_eq!(spanned_width(&rows), None, "{span}: the last row is one cell too long");
+        }
+    }
 
     /// A block whose bbox carries a non-finite coordinate, which a malformed
     /// file can produce. `perp()` multiplies x by a sine that is exactly 0.0 at
@@ -1114,12 +1448,38 @@ mod tests {
 
         // The assertion is that this returns at all: with `partial_cmp(..)
         // .unwrap_or(Equal)` the NaN breaks transitivity and sort_by panics. ~keep
-        let cell = extract_cell(&cell, &blocks, false, None).expect("cell extraction");
+        let cell = extract_cell(&cell, &McidBlocks::new(&blocks), false, None).expect("cell extraction");
         assert!(
             cell.text.contains('a') && cell.text.contains('x'),
             "finite blocks must survive a non-finite sibling, got {:?}",
             cell.text
         );
+    }
+
+    /// Each cell looks at the blocks carrying its own MCIDs, not at every block on the page.
+    #[test]
+    fn a_cell_tests_only_the_blocks_of_its_marked_content() {
+        const CELLS: u32 = 200;
+        let blocks: Vec<TextBlock> = (0..CELLS)
+            .map(|i| block_at(10.0, 10_000.0 - i as f32 * 20.0, i, "x"))
+            .collect();
+        let mut table = StructElem::new(StructType::Table);
+        for i in 0..CELLS {
+            let mut cell = StructElem::new(StructType::TD);
+            cell.children.push(StructChild::MarkedContentRef {
+                mcid: i,
+                scope: McidScope::Page(0),
+                page: 0,
+            });
+            let mut row = StructElem::new(StructType::TR);
+            row.children.push(StructChild::StructElem(Box::new(cell)));
+            table.children.push(StructChild::StructElem(Box::new(row)));
+        }
+        BLOCKS_TESTED.with(|count| count.set(0));
+        let extracted = extract_table(&table, &blocks).expect("table");
+        assert_eq!(extracted.rows.len(), CELLS as usize);
+        assert_eq!(extracted.rows[7].cells[0].text, "x");
+        assert_eq!(BLOCKS_TESTED.with(|count| count.get()), CELLS as usize);
     }
 
     #[test]

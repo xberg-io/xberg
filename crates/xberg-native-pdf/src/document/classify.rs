@@ -3,7 +3,6 @@
 //! Split out of `open.rs`; the `impl` is the same inherent `impl PdfDocument`. ~keep
 
 use super::*;
-use crate::content::{Operator, TextElement};
 use crate::extractors::auto::{ImageCodecClass, PageSignals, ProducerPrior, ReasonCode};
 
 impl PdfDocument {
@@ -192,54 +191,6 @@ impl PdfDocument {
         (image_area_ratio, Self::image_codec_class(&images), images.len())
     }
 
-    fn compute_invisible_text_ratio(&self, page: usize) -> f32 {
-        let _warnings = self.warning_scope();
-        let mut invisible = 0usize;
-        let mut glyph_bytes = 0usize;
-        if let Ok(data) = self.get_page_content_shared(page)
-            && let Ok(ops) = crate::content::parse_content_stream(&data)
-        {
-            let mut rm: u8 = 0;
-            let mut stack: Vec<u8> = Vec::new();
-            for op in &ops {
-                match op {
-                    Operator::SaveState => stack.push(rm),
-                    Operator::RestoreState => {
-                        if let Some(p) = stack.pop() {
-                            rm = p;
-                        }
-                    }
-                    Operator::Tr { render } => rm = *render,
-                    Operator::Tj { text } => {
-                        glyph_bytes += text.len();
-                        if rm == 3 {
-                            invisible += text.len();
-                        }
-                    }
-                    Operator::TJ { array } => {
-                        let g: usize = array
-                            .iter()
-                            .map(|e| match e {
-                                TextElement::String(b) => b.len(),
-                                TextElement::Offset(_) => 0,
-                            })
-                            .sum();
-                        glyph_bytes += g;
-                        if rm == 3 {
-                            invisible += g;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if glyph_bytes == 0 {
-            0.0
-        } else {
-            invisible as f32 / glyph_bytes as f32
-        }
-    }
-
     fn classify_producer_prior(&self) -> ProducerPrior {
         let p = format!(
             "{} {}",
@@ -327,6 +278,8 @@ impl PdfDocument {
             page_is_empty,
         };
         let gate = crate::extractors::auto::text_quality_gate(&word_text);
+        // Each signal above falls back to an empty value, on a cancelled read too. ~keep
+        self.limits().check_interrupt()?;
         Ok((signals, gate))
     }
 
@@ -369,9 +322,8 @@ impl PdfDocument {
     ///
     /// Fails closed on an encrypted-unauthenticated document
     /// (`Error::EncryptedPdf`) — a security op must never be silently
-    /// degraded to a benign `Empty`. Any *non-security*
-    /// per-page failure degrades to `Empty` (graceful — only security
-    /// ops fail closed).
+    /// degraded to a benign `Empty`. A cancelled run ends with
+    /// `Error::Cancelled`. Any other per-page failure degrades to `Empty`.
     pub fn classify_document(&self) -> Result<crate::extractors::auto::DocumentClassification> {
         use crate::extractors::auto::{DocumentClassification, PageKind, summarise};
         let n = self.page_count()?;
@@ -380,7 +332,7 @@ impl PdfDocument {
         for p in 0..n {
             let k = match self.classify_page(p) {
                 Ok(c) => c.kind,
-                Err(e @ Error::EncryptedPdf) => return Err(e),
+                Err(e @ (Error::EncryptedPdf | Error::Cancelled)) => return Err(e),
                 Err(_) => PageKind::Empty,
             };
             if matches!(k, PageKind::Scanned | PageKind::ImageText | PageKind::Mixed) {

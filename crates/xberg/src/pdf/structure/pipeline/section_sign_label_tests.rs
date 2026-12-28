@@ -686,6 +686,7 @@ fn placed_paragraph(text: &str, lines: &[(f32, f32, f32)]) -> PdfParagraph {
                 dominant_font_size: 11.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             }
         })
         .collect();

@@ -887,6 +887,46 @@ fn test_snap_superscript_baselines_scales() {
 }
 
 #[test]
+fn test_one_huge_glyph_does_not_widen_every_script_search() {
+    const BODY_SPANS: usize = 5_000;
+    let mut extractor = TextExtractor::new();
+    let mut spans = vec![
+        snap_span("x", 100.0, 20_000.0, 30.0, 12.0, 0),
+        snap_span("2", 130.0, 20_004.0, 4.0, 6.0, 1),
+        snap_span("W", 900.0, 0.0, 30.0, 50_000.0, 2),
+    ];
+    spans.extend((0..BODY_SPANS).map(|k| snap_span("a", 50.0, k as f32 * 2.0, 6.0, 10.0, k + 3)));
+    extractor.spans = spans;
+
+    super::super::span_ordering::SNAP_CANDIDATES_EXAMINED.set(0);
+    extractor.snap_superscript_baselines();
+
+    let examined = super::super::span_ordering::SNAP_CANDIDATES_EXAMINED.get();
+    assert!(
+        examined <= 8 * BODY_SPANS,
+        "examined {examined} candidates for {BODY_SPANS} spans"
+    );
+    assert_eq!(extractor.spans[1].bbox.y, 20_000.0);
+}
+
+#[test]
+fn test_script_bases_of_different_size_classes_tie_in_y_order() {
+    use super::super::span_ordering::{SnapReach, snapped_script_bases};
+    // Both bases share the mark's offset; the first in input order wins, whichever its class. ~keep
+    for sizes in [(12.0, 40.0), (40.0, 12.0)] {
+        let snapshot = [
+            (100.0, 700.0, 30.0, sizes.0),
+            (100.0, 700.0, 30.0, sizes.1),
+            (130.0, 704.0, 4.0, 6.0),
+        ];
+        assert_eq!(
+            snapped_script_bases(&snapshot, SnapReach::EXTRACTOR)[2],
+            Some((700.0, 0))
+        );
+    }
+}
+
+#[test]
 fn test_extractor_with_merging_config() {
     let extractor = TextExtractor::new().with_merging_config(SpanMergingConfig::aggressive());
     assert_eq!(extractor.merging_config.space_threshold_em_ratio, 0.15);
@@ -960,6 +1000,23 @@ fn merged_text_with_a_slight_overlap(marked: bool) -> String {
 fn a_marked_pen_continuation_merges_with_the_raw_gap_and_an_unmarked_span_takes_the_width_fallback() {
     assert_eq!(merged_text_with_a_slight_overlap(true), "PlanArea");
     assert_eq!(merged_text_with_a_slight_overlap(false), "Plan Area");
+}
+
+#[test]
+fn should_merge_a_kerned_continuation_across_same_base_font_aliases() {
+    let mut extractor = TextExtractor::new();
+    extractor.add_font("F2".to_string(), create_test_font());
+    extractor.add_font("F3".to_string(), create_test_font());
+    let mut first = snap_span("nothing could be f", 72.024, 232.0, 224.134, 11.04, 0);
+    first.font_name = "F3".into();
+    first.mcid = Some(4);
+    let mut second = snap_span("arther from the truth", 294.17, 232.0, 120.0, 11.04, 1);
+    second.font_name = "F2".into();
+    second.mcid = Some(4);
+    extractor.spans = vec![first, second];
+    extractor.merge_adjacent_spans();
+    assert_eq!(extractor.spans.len(), 1);
+    assert_eq!(extractor.spans[0].text, "nothing could be farther from the truth");
 }
 
 #[test]

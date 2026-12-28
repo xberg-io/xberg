@@ -5,7 +5,8 @@
 	"expected_frameworks": ["xberg"],
 	"metadata": {
 		"description": "Product launch plan with phased rollout list and a success-metrics table",
-		"category": "office"
+		"category": "office",
+		"role": "eval"
 	},
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/rtf/aurora_launch_plan.txt",

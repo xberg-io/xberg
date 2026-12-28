@@ -7,7 +7,7 @@ import io.xberg.ChunkingConfig;
 
 ExtractionConfig config = ExtractionConfig.builder()
     .withChunking(ChunkingConfig.builder()
-        .withMaxCharacters(1000L)
+        .withMaxSize(1000L)
         .withOverlap(200L)
         .build())
     .build();
@@ -29,7 +29,7 @@ import java.util.Optional;
 ExtractionConfig config = ExtractionConfig.builder()
     .withChunking(ChunkingConfig.builder()
         .withChunkerType(ChunkerType.MARKDOWN)
-        .withMaxCharacters(500L)
+        .withMaxSize(500L)
         .withOverlap(50L)
         .withSizing(new ChunkSizing.Tokenizer("Xenova/gpt-4o", Optional.empty()))
         .build())

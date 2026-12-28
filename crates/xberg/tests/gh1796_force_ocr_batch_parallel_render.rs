@@ -20,12 +20,12 @@ use helpers::extract_bytes_document_blocking;
 
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
-use xberg::core::config::{ConcurrencyConfig, ExtractionConfig, OcrConfig, PageConfig};
+use xberg::core::config::{ExtractionConfig, OcrConfig, PageConfig};
 use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
 use xberg::types::{ExtractedDocument, PageContent};
 
 /// Small enough to render fast, large enough that a single OCR batch spans every page
-/// (`ConcurrencyConfig::max_threads` below is set to this count).
+/// (the process is sized to this thread count below).
 const PAGE_COUNT: usize = 6;
 /// Fixed page height (pt); each page's WIDTH varies instead, so the rendered raster's own
 /// aspect ratio uniquely identifies which page it came from.
@@ -174,6 +174,11 @@ fn pages_digest(pages: &[PageContent]) -> String {
 }
 
 fn base_config(backend_name: &str) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(PAGE_COUNT),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: backend_name.to_string(),
@@ -182,10 +187,6 @@ fn base_config(backend_name: &str) -> ExtractionConfig {
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()
-        }),
-        concurrency: Some(ConcurrencyConfig {
-            max_threads: Some(PAGE_COUNT),
-            max_concurrent_ocr: None,
         }),
         use_cache: false,
         ..Default::default()
@@ -223,14 +224,8 @@ fn force_ocr_and_force_ocr_pages_agree_on_page_content_and_order() {
         extract_bytes_document_blocking(&pdf_bytes, "application/pdf", &force_ocr_pages_config)
             .expect("force_ocr_pages extraction must succeed");
 
-    let force_ocr_pages_out = force_ocr_result
-        .pages
-        .as_ref()
-        .expect("force_ocr must produce page contents");
-    let force_ocr_pages_pages_out = force_ocr_pages_result
-        .pages
-        .as_ref()
-        .expect("force_ocr_pages must produce page contents");
+    let force_ocr_pages_out = &force_ocr_result.pages;
+    let force_ocr_pages_pages_out = &force_ocr_pages_result.pages;
 
     assert_eq!(
         force_ocr_pages_out.len(),
@@ -297,8 +292,8 @@ fn force_ocr_batch_render_output_is_stable_across_repeated_runs() {
     let second = extract_bytes_document_blocking(&pdf_bytes, "application/pdf", &config)
         .expect("second force_ocr extraction must succeed");
 
-    let first_pages = first.pages.as_ref().expect("first run must produce page contents");
-    let second_pages = second.pages.as_ref().expect("second run must produce page contents");
+    let first_pages = &first.pages;
+    let second_pages = &second.pages;
 
     assert_eq!(
         first_pages.len(),

@@ -44,20 +44,11 @@ trap 'log "ERROR: exit $? at line ${LINENO} (function: ${FUNCNAME[0]:-main}): ${
 # supply at a compatible version, so they -- and the openssl pair, which a
 # host is expected to patch on its own schedule -- stay unbundled.
 #
-# libstdc++/libgcc_s are deliberately bundled only on musl. The musl images build
-# against Alpine *edge* packages (see the --repository flags in
-# docker/Dockerfile.musl-*), so the vendored libonnxruntime.so.1 carries
-# undefined references that only edge's libstdc++ 6.0.34 defines -- notably
-# std::__format::__locale_encoding_to_utf8. Alpine 3.21/3.22 stable ship
-# 6.0.33, which does not, so treating the C++ runtime as a base library
-# shipped an artifact that cannot relocate on any stable Alpine: the Elixir
-# smoke test failed with exactly that symbol, and the Java smoke test failed
-# on the same closure the C# one loaded fine, differing only in whether the
-# base image happened to carry a new enough libstdc++. Bundling the C++
-# runtime beside the artifact under $ORIGIN is what auditwheel already does
-# for the musl Python wheel in this repo -- the one artifact of the five that
-# was unaffected. On glibc, manylinux supplies the C++ runtime and bundling the
-# runner's copy can raise the artifact's effective glibc floor. ~keep
+# libstdc++/libgcc_s are deliberately bundled only on musl. A consumer's Alpine release may ship an older
+# libstdc++ than the pinned release the musl images build on, and the vendored libonnxruntime.so.1 then has
+# undefined symbols and cannot load. Bundling the C++ runtime beside the artifact under $ORIGIN is what
+# auditwheel already does for the musl Python wheel. On glibc, manylinux supplies the C++ runtime and
+# bundling the runner's copy can raise the artifact's effective glibc floor. ~keep
 IS_MUSL=0
 if compgen -G '/lib/ld-musl-*.so.1' >/dev/null; then
   IS_MUSL=1

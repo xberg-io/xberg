@@ -43,7 +43,7 @@ fn limits(case: usize) -> SecurityLimits {
 }
 
 fn stock(case: usize, backend_options: serde_json::Value) -> Stock {
-    crate::plugins::ensure_ocr_backends_initialized();
+    crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
     let registry = crate::plugins::registry::get_ocr_backend_registry();
     let backend = registry.read().get("tesseract").unwrap();
     assert!(registry.read().is_builtin_tesseract(&backend));
@@ -75,6 +75,7 @@ async fn stock_read(
     pixels: &Arc<Vec<u8>>,
 ) -> crate::Result<ExtractedDocument> {
     let identity = ReadIdentity {
+        plugins: crate::plugins::set::default_plugin_set(),
         page: 1,
         backend: &stock.backend,
         configs: (config, config),
@@ -271,7 +272,7 @@ async fn stock_public_mixed_route_reads_the_wrong_script_page_once() {
         "{:?}",
         result.processing_warnings
     );
-    let pages = result.pages.as_ref().expect("pages were requested");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 3);
     assert_source_prose(&pages[0].content);
     for (page, words) in [(&pages[1], ["mackerel", "seawall"]), (&pages[2], ["orchard", "cider"])] {
@@ -324,19 +325,21 @@ async fn direct_mixed_route_reuses_the_contradicted_pages_probe_read() {
             &bytes::Bytes::copy_from_slice(&pdf),
             config,
             None,
+            #[cfg(feature = "layout-detection")]
+            None,
             (super::super::NativeKeptPages::default(), Some(Arc::clone(&reuse))),
         )
         .await
     };
     let probe = read(&config).await.unwrap();
-    assert_source_prose(&probe.output.1[&1]);
+    assert_source_prose(&probe.pages.results_map[&1]);
     let probe_reads = read_counter::reads(CASE);
     assert!(probe_reads > 0, "the probe must run native OCR");
     assert!(reuse.finish(&[1]), "the contradicted page must have a retained read");
     let mut final_config = config.clone();
     final_config.ocr.as_mut().unwrap().quality_thresholds = None;
     let final_read = read(&final_config).await.unwrap();
-    assert_eq!(final_read.output.1, probe.output.1);
+    assert_eq!(final_read.pages.results_map, probe.pages.results_map);
     assert_eq!(
         read_counter::reads(CASE),
         probe_reads,
@@ -394,6 +397,8 @@ async fn final_mixed_route_frees_a_retained_read_it_did_not_take() {
         (&[1], &[]),
         &bytes::Bytes::copy_from_slice(&pdf),
         &config,
+        None,
+        #[cfg(feature = "layout-detection")]
         None,
         (super::super::NativeKeptPages::default(), Some(Arc::clone(&reuse))),
     )

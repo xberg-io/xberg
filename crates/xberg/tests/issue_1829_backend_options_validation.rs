@@ -69,6 +69,7 @@ fn stage(backend: &str) -> OcrPipelineStage {
         backend: backend.to_string(),
         priority: 100,
         language: None,
+        preprocessing: None,
         tesseract_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,

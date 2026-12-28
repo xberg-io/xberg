@@ -194,7 +194,7 @@ pub(crate) fn read_truncated_xlsx_sheet<R: Read + Seek>(
             )
             .map(|grid| {
                 push_truncation_warning(name, kept_rows, kept.sheet.limit, warnings);
-                final_view::process_display_grid(name, grid)
+                final_view::process_display_grid(name, grid, warnings)
             })
         }
         XlsxSheetView::Raw => Ok(kept.finish(name, warnings)),
@@ -246,11 +246,9 @@ fn push_truncation_warning(
 }
 
 /// The formulas of a truncated sheet's kept rows, for its `formulas_<sheet>` metadata. Only the first
-/// entries are kept as text, but the origin their references are relative to is the top-left formula
-/// cell of all of them, as for a sheet read in full.
+/// entries are kept.
 #[derive(Default)]
 struct KeptFormulas {
-    origin: Option<(u32, u32)>,
     entries: Vec<((u32, u32), String)>,
 }
 
@@ -259,8 +257,6 @@ impl KeptFormulas {
         let Some(formula) = formula.filter(|formula| !formula.is_empty()) else {
             return;
         };
-        let origin = self.origin.get_or_insert(position);
-        *origin = (origin.0.min(position.0), origin.1.min(position.1));
         if self.entries.len() < MAX_METADATA_ENTRIES_PER_SHEET {
             self.entries.push((position, formula.to_owned()));
         }
@@ -272,7 +268,6 @@ impl KeptFormulas {
             self.entries
                 .iter()
                 .map(|(position, formula)| (*position, formula.as_str())),
-            self.origin?,
         )
     }
 }

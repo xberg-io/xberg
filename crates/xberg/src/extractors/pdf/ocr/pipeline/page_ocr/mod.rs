@@ -181,10 +181,10 @@ pub(super) struct PageOcrContext<'a> {
     detached_page_scales: Vec<Option<(f32, f32)>>,
     #[cfg(feature = "pdf")]
     paragraph_rasters: Vec<Option<(u32, u32)>>,
-    /// Per page, whether the backend read its text in a raster turned half a turn from the page's
-    /// (see `half_turn`).
+    /// Per page, the turn in degrees (0, 90, 180 or 270) that brings the text of its raster upright
+    /// (see `half_turn::read_turn`).
     #[cfg(feature = "pdf")]
-    half_turned_pages: Vec<bool>,
+    page_turns: Vec<u16>,
     public_ocr_pages: ahash::AHashMap<u32, crate::types::internal::InternalDocument>,
     ocr_page_heights: Vec<f32>,
     pages_text_claimed_by_tables: Vec<bool>,
@@ -207,6 +207,8 @@ pub(super) struct PageOcrContext<'a> {
     native_ink_owned: bool,
     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
     native_placed_words: std::collections::HashSet<String>,
+    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    hidden_layer_alignment: Option<f64>,
     #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
     tall_source_used: bool,
     #[cfg(feature = "pdf")]
@@ -310,6 +312,11 @@ pub(super) async fn run<'a>(
     {
         setup::PageOcrStart::DocumentLevel(output) => Ok(*output),
         setup::PageOcrStart::Pages(context) => {
+            // Held until the pages are assembled: a time limit that passes in between must still
+            // find the loop, or the pages already read are dropped. ~keep
+            #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            let _page_loop = super::document_page_loop_token(config, content, detached_page.is_some())
+                .map(crate::cancellation::CancellationToken::enter_page_loop);
             let (context, band_redrawn_rows) = context.run_batches().await?;
             context.finish(band_redrawn_rows).await
         }
@@ -321,6 +328,9 @@ pub(super) async fn run<'a>(
 pub(super) struct RenderedBatch<'a> {
     pub(super) slice: Option<std::borrow::Cow<'a, [image::DynamicImage]>>,
     pub(super) encoded: Vec<super::super::rendering::EncodedPage>,
+    /// Admits the rasters this batch rendered, until the batch is dropped.
+    #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    pub(super) _page_permits: crate::extractors::pdf::ocr::page_permits::PageHold,
 }
 
 /// What a batch's page reads produced, indexed by the page's offset within the batch.
@@ -331,6 +341,13 @@ pub(super) struct BatchReads {
     pub(super) upright_correction: Vec<(u32, u32, u32)>,
     pub(super) results: Vec<Option<crate::types::ExtractedDocument>>,
     pub(super) errors: Vec<Option<(crate::XbergError, String)>>,
+    /// Run positions of the pages whose read found no text and whose embedded images the time limit
+    /// left unread.
+    #[cfg_attr(
+        not(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32"))),
+        allow(dead_code)
+    )]
+    pub(super) unrecovered_at_limit: Vec<usize>,
     #[cfg(all(
         feature = "ocr",
         feature = "layout-detection",

@@ -1,0 +1,39 @@
+{
+  "id": "error_captioning_max_images_zero",
+  "category": "error",
+  "description": "Error when the captioning image limit is zero",
+  "docs": {
+    "topic": "error",
+    "title": "Error when the captioning image limit is zero",
+    "description": "Error when the captioning image limit is zero",
+    "side_effects": "safe"
+  },
+  "tags": [
+    "error",
+    "validation",
+    "captioning"
+  ],
+  "call": "extract",
+  "input": {
+    "kind": "bytes",
+    "bytes": [
+      81, 117, 97, 114, 116, 101, 114, 108, 121, 32, 114, 101, 112, 111, 114, 116, 46, 10
+    ],
+    "mime_type": "text/plain",
+    "filename": "report.txt"
+  },
+  "assertions": [
+    {
+      "type": "error",
+      "value": "captioning.max_images must be greater than zero"
+    }
+  ],
+  "config": {
+    "captioning": {
+      "llm": {
+        "model": "openai/gpt-4o"
+      },
+      "max_images": 0
+    }
+  }
+}

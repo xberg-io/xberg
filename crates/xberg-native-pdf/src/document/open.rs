@@ -25,8 +25,31 @@ const PAGE_ANNOTATIONS_CACHE_ENTRIES: usize = 16;
 /// gigabytes; a page that misses decodes again to the same bytes. ~keep
 pub(crate) const PAGE_CONTENT_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
 
+/// Bytes of decoded images `form_xobject_images_cache` holds. The entry bound alone let each
+/// entry keep every raster of its Form; a Form that misses decodes again (pdf_oxide #2658). ~keep
+pub(super) const FORM_IMAGES_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// What one `form_xobject_images_cache` entry keeps alive: the image records and their bytes.
+pub(super) fn form_images_bytes(images: &[crate::extractors::PdfImage]) -> usize {
+    images
+        .iter()
+        .map(|image| {
+            let buffers = image.retained_image_buffer_bytes().unwrap_or(u64::MAX);
+            size_of::<crate::extractors::PdfImage>().saturating_add(usize::try_from(buffers).unwrap_or(usize::MAX))
+        })
+        .fold(0, usize::saturating_add)
+}
+
 /// Upper bound on the filters one stream may name; real PDFs chain two or three.
 const MAX_STREAM_FILTERS: usize = 32;
+
+/// Per ISO 32000-2:2020 Section 7.6.3, object streams (/Type /ObjStm) and cross-reference streams
+/// (/Type /XRef) shall NOT be encrypted; decrypting one fails on the AES block size. The object
+/// stream reader still tries decryption when the plain bytes do not parse. ~keep
+fn is_never_encrypted_stream(stream: &Object) -> bool {
+    matches!(stream, Object::Stream { dict, .. }
+        if dict.get("Type").and_then(|t| t.as_name()).is_some_and(|name| name == "ObjStm" || name == "XRef"))
+}
 
 impl PdfDocument {
     /// Open a PDF document from in-memory bytes.
@@ -43,15 +66,41 @@ impl PdfDocument {
     ///
     /// Returns an error if the PDF data is invalid, unsupported, or cannot be parsed.
     pub fn from_bytes(data: impl Into<bytes::Bytes>) -> Result<Self> {
-        let data = data.into();
-        Self::from_shared_bytes(data)
+        Self::from_bytes_with_limits(data, ResourceLimits::default())
+    }
+
+    /// [`Self::from_bytes`] with the resource limits the document applies to every stream it
+    /// decodes, from the cross-reference streams read while opening onwards.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the PDF data is invalid, unsupported, or cannot be parsed.
+    pub fn from_bytes_with_limits(data: impl Into<bytes::Bytes>, limits: ResourceLimits) -> Result<Self> {
+        Self::from_shared_bytes(data.into(), limits)
+    }
+
+    pub(crate) fn limits(&self) -> &ResourceLimits {
+        &self.limits
+    }
+
+    /// Decode a stream object under this document's [`ResourceLimits`].
+    ///
+    /// The bytes are decoded as they are held: nothing is decrypted here, since a stream loaded
+    /// from this document is already plain.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::LimitExceeded`] when the decoded data passes a limit, and the errors of
+    /// [`Object::decode_stream_data`] otherwise.
+    pub fn decode_stream(&self, stream_obj: &Object) -> Result<Vec<u8>> {
+        stream_obj.decode_stream_data_with_limits(&self.limits)
     }
 
     #[tracing::instrument(name = "pdf.from_bytes", skip_all, fields(bytes = data.len()))]
-    fn from_shared_bytes(data: bytes::Bytes) -> Result<Self> {
+    fn from_shared_bytes(data: bytes::Bytes, limits: ResourceLimits) -> Result<Self> {
         let warning_sink = crate::extractors::warnings::WarningSink::new();
         let _warnings = warning_sink.enter();
-        match Self::open_from_bytes_inner(data, warning_sink) {
+        match Self::open_from_bytes_inner(data, warning_sink, limits) {
             Ok(document) => Ok(document),
             Err(error) => {
                 trace_open_error(&error);
@@ -110,6 +159,7 @@ impl PdfDocument {
     fn open_from_bytes_inner(
         data: bytes::Bytes,
         warning_sink: crate::extractors::warnings::WarningSink,
+        limits: ResourceLimits,
     ) -> Result<Self> {
         let mut reader = PdfReader::Memory(BufReader::new(Cursor::new(data)));
         // Parse header with lenient mode by default (handle PDFs with binary prefixes) ~keep
@@ -117,7 +167,7 @@ impl PdfDocument {
         let version = (major, minor);
 
         let (mut xref, trailer, mut xref_reconstructed, mut synthetic_objects) =
-            Self::load_initial_xref_and_trailer(&mut reader)?;
+            Self::load_initial_xref_and_trailer(&mut reader, &limits)?;
 
         if header_offset > 0 {
             Self::adjust_xref_for_header_offset(&mut reader, &mut xref, &trailer, header_offset);
@@ -128,8 +178,8 @@ impl PdfDocument {
         let (xref, trailer) = if validate_root_loadable(&mut reader, &xref, &trailer) {
             (xref, trailer)
         } else {
-            tracing::warn!(target: LOG_TARGET, "Root object not loadable after xref parse, falling back to xref reconstruction");
-            match Self::try_reconstruct_xref(&mut reader) {
+            crate::diagnostics::diag_warn!(target: LOG_TARGET, "Root object not loadable after xref parse, falling back to xref reconstruction");
+            match Self::try_reconstruct_xref(&mut reader, &limits) {
                 Ok((x, t, syn)) => {
                     xref_reconstructed = true;
                     synthetic_objects = syn;
@@ -153,6 +203,7 @@ impl PdfDocument {
             (source_bytes, version, xref, trailer),
             (header_offset, xref_reconstructed, prepopulated_scan),
             warning_sink,
+            limits,
         );
 
         // Seed any SYNTHETIC recovery objects (a Catalog / page-tree root rebuilt
@@ -166,13 +217,15 @@ impl PdfDocument {
             }
         }
 
-        document.recover_object_streams_if_reconstructed(); // GH#1774 ~keep
-
         if let Err(error) = document.ensure_encryption_initialized() {
             trace_recoverable_pdf_error("initialize_encryption", &error);
             // We continue anyway, as it might just be an unsupported security handler
             // and maybe we can still read parts of the file (or fail later) ~keep
         }
+
+        // After encryption init: the sweep caches every object it parses, and a cached object is
+        // never decrypted again. ~keep
+        document.recover_object_streams_if_reconstructed(); // GH#1774 ~keep
 
         Ok(document)
     }
@@ -199,19 +252,20 @@ impl PdfDocument {
 
     fn load_initial_xref_and_trailer<R: Read + Seek>(
         reader: &mut R,
+        limits: &ResourceLimits,
     ) -> Result<(CrossRefTable, Object, bool, Vec<(ObjectRef, Object)>)> {
         let mut xref_reconstructed = false;
         let mut synthetic_objects: Vec<(ObjectRef, Object)> = Vec::new();
 
-        let (xref, trailer) = match Self::try_open_regular(reader) {
+        let (xref, trailer) = match Self::try_open_regular(reader, limits) {
             Ok((xref, trailer)) => {
                 // Success with regular parsing
                 // However, if the xref is suspiciously small (< 5 entries), it's likely corrupted
                 // Try reconstruction to get a complete table ~keep
                 if xref.is_empty() {
-                    tracing::warn!(target: LOG_TARGET, "Regular xref parsing succeeded but table is empty, attempting reconstruction");
+                    crate::diagnostics::diag_warn!(target: LOG_TARGET, "Regular xref parsing succeeded but table is empty, attempting reconstruction");
                     xref_reconstructed = true;
-                    let (x, t, syn) = Self::try_reconstruct_xref(reader)?;
+                    let (x, t, syn) = Self::try_reconstruct_xref(reader, limits)?;
                     synthetic_objects = syn;
                     (x, t)
                 } else {
@@ -223,7 +277,7 @@ impl PdfDocument {
             }
             Err(e) => {
                 trace_xref_parse_failure(&e);
-                match Self::try_reconstruct_xref(reader) {
+                match Self::try_reconstruct_xref(reader, limits) {
                     Ok((reconstructed_xref, reconstructed_trailer, syn)) => {
                         tracing::info!(target: LOG_TARGET, "Successfully reconstructed xref table");
                         xref_reconstructed = true;
@@ -231,7 +285,7 @@ impl PdfDocument {
                         (reconstructed_xref, reconstructed_trailer)
                     }
                     Err(recon_err) => {
-                        tracing::warn!(
+                        crate::diagnostics::diag_warn!(
                             target: crate::LOG_TARGET_ROOT,
                             operation = "reconstruct_xref",
                             primary_error_code = e.telemetry_code(),
@@ -276,7 +330,7 @@ impl PdfDocument {
         if let Some(probe_ref) = probe
             && !validate_object_at_offset(reader, xref, probe_ref)
         {
-            tracing::warn!(target: LOG_TARGET,
+            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                 "Probe object {} not loadable at xref offset, adjusting all offsets by header_offset={}",
                 probe_ref.id,
                 header_offset
@@ -289,6 +343,7 @@ impl PdfDocument {
         parsed: (bytes::Bytes, (u8, u8), CrossRefTable, Object),
         recovery: (u64, bool, Option<HashMap<u32, u64>>),
         warning_sink: crate::extractors::warnings::WarningSink,
+        limits: ResourceLimits,
     ) -> Self {
         let (source_bytes, version, xref, trailer) = parsed;
         let (header_offset, xref_reconstructed, prepopulated_scan) = recovery;
@@ -300,6 +355,7 @@ impl PdfDocument {
             trailer,
             object_cache: Mutex::new(object_cache),
             object_recovery_epoch: AtomicUsize::new(0),
+            visibility_expression_overruns: Default::default(),
             corrupt_placeholders: Mutex::new(HashSet::new()),
             object_stream_cache: Mutex::new(BoundedObjectStreamCache::new(DEFAULT_OBJECT_STREAM_CACHE_MAX_BYTES)),
             object_stream_telemetry_seen: Mutex::new(BoundedRecoveryTelemetry::new(
@@ -307,7 +363,7 @@ impl PdfDocument {
             )),
             encryption_handler: Mutex::new(None),
             encrypt_dict_ref: Mutex::new(None),
-            options: ParserOptions::default(),
+            limits: limits.clone(),
             header_offset,
             font_cache: Mutex::new(BoundedEntryCache::new(512)),
             font_set_cache: Mutex::new(BoundedEntryCache::new(256)),
@@ -340,19 +396,25 @@ impl PdfDocument {
             table_elements_cache: Mutex::new(None),
             page_cache: Mutex::new(pages::PageCache::default()),
             page_cache_generation: AtomicU64::new(0),
+            authentication_generation: AtomicU64::new(0),
             page_count_cache: Mutex::new(None),
             recovered_page_refs: Mutex::new(None),
             page_tree_reports: Mutex::new(HashSet::new()),
             scanned_object_offsets: Mutex::new(prepopulated_scan),
+            scanned_generation_offsets: Default::default(),
             objstm_recovery_done: Mutex::new(false),
-            objstm_inflate_budget: crate::objstm::ObjectStreamInflateBudget::default(),
+            objstm_inflate_budget: crate::objstm::ObjectStreamInflateBudget::new(limits),
             xref_reconstructed,
             image_xobject_cache: Mutex::new(HashSet::new()),
             xobject_text_free_cache: Mutex::new(HashSet::new()),
             xobject_stream_cache: Mutex::new(HashMap::new()),
             xobject_stream_cache_bytes: AtomicUsize::new(0),
             xobject_spans_cache: Mutex::new(BoundedEntryCache::new(DEFAULT_XOBJECT_CACHE_MAX_ENTRIES)),
-            form_xobject_images_cache: Mutex::new(BoundedEntryCache::new(DEFAULT_XOBJECT_CACHE_MAX_ENTRIES)),
+            form_xobject_images_cache: Mutex::new(BoundedEntryCache::with_byte_budget(
+                DEFAULT_XOBJECT_CACHE_MAX_ENTRIES,
+                FORM_IMAGES_CACHE_MAX_BYTES,
+                |images: &Vec<crate::extractors::PdfImage>| form_images_bytes(images),
+            )),
             page_annotations_cache: Mutex::new(BoundedEntryCache::new(PAGE_ANNOTATIONS_CACHE_ENTRIES)),
             erase_regions: Mutex::new(HashMap::new()),
             page_content_cache: Mutex::new(extract_api::PageContentCache::with_byte_budget(
@@ -368,11 +430,11 @@ impl PdfDocument {
             page_limit: None,
             dropped_white_text: Mutex::new(HashMap::new()),
             small_painted_text: std::sync::OnceLock::new(),
-            search_index: Mutex::new(HashMap::new()),
             page_chars_cache: Mutex::new(BoundedEntryCache::new(PAGE_CHARS_CACHE_ENTRIES)),
             running_artifact_signatures: Mutex::new(None),
             article_threads_cache: Mutex::new(None),
             output_intent_cmyk_profile_cache: Mutex::new(None),
+            undecrypted_streams: Mutex::default(),
             separation_tint_cache: Mutex::default(),
             devicen_colour_cache: Mutex::default(),
             accumulated_warnings: Mutex::new(Vec::new()),
@@ -382,10 +444,10 @@ impl PdfDocument {
     }
 
     /// Try to open the PDF using regular xref parsing.
-    fn try_open_regular<R: Read + Seek>(reader: &mut R) -> Result<(CrossRefTable, Object)> {
+    fn try_open_regular<R: Read + Seek>(reader: &mut R, limits: &ResourceLimits) -> Result<(CrossRefTable, Object)> {
         let xref_offset = find_xref_offset(reader)?;
 
-        let xref = parse_xref(reader, xref_offset)?;
+        let xref = parse_xref_with_limits(reader, xref_offset, limits)?;
 
         let trailer = if let Some(trailer_dict) = xref.trailer() {
             Object::Dictionary(trailer_dict.clone())
@@ -403,8 +465,9 @@ impl PdfDocument {
     /// ordinary case.
     fn try_reconstruct_xref<R: Read + Seek>(
         reader: &mut R,
+        limits: &ResourceLimits,
     ) -> Result<(CrossRefTable, Object, Vec<(ObjectRef, Object)>)> {
-        crate::xref_reconstruction::reconstruct_xref(reader)
+        crate::xref_reconstruction::reconstruct_xref_with_limits(reader, limits)
     }
 
     /// Initialize encryption handler lazily if PDF is encrypted.
@@ -436,17 +499,17 @@ impl PdfDocument {
                 Some(first_id) => match first_id.as_string() {
                     Some(id_bytes) => id_bytes.to_vec(),
                     None => {
-                        tracing::warn!(target: LOG_TARGET, "Invalid /ID array entry (not a string), using empty file ID");
+                        crate::diagnostics::diag_warn!(target: LOG_TARGET, "Invalid /ID array entry (not a string), using empty file ID");
                         vec![]
                     }
                 },
                 None => {
-                    tracing::warn!(target: LOG_TARGET, "Empty /ID array, using empty file ID");
+                    crate::diagnostics::diag_warn!(target: LOG_TARGET, "Empty /ID array, using empty file ID");
                     vec![]
                 }
             },
             _ => {
-                tracing::warn!(target: LOG_TARGET, "Missing or invalid /ID entry in trailer, using empty file ID");
+                crate::diagnostics::diag_warn!(target: LOG_TARGET, "Missing or invalid /ID entry in trailer, using empty file ID");
                 vec![]
             }
         };
@@ -481,7 +544,7 @@ impl PdfDocument {
                 tracing::info!(target: LOG_TARGET, "Successfully authenticated with empty password");
             }
             Ok(false) => {
-                tracing::warn!(target: LOG_TARGET, "PDF is encrypted and requires a password");
+                crate::diagnostics::diag_warn!(target: LOG_TARGET, "PDF is encrypted and requires a password");
                 self.push_warning(
                     "PDF is encrypted and requires a password; call authenticate() before extracting text".to_string(),
                 );
@@ -514,6 +577,79 @@ impl PdfDocument {
     /// ISO 32000-1:2008, Section 7.6.2 - Streams must be decrypted BEFORE applying filters.
     pub(crate) fn decode_stream_with_encryption(&self, stream_obj: &Object, obj_ref: ObjectRef) -> Result<Vec<u8>> {
         self.decode_stream_with_encryption_and_expected_size(stream_obj, obj_ref, None, false, None)
+    }
+
+    /// Decrypts a freshly parsed stream under its own object number (ISO 32000-1 §7.6.2), as its
+    /// strings are, so every reader of a loaded object sees plain bytes. A stream that cannot be
+    /// decrypted keeps its bytes and is recorded, so [`Self::decode_stream_with_encryption`] still
+    /// reports the error.
+    pub(super) fn decrypt_loaded_stream(&self, obj_ref: ObjectRef, object: &mut Object) {
+        if !matches!(object, Object::Stream { .. }) || is_never_encrypted_stream(object) {
+            return;
+        }
+        let is_metadata_stream = matches!(object, Object::Stream { dict, .. }
+            if dict.get("Type").and_then(|t| t.as_name()) == Some("Metadata"));
+        let (authenticated, metadata_is_clear) = match self.encryption_handler.lock_or_recover().as_ref() {
+            Some(handler) => (handler.is_authenticated(), handler.metadata_is_clear()),
+            None => return,
+        };
+        // Only the catalog's metadata is left plain; page and image metadata is encrypted. ~keep
+        if is_metadata_stream && metadata_is_clear && self.is_catalog_metadata(obj_ref) {
+            self.undecrypted_streams.lock_or_recover().remove(&obj_ref);
+            return;
+        }
+        if !authenticated {
+            // Recorded, and kept across `authenticate()`: a load racing it can cache these bytes
+            // after the cache is cleared. ~keep
+            self.undecrypted_streams.lock_or_recover().insert(obj_ref);
+            return;
+        }
+        // Resolved before the handler is locked again because loading an object may lock it. ~keep
+        let crypt_names_identity = self
+            .resolve_indirect_filters(object)
+            .and_then(|direct| self.first_crypt_filter_is_identity(direct.as_ref().unwrap_or(object)));
+        match crypt_names_identity {
+            Ok(None) => {}
+            // `/Identity` data is already plain; any other crypt filter is refused at decode. ~keep
+            Ok(Some(_)) => return,
+            Err(error) => {
+                crate::error::trace_recovery("decrypt_loaded_stream", &error);
+                self.undecrypted_streams.lock_or_recover().insert(obj_ref);
+                return;
+            }
+        }
+        let Object::Stream { data, .. } = object else {
+            return;
+        };
+        let handler_ref = self.encryption_handler.lock_or_recover();
+        let Some(handler) = handler_ref.as_ref() else {
+            return;
+        };
+        match handler.decrypt_stream(data, obj_ref.id, u32::from(obj_ref.generation)) {
+            Ok(plain) => {
+                *data = plain.into();
+                self.undecrypted_streams.lock_or_recover().remove(&obj_ref);
+            }
+            Err(error) => {
+                crate::error::trace_recovery("decrypt_loaded_stream", &error);
+                self.undecrypted_streams.lock_or_recover().insert(obj_ref);
+            }
+        }
+    }
+
+    fn is_catalog_metadata(&self, obj_ref: ObjectRef) -> bool {
+        let Some(root) = self
+            .trailer
+            .as_dict()
+            .and_then(|trailer| trailer.get("Root"))
+            .and_then(Object::as_reference)
+        else {
+            return false;
+        };
+        self.load_object(root)
+            .ok()
+            .and_then(|catalog| catalog.as_dict()?.get("Metadata")?.as_reference())
+            == Some(obj_ref)
     }
 
     pub(crate) fn decode_image_stream_with_encryption(
@@ -692,6 +828,37 @@ impl PdfDocument {
         Ok(Some(resolved))
     }
 
+    /// A copy of an LZW stream with its indirect `/DecodeParms` and `/EarlyChange` resolved: the
+    /// stream decoders read direct values only, and would take late-change data for early-change.
+    /// `None` when there is nothing to resolve.
+    pub(super) fn resolve_lzw_decode_parms(&self, stream_obj: &Object) -> Option<Object> {
+        let Object::Stream { dict, data } = stream_obj else {
+            return None;
+        };
+        let filters = dict.get("Filter");
+        let has_lzw = match filters {
+            Some(Object::Name(name)) => crate::decoders::is_lzw_filter(name),
+            Some(Object::Array(filters)) => filters
+                .iter()
+                .filter_map(Object::as_name)
+                .any(crate::decoders::is_lzw_filter),
+            _ => false,
+        };
+        if !has_lzw {
+            return None;
+        }
+        let params = self
+            .resolve_form_decode_parms(dict.get("DecodeParms")?, filters)
+            .inspect_err(|error| crate::error::trace_recovery("resolve_lzw_decode_parms", error))
+            .ok()??;
+        let mut dict = dict.clone();
+        dict.insert("DecodeParms".into(), params);
+        Some(Object::Stream {
+            dict,
+            data: data.clone(),
+        })
+    }
+
     fn resolve_form_early_change(&self, params: &mut Object) -> Result<()> {
         if let Object::Dictionary(dict) = params
             && let Some(value @ Object::Reference(_)) = dict.get_mut("EarlyChange")
@@ -715,22 +882,28 @@ impl PdfDocument {
 
         let direct_filters = self.resolve_indirect_filters(stream_obj)?;
         let stream_obj = direct_filters.as_ref().unwrap_or(stream_obj);
-
-        // Per ISO 32000-2:2020 Section 7.6.3, object streams (/Type /ObjStm)
-        // and cross-reference streams (/Type /XRef) shall NOT be encrypted.
-        // Skip decryption for these stream types to avoid AES block-size errors
-        // on data that was never encrypted in the first place. ~keep
-        let is_unencrypted_stream_type = if let Object::Stream { dict, .. } = stream_obj {
-            dict.get("Type")
-                .and_then(|t| t.as_name())
-                .map(|name| name == "ObjStm" || name == "XRef")
-                .unwrap_or(false)
-        } else {
-            false
+        // The bounded Form path resolves and validates these itself. ~keep
+        let direct_parms = match byte_limit {
+            None => self.resolve_lzw_decode_parms(stream_obj),
+            Some(_) => None,
         };
+        let stream_obj = direct_parms.as_ref().unwrap_or(stream_obj);
+
+        let is_unencrypted_stream_type = is_never_encrypted_stream(stream_obj);
+
+        let is_metadata_stream = matches!(stream_obj, Object::Stream { dict, .. }
+            if dict.get("Type").and_then(|t| t.as_name()) == Some("Metadata"));
 
         let crypt_names_identity = self.first_crypt_filter_is_identity(stream_obj)?;
         let is_identity_crypt_stream = crypt_names_identity == Some(true);
+
+        let metadata_is_clear = self
+            .encryption_handler
+            .lock_or_recover()
+            .as_ref()
+            .is_some_and(|handler| handler.metadata_is_clear());
+        // Resolved before `handler_ref` is taken: loading the catalog may lock the handler. ~keep
+        let clear_catalog_metadata = is_metadata_stream && metadata_is_clear && self.is_catalog_metadata(obj_ref);
 
         let handler_ref = self.encryption_handler.lock_or_recover();
         if handler_ref.is_some() && !is_unencrypted_stream_type && crypt_names_identity == Some(false) {
@@ -738,9 +911,12 @@ impl PdfDocument {
                 "Crypt filter naming a non-Identity crypt filter".to_string(),
             ));
         }
+        // A loaded stream is already plain: decrypt here only what loading could not. ~keep
         if let Some(handler) = handler_ref.as_ref()
             && !is_unencrypted_stream_type
             && !is_identity_crypt_stream
+            && !clear_catalog_metadata
+            && (!handler.is_authenticated() || self.undecrypted_streams.lock_or_recover().contains(&obj_ref))
         {
             let decrypt_fn = |data: &[u8]| -> Result<Vec<u8>> {
                 handler.decrypt_stream(data, obj_ref.id, obj_ref.generation as u32)
@@ -752,23 +928,23 @@ impl PdfDocument {
                 expected_filter_output_size,
                 image_stream,
                 byte_limit,
+                &self.limits,
             );
         }
         drop(handler_ref);
         if image_stream {
-            stream_obj.decode_image_stream_data(expected_filter_output_size)
+            stream_obj.decode_image_stream_data(expected_filter_output_size, &self.limits)
         } else {
-            stream_obj.decode_stream_data_with_decryption_and_expected_size(None, 0, 0, None, false, byte_limit)
+            stream_obj.decode_stream_data_with_decryption_and_expected_size(
+                None,
+                0,
+                0,
+                None,
+                false,
+                byte_limit,
+                &self.limits,
+            )
         }
-    }
-
-    /// Open with custom extraction profile.
-    ///
-    /// Currently, the profile is not used at the document level but is reserved
-    /// for future integration with document-type-specific extraction settings.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn open_with_config(path: impl AsRef<Path>, _config: impl std::any::Any) -> Result<Self> {
-        Self::open(path)
     }
 
     /// Authenticate with a password to decrypt encrypted PDFs.
@@ -814,13 +990,17 @@ impl PdfDocument {
             // runs `decrypt_strings_in_object` on the uncompressed
             // string values. The `/Encrypt` dictionary is not in this
             // cache path (it is resolved independently), so clearing
-            // is always safe. ~keep
+            // is always safe. The generation moves on first, so a racing read
+            // cannot publish after the clear. ~keep
+            self.authentication_generation.fetch_add(1, Ordering::AcqRel);
             self.object_cache.lock_or_recover().clear();
             if let Some(cache) = self.painted_regions_cache.lock_or_recover().as_mut() {
                 cache.clear();
             }
             self.page_content_cache.lock_or_recover().clear();
             self.icc_cache.clear();
+            // A profile looked up before authentication was cached as absent. ~keep
+            *self.output_intent_cmyk_profile_cache.lock_or_recover() = None;
             // The page tree may decrypt to something else: drop every page read from it. The count
             // is cleared after the generation moves on, so a count read before either stored first
             // and is cleared here or fails the generation check in `cache_page_count`. ~keep
@@ -844,7 +1024,6 @@ impl PdfDocument {
             self.page_spans_cache.lock_or_recover().clear();
             self.page_chars_cache.lock_or_recover().clear();
             self.page_annotations_cache.lock_or_recover().clear();
-            self.search_index.lock_or_recover().clear();
             tracing::debug!(target: LOG_TARGET,
                 "authenticate(): object cache cleared after successful authentication \
                      to force re-decryption of any pre-auth cached objects"

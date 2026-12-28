@@ -397,7 +397,7 @@ pub fn run_captioning(plan_path: &Path, sha256: &str, images: &Path, output: &Pa
 }
 
 async fn caption(plan: CaptionPlan, images: &Path) -> Result<CaptionReport> {
-    use xberg::local_captioning::{
+    use xberg::captioning::local::{
         LocalCaptioningConfig, LocalCaptioningOptions, LocalCaptioningPrecision, LocalImageCaptioner,
     };
     require(
@@ -413,7 +413,7 @@ async fn caption(plan: CaptionPlan, images: &Path) -> Result<CaptionReport> {
                 other => return Err(format!("unsupported caption precision {other}").into()),
             };
             let config = LocalCaptioningConfig {
-                model: xberg::local_captioning::LocalCaptioningModel::staged(&candidate.id, precision)?,
+                model: xberg::captioning::local::LocalCaptioningModel::staged(&candidate.id, precision)?,
                 limits: Default::default(),
                 prompt: None,
                 cache_directory: std::env::var("XBERG_QUALIFICATION_CACHE").ok(),
@@ -531,7 +531,7 @@ impl Inventory {
     }
 
     fn classification_descriptor(&self, id: &str) -> Result<Value> {
-        use xberg::local_classification::{LocalClassificationPrecision, LocalNliModel};
+        use xberg::classification::local::{LocalClassificationPrecision, LocalNliModel};
         // The SDK owns the descriptor: the plan reuses it instead of rebuilding graph, manifest
         // and output selection by hand.
         let model = LocalNliModel::staged(id, LocalClassificationPrecision::Quantized)?;

@@ -1,6 +1,7 @@
 use super::{
     ExtractedDocument, MAX_SOURCE_PIXELS, MIN_LIGHT_SAMPLE, OcrBackend, OcrConfig, Range, Source, certified_strip_lines,
 };
+use crate::ocr_receipt::OcrReadReceipt;
 use crate::types::{OcrBoundingGeometry, OcrElementLevel};
 use std::sync::Arc;
 
@@ -23,18 +24,12 @@ fn split_row<'a>(
     ink: &'a [Range<u32>],
     result: &ExtractedDocument,
 ) -> Option<SplitRow<'a>> {
-    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
-
-    let dimensions = &result.metadata.additional;
-    if dimensions.get(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)?.as_u64()? != u64::from(source.width)
-        || dimensions.get(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)?.as_u64()? != u64::from(strip.end - strip.start)
-    {
+    if OcrReadReceipt::from_metadata(&result.metadata).processed_size != Some((source.width, strip.end - strip.start)) {
         return None;
     }
     let mut text = lines(result);
-    let mut boxes = result
-        .ocr_elements
-        .as_ref()?
+    let mut boxes = Some(result.ocr_elements.as_slice())
+        .filter(|items| !items.is_empty())?
         .iter()
         .filter(|e| e.level == OcrElementLevel::Line)
         .peekable();
@@ -162,6 +157,7 @@ pub(super) async fn reread(
     result: &ExtractedDocument,
     (backend, config): (&Arc<dyn OcrBackend>, &OcrConfig),
     cancelled: impl Fn() -> bool,
+    read_error: &std::sync::OnceLock<crate::XbergError>,
 ) -> crate::Result<Option<[ExtractedDocument; 3]>> {
     let Some(SplitRow {
         index,
@@ -214,12 +210,19 @@ pub(super) async fn reread(
             return Ok(None);
         };
         let read_config = if index == 1 { &verification } else { config };
+        if !read_config.admit_optional_read() {
+            return Ok(None);
+        }
         let read = backend.process_image_owned(bytes::Bytes::from(png), read_config).await;
         if cancelled() || matches!(read, Err(crate::XbergError::Cancelled)) {
             return Err(crate::XbergError::Cancelled);
         }
-        let Ok(read) = read else {
-            return Ok(None);
+        let read = match read {
+            Ok(read) => read,
+            Err(error) => {
+                let _ = read_error.set(error);
+                return Ok(None);
+            }
         };
         if !certified_strip_lines(&read, source.width, &rows, ink) {
             return Ok(None);
@@ -227,9 +230,9 @@ pub(super) async fn reread(
         if index < 2
             && read
                 .ocr_elements
-                .as_ref()
-                .and_then(|elements| {
-                    let line = elements.iter().find(|element| element.level == OcrElementLevel::Line)?;
+                .iter()
+                .find(|element| element.level == OcrElementLevel::Line)
+                .and_then(|line| {
                     owned_box(line, read.content.trim(), &rows, band, source.width).map(|line| line.columns)
                 })
                 .as_ref()
@@ -349,26 +352,24 @@ mod tests {
         };
         let mut result = ExtractedDocument {
             content: lines.iter().map(|line| line.0).collect::<Vec<_>>().join("\n\n"),
-            ocr_elements: Some(
-                lines
-                    .iter()
-                    .map(|&(text, left, right, top)| {
-                        crate::types::OcrElement::new(
-                            text,
-                            OcrBoundingGeometry::Rectangle {
-                                left,
-                                top,
-                                width: right - left,
-                                height: 6,
-                            },
-                            crate::types::OcrConfidence {
-                                detection: None,
-                                recognition: 0.99,
-                            },
-                        )
-                    })
-                    .collect(),
-            ),
+            ocr_elements: lines
+                .iter()
+                .map(|&(text, left, right, top)| {
+                    crate::types::OcrElement::new(
+                        text,
+                        OcrBoundingGeometry::Rectangle {
+                            left,
+                            top,
+                            width: right - left,
+                            height: 6,
+                        },
+                        crate::types::OcrConfidence {
+                            detection: None,
+                            recognition: 0.99,
+                        },
+                    )
+                })
+                .collect(),
             ..Default::default()
         };
         result
@@ -417,7 +418,8 @@ mod tests {
                 &[4..10, 32..38, 65..71],
                 &result,
                 (&backend, &config),
-                || false
+                || false,
+                &Default::default(),
             )
             .await
             .unwrap()

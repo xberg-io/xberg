@@ -284,6 +284,10 @@ impl PdfDocument {
 
     /// Resolve a destination object to a Destination enum.
     fn resolve_destination(&self, dest_obj: &Object) -> Result<Option<Destination>> {
+        // A destination, or the name it stands for, may lead back to itself. ~keep
+        let Some(_nesting) = crate::nesting::NestingGuard::enter() else {
+            return Ok(None);
+        };
         match dest_obj {
             // Named destination — a byte string (`/Dest (name)`) or a
             // name object (`/Dest /name`). Resolve via the catalog

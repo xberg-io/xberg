@@ -264,7 +264,18 @@ struct HocrLinePolicy<'a> {
     replacements: Option<&'a HashMap<[u32; 4], Vec<WordReading>>>,
     /// [`crate::table_core::word_spacing::letter_spaced_pitch`] of every word in the hOCR.
     letter_spaced_pitch: Option<f64>,
+    /// [`reads_unjudged_language`] of the whole hOCR.
+    unjudged_language: bool,
+    /// Words read from the document so far.
+    words_read: usize,
+    /// Replaces [`MAX_HOCR_WORDS`] when set.
+    word_limit: Option<usize>,
+    /// A word past the limit was left out.
+    word_limit_reached: bool,
 }
+
+/// Most words read from one hOCR document.
+const MAX_HOCR_WORDS: usize = 1_000_000;
 
 /// One word of a read: its box, its text and its confidence.
 #[derive(Debug, Clone)]
@@ -480,12 +491,7 @@ pub(crate) fn hocr_matches_all_proved_table_fragments(
 fn proved_fragment_policy(words: Vec<&HocrWord>) -> HocrLinePolicy<'static> {
     let claimed_words = words
         .into_iter()
-        .map(|word| {
-            (
-                [word.left, word.top, word.left + word.width, word.top + word.height],
-                word.text.clone(),
-            )
-        })
+        .map(|word| ([word.left, word.top, word.right(), word.bottom()], word.text.clone()))
         .collect();
     HocrLinePolicy {
         dictionary_filter: None,
@@ -509,6 +515,9 @@ fn parse_hocr_document_with_policy(
     let mut doc = InternalDocument::new("ocr");
     doc.mime_type = "application/x-hocr".to_string();
     line_policy.letter_spaced_pitch = hocr_letter_spaced_pitch(hocr_html);
+    line_policy.unjudged_language = line_policy
+        .dictionary_filter
+        .is_some_and(|filter| reads_unjudged_language(hocr_html, filter));
 
     let mut element_index: u32 = 0;
     let mut last_page: Option<u32> = None;
@@ -521,6 +530,7 @@ fn parse_hocr_document_with_policy(
     let bytes = hocr_html.as_bytes();
     let mut pos = 0;
     let mut block_extents = Vec::<HocrBlockExtent>::new();
+    let mut ends: Option<BlockEnds> = None;
 
     while pos < bytes.len() {
         let Some(tag_start) = memchr(b'<', &bytes[pos..]).map(|i| pos + i) else {
@@ -531,7 +541,11 @@ fn parse_hocr_document_with_policy(
         };
         let tag_content = &hocr_html[tag_start + 1..tag_end];
         pos = tag_end + 1;
-        block_extents.retain(|extent| tag_start < extent.end);
+        // Only the last extent is read and `tag_start` only grows, so an ended one below it can
+        // wait until it is uncovered. ~keep
+        while block_extents.last().is_some_and(|extent| extent.end <= tag_start) {
+            block_extents.pop();
+        }
 
         if tag_content.starts_with('/') || tag_content.ends_with('/') {
             continue;
@@ -556,13 +570,8 @@ fn parse_hocr_document_with_policy(
             continue;
         }
 
-        if has_class(tag_content, "ocr_carea") || has_class(tag_content, "ocrx_block") {
-            let tag_name = tag_content
-                .split_whitespace()
-                .next()
-                .unwrap_or("div")
-                .to_ascii_lowercase();
-            let end = skip_to_matching_close(hocr_html, pos, &tag_name);
+        if is_block_tag(tag_content) {
+            let end = ends.get_or_insert_with(|| BlockEnds::of(hocr_html)).end_of(pos);
             let id = extract_attribute(tag_content, "id")
                 .filter(|id| !id.is_empty())
                 .unwrap_or_else(|| format!("hocr-block-{tag_start}-{end}"));
@@ -601,6 +610,13 @@ fn parse_hocr_document_with_policy(
                 doc.push_element(elem);
             }
         }
+    }
+
+    if line_policy.word_limit_reached {
+        tracing::warn!(
+            word_limit = line_policy.words_read,
+            "hOCR holds more words than the limit; the remaining words were left out"
+        );
     }
 
     tracing::debug!(
@@ -813,7 +829,7 @@ pub(crate) struct DictionaryLineFilter<'a> {
 }
 
 /// Minimum letters a word must have before a dictionary lookup on it is meaningful.
-/// Mirrors `ocr::processor::execution::MIN_WORD_LEN_FOR_DICT_CHECK` — both filter the
+/// Mirrors `ocr::processor::execution::iterator_elements::MIN_WORD_LEN_FOR_DICT_CHECK` — both filter the
 /// same class of noise (an OCR fragment too short for the dictionary to judge either
 /// way), kept as a separate constant here rather than a shared import so this module
 /// does not need `ocr::processor::execution` to be `pub(crate)`.
@@ -869,6 +885,96 @@ pub(crate) const DEFAULT_DICT_INVALID_LINE_RATIO: f64 = 0.6;
 /// confidence is judged by the dictionary alone.
 const MIN_CONFIDENT_LINE_MEAN_WCONF: f64 = 88.0;
 
+/// The floor that replaces [`MIN_CONFIDENT_LINE_MEAN_WCONF`] on a read whose text is in a language the
+/// dictionary cannot judge (#5028).
+///
+/// German and Polish lines read with the English model score 70 to 87 there. Lines returned by this floor
+/// on a German gazette, a German scan and generated French, Spanish, Polish, German and English pages were
+/// all printed text; the junk started below it.
+const MIN_UNJUDGED_LANGUAGE_LINE_MEAN_WCONF: f64 = 70.0;
+
+/// Word confidence at or above which a word counts as evidence of the language of a read.
+const MIN_LANGUAGE_EVIDENCE_WCONF: f64 = 80.0;
+
+/// Fewest confident out-of-dictionary words that show a read is in another language, so that two run-together
+/// words on a short English page do not.
+const MIN_LANGUAGE_EVIDENCE_WORDS: usize = 5;
+
+/// A read is in another language when at least one in this many confident lower-case words is out of the
+/// dictionary. German and Polish pages measured 18 to 85 per cent, English scans 1.3 per cent at most.
+const LANGUAGE_EVIDENCE_ONE_IN: usize = 10;
+
+/// Longest consonant run of a word that counts as language evidence.
+const MAX_PRONOUNCEABLE_CONSONANT_RUN: usize = 4;
+
+/// Lower-case vowels of the Latin, Cyrillic and Greek scripts. A read in a configured language of any of
+/// them can hold a neighbouring language the dictionary cannot judge, such as Ukrainian read with `rus`.
+const VOWELS: &str = concat!(
+    "aeiouyàáâãäåæèéêëìíîïòóôõöøùúûüýÿāăąēĕėęěīĭįıōŏőœūŭůűųŷ",
+    "аеёиоуыэюяіїєъ",
+    "αεηιουωάέήίόύώϊϋΐΰ",
+);
+
+/// Whether `word` has a vowel and no long consonant run, which random letter strings mostly fail.
+fn is_pronounceable(word: &str) -> bool {
+    let mut has_vowel = false;
+    let mut consonant_run = 0usize;
+    for character in word.chars() {
+        if VOWELS.contains(character) {
+            has_vowel = true;
+            consonant_run = 0;
+        } else {
+            consonant_run += 1;
+            if consonant_run > MAX_PRONOUNCEABLE_CONSONANT_RUN {
+                return false;
+            }
+        }
+    }
+    has_vowel
+}
+
+/// Whether the confidently read words of a whole read show a language the dictionary cannot judge (#5028).
+///
+/// Only lower-case words count: names, codes and labels are capitalised and out of any dictionary on
+/// pages of every language.
+fn reads_unjudged_language(hocr_html: &str, filter: &DictionaryLineFilter<'_>) -> bool {
+    let bytes = hocr_html.as_bytes();
+    let mut pos = 0;
+    let mut judged = 0usize;
+    let mut unknown = 0usize;
+    while let Some(tag_start) = memchr(b'<', &bytes[pos..]).map(|i| pos + i) {
+        let Some(tag_end) = memchr(b'>', &bytes[tag_start..]).map(|i| tag_start + i) else {
+            break;
+        };
+        let tag_content = &hocr_html[tag_start + 1..tag_end];
+        pos = tag_end + 1;
+        if tag_content.starts_with('/') || tag_content.ends_with('/') || !has_class(tag_content, "ocrx_word") {
+            continue;
+        }
+        let confidence = parse_title_properties(&extract_title_attr(tag_content)).x_wconf;
+        if !confidence.is_some_and(|confidence| confidence >= MIN_LANGUAGE_EVIDENCE_WCONF) {
+            continue;
+        }
+        let tag_name = tag_content.split_whitespace().next().unwrap_or("");
+        let (word_text, word_end) = extract_inner_text(hocr_html, pos, tag_name);
+        pos = word_end;
+        let decoded = decode_html_entities(&word_text);
+        let word = decoded.trim().trim_end_matches(['.', ',', ';', ':']);
+        if word.chars().count() < MIN_WORD_LEN_FOR_DICT_CHECK || !word.chars().all(char::is_lowercase) {
+            continue;
+        }
+        match (filter.is_valid_word)(word) {
+            Some(true) => judged += 1,
+            Some(false) => {
+                judged += 1;
+                unknown += usize::from(is_pronounceable(word));
+            }
+            None => {}
+        }
+    }
+    unknown >= MIN_LANGUAGE_EVIDENCE_WORDS && unknown.saturating_mul(LANGUAGE_EVIDENCE_ONE_IN) >= judged
+}
+
 /// Mean word confidence of `line`, or `None` when no word carries one.
 fn mean_word_confidence(line: &HocrLineInfo) -> Option<f64> {
     let (sum, count) = line
@@ -880,12 +986,51 @@ fn mean_word_confidence(line: &HocrLineInfo) -> Option<f64> {
     (count > 0).then(|| sum / count as f64)
 }
 
+/// Common function words of languages whose prose can appear under an English OCR model. A line
+/// carrying one of these words is prose, not dictionary noise, even when the English dictionary
+/// rejects most of its words. Kept as a short curated function-word subset separate from the
+/// embedded `crates/xberg/stopwords` tables: full stopword lists include content words and
+/// short tokens that would keep genuine garbage lines, while this list also carries the ASCII
+/// fallbacks OCR produces when it drops `ü`, `ö` or `ä` (`uber`, `fur`, `konnen`, `mussen`).
+const PROSE_FUNCTION_WORDS: &[&str] = &[
+    "and", "are", "but", "for", "from", "had", "has", "have", "her", "his", "into", "not", "only", "our", "out",
+    "that", "the", "their", "then", "there", "these", "they", "this", "those", "was", "were", "what", "when", "where",
+    "which", "while", "will", "with", "would", "you", "your", "über", "uber", "aber", "auch", "aus", "bei", "das",
+    "dass", "dem", "den", "der", "des", "die", "durch", "ein", "eine", "einem", "einen", "einer", "eines", "fur",
+    "für", "gegen", "haben", "hat", "ist", "kann", "kein", "keine", "konnen", "können", "mit", "muss", "müssen",
+    "mussen", "nach", "nicht", "nur", "noch", "ohne", "schon", "sehr", "sich", "sind", "soll", "sollen", "und", "vom",
+    "von", "war", "waren", "werden", "wird", "wurde", "wurden", "zum", "zur", "zwischen", "avec", "aux", "comme",
+    "dans", "elle", "est", "ils", "les", "mais", "nous", "par", "pas", "plus", "pour", "que", "qui", "sont", "sur",
+    "tout", "une", "vous", "como", "con", "del", "desde", "donde", "entre", "esta", "este", "estos", "hasta", "hay",
+    "las", "los", "mas", "más", "muy", "para", "pero", "por", "porque", "ser", "sin", "sobre", "son", "sus", "una",
+    "anche", "che", "come", "della", "fra", "gli", "nel", "nella", "non", "per", "più", "piu", "questo", "questa",
+    "sono", "tra", "aan", "als", "bij", "dan", "dat", "een", "geen", "het", "hebben", "maar", "met", "naar", "niet",
+    "nog", "ook", "over", "uit", "van", "voor", "wel", "worden", "wordt", "zijn",
+];
+
+/// Whether a line contains a common prose function word rather than only dictionary-invalid
+/// tokens, as a non-English line read with an English OCR model does.
+fn line_holds_prose_function_word(line: &HocrLineInfo) -> bool {
+    line.words.iter().any(|word| {
+        let text = word
+            .text
+            .trim()
+            .trim_matches(|character: char| !character.is_alphabetic());
+        if text.chars().count() < MIN_WORD_LEN_FOR_DICT_CHECK {
+            return false;
+        }
+        let lower = text.to_lowercase();
+        PROSE_FUNCTION_WORDS.contains(&lower.as_str())
+    })
+}
+
 /// Whether `line`'s dictionary-checkable words are, on balance, not real words.
 ///
 /// Returns `false` (never noise) for a line with fewer than
-/// [`MIN_DICT_CANDIDATES_FOR_LINE`] checkable words — see that constant's doc comment — and for a line
-/// whose mean word confidence reaches [`MIN_CONFIDENT_LINE_MEAN_WCONF`].
-fn is_dictionary_noise_line(line: &HocrLineInfo, filter: &DictionaryLineFilter<'_>) -> bool {
+/// [`MIN_DICT_CANDIDATES_FOR_LINE`] checkable words — see that constant's doc comment — for a line
+/// that holds a common prose function word, and for a line whose mean word confidence reaches
+/// `confidence_floor`.
+fn is_dictionary_noise_line(line: &HocrLineInfo, filter: &DictionaryLineFilter<'_>, confidence_floor: f64) -> bool {
     let mut candidates = 0usize;
     let mut invalid = 0usize;
     for word in &line.words {
@@ -908,7 +1053,10 @@ fn is_dictionary_noise_line(line: &HocrLineInfo, filter: &DictionaryLineFilter<'
     if (invalid as f64 / candidates as f64) <= filter.max_invalid_ratio {
         return false;
     }
-    !mean_word_confidence(line).is_some_and(|mean| mean >= MIN_CONFIDENT_LINE_MEAN_WCONF)
+    if line_holds_prose_function_word(line) {
+        return false;
+    }
+    !mean_word_confidence(line).is_some_and(|mean| mean >= confidence_floor)
 }
 
 /// Whether any word on `line` holds a numeral: a dictionary cannot judge a number, and a number
@@ -1088,7 +1236,7 @@ fn parse_paragraph(
 
         let tag_name = tag_content.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
 
-        if has_class(tag_content, "ocr_line") || has_class(tag_content, "ocrx_line") {
+        if is_line_tag(tag_content) {
             if in_line && !current_line.words.is_empty() {
                 lines.push(std::mem::take(&mut current_line));
             }
@@ -1109,14 +1257,19 @@ fn parse_paragraph(
             let title = extract_title_attr(tag_content);
             let props = parse_title_properties(&title);
 
-            let word_text = extract_inner_text(html, pos);
+            let (word_text, word_end) = extract_inner_text(html, pos, &tag_name);
             let decoded = decode_html_entities(&word_text);
             let normalized = text_without_underscore_marks(decoded.trim());
             let trimmed = normalized.trim();
 
-            pos = skip_to_matching_close(html, pos, &tag_name);
+            pos = word_end;
 
             if !trimmed.is_empty() {
+                if line_policy.words_read >= line_policy.word_limit.unwrap_or(MAX_HOCR_WORDS) {
+                    line_policy.word_limit_reached = true;
+                    continue;
+                }
+                line_policy.words_read += 1;
                 let (x0, y0, x1, y1) = props.bbox.unwrap_or((0, 0, 0, 0));
                 current_line.words.push(HocrWordInfo {
                     input_offset: tag_start,
@@ -1145,8 +1298,13 @@ fn parse_paragraph(
     let mut kept_numeral_line_count = 0usize;
     if let Some(filter) = line_policy.dictionary_filter {
         let lines_before = lines.len();
+        let confidence_floor = if line_policy.unjudged_language {
+            MIN_UNJUDGED_LANGUAGE_LINE_MEAN_WCONF
+        } else {
+            MIN_CONFIDENT_LINE_MEAN_WCONF
+        };
         lines.retain(|line| {
-            let noise = is_dictionary_noise_line(line, filter)
+            let noise = is_dictionary_noise_line(line, filter, confidence_floor)
                 && !line_policy
                     .protected_words
                     .is_some_and(|words| line_matches_rejected_table_words(line, words));
@@ -1522,7 +1680,7 @@ fn serialize_selected_hocr_lines(
 }
 
 /// [`crate::table_core::word_spacing::letter_spaced_pitch`] of the `ocrx_word`s of `hocr_html`, each
-/// line being the words after one `ocr_line` or `ocrx_line` tag.
+/// line being the words after one [`is_line_tag`] tag.
 fn hocr_letter_spaced_pitch(hocr_html: &str) -> Option<f64> {
     let bytes = hocr_html.as_bytes();
     let mut lines: Vec<Vec<(f64, f64, usize)>> = Vec::new();
@@ -1536,13 +1694,16 @@ fn hocr_letter_spaced_pitch(hocr_html: &str) -> Option<f64> {
         if tag_content.starts_with('/') || tag_content.ends_with('/') {
             continue;
         }
-        if has_class(tag_content, "ocr_line") || has_class(tag_content, "ocrx_line") {
+        if is_line_tag(tag_content) {
             lines.push(Vec::new());
         } else if has_class(tag_content, "ocrx_word")
             && let Some(line) = lines.last_mut()
             && let Some((x0, _, x1, _)) = parse_title_properties(&extract_title_attr(tag_content)).bbox
         {
-            let glyphs = decode_html_entities(&extract_inner_text(hocr_html, pos))
+            let tag_name = tag_content.split_whitespace().next().unwrap_or("");
+            let (word_text, word_end) = extract_inner_text(hocr_html, pos, tag_name);
+            pos = word_end;
+            let glyphs = decode_html_entities(&word_text)
                 .chars()
                 .filter(|character| !character.is_whitespace())
                 .count();
@@ -1647,6 +1808,19 @@ fn has_class(tag_content: &str, cls: &str) -> bool {
     false
 }
 
+/// Check if tag content opens a text line. Tesseract names the line span of heading, pull-out and
+/// caption blocks `ocr_header`, `ocr_textfloat` and `ocr_caption` instead of `ocr_line`.
+fn is_line_tag(tag_content: &str) -> bool {
+    ["ocr_line", "ocrx_line", "ocr_header", "ocr_textfloat", "ocr_caption"]
+        .iter()
+        .any(|class| has_class(tag_content, class))
+}
+
+/// Check if tag content opens a layout block (`ocr_carea` or `ocrx_block`).
+fn is_block_tag(tag_content: &str) -> bool {
+    has_class(tag_content, "ocr_carea") || has_class(tag_content, "ocrx_block")
+}
+
 /// Check if tag content opens a paragraph element (`<p class="ocr_par">` or
 /// `<span class="ocr_par">` etc.).
 fn is_paragraph_tag(tag_content: &str) -> bool {
@@ -1678,11 +1852,20 @@ fn extract_attribute(tag_content: &str, attribute: &str) -> Option<String> {
     None
 }
 
-/// Extract all text content inside an element, stripping nested tags.
+#[cfg(test)]
+thread_local! {
+    /// Tags visited by [`extract_inner_text`] on this thread, for its operation-count tests.
+    static INNER_TEXT_TAG_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Tags visited by [`BlockEnds::of`] on this thread, for its operation-count tests.
+    static BLOCK_END_TAG_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The text inside the element opened just before `start`, stripped of nested tags, and the byte
+/// position after its closing tag.
 ///
-/// Walks from `pos` collecting text nodes and descending into nested tags
-/// until the matching close tag for the current element is reached.
-fn extract_inner_text(html: &str, start: usize) -> String {
+/// Only tags named `tag_name` open or close a level, as in [`BlockEnds`], so an
+/// unclosed tag of another name does not carry the read past the element.
+fn extract_inner_text(html: &str, start: usize, tag_name: &str) -> (String, usize) {
     let bytes = html.as_bytes();
     let mut result = String::new();
     let mut pos = start;
@@ -1693,11 +1876,17 @@ fn extract_inner_text(html: &str, start: usize) -> String {
             result.push_str(&html[pos..lt]);
 
             if let Some(gt) = memchr(b'>', &bytes[lt..]).map(|i| lt + i) {
+                #[cfg(test)]
+                INNER_TEXT_TAG_VISITS.with(|visits| visits.set(visits.get() + 1));
                 let tag = &html[lt + 1..gt];
-                if tag.starts_with('/') {
-                    depth -= 1;
-                } else if !tag.ends_with('/') {
-                    depth += 1;
+                let closing = tag.strip_prefix('/');
+                let name = closing.unwrap_or(tag).split_whitespace().next().unwrap_or("");
+                if name.eq_ignore_ascii_case(tag_name) {
+                    if closing.is_some() {
+                        depth -= 1;
+                    } else if !tag.ends_with('/') {
+                        depth += 1;
+                    }
                 }
                 pos = gt + 1;
             } else {
@@ -1709,63 +1898,248 @@ fn extract_inner_text(html: &str, start: usize) -> String {
         }
     }
 
-    result
+    (result, pos)
 }
 
-/// Skip past the matching closing tag for a tag that was just opened.
-///
-/// `tag_name` is the lowercase name of the opening tag (e.g. "span").
-/// Returns the byte position after the closing `>`.
-fn skip_to_matching_close(html: &str, start: usize, tag_name: &str) -> usize {
-    let bytes = html.as_bytes();
-    let mut pos = start;
-    let mut depth: u32 = 1;
+/// Where each layout block of a document ends, found for all of them in one pass.
+struct BlockEnds {
+    /// The byte position after a block's closing tag, by the position after its opening tag.
+    closed: HashMap<usize, usize>,
+    /// The position after the document's last tag, where a block that is never closed ends.
+    unclosed: usize,
+}
 
-    while pos < bytes.len() && depth > 0 {
-        let Some(lt) = memchr(b'<', &bytes[pos..]).map(|i| pos + i) else {
-            break;
-        };
-        let Some(gt) = memchr(b'>', &bytes[lt..]).map(|i| lt + i) else {
-            break;
-        };
-        let tag = &html[lt + 1..gt];
+impl BlockEnds {
+    fn of(html: &str) -> Self {
+        let bytes = html.as_bytes();
+        let mut closed = HashMap::new();
+        // The open tags of each name, innermost last, each with its opening position if it is a block. ~keep
+        let mut open: HashMap<String, Vec<Option<usize>>> = HashMap::new();
+        let mut pos = 0;
 
-        if let Some(stripped) = tag.strip_prefix('/') {
-            let name = stripped.split_whitespace().next().unwrap_or("");
-            if name.eq_ignore_ascii_case(tag_name) {
-                depth -= 1;
+        while let Some(lt) = memchr(b'<', &bytes[pos..]).map(|i| pos + i) {
+            let Some(gt) = memchr(b'>', &bytes[lt..]).map(|i| lt + i) else {
+                break;
+            };
+            #[cfg(test)]
+            BLOCK_END_TAG_VISITS.with(|visits| visits.set(visits.get() + 1));
+            let tag = &html[lt + 1..gt];
+            pos = gt + 1;
+
+            let closing = tag.strip_prefix('/');
+            if closing.is_none() && tag.ends_with('/') {
+                continue;
             }
-        } else if !tag.ends_with('/') {
-            let name = tag.split_whitespace().next().unwrap_or("");
-            if name.eq_ignore_ascii_case(tag_name) {
-                depth += 1;
+            let name = closing.unwrap_or(tag).split_whitespace().next().unwrap_or("");
+            let name = name.to_ascii_lowercase();
+            if closing.is_some() {
+                if let Some(start) = open.get_mut(&name).and_then(Vec::pop).flatten() {
+                    closed.insert(start, pos);
+                }
+            } else {
+                open.entry(name).or_default().push(is_block_tag(tag).then_some(pos));
             }
         }
 
-        pos = gt + 1;
+        Self { closed, unclosed: pos }
     }
 
-    pos
+    /// The end of the block whose opening tag ends at `start`.
+    fn end_of(&self, start: usize) -> usize {
+        self.closed.get(&start).copied().unwrap_or(self.unclosed)
+    }
 }
 
-/// Decode common HTML entities in text content.
+/// Decode common HTML entities in text content, once: the output of one entity is never read as
+/// part of another, so a page that prints `&lt;` (written by Tesseract as `&amp;lt;`) keeps it.
 fn decode_html_entities(text: &str) -> String {
-    if !text.contains('&') {
-        return text.to_string();
+    const ENTITIES: [(&str, char); 8] = [
+        ("&amp;", '&'),
+        ("&lt;", '<'),
+        ("&gt;", '>'),
+        ("&quot;", '"'),
+        ("&#39;", '\''),
+        ("&apos;", '\''),
+        ("&#x27;", '\''),
+        ("&nbsp;", ' '),
+    ];
+    let mut decoded = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('&') {
+        decoded.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let (entity_len, character) = ENTITIES
+            .iter()
+            .find(|(entity, _)| rest.starts_with(entity))
+            .map_or((1, '&'), |&(entity, character)| (entity.len(), character));
+        decoded.push(character);
+        rest = &rest[entity_len..];
     }
-    text.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&#x27;", "'")
-        .replace("&nbsp;", " ")
+    decoded.push_str(rest);
+    decoded
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One paragraph holding one line of `words`, each an `ocrx_word` span with a box, set far
+    /// enough apart that they stay separate words.
+    fn one_line_hocr(words: &[String]) -> String {
+        let mut hocr = String::from(r#"<p class="ocr_par"><span class="ocr_line">"#);
+        for (index, word) in words.iter().enumerate() {
+            let left = 10 + 100 * index;
+            let right = left + 20;
+            hocr.push_str(&format!(
+                r#"<span class="ocrx_word" title="bbox {left} 10 {right} 20; x_wconf 90">{word}</span> "#
+            ));
+        }
+        hocr.push_str("</span></p>");
+        hocr
+    }
+
+    fn parse_counting_tag_visits(hocr: &str) -> (Vec<String>, usize) {
+        INNER_TEXT_TAG_VISITS.with(|visits| visits.set(0));
+        let doc = parse_hocr_to_internal_document(hocr);
+        let texts = doc.elements.into_iter().map(|element| element.text).collect();
+        (texts, INNER_TEXT_TAG_VISITS.with(std::cell::Cell::get))
+    }
+
+    #[test]
+    fn entities_are_decoded_once() {
+        assert_eq!(decode_html_entities("&amp;lt;br&amp;gt;"), "&lt;br&gt;");
+        assert_eq!(decode_html_entities("&amp;amp;"), "&amp;");
+        assert_eq!(decode_html_entities("a &lt; b &amp; c &d &"), "a < b & c &d &");
+    }
+
+    #[test]
+    fn heading_caption_and_pull_out_line_spans_are_lines() {
+        for class in ["ocr_header", "ocr_caption", "ocr_textfloat"] {
+            let hocr = format!(
+                r#"<p class="ocr_par">
+                <span class="{class}" title="bbox 10 10 130 30; x_size 20">
+                <span class="ocrx_word" title="bbox 10 10 60 30; x_wconf 90">First</span>
+                <span class="ocrx_word" title="bbox 70 10 130 30; x_wconf 90">line</span></span>
+                <span class="{class}" title="bbox 10 40 130 60; x_size 20">
+                <span class="ocrx_word" title="bbox 10 40 60 60; x_wconf 90">second</span>
+                <span class="ocrx_word" title="bbox 70 40 130 60; x_wconf 90">line</span></span></p>"#
+            );
+
+            let doc = parse_hocr_to_internal_document(&hocr);
+            let texts: Vec<&str> = doc.elements.iter().map(|element| element.text.as_str()).collect();
+
+            assert_eq!(texts, vec!["First line\nsecond line"], "{class}");
+        }
+    }
+
+    #[test]
+    fn should_end_each_word_at_its_own_close_when_another_tag_inside_it_is_unclosed() {
+        let hocr = one_line_hocr(&vec!["ab<br>".to_string(); 1_000]);
+
+        let (texts, visits) = parse_counting_tag_visits(&hocr);
+
+        assert_eq!(texts, vec![vec!["ab"; 1_000].join(" ")]);
+        // Two passes over two tags of each word: the letter-spacing scan and the paragraph read.
+        assert_eq!(visits, 4_000);
+    }
+
+    #[test]
+    fn should_read_a_word_holding_10_000_nested_tags_within_a_linear_count() {
+        let hocr = one_line_hocr(&[format!("{}ab", "<em>".repeat(10_000)), "cd".to_string()]);
+
+        let (texts, visits) = parse_counting_tag_visits(&hocr);
+
+        assert_eq!(texts, vec!["ab cd".to_string()]);
+        assert_eq!(visits, 2 * (10_000 + 1) + 2);
+    }
+
+    /// The block id of each element, and the tags visited to find where the blocks end.
+    fn parse_counting_block_visits(hocr: &str) -> (Vec<Option<String>>, usize) {
+        BLOCK_END_TAG_VISITS.with(|visits| visits.set(0));
+        let doc = parse_hocr_to_internal_document(hocr);
+        let ids = doc
+            .elements
+            .iter()
+            .map(|element| {
+                element
+                    .attributes
+                    .as_ref()
+                    .and_then(|attributes| attributes.get(HOCR_BLOCK_ID_ATTRIBUTE))
+                    .cloned()
+            })
+            .collect();
+        (ids, BLOCK_END_TAG_VISITS.with(std::cell::Cell::get))
+    }
+
+    const BLOCK_OPENING: &str = r#"<div class="ocr_carea">"#;
+
+    #[test]
+    fn should_find_the_ends_of_10_000_nested_blocks_in_one_pass() {
+        let paragraph = one_line_hocr(&["ab".to_string()]);
+        let hocr = format!(
+            "{}{paragraph}{}{paragraph}",
+            BLOCK_OPENING.repeat(10_000),
+            "</div>".repeat(10_000)
+        );
+
+        let (ids, visits) = parse_counting_block_visits(&hocr);
+
+        let innermost_start = 9_999 * BLOCK_OPENING.len();
+        let innermost_end = 10_000 * BLOCK_OPENING.len() + paragraph.len() + "</div>".len();
+        assert_eq!(
+            ids,
+            vec![Some(format!("hocr-block-{innermost_start}-{innermost_end}")), None]
+        );
+        // Two tags per block and the tags of the two paragraphs.
+        assert_eq!(visits, 20_000 + 2 * paragraph.matches('<').count());
+    }
+
+    #[test]
+    fn should_end_10_000_unclosed_blocks_at_the_last_tag() {
+        let paragraph = one_line_hocr(&["ab".to_string()]);
+        let hocr = format!("{}{paragraph} tail", BLOCK_OPENING.repeat(10_000));
+
+        let (ids, visits) = parse_counting_block_visits(&hocr);
+
+        let innermost_start = 9_999 * BLOCK_OPENING.len();
+        let end = hocr.len() - " tail".len();
+        assert_eq!(ids, vec![Some(format!("hocr-block-{innermost_start}-{end}"))]);
+        assert_eq!(visits, 10_000 + paragraph.matches('<').count());
+    }
+
+    #[test]
+    fn should_match_each_block_close_by_tag_name() {
+        let paragraph = one_line_hocr(&["ab".to_string()]);
+        // The span block outlives the div block that opened before it.
+        let hocr = format!(
+            r#"<div class="ocr_carea" id="a"><span class="ocrx_block" id="b"></DIV>{paragraph}</span>{paragraph}"#
+        );
+
+        let (ids, _) = parse_counting_block_visits(&hocr);
+
+        assert_eq!(ids, vec![Some("b".to_string()), None]);
+    }
+
+    #[test]
+    fn should_leave_out_the_words_past_the_word_limit() {
+        let words: Vec<String> = ["one", "two", "three"].map(String::from).to_vec();
+        let hocr = one_line_hocr(&words);
+        let mut policy = HocrLinePolicy {
+            word_limit: Some(2),
+            ..Default::default()
+        };
+
+        let parsed = parse_hocr_document_with_policy(&hocr, 1, &mut policy);
+
+        let texts: Vec<&str> = parsed
+            .document
+            .elements
+            .iter()
+            .map(|element| element.text.as_str())
+            .collect();
+        assert_eq!(texts, vec!["one two"]);
+        assert!(policy.word_limit_reached);
+    }
 
     #[test]
     fn test_empty_hocr() {
@@ -2988,6 +3362,177 @@ mod tests {
         /// that the production default stays at any particular value.
         const TEST_THRESHOLD: f64 = 0.6;
 
+        /// A German line read with the English model has almost no dictionary-valid words but
+        /// carries common function words, so it is prose and must survive the dictionary filter.
+        #[test]
+        fn keeps_a_non_english_prose_line_with_a_function_word() {
+            let hocr = confident_line(&[
+                ("Bisher", 91),
+                ("versorgte", 91),
+                ("das", 93),
+                ("Nahwarmenetz", 88),
+                ("lediglich", 92),
+                ("die", 92),
+                ("Mérburghalle", 64),
+            ]);
+            let always_invalid = |_: &str| Some(false);
+            let filter = DictionaryLineFilter {
+                is_valid_word: &always_invalid,
+                max_invalid_ratio: TEST_THRESHOLD,
+            };
+
+            let result = parse_hocr_to_internal_document_with_page_offset_and_stats(&hocr, Some(&filter), 1);
+
+            assert_eq!(result.dictionary_filtered_line_count, 0);
+            assert_eq!(
+                result.document.elements[0].text,
+                "Bisher versorgte das Nahwarmenetz lediglich die Mérburghalle"
+            );
+        }
+
+        /// A one-page read with one hOCR line per entry.
+        fn page_of_lines(lines: &[&[(&str, u32)]]) -> String {
+            let spans: String = lines
+                .iter()
+                .enumerate()
+                .map(|(row, words)| {
+                    let y = 10 + row * 40;
+                    let words: String = words
+                        .iter()
+                        .enumerate()
+                        .map(|(column, (text, conf))| {
+                            let x = 10 + column * 100;
+                            format!(
+                                r#"<span class="ocrx_word" title="bbox {x} {y} {} {}; x_wconf {conf}">{text}</span>"#,
+                                x + 90,
+                                y + 30
+                            )
+                        })
+                        .collect();
+                    format!(r#"<span class="ocr_line">{words}</span>"#)
+                })
+                .collect();
+            format!(r#"<div class="ocr_page" title="ppageno 0"><p class="ocr_par">{spans}</p></div>"#)
+        }
+
+        fn parsed_text_and_removed_count(hocr: &str) -> (String, usize) {
+            let english = |word: &str| Some(matches!(word, "the" | "council" | "meets" | "monday"));
+            let filter = DictionaryLineFilter {
+                is_valid_word: &english,
+                max_invalid_ratio: TEST_THRESHOLD,
+            };
+            let result = parse_hocr_to_internal_document_with_page_offset_and_stats(hocr, Some(&filter), 1);
+            let text = result
+                .document
+                .elements
+                .iter()
+                .map(|element| element.text.as_str())
+                .collect();
+            (text, result.dictionary_filtered_line_count)
+        }
+
+        /// A Polish line read with the English model holds no listed function word and reads below the
+        /// English floor of 88.
+        const POLISH_LINE: &[(&str, u32)] = &[("Prosze", 74), ("wniosek", 74), ("przed", 74), ("koncem", 74)];
+
+        #[test]
+        fn keeps_a_line_below_the_english_floor_on_a_page_read_in_another_language() {
+            let hocr = page_of_lines(&[
+                &[
+                    ("przyjmuje", 92),
+                    ("kazdy", 92),
+                    ("wtorek", 92),
+                    ("rano.", 92),
+                    ("nowej", 92),
+                ],
+                POLISH_LINE,
+                &[("balreny", 42), ("patengl", 42)],
+            ]);
+
+            let (text, removed) = parsed_text_and_removed_count(&hocr);
+
+            assert_eq!(text, "przyjmuje kazdy wtorek rano. nowej\nProsze wniosek przed koncem");
+            assert_eq!(removed, 1, "the line below 70 is still noise");
+        }
+
+        /// The dictionary of a Cyrillic or Greek model judges a neighbouring language no better than the
+        /// English one judges Polish.
+        #[test]
+        fn keeps_a_line_below_the_floor_on_a_cyrillic_page_in_another_language() {
+            let hocr = page_of_lines(&[
+                &[
+                    ("приймає", 92),
+                    ("кожен", 92),
+                    ("вівторок", 92),
+                    ("вранці.", 92),
+                    ("нової", 92),
+                ],
+                &[("Прошу", 74), ("подати", 74), ("заяву", 74), ("сьогодні", 74)],
+                &[("балрены", 42), ("патенгл", 42)],
+            ]);
+
+            let (text, removed) = parsed_text_and_removed_count(&hocr);
+
+            assert_eq!(
+                text,
+                "приймає кожен вівторок вранці. нової\nПрошу подати заяву сьогодні"
+            );
+            assert_eq!(removed, 1, "the line below 70 is still noise");
+        }
+
+        #[test]
+        fn keeps_a_line_below_the_floor_on_a_greek_page_in_another_language() {
+            let hocr = page_of_lines(&[
+                &[
+                    ("δέχεται", 92),
+                    ("κάθε", 92),
+                    ("τρίτη", 92),
+                    ("πρωί.", 92),
+                    ("νέας", 92),
+                ],
+                &[("Παρακαλώ", 74), ("υποβάλετε", 74), ("αίτηση", 74), ("σήμερα", 74)],
+            ]);
+
+            let (text, removed) = parsed_text_and_removed_count(&hocr);
+
+            assert_eq!(text, "δέχεται κάθε τρίτη πρωί. νέας\nΠαρακαλώ υποβάλετε αίτηση σήμερα");
+            assert_eq!(removed, 0);
+        }
+
+        #[test]
+        fn four_unknown_words_do_not_show_another_language() {
+            let hocr = page_of_lines(&[
+                &[("przyjmuje", 92), ("kazdy", 92), ("wtorek", 92), ("rano", 92)],
+                POLISH_LINE,
+            ]);
+
+            let (text, removed) = parsed_text_and_removed_count(&hocr);
+
+            assert_eq!(text, "przyjmuje kazdy wtorek rano");
+            assert_eq!(removed, 1);
+        }
+
+        /// Random consonant strings read with confidence are not evidence of a language, or a page of them
+        /// would lower the floor for itself.
+        #[test]
+        fn confident_random_letters_do_not_lower_the_floor() {
+            let hocr = page_of_lines(&[
+                &[("the", 95), ("council", 95), ("meets", 95), ("monday", 95)],
+                &[
+                    ("xqzvkjw", 92),
+                    ("bmpfhgtq", 81),
+                    ("wqzrdklv", 80),
+                    ("jfqxzkw", 84),
+                    ("qvzkxjw", 84),
+                ],
+            ]);
+
+            let (text, removed) = parsed_text_and_removed_count(&hocr);
+
+            assert_eq!(text, "the council meets monday");
+            assert_eq!(removed, 1);
+        }
+
         #[test]
         fn rejected_table_restores_an_exact_repeat_at_its_original_line_position() {
             let hocr = ELEVATIONS_PAGE_HOCR.replace("OPMENT", "ELEVATION");
@@ -3028,7 +3573,7 @@ mod tests {
         /// correctly-read heading lines survive untouched.
         ///
         /// This is checked on `doc.elements[0].text` rather than on
-        /// `ocr::processor::execution::flatten_hocr_elements_to_text`'s output (private to
+        /// `ocr::processor::execution::hocr_receipt::flatten_hocr_elements_to_text`'s output (private to
         /// that module, not reachable from here) -- but that is exactly the point being
         /// proven: `flatten_hocr_elements_to_text` only ever concatenates/transforms
         /// element text that is already present, so a line filtered out here, before any

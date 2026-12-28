@@ -6,6 +6,7 @@ use crate::types::document_structure::AnnotationKind;
 
 fn segment(text: &str, x: f32, width: f32, baseline: f32, font_size: f32) -> SegmentData {
     SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x,
         y: baseline,
@@ -927,6 +928,7 @@ fn unmarked_exponents_on_a_later_line_of_their_bases_paragraph_join_their_bases(
         dominant_font_size: 6.48,
         is_bold: false,
         is_monospace: false,
+        end: Default::default(),
     });
     join_stray_scripts(&mut paragraphs);
     assert_eq!(

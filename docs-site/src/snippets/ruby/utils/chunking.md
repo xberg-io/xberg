@@ -8,7 +8,7 @@ config = Xberg::ExtractionConfig.new(
     embedding: Xberg::EmbeddingConfig.new(
       model: Xberg::EmbeddingModelType.new(
         type: 'preset',
-        name: 'text-embedding-all-minilm-l6-v2'
+        name: 'fast'
       )
     )
   )

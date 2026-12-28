@@ -421,32 +421,4 @@ mod tests {
         assert!(cache.get(3).is_some());
         assert!(cache.get(4).is_some());
     }
-
-    #[test]
-    fn test_global_api_insert_get_clear_stats() {
-        // Use very high unique keys to avoid collisions with other tests ~keep
-        let key_base = 9_000_000u128;
-
-        let font = Arc::new(make_test_font("GlobalTestFont"));
-        global_font_cache_insert(key_base, Arc::clone(&font));
-
-        let cached = global_font_cache_get(key_base);
-        assert!(cached.is_some());
-        assert_eq!(cached.unwrap().base_font, "GlobalTestFont");
-
-        assert!(global_font_cache_get(key_base + 999).is_none());
-
-        let (size, cap) = global_font_cache_stats();
-        assert!(size >= 1);
-        assert!(cap > 0);
-
-        clear_global_font_cache();
-        assert!(global_font_cache_get(key_base).is_none());
-
-        let (size_after, _) = global_font_cache_stats();
-        assert_eq!(size_after, 0);
-
-        // Restore capacity in case another test changed it ~keep
-        set_global_font_cache_capacity(DEFAULT_MAX_ENTRIES);
-    }
 }

@@ -114,8 +114,13 @@ impl MarkdownExtractor {
     /// Kept as a 2-argument function for existing callers (e.g. the Jupyter notebook
     /// extractor's Markdown cell rendering) that have no JSX blocks to record. See
     /// [`Self::build_internal_document_with_jsx`] for the MDX entry point.
+    // Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+    #[allow(dead_code)]
     pub(crate) fn build_internal_document(events: &[Event], yaml: &Option<yaml_serde::Value>) -> InternalDocument {
-        Self::build_internal_document_with_jsx(events, yaml, &[])
+        let mut doc = Self::build_internal_document_with_jsx(events, yaml, &[]);
+        // Extractors with a configuration classify under its limits instead. ~keep
+        crate::extractors::markdown_utils::classify_images(&mut doc.images, &ExtractionConfig::default());
+        doc
     }
 
     /// Build an `InternalDocument` from pulldown-cmark events and optional YAML frontmatter.
@@ -169,11 +174,15 @@ impl MarkdownExtractor {
         let mut code_lang: Option<String> = None;
         let mut in_code_block = false;
         let mut table_rows: Vec<Vec<String>> = Vec::new();
+        let mut table_row_annotations: Vec<Vec<Vec<TextAnnotation>>> = Vec::new();
         let mut table_columns: Option<Vec<String>> = None;
         let mut current_row: Vec<String> = Vec::new();
+        let mut current_row_annotations: Vec<Vec<TextAnnotation>> = Vec::new();
         let mut current_cell = String::new();
+        let mut current_cell_annotations: Vec<TextAnnotation> = Vec::new();
         let mut in_table_cell = false;
-        let mut list_stack: Vec<bool> = Vec::new();
+        let mut list_stack: Vec<(bool, Option<u64>)> = Vec::new();
+        let mut list_item_labels: Vec<Option<String>> = Vec::new();
         let mut list_item_text = String::new();
         let mut list_item_annotations: Vec<TextAnnotation> = Vec::new();
         // Depth counter, not a bool: a sublist nested inside a list item closes its own
@@ -231,7 +240,7 @@ impl MarkdownExtractor {
             () => {
                 if in_list_item > 0 {
                     let trimmed = list_item_text.trim();
-                    if let Some(ordered) = list_stack.last().copied()
+                    if let Some((ordered, _)) = list_stack.last().copied()
                         && (!trimmed.is_empty() || inline_images.contains(FootnoteRefHolder::ListItem(in_list_item)))
                     {
                         let annotations = adjust_annotations_for_trim(
@@ -242,7 +251,11 @@ impl MarkdownExtractor {
                         let idx = if item_holds_block.last() == Some(&true) {
                             b.push_paragraph(trimmed, annotations, None, None)
                         } else {
-                            b.push_list_item(trimmed, ordered, annotations, None, None)
+                            let idx = b.push_list_item(trimmed, ordered, annotations, None, None);
+                            if let Some(Some(label)) = list_item_labels.last() {
+                                b.set_list_item_source_label(idx, label.clone());
+                            }
+                            idx
                         };
                         inline_images.flush(
                             &mut b,
@@ -327,6 +340,8 @@ impl MarkdownExtractor {
                         annotation_starts.push((0, active_text_offset(&paragraph_text), None));
                     } else if in_heading {
                         annotation_starts.push((0, active_text_offset(&heading_text), None));
+                    } else if in_table_cell {
+                        annotation_starts.push((0, active_text_offset(&current_cell), None));
                     } else if in_list_item > 0 {
                         annotation_starts.push((0, active_text_offset(&list_item_text), None));
                     }
@@ -344,6 +359,11 @@ impl MarkdownExtractor {
                             if start < end {
                                 heading_annotations.push(builder::bold(start, end));
                             }
+                        } else if in_table_cell {
+                            let end = active_text_offset(&current_cell);
+                            if start < end {
+                                current_cell_annotations.push(builder::bold(start, end));
+                            }
                         } else if in_list_item > 0 {
                             let end = active_text_offset(&list_item_text);
                             if start < end {
@@ -357,6 +377,8 @@ impl MarkdownExtractor {
                         annotation_starts.push((1, active_text_offset(&paragraph_text), None));
                     } else if in_heading {
                         annotation_starts.push((1, active_text_offset(&heading_text), None));
+                    } else if in_table_cell {
+                        annotation_starts.push((1, active_text_offset(&current_cell), None));
                     } else if in_list_item > 0 {
                         annotation_starts.push((1, active_text_offset(&list_item_text), None));
                     }
@@ -374,6 +396,11 @@ impl MarkdownExtractor {
                             if start < end {
                                 heading_annotations.push(builder::italic(start, end));
                             }
+                        } else if in_table_cell {
+                            let end = active_text_offset(&current_cell);
+                            if start < end {
+                                current_cell_annotations.push(builder::italic(start, end));
+                            }
                         } else if in_list_item > 0 {
                             let end = active_text_offset(&list_item_text);
                             if start < end {
@@ -387,6 +414,8 @@ impl MarkdownExtractor {
                         annotation_starts.push((2, active_text_offset(&paragraph_text), None));
                     } else if in_heading {
                         annotation_starts.push((2, active_text_offset(&heading_text), None));
+                    } else if in_table_cell {
+                        annotation_starts.push((2, active_text_offset(&current_cell), None));
                     } else if in_list_item > 0 {
                         annotation_starts.push((2, active_text_offset(&list_item_text), None));
                     }
@@ -404,6 +433,11 @@ impl MarkdownExtractor {
                             if start < end {
                                 heading_annotations.push(builder::strikethrough(start, end));
                             }
+                        } else if in_table_cell {
+                            let end = active_text_offset(&current_cell);
+                            if start < end {
+                                current_cell_annotations.push(builder::strikethrough(start, end));
+                            }
                         } else if in_list_item > 0 {
                             let end = active_text_offset(&list_item_text);
                             if start < end {
@@ -417,6 +451,8 @@ impl MarkdownExtractor {
                         annotation_starts.push((5, active_text_offset(&paragraph_text), None));
                     } else if in_heading {
                         annotation_starts.push((5, active_text_offset(&heading_text), None));
+                    } else if in_table_cell {
+                        annotation_starts.push((5, active_text_offset(&current_cell), None));
                     } else if in_list_item > 0 {
                         annotation_starts.push((5, active_text_offset(&list_item_text), None));
                     }
@@ -434,6 +470,11 @@ impl MarkdownExtractor {
                             if start < end {
                                 heading_annotations.push(builder::superscript(start, end));
                             }
+                        } else if in_table_cell {
+                            let end = active_text_offset(&current_cell);
+                            if start < end {
+                                current_cell_annotations.push(builder::superscript(start, end));
+                            }
                         } else if in_list_item > 0 {
                             let end = active_text_offset(&list_item_text);
                             if start < end {
@@ -447,6 +488,8 @@ impl MarkdownExtractor {
                         annotation_starts.push((6, active_text_offset(&paragraph_text), None));
                     } else if in_heading {
                         annotation_starts.push((6, active_text_offset(&heading_text), None));
+                    } else if in_table_cell {
+                        annotation_starts.push((6, active_text_offset(&current_cell), None));
                     } else if in_list_item > 0 {
                         annotation_starts.push((6, active_text_offset(&list_item_text), None));
                     }
@@ -463,6 +506,11 @@ impl MarkdownExtractor {
                             let end = active_text_offset(&heading_text);
                             if start < end {
                                 heading_annotations.push(builder::subscript(start, end));
+                            }
+                        } else if in_table_cell {
+                            let end = active_text_offset(&current_cell);
+                            if start < end {
+                                current_cell_annotations.push(builder::subscript(start, end));
                             }
                         } else if in_list_item > 0 {
                             let end = active_text_offset(&list_item_text);
@@ -483,6 +531,8 @@ impl MarkdownExtractor {
                         annotation_starts.push((4, active_text_offset(&paragraph_text), Some((url, title_opt))));
                     } else if in_heading {
                         annotation_starts.push((4, active_text_offset(&heading_text), Some((url, title_opt))));
+                    } else if in_table_cell {
+                        annotation_starts.push((4, active_text_offset(&current_cell), Some((url, title_opt))));
                     } else if in_list_item > 0 {
                         annotation_starts.push((4, active_text_offset(&list_item_text), Some((url, title_opt))));
                     }
@@ -504,6 +554,14 @@ impl MarkdownExtractor {
                                 if start < end {
                                     heading_annotations.push(builder::link(start, end, &url, title.as_deref()));
                                     Some(heading_text[start as usize..end as usize].to_string())
+                                } else {
+                                    None
+                                }
+                            } else if in_table_cell {
+                                let end = active_text_offset(&current_cell);
+                                if start < end {
+                                    current_cell_annotations.push(builder::link(start, end, &url, title.as_deref()));
+                                    Some(current_cell[start as usize..end as usize].to_string())
                                 } else {
                                     None
                                 }
@@ -571,7 +629,7 @@ impl MarkdownExtractor {
                     }
                 }
                 Event::End(TagEnd::BlockQuote(_)) => match blockquote_stack.pop() {
-                    Some(Some(_)) => {}
+                    Some(Some(index)) => b.close_admonition_blocks(index),
                     Some(None) | None => b.push_quote_end(),
                 },
                 Event::Start(Tag::List(start)) => {
@@ -587,7 +645,7 @@ impl MarkdownExtractor {
                     flush_list_item_text!();
                     let ordered = start.is_some();
                     b.push_list(ordered);
-                    list_stack.push(ordered);
+                    list_stack.push((ordered, start.filter(|&start| start != 1)));
                 }
                 Event::End(TagEnd::List(_)) if list_stack.pop().is_some() => {
                     b.end_list();
@@ -597,13 +655,19 @@ impl MarkdownExtractor {
                     list_item_annotations.clear();
                     annotation_starts.clear();
                     in_list_item += 1;
+                    let number = list_stack.last_mut().and_then(|(_, next)| {
+                        let number = *next;
+                        *next = number.map(|number| number + 1);
+                        number
+                    });
+                    list_item_labels.push(number.map(|number| format!("{number}.")));
                     item_holds_block.push(false);
                 }
                 Event::End(TagEnd::Item) => {
                     let item_depth = in_list_item;
                     in_list_item = in_list_item.saturating_sub(1);
                     let trimmed = list_item_text.trim();
-                    if let Some(ordered) = list_stack.last().copied()
+                    if let Some((ordered, _)) = list_stack.last().copied()
                         && (!trimmed.is_empty() || inline_images.contains(FootnoteRefHolder::ListItem(item_depth)))
                     {
                         let annotations = adjust_annotations_for_trim(
@@ -614,24 +678,46 @@ impl MarkdownExtractor {
                         let idx = if item_holds_block.last() == Some(&true) {
                             b.push_paragraph(trimmed, annotations, None, None)
                         } else {
-                            b.push_list_item(trimmed, ordered, annotations, None, None)
+                            let idx = b.push_list_item(trimmed, ordered, annotations, None, None);
+                            if let Some(Some(label)) = list_item_labels.last() {
+                                b.set_list_item_source_label(idx, label.clone());
+                            }
+                            idx
                         };
                         inline_images.flush(&mut b, FootnoteRefHolder::ListItem(item_depth), idx, &list_item_text);
                     }
                     pending_footnote_refs.flush(&mut b, FootnoteRefHolder::ListItem(item_depth));
                     item_holds_block.pop();
+                    list_item_labels.pop();
                     list_item_text.clear();
                     list_item_annotations.clear();
                 }
                 Event::Start(Tag::Table(_)) => {
                     flush_list_item_text!(block);
                     table_rows.clear();
+                    table_row_annotations.clear();
                     table_columns = None;
                 }
                 Event::End(TagEnd::Table) => {
+                    let cell_annotations = table_row_annotations
+                        .drain(..)
+                        .enumerate()
+                        .flat_map(|(row, annotations)| {
+                            annotations.into_iter().enumerate().flat_map(move |(col, in_cell)| {
+                                in_cell
+                                    .into_iter()
+                                    .map(move |annotation| crate::types::TableCellAnnotation {
+                                        row: row as u32,
+                                        col: col as u32,
+                                        annotation,
+                                    })
+                            })
+                        })
+                        .collect();
                     if !table_rows.is_empty() {
                         let table = Table {
                             cells: std::mem::take(&mut table_rows),
+                            cell_annotations,
                             columns: table_columns.take(),
                             page_number: 1,
                             bounding_box: None,
@@ -642,25 +728,37 @@ impl MarkdownExtractor {
                     }
                     pending_footnote_refs.flush(&mut b, FootnoteRefHolder::Table);
                     table_rows.clear();
+                    table_row_annotations.clear();
                 }
                 Event::Start(Tag::TableHead | Tag::TableRow) => {
                     current_row.clear();
+                    current_row_annotations.clear();
                 }
                 Event::End(TagEnd::TableHead) if !current_row.is_empty() => {
                     // The delimiter row declares the row above it the header row. ~keep
                     table_columns = Some(current_row.clone());
                     table_rows.push(std::mem::take(&mut current_row));
+                    table_row_annotations.push(std::mem::take(&mut current_row_annotations));
                 }
                 Event::End(TagEnd::TableRow) if !current_row.is_empty() => {
                     table_rows.push(std::mem::take(&mut current_row));
+                    table_row_annotations.push(std::mem::take(&mut current_row_annotations));
                 }
                 Event::Start(Tag::TableCell) => {
                     current_cell.clear();
+                    current_cell_annotations.clear();
                     in_table_cell = true;
                 }
                 Event::End(TagEnd::TableCell) => {
                     in_table_cell = false;
-                    current_row.push(current_cell.trim().to_string());
+                    let trimmed = current_cell.trim();
+                    let annotations = adjust_annotations_for_trim(
+                        std::mem::take(&mut current_cell_annotations),
+                        &current_cell,
+                        trimmed,
+                    );
+                    current_row_annotations.push(annotations);
+                    current_row.push(trimmed.to_string());
                     current_cell.clear();
                 }
                 Event::Start(Tag::Image { dest_url, .. }) => {
@@ -697,9 +795,20 @@ impl MarkdownExtractor {
                     } else {
                         None
                     };
-                    if let Some((holder, offset)) = holder {
-                        inline_images.hold(holder, offset, trimmed);
-                    }
+                    // Only an image with a target a rendering may write, or with bytes to write
+                    // as a file, goes back into its sentence. ~keep
+                    let picture_name = decoded_image
+                        .as_ref()
+                        .map(|image| format!("image_{}.{}", image.image_index, image.format));
+                    let picture_index = decoded_image.as_ref().map(|image| image.image_index);
+                    let in_sentence = picture_name
+                        .as_deref()
+                        .or_else(|| {
+                            url.as_deref()
+                                .filter(|u| crate::rendering::common::safe_image_url(u).is_some())
+                        })
+                        .filter(|_| holder.is_some());
+                    let url_in_sentence = picture_index.is_none() && in_sentence.is_some();
                     let image_element = if let Some(mut image) = decoded_image {
                         image_counter += 1;
                         image.description = desc.map(str::to_string);
@@ -727,6 +836,17 @@ impl MarkdownExtractor {
                             crate::types::internal::MARKDOWN_IMAGE_REFERENCE_ATTRIBUTE,
                             "true",
                         );
+                        if url_in_sentence {
+                            b.merge_attribute(
+                                index,
+                                crate::types::internal::MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE,
+                                "true",
+                            );
+                        }
+                    }
+
+                    if let Some((holder, offset)) = holder {
+                        inline_images.hold(holder, offset, trimmed, in_sentence, image_element.zip(picture_index));
                     }
 
                     if let Some(url) = url {
@@ -791,7 +911,12 @@ impl MarkdownExtractor {
                     } else if in_image {
                         image_alt.push_str(s);
                     } else if in_table_cell {
+                        let start = current_cell.len() as u32;
                         current_cell.push_str(s);
+                        let end = current_cell.len() as u32;
+                        if start < end {
+                            current_cell_annotations.push(builder::code(start, end));
+                        }
                     } else if in_list_item > 0 {
                         let start = list_item_text.len() as u32;
                         list_item_text.push_str(s);
@@ -882,6 +1007,8 @@ impl MarkdownExtractor {
                         code_text.push('\n');
                     } else if in_heading {
                         heading_text.push(' ');
+                    } else if in_image {
+                        image_alt.push(' ');
                     } else if in_list_item > 0 {
                         list_item_text.push(' ');
                     } else if footnote_def_label.is_some() {
@@ -1000,14 +1127,6 @@ impl Plugin for MarkdownExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts content from Markdown files with YAML frontmatter and table support"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 fn extract_markdown_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
@@ -1061,15 +1180,20 @@ fn extract_markdown_sync(content: &[u8], mime_type: &str, config: &ExtractionCon
     // Images (including data-URI decoding) are handled in-line inside
     // `build_internal_document`, which pushes a correctly-indexed image element for each
     // one, so no separate extraction/push pass is needed here.
-    let mut doc = MarkdownExtractor::build_internal_document(&events, &None);
+    let mut doc = MarkdownExtractor::build_internal_document_with_jsx(&events, &None, &[]);
+    crate::extractors::markdown_utils::classify_images(&mut doc.images, config);
     doc.metadata = metadata;
     #[cfg(not(feature = "notebook"))]
     if let Some(notebook) = text_notebook {
         let cell_metadata = notebook.cell_metadata();
         for (key, value) in notebook.metadata {
-            doc.metadata.additional.insert(Cow::Owned(key), value);
+            if !crate::types::metadata_keys::is_reserved_metadata_key(&key) {
+                doc.metadata.additional.insert(Cow::Owned(key), value);
+            }
         }
-        doc.metadata.additional.insert(Cow::Borrowed("cells"), cell_metadata);
+        doc.metadata
+            .additional
+            .insert(Cow::Borrowed(crate::types::metadata_keys::CELLS), cell_metadata);
     }
     doc.mime_type = mime_type.to_string();
     doc.processing_warnings.extend(frontmatter_warning);
@@ -1122,19 +1246,12 @@ impl InternalDocumentExtractor for MarkdownExtractor {
     fn supported_mime_types(&self) -> &[&str] {
         &[
             "text/markdown",
-            "text/x-markdown",
             "text/x-gfm",
             "text/x-commonmark",
             "text/x-markdown-extra",
             "text/x-multimarkdown",
             "text/x-pandoc",
             "text/x-quarto",
-            // `application/x-quarto` is declared as an alias of `text/x-quarto` in the
-            // static format table (core/mime.rs), so `validate_mime_type` accepts it —
-            // but the registry looks extractors up by exact string with no alias
-            // resolution, so an unclaimed alias reaches extraction and fails as
-            // UnsupportedFormat despite being advertised as supported (#229). ~keep
-            "application/x-quarto",
             "text/x-r-markdown",
         ]
     }
@@ -1146,25 +1263,41 @@ impl InternalDocumentExtractor for MarkdownExtractor {
 
 #[cfg(test)]
 mod tests {
-    use super::super::frontmatter_utils::{cells_to_markdown, extract_frontmatter, extract_metadata_from_yaml};
+    use super::super::frontmatter_utils::{extract_frontmatter, extract_metadata_from_yaml};
     use super::*;
     use crate::types::internal::ElementKind;
     use yaml_serde::Value as YamlValue;
 
+    #[cfg(not(feature = "notebook"))]
+    #[test]
+    fn should_not_copy_a_reserved_key_from_a_text_notebook() {
+        let source = "---\nkernelspec:\n  name: python3\nextraction_method: ocr\n\
+            \"xberg:internal:x\": true\nslug: post\n---\n```{code-cell} python\nprint(1)\n```\n";
+
+        let document = extract_markdown_sync(source.as_bytes(), "text/markdown", &ExtractionConfig::default())
+            .expect("text notebook extracts");
+
+        let mut keys: Vec<&str> = document.metadata.additional.keys().map(|key| key.as_ref()).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["cells", "kernelspec", "slug"]);
+    }
+
     #[test]
     fn test_can_extract_markdown_mime_types() {
         let extractor = MarkdownExtractor::new();
-        let mime_types = extractor.supported_mime_types();
-
-        assert!(mime_types.contains(&"text/markdown"));
-        assert!(mime_types.contains(&"text/x-markdown"));
-        assert!(mime_types.contains(&"text/x-gfm"));
-        assert!(mime_types.contains(&"text/x-commonmark"));
-        assert!(mime_types.contains(&"text/x-markdown-extra"));
-        assert!(mime_types.contains(&"text/x-multimarkdown"));
-        assert!(mime_types.contains(&"text/x-pandoc"));
-        assert!(mime_types.contains(&"text/x-quarto"));
-        assert!(mime_types.contains(&"text/x-r-markdown"));
+        assert_eq!(
+            extractor.supported_mime_types(),
+            &[
+                "text/markdown",
+                "text/x-gfm",
+                "text/x-commonmark",
+                "text/x-markdown-extra",
+                "text/x-multimarkdown",
+                "text/x-pandoc",
+                "text/x-quarto",
+                "text/x-r-markdown"
+            ]
+        );
     }
 
     /// For each footnote reference, the kind and text of the element it follows.
@@ -1267,7 +1400,7 @@ mod tests {
 
         assert_eq!(metadata.title.as_deref(), Some("My Document"));
         assert_eq!(metadata.created_by.as_deref(), Some("John Doe"));
-        assert_eq!(metadata.created_at, Some("2024-01-15".to_string()));
+        assert_eq!(metadata.created_at, Some("2024-01-15T00:00:00Z".to_string()));
         assert!(metadata.subject.is_some());
         assert!(
             metadata
@@ -1435,7 +1568,7 @@ mod tests {
             vec!["Data 3".to_string(), "Data 4".to_string()],
         ];
 
-        let markdown = cells_to_markdown(&cells);
+        let markdown = crate::rendering::common::render_table_markdown(&cells);
         assert!(markdown.contains("Header 1"));
         assert!(markdown.contains("Data 1"));
         assert!(markdown.contains("---"));
@@ -1499,7 +1632,7 @@ nested:
         let yaml: YamlValue = yaml_serde::from_str(yaml_str).expect("Valid YAML");
         let metadata = extract_metadata_from_yaml(&yaml);
 
-        assert_eq!(metadata.created_at, Some("2024-01-15".to_string()));
+        assert_eq!(metadata.created_at, Some("2024-01-15T00:00:00Z".to_string()));
         assert_eq!(metadata.title.as_deref(), Some("Test Document"));
         assert_eq!(metadata.created_by.as_deref(), Some("Test Author"));
 
@@ -1606,8 +1739,8 @@ nested:
         let result =
             crate::extraction::derive::derive_extraction_result(result, true, crate::core::config::OutputFormat::Plain);
 
-        assert!(result.images.is_some());
-        let imgs = result.images.unwrap();
+        assert!(!result.images.is_empty());
+        let imgs = result.images;
         assert_eq!(imgs.len(), 1);
         assert_eq!(imgs[0].format.as_ref(), "png");
     }
@@ -1656,7 +1789,7 @@ nested:
     /// text instead of vanishing.
     #[tokio::test]
     async fn test_markdown_http_image_reference_preserved_in_output() {
-        let md = "Intro.\n\n![a photo](https://example.com/photo.jpg)\n\nOutro.";
+        let md = "Intro.\n\n![a\nphoto](https://example.com/photo.jpg)\n\nOutro.";
 
         let extractor = MarkdownExtractor::new();
         let doc = extractor
@@ -1683,7 +1816,7 @@ nested:
         let result =
             crate::extraction::derive::derive_extraction_result(result, true, crate::core::config::OutputFormat::Plain);
 
-        assert!(result.images.is_none());
+        assert!(result.images.is_empty());
     }
 
     #[tokio::test]
@@ -1754,6 +1887,31 @@ nested:
             .map(|annotation| &items[0].text[annotation.start as usize..annotation.end as usize])
             .collect();
         assert_eq!(spans, ["café first", "second paragraph"]);
+    }
+
+    #[tokio::test]
+    async fn ordered_list_not_starting_at_one_keeps_its_literal_number() {
+        let md = b"## 3. Questions\n\n4. Request for the house\n\n## 5. End\n";
+        for format in [
+            crate::core::config::OutputFormat::Plain,
+            crate::core::config::OutputFormat::Markdown,
+            crate::core::config::OutputFormat::Djot,
+        ] {
+            let config = ExtractionConfig {
+                output_format: format.clone(),
+                ..Default::default()
+            };
+            let doc = MarkdownExtractor::new()
+                .extract_content(md, "text/markdown", &config)
+                .await
+                .expect("extraction should succeed");
+            let derived = crate::extraction::derive::derive_extraction_result(doc, true, format.clone());
+            assert!(
+                derived.content.contains("4. Request for the house"),
+                "{format:?}: {}",
+                derived.content
+            );
+        }
     }
 
     fn block_sequence(doc: &crate::types::internal::InternalDocument) -> Vec<String> {
@@ -2194,5 +2352,33 @@ nested:
             .collect();
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].message.contains("not valid UTF-8"), "{warnings:?}");
+    }
+
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+    #[tokio::test]
+    async fn should_classify_images_under_the_configured_limits() {
+        use crate::extractors::markdown_utils::classification_fixture;
+        use crate::types::ImageKind;
+
+        let content = format!("![a](data:image/png;base64,{})\n", classification_fixture::png_base64());
+
+        for (config, expected) in [
+            (ExtractionConfig::default(), (ImageKind::Chart, 0.60)),
+            (
+                classification_fixture::limits_refusing_the_image(),
+                (ImageKind::Unknown, 0.0),
+            ),
+        ] {
+            let document = MarkdownExtractor::new()
+                .extract_content(content.as_bytes(), "text/markdown", &config)
+                .await
+                .expect("extraction should succeed");
+
+            let image = &document.images[0];
+            assert_eq!(
+                (image.image_kind, image.kind_confidence),
+                (Some(expected.0), Some(expected.1))
+            );
+        }
     }
 }

@@ -34,7 +34,7 @@ fn psm3_publishes_each_source_row_once_with_its_detected_leaders() {
 
     let mut config = source_row_config(3);
     let plain = helpers::extract_bytes_document_blocking(BYTES, "image/png", &config).unwrap();
-    let [page] = plain.pages.as_deref().expect("requested page output") else {
+    let [page] = plain.pages.as_slice() else {
         panic!("expected one page");
     };
     assert_eq!(plain.metadata.additional["psm"], "3");
@@ -47,7 +47,7 @@ fn psm3_publishes_each_source_row_once_with_its_detected_leaders() {
     config.output_format = OutputFormat::Html;
     let html = helpers::extract_bytes_document_blocking(BYTES, "image/png", &config).unwrap();
     assert_eq!(html.content.matches("<tr>").count(), 13);
-    let [page] = html.pages.as_deref().expect("requested HTML page output") else {
+    let [page] = html.pages.as_slice() else {
         panic!("expected one HTML page");
     };
     assert_rows_once(&page.content, EXPECTED, "HTML page", false);
@@ -106,7 +106,7 @@ fn assert_source_rows_once(bytes: &[u8], expected: &str, known_joined_pool_repai
     let result = helpers::extract_bytes_document_blocking(bytes, "image/png", &config).unwrap();
     assert_eq!(result.tables.len(), 1);
     assert_eq!(result.tables[0].cells.len(), 13);
-    let [page] = result.pages.as_deref().expect("requested page output") else {
+    let [page] = result.pages.as_slice() else {
         panic!("expected one page");
     };
     assert_eq!(expected.lines().count(), 12);

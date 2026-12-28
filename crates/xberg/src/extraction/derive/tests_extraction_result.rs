@@ -15,6 +15,38 @@ fn test_derive_extraction_result_basic() {
     assert!(result.document.is_none());
 }
 
+/// The read behind a table serves the page assembly alone, so neither copy of the table in the
+/// result keeps it, and the two copies are still stored once. ~keep
+#[test]
+fn the_result_drops_the_read_behind_each_table() {
+    let table = Table {
+        cells: vec![vec!["Ada".to_string(), "38".to_string()]],
+        ocr_read: crate::types::TableOcrRead(Some(Arc::new(crate::types::OcrTableRead {
+            inside: vec!["Ada 38".to_string()],
+            ..Default::default()
+        }))),
+        ..Default::default()
+    };
+    let mut doc = make_doc("pdf");
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "Duty list", 0).with_page(1));
+    let mut pages = build_pages(&doc, true).expect("the document has a page");
+    pages[0].tables = vec![Arc::new(table.clone())];
+    doc.prebuilt_pages = Some(pages);
+    let on_no_page = Table {
+        cells: vec![vec!["Ben".to_string(), "40".to_string()]],
+        ..table.clone()
+    };
+    doc.tables = vec![table, on_no_page];
+
+    let result = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
+
+    let pages = &result.pages;
+    assert_eq!((result.tables.len(), pages[0].tables.len()), (2, 1));
+    assert!(result.tables.iter().all(|table| table.ocr_read.0.is_none()));
+    assert!(pages[0].tables[0].ocr_read.0.is_none());
+    assert!(Arc::ptr_eq(&result.tables[0], &pages[0].tables[0]));
+}
+
 #[test]
 fn issue_2128_should_locate_all_ten_ocr_pages_in_final_plain_content() {
     assert_final_ocr_page_boundaries("");
@@ -38,12 +70,12 @@ fn issue_2128_should_preserve_boundaries_when_page_text_cannot_locate_them() {
         doc.metadata.pages = Some(crate::types::PageStructure {
             total_count: 1,
             unit_type: crate::types::PageUnitType::Page,
-            boundaries: Some(vec![crate::types::PageBoundary {
+            boundaries: vec![crate::types::PageBoundary {
                 byte_start: 0,
                 byte_end: 20,
                 page_number: 1,
-            }]),
-            pages: None,
+            }],
+            pages: Vec::new(),
         });
         let before = serde_json::to_value(&doc.metadata.pages).unwrap();
         let result = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
@@ -62,20 +94,18 @@ fn issue_2128_should_match_identical_pages_in_sequence() {
     doc.metadata.pages = Some(crate::types::PageStructure {
         total_count: 3,
         unit_type: crate::types::PageUnitType::Page,
-        boundaries: Some(
-            (1..=3)
-                .map(|page_number| crate::types::PageBoundary {
-                    byte_start: 0,
-                    byte_end: 14,
-                    page_number,
-                })
-                .collect(),
-        ),
-        pages: None,
+        boundaries: (1..=3)
+            .map(|page_number| crate::types::PageBoundary {
+                byte_start: 0,
+                byte_end: 14,
+                page_number,
+            })
+            .collect(),
+        pages: Vec::new(),
     });
     let result = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
     assert_eq!(result.content, "Repeated café\n\n\nRepeated café\n\n\nRepeated café");
-    let boundaries = result.metadata.pages.unwrap().boundaries.unwrap();
+    let boundaries = result.metadata.pages.unwrap().boundaries;
     assert_eq!(boundaries.len(), 3);
     for (index, boundary) in boundaries.iter().enumerate() {
         assert_eq!(boundary.page_number, index as u32 + 1);
@@ -94,7 +124,7 @@ fn issue_2128_should_preserve_nonplain_and_renderer_input_metadata() {
     doc.metadata.pages = Some(crate::types::PageStructure {
         total_count: 2,
         unit_type: crate::types::PageUnitType::Page,
-        boundaries: Some(vec![
+        boundaries: vec![
             crate::types::PageBoundary {
                 byte_start: 0,
                 byte_end: 8,
@@ -105,8 +135,8 @@ fn issue_2128_should_preserve_nonplain_and_renderer_input_metadata() {
                 byte_end: 18,
                 page_number: 2,
             },
-        ]),
-        pages: None,
+        ],
+        pages: Vec::new(),
     });
     let before = serde_json::to_value(&doc.metadata.pages).unwrap();
     let formatted = derive_extraction_result(doc.clone(), false, crate::core::config::OutputFormat::Markdown);
@@ -153,8 +183,8 @@ fn assert_final_ocr_page_boundaries(suffix: &str) {
     doc.metadata.pages = Some(crate::types::PageStructure {
         total_count: 10,
         unit_type: crate::types::PageUnitType::Page,
-        boundaries: Some(boundaries),
-        pages: None,
+        boundaries,
+        pages: Vec::new(),
     });
     doc.metadata.title = Some("Synthetic OCR invoice batch".to_string());
     doc.prebuilt_pages = build_pages(&doc, true);
@@ -168,8 +198,8 @@ fn assert_final_page_slices(result: &ExtractedDocument, expected: &[String]) {
     let structure = result.metadata.pages.as_ref().expect("page metadata");
     assert_eq!(structure.total_count, 10);
     assert_eq!(structure.unit_type, crate::types::PageUnitType::Page);
-    let boundaries = structure.boundaries.as_ref().expect("page boundaries");
-    let pages = result.pages.as_ref().expect("per-page OCR content");
+    let boundaries = &structure.boundaries;
+    let pages = &result.pages;
     assert_eq!(boundaries.len(), expected.len());
     assert_eq!(pages.len(), expected.len());
     let mut final_offset = 0;
@@ -191,10 +221,10 @@ fn assert_final_page_slices(result: &ExtractedDocument, expected: &[String]) {
 }
 
 #[test]
-fn should_publish_no_ocr_page_failures_as_none_and_never_serialize_an_empty_list() {
+fn should_publish_no_ocr_page_failures_as_empty_and_never_serialize_them() {
     let result = derive_extraction_result(make_doc("pdf"), false, crate::core::config::OutputFormat::Plain);
 
-    assert_eq!(result.ocr_page_failures, None);
+    assert!(result.ocr_page_failures.is_empty());
     let serialized = serde_json::to_value(&result).unwrap();
     assert!(serialized.get("content").is_some());
     assert_eq!(serialized.get("ocr_page_failures"), None);
@@ -212,7 +242,7 @@ fn should_publish_ocr_page_failures_in_the_typed_field_only() {
 
     let result = derive_extraction_result(document, false, crate::core::config::OutputFormat::Plain);
 
-    assert_eq!(result.ocr_page_failures, Some(expected));
+    assert_eq!(result.ocr_page_failures, expected);
     assert!(!result.metadata.additional.contains_key("ocr_page_failures"));
 }
 
@@ -265,10 +295,10 @@ fn test_derive_extraction_result_unregistered_custom_format_emits_processing_war
 }
 
 #[test]
-fn should_not_mask_epub_custom_renderer_failure_with_pre_rendered_content() {
+fn should_not_mask_epub_custom_renderer_failure_with_supplied_content() {
     let mut document = make_doc("epub");
     document.push_element(InternalElement::text(ElementKind::Paragraph, "element text", 0));
-    document.pre_rendered_content = Some("stale custom output".to_string());
+    document.supplied_content = Some("stale custom output".to_string());
     document.metadata.output_format = Some("missing-epub-renderer".to_string());
 
     let result = derive_extraction_result(
@@ -290,7 +320,7 @@ fn should_not_mask_epub_custom_renderer_failure_with_pre_rendered_content() {
 fn should_keep_elements_authoritative_for_non_epub_plain_documents() {
     let mut document = make_doc("markdown");
     document.push_element(InternalElement::text(ElementKind::Paragraph, "element text", 0));
-    document.pre_rendered_content = Some("unrelated pre-render".to_string());
+    document.supplied_content = Some("unrelated pre-render".to_string());
     document.metadata.output_format = Some("plain".to_string());
 
     let result = derive_extraction_result(document, false, crate::core::config::OutputFormat::Plain);
@@ -349,23 +379,102 @@ fn test_derive_extraction_result_registered_custom_format_emits_no_warning() {
     crate::plugins::unregister_renderer("shout-259").unwrap();
 }
 
+/// A registered renderer that takes a built-in name serves the format variant too, for `content`
+/// and in place of the per-page rendering.
+#[test]
+fn a_renderer_registered_under_a_built_in_name_serves_that_format() {
+    use crate::core::config::OutputFormat;
+
+    struct Replacement;
+    impl crate::plugins::Plugin for Replacement {
+        fn name(&self) -> &str {
+            "djot"
+        }
+    }
+    impl crate::plugins::Renderer for Replacement {
+        fn render_result(&self, _result: &crate::types::ExtractedDocument) -> crate::Result<String> {
+            Ok("replacement".to_string())
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if !runs_in_child("a_renderer_registered_under_a_built_in_name_serves_that_format") {
+        return;
+    }
+    crate::plugins::replace_renderer(std::sync::Arc::new(Replacement)).unwrap();
+    let paged_fixture = || {
+        let mut doc = two_page_fixture();
+        doc.prebuilt_pages = build_pages(&doc, true);
+        doc
+    };
+    let page_contents = |result: &crate::types::ExtractedDocument| {
+        let pages = &result.pages;
+        pages.iter().map(|page| page.content.clone()).collect::<Vec<_>>()
+    };
+    // The replacement renders no pages, so each page keeps the text the extractor gave it.
+    let extracted_pages: Vec<String> = paged_fixture()
+        .prebuilt_pages
+        .expect("per-page content")
+        .into_iter()
+        .map(|page| page.content)
+        .collect();
+    assert_eq!(extracted_pages.len(), 2);
+    assert!(!extracted_pages[0].contains("# Stock"), "{extracted_pages:?}");
+
+    let result = derive_extraction_result(paged_fixture(), false, OutputFormat::Djot);
+
+    assert_eq!(result.formatted_content.as_deref(), Some("replacement"));
+    assert_eq!(page_contents(&result), extracted_pages);
+    let result = crate::core::pipeline::apply_output_format(result, OutputFormat::Djot);
+    assert_eq!(result.metadata.output_format.as_deref(), Some("djot"));
+}
+
+#[test]
+fn a_failing_replacement_of_a_built_in_renderer_is_reported_as_a_downgrade() {
+    use crate::core::config::OutputFormat;
+
+    struct Failing;
+    impl crate::plugins::Plugin for Failing {
+        fn name(&self) -> &str {
+            "djot"
+        }
+    }
+    impl crate::plugins::Renderer for Failing {
+        fn render_result(&self, _result: &crate::types::ExtractedDocument) -> crate::Result<String> {
+            Err(crate::XbergError::validation("no output"))
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if !runs_in_child("a_failing_replacement_of_a_built_in_renderer_is_reported_as_a_downgrade") {
+        return;
+    }
+    crate::plugins::replace_renderer(std::sync::Arc::new(Failing)).unwrap();
+
+    let result = derive_extraction_result(two_page_fixture(), false, OutputFormat::Djot);
+
+    assert_eq!(result.formatted_content, None);
+    let plain = result.content.clone();
+    let result = crate::core::pipeline::apply_output_format(result, OutputFormat::Djot);
+    assert!(result.output_format_downgraded);
+    assert_eq!(result.metadata.output_format.as_deref(), Some("plain"));
+    assert_eq!(result.content, plain);
+}
+
 /// Regression test mirroring the OCR backend registry's self-heal
 /// (`plugins::ocr::ensure_ocr_backends_initialized`): `clear_renderers()` (called here to
 /// simulate a sibling test, or any consumer resetting the plugin lifecycle) empties the
 /// global renderer registry, including the built-ins. Before
-/// `crate::plugins::ensure_renderers_initialized()` was wired into the `Custom` arm of
+/// `crate::plugins::ensure_renderers_initialized()` was wired into the registry dispatch of
 /// `derive_extraction_result`, a subsequent `Custom("markdown")` render found nothing
 /// registered and silently fell back to plain text with a warning, even though
 /// "markdown" is a built-in that must always be available. Delete the
-/// `ensure_renderers_initialized()` call at `derive.rs`'s `OutputFormat::Custom` arm to
+/// `ensure_renderers_initialized()` call in `compute_registry_formatted_content` to
 /// verify this test fails without the fix.
 #[test]
 fn should_reseed_builtin_renderers_after_global_registry_cleared() {
     #[cfg(not(target_arch = "wasm32"))]
-    if !renderer_reseed_runs_in_child() {
+    if !runs_in_child("should_reseed_builtin_renderers_after_global_registry_cleared") {
         return;
     }
-    let _guard = crate::plugins::registry::test_support::RendererRegistryGuard::acquire();
     crate::plugins::clear_renderers().unwrap();
     assert!(
         crate::plugins::list_renderers().unwrap().is_empty(),
@@ -395,21 +504,20 @@ fn should_reseed_builtin_renderers_after_global_registry_cleared() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn renderer_reseed_runs_in_child() -> bool {
+fn runs_in_child(test: &str) -> bool {
     const CHILD_VARIABLE: &str = "XBERG_RENDERER_RESEED_CHILD";
-    const TEST_NAME: &str =
-        "extraction::derive::tests_extraction_result::should_reseed_builtin_renderers_after_global_registry_cleared";
-    if std::env::var(CHILD_VARIABLE).as_deref() == Ok(TEST_NAME) {
+    let test_name = format!("extraction::derive::tests_extraction_result::{test}");
+    if std::env::var(CHILD_VARIABLE).as_deref() == Ok(test_name.as_str()) {
         return true;
     }
-    // ~keep Other parallel tests initialize renderers without acquiring RendererRegistryGuard.
+    // ~keep Other parallel tests initialize the global renderers, which would undo the clear.
     let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", TEST_NAME, "--nocapture"])
-        .env(CHILD_VARIABLE, TEST_NAME)
+        .args(["--exact", test_name.as_str(), "--nocapture"])
+        .env(CHILD_VARIABLE, &test_name)
         .output()
         .expect("isolated renderer registry test");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let expected_test = format!("test {TEST_NAME} ... ok");
+    let expected_test = format!("test {test_name} ... ok");
     assert!(
         output.status.success()
             && stdout.lines().any(|line| line == expected_test)
@@ -423,7 +531,7 @@ fn renderer_reseed_runs_in_child() -> bool {
 /// #259: `code_intelligence` must surface the tree-sitter-derived
 /// `FormatMetadata::Code` payload instead of being hardcoded to `None`, even
 /// for an `InternalDocument` that never went through `CodeExtractor` (so has
-/// no `CODE_INTELLIGENCE_SCRATCH_KEY` entry in `metadata.additional`) — the
+/// no `InternalDocument::code_intelligence`) — the
 /// fallback path serializes `CodeMetadata` directly. See
 /// `test_derive_extraction_result_prefers_full_process_result_over_code_metadata`
 /// for the primary, `CodeExtractor`-shaped path.
@@ -456,12 +564,9 @@ fn test_derive_extraction_result_populates_code_intelligence_from_code_metadata(
     );
 }
 
-/// #259: when `metadata.additional` carries the full serialized
-/// `tree_sitter_language_pack::ProcessResult` under
-/// `extractors::code::CODE_INTELLIGENCE_SCRATCH_KEY` (as `CodeExtractor`
-/// populates it), derivation must prefer that full payload over the
-/// `CodeMetadata`-only fallback, and must remove the scratch key so it does
-/// not leak into the final `ExtractedDocument.metadata.additional` map.
+/// #259: when the document carries the full serialized
+/// `tree_sitter_language_pack::ProcessResult` (as `CodeExtractor` populates it), derivation
+/// must prefer that full payload over the `CodeMetadata`-only fallback.
 #[cfg(feature = "tree-sitter")]
 #[test]
 fn test_derive_extraction_result_prefers_full_process_result_over_code_metadata() {
@@ -470,26 +575,15 @@ fn test_derive_extraction_result_prefers_full_process_result_over_code_metadata(
     let mut doc = make_doc("code");
     doc.push_element(InternalElement::text(ElementKind::Paragraph, "def f(): pass", 0));
     doc.metadata.format = Some(FormatMetadata::Code(CodeMetadata::default()));
-    doc.metadata.additional.insert(
-        std::borrow::Cow::Borrowed(crate::extractors::code::CODE_INTELLIGENCE_SCRATCH_KEY),
-        serde_json::json!({"language": "python", "metrics": {"total_lines": 1}}),
-    );
+    doc.code_intelligence = Some(serde_json::json!({"language": "python", "metrics": {"total_lines": 1}}));
 
     let result = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
 
-    let code_intelligence = result
-        .code_intelligence
-        .expect("code_intelligence must be populated from the scratch key");
-    assert_eq!(code_intelligence["language"], serde_json::json!("python"));
-    assert_eq!(code_intelligence["metrics"]["total_lines"], serde_json::json!(1));
-    // The stashed key must not leak into the final metadata.
-    assert!(
-        !result
-            .metadata
-            .additional
-            .contains_key(crate::extractors::code::CODE_INTELLIGENCE_SCRATCH_KEY),
-        "scratch key must be removed before assembling the final ExtractedDocument"
+    assert_eq!(
+        result.code_intelligence,
+        Some(serde_json::json!({"language": "python", "metrics": {"total_lines": 1}}))
     );
+    assert!(result.metadata.additional.is_empty());
 }
 
 #[cfg(feature = "tree-sitter")]
@@ -579,9 +673,7 @@ fn page_content_markdown_heading_is_formatted() {
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
 
-    let pages = result
-        .pages
-        .expect("pages must be populated when elements have page numbers");
+    let pages = result.pages;
     assert_eq!(pages.len(), 1);
 
     assert!(
@@ -621,7 +713,7 @@ fn page_content_plain_format_unchanged() {
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Plain);
 
-    let pages = result.pages.expect("pages must be populated");
+    let pages = result.pages;
     assert_eq!(pages.len(), 1);
 
     assert!(
@@ -658,7 +750,7 @@ fn page_content_per_page_isolation() {
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
 
-    let pages = result.pages.expect("pages must be populated");
+    let pages = result.pages;
     assert_eq!(pages.len(), 2);
 
     let p1 = pages.iter().find(|p| p.page_number == 1).expect("page 1");
@@ -708,7 +800,7 @@ fn page_content_markdown_list_items_formatted() {
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
 
-    let pages = result.pages.expect("pages must be populated");
+    let pages = result.pages;
     assert_eq!(pages.len(), 1);
 
     assert!(
@@ -743,7 +835,7 @@ fn page_content_html_format_renders_headings() {
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Html);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Html);
 
-    let pages = result.pages.expect("pages must be populated");
+    let pages = result.pages;
     assert_eq!(pages.len(), 1);
 
     assert!(
@@ -775,20 +867,20 @@ fn page_content_prebuilt_pages_no_page_elements_unchanged() {
         image_preprocessing: None,
         hierarchy: None,
         is_blank: None,
-        layout_regions: None,
+        layout_regions: Vec::new(),
         speaker_notes: None,
         section_name: None,
         sheet_name: None,
         ocr_confidence: None,
         native_content: None,
         geometry: None,
-        viewports: None,
+        viewports: Vec::new(),
     }]);
 
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
 
-    let pages = result.pages.expect("pages must be populated");
+    let pages = result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(
         pages[0].content, "Native PDF page content.",
@@ -813,7 +905,7 @@ fn page_content_prebuilt_page_only_tables_are_preserved() {
     doc.prebuilt_pages = Some(vec![page]);
     let result = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
     assert!(result.tables.is_empty());
-    let pages = result.pages.unwrap();
+    let pages = result.pages;
     assert_eq!(pages[0].page_number, 7);
     assert_eq!(
         serde_json::to_value(pages[0].tables[0].as_ref()).unwrap(),
@@ -847,14 +939,14 @@ fn page_content_page_without_matching_elements_unchanged() {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         },
         crate::types::page::PageContent {
             page_number: 2,
@@ -864,21 +956,21 @@ fn page_content_page_without_matching_elements_unchanged() {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         },
     ]);
 
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
 
-    let pages = result.pages.expect("pages must be populated");
+    let pages = result.pages;
     assert_eq!(pages.len(), 2);
 
     let p2 = pages.iter().find(|p| p.page_number == 2).expect("page 2");
@@ -923,9 +1015,7 @@ fn page_content_json_format_pages_stay_raw() {
         "json format must produce JSON-structured result.content, got: {:?}",
         result.content,
     );
-    let pages = result
-        .pages
-        .expect("pages must be populated when elements have page numbers");
+    let pages = result.pages;
     assert_eq!(pages.len(), 1);
     assert!(
         !pages[0].content.starts_with('{'),
@@ -955,7 +1045,7 @@ fn formatted_pages_markdown_splits_rendered_content_per_page() {
         result.content,
         "# Chapter One\n\nBody one.\n\n# Chapter Two\n\nBody two.\n"
     );
-    let pages = result.pages.expect("pages");
+    let pages = result.pages;
     assert_eq!(pages.len(), 2);
     assert_eq!(pages[0].content, "# Chapter One\n\nBody one.\n");
     assert_eq!(pages[1].content, "# Chapter Two\n\nBody two.\n");
@@ -974,7 +1064,7 @@ fn formatted_pages_ordered_list_keeps_numbering_across_pages() {
 
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
-    let pages = result.pages.expect("pages");
+    let pages = result.pages;
     assert_eq!(pages[0].content, "1. one\n");
     assert_eq!(pages[1].content, "2. two\n3. three\n");
 }
@@ -1005,7 +1095,7 @@ fn formatted_pages_footnote_definition_is_deduplicated_across_pages() {
         "one definition: {:?}",
         result.content
     );
-    let pages = result.pages.expect("pages");
+    let pages = result.pages;
     assert!(pages[0].content.contains("First[^1]"), "page 1: {:?}", pages[0].content);
     assert!(
         pages[0].content.contains("[^1]:"),
@@ -1039,7 +1129,7 @@ fn formatted_pages_html_and_djot_split_rendered_content() {
 
         let raw = derive_extraction_result(doc, false, format.clone());
         let result = crate::core::pipeline::apply_output_format(raw, format);
-        let pages = result.pages.expect("pages");
+        let pages = result.pages;
         assert_eq!(pages.len(), 2);
         assert!(
             pages[0].content.starts_with(expected_p1_prefix),
@@ -1073,7 +1163,7 @@ fn formatted_pages_fall_back_when_marker_would_alter_escaping() {
 
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
-    let pages = result.pages.expect("pages");
+    let pages = result.pages;
     assert_eq!(pages[0].content, "**Bold**\n");
     assert_eq!(pages[1].content, "Second page.\n");
 }
@@ -1096,7 +1186,7 @@ fn formatted_pages_split_code_and_table_boundaries() {
 
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
-    let pages = result.pages.expect("pages");
+    let pages = result.pages;
     assert_eq!(pages[0].content, "```\nfn main() {}\n```\n");
     assert!(pages[1].content.contains("| A | B |"), "{:?}", pages[1].content);
     assert_eq!(result.content.matches("fn main() {}").count(), 1);
@@ -1114,7 +1204,57 @@ fn formatted_pages_fall_back_when_document_holds_marker_delimiters() {
     let raw = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Markdown);
     let result = crate::core::pipeline::apply_output_format(raw, crate::core::config::OutputFormat::Markdown);
     assert!(result.content.contains(marker_text), "{:?}", result.content);
-    let pages = result.pages.expect("pages");
+    let pages = result.pages;
     assert!(pages[0].content.contains(marker_text), "{:?}", pages[0].content);
     assert_eq!(pages[1].content, "Second page.\n");
+}
+
+/// Two pages with a heading, a table and a footnote.
+fn two_page_fixture() -> crate::types::internal::InternalDocument {
+    let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("test");
+    builder.push_heading(1, "Stock", Some(1), None);
+    builder.push_paragraph("First page body.", Vec::new(), Some(1), None);
+    builder.push_footnote_ref("1", "note", Some(1));
+    builder.push_footnote_definition("Counted in May.", "note", Some(1));
+    builder.push_page_break();
+    let cells = vec![
+        vec!["Item".to_string(), "Count".to_string()],
+        vec!["Bolt".to_string(), "4".to_string()],
+    ];
+    builder.push_table_from_cells(&cells, Some(2), None);
+    builder.push_paragraph("Second page body.", Vec::new(), Some(2), None);
+    builder.build()
+}
+
+/// The bytes of every built-in output format are those of its rendering function, whether the
+/// format is asked for as a variant or by its renderer name.
+#[test]
+fn built_in_output_formats_give_the_bytes_of_their_rendering_functions() {
+    use crate::core::config::OutputFormat;
+    use crate::types::internal::InternalDocument;
+
+    let mut reference = two_page_fixture();
+    resolve_relationships(&mut reference);
+    let custom = |name: &str| OutputFormat::Custom(name.to_string());
+    type Render = fn(&InternalDocument) -> String;
+    let cases: [(OutputFormat, Render); 12] = [
+        (OutputFormat::Markdown, crate::rendering::render_markdown),
+        (OutputFormat::Djot, crate::rendering::render_djot),
+        (OutputFormat::Html, crate::rendering::render_html),
+        (OutputFormat::Json, crate::rendering::render_json),
+        (OutputFormat::DocTags, crate::rendering::render_doctags),
+        (custom("markdown"), crate::rendering::render_markdown),
+        (custom("json"), crate::rendering::render_json),
+        (custom("djot"), crate::rendering::render_djot),
+        (custom("html"), crate::rendering::render_html),
+        (custom("doctags"), crate::rendering::render_doctags),
+        (custom("dot"), crate::rendering::render_dot),
+        (custom("plain"), crate::rendering::render_plain),
+    ];
+
+    for (format, render) in cases {
+        let result = derive_extraction_result(two_page_fixture(), false, format.clone());
+
+        assert_eq!(result.formatted_content, Some(render(&reference)), "{format:?}");
+    }
 }

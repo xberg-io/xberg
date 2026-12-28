@@ -6,7 +6,6 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::djot::DjotContent;
 use super::document_structure::DocumentStructure;
 use super::metadata::Metadata;
 use super::ocr_elements::OcrElement;
@@ -77,7 +76,7 @@ pub struct DocumentCounts {
 /// Structured per-language detection result: confidence, document share, and script —
 /// the information the ISO-code-only `detected_languages` list cannot convey (#261).
 ///
-/// Populated by the language-detection processor alongside `detected_languages`, with one
+/// Populated by the pipeline's language detection alongside `detected_languages`, with one
 /// entry per language, in the same order as `detected_languages`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
@@ -154,106 +153,86 @@ pub struct ExtractedDocument {
     /// Tables extracted from the document, each with structured cell data.
     // Held as `Arc<Table>` so the same allocation is shared with `PageContent::tables`;
     // serializes as a plain array of tables. ~keep
-    #[serde(with = "super::serde_helpers::serde_vec_arc")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "super::serde_helpers::serde_vec_arc"
+    )]
     #[cfg_attr(feature = "api", schema(value_type = Vec<Table>))]
     pub tables: Vec<Arc<Table>>,
 
     /// Cheap structural counts (pages, tables, images).
     ///
     /// Always populated by the extraction pipeline, even when the `pages` /
-    /// `images` collections are `None`. See [`DocumentCounts`].
+    /// `images` collections are empty. See [`DocumentCounts`].
     #[serde(default)]
     pub counts: DocumentCounts,
 
-    /// ISO 639-1 language codes detected in the document content.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub detected_languages: Option<Vec<String>>,
+    /// ISO 639-3 codes (`eng`, `deu`) of the languages of the document: the detected ones when
+    /// language detection is configured, else the ones an OCR backend was asked to read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub detected_languages: Vec<String>,
 
     /// Structured per-language detection results: confidence, document share, script,
     /// and reliability, alongside the ISO-code-only `detected_languages` (#261).
     ///
-    /// One entry per language in `detected_languages`, in the same order. `None` under
-    /// the same conditions as `detected_languages`: detection disabled, empty input
+    /// One entry per language in `detected_languages`, in the same order. Empty under
+    /// the same conditions that leave `detected_languages` empty: detection disabled, empty input
     /// text, or no language met the configured `min_confidence`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "alef-meta", alef(since = "1.1.0"))]
-    pub detected_language_confidences: Option<Vec<LanguageConfidence>>,
+    pub detected_language_confidences: Vec<LanguageConfidence>,
 
     /// Text chunks when chunking is enabled.
     ///
     /// When chunking configuration is provided, the content is split into
     /// overlapping chunks for efficient processing. Each chunk contains the text,
     /// optional embeddings (if enabled), and metadata about its position.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub chunks: Option<Vec<Chunk>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chunks: Vec<Chunk>,
 
     /// Extracted images from the document.
     ///
     /// When image extraction is enabled via `ImageExtractionConfig`, this field
     /// contains all images found in the document with their raw data and metadata.
     /// Each image may optionally contain a nested `ocr_result` if OCR was performed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub images: Option<Vec<ExtractedImage>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ExtractedImage>,
 
     /// Per-page content when page extraction is enabled.
     ///
     /// When page extraction is configured, the document is split into per-page content
     /// with tables and images mapped to their respective pages.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pages: Option<Vec<PageContent>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<PageContent>,
 
     /// Typed per-page PDF coordinate frames in raw MediaBox user space.
     ///
     /// One record per page whose MediaBox yields a valid extent and whose `/Rotate` is absent
     /// or malformed-free. Each record carries the MediaBox lower-left origin, unswapped extent
     /// and clockwise rotation; the same records are dual-written to
-    /// `metadata.additional["pdf_page_coordinate_frames"]` through 2.0. `None` when the
+    /// `metadata.additional["pdf_page_coordinate_frames"]` through 2.0. Empty when the
     /// document has no PDF pages.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "api", schema(nullable = false))]
-    pub pdf_page_coordinate_frames: Option<Vec<super::PdfPageCoordinateFrame>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pdf_page_coordinate_frames: Vec<super::PdfPageCoordinateFrame>,
 
     /// Typed per-page OCR processed-raster coordinate frames.
     ///
     /// One record per OCR page with public elements, sorted by page number. Each record names
     /// the pixel dimensions a consumer joins to `ocr_elements` through each element's
     /// `page_number`; the same records are dual-written to
-    /// `metadata.additional["ocr_page_coordinate_frames"]` through 2.0. `None` when no OCR
+    /// `metadata.additional["ocr_page_coordinate_frames"]` through 2.0. Empty when no OCR
     /// page exposes a frame.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "api", schema(nullable = false))]
-    pub ocr_page_coordinate_frames: Option<Vec<super::OcrPageCoordinateFrame>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ocr_page_coordinate_frames: Vec<super::OcrPageCoordinateFrame>,
 
     /// Semantic elements when element-based result format is enabled.
     ///
     /// When result_format is set to ElementBased, this field contains semantic
     /// elements with type classification, unique identifiers, and metadata for
     /// Unstructured-compatible element-based processing.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub elements: Option<Vec<Element>>,
-
-    /// Rich Djot content structure (when extracting Djot documents).
-    ///
-    /// When extracting Djot documents with structured extraction enabled,
-    /// this field contains the full semantic structure including:
-    /// - Block-level elements with nesting
-    /// - Inline formatting with attributes
-    /// - Links, images, footnotes
-    /// - Math expressions
-    /// - Complete attribute information
-    ///
-    /// The `content` field still contains plain text for backward compatibility.
-    ///
-    /// Always `None` for non-Djot documents.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    // utoipa types every `Option<T>` as `oneOf[$ref, null]`, which is wrong for a field that
-    // `skip_serializing_if` omits rather than nulls, and buries the description on a union
-    // branch. `nullable = false` is the documented opt-out and does not add the field to
-    // `required`. Every omission-only optional reference in this crate carries it (GH#1841);
-    // the four that genuinely serialise `null` deliberately do not. ~keep
-    #[cfg_attr(feature = "api", schema(nullable = false))]
-    pub djot_content: Option<DjotContent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elements: Vec<Element>,
 
     /// OCR elements with full spatial and confidence metadata.
     ///
@@ -271,9 +250,8 @@ pub struct ExtractedDocument {
     /// document text pruning can omit from rendered content.
     ///
     /// Only populated when `OcrElementConfig.include_elements` is true.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    pub ocr_elements: Option<Vec<OcrElement>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ocr_elements: Vec<OcrElement>,
 
     /// Structured document tree (when document structure extraction is enabled).
     ///
@@ -288,6 +266,11 @@ pub struct ExtractedDocument {
     /// Independent of `result_format` — can be combined with Unified or ElementBased.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
+    // utoipa types every `Option<T>` as `oneOf[$ref, null]`, which is wrong for a field that
+    // `skip_serializing_if` omits rather than nulls, and buries the description on a union
+    // branch. `nullable = false` is the documented opt-out and does not add the field to
+    // `required`. Every omission-only optional reference in this crate carries it (GH#1841);
+    // the four that genuinely serialise `null` deliberately do not. ~keep
     #[cfg_attr(feature = "api", schema(nullable = false))]
     pub document: Option<DocumentStructure>,
 
@@ -296,10 +279,8 @@ pub struct ExtractedDocument {
     /// When keyword extraction (RAKE or YAKE) is configured, this field contains
     /// the extracted keywords with scores, algorithm info, and position data.
     /// Previously stored in `metadata.additional["keywords"]`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
-    pub extracted_keywords: Option<Vec<crate::keywords::Keyword>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extracted_keywords: Vec<super::keywords::Keyword>,
 
     /// Text cleanliness/readability score from quality analysis.
     ///
@@ -333,40 +314,36 @@ pub struct ExtractedDocument {
     /// When annotation extraction is enabled via `PdfConfig::extract_annotations`,
     /// this field contains text notes, highlights, links, stamps, and other
     /// annotations found in PDF documents.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    pub annotations: Option<Vec<super::annotations::PdfAnnotation>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub annotations: Vec<super::annotations::PdfAnnotation>,
 
     /// Nested extraction results from archive contents.
     ///
     /// When extracting archives, each processable file inside produces its own
-    /// full extraction result. Set to `None` for non-archive formats.
+    /// full extraction result. Empty for non-archive formats.
     /// Use `max_archive_depth` in config to control recursion depth.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    pub children: Option<Vec<ArchiveEntry>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<ArchiveEntry>,
 
     /// URIs/links discovered during document extraction.
     ///
     /// Contains hyperlinks, image references, citations, email addresses, and
     /// other URI-like references found in the document. Always extracted when
     /// present in the source document.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    pub uris: Option<Vec<super::uri::ExtractedUri>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uris: Vec<super::uri::ExtractedUri>,
 
     /// Tracked changes embedded in the source document.
     ///
     /// Populated by per-format extractors that understand change-tracking
     /// metadata (DOCX `w:ins`/`w:del`/`w:rPrChange`, ODT `text:change-*`,
-    /// …). Every extractor defaults to `None` until its format-specific
+    /// …). Every extractor leaves it empty until its format-specific
     /// implementation is added. Extractors that do populate this field follow
     /// the "accepted-changes" convention: inserted text is present in
     /// `content`, deleted text is absent — the revision list is the separate
     /// audit trail.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    pub revisions: Option<Vec<super::revisions::DocumentRevision>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revisions: Vec<super::revisions::DocumentRevision>,
 
     /// Structured extraction output from LLM-based JSON schema extraction.
     ///
@@ -386,7 +363,6 @@ pub struct ExtractedDocument {
     /// Stored as an opaque JSON value so that all language bindings (Go, Java,
     /// C#, …) can deserialize it as a raw JSON object rather than a typed struct.
     /// The underlying type is `tree_sitter_language_pack::ProcessResult`.
-    #[cfg(feature = "tree-sitter")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_intelligence: Option<serde_json::Value>,
 
@@ -396,18 +372,16 @@ pub struct ExtractedDocument {
     /// VLM OCR, structured extraction, or LLM embeddings run during
     /// the same extraction.
     ///
-    /// `None` when no LLM was used.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    pub llm_usage: Option<Vec<LlmUsage>>,
+    /// Empty when no LLM was used.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub llm_usage: Vec<LlmUsage>,
 
     /// Named entities detected in `content` by the NER post-processor.
     ///
-    /// `None` when no NER backend is configured. Populated by the `xberg-gliner`
+    /// Empty when no NER backend is configured. Populated by the `xberg-gliner`
     /// ONNX backend or the LLM-driven backend (see `crates/xberg/src/text/ner/`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    pub entities: Option<Vec<super::entity::Entity>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entities: Vec<super::entity::Entity>,
 
     /// Summary of `content` produced by the summarisation post-processor.
     ///
@@ -427,11 +401,10 @@ pub struct ExtractedDocument {
     ///
     /// `None` when confidence scoring is not configured or the feature is
     /// absent.
-    #[cfg(feature = "heuristics")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     #[cfg_attr(feature = "api", schema(nullable = false))]
-    pub extraction_confidence: Option<crate::heuristics::confidence::ExtractionConfidence>,
+    pub extraction_confidence: Option<super::confidence::ExtractionConfidence>,
 
     /// Translation of `content` produced by the translation post-processor.
     ///
@@ -443,10 +416,9 @@ pub struct ExtractedDocument {
 
     /// Per-page classifications produced by the page-classification post-processor.
     ///
-    /// `None` when classification is not configured.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    pub page_classifications: Option<Vec<super::classification::PageClassification>>,
+    /// Empty when classification is not configured.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub page_classifications: Vec<super::classification::PageClassification>,
 
     /// Audit report of redactions applied by the redaction post-processor.
     ///
@@ -478,12 +450,19 @@ pub struct ExtractedDocument {
     /// Pages whose OCR failed while extraction continued, in the order the failures were reported.
     ///
     /// A record with `recovered` set means the document still has content for that page
-    /// from native text or from embedded images. Xberg-produced results use `None` when
-    /// no page failed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
+    /// from native text or from embedded images. Empty when no page failed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "alef-meta", alef(since = "1.3.7"))]
-    pub ocr_page_failures: Option<Vec<OcrPageFailure>>,
+    pub ocr_page_failures: Vec<OcrPageFailure>,
+
+    /// `true` when the requested output format could not be returned, so `content` holds plain
+    /// text instead and `metadata.output_format` reads `plain`. `processing_warnings` says why.
+    ///
+    /// A post-processor that edits `content` causes this, because the rendering no longer
+    /// matches the edited text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
+    pub output_format_downgraded: bool,
 
     /// Pre-rendered content in the requested output format.
     ///
@@ -516,6 +495,13 @@ pub struct ExtractedDocument {
     #[allow(dead_code)]
     #[cfg_attr(alef, alef(skip))]
     pub(crate) raw_ocr_source_frame: Option<super::formats::RawOcrSourceFrame>,
+    /// A scanned page as its first read left it, kept beside the page when the unbinarized second read added
+    /// words. Only a read that the check of a turned page follows makes it, and that check drops it, so no
+    /// other result holds it: not an image file, and not a PDF page that skips the check.
+    #[serde(skip)]
+    #[allow(dead_code)]
+    #[cfg_attr(alef, alef(skip))]
+    pub(crate) ocr_first_read: Option<Box<ExtractedDocument>>,
     #[serde(skip)]
     #[cfg_attr(alef, alef(skip))]
     #[cfg_attr(
@@ -539,6 +525,13 @@ pub struct ExtractedDocument {
     #[allow(dead_code)]
     #[cfg_attr(alef, alef(skip))]
     pub(crate) internal_document: Option<super::internal::InternalDocument>,
+
+    /// Where each element is in `content`, valid only while `content` is the rendering it was
+    /// recorded in. Chunking reads pages, headings and node ids from it.
+    #[cfg(feature = "chunking")]
+    #[serde(skip)]
+    #[cfg_attr(alef, alef(skip))]
+    pub(crate) plain_source_map: Option<super::source_map::SourceMap>,
 }
 
 /// A single file extracted from an archive.
@@ -611,6 +604,7 @@ pub struct LlmUsage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ChunkType {
     /// Section heading or document title.
     Heading,
@@ -676,13 +670,6 @@ pub struct Chunk {
     ///
     /// Only populated when sparse-embedding generation is configured for chunking.
     /// `None` otherwise, including on builds without the `sparse-embeddings` feature.
-    ///
-    /// Uses the crate-root [`crate::SparseEmbedding`] alias rather than
-    /// `crate::sparse_embeddings::SparseEmbedding` directly: the `sparse_embeddings`
-    /// module itself only compiles under `sparse-embeddings`/`sparse-embedding-presets`,
-    /// while the crate-root alias is always defined (a field-compatible stub on builds
-    /// without either feature), so this field — and `Chunk` itself — compiles on every
-    /// feature combination, including the crate's default features.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     #[cfg_attr(feature = "alef-meta", alef(since = "1.1.0"))]
@@ -694,9 +681,6 @@ pub struct Chunk {
     /// Only populated when late-interaction embedding generation is configured for
     /// chunking. `None` otherwise, including on builds without the `late-interaction`
     /// feature.
-    ///
-    /// Uses the crate-root [`crate::MultiVectorEmbedding`] alias for the same reason
-    /// `sparse_embedding` uses [`crate::SparseEmbedding`] — see that field's docs.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     #[cfg_attr(feature = "alef-meta", alef(since = "1.1.0"))]
@@ -840,6 +824,7 @@ pub struct PageSpan {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ImageKind {
     /// Photographic image (natural scene, photograph)
     Photograph,
@@ -968,10 +953,9 @@ pub struct ExtractedImage {
     /// QR codes decoded from this image, when QR detection is enabled.
     ///
     /// Populated by the QR post-processor (`crates/xberg/src/extractors/qr.rs`) via
-    /// the pure-Rust `rqrr` decoder. `None` when QR detection is disabled; an empty
-    /// `Some(vec![])` when detection ran but found nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qr_codes: Option<Vec<super::qr::QrCode>>,
+    /// the pure-Rust `rqrr` decoder. Empty when QR detection is disabled or found nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub qr_codes: Vec<super::qr::QrCode>,
 }
 
 /// Result-shape selection for extraction results.
@@ -996,6 +980,7 @@ pub enum ResultFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ElementType {
     /// Document title
     Title,
@@ -1041,14 +1026,19 @@ pub struct BoundingBox {
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 pub struct ElementMetadata {
     /// Page number (1-indexed)
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub page_number: Option<u32>,
-    /// Source filename or document name
+    /// Source filename. Element transformation leaves this unset; the document title is in `metadata.title`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub filename: Option<String>,
     /// Bounding box coordinates if available
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub coordinates: Option<BoundingBox>,
     /// Position index in the element sequence
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub element_index: Option<usize>,
     /// Additional custom metadata
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub additional: HashMap<String, String>,
 }
 
@@ -1084,7 +1074,7 @@ impl ExtractedDocument {
                 .into_iter()
                 .map(|table| Arc::new(super::tables::Table::from_ocr(table)))
                 .collect(),
-            ocr_elements: ocr.ocr_elements,
+            ocr_elements: ocr.ocr_elements.unwrap_or_default(),
             ..Default::default()
         }
     }
@@ -1110,6 +1100,57 @@ impl super::tables::Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::page::{PageStructure, PageUnitType};
+
+    #[test]
+    fn empty_collections_are_omitted_from_the_result_model() {
+        let document = serde_json::to_value(ExtractedDocument::default()).expect("serialize");
+        for field in [
+            "tables",
+            "images",
+            "pages",
+            "ocr_elements",
+            "detected_language_confidences",
+            "pdf_page_coordinate_frames",
+            "ocr_page_coordinate_frames",
+            "extracted_keywords",
+            "page_classifications",
+        ] {
+            assert_eq!(document.get(field), None, "{field}");
+        }
+        let read: ExtractedDocument = serde_json::from_value(document).expect("deserialize");
+        assert_eq!(read.tables.len(), 0);
+
+        let page: PageContent =
+            serde_json::from_value(serde_json::json!({ "page_number": 1, "content": "" })).expect("deserialize");
+        assert_eq!(
+            serde_json::to_value(&page).expect("serialize"),
+            serde_json::json!({ "page_number": 1, "content": "" })
+        );
+
+        let metadata = ElementMetadata {
+            page_number: None,
+            filename: None,
+            coordinates: None,
+            element_index: None,
+            additional: Default::default(),
+        };
+        let empty = serde_json::to_value(metadata).expect("serialize");
+        assert_eq!(empty, serde_json::json!({}));
+        let read: ElementMetadata = serde_json::from_value(empty).expect("deserialize");
+        assert_eq!(read.additional.len(), 0);
+
+        let structure = PageStructure {
+            total_count: 1,
+            unit_type: PageUnitType::Page,
+            boundaries: Vec::new(),
+            pages: Vec::new(),
+        };
+        let written = serde_json::to_value(&structure).expect("serialize");
+        assert_eq!(written, serde_json::json!({ "total_count": 1, "unit_type": "page" }));
+        let read: PageStructure = serde_json::from_value(written).expect("deserialize");
+        assert_eq!((read.boundaries.len(), read.pages.len()), (0, 0));
+    }
 
     #[test]
     fn element_identifier_round_trips_on_the_public_wire() {
@@ -1191,9 +1232,9 @@ mod tests {
             "tables": []
         }"#;
         let omitted: ExtractedDocument = serde_json::from_str(json).unwrap();
-        assert_eq!(
-            omitted.ocr_page_failures, None,
-            "omitted ocr_page_failures must default to None"
+        assert!(
+            omitted.ocr_page_failures.is_empty(),
+            "omitted ocr_page_failures must default to empty"
         );
         let serialized_empty = serde_json::to_value(&omitted).unwrap();
         assert!(
@@ -1219,7 +1260,7 @@ mod tests {
         ];
         let result = ExtractedDocument {
             content: "hello".to_string(),
-            ocr_page_failures: Some(failures.clone()),
+            ocr_page_failures: failures.clone(),
             ..Default::default()
         };
         let serialized = serde_json::to_value(&result).unwrap();
@@ -1235,7 +1276,7 @@ mod tests {
             "the records live in the typed field only"
         );
         let round_tripped: ExtractedDocument = serde_json::from_value(serialized).unwrap();
-        assert_eq!(round_tripped.ocr_page_failures, Some(failures));
+        assert_eq!(round_tripped.ocr_page_failures, failures);
     }
 
     #[test]

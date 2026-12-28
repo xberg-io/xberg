@@ -15,7 +15,7 @@ fn recognize(recognizer: &CrnnNet, crop: &RgbImage) -> String {
     let width = (crop.width() * height / crop.height()).max(1);
     let resized = image::imageops::resize(crop, width, height, image::imageops::FilterType::Triangle);
     let [line]: [TextLine; 1] = recognizer
-        .get_text_lines(&[resized], &Default::default(), 0.0, 1)
+        .get_text_lines(&[resized], 1)
         .unwrap()
         .try_into()
         .unwrap_or_else(|lines: Vec<_>| panic!("expected one crop read, got {}", lines.len()));

@@ -68,13 +68,16 @@ pub struct Table {
     /// structured entries in `tables[]`. `None` when the extractor did not
     /// assign one.
     ///
-    /// Today, same-page fragments of one physical table are already merged
-    /// into a single `tables[]` entry before ids are assigned (see PDF table
-    /// stitching), so in practice `table_id` is unique per entry rather than
-    /// shared across several. A table split across a page boundary is
-    /// intentionally *not* linked — its per-page pieces get separate ids.
-    /// Sharing one id across page-boundary fragments is a known possible
-    /// future extension, not implemented yet.
+    /// The id is not unique per entry. Fragments on one page are merged into a
+    /// single entry, but a table that runs over a page break stays one entry per
+    /// page. On PDF pages read from the text layer those entries share an id when
+    /// the extractor builds the page structure (Markdown, Djot or HTML output,
+    /// the document structure or element results); a plain-text extraction
+    /// without it does not link them. They are linked only when they are the last and first tables of
+    /// consecutive pages, have the same columns and left and right edges, have
+    /// no body text or heading between them, and the later one repeats the
+    /// header or, where there is no header to repeat, continues the cell types.
+    /// Entries that are not linked can still belong to one table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table_id: Option<String>,
 
@@ -110,14 +113,49 @@ pub struct Table {
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub has_header: bool,
 
-    /// Inline equations, superscripts, subscripts, underlines and strikethroughs of individual
-    /// cells, for the cells that have one.
+    /// Inline equations and inline markup (emphasis, code, links, scripts, underline and
+    /// strikethrough) of individual cells, for the cells that have one.
     ///
     /// Sparse and flat like [`Table::cell_styles`]: `cells` keeps the plain text, and
     /// [`crate::table_to_markdown`] applies these on top of it. Entries are ordered by row and
     /// column. ~keep
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cell_annotations: Vec<TableCellAnnotation>,
+
+    /// Internal: what the OCR read of the page holds at this table. `None` for a table with no such
+    /// read, and in every derived document. It is never serialized. `pub` because callers build a table with
+    /// `..Default::default()`, which a private field forbids. ~keep
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[cfg_attr(feature = "api", schema(ignore))]
+    #[cfg_attr(alef, alef(skip))]
+    pub ocr_read: TableOcrRead,
+}
+
+/// The place of an OCR read on a [`Table`]. Any two are equal, on purpose: the read is a note for
+/// the page assembly and not content of the table. A table fresh from an OCR backend must equal the
+/// same table built by hand, or read back from JSON, where the read is absent. ~keep
+#[doc(hidden)]
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, Default)]
+pub struct TableOcrRead(pub(crate) Option<Arc<OcrTableRead>>);
+
+impl PartialEq for TableOcrRead {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// The lines of an OCR read of a page, sorted by their place at one table of that page. The page
+/// assembly drops a line of text only when this record shows that the table prints it. ~keep
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct OcrTableRead {
+    /// The lines with their centre in the box of the table.
+    pub inside: Vec<String>,
+    /// All other lines of the page.
+    pub outside: Vec<String>,
+    /// The words of `outside` with their own centre in the box.
+    pub strays: Vec<String>,
 }
 
 /// An inline annotation of a single table cell's text, located by grid position.
@@ -153,6 +191,7 @@ impl Default for Table {
             columns: None,
             has_header: true,
             cell_annotations: Vec::new(),
+            ocr_read: TableOcrRead::default(),
         }
     }
 }
@@ -179,7 +218,16 @@ pub fn table_to_markdown(table: &Table) -> String {
 impl Table {
     /// Drop the annotations of cells whose text differs from `before`: their byte ranges no
     /// longer index it.
-    #[cfg(any(feature = "redaction", feature = "translation"))]
+    #[cfg_attr(
+        not(any(
+            feature = "redaction",
+            feature = "translation",
+            feature = "ocr",
+            feature = "ocr-wasm",
+            feature = "ocr-pipeline"
+        )),
+        allow(dead_code)
+    )]
     pub(crate) fn drop_stale_cell_annotations(&mut self, before: &[Vec<String>]) {
         fn cell<'a>(grid: &'a [Vec<String>], record: &TableCellAnnotation) -> Option<&'a String> {
             grid.get(record.row as usize)?.get(record.col as usize)
@@ -225,32 +273,27 @@ pub struct TableCellStyle {
     pub style_name: Option<String>,
 }
 
-/// Individual table cell with content and optional styling.
-///
-/// Future extension point for rich table support with cell-level metadata.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
-pub struct TableCell {
-    /// Cell content as text
-    pub content: String,
-    /// Row span (number of rows this cell spans)
-    #[serde(default = "default_span")]
-    pub row_span: u32,
-    /// Column span (number of columns this cell spans)
-    #[serde(default = "default_span")]
-    pub col_span: u32,
-    /// Whether this is a header cell
-    #[serde(default)]
-    pub is_header: bool,
-}
-
-fn default_span() -> u32 {
-    1
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_table_with_its_read_equals_the_same_table_without_it_and_serializes_the_same() {
+        let plain = Table {
+            cells: vec![vec!["Ada".to_owned(), "38".to_owned()]],
+            ..Default::default()
+        };
+        let mut with_read = plain.clone();
+        with_read.ocr_read = TableOcrRead(Some(Arc::new(OcrTableRead {
+            inside: vec!["Ada 38".to_owned()],
+            ..Default::default()
+        })));
+        assert_eq!(with_read, plain);
+        assert_eq!(
+            serde_json::to_string(&with_read).unwrap(),
+            serde_json::to_string(&plain).unwrap()
+        );
+    }
 
     fn grid(rows: &[&[&str]]) -> Vec<Vec<String>> {
         rows.iter()
@@ -346,6 +389,30 @@ mod tests {
         );
         let restored: Table = serde_json::from_str(&serde_json::to_string(&annotated(true)).unwrap()).unwrap();
         assert_eq!(table_to_markdown(&restored), table_to_markdown(&annotated(true)));
+    }
+
+    #[test]
+    fn table_to_markdown_applies_link_and_code_cell_annotations() {
+        let table = Table {
+            cells: grid(&[&["Name", "Where"], &["guide", "See the guide"], &["call", "Use run()"]]),
+            cell_annotations: vec![
+                TableCellAnnotation {
+                    row: 1,
+                    col: 1,
+                    annotation: crate::types::builder::link(4, 13, "https://example.com/guide", None),
+                },
+                TableCellAnnotation {
+                    row: 2,
+                    col: 1,
+                    annotation: crate::types::builder::code(4, 9),
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            table_to_markdown(&table),
+            "| Name | Where |\n| --- | --- |\n| guide | See [the guide](https://example.com/guide) |\n| call | Use `run()` |\n"
+        );
     }
 
     #[test]

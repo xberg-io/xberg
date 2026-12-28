@@ -6,13 +6,13 @@
 //! For `OutputFormat::Markdown` / `OutputFormat::Djot`, this converts XHTML through the HTML
 //! conversion pipeline so structural elements (like headings) are preserved.
 
+use crate::extraction::package::Package;
 use crate::extractors::security::SecurityBudget;
 use crate::types::ProcessingWarning;
 use ahash::AHashSet;
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::io::Cursor;
-use zip::ZipArchive;
 
 use super::metadata::{EpubPackageDocument, EpubSpineItem, ManifestItem};
 use super::parsing::read_file_from_zip;
@@ -40,6 +40,7 @@ struct ResolvedSpineDocument {
 
 struct SpineReadContext<'a> {
     limits: &'a crate::extractors::security::SecurityLimits,
+    cancel: Option<&'a crate::cancellation::CancellationToken>,
     depth_limit: usize,
     html_cap: &'a mut crate::extraction::html::HtmlElementCap,
     warnings: &'a mut Vec<ProcessingWarning>,
@@ -108,12 +109,13 @@ fn resolve_spine_document(
 }
 
 fn read_spine_document(
-    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    package_reader: &mut Package<Cursor<&[u8]>>,
     resolved: ResolvedSpineDocument,
     context: &mut SpineReadContext<'_>,
 ) -> crate::Result<Option<EpubSpineDocument>> {
-    let raw_xhtml = match read_file_from_zip(archive, &resolved.file_path) {
+    let raw_xhtml = match read_file_from_zip(package_reader, &resolved.file_path) {
         Ok(raw_xhtml) => raw_xhtml,
+        Err(error @ crate::XbergError::Security { .. }) => return Err(error),
         Err(error) => {
             push_epub_warning(
                 context.warnings,
@@ -153,7 +155,7 @@ fn read_spine_document(
     if resolved.navigation_candidate && looks_like_navigation_document(&render_xhtml) {
         return Ok(None);
     }
-    let mut gate_budget = SecurityBudget::from_limits(context.limits);
+    let mut gate_budget = SecurityBudget::from_limits(context.limits).with_cancel(context.cancel);
     let chapter = extract_text_from_xhtml_reporting(&render_xhtml, &mut gate_budget);
     if let Some(error) = chapter.parse_error {
         push_epub_warning(
@@ -176,10 +178,11 @@ fn read_spine_document(
 /// Read all body documents from the EPUB archive and downgrade per-item I/O
 /// failures into processing warnings.
 pub(super) fn read_body_documents(
-    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    package_reader: &mut Package<Cursor<&[u8]>>,
     package: &EpubPackageDocument,
     encrypted_members: &std::collections::BTreeSet<String>,
     limits: &crate::extractors::security::SecurityLimits,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> crate::Result<(Vec<EpubSpineDocument>, Vec<ProcessingWarning>)> {
     let depth_limit = SecurityBudget::from_limits(limits).depth_limit();
     // One cap for the whole spine: the archive's compression lets a small EPUB carry far more
@@ -199,11 +202,12 @@ pub(super) fn read_body_documents(
         }
         let mut context = SpineReadContext {
             limits,
+            cancel,
             depth_limit,
             html_cap: &mut html_cap,
             warnings: &mut warnings,
         };
-        if let Some(document) = read_spine_document(archive, resolved, &mut context)? {
+        if let Some(document) = read_spine_document(package_reader, resolved, &mut context)? {
             documents.push(document);
         }
     }
@@ -297,7 +301,21 @@ where
 }
 
 pub(super) fn strip_document_head(xhtml: &str) -> String {
-    strip_xml_elements(xhtml, |node| node.tag_name().name().eq_ignore_ascii_case("head"))
+    fn is_named(node: roxmltree::Node<'_, '_>, name: &str) -> bool {
+        node.is_element() && node.tag_name().name().eq_ignore_ascii_case(name)
+    }
+    fn is_base(node: roxmltree::Node<'_, '_>) -> bool {
+        is_named(node, "base") && node.attribute("href").is_some()
+    }
+    // A `<base href>` changes where the body's links point, so a head that has one keeps it and
+    // no other element. ~keep
+    strip_xml_elements(xhtml, |node| {
+        if is_named(node, "head") {
+            !node.children().any(is_base)
+        } else {
+            !is_base(node) && node.parent().is_some_and(|parent| is_named(parent, "head"))
+        }
+    })
 }
 
 pub(super) fn strip_specialized_navigation_sections(xhtml: &str) -> String {
@@ -550,7 +568,9 @@ fn render_math_element(node: roxmltree::Node<'_, '_>, output: &mut String, budge
 /// text nodes are collected verbatim from the parse tree, with newlines inserted
 /// at block-level element boundaries.
 ///
-/// When `budget` is provided, entity and growth limits are enforced during traversal.
+/// Runs under the default limits; extraction passes its configured budget to
+/// [`extract_text_from_xhtml_budgeted`].
+#[cfg(test)]
 pub(super) fn extract_text_from_xhtml(xhtml: &str) -> String {
     let mut budget = SecurityBudget::with_defaults();
     extract_text_from_xhtml_with_budget(xhtml, &mut budget).text
@@ -561,7 +581,7 @@ pub(super) struct ChapterText {
     pub(super) parse_error: Option<String>,
 }
 
-/// Like [`extract_text_from_xhtml`], but also reports a parse failure.
+/// Like [`extract_text_from_xhtml_budgeted`], but also reports a parse failure.
 pub(super) fn extract_text_from_xhtml_reporting(xhtml: &str, budget: &mut SecurityBudget) -> ChapterText {
     extract_text_from_xhtml_with_budget(xhtml, budget)
 }

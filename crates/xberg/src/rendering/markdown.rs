@@ -7,12 +7,14 @@ use std::ops::Range;
 
 use crate::types::annotations::PdfAnnotation;
 use crate::types::internal::InternalDocument;
+use crate::types::render_settings::RenderSettings;
 
 use super::arxiv_stamp::trailing_stamp_start;
-use super::common::{annotation_display_text, annotation_type_label};
+use super::common::{annotation_display_text, annotation_type_label, safe_link_url};
 use super::comrak_bridge::{
     build_comrak_ast, build_comrak_ast_streaming, keep_code_literal, keep_underscore_lines_as_text,
 };
+use super::style::{front_matter, with_front_matter};
 
 /// Single-pass replacement of multiple two-char escape sequences of the form `\X`
 /// where X is one of `_`, `[`, `]`, `(`, `)`.
@@ -98,9 +100,12 @@ fn collapse_excess_newlines(input: &str) -> Cow<'_, str> {
 
 pub(crate) fn markdown_tag_exemptions_are_owned(doc: &InternalDocument) -> bool {
     // Raw blocks and annotation values bypass Text escaping; parsing their tags cannot establish ownership. ~keep
-    !doc.elements
-        .iter()
-        .any(|element| matches!(element.kind, crate::types::internal::ElementKind::RawBlock))
+    // Nor can text read from markup: its rendering stays untrusted however it was written. ~keep
+    !matches!(doc.source_format.as_str(), "html" | "epub" | "fictionbook")
+        && !doc
+            .elements
+            .iter()
+            .any(|element| matches!(element.kind, crate::types::internal::ElementKind::RawBlock))
         && doc.annotations.as_deref().is_none_or(|annotations| {
             annotations.iter().all(|annotation| {
                 annotation.author.as_deref().is_none_or(str::is_empty) && annotation_display_text(annotation).is_none()
@@ -160,13 +165,17 @@ fn render_markdown_inner(
 
     if root.first_child().is_none() {
         tracing::debug!("markdown rendering: empty AST, returning empty string");
-        return (finalize_annotations_appendix(doc.annotations.as_deref()), None, None);
+        let appendix = finalize_annotations_appendix(doc.annotations.as_deref());
+        let front = front_matter(&doc.render_settings, &doc.metadata);
+        return (with_front_matter(front, appendix), None, None);
     }
 
     let runs =
         page_of_element.and_then(|map| crate::rendering::comrak_bridge::insert_page_markers(&arena, root, doc, map));
 
-    let options = write_options();
+    style::write_reference_links(root, &arena, doc);
+
+    let options = write_options_for(&doc.render_settings);
     let raw = write_ast(root, &options);
     let raw_len = raw.len();
     let marked_output = finish_markdown(raw, doc);
@@ -202,13 +211,16 @@ fn prepare_ast<'a>(
     }
     keep_underscore_lines_as_text(root, arena);
     keep_code_literal(root, arena, doc.escape_markdown);
-    lower_standard_inline_html(root, arena, nodes, tag_budget);
+    lower_standard_inline_html(root, arena, &doc.render_settings, nodes, tag_budget);
     if !doc.escape_markdown {
         keep_text_script_markers_unescaped(root, arena);
         keep_prose_punctuation_unescaped(root, arena);
-        write_underscores_literally(root);
+        if !doc.render_settings.escape_underscores {
+            write_underscores_literally(root);
+        }
     }
     keep_emphasis_asterisks(root, arena);
+    style::apply(root, arena, &doc.render_settings);
 }
 
 fn write_options<'a>() -> Options<'a> {
@@ -221,6 +233,15 @@ fn write_options<'a>() -> Options<'a> {
     options.extension.math_dollars = false;
     options.extension.math_code = false;
     options.extension.description_lists = false;
+    options
+}
+
+/// [`write_options`] with the line width the settings ask for.
+fn write_options_for<'a>(settings: &RenderSettings) -> Options<'a> {
+    let mut options = write_options();
+    if settings.wrap {
+        options.render.width = settings.wrap_width;
+    }
     options
 }
 
@@ -243,14 +264,102 @@ fn write_ast<'a>(root: &'a AstNode<'a>, options: &Options<'_>) -> String {
 /// The writer's output for a detached subtree (a slice of a large table), before `finish_markdown`.
 pub(super) fn write_fragment<'a>(doc: &InternalDocument, arena: &'a Arena<'a>, root: &'a AstNode<'a>) -> String {
     prepare_ast(root, arena, doc, &mut None, None);
-    write_ast(root, &write_options())
+    write_ast(root, &write_options_for(&doc.render_settings))
+}
+
+/// An AST built by hand, written exactly as a rendering of `doc` writes its own.
+pub(super) fn write_document<'a>(doc: &InternalDocument, arena: &'a Arena<'a>, root: &'a AstNode<'a>) -> String {
+    let written = write_fragment(doc, arena, root);
+    finish_markdown(written, doc)
+}
+
+/// comrak writes `&` before a letter in a link address as `&amp;`, where a bare `&` reads the
+/// same unless it would then start a character reference.
+fn bare_destination_ampersands(input: &str) -> Cow<'_, str> {
+    if !input.contains("&amp;") {
+        return Cow::Borrowed(input);
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut copied = 0;
+    for (open, _) in input.match_indices("](") {
+        let backslashes = input[..open].bytes().rev().take_while(|&byte| byte == b'\\').count();
+        if open < copied || backslashes % 2 == 1 {
+            continue;
+        }
+        let mut escaped = false;
+        for (offset, character) in input[open + 2..].char_indices() {
+            if !escaped && matches!(character, ')' | ' ' | '\n') {
+                break;
+            }
+            escaped = !escaped && character == '\\';
+            let at = open + 2 + offset;
+            let Some(after) = input[at..].strip_prefix("&amp;") else {
+                continue;
+            };
+            let name_end = after.find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'));
+            if name_end.is_some_and(|end| end > 0 && after[end..].starts_with(';')) {
+                continue;
+            }
+            out.push_str(&input[copied..=at]);
+            copied = at + "&amp;".len();
+        }
+    }
+    out.push_str(&input[copied..]);
+    Cow::Owned(out)
+}
+
+/// comrak writes two empty quote lines ahead of a table that starts a quote. Such a table goes on
+/// the line that opens the quote.
+fn open_quotes_on_their_table(input: &str) -> Cow<'_, str> {
+    if !input.contains('>') || !input.contains('|') {
+        return Cow::Borrowed(input);
+    }
+    let opens_quote = |line: &str| {
+        line.trim_end().ends_with('>')
+            && line
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '>' | '.' | ')' | '-' | '*' | '+'))
+    };
+    let lines: Vec<&str> = input.split('\n').collect();
+    let mut out: Vec<Cow<'_, str>> = Vec::with_capacity(lines.len());
+    let mut at = 0;
+    while at < lines.len() {
+        let open = lines[at];
+        if opens_quote(open)
+            && let Some(&[blank, row]) = lines.get(at + 1..at + 3)
+            && opens_quote(blank)
+            && blank.trim_end().len() == open.trim_end().len()
+            && let Some(cells) = row.strip_prefix(blank).filter(|rest| rest.starts_with('|'))
+        {
+            out.push(Cow::Owned(format!("{open}{cells}")));
+            at += 3;
+        } else {
+            out.push(Cow::Borrowed(open));
+            at += 1;
+        }
+    }
+    if out.len() == lines.len() {
+        return Cow::Borrowed(input);
+    }
+    Cow::Owned(out.join("\n"))
 }
 
 /// The passes below rewrite the output as text, so block math and code are masked while they run.
 fn finish_markdown(output: String, doc: &InternalDocument) -> String {
     let (output, spans) = literal_span::mask(output);
-    let output = filter_page_marker_comments(output, doc.page_marker_format.as_deref());
-    let mut output = unescape_markdown_output(output, doc.escape_markdown);
+    let mut output = filter_page_marker_comments(output, doc.page_marker_format.as_deref());
+    // Before the bracket unescaping, while every `](` still opens a destination. ~keep
+    if matches!(doc.source_format.as_str(), "html" | "epub" | "email")
+        && let Cow::Owned(s) = bare_destination_ampersands(&output)
+    {
+        output = s;
+    }
+    if matches!(doc.source_format.as_str(), "html" | "epub")
+        && let Cow::Owned(s) = open_quotes_on_their_table(&output)
+    {
+        output = s;
+    }
+    let mut output = unescape_keeping(output, doc.escape_markdown, &doc.render_settings);
     if let Cow::Owned(s) = collapse_excess_newlines(&output) {
         output = s;
     }
@@ -258,6 +367,9 @@ fn finish_markdown(output: String, doc: &InternalDocument) -> String {
         output = s;
     }
     output = literal_span::restore(output, &spans);
+    output = style::restyle_lists(output, &doc.render_settings);
+    output = super::style::pad_tables(output, &doc.render_settings);
+    output = with_front_matter(front_matter(&doc.render_settings, &doc.metadata), output);
     output = append_annotations_section(output, doc.annotations.as_deref());
     output.truncate(output.trim_end().len());
     if !output.is_empty() {
@@ -267,6 +379,7 @@ fn finish_markdown(output: String, doc: &InternalDocument) -> String {
 }
 
 pub(super) mod literal_span;
+mod style;
 mod table_item_marker;
 mod tag_ownership;
 
@@ -294,10 +407,10 @@ fn is_emphasis(node: &AstNode<'_>) -> bool {
     matches!(node.data.borrow().value, NodeValue::Emph(..) | NodeValue::Strong(..))
 }
 
-/// ~keep comrak 1.0 writes `_` for an emphasis that directly follows another, or that is the only child of
-/// another, giving `**_x_**` and `**lo**_wor_ld` where earlier releases wrote `***x***` and `**lo***wor*ld`. An `_` run
-/// cannot close before a letter, so the intraword form also reads back without its emphasis. An empty text node beside
-/// the emphasis keeps comrak on `*` and the output unchanged from earlier releases.
+/// ~keep Puts an empty text node beside nested or adjacent emphasis. comrak 1.0 then stayed on `*`; comrak 1.4 does not:
+/// its writer skips empty text when it picks a delimiter, so nested bold italic is written `**_x_**` with or without the
+/// node, and no other effect of the node is known. comrak 1.4 itself writes `*` where a `_` could not close before a
+/// letter, as in `**lo***wor*ld`.
 fn keep_emphasis_asterisks<'a>(root: &'a AstNode<'a>, arena: &'a Arena<'a>) {
     let empty = || arena.alloc(AstNode::from(NodeValue::Text(String::new().into())));
     for node in root.descendants().collect::<Vec<_>>() {
@@ -481,18 +594,28 @@ fn backticks_in<'a>(block: &'a AstNode<'a>) -> usize {
 fn lower_standard_inline_html<'a>(
     root: &'a AstNode<'a>,
     arena: &'a Arena<'a>,
+    settings: &RenderSettings,
     tracked: &mut Option<Vec<&'a AstNode<'a>>>,
     mut budget: Option<&mut usize>,
 ) {
     for node in root.descendants().collect::<Vec<_>>() {
-        let (opening, closing) = match node.data.borrow().value {
-            NodeValue::Superscript => ("<sup>", "</sup>"),
-            NodeValue::Subscript => ("<sub>", "</sub>"),
-            NodeValue::Underline => ("<u>", "</u>"),
+        let (opening, standard) = match node.data.borrow().value {
+            NodeValue::Superscript => (settings.sup_symbol.as_str(), "<sup>"),
+            NodeValue::Subscript => (settings.sub_symbol.as_str(), "<sub>"),
+            NodeValue::Underline => (settings.underline_symbol.as_str(), "<u>"),
             _ => continue,
         };
-        let open = arena.alloc(AstNode::from(NodeValue::HtmlInline(opening.into())));
-        let close = arena.alloc(AstNode::from(NodeValue::HtmlInline(closing.into())));
+        let closing = match opening.strip_prefix('<') {
+            Some(tag) => Cow::Owned(format!("</{tag}")),
+            None => Cow::Borrowed(opening),
+        };
+        let mark = |text: &str| match text {
+            "" => NodeValue::Text(Cow::Borrowed("")),
+            tag if tag.starts_with('<') => NodeValue::HtmlInline(tag.to_string()),
+            other => NodeValue::Raw(other.to_string()),
+        };
+        let open = arena.alloc(AstNode::from(mark(opening)));
+        let close = arena.alloc(AstNode::from(mark(&closing)));
         node.insert_before(open);
         while let Some(child) = node.first_child() {
             child.detach();
@@ -500,7 +623,10 @@ fn lower_standard_inline_html<'a>(
         }
         node.insert_before(close);
         node.detach();
-        tag_ownership::track(tracked, budget.as_deref_mut(), open, close);
+        // Only the standard tags are known to be the renderer's own.
+        if opening == standard {
+            tag_ownership::track(tracked, budget.as_deref_mut(), open, close);
+        }
     }
 }
 
@@ -533,19 +659,30 @@ fn unescape_table_row_dashes(output: &str) -> String {
 }
 
 /// Apply the `escape_markdown`-dependent unescape pass to rendered output.
-fn unescape_markdown_output(mut output: String, escape_markdown: bool) -> String {
+#[cfg(test)]
+fn unescape_markdown_output(output: String, escape_markdown: bool) -> String {
+    unescape_keeping(output, escape_markdown, &RenderSettings::default())
+}
+
+/// The unescape pass, leaving the backslashes the settings ask to keep.
+fn unescape_keeping(mut output: String, escape_markdown: bool, settings: &RenderSettings) -> String {
+    let unescaped = |c: &char| match c {
+        '*' => !settings.escape_asterisks,
+        '_' => !settings.escape_underscores,
+        _ => !settings.escape_misc,
+    };
     if escape_markdown {
-        const UNESCAPE_TARGETS: &[char] = &['_', '[', ']', '*', '='];
-        let cow = unescape_backslash_sequences(&output, UNESCAPE_TARGETS);
+        let targets: Vec<char> = ['_', '[', '*', '='].into_iter().filter(unescaped).collect();
+        let cow = unescape_backslash_sequences(&output, &targets);
         if let Cow::Owned(s) = cow {
             output = s;
         }
 
-        if output.contains("\\-") {
+        if !settings.escape_misc && output.contains("\\-") {
             output = unescape_table_row_dashes(&output);
         }
 
-        if output.contains("\\*") || output.contains("\\#") {
+        if !settings.escape_misc && !settings.escape_asterisks && (output.contains("\\*") || output.contains("\\#")) {
             output = output
                 .lines()
                 .map(|line| {
@@ -559,14 +696,118 @@ fn unescape_markdown_output(mut output: String, escape_markdown: bool) -> String
                 .collect::<Vec<_>>()
                 .join("\n");
         }
+        if !settings.escape_misc
+            && let Cow::Owned(s) = unescape_closing_brackets(&output)
+        {
+            output = s;
+        }
     } else {
-        const UNESCAPE_TARGETS: &[char] = &['_', '[', ']', '(', ')', '*', '=', '-', '#'];
-        let cow = unescape_backslash_sequences(&output, UNESCAPE_TARGETS);
+        let targets: Vec<char> = ['_', '[', '(', ')', '*', '=', '-', '#']
+            .into_iter()
+            .filter(unescaped)
+            .collect();
+        let cow = unescape_backslash_sequences(&output, &targets);
         if let Cow::Owned(s) = cow {
+            output = s;
+        }
+        if !settings.escape_misc
+            && let Cow::Owned(s) = unescape_closing_brackets(&output)
+        {
             output = s;
         }
     }
     output
+}
+
+/// Unescape `\]`, except where the bare bracket would close a link or a reference definition whose
+/// destination [`safe_link_url`] refuses. Only literal text holds an escaped bracket: the brackets
+/// of a link this writer renders are bare and their destinations are already filtered.
+fn unescape_closing_brackets(input: &str) -> Cow<'_, str> {
+    if !input.contains("\\]") {
+        return Cow::Borrowed(input);
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut copied = 0;
+    let mut at = 0;
+    while let Some(found) = input[at..].find('\\') {
+        let backslash = at + found;
+        // A backslash and the character it escapes are read as one. ~keep
+        at = backslash + 1 + input[backslash + 1..].chars().next().map_or(0, char::len_utf8);
+        if input[backslash + 1..].starts_with(']') && !closes_unsafe_link(&input[..backslash], &input[at..]) {
+            out.push_str(&input[copied..backslash]);
+            copied = backslash + 1;
+        }
+    }
+    out.push_str(&input[copied..]);
+    Cow::Owned(out)
+}
+
+/// Whether a `]` between `before` and `after` would end the text of a link, or the label of a
+/// reference definition, that points at a destination [`safe_link_url`] refuses.
+fn closes_unsafe_link(before: &str, after: &str) -> bool {
+    if let Some(rest) = after.strip_prefix('(') {
+        let (destination, rest) = split_link_destination(rest);
+        let tail = skip_link_space(rest);
+        let spaced = tail.len() < rest.len();
+        let is_link = tail.starts_with(')') || (spaced && tail.starts_with(['"', '\'', '(']));
+        return is_link && safe_link_url(destination).is_none();
+    }
+    let Some(rest) = after.strip_prefix(':') else {
+        return false;
+    };
+    // A label can run over line breaks, so it is the line of its `[` that has to open the block. ~keep
+    let Some(open) = before.rfind('[') else {
+        return false;
+    };
+    let line_start = before[..open].rfind('\n').map_or(0, |newline| newline + 1);
+    let opens_definition = before[line_start..open]
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '\t' | '>' | '-' | '*' | '+' | '.' | ')'));
+    if !opens_definition {
+        return false;
+    }
+    let (destination, rest) = split_link_destination(rest);
+    let tail = rest.trim_start_matches([' ', '\t']);
+    let spaced = tail.len() < rest.len();
+    let is_definition =
+        tail.is_empty() || tail.starts_with(['\r', '\n']) || (spaced && tail.starts_with(['"', '\'', '(']));
+    is_definition && safe_link_url(destination).is_none()
+}
+
+/// `text` past blanks, line breaks and the quote markers that open a continued line.
+fn skip_link_space(text: &str) -> &str {
+    let mut rest = text.trim_start_matches([' ', '\t']);
+    while let Some(next) = rest.strip_prefix(['\r', '\n']) {
+        rest = next.trim_start_matches([' ', '\t', '>']);
+    }
+    rest
+}
+
+/// Split the link destination that starts `text` from what follows it.
+fn split_link_destination(text: &str) -> (&str, &str) {
+    let text = skip_link_space(text);
+    if let Some(angled) = text.strip_prefix('<')
+        && let Some(end) = angled.find(['>', '\n'])
+        && angled[end..].starts_with('>')
+    {
+        return (&angled[..end], &angled[end + 1..]);
+    }
+    let mut depth = 0usize;
+    let mut escaped = false;
+    for (index, c) in text.char_indices() {
+        if std::mem::take(&mut escaped) && c.is_ascii_punctuation() {
+            continue;
+        }
+        match c {
+            '\\' => escaped = true,
+            '(' => depth += 1,
+            ')' if depth > 0 => depth -= 1,
+            ')' => return text.split_at(index),
+            c if c.is_whitespace() => return text.split_at(index),
+            _ => {}
+        }
+    }
+    (text, "")
 }
 
 /// Append the `## Annotations` section to rendered output, when present.
@@ -603,17 +844,38 @@ fn render_annotations_markdown(annotations: &[PdfAnnotation]) -> String {
 
         if let Some(author) = annotation.author.as_deref().filter(|s| !s.is_empty()) {
             out.push_str(" by ");
-            out.push_str(author);
+            out.push_str(&annotation_field(author));
         }
 
         if let Some(text) = annotation_display_text(annotation) {
             out.push_str(": ");
-            out.push_str(text);
+            out.push_str(&annotation_field(text));
         }
 
         out.push('\n');
     }
     out
+}
+
+/// An annotation's author or text as literal inline text on the bullet's own line.
+fn annotation_field(value: &str) -> Cow<'_, str> {
+    const MARKUP: [char; 5] = ['\\', '`', '<', '[', ']'];
+    if !value.contains(MARKUP) && !value.contains(['\r', '\n']) {
+        return Cow::Borrowed(value);
+    }
+    let mut out = String::with_capacity(value.len() + 8);
+    for (index, line) in value.split(['\r', '\n']).filter(|line| !line.is_empty()).enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        for c in line.chars() {
+            if MARKUP.contains(&c) {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// Build the final annotations-only output when the document body itself
@@ -1112,6 +1374,38 @@ mod tests {
         assert!(!has_table_nodes(&table_document(&with_backtick, true), true));
     }
     use super::*;
+
+    #[test]
+    fn should_keep_the_escape_of_a_definition_label_that_runs_over_lines() {
+        let escaped = "[a\\\nb\\]: javascript:c";
+        assert_eq!(unescape_closing_brackets(escaped), escaped);
+    }
+
+    #[test]
+    fn should_keep_the_escape_that_would_otherwise_close_an_unsafe_link() {
+        for escape_markdown in [true, false] {
+            for (text, expected) in [
+                ("[a](javascript:b)", "[a\\](javascript:b)"),
+                ("![a](vbscript:b)", "\\![a\\](vbscript:b)"),
+                ("[a]: javascript:b", "[a\\]: javascript:b"),
+                ("[x] [a]: javascript:b", "[x] [a]: javascript:b"),
+                ("[a](https://example.com)", "[a](https://example.com)"),
+                ("[1](see page 4)", "[1](see page 4)"),
+                ("[1]: Results: good", "[1]: Results: good"),
+                ("array[0]", "array[0]"),
+            ] {
+                let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("test");
+                builder.push_paragraph(text, vec![], None, None);
+                let mut doc = builder.build();
+                doc.escape_markdown = escape_markdown;
+                assert_eq!(
+                    render_markdown(&doc),
+                    format!("{expected}\n"),
+                    "{escape_markdown}: {text}"
+                );
+            }
+        }
+    }
     use crate::types::internal_builder::InternalDocumentBuilder;
 
     /// #### FAILS against unfixed code
@@ -1280,6 +1574,29 @@ mod tests {
                 "escape_markdown={escape_markdown}: {markdown}"
             );
         }
+    }
+
+    #[test]
+    fn annotation_author_and_text_stay_on_their_bullet() {
+        let annotation = PdfAnnotation {
+            annotation_type: crate::types::annotations::PdfAnnotationType::Text,
+            content: Some("one\r\n\n- two <i> [x](y)".to_string()),
+            page_number: 2,
+            bounding_box: None,
+            author: Some("A\n# B".to_string()),
+            modified: None,
+            marked_text: None,
+            color: None,
+            subject: None,
+            quad_points: None,
+            vertices: None,
+            ink_list: None,
+            measure: None,
+        };
+        assert_eq!(
+            render_annotations_markdown(&[annotation]),
+            "## Annotations\n\n- **Text** (page 2) by A # B: one - two \\<i> \\[x\\](y)\n"
+        );
     }
 
     /// Issue #1292: by default, prose containing a leading `#06-18`-style token

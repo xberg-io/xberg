@@ -51,7 +51,7 @@ fn array_skip_reads_a_comment_as_white_space() {
 fn bracket_scan_ends_at_a_recovered_string() {
     let data = b"[ (broken ]\n3 4 m\n";
     assert_eq!(
-        skip_bracket_array_scan(data, 0),
+        skip_bracket_array_scan(&mut StringEnds::new(data), 0),
         StringEnd::Recovered(at(data, "3 4 m"))
     );
 }
@@ -62,7 +62,7 @@ fn bracket_scan_reads_a_comment_as_white_space() {
         let data = format!("[ 3 {comment}\n 2 ] 0 d");
         let data = data.as_bytes();
         assert_eq!(
-            skip_bracket_array_scan(data, 0),
+            skip_bracket_array_scan(&mut StringEnds::new(data), 0),
             StringEnd::Closed(at(data, "2 ]") + 3),
             "{comment:?}"
         );
@@ -360,6 +360,14 @@ fn text_only_parser_keeps_the_operands_before_a_closed_string() {
         _ => None,
     });
     assert_eq!(spacing, Some((0.1, 0.2)), "{ops:?}");
+}
+
+#[test]
+fn paths_parser_skips_an_unclosed_hex_string_to_its_raw_gt() {
+    // The paths scanner skips a `<` to the next `>` byte and, when there is none, resumes one byte later, so the
+    // path operator on the same line is still emitted even though a later stop line ends the recovered hex string.
+    let ops = parse_content_stream_paths_only(b"<4142 0 0 m\nBT\n").expect("the stream parses");
+    assert!(ops.iter().any(|op| matches!(op, Operator::MoveTo { .. })), "{ops:?}");
 }
 
 #[test]
@@ -879,7 +887,7 @@ fn assert_scan_is_bounded(label: &str, data: &[u8], scan: impl FnOnce(&[u8])) {
 #[test]
 fn every_scanner_reads_a_hostile_stream_of_unclosed_openers_in_bounded_time() {
     // 60,000 bytes, so the window of 32,767 bytes covers about half of the stream from its first opener.
-    for piece in [&b"<<("[..], b"<(", b"<<", b"<", b"<<(<", b"<< /K ("] {
+    for piece in [&b"<<("[..], b"<(", b"<<", b"<", b"<<(<", b"<< /K (", b"<< /K } "] {
         let reps = 60_000 / piece.len();
         let data = hostile_stream(piece, reps);
         let name = String::from_utf8_lossy(piece).into_owned();

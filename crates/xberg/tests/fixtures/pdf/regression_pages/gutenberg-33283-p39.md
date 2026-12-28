@@ -10,7 +10,9 @@ dy y dx 200 150
 
 −3 −2 −1 x 50 0 1 2 3 4 5
 
-−50 x −3 −2 −1 0 1 2 3 4 5 dy 2 Fig. 6.—Graph of $y = 7x$ . Fig. 6a.—Graph of = 14x. dx
+−50 x −3 −2 −1 0 1 2 3 4 5
+
+dy 2 Fig. 6.—Graph of $y = 7x$ . Fig. 6a.—Graph of = 14x. dx
 
 7 times as big as that of $x^{2}$. If we had taken 8$x^{2}$, the differential coefficient would have come out eight times as great as that of $x^{2}$. If we put $y=ax^{2}$, we shall get
 

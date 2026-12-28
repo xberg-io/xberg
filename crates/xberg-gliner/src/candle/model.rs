@@ -99,7 +99,7 @@ impl Gliner2Candle {
             return Ok(vec![]);
         }
         let owned_labels: Vec<String> = labels.iter().map(|s| s.to_string()).collect();
-        let (scorer_out, pred_count, encoded) = pipeline::run_pipeline(
+        let (scorer_out, encoded) = pipeline::run_pipeline(
             pipeline::PipelineComponents {
                 tokenizer: &self.tokenizer,
                 splitter: &self.splitter,
@@ -110,15 +110,11 @@ impl Gliner2Candle {
             text,
             &owned_labels,
         )?;
-        if pred_count == 0 {
-            return Ok(vec![]);
-        }
         let output = decode::decode_span_scores(
             text,
             &encoded.words,
             &owned_labels,
             &scorer_out,
-            pred_count,
             decode::SpanFilterOptions {
                 threshold,
                 flat_ner: true,
@@ -183,7 +179,7 @@ impl Gliner2Candle {
     }
 
     /// Load from a local directory with an explicit Candle device.
-    pub fn from_local_with_device(model_dir: &Path, device: &Device) -> Result<Self> {
+    fn from_local_with_device(model_dir: &Path, device: &Device) -> Result<Self> {
         let tokenizer_path = model_dir.join("tokenizer.json");
         let weights_path = model_dir.join("model.safetensors");
         let config_path = resolve_encoder_config_path(model_dir);

@@ -21,6 +21,9 @@ pub(super) const TABLE_STITCH_TRAILING_RECOVERY_MAX_ROWS: usize = 6;
 /// `row_gap_split`; reimplemented here because that clustering helper is
 /// private to the `native::table` module, which this pass cannot depend on.
 pub(super) const TABLE_STITCH_TRAILING_ROW_GAP_MULTIPLIER: f32 = 1.8;
+/// Most rows a fragment can hold and still be read as the wrapped lines of one logical row. A
+/// longer grid is a table with rows of its own.
+pub(super) const TABLE_STITCH_MAX_WRAPPED_LINES: usize = 3;
 
 /// Stitch table fragments that `native::table`'s row-gap region clustering split
 /// out of one physical table back into a single table.
@@ -32,12 +35,13 @@ pub(super) const TABLE_STITCH_TRAILING_ROW_GAP_MULTIPLIER: f32 = 1.8;
 /// independently goes through header/data-row post-processing, which corrupts
 /// a real multi-line header (see `post_process_table_inner`'s header cap) and
 /// mis-promotes a lone data row to a fake header. This pass reassembles those
-/// fragments after the fact: each fragment's own rows are themselves raw
+/// fragments after the fact: when no fragment holds more than
+/// [`TABLE_STITCH_MAX_WRAPPED_LINES`] rows, each fragment's rows are read as
 /// word-wrapped sub-lines of a single logical row (there is no reliable way to
 /// tell, post hoc, which fragment "really" had a header split correctly), so
 /// stitching column-merges every fragment's rows into exactly one row — the
-/// topmost fragment in a chain becomes the header, the rest become data rows —
-/// and then attempts to recover any trailing data rows that fell below the
+/// topmost fragment in a chain becomes the header, the rest become data rows.
+/// A chain with a longer fragment keeps every row. The pass then attempts to recover any trailing data rows that fell below the
 /// last known fragment without ever becoming a table fragment at all (e.g.
 /// because the row-gap clustering merged them into an unrelated, rejected
 /// region).
@@ -152,12 +156,10 @@ fn turned_fragment(
 /// Fragments of one physical table that [`stitch_page_tables`] merged into a
 /// single [`crate::types::Table`] naturally share one id, since by this point
 /// they are already one entry; distinct tables receive distinct ids because
-/// they remain distinct entries. Cross-page continuations of one physical
-/// table are not linked: [`fragments_are_stitchable`] only merges fragments on
-/// the same page, so a table split across a page boundary is intentionally
-/// emitted as separate `tables[]` entries with separate ids today. Sharing an
-/// id across page-boundary fragments is a known possible future extension,
-/// not attempted here.
+/// they remain distinct entries. [`fragments_are_stitchable`] only merges
+/// fragments on the same page, so a table split across a page boundary stays
+/// one entry per page. The PDF extractor later gives those entries one id, once
+/// it has the finished page flow (`extractors::pdf::reconcile`).
 pub(super) fn assign_deterministic_table_ids(tables: &mut [crate::types::Table]) {
     for (index, table) in tables.iter_mut().enumerate() {
         table.table_id = Some(format!("table-{}", index + 1));
@@ -240,10 +242,10 @@ pub(super) fn fragments_are_stitchable(
 
 /// Merge a chain of >= 2 stitchable fragments into one table.
 ///
-/// The topmost fragment's rows collapse into the first row; every other
-/// fragment's rows collapse into one data row apiece. See
+/// Short fragments collapse into one row apiece; see
 /// [`stitch_fragmented_tables`] for why a whole-fragment column merge is used
-/// instead of trying to re-derive a header/data split.
+/// instead of trying to re-derive a header/data split. When any fragment is
+/// longer, the fragments' rows are concatenated as they are.
 pub(super) fn merge_table_chain(
     chain: &[&crate::types::Table],
     all_page_segments: &[Vec<SegmentData>],
@@ -275,13 +277,49 @@ pub(super) fn merge_table_chain(
         }
     }
 
-    let mut rows: Vec<Vec<String>> = chain
+    let collapse = chain
         .iter()
-        .map(|table| crate::pdf::table_reconstruct::merge_rows_columnwise(&table.cells, column_count))
-        .collect();
+        .all(|table| table.cells.len() <= TABLE_STITCH_MAX_WRAPPED_LINES);
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut cell_styles = Vec::new();
+    let mut cell_annotations = Vec::new();
+    for table in chain {
+        let first_row = rows.len() as u32;
+        if collapse {
+            rows.push(crate::pdf::table_reconstruct::merge_rows_columnwise(
+                &table.cells,
+                column_count,
+            ));
+        } else {
+            rows.extend(table.cells.iter().cloned());
+        }
+        for style in &table.cell_styles {
+            let mut style = style.clone();
+            style.row = first_row + if collapse { 0 } else { style.row };
+            cell_styles.push(style);
+        }
+        for annotation in &table.cell_annotations {
+            let mut moved = annotation.clone();
+            if collapse && !move_into_merged_cell(&mut moved, &table.cells) {
+                continue;
+            }
+            moved.row = first_row + if collapse { 0 } else { annotation.row };
+            cell_annotations.push(moved);
+        }
+    }
+    cell_annotations.sort_by_key(|annotation| (annotation.row, annotation.col));
+    let line_count: usize = chain.iter().map(|table| table.cells.len()).sum();
+    let row_pitch = (bbox.y1 - bbox.y0) as f32 / line_count.max(1) as f32;
 
     if let Some(page_segments) = all_page_segments.get((page_number.saturating_sub(1)) as usize) {
-        recover_trailing_continuation_rows(&mut rows, &mut bbox, column_count, page_segments, completed_bboxes);
+        recover_trailing_continuation_rows(
+            &mut rows,
+            &mut bbox,
+            column_count,
+            row_pitch,
+            page_segments,
+            completed_bboxes,
+        );
     }
 
     let columns = if chain[0].has_header_row() {
@@ -294,8 +332,35 @@ pub(super) fn merge_table_chain(
         page_number,
         bounding_box: Some(bbox),
         columns,
+        has_header: chain[0].has_header,
+        cell_styles,
+        cell_annotations,
         ..Default::default()
     }
+}
+
+/// Re-base the byte range of an annotation from its own cell to the column-wise merge of its
+/// fragment. `false` when the annotated cell or range is not part of the merged text.
+fn move_into_merged_cell(annotation: &mut crate::types::TableCellAnnotation, cells: &[Vec<String>]) -> bool {
+    let (row, col) = (annotation.row as usize, annotation.col as usize);
+    let Some(cell) = cells.get(row).and_then(|cells| cells.get(col)) else {
+        return false;
+    };
+    let offset: usize = cells[..row]
+        .iter()
+        .filter_map(|cells| cells.get(col))
+        .map(|earlier| earlier.trim())
+        .filter(|earlier| !earlier.is_empty())
+        .map(|earlier| earlier.len() + 1)
+        .sum();
+    let leading = cell.len() - cell.trim_start().len();
+    let length = cell.trim().len();
+    let range = &mut annotation.annotation;
+    let start = (range.start as usize).saturating_sub(leading).min(length);
+    let end = (range.end as usize).saturating_sub(leading).min(length);
+    range.start = (offset + start) as u32;
+    range.end = (offset + end) as u32;
+    start < end
 }
 
 /// Recover trailing data rows that never became their own table fragment.
@@ -307,7 +372,8 @@ pub(super) fn merge_table_chain(
 /// instead of table data. This scans the raw page segments strictly below the
 /// stitched chain's known bottom edge, within its column span, and — bounded
 /// by [`TABLE_STITCH_TRAILING_RECOVERY_MAX_ROWS`] iterations — pulls one
-/// row-gap-bounded entity band at a time. A band is only accepted if
+/// row-gap-bounded entity band at a time. A band is only accepted if it starts within a row gap
+/// of the rows above it (measured with the larger of the band's text height and `row_pitch`) and
 /// reconstructing it independently yields the same column count as the
 /// stitched table; any mismatch (e.g. the band actually contains an unrelated
 /// heading below the table) stops recovery immediately rather than skipping
@@ -316,6 +382,7 @@ pub(super) fn recover_trailing_continuation_rows(
     rows: &mut Vec<Vec<String>>,
     bbox: &mut crate::types::BoundingBox,
     column_count: usize,
+    row_pitch: f32,
     page_segments: &[SegmentData],
     completed_bboxes: &[crate::types::BoundingBox],
 ) {
@@ -352,6 +419,9 @@ pub(super) fn recover_trailing_continuation_rows(
         let Some((entity_words, _)) = take_next_entity_band(&band_words) else {
             break;
         };
+        if !band_follows_within_row_gap(&entity_words, page_height, search_floor, row_pitch) {
+            break;
+        }
         // A completed rejoined table below already owns its content. If the
         // band spans its top edge, keep only the rows above that edge and
         // recover them as a separate row; rows inside or below the table are
@@ -365,7 +435,7 @@ pub(super) fn recover_trailing_continuation_rows(
                 .collect(),
             None => entity_words,
         };
-        let Some(entity_bottom_image_y) = entity_words.iter().map(|word| word.top + word.height).max() else {
+        let Some(entity_bottom_image_y) = entity_words.iter().map(|word| word.bottom()).max() else {
             break;
         };
 
@@ -375,13 +445,19 @@ pub(super) fn recover_trailing_continuation_rows(
             break;
         }
 
-        let merged_row = crate::pdf::table_reconstruct::merge_rows_columnwise(&grid, column_count);
-        if merged_row.iter().all(|cell| cell.trim().is_empty()) {
+        if grid.iter().flatten().all(|cell| cell.trim().is_empty()) {
             break;
         }
 
         let entity_bottom_pdf_y = page_height - entity_bottom_image_y as f32;
-        rows.push(merged_row);
+        if grid.len() <= TABLE_STITCH_MAX_WRAPPED_LINES {
+            rows.push(crate::pdf::table_reconstruct::merge_rows_columnwise(
+                &grid,
+                column_count,
+            ));
+        } else {
+            rows.extend(grid);
+        }
         bbox.y0 = bbox.y0.min(entity_bottom_pdf_y as f64);
         search_floor = entity_bottom_pdf_y;
         if completed_top.is_some() {
@@ -390,8 +466,25 @@ pub(super) fn recover_trailing_continuation_rows(
     }
 }
 
+/// Whether the top of a band lies close enough below `floor` (PDF y) to continue the rows above.
+fn band_follows_within_row_gap(
+    words: &[crate::pdf::table_reconstruct::HocrWord],
+    page_height: f32,
+    floor: f32,
+    row_pitch: f32,
+) -> bool {
+    let mut heights: Vec<u32> = words.iter().map(|word| word.height).collect();
+    heights.sort_unstable();
+    let median_height = heights.get(heights.len() / 2).copied().unwrap_or(0).max(1) as f32;
+    words
+        .iter()
+        .map(|word| page_height - word.top as f32)
+        .reduce(f32::max)
+        .is_some_and(|top| floor - top <= median_height.max(row_pitch) * TABLE_STITCH_TRAILING_ROW_GAP_MULTIPLIER)
+}
+
 pub(super) fn word_pdf_bottom(word: &crate::pdf::table_reconstruct::HocrWord, page_height: f32) -> f32 {
-    page_height - (word.top + word.height) as f32
+    page_height - word.bottom() as f32
 }
 
 /// Top edge of the topmost completed table that this band crosses, if any.
@@ -455,10 +548,10 @@ pub(super) fn take_next_entity_band(
     let mut last_row_yc: Option<u32> = None;
     let mut idx = 0;
     while idx < sorted.len() {
-        let row_yc = sorted[idx].top + sorted[idx].height / 2;
+        let row_yc = sorted[idx].mid_y();
         let mut end = idx + 1;
         while end < sorted.len() {
-            let yc = sorted[end].top + sorted[end].height / 2;
+            let yc = sorted[end].mid_y();
             if yc.abs_diff(row_yc) <= row_tolerance {
                 end += 1;
             } else {
@@ -475,7 +568,7 @@ pub(super) fn take_next_entity_band(
         }
 
         for word in &sorted[idx..end] {
-            band_bottom = band_bottom.max(word.top + word.height);
+            band_bottom = band_bottom.max(word.bottom());
             band.push((*word).clone());
         }
         last_row_yc = Some(row_yc);
@@ -838,15 +931,18 @@ pub(super) fn deduplicate_identical_tables(tables: &mut Vec<crate::types::Table>
 #[derive(Clone)]
 pub(super) struct TableCoverage {
     pub(super) bbox: crate::types::BoundingBox,
-    /// Every cell's alphanumeric glyphs, lowercased and concatenated in row-major order.
-    /// Built once per table so the per-segment test is a substring search.
-    pub(super) cell_text: String,
     /// One entry per table row: that row's cells' glyphs, concatenated.
     pub(super) rows: Vec<String>,
     /// One entry per table row: every whitespace-separated word of that row's cells, normalized.
     /// Lets a long segment still match a row that holds its words in another order or among
     /// extra words, where the run test fails.
     pub(super) row_words: Vec<ahash::AHashSet<String>>,
+    /// One entry per table row: each cell's normalized words. A long segment that matches only
+    /// part of a cell is not that cell's copy, even when its words also occur in that row. ~keep
+    pub(super) row_cell_words: Vec<Vec<ahash::AHashSet<String>>>,
+    /// One entry per table row: each cell's words in order, so a line spanning several cells is
+    /// still that row's copy. ~keep
+    pub(super) row_cell_tokens: Vec<Vec<Vec<String>>>,
     /// Every whitespace-separated word of every cell, normalized.
     pub(super) words: ahash::AHashSet<String>,
     /// How many times the cells print each normalized word, so the copies a page prints where the
@@ -879,10 +975,14 @@ pub(super) struct TableCoverage {
 /// lines 43 and 44). ~keep
 pub(super) const MIN_CROSS_CELL_RUN_GLYPHS: usize = 8;
 
+type RowCells<'a> = (&'a [Vec<ahash::AHashSet<String>>], &'a [Vec<Vec<String>>]);
+
 impl TableCoverage {
     pub(super) fn from_rows<'a>(bbox: crate::types::BoundingBox, rows: impl IntoIterator<Item = Vec<&'a str>>) -> Self {
         let mut row_texts = Vec::new();
         let mut row_words = Vec::new();
+        let mut row_cell_words = Vec::new();
+        let mut row_cell_tokens = Vec::new();
         let mut words = ahash::AHashSet::new();
         let mut word_counts: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
         let mut cell_runs = Vec::new();
@@ -902,22 +1002,32 @@ impl TableCoverage {
                     .map(|cell| normalize_for_table_coverage(cell))
                     .collect::<String>(),
             );
-            for word in row
-                .iter()
-                .flat_map(|cell| cell.split_whitespace())
-                .map(table_coverage_word)
-                .filter(|word| !word.is_empty())
-            {
+            for word in cell_words(&row) {
                 *word_counts.entry(word).or_default() += 1;
             }
-            let this_row_words: ahash::AHashSet<String> = row
-                .iter()
-                .flat_map(|cell| cell.split_whitespace())
-                .map(table_coverage_word)
-                .filter(|word| !word.is_empty())
-                .collect();
+            let this_row_words: ahash::AHashSet<String> = cell_words(&row).collect();
             words.extend(this_row_words.iter().cloned());
             row_words.push(this_row_words);
+            row_cell_words.push(
+                row.iter()
+                    .map(|cell| {
+                        cell.split_whitespace()
+                            .map(table_coverage_word)
+                            .filter(|word| !word.is_empty())
+                            .collect()
+                    })
+                    .collect(),
+            );
+            row_cell_tokens.push(
+                row.iter()
+                    .map(|cell| {
+                        cell.split_whitespace()
+                            .map(table_coverage_word)
+                            .filter(|word| !word.is_empty())
+                            .collect()
+                    })
+                    .collect(),
+            );
         }
         let mut word_rows: ahash::AHashMap<String, Vec<u32>> = ahash::AHashMap::new();
         let mut glyph_rows: ahash::AHashMap<String, Vec<u32>> = ahash::AHashMap::new();
@@ -941,9 +1051,10 @@ impl TableCoverage {
         }
         Self {
             bbox,
-            cell_text: row_texts.concat(),
             rows: row_texts,
             row_words,
+            row_cell_words,
+            row_cell_tokens,
             words,
             word_counts,
             cell_runs,
@@ -980,6 +1091,20 @@ impl TableCoverage {
                 *self.word_counts.entry(word.clone()).or_default() += 1;
                 if let Some(row_words) = self.row_words.get_mut(row_index) {
                     row_words.insert(word.clone());
+                }
+                if let Some(cell) = self
+                    .row_cell_words
+                    .get_mut(row_index)
+                    .and_then(|cells| cells.get_mut(record.col as usize))
+                {
+                    cell.insert(word.clone());
+                }
+                if let Some(tokens) = self
+                    .row_cell_tokens
+                    .get_mut(row_index)
+                    .and_then(|cells| cells.get_mut(record.col as usize))
+                {
+                    tokens.push(word.clone());
                 }
                 let rows = self.word_rows.entry(word.clone()).or_default();
                 if rows.last() != Some(&record.row) {
@@ -1097,14 +1222,24 @@ impl TableCoverage {
     /// `row_holds` says whether one row holds the normalized text as a substring, so a caller that
     /// has read the rows once can answer it without reading them again.
     pub(super) fn carries_with(&self, text: &str, row_holds: impl FnOnce(&str) -> bool) -> bool {
-        self.carries_words(text, table_coverage_word, &self.word_rows, row_holds)
+        self.carries_words(
+            text,
+            table_coverage_word,
+            &self.word_rows,
+            row_holds,
+            Some((&self.row_cell_words, &self.row_cell_tokens)),
+        )
     }
 
     /// [`Self::carries_with`] for the words a formula's TeX spells.
     pub(super) fn carries_spelled_formula(&self, spelled: &str) -> bool {
-        self.carries_words(spelled, normalize_for_table_coverage, &self.glyph_rows, |normalized| {
-            self.rows.iter().any(|row| row.contains(normalized))
-        })
+        self.carries_words(
+            spelled,
+            normalize_for_table_coverage,
+            &self.glyph_rows,
+            |normalized| self.rows.iter().any(|row| row.contains(normalized)),
+            None,
+        )
     }
 
     /// `word_rows` lists, in order, the rows that hold each word as `as_word` writes it.
@@ -1114,6 +1249,7 @@ impl TableCoverage {
         as_word: fn(&str) -> String,
         word_rows: &ahash::AHashMap<String, Vec<u32>>,
         row_holds: impl FnOnce(&str) -> bool,
+        row_cells: Option<RowCells<'_>>,
     ) -> bool {
         let normalized = normalize_for_table_coverage(text);
         if normalized.is_empty() {
@@ -1130,7 +1266,13 @@ impl TableCoverage {
             return text_words.iter().all(|word| word_rows.contains_key(word))
                 || self.cell_spells(&alphanumeric_runs(text));
         }
-        row_holds(&normalized) || one_row_holds_every_word(word_rows, &text_words)
+        row_holds(&normalized)
+            || match row_cells {
+                Some((cell_words, cell_tokens)) => {
+                    one_row_holds_every_word_in_whole_cells(word_rows, cell_words, cell_tokens, &text_words)
+                }
+                None => one_row_holds_every_word(word_rows, &text_words),
+            }
     }
 
     /// Whether one cell's runs contain `piece` as consecutive whole runs, as a cell's own runs
@@ -1226,6 +1368,93 @@ fn one_row_holds_every_word(word_rows: &ahash::AHashMap<String, Vec<u32>>, words
             .iter()
             .any(|row| lists.iter().all(|rows| rows.binary_search(row).is_ok()))
     })
+}
+
+/// Whether one row holds every word, and every cell it takes a word from is taken whole.
+///
+/// A line such as `TOTAL GooDS` is not a copy of a row whose cell reads `TOTAL NON GOODS` merely
+/// because both words occur in that cell; a row's omitted cell (`27` beside the instruction of a
+/// form line) is still allowed. ~keep
+fn one_row_holds_every_word_in_whole_cells(
+    word_rows: &ahash::AHashMap<String, Vec<u32>>,
+    row_cell_words: &[Vec<ahash::AHashSet<String>>],
+    row_cell_tokens: &[Vec<Vec<String>>],
+    words: &[String],
+) -> bool {
+    let Some(lists) = words
+        .iter()
+        .map(|word| word_rows.get(word))
+        .collect::<Option<Vec<&Vec<u32>>>>()
+    else {
+        return false;
+    };
+    let wanted: ahash::AHashSet<&str> = words.iter().map(String::as_str).collect();
+    lists.iter().min_by_key(|rows| rows.len()).is_some_and(|shortest| {
+        shortest.iter().any(|row| {
+            lists.iter().all(|rows| rows.binary_search(row).is_ok())
+                && row_cell_words.get(*row as usize).is_some_and(|cells| {
+                    cells.iter().all(|cell| {
+                        let matched = cell.iter().filter(|word| wanted.contains(word.as_str())).count();
+                        matched == 0 || matched == cell.len()
+                    }) || row_cell_tokens.get(*row as usize).is_some_and(|tokens| {
+                        tokens.iter().any(|cell| cell_matches_line_exactly(cell, words))
+                            || line_spans_cells(words, tokens)
+                    })
+                })
+        })
+    })
+}
+
+/// Whether `cell` holds exactly the words of `line`, as often as it does.
+pub(super) fn cell_matches_line_exactly(cell: &[String], line: &[String]) -> bool {
+    if cell.len() != line.len() {
+        return false;
+    }
+    let mut used = vec![false; cell.len()];
+    line.iter().all(|word| {
+        let Some(index) = cell.iter().enumerate().position(|(at, own)| !used[at] && own == word) else {
+            return false;
+        };
+        used[index] = true;
+        true
+    })
+}
+
+/// Whether `line` runs in order through contiguous word slices of at least two cells of one row.
+/// A cell may carry extra words around its slice; a line wholly inside one cell that does not
+/// match it, or one that skips words inside a cell, is not carried.
+pub(super) fn line_spans_cells(line: &[String], cells: &[Vec<String>]) -> bool {
+    if line.is_empty() {
+        return false;
+    }
+    let mut states = vec![(0usize, false, 0usize)];
+    for cell in cells {
+        let mut next = states.clone();
+        for &(position, previous_partial, consumed) in &states {
+            if position == line.len() || cell.is_empty() {
+                continue;
+            }
+            let remaining = line.len() - position;
+            for start in 0..cell.len() {
+                let leading = start > 0;
+                if leading && consumed > 0 && !previous_partial {
+                    continue;
+                }
+                for length in 1..=remaining.min(cell.len() - start) {
+                    if cell[start..start + length] != line[position..position + length] {
+                        break;
+                    }
+                    let trailing = start + length < cell.len();
+                    let whole = !leading && !trailing;
+                    next.push((position + length, !whole, consumed + 1));
+                }
+            }
+        }
+        states = next;
+    }
+    states
+        .iter()
+        .any(|&(position, _, consumed)| position == line.len() && consumed >= 2)
 }
 
 /// A maximal run of letters or of digits with the separator that precedes it.
@@ -1368,6 +1597,24 @@ pub(super) fn table_coverage(table: &crate::types::Table) -> Option<TableCoverag
     })
 }
 
+/// The normalized words of a row's cells. A fraction `a/b` is also its two numbers: the page
+/// prints them as separate runs, and a formula rebuilt from them spells them apart.
+fn cell_words<'a>(row: &'a [&'a str]) -> impl Iterator<Item = String> + 'a {
+    row.iter()
+        .flat_map(|cell| cell.split_whitespace())
+        .map(table_coverage_word)
+        .filter(|word| !word.is_empty())
+        .flat_map(|word| {
+            let is_number =
+                |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ','));
+            let parts = word
+                .split_once('/')
+                .filter(|(numerator, denominator)| is_number(numerator) && is_number(denominator))
+                .map(|(numerator, denominator)| [numerator.to_string(), denominator.to_string()]);
+            std::iter::once(word).chain(parts.into_iter().flatten())
+        })
+}
+
 /// Filter out segments a table both COVERS and CARRIES.
 ///
 /// Suppression exists so text a table already renders is not emitted a second time as
@@ -1412,8 +1659,10 @@ pub(super) fn filter_segments_by_table_bboxes(
 /// holds them also holds a word printed beside it on its line. A copy no such row places is
 /// carried only while the copies placed in their rows leave a cell holding its words unused: a
 /// column head `0` above a grid whose body cells hold `0`, printed beside heads `1 2 3` that no
-/// row holds, is kept once every body `0` has its cell (#3983). A run with nothing beside it, or
-/// whose words no single row holds, is judged as before and takes no cell. ~keep
+/// row holds, is kept once every body `0` has its cell (#3983). A turned run has no line to place
+/// it by, so it too is carried only while such a cell is left: a turned axis tick `4` below a grid
+/// whose cells all hold their upright `4` is kept (#5156). Any other run with nothing beside it,
+/// or whose words no single row holds, is judged as before and takes no cell. ~keep
 pub(super) fn carried_where_printed(segments: &[SegmentData], tables: &[TableCoverage]) -> Vec<bool> {
     const SAME_LINE_EM: f32 = 0.3;
     let mut by_baseline: Vec<usize> = (0..segments.len()).collect();
@@ -1452,15 +1701,16 @@ pub(super) fn carried_where_printed(segments: &[SegmentData], tables: &[TableCov
                 .map(table_coverage_word)
                 .filter(|word| !word.is_empty())
                 .collect();
-            let placeable = seg.is_unrotated()
-                && normalize_for_table_coverage(text).chars().count() < MIN_CROSS_CELL_RUN_GLYPHS
+            let short_cell_words = normalize_for_table_coverage(text).chars().count() < MIN_CROSS_CELL_RUN_GLYPHS
                 && !crate::pdf::native::math_latex::sentinels::contains_sentinel(text)
                 && !words.is_empty()
                 && words.iter().all(|word| table.words.contains(word));
-            let placed = if placeable {
+            let placed = if !short_cell_words {
+                None
+            } else if seg.is_unrotated() {
                 table.row_places(&words, &alphanumeric_runs(text), &beside(index, table, &words))
             } else {
-                None
+                Some(false)
             };
             if placed == Some(false) {
                 unplaced.push((index, words));
@@ -1490,7 +1740,10 @@ pub(super) fn carried_where_printed(segments: &[SegmentData], tables: &[TableCov
 /// survived as a prose copy after the table. A pair is carried together when the two runs touch
 /// on one baseline, the seam falls between letters (touching digit runs are a split number, not a
 /// kerning pair), the right run is the rest of one word (a run that goes on to further words is
-/// matched, or kept, as the row text it is), and a covering table carries the joined word. ~keep
+/// matched, or kept, as the row text it is), and a covering table carries the joined word.
+///
+/// The grid itself joins the pairs of [`is_kerned_pair`], so a chain of runs split at them, `T` + `o set
+/// the f` + `ollowing`, is one row text whatever follows the seam. ~keep
 pub(super) fn carried_split_words(segments: &[SegmentData], tables: &[TableCoverage]) -> Vec<bool> {
     const MAX_KERN_OVERLAP_EM: f32 = 0.3;
     const MAX_TOUCH_GAP_EM: f32 = 0.1;
@@ -1520,6 +1773,27 @@ pub(super) fn carried_split_words(segments: &[SegmentData], tables: &[TableCover
         if segment_is_carried(&joined, tables) {
             carried[start..start + 2].fill(true);
         }
+    }
+    let kerned_seam = |index: usize| {
+        let [left, right] = [&segments[index], &segments[index + 1]];
+        left.is_unrotated() && right.is_unrotated() && is_kerned_pair(left, &left.text, right, &right.text)
+    };
+    let mut start = 0;
+    while start < segments.len() {
+        let end = (start..segments.len() - 1)
+            .find(|&index| !kerned_seam(index))
+            .unwrap_or(segments.len() - 1);
+        if end > start {
+            let joined = SegmentData {
+                text: segments[start..=end].iter().map(|seg| seg.text.as_str()).collect(),
+                width: segments[end].x + segments[end].width - segments[start].x,
+                ..segments[start].clone()
+            };
+            if segment_is_carried(&joined, tables) {
+                carried[start..=end].fill(true);
+            }
+        }
+        start = end + 1;
     }
     carried
 }
@@ -1998,17 +2272,6 @@ pub(super) fn deduplicate_overlapping_tables(
     preference: crate::core::config::layout::TableOverlapPreference,
     page_segments: &[Vec<SegmentData>],
 ) -> Vec<bool> {
-    deduplicate_overlapping_tables_by(tables, native_count, &|_, _| preference, page_segments)
-}
-
-/// [`deduplicate_overlapping_tables`] with a preference for each pair. `preference` takes the two
-/// indices into `tables`, the native one first for a mixed pair. ~keep
-pub(crate) fn deduplicate_overlapping_tables_by(
-    tables: &mut Vec<crate::types::Table>,
-    native_count: usize,
-    preference: &dyn Fn(usize, usize) -> crate::core::config::layout::TableOverlapPreference,
-    page_segments: &[Vec<SegmentData>],
-) -> Vec<bool> {
     use crate::core::config::layout::TableOverlapPreference;
 
     if tables.len() < 2 {
@@ -2020,16 +2283,12 @@ pub(crate) fn deduplicate_overlapping_tables_by(
     let mut evidence = OverlapEvidence::new(page_segments);
     to_remove.extend(enclosing_native_duplicates(tables, native_count, &mut evidence));
 
-    // A complete split cohort is one structural alternative to its native source
-    // cohort. Select it atomically unless a pair of it prefers Native: pairwise
-    // content weighting could otherwise mix incompatible rows from both grids.
-    for (parents, children) in side_by_side_layout_replacements(tables, native_count, &to_remove) {
-        let prefers_native = parents.iter().any(|&parent| {
-            children
-                .iter()
-                .any(|&child| preference(parent, child) == TableOverlapPreference::Native)
-        });
-        if !prefers_native {
+    if preference != TableOverlapPreference::Native {
+        // A complete split cohort is one structural alternative to its native source
+        // cohort. Select it atomically for every non-Native preference: pairwise
+        // content weighting could otherwise mix incompatible rows from both grids.
+        let replacements = side_by_side_layout_replacements(tables, native_count, &to_remove);
+        for (parents, children) in replacements {
             protected_layout_children.extend(children);
             to_remove.extend(parents);
         }
@@ -2197,7 +2456,7 @@ pub(super) fn overlap_loser(
 pub(super) fn resolve_overlaps(
     tables: &[crate::types::Table],
     native_count: usize,
-    preference: &dyn Fn(usize, usize) -> crate::core::config::layout::TableOverlapPreference,
+    preference: crate::core::config::layout::TableOverlapPreference,
     protected_layout_children: &ahash::AHashSet<usize>,
     evidence: &mut OverlapEvidence<'_>,
     to_remove: &mut ahash::AHashSet<usize>,
@@ -2253,7 +2512,7 @@ pub(super) fn resolve_overlaps(
                 let native_first = mixed_origin.then_some(i_is_native);
                 let loser = overlap_loser(
                     tables,
-                    preference(i, j),
+                    preference,
                     protected_layout_children,
                     (i, j),
                     native_first,

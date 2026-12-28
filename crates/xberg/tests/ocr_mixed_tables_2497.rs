@@ -4,6 +4,8 @@
     any(feature = "auto-rotate", feature = "auto-rotate-tract")
 ))]
 
+mod helpers;
+
 use std::{env, fs, process::Command};
 
 use sha2::{Digest, Sha256};
@@ -16,17 +18,37 @@ const MODEL_CACHE_PATH: &str = concat!(
 );
 const MODEL_HASH: &str = "6b742aebce6f0f7f71f747931ac7becfc7c96c51641e14943b291eeb334e7947";
 
+/// Names the output format of a child run: `plain`, or `default` for the format of a caller that asks for none.
+const FORMAT: &str = "XBERG_TABLES_2497_FORMAT";
+
+fn output_format() -> xberg::OutputFormat {
+    match env::var(FORMAT).as_deref() {
+        Ok("plain") => xberg::OutputFormat::Plain,
+        _ => ExtractionConfig::default().output_format,
+    }
+}
+
+/// The words of the page text, without the marks that Markdown sets around headings and cells.
+fn page_words(document: &xberg::ExtractedDocument) -> Vec<&str> {
+    let markdown = output_format() != xberg::OutputFormat::Plain;
+    let mark = |word: &str| {
+        word == "|"
+            || word.chars().all(|sign| sign == '#')
+            || (word.contains("---") && word.chars().all(|sign| "|-:".contains(sign)))
+    };
+    let words = document.content.split_whitespace();
+    words.filter(|word| !(markdown && mark(word))).collect()
+}
+
 fn in_pinned_child(case: &str) -> bool {
     if env::var(CHILD).as_deref() == Ok(case) {
         return true;
     }
     let Some(model) = env::var_os("XBERG_ORIENTATION_TEST_MODEL") else {
-        assert_ne!(
-            env::var("XBERG_REQUIRE_MODELS").as_deref(),
-            Ok("1"),
-            "provide the pinned orientation model"
+        return helpers::require_or_skip(
+            "XBERG_REQUIRE_MODELS",
+            "the PP-LCNet document-orientation model (XBERG_ORIENTATION_TEST_MODEL)",
         );
-        return false;
     };
     let temp = tempfile::tempdir().unwrap();
     let hub = temp.path().join("hub");
@@ -43,47 +65,72 @@ fn in_pinned_child(case: &str) -> bool {
         "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
     );
     fs::write(tessdata.join("eng.traineddata"), english).unwrap();
-    let output = Command::new(env::current_exe().unwrap())
-        .args(["--exact", case, "--nocapture"])
-        .env(CHILD, case)
-        .env("HF_HOME", temp.path())
-        .env("HF_HUB_CACHE", hub)
-        .env("HF_HUB_OFFLINE", "1")
-        .env("TESSDATA_PREFIX", tessdata)
-        .env("XBERG_CACHE_DIR", temp.path().join("xberg"))
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored;"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr),
-    );
+    for format in ["plain", "default"] {
+        let output = Command::new(env::current_exe().unwrap())
+            .args(["--exact", case, "--include-ignored", "--nocapture"])
+            .env(FORMAT, format)
+            .env(CHILD, case)
+            .env("HF_HOME", temp.path())
+            .env("HF_HUB_CACHE", &hub)
+            .env("HF_HUB_OFFLINE", "1")
+            .env("TESSDATA_PREFIX", &tessdata)
+            .env("XBERG_CACHE_DIR", temp.path().join("xberg"))
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored;"),
+            "{format}: {stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
     false
 }
 
+/// The printed cells of the two strict tables. A page that is `read_twice` has one number on which the
+/// two reads differ, and its cell holds both, the first read's number first (#4963). ~keep
 #[cfg(feature = "pdf-native")]
-#[tokio::test]
-async fn automatic_two_tables_and_heading_preserve_every_source_word() {
-    if !in_pinned_child("automatic_two_tables_and_heading_preserve_every_source_word") {
-        return;
-    }
-    let expected: Vec<Vec<Vec<String>>> = serde_json::from_str(include_str!(
+fn strict_cells(read_twice: bool) -> Vec<Vec<Vec<String>>> {
+    let mut tables: Vec<Vec<Vec<String>>> = serde_json::from_str(include_str!(
         "fixtures/ocr/multitable_orientation_2497/strict-cells.json"
     ))
     .unwrap();
-    let heading = "Cedar Company Ledger Summary For The March Quarter Report 2026";
-    let words = heading
+    let mut disputed: Vec<_> = tables
+        .iter_mut()
+        .flatten()
+        .flatten()
+        .filter(|cell| *cell == "79,477")
+        .collect();
+    assert_eq!(disputed.len(), 1);
+    if read_twice {
+        disputed[0].push_str(" 19,477");
+    }
+    tables
+}
+
+#[cfg(feature = "pdf-native")]
+fn heading_and_cell_words(tables: &[Vec<Vec<String>>]) -> Vec<&str> {
+    let words: Vec<_> = "Cedar Company Ledger Summary For The March Quarter Report 2026"
         .split_whitespace()
         .chain(
-            expected
+            tables
                 .iter()
                 .flatten()
                 .flatten()
                 .flat_map(|cell| cell.split_whitespace()),
         )
-        .collect::<Vec<_>>();
-    assert_eq!(words.len(), 210);
+        .collect();
+    assert!(words.len() >= 210, "{} words", words.len());
+    words
+}
+
+#[cfg(feature = "pdf-native")]
+#[tokio::test]
+#[ignore = "needs the orientation model"]
+async fn automatic_two_tables_and_heading_preserve_every_source_word() {
+    if !in_pinned_child("automatic_two_tables_and_heading_preserve_every_source_word") {
+        return;
+    }
     let upright = two_tables_with_source_heading();
     if let Some(root) = env::var_os("XBERG_2497_RECEIPTS") {
         fs::create_dir_all(&root).unwrap();
@@ -100,6 +147,7 @@ async fn automatic_two_tables_and_heading_preserve_every_source_word() {
         let pdf = grayscale_scan_pdf(&raster);
         let config = ExtractionConfig {
             use_cache: false,
+            output_format: output_format(),
             pages: Some(xberg::core::config::PageConfig {
                 extract_pages: true,
                 ..Default::default()
@@ -147,7 +195,10 @@ async fn automatic_two_tables_and_heading_preserve_every_source_word() {
     assert_eq!(readings.len(), 8);
     for (route, angle, document) in readings {
         assert!(document.metadata.ocr_used);
-        let actual = document.content.split_whitespace().collect::<Vec<_>>();
+        // The enabled route turns the page before either read, so both reads see it upright. ~keep
+        let expected = strict_cells(angle == 0);
+        let words = heading_and_cell_words(&expected);
+        let actual = page_words(&document);
         assert_source_words(actual, &words, &route);
         assert_eq!(document.tables.len(), 2, "two source tables at {route}");
         for ((table, cells), region) in document.tables.iter().zip(&expected).zip(source_table_regions(angle)) {
@@ -160,7 +211,7 @@ async fn automatic_two_tables_and_heading_preserve_every_source_word() {
                 "table bounds {bbox:?} escape independently transformed drawing region {region:?} at {route}"
             );
         }
-        let [page] = document.pages.as_deref().unwrap() else {
+        let [page] = document.pages.as_slice() else {
             panic!("one source page");
         };
         assert_eq!(page.tables.len(), 2);
@@ -169,7 +220,7 @@ async fn automatic_two_tables_and_heading_preserve_every_source_word() {
             assert_eq!(actual.bounding_box, table.bounding_box);
         }
         assert_eq!(page.content.trim(), document.content.trim(), "page text at {route}");
-        assert!(document.ocr_elements.is_none());
+        assert!(document.ocr_elements.is_empty());
     }
 }
 
@@ -222,6 +273,7 @@ fn source_points([left, top, right, bottom]: [u32; 4], angle: u16) -> BoundingBo
 
 #[cfg(feature = "pdf-native")]
 #[tokio::test]
+#[ignore = "needs the orientation model"]
 async fn automatic_upright_tables_stay_in_source_drawing_regions() {
     if !in_pinned_child("automatic_upright_tables_stay_in_source_drawing_regions") {
         return;
@@ -229,6 +281,7 @@ async fn automatic_upright_tables_stay_in_source_drawing_regions() {
     let pdf = grayscale_scan_pdf(&two_tables_with_source_heading());
     let config = ExtractionConfig {
         use_cache: false,
+        output_format: output_format(),
         pages: Some(xberg::core::config::PageConfig {
             extract_pages: true,
             ..Default::default()
@@ -242,10 +295,7 @@ async fn automatic_upright_tables_stay_in_source_drawing_regions() {
     assert!(output.errors.is_empty());
     let [document] = <[_; 1]>::try_from(output.results).unwrap();
     assert!(document.metadata.ocr_used);
-    let expected: Vec<Vec<Vec<String>>> = serde_json::from_str(include_str!(
-        "fixtures/ocr/multitable_orientation_2497/strict-cells.json"
-    ))
-    .unwrap();
+    let expected = strict_cells(true);
     assert_eq!(document.tables.len(), 2);
     for ((table, cells), source) in document.tables.iter().zip(expected).zip(source_table_regions(0)) {
         assert_eq!(table.cells, cells);
@@ -260,26 +310,12 @@ async fn automatic_upright_tables_stay_in_source_drawing_regions() {
 
 #[cfg(all(feature = "pdf-native", feature = "paddle-ocr-ort"))]
 #[tokio::test]
+#[ignore = "needs the orientation model"]
 async fn detached_mixed_tables_keep_source_words_structure_and_frames() {
     if !in_pinned_child("detached_mixed_tables_keep_source_words_structure_and_frames") {
         return;
     }
     let upright = two_tables_with_source_heading();
-    let cells: Vec<Vec<Vec<String>>> = serde_json::from_str(include_str!(
-        "fixtures/ocr/multitable_orientation_2497/strict-cells.json"
-    ))
-    .unwrap();
-    let expected: Vec<_> = "Cedar Company Ledger Summary For The March Quarter Report 2026"
-        .split_whitespace()
-        .chain(
-            cells
-                .iter()
-                .flatten()
-                .flatten()
-                .flat_map(|cell| cell.split_whitespace()),
-        )
-        .collect();
-    assert_eq!(expected.len(), 210);
     for (angle, raster) in [
         (0, upright.clone()),
         (90, image::imageops::rotate90(&upright)),
@@ -290,6 +326,7 @@ async fn detached_mixed_tables_keep_source_words_structure_and_frames() {
                 ocr,
                 ocr_mode: xberg::OcrMode::Force,
                 use_cache: false,
+                output_format: output_format(),
                 include_document_structure: true,
                 pages: Some(xberg::core::config::PageConfig {
                     extract_pages: true,
@@ -305,8 +342,9 @@ async fn detached_mixed_tables_keep_source_words_structure_and_frames() {
             .unwrap();
             assert!(output.errors.is_empty(), "angle {angle}: {:?}", output.errors);
             let [document] = <[_; 1]>::try_from(output.results).unwrap();
-            let actual = document.content.split_whitespace().collect::<Vec<_>>();
-            assert_source_words(actual, &expected, &format!("angle {angle}"));
+            let actual = page_words(&document);
+            let cells = strict_cells(angle == 0);
+            assert_source_words(actual, &heading_and_cell_words(&cells), &format!("angle {angle}"));
             assert_eq!(document.tables.len(), 2);
             for ((table, expected), source) in document.tables.iter().zip(&cells).zip(source_table_regions(angle)) {
                 assert_eq!(&table.cells, expected);
@@ -436,6 +474,7 @@ fn independent_source_bounds_refuse_degenerate_subboxes() {
 
 #[cfg(feature = "pdf-native")]
 #[tokio::test]
+#[ignore = "needs the orientation model"]
 async fn mixed_tables_keep_primary_words_outside_the_corrected_proof() {
     if !in_pinned_child("mixed_tables_keep_primary_words_outside_the_corrected_proof") {
         return;
@@ -447,15 +486,13 @@ async fn mixed_tables_keep_primary_words_outside_the_corrected_proof() {
     let pdf = grayscale_scan_pdf(&image::imageops::rotate270(&source));
     let config = ExtractionConfig {
         use_cache: false,
+        output_format: output_format(),
         ..Default::default()
     };
     let mut enabled = config.clone();
     enabled.ocr = Some(serde_json::from_value(serde_json::json!({"auto_rotate": true})).unwrap());
     let candidate = read_pdf(&pdf, &enabled).await;
-    let cells: Vec<Vec<Vec<String>>> = serde_json::from_str(include_str!(
-        "fixtures/ocr/multitable_orientation_2497/strict-cells.json"
-    ))
-    .unwrap();
+    let cells = strict_cells(false);
     assert_eq!(
         candidate.tables.len(),
         2,
@@ -508,6 +545,7 @@ fn assert_source_words(actual: Vec<&str>, expected: &[&str], route: &str) {
 
 #[cfg(feature = "pdf-native")]
 #[tokio::test]
+#[ignore = "needs the orientation model"]
 async fn single_table_heading_recovers_both_sideways_source_poses() {
     if !in_pinned_child("single_table_heading_recovers_both_sideways_source_poses") {
         return;
@@ -529,10 +567,11 @@ async fn single_table_heading_recovers_both_sideways_source_poses() {
         let pdf = grayscale_scan_pdf(&raster);
         let config = ExtractionConfig {
             use_cache: false,
+            output_format: output_format(),
             ..Default::default()
         };
         let document = read_pdf(&pdf, &config).await;
-        let actual = document.content.split_whitespace().collect::<Vec<_>>();
+        let actual = page_words(&document);
         assert_source_words(actual, &expected, &format!("angle {angle}"));
         let [table] = document.tables.as_slice() else {
             panic!("one source table");

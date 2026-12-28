@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::core::config::OcrConfig;
-use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use crate::plugins::set::PluginSet;
+use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use std::sync::Arc;
 
 const BACKEND: &str = "sparse-body-merge-backend";
@@ -87,13 +88,6 @@ impl OcrBackend for TableRead {
     }
 }
 
-struct BackendGuard;
-impl Drop for BackendGuard {
-    fn drop(&mut self) {
-        let _ = unregister_ocr_backend(BACKEND);
-    }
-}
-
 /// The selected-page route of page 1 with `native` as its text layer, read as `read`, listed in `preserve`.
 async fn page(native: &str, read: &'static str, preserve: &[u32]) -> String {
     page_with(native, read, preserve, false).await
@@ -101,8 +95,7 @@ async fn page(native: &str, read: &'static str, preserve: &[u32]) -> String {
 
 /// As `page`; with `probe` the read comes from the hidden-layer probe backend.
 async fn page_with(native: &str, read: &'static str, preserve: &[u32], probe: bool) -> String {
-    register_ocr_backend(Arc::new(FixedRead(read))).unwrap();
-    let _guard = BackendGuard;
+    let plugins = PluginSet::with_ocr_backends([Arc::new(FixedRead(read))]);
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
         byte_end: native.len(),
@@ -116,6 +109,7 @@ async fn page_with(native: &str, read: &'static str, preserve: &[u32], probe: bo
         use_cache: false,
         ..Default::default()
     };
+    let config = config.with_plugin_set(plugins.clone());
     let run = extract_mixed_ocr_native_with_layout_inputs(
         native,
         &boundaries,
@@ -127,6 +121,7 @@ async fn page_with(native: &str, read: &'static str, preserve: &[u32], probe: bo
             preserve_native: preserve,
             native_script: &[],
             band_kept: &[],
+            refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: probe.then(|| Arc::new(FixedRead(read)) as Arc<dyn OcrBackend>),
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -141,14 +136,13 @@ async fn page_with(native: &str, read: &'static str, preserve: &[u32], probe: bo
     )
     .await
     .unwrap_or_else(|failed| panic!("the page reads: {:?}", failed.error));
-    run.output.0
+    run.pages.text
 }
 
 const READ: &str = "Sheet title\nThe committee met on Tuesday to discuss the budget for the coming year.\n\
                     Members agreed that the library needs new shelving before the spring.";
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_read_that_lacks_a_native_line_keeps_the_read_and_gains_the_line() {
     let text = page("Sheet title\nDrawing number B12", READ, &[1]).await;
     assert!(text.contains("committee met"), "the read is kept: {text:?}");
@@ -164,14 +158,12 @@ async fn a_read_that_lacks_a_native_line_keeps_the_read_and_gains_the_line() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_read_that_holds_every_native_line_is_unchanged() {
     let text = page("Sheet title", READ, &[1]).await;
     assert_eq!(text.trim(), READ, "{text:?}");
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_read_that_adds_no_word_leaves_the_native_page() {
     let text = page("Sheet title\nDrawing number B12", "Sheet title", &[1]).await;
     assert!(text.contains("Drawing number B12"), "{text:?}");
@@ -179,7 +171,6 @@ async fn a_read_that_adds_no_word_leaves_the_native_page() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_page_that_is_not_listed_takes_the_read_without_the_native_line() {
     let text = page("Sheet title\nDrawing number B12", READ, &[]).await;
     assert!(text.contains("committee met"), "{text:?}");
@@ -187,7 +178,6 @@ async fn a_page_that_is_not_listed_takes_the_read_without_the_native_line() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_hidden_layer_probe_never_keeps_a_read_beside_the_native_page() {
     let layer = "Sheet title\n4471 9902 3318 7750 2016 5583";
     let text = page_with(layer, READ, &[], true).await;
@@ -195,11 +185,137 @@ async fn a_hidden_layer_probe_never_keeps_a_read_beside_the_native_page() {
     assert!(text.contains("4471 9902 3318"), "{text:?}");
 }
 
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+#[test]
+fn prepared_layout_inputs_keep_formula_recognition_on_a_retained_band_read() {
+    crate::extractors::pdf::ocr::run_on_ocr_test_stack(32 * 1024 * 1024, || async {
+        use crate::core::config::LayoutDetectionConfig;
+        use crate::core::config::layout::FormulaModel;
+        use crate::layout::{BBox, DetectionResult, LayoutClass, LayoutDetection};
+
+        const FORMULA_BACKEND: &str = "prepared-formula-band-backend";
+
+        struct FormulaRead;
+
+        impl Plugin for FormulaRead {
+            fn name(&self) -> &str {
+                FORMULA_BACKEND
+            }
+            fn version(&self) -> String {
+                "1.0.0".to_owned()
+            }
+            fn initialize(&self) -> crate::Result<()> {
+                Ok(())
+            }
+            fn shutdown(&self) -> crate::Result<()> {
+                Ok(())
+            }
+        }
+
+        #[async_trait::async_trait]
+        impl OcrBackend for FormulaRead {
+            fn backend_type(&self) -> OcrBackendType {
+                OcrBackendType::Custom
+            }
+            fn supports_language(&self, _: &str) -> bool {
+                true
+            }
+            async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
+                Ok(crate::ExtractedDocument {
+                    content: "Sheet title\nOCR body line".to_owned(),
+                    ..Default::default()
+                })
+            }
+        }
+
+        let plugins = PluginSet::with_ocr_backends([Arc::new(FormulaRead)]);
+        let limits = crate::extractors::security::SecurityLimits {
+            max_content_size: 1024 * 1024,
+            ..Default::default()
+        };
+        let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(720.0, 720.0);
+        let document = xberg_native_pdf::PdfDocument::from_bytes(pdf.clone()).unwrap();
+        let (rendered, _) =
+            crate::pdf::render::render_pdf_ocr_page_with_dpi(&document, 0, None, &limits, &mut Vec::new()).unwrap();
+        let image =
+            crate::extraction::image_decode::decode_standard_image_with_security_limits(&rendered.data, &limits)
+                .unwrap();
+        let prepared = (
+            vec![image],
+            vec![DetectionResult {
+                page_width: rendered.width,
+                page_height: rendered.height,
+                detections: vec![LayoutDetection::new(
+                    LayoutClass::Formula,
+                    0.99,
+                    BBox::new(10.0, 10.0, 100.0, 100.0),
+                )],
+                deformation: None,
+            }],
+        );
+        let config = ExtractionConfig {
+            ocr: Some(OcrConfig {
+                backend: FORMULA_BACKEND.to_owned(),
+                ..Default::default()
+            }),
+            layout: Some(LayoutDetectionConfig {
+                formula_model: Some(FormulaModel::LatexOcr),
+                ..Default::default()
+            }),
+            security_limits: Some(limits),
+            ocr_embedded_images: Some(false),
+            use_cache: false,
+            ..Default::default()
+        };
+        let config = config.with_plugin_set(plugins.clone());
+        let native = "Sheet title\nNative band line";
+        let boundaries = [crate::types::PageBoundary {
+            byte_start: 0,
+            byte_end: native.len(),
+            page_number: 1,
+        }];
+        let run = extract_mixed_ocr_native_with_probe_reads(
+            native,
+            &boundaries,
+            (&[1], &[]),
+            &bytes::Bytes::copy_from_slice(&pdf),
+            &config,
+            None,
+            Some(&prepared),
+            (
+                NativeKeptPages {
+                    band_kept: &[1],
+                    ..Default::default()
+                },
+                None,
+            ),
+        )
+        .await
+        .unwrap_or_else(|failed| panic!("the band page reads: {failed:?}"));
+        assert!(
+            run.pages.results_map.contains_key(&1),
+            "the retained band page is replaced: {:?}",
+            run.pages.text
+        );
+        let formula = run
+            .formula_layout_inputs
+            .expect("the replaced band page keeps its formula layout inputs");
+        assert_eq!(formula.images.len(), 1);
+        assert_eq!(formula.images[0].width(), rendered.width);
+        assert!(
+            formula.detections[0]
+                .detections
+                .iter()
+                .any(|detection| matches!(detection.class_name, LayoutClass::Formula)),
+            "{:?}",
+            formula.detections
+        );
+    });
+}
+
 #[tokio::test]
-#[serial_test::serial]
 async fn a_merged_page_keeps_its_table_and_carries_the_native_line_into_the_structured_page() {
-    register_ocr_backend(Arc::new(TableRead(READ))).unwrap();
-    let _guard = BackendGuard;
+    let plugins = PluginSet::with_ocr_backends([Arc::new(TableRead(READ))]);
     let native = "Sheet title\nDrawing number B12";
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
@@ -214,6 +330,7 @@ async fn a_merged_page_keeps_its_table_and_carries_the_native_line_into_the_stru
         use_cache: false,
         ..Default::default()
     };
+    let config = config.with_plugin_set(plugins.clone());
     let run = extract_mixed_ocr_native_with_layout_inputs(
         native,
         &boundaries,
@@ -225,6 +342,7 @@ async fn a_merged_page_keeps_its_table_and_carries_the_native_line_into_the_stru
             preserve_native: &[1],
             native_script: &[],
             band_kept: &[],
+            refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -239,8 +357,8 @@ async fn a_merged_page_keeps_its_table_and_carries_the_native_line_into_the_stru
     )
     .await
     .unwrap_or_else(|failed| panic!("the page reads: {:?}", failed.error));
-    assert!(run.output.0.contains("Drawing number B12"), "{:?}", run.output.0);
-    let page = run.output.2.get(&1).expect("the structured page is kept");
+    assert!(run.pages.text.contains("Drawing number B12"), "{:?}", run.pages.text);
+    let page = run.pages.structured_pages.get(&1).expect("the structured page is kept");
     assert_eq!(page.tables.len(), 1, "the page keeps its table");
     assert_eq!(page.tables[0].cells[1], ["Bolt", "12"]);
     let lines = page

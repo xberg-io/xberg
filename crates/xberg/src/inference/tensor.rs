@@ -37,7 +37,7 @@ impl InferenceTensor {
     /// `mod tensor` compiles unconditionally (this type is the engine-neutral seam's shared
     /// currency), but its real callers each sit behind their own, mutually distinct feature
     /// gates — `layout::models::table_classifier` under `layout-detection`/`pdf`,
-    /// `doc_orientation::detector` under `auto_rotate`, and `inference::tract_backend` under its
+    /// `doc_orientation::detector` under `auto_rotate`, and `inference::tract` under its
     /// `tract`/`inference_ort` combination — so no single narrower `cfg` on this method covers
     /// exactly its live callers without also going dead in some other feature slice. Kept as an
     /// `allow` rather than a cfg for that reason; the `#[cfg(test)]` unit tests below exercise it

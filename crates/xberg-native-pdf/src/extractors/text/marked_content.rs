@@ -107,7 +107,7 @@ impl<'doc> TextExtractor<'doc> {
     /// hold no ASCII word opens a hold group for that text, judged by
     /// `span_verdicts` on the decoded text (#3921).
     pub(super) fn open_placed_page_verdict(&mut self, content_stream: &[u8]) {
-        let verdict = Self::placed_pdf_text_dominates(content_stream);
+        let verdict = Self::placed_pdf_text_dominates(content_stream, self.max_operators(), self.interrupt());
         self.placed_pdf_keep = verdict == Some(true);
         self.placed_page_group = if verdict.is_none() {
             self.placed_hold_groups += 1;
@@ -138,7 +138,14 @@ impl<'doc> TextExtractor<'doc> {
     /// `invisible` says the span paints no ink of its own ([`super::paints_invisible_text`]); such a
     /// span is noted so [`Self::drop_unpainted_invisible_text`] can drop it unless painted content
     /// lies under it.
-    pub(super) fn push_span(&mut self, span: TextSpan, render_mode: u8, invisible: bool) {
+    pub(super) fn push_span(&mut self, mut span: TextSpan, render_mode: u8, invisible: bool) {
+        // ~keep Layout text that the page does not paint is decoration that no reader sees. Only here is the render
+        // mode known, so the span is retyped: a raw read keeps it, and a filter on the type drops it. A blank run
+        // shows nothing to hide and can be the only space between two words, so it keeps its type.
+        let unpainted_text = matches!(render_mode, 3 | 7) && !span.text.trim().is_empty();
+        if unpainted_text && span.artifact_type == Some(ArtifactType::Layout) {
+            span.artifact_type = Some(ArtifactType::UnpaintedLayout);
+        }
         if (!self.skip_nonpainting_text || !matches!(render_mode, 3 | 7))
             && let Some(hold) = self.emit_hold()
         {
@@ -301,22 +308,34 @@ impl<'doc> TextExtractor<'doc> {
         self.inside_placed_pdf = self.marked_content_stack.iter().any(|ctx| ctx.is_placed_pdf);
     }
 
+    /// The MCID of the innermost open marked-content sequence that carries one.
+    pub(super) fn enclosing_mcid(&self) -> Option<u32> {
+        self.marked_content_stack
+            .iter()
+            .rev()
+            .find_map(|ctx| ctx.own_mcid.as_ref().map(|(mcid, _)| *mcid))
+    }
+
     /// Whether a content stream contains a marked-content tag decoded as `/PlacedPDF`.
-    pub(super) fn has_placed_tag(content_stream: &[u8]) -> bool {
+    pub(super) fn has_placed_tag(content_stream: &[u8], max_operators: usize, interrupt: Option<&Interrupt>) -> bool {
         if !content_stream.windows(b"PlacedPDF".len()).any(|w| w == b"PlacedPDF") && !content_stream.contains(&b'#') {
             return false;
         }
         // Full parsing can return a capped prefix while text execution still reaches
         // a later tag after skipping graphics. Use the same scanner as execution. ~keep
         let mut found = false;
-        let result = parse_and_execute_text_only(content_stream, |operator| {
-            found |= matches!(
-                operator,
-                Operator::BeginMarkedContent { tag } | Operator::BeginMarkedContentDict { tag, .. }
-                    if tag == "PlacedPDF"
-            );
-            Ok(())
-        });
+        let mut scanned = 0_usize;
+        let result =
+            parse_and_execute_text_only_with_fonts(content_stream, max_operators, &mut |_| false, |operator| {
+                check_interrupt_at(interrupt, scanned)?;
+                scanned += 1;
+                found |= matches!(
+                    operator,
+                    Operator::BeginMarkedContent { tag } | Operator::BeginMarkedContentDict { tag, .. }
+                        if tag == "PlacedPDF"
+                );
+                Ok(())
+            });
         // A failed scan cannot prove the form's spans independent of the page. ~keep
         result.is_err() || found
     }
@@ -364,12 +383,16 @@ impl<'doc> TextExtractor<'doc> {
     /// Returns `None` when gate 3 is reached and the placed operands hold no
     /// ASCII word: they are character codes (one-byte codes above 127, or
     /// Identity-H two-byte codes), and only their decoded text can show a copy.
-    pub(super) fn placed_pdf_text_dominates(content_stream: &[u8]) -> Option<bool> {
+    pub(super) fn placed_pdf_text_dominates(
+        content_stream: &[u8],
+        max_operators: usize,
+        interrupt: Option<&Interrupt>,
+    ) -> Option<bool> {
         // Escaped names must reach the parser, which decides whether the tag is PlacedPDF. ~keep
         if !content_stream.windows(b"PlacedPDF".len()).any(|w| w == b"PlacedPDF") && !content_stream.contains(&b'#') {
             return Some(false);
         }
-        let Ok(operators) = parse_content_stream(content_stream) else {
+        let Ok(operators) = parse_operators(content_stream, max_operators, interrupt) else {
             return Some(false);
         };
 
@@ -585,17 +608,25 @@ impl<'doc> TextExtractor<'doc> {
         crate::optional_content::decode_pdf_text_string(bytes)
     }
 
-    /// Resolve BDC properties: can be an inline dictionary or a name referencing /Properties resource.
+    /// Resolve BDC properties: can be an inline dictionary or a name referencing /Properties resource,
+    /// also returning the indirect property object reference that identifies an OCG/OCMD.
     ///
-    /// Thin delegate to [`crate::optional_content::resolve_bdc_properties`].
+    /// Thin delegate to [`crate::optional_content::resolve_bdc_properties_cow_with_ref`].
     /// Passing `self.document` as `Option` lets the inline-dict fast path work
     /// even on a freshly-constructed extractor with no document attached (used
     /// by unit tests).
-    pub(super) fn resolve_bdc_properties<'a>(
+    pub(super) fn resolve_bdc_properties_with_ref<'a>(
         &self,
         properties: &'a Object,
-    ) -> Option<std::borrow::Cow<'a, std::collections::HashMap<String, Object>>> {
-        crate::optional_content::resolve_bdc_properties_cow(properties, self.resources.as_deref(), self.document)
+    ) -> Option<(
+        std::borrow::Cow<'a, std::collections::HashMap<String, Object>>,
+        Option<crate::object::ObjectRef>,
+    )> {
+        crate::optional_content::resolve_bdc_properties_cow_with_ref(
+            properties,
+            self.resources.as_deref(),
+            self.document,
+        )
     }
 
     /// Resolve a named color space from the /Resources /ColorSpace dictionary.
@@ -690,12 +721,16 @@ impl<'doc> TextExtractor<'doc> {
     /// Thin delegate to [`crate::optional_content::check_ocg_excluded`] — that
     /// module is the single source of truth for OCG/OCMD evaluation, including
     /// OCMD `/P` visibility-policy handling.
-    pub(super) fn check_ocg_excluded(&self, props_dict: &std::collections::HashMap<String, Object>) -> bool {
+    pub(super) fn check_ocg_excluded(
+        &self,
+        props_dict: &std::collections::HashMap<String, Object>,
+        props_ref: Option<crate::object::ObjectRef>,
+    ) -> bool {
         let doc = match self.document {
             Some(d) => d,
             None => return false,
         };
-        crate::optional_content::check_ocg_excluded(props_dict, doc, &self.excluded_layers)
+        crate::optional_content::check_ocg_excluded_in(props_dict, props_ref, doc, &self.excluded_layers)
     }
 
     /// Get current ActualText from marked content stack (PDF Spec Section 14.9.4).

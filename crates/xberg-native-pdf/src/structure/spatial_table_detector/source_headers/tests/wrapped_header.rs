@@ -110,7 +110,7 @@ fn wrapped_rows() -> Vec<TableRow> {
     rows
 }
 
-/// A form-numbering band the strip removes: one lone digit and five empty cells.
+/// A form-numbering band: one lone digit and five empty cells.
 fn numbering_row(y: f32) -> TableRow {
     body_row(y, &["1", "", "", "", "", ""])
 }
@@ -411,16 +411,18 @@ fn a_wrapped_leading_band_reaches_the_table_as_one_header_row() {
 }
 
 #[test]
-fn a_form_numbering_band_above_the_wrapped_header_is_stripped() {
+fn a_form_numbering_band_above_the_wrapped_header_keeps_its_digit() {
     let mut rows = vec![numbering_row(80.0)];
     rows.extend(wrapped_rows());
     let tables = detected(&wrapped_grid(true), &grid_spans(&rows));
     assert_eq!(tables.len(), 1, "one ruled table");
     let table = &tables[0];
     assert!(table.has_header);
-    assert_eq!(table.rows.len(), BODY_ROWS + 1, "the numbering band is gone");
-    assert!(table.rows[0].is_header, "the wrapped band is the first row");
-    assert_eq!(table.rows[0].cells[0].text, "Amount");
+    assert_eq!(table.rows.len(), BODY_ROWS + 2, "the lone digit is page text");
+    assert_eq!(table.rows[0].cells[0].text, "1");
+    assert!(!table.rows[0].is_header, "the numbering band is not the header");
+    assert!(table.rows[1].is_header, "the wrapped band below it is");
+    assert_eq!(table.rows[1].cells[0].text, "Amount");
 }
 
 #[test]

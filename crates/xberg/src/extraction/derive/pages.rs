@@ -15,7 +15,12 @@ type PlainPageRanges = std::collections::BTreeMap<u32, Option<(usize, usize)>>;
 
 /// `spans` say where each element is in `content`, given when `content` is the plain rendering
 /// of the elements. They are used only when the caller gets that content (`content_is_plain`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the plugin set, document, renderings and observer are each one input of a single page derivation"
+)]
 pub(super) fn derive_pages(
+    plugins: &crate::plugins::set::PluginSet,
     doc: &mut InternalDocument,
     content: &str,
     output_format: &crate::core::config::OutputFormat,
@@ -26,22 +31,24 @@ pub(super) fn derive_pages(
 ) -> Option<Vec<PageContent>> {
     // ~keep Renderer spans own native page text and ranges. Adopted OCR documents can
     // declare any source format, so their transcripts follow the OCR page marks below.
-    let adopted_ocr = doc
-        .metadata
-        .additional
-        .remove(super::ADOPTED_OCR_DOCUMENT_KEY)
-        .is_some_and(|value| value.as_bool() == Some(true));
+    let adopted_ocr = doc.adopted_ocr_document;
     let native_ranges = spans
         .filter(|_| content_is_plain && !adopted_ocr && !source_short_circuits_ocr_page_text(&doc.source_format))
         .map(|spans| plain_page_ranges(doc, content, spans))
         .filter(|ranges| ranges.values().any(Option::is_some));
     let native_ranges = native_ranges.as_ref();
-    let raw_pages = doc.prebuilt_pages.take().or_else(|| build_pages(doc, content_is_plain));
+    // The built-in JSON renderer writes picture text, and JSON pages are not rendered again. ~keep
+    let builtin_json = output_format.renderer_name() == crate::core::config::OutputFormat::Json.renderer_name()
+        && !output_format.uses_replaced_renderer(plugins);
+    let raw_pages = doc
+        .prebuilt_pages
+        .take()
+        .or_else(|| build_pages(doc, content_is_plain || builtin_json));
     let raw_pages = match native_ranges {
         Some(ranges) => raw_pages.map(|pages| with_plain_page_text(pages, content, ranges)),
         None => raw_pages,
     };
-    let mut pages = apply_page_content_format(raw_pages, doc, output_format, formatted_pages, observer);
+    let mut pages = apply_page_content_format(plugins, raw_pages, doc, output_format, formatted_pages, observer);
     if let Some(ranges) = native_ranges {
         if let Some(omitted) = set_plain_page_boundaries(&mut doc.metadata, pages.as_deref(), ranges) {
             crate::core::diagnostics::push_warning(
@@ -177,13 +184,13 @@ pub(crate) fn project_final_ocr_occurrence(
 pub(super) fn adopt_canonical_ocr_headings(doc: &mut InternalDocument) {
     tracing::trace!(
         source_format = %doc.source_format,
-        preformatted = doc.pre_rendered_content.is_some(),
+        preformatted = doc.supplied_content.is_some(),
         prebuilt_ocr = doc.prebuilt_ocr_elements.as_ref().map_or(0, Vec::len),
         pending = doc.elements.iter().flat_map(|element| &element.ocr_source_spans)
             .filter(|span| span.replacement.is_some()).count(),
         "canonical OCR heading admission"
     );
-    if doc.source_format != "pdf" || doc.pre_rendered_content.is_some() || doc.prebuilt_ocr_elements.is_some() {
+    if doc.source_format != "pdf" || doc.supplied_content.is_some() || doc.prebuilt_ocr_elements.is_some() {
         return;
     }
     for index in 0..doc.elements.len() {
@@ -206,6 +213,11 @@ pub(super) fn adopt_canonical_ocr_headings(doc: &mut InternalDocument) {
     }
 }
 
+/// The text of an element with its recovered OCR words written in, or `None` to keep both originals.
+///
+/// The element must hold every word edit of its page: a heading of two words, one word, or one line
+/// whose first word takes the whole reading. An annotated, anchored or list element keeps its text,
+/// because its byte offsets or markers are not checked against an edit.
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 fn canonical_heading_text(doc: &InternalDocument, index: usize) -> Option<String> {
     let element = &doc.elements[index];
@@ -216,23 +228,20 @@ fn canonical_heading_text(doc: &InternalDocument, index: usize) -> Option<String
     {
         return None;
     }
-    let pending = element.ocr_source_spans.as_slice();
-    if let [span] = pending {
-        let (expected, replacement, 1) = span.replacement.as_ref()? else {
-            return None;
+    let page_spans = || {
+        doc.elements
+            .iter()
+            .filter(|other| other.page == element.page)
+            .flat_map(|other| &other.ocr_source_spans)
+    };
+    let mut pending = Vec::new();
+    for span in &element.ocr_source_spans {
+        let Some((expected, replacement, count)) = span.replacement.as_ref() else {
+            continue;
         };
-        let end = span.destination.checked_add(span.source.len())?;
-        let page_spans = || {
-            doc.elements
-                .iter()
-                .filter(|other| other.page == element.page)
-                .flat_map(|other| &other.ocr_source_spans)
-        };
+        let end = span.destination.checked_add(expected.len())?;
         if expected.is_empty()
-            || !expected.bytes().all(|byte| byte.is_ascii_punctuation())
-            || replacement.split_whitespace().count() < 2
             || element.text.get(span.destination..end)? != expected
-            || page_spans().filter(|other| other.replacement.is_some()).count() != 1
             || page_spans()
                 .filter(|other| other.occurrence == span.occurrence && other.owner == span.owner)
                 .count()
@@ -240,52 +249,33 @@ fn canonical_heading_text(doc: &InternalDocument, index: usize) -> Option<String
         {
             return None;
         }
-        let mut text = element.text.clone();
-        text.replace_range(span.destination..end, replacement);
-        return Some(text);
+        pending.push((span, span.destination..end, replacement.as_str(), *count));
     }
-    let [first, last] = pending else {
-        return None;
-    };
-    let (first_expected, first_new, 2) = first.replacement.as_ref()? else {
-        return None;
-    };
-    let (last_expected, last_new, 2) = last.replacement.as_ref()? else {
-        return None;
-    };
-    if first.owner != last.owner
-        || first.destination.checked_add(first_expected.len())?.checked_add(1)? != last.destination
-        || element.text.get(first.destination..last.destination - 1)? != first_expected
-        || element.text.get(last.destination - 1..last.destination)? != " "
-        || element
-            .text
-            .get(last.destination..last.destination.checked_add(last_expected.len())?)?
-            != last_expected
-        || doc
-            .elements
-            .iter()
-            .filter(|other| other.page == element.page)
-            .flat_map(|other| &other.ocr_source_spans)
-            .filter(|span| span.replacement.is_some())
-            .count()
-            != 2
-        || [first, last].into_iter().any(|target| {
-            doc.elements
-                .iter()
-                .filter(|other| other.page == element.page)
-                .flat_map(|other| &other.ocr_source_spans)
-                .filter(|span| span.occurrence == target.occurrence && span.owner == target.owner)
-                .count()
-                != 1
-        })
-    {
+    let total = page_spans().filter(|span| span.replacement.is_some()).count();
+    if pending.len() != total || pending.iter().any(|edit| edit.3 != total) {
         return None;
     }
+    pending.sort_by_key(|edit| edit.1.start);
+    let owner = &pending.first()?.0.owner;
+    let adjacent = pending
+        .windows(2)
+        .all(|pair| pair[0].1.end < pair[1].1.start && element.text.get(pair[0].1.end..pair[1].1.start) == Some(" "));
+    if pending.iter().any(|edit| edit.0.owner != *owner) || !adjacent {
+        return None;
+    }
+    let range = pending.first()?.1.start..pending.last()?.1.end;
+    let replacement = match pending.as_slice() {
+        [(_, _, only, _)] if !only.is_empty() => (*only).to_owned(),
+        [(_, _, first, _), (_, _, last, _)] => format!("{first} {last}"),
+        [(_, _, first, _), rest @ ..]
+            if rest.len() > 1 && !first.is_empty() && rest.iter().all(|edit| edit.2.is_empty()) =>
+        {
+            (*first).to_owned()
+        }
+        _ => return None,
+    };
     let mut text = element.text.clone();
-    text.replace_range(
-        first.destination..last.destination + last_expected.len(),
-        &format!("{first_new} {last_new}"),
-    );
+    text.replace_range(range, &replacement);
     Some(text)
 }
 
@@ -553,7 +543,7 @@ pub(super) fn adopt_final_ocr_replacement(
     {
         return None;
     }
-    if let Some(boundaries) = doc.metadata.pages.as_mut().and_then(|pages| pages.boundaries.as_mut()) {
+    if let Some(boundaries) = doc.metadata.pages.as_mut().map(|pages| &mut pages.boundaries) {
         let mut adjusted = boundaries.clone();
         for (original, new) in boundaries.iter().zip(&mut adjusted) {
             if original.byte_start >= original.byte_end || original.byte_end > text.len() {
@@ -704,9 +694,51 @@ fn ocr_edit_on_nonfinal_page_shifts_later_document_boundaries() {
     adopt_final_ocr_replacement(&mut doc, &mut rendered.text, &rendered.spans, &mut pages).unwrap();
     assert_eq!(rendered.text, "View\n\nkeep");
     assert_eq!((&*pages[0].content, &*pages[1].content), ("View", "keep"));
-    let boundaries = doc.metadata.pages.unwrap().boundaries.unwrap();
+    let boundaries = doc.metadata.pages.unwrap().boundaries;
     assert_eq!((boundaries[0].byte_start, boundaries[0].byte_end), (0, 4));
     assert_eq!((boundaries[1].byte_start, boundaries[1].byte_end), (6, 10));
+}
+
+#[cfg(all(test, feature = "pdf", feature = "ocr"))]
+#[test]
+fn recovered_words_are_written_into_their_element_or_kept_as_read() {
+    use crate::types::internal::OcrSourceSpan;
+    let paragraph = |line: &str, edits: &[(usize, &str, &str)]| {
+        let mut element = InternalElement::text(ElementKind::Paragraph, line, 0).with_index(0);
+        element.page = Some(1);
+        for (occurrence, &(destination, expected, replacement)) in edits.iter().enumerate() {
+            element.ocr_source_spans.push(OcrSourceSpan {
+                owner: element.id.clone(),
+                occurrence,
+                source: 0..expected.len(),
+                destination,
+                insertion: None,
+                panel_order: None,
+                replacement: Some((expected.to_owned(), replacement.to_owned(), edits.len())),
+            });
+        }
+        let mut doc = InternalDocument::new("pdf");
+        doc.elements.push(element);
+        doc
+    };
+    for (line, edits, written) in [
+        ("the wi page", vec![(4, "wi", "View")], "the View page"),
+        (
+            "see bad bad bad here",
+            vec![(4, "bad", "good line"), (8, "bad", ""), (12, "bad", "")],
+            "see good line here",
+        ),
+        ("the wi page", vec![(4, "wi", "")], "the wi page"),
+        (
+            "a bad x bad",
+            vec![(2, "bad", "good"), (8, "bad", "word")],
+            "a bad x bad",
+        ),
+    ] {
+        let mut doc = paragraph(line, &edits);
+        adopt_canonical_ocr_headings(&mut doc);
+        assert_eq!(doc.elements[0].text, written, "{line:?}");
+    }
 }
 
 #[cfg(all(test, feature = "pdf", feature = "ocr"))]
@@ -901,15 +933,17 @@ fn range_text(content: &str, range: Option<(usize, usize)>) -> &str {
 /// text loses its range, and nothing is lost with it. Any other range is omitted: the range of a
 /// page with text that is not in the content, as the text of a page with no elements, and the
 /// range of a page number that has no extracted page. Returns the omitted page numbers, sorted and
-/// without repeats, or `None` when nothing was omitted. When no range is left, the boundaries
-/// become `None`.
+/// without repeats, or `None` when nothing was omitted.
 fn set_plain_page_boundaries(
     metadata: &mut crate::types::Metadata,
     pages: Option<&[PageContent]>,
     ranges: &PlainPageRanges,
 ) -> Option<Vec<u32>> {
     let structure = metadata.pages.as_mut()?;
-    let boundaries = structure.boundaries.as_mut()?;
+    let boundaries = &mut structure.boundaries;
+    if boundaries.is_empty() {
+        return None;
+    }
     let mut omitted = Vec::new();
     boundaries.retain_mut(|boundary| {
         let page = pages
@@ -927,9 +961,6 @@ fn set_plain_page_boundaries(
         }
         false
     });
-    if boundaries.is_empty() {
-        structure.boundaries = None;
-    }
     if omitted.is_empty() {
         return None;
     }
@@ -939,7 +970,10 @@ fn set_plain_page_boundaries(
 }
 
 fn has_page_boundaries(metadata: &crate::types::Metadata) -> bool {
-    metadata.pages.as_ref().is_some_and(|pages| pages.boundaries.is_some())
+    metadata
+        .pages
+        .as_ref()
+        .is_some_and(|pages| !pages.boundaries.is_empty())
 }
 
 /// Locate page bodies in order. Keep the old offsets on a missing match so the caller
@@ -952,9 +986,10 @@ pub(crate) fn reconcile_page_boundaries(
     let Some(structure) = metadata.pages.as_mut() else {
         return false;
     };
-    let Some(boundaries) = structure.boundaries.as_mut() else {
+    let boundaries = &mut structure.boundaries;
+    if boundaries.is_empty() {
         return false;
-    };
+    }
     let Some(pages) = pages.filter(|pages| pages.len() == boundaries.len()) else {
         return false;
     };
@@ -997,7 +1032,7 @@ pub(crate) fn reconcile_page_boundaries(
             continue;
         }
         if content[..end].rfind(page.content.as_str()) != Some(boundary.byte_start) {
-            structure.boundaries = None;
+            structure.boundaries.clear();
             return false;
         }
         end = boundary.byte_start;
@@ -1015,27 +1050,37 @@ pub(crate) fn drop_unusable_page_boundaries(metadata: &mut crate::types::Metadat
     let Some(structure) = metadata.pages.as_mut() else {
         return false;
     };
-    let usable = structure.boundaries.as_ref().is_none_or(|boundaries| {
-        boundaries
-            .iter()
-            .all(|b| content.get(b.byte_start..b.byte_end).is_some())
-            && overlapping_page_ranges(boundaries, 0).is_empty()
-    });
+    let boundaries = &structure.boundaries;
+    let usable = boundaries
+        .iter()
+        .all(|b| content.get(b.byte_start..b.byte_end).is_some())
+        && overlapping_page_ranges(boundaries, 0).is_empty();
     if usable {
         return false;
     }
-    structure.boundaries = None;
+    structure.boundaries.clear();
     true
+}
+
+/// The text `render_plain` writes for a table whose element holds none.
+fn plain_table_text(table: &Table) -> String {
+    let mut text = if table.cells.is_empty() {
+        crate::table_to_markdown(table)
+    } else {
+        crate::rendering::common::render_table_plain(&table.cells)
+    };
+    text.truncate(text.trim_end().len());
+    text
 }
 
 /// Build per-page `PageContent` from page-grouped elements.
 ///
-/// `content_is_plain` says that `result.content` is the plain rendering of the document:
-/// plain output, or a custom format name with no renderer, which falls back to plain. Then
-/// a page has the OCR text of a picture where `render_plain` writes it, so `pages[n].content`
-/// and `result.content` agree. For every other output a page has the text of its elements
-/// only. ~keep
-pub(super) fn build_pages(doc: &InternalDocument, content_is_plain: bool) -> Option<Vec<PageContent>> {
+/// `with_picture_text` is for an output whose `content` has the OCR text of pictures and whose
+/// pages are not rendered again: plain output, a custom format name with no renderer, which
+/// falls back to plain, and the built-in JSON renderer. Then a page has that text where
+/// `render_plain` writes it, so `pages[n].content` and `content` have the same words. For every
+/// other output a page has the text of its elements and tables only. ~keep
+pub(super) fn build_pages(doc: &InternalDocument, with_picture_text: bool) -> Option<Vec<PageContent>> {
     let mut page_map: std::collections::BTreeMap<u32, Vec<&InternalElement>> = std::collections::BTreeMap::new();
 
     for elem in &doc.elements {
@@ -1068,11 +1113,15 @@ pub(super) fn build_pages(doc: &InternalDocument, content_is_plain: bool) -> Opt
                     continue;
                 }
                 let mut picture_ocr_text = None;
+                let mut table_text = None;
                 match elem.kind {
                     ElementKind::Table { table_index } => {
                         let index = table_index as usize;
                         if let (Some(table), Some(slot)) = (doc.tables.get(index), arc_tables.get_mut(index)) {
                             tables.push(Arc::clone(slot.get_or_insert_with(|| Arc::new(table.clone()))));
+                            if elem.text.is_empty() {
+                                table_text = Some(plain_table_text(table));
+                            }
                         }
                     }
                     ElementKind::Image { image_index } if (image_index as usize) < doc.images.len() => {
@@ -1080,7 +1129,7 @@ pub(super) fn build_pages(doc: &InternalDocument, content_is_plain: bool) -> Opt
                         // The OCR text of a picture goes after the picture, as `render_plain`
                         // writes it. An image element of a PDF document can hold that text as
                         // its own text already. ~keep
-                        if content_is_plain {
+                        if with_picture_text {
                             picture_ocr_text = crate::rendering::common::image_ocr_text(doc, elem, image_index)
                                 .filter(|ocr_text| *ocr_text != elem.text);
                         }
@@ -1088,7 +1137,8 @@ pub(super) fn build_pages(doc: &InternalDocument, content_is_plain: bool) -> Opt
                     _ => {}
                 }
                 let own_text = Some(elem.text.as_str()).filter(|text| !text.is_empty());
-                for block in [own_text, picture_ocr_text].into_iter().flatten() {
+                let table_text = table_text.as_deref().filter(|text| !text.is_empty());
+                for block in [own_text, table_text, picture_ocr_text].into_iter().flatten() {
                     if !content.is_empty() {
                         content.push_str("\n\n");
                     }
@@ -1104,14 +1154,14 @@ pub(super) fn build_pages(doc: &InternalDocument, content_is_plain: bool) -> Opt
                 image_preprocessing: None,
                 hierarchy: None,
                 is_blank: None,
-                layout_regions: None,
+                layout_regions: Vec::new(),
                 speaker_notes: None,
                 section_name: None,
                 sheet_name: None,
                 ocr_confidence: None,
                 native_content: None,
                 geometry: None,
-                viewports: None,
+                viewports: Vec::new(),
             }
         })
         .collect();
@@ -1131,6 +1181,7 @@ pub(super) fn build_pages(doc: &InternalDocument, content_is_plain: bool) -> Opt
 /// extracted PDF pages where individual elements are not page-tracked) are returned
 /// unchanged — their original content is preserved.
 pub(super) fn apply_page_content_format(
+    plugins: &crate::plugins::set::PluginSet,
     pages: Option<Vec<PageContent>>,
     doc: &InternalDocument,
     output_format: &crate::core::config::OutputFormat,
@@ -1140,15 +1191,16 @@ pub(super) fn apply_page_content_format(
     use crate::core::config::OutputFormat;
 
     let observe_markup = observer.captures_verified_markup()
-        && (matches!(output_format, OutputFormat::Html | OutputFormat::Djot)
-            || matches!(output_format, OutputFormat::Custom(name) if name == "html"));
+        && (matches!(output_format, OutputFormat::Djot)
+            || output_format.renderer_name() == OutputFormat::Html.renderer_name());
+    let builtin = !output_format.uses_replaced_renderer(plugins);
     let renderer: Option<fn(&InternalDocument) -> String> = match output_format {
-        OutputFormat::Markdown => Some(crate::rendering::render_markdown),
-        OutputFormat::Djot => Some(crate::rendering::render_djot),
-        OutputFormat::Html => Some(crate::rendering::render_html),
-        OutputFormat::DocTags => Some(crate::rendering::render_doctags),
-        OutputFormat::Custom(_) if observe_markup => None,
-        OutputFormat::Plain | OutputFormat::Json | OutputFormat::Custom(_) => return pages,
+        OutputFormat::Markdown if builtin => Some(crate::rendering::render_markdown),
+        OutputFormat::Djot if builtin => Some(crate::rendering::render_djot),
+        OutputFormat::Html if builtin => Some(crate::rendering::render_html),
+        OutputFormat::DocTags if builtin => Some(crate::rendering::render_doctags),
+        _ if observe_markup => None,
+        _ => return pages,
     };
 
     let pages = pages?;
@@ -1351,6 +1403,9 @@ fn build_sub_doc(elem_indices: &[usize], doc: &InternalDocument) -> InternalDocu
     // A page shows the OCR text of a picture the same way the document does. ~keep
     sub_doc.ocr_text_only = doc.ocr_text_only;
     sub_doc.append_ocr_text = doc.append_ocr_text;
+    sub_doc.render_settings = doc.render_settings.clone();
+    // The front matter leads the document, not each of its pages.
+    sub_doc.render_settings.front_matter = false;
     sub_doc
 }
 
@@ -1449,7 +1504,10 @@ fn reconcile_located_page_boundaries(
     adopted_ocr: bool,
 ) -> Option<Vec<u32>> {
     let structure = metadata.pages.as_mut()?;
-    let original = structure.boundaries.take()?;
+    let original = std::mem::take(&mut structure.boundaries);
+    if original.is_empty() {
+        return None;
+    }
     let page_positions: std::collections::BTreeMap<_, _> = pages
         .iter()
         .enumerate()
@@ -1480,13 +1538,14 @@ fn reconcile_located_page_boundaries(
         .into_iter()
         .map(|(index, boundary)| (pages[index].clone(), boundary))
         .unzip();
-    structure.boundaries = Some(ordered);
+    structure.boundaries = ordered;
     let reconciled = reconcile_page_boundaries(metadata, content, Some(&located));
     let structure = metadata.pages.as_mut()?;
-    let mut boundaries = structure.boundaries.take().unwrap_or_else(|| {
+    let mut boundaries = std::mem::take(&mut structure.boundaries);
+    // ~keep `reconcile_page_boundaries` empties the ranges when the two scans disagree.
+    if boundaries.is_empty() {
         omitted.extend(located.iter().map(|page| page.page_number));
-        Vec::new()
-    });
+    }
     boundaries.retain(|boundary| {
         let usable = content.get(boundary.byte_start..boundary.byte_end).is_some();
         if !usable {
@@ -1513,7 +1572,7 @@ fn reconcile_located_page_boundaries(
         keep
     });
     boundaries.sort_by_key(|boundary| boundary.page_number);
-    structure.boundaries = (!boundaries.is_empty()).then_some(boundaries);
+    structure.boundaries = boundaries;
     omitted.sort_unstable();
     omitted.dedup();
     Some(omitted)
@@ -1711,14 +1770,14 @@ mod plain_page_rerender_tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }
     }
 
@@ -1730,17 +1789,15 @@ mod plain_page_rerender_tests {
         doc.metadata.pages = Some(PageStructure {
             total_count: pages.len() as u32,
             unit_type: PageUnitType::Page,
-            boundaries: Some(
-                pages
-                    .iter()
-                    .map(|p| PageBoundary {
-                        byte_start: 0,
-                        byte_end: 999,
-                        page_number: p.page_number,
-                    })
-                    .collect(),
-            ),
-            pages: None,
+            boundaries: pages
+                .iter()
+                .map(|p| PageBoundary {
+                    byte_start: 0,
+                    byte_end: 999,
+                    page_number: p.page_number,
+                })
+                .collect(),
+            pages: Vec::new(),
         });
         doc.ocr_text_pages = pages.iter().map(|p| p.page_number).collect();
         doc.prebuilt_pages = Some(pages);
@@ -1751,7 +1808,7 @@ mod plain_page_rerender_tests {
         doc.metadata
             .pages
             .as_ref()
-            .and_then(|s| s.boundaries.as_ref())
+            .map(|s| &s.boundaries)
             .map(|b| b.iter().map(|b| b.page_number).collect())
             .unwrap_or_default()
     }
@@ -1760,13 +1817,23 @@ mod plain_page_rerender_tests {
         doc.metadata
             .pages
             .as_ref()
-            .and_then(|s| s.boundaries.as_ref())
+            .map(|s| &s.boundaries)
             .map(|b| b.iter().map(|b| (b.page_number, b.byte_start, b.byte_end)).collect())
             .unwrap_or_default()
     }
 
     fn derive(doc: &mut InternalDocument, content: &str) -> Vec<PageContent> {
-        derive_pages(doc, content, &OutputFormat::Plain, true, None, None, &mut ()).expect("pages")
+        derive_pages(
+            crate::plugins::set::default_plugin_set(),
+            doc,
+            content,
+            &OutputFormat::Plain,
+            true,
+            None,
+            None,
+            &mut (),
+        )
+        .expect("pages")
     }
 
     fn warned(doc: &InternalDocument) -> bool {
@@ -1778,7 +1845,8 @@ mod plain_page_rerender_tests {
             .metadata
             .pages
             .as_ref()
-            .and_then(|s| s.boundaries.as_ref())
+            .map(|s| &s.boundaries)
+            .filter(|boundaries| !boundaries.is_empty())
             .expect("boundaries kept");
         assert_eq!(boundaries.len(), pages.len());
         for (page, b) in pages.iter().zip(boundaries) {
@@ -1802,7 +1870,7 @@ mod plain_page_rerender_tests {
             assert_eq!(pages.len(), count);
             assert!(!warned(&doc), "{:?}", doc.processing_warnings);
             assert_ranges(&doc, &content, &pages);
-            let boundaries = doc.metadata.pages.unwrap().boundaries.unwrap();
+            let boundaries = doc.metadata.pages.unwrap().boundaries;
             let actual: Vec<_> = boundaries
                 .iter()
                 .map(|b| (b.page_number, b.byte_start, b.byte_end))
@@ -1967,7 +2035,8 @@ mod plain_page_rerender_tests {
     fn a_markdown_docx_page_keeps_the_range_its_extractor_measured() {
         let doc = office_doc_with(vec![page(1, "one"), page(2, "two")], &[(1, "one"), (2, "two")]);
         let result = super::super::derive_extraction_result(doc, false, OutputFormat::Markdown);
-        let boundaries = result.metadata.pages.and_then(|s| s.boundaries).expect("boundaries");
+        let boundaries = result.metadata.pages.expect("page structure").boundaries;
+        assert!(!boundaries.is_empty(), "boundaries");
         let ranges: Vec<_> = boundaries
             .iter()
             .map(|b| (b.page_number, b.byte_start, b.byte_end))
@@ -1977,16 +2046,14 @@ mod plain_page_rerender_tests {
 
     fn set_boundaries(doc: &mut InternalDocument, ranges: &[(u32, usize, usize)]) {
         let structure = doc.metadata.pages.as_mut().unwrap();
-        structure.boundaries = Some(
-            ranges
-                .iter()
-                .map(|&(page_number, byte_start, byte_end)| PageBoundary {
-                    byte_start,
-                    byte_end,
-                    page_number,
-                })
-                .collect(),
-        );
+        structure.boundaries = ranges
+            .iter()
+            .map(|&(page_number, byte_start, byte_end)| PageBoundary {
+                byte_start,
+                byte_end,
+                page_number,
+            })
+            .collect();
     }
 
     /// A DOCX document with `pages` built by its parser and the page-tagged paragraphs `tagged`.
@@ -2002,6 +2069,7 @@ mod plain_page_rerender_tests {
     fn derive_plain(doc: &mut InternalDocument) -> (String, Vec<PageContent>) {
         let rendering = crate::rendering::render_plain_with_spans(doc);
         let pages = derive_pages(
+            crate::plugins::set::default_plugin_set(),
             doc,
             &rendering.text,
             &OutputFormat::Plain,
@@ -2036,7 +2104,7 @@ mod plain_page_rerender_tests {
         );
         doc.source_format = "pptx".to_string();
         derive_plain(&mut doc);
-        let boundaries = doc.metadata.pages.as_ref().and_then(|s| s.boundaries.clone());
+        let boundaries = doc.metadata.pages.as_ref().map(|s| s.boundaries.clone());
         let ranges: Vec<(u32, usize, usize)> = boundaries
             .iter()
             .flatten()
@@ -2120,7 +2188,7 @@ mod plain_page_rerender_tests {
         derive(&mut doc, content);
         assert!(!warned(&doc));
         assert_eq!(boundary_pages(&doc), vec![1, 2]);
-        let boundaries = doc.metadata.pages.unwrap().boundaries.unwrap();
+        let boundaries = doc.metadata.pages.unwrap().boundaries;
         assert_eq!(
             content.get(boundaries[0].byte_start..boundaries[0].byte_end),
             Some("one")
@@ -2180,10 +2248,7 @@ mod plain_page_rerender_tests {
     #[test]
     fn an_adopted_ocr_document_takes_its_page_ranges_from_its_own_pages_not_from_renderer_spans() {
         let mut doc = office_doc_with(vec![page(1, "one"), page(2, "two\nnote")], &[(1, "one")]);
-        doc.metadata.additional.insert(
-            super::super::ADOPTED_OCR_DOCUMENT_KEY.into(),
-            serde_json::Value::Bool(true),
-        );
+        doc.adopted_ocr_document = true;
         let (content, pages) = derive_plain(&mut doc);
         assert_eq!(content, "one");
         assert_eq!(pages[1].content, "two\nnote");
@@ -2203,11 +2268,29 @@ mod plain_page_rerender_tests {
             ]
         );
         assert!(
-            !doc.metadata
-                .additional
-                .contains_key(super::super::ADOPTED_OCR_DOCUMENT_KEY),
-            "the internal marker must not reach the result metadata"
+            doc.metadata.additional.is_empty(),
+            "no internal marker may reach the result metadata"
         );
+    }
+
+    #[test]
+    fn a_metadata_key_taken_from_a_document_does_not_change_its_pages() {
+        let pages = || vec![page(1, "one"), page(2, "two\nnote")];
+        let mut plain = office_doc_with(pages(), &[(1, "one")]);
+        let mut keyed = office_doc_with(pages(), &[(1, "one")]);
+        keyed.metadata.additional.insert(
+            "xberg:internal:adopted-ocr-document".into(),
+            serde_json::Value::Bool(true),
+        );
+
+        let (plain_content, plain_pages) = derive_plain(&mut plain);
+        let (keyed_content, keyed_pages) = derive_plain(&mut keyed);
+
+        assert_eq!(keyed_content, plain_content);
+        assert_eq!(boundary_ranges(&keyed), boundary_ranges(&plain));
+        assert_eq!(boundary_ranges(&keyed), [(1, 0, 3)]);
+        let texts = |pages: &[PageContent]| pages.iter().map(|page| page.content.clone()).collect::<Vec<_>>();
+        assert_eq!(texts(&keyed_pages), texts(&plain_pages));
     }
 
     #[test]
@@ -2234,7 +2317,7 @@ mod plain_page_rerender_tests {
         let mut doc = doc_with(vec![page(1, "one"), page(2, "| x |")], &[]);
         set_boundaries(&mut doc, &[(1, 0, 3), (2, 5, 8)]);
         derive(&mut doc, content);
-        let boundaries = doc.metadata.pages.as_ref().and_then(|s| s.boundaries.as_ref()).unwrap();
+        let boundaries = &doc.metadata.pages.as_ref().unwrap().boundaries;
         let ranges: Vec<_> = boundaries
             .iter()
             .map(|b| (b.page_number, b.byte_start, b.byte_end))
@@ -2319,8 +2402,8 @@ mod plain_page_rerender_tests {
         doc.metadata.pages = Some(PageStructure {
             total_count: 2,
             unit_type: PageUnitType::Page,
-            boundaries: None,
-            pages: None,
+            boundaries: Vec::new(),
+            pages: Vec::new(),
         });
         set_boundaries(&mut doc, &[(1, 0, 13), (2, 13, 26)]);
         doc
@@ -2381,8 +2464,8 @@ mod plain_page_rerender_tests {
         doc.metadata.pages = Some(PageStructure {
             total_count: 2,
             unit_type: PageUnitType::Page,
-            boundaries: None,
-            pages: None,
+            boundaries: Vec::new(),
+            pages: Vec::new(),
         });
         set_boundaries(&mut doc, &[(1, 0, 10), (2, 10, 21)]);
         let (content, pages) = derive_plain(&mut doc);
@@ -2428,7 +2511,7 @@ mod plain_page_rerender_tests {
         derive_plain(&mut doc);
         let structure = doc.metadata.pages.as_ref().expect("page structure");
         assert!(
-            structure.boundaries.is_none(),
+            structure.boundaries.is_empty(),
             "no range is left: {:?}",
             structure.boundaries
         );
@@ -2440,6 +2523,38 @@ mod plain_page_rerender_tests {
             .collect();
         assert_eq!(messages.len(), 1, "one page_boundaries warning: {messages:?}");
         assert!(messages[0].contains("Pages [2, 3] "), "pages in order: {messages:?}");
+    }
+
+    #[test]
+    fn page_content_of_json_output_has_the_table_text() {
+        let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("test");
+        builder.push_paragraph("Stock list", vec![], Some(1), None);
+        builder.push_table(
+            Table {
+                cells: vec![
+                    vec!["item".to_string(), "count".to_string()],
+                    vec!["crate".to_string(), "3".to_string()],
+                ],
+                ..Default::default()
+            },
+            Some(1),
+            None,
+        );
+        let mut doc = builder.build();
+
+        let pages = derive_pages(
+            crate::plugins::set::default_plugin_set(),
+            &mut doc,
+            "",
+            &crate::core::config::OutputFormat::Json,
+            false,
+            None,
+            None,
+            &mut (),
+        )
+        .expect("pages");
+
+        assert_eq!(pages[0].content, "Stock list\n\nitem count\ncrate 3");
     }
 
     #[test]

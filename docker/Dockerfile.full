@@ -12,6 +12,7 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         cmake \
         g++ \
+        patch \
         pkg-config \
         libssl-dev \
         libleptonica-dev \
@@ -30,14 +31,14 @@ RUN apt-get update && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-COPY scripts/ci/install-system-deps/build-ocr-linux.sh scripts/ci/install-system-deps/verify-ocr-linux.py scripts/ci/install-system-deps/verify-ocr-fixture.sh /opt/xberg-ocr/
+COPY scripts/ci/install-system-deps/build-ocr-linux.sh scripts/ci/install-system-deps/verify-ocr-linux.py scripts/ci/install-system-deps/verify-ocr-fixture.sh crates/xberg-tesseract/patches/layout-regressions.diff /opt/xberg-ocr/
 RUN OCR_BUILD_JOBS="${CMAKE_BUILD_PARALLEL_LEVEL:-1}" bash /opt/xberg-ocr/build-ocr-linux.sh
 
-# Must equal the binding set compiled into xberg-pdfium-render
-# (`src/lib.rs` includes `bindgen/pdfium_7678.rs`, the only one in the tree). The engine
+# Must equal scripts/pdfium-version, which `mise run pdfium:check` matches against the
+# `pdfium-render` binding set in Cargo.toml. The engine
 # dlopen()s this library at run time, so a mismatch is not a build error: a missing symbol
-# surfaces as MissingDependency via the 446-symbol probe, but a symbol whose signature or
-# struct layout changed is undetected (build.rs sets layout_tests(false)). ~keep
+# surfaces as MissingDependency at bind time, but a symbol whose signature or struct layout
+# changed is undetected. ~keep
 ARG PDFIUM_VERSION=7678
 ARG ONNXRUNTIME_VERSION=1.32.0
 ARG TARGETARCH
@@ -84,7 +85,6 @@ COPY crates/xberg-libwpd/ crates/xberg-libwpd/
 COPY crates/xberg-tesseract/ crates/xberg-tesseract/
 COPY crates/xberg-paddle-ocr/ crates/xberg-paddle-ocr/
 COPY crates/xberg-candle-ocr/ crates/xberg-candle-ocr/
-COPY crates/xberg-pdfium-render/ crates/xberg-pdfium-render/
 COPY crates/xberg-native-pdf/ crates/xberg-native-pdf/
 
 RUN sed -i '/xberg-py/d; /xberg_rb/d; /xberg-node/d; /xberg-ffi/d; /xberg-jni/d; /xberg-php/d; /xberg-rag/d; /xberg_rustler/d; /xberg_nif/d; /packages\/dart\/rust/d; /packages\/swift\/rust/d; /"crates\/xberg-wasm"/d; /^\[profile\.release\.package\.xberg-wasm\]$/,$d; /benchmark-harness/d; /e2e-generator/d; /e2e\/rust/d' Cargo.toml
@@ -101,13 +101,14 @@ ARG CARGO_PROFILE_RELEASE_LTO=fat
 
 # `ort-dynamic`: xberg does not link ONNX Runtime; it loads the digest-verified
 # /usr/local/lib/libonnxruntime.so staged below (`<prefix>/lib` for /usr/local/bin/xberg) on first
-# model use. ~keep
+# model use. `url-ingestion-browser`: lets `url.crawl.browser.endpoint` reach an external browser; the
+# image ships none. ~keep
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/build/target \
     : "${XBERG_BUILD_ID:?must be passed: --build-arg XBERG_BUILD_ID=<commit sha>; see crates/xberg/build.rs}" && \
     export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:?}" && \
-    cargo build --release --package xberg-cli --features all,ort-dynamic && \
+    cargo build --release --package xberg-cli --features all,ort-dynamic,url-ingestion-browser && \
     cp target/release/xberg /build/xberg && \
     strip /build/xberg
 
@@ -186,7 +187,7 @@ COPY scripts/ci/verify_no_gpl_codecs.py /opt/xberg-release/verify_no_gpl_codecs.
 RUN echo /usr/local/lib >/etc/ld.so.conf.d/00-xberg-ocr.conf && ldconfig && \
     python3 /opt/xberg-release/verify_no_gpl_codecs.py --min-artifacts 1 /usr/local/lib && \
     python3 /opt/xberg-ocr/verify-ocr-linux.py /usr/local && \
-    tesseract --version >/tmp/ocr-version 2>&1 && grep -q '^tesseract 5\.5\.5$' /tmp/ocr-version && \
+    tesseract --version >/tmp/ocr-version 2>&1 && grep -q '^tesseract 5\.5\.6$' /tmp/ocr-version && \
     tesseract --list-langs >/tmp/ocr-languages && grep -qx eng /tmp/ocr-languages && \
     tessdata="$(find /usr/share/tesseract-ocr -type f -name eng.traineddata -print -quit)" && \
     test -n "$tessdata" && \
@@ -199,8 +200,8 @@ RUN ldconfig
 COPY --from=builder /build/xberg /usr/local/bin/xberg
 COPY LICENSE THIRD_PARTY_LICENSES.md /usr/local/share/licenses/xberg/
 
-RUN groupadd -r xberg && \
-    useradd -r -g xberg -d /app -s /sbin/nologin xberg && \
+RUN groupadd -g 10001 xberg && \
+    useradd -u 10001 -g xberg -d /app -s /sbin/nologin xberg && \
     mkdir -p /app/.xberg && \
     chown -R xberg:xberg /app
 
@@ -275,12 +276,14 @@ ENV XBERG_CACHE_DIR=/app/.xberg \
     PDFIUM_DYNAMIC_LIB_PATH=/usr/local/lib \
     XBERG_BUILD_ID=${XBERG_BUILD_ID}
 
-USER xberg
+USER 10001:10001
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD ["/usr/local/bin/xberg", "--version"]
+# Probes the server the default CMD starts. A container that runs another command, or serves on
+# another port, needs --no-healthcheck or its own check. ~keep
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD ["curl", "-fsS", "--noproxy", "*", "http://127.0.0.1:8000/health"]
 
 ENTRYPOINT ["/usr/bin/tini", "--", "xberg"]
 CMD ["serve", "--host", "0.0.0.0", "--port", "8000"]
@@ -343,4 +346,4 @@ RUN set -eu; \
         apt-get clean && \
         rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*; \
     fi
-USER xberg
+USER 10001:10001

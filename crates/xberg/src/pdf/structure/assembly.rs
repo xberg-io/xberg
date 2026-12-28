@@ -9,15 +9,18 @@ use crate::pdf::native::hierarchy::script_evidence::{SegmentIdentity, SegmentKey
 
 use super::lines::{
     crosses_visual_line_break, needs_space_between, raised_numeric_prefix_has_word_gap, same_line_segments_abut,
-    same_line_segments_are_adjacent, same_line_segments_need_space, segments_need_space,
+    same_line_segments_are_adjacent, same_line_segments_need_space, segments_need_space_at_line_break,
 };
 use super::pipeline::{WrapHyphen, classify_wrap};
-use super::types::{LayoutHintClass, LayoutRegionPath, LayoutRegionTag, PdfLine, PdfParagraph};
+use super::types::{LayoutHintClass, LayoutRegionPath, LayoutRegionTag, LineEnd, PdfLine, PdfParagraph};
 use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, RelationshipKind, RelationshipTarget};
 use crate::types::internal_builder::InternalDocumentBuilder;
+use xberg_native_pdf::layout::TextSpan;
 
+#[path = "assembly/ocr_table_lines.rs"]
+mod ocr_table_lines;
 #[path = "assembly/recovered_headers.rs"]
 mod recovered_headers;
 #[cfg(test)]
@@ -58,6 +61,7 @@ pub(crate) fn assemble_internal_document_ref(
         image_positions,
         hyphen_witnesses,
         false,
+        &[],
         &[],
     );
     // The native route finalizes hyphens in `normalize_element_text`; OCR has no such pass.
@@ -104,6 +108,7 @@ pub(crate) fn assemble_internal_document_with_inline_math(
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
     inline_math: bool,
     page_frames: &[Option<Option<f32>>],
+    captions: &[Vec<TextSpan>],
 ) -> InternalDocument {
     assemble_pages_with_inline_math(
         &pages,
@@ -114,6 +119,7 @@ pub(crate) fn assemble_internal_document_with_inline_math(
         hyphen_witnesses,
         inline_math,
         page_frames,
+        captions,
     )
 }
 
@@ -127,6 +133,7 @@ fn assemble_pages_with_inline_math(
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
     inline_math: bool,
     page_frames: &[Option<Option<f32>>],
+    captions: &[Vec<TextSpan>],
 ) -> InternalDocument {
     tracing::debug!(
         page_count = pages.len(),
@@ -160,7 +167,10 @@ fn assemble_pages_with_inline_math(
         let page_num = Some((page_idx + 1) as u32);
         let page_tables = tables_by_page.remove(&((page_idx + 1) as u32));
 
+        let page_captions = captions.get(page_idx).map(Vec::as_slice).unwrap_or_default();
+
         let page_has_content = !paragraphs.is_empty()
+            || !page_captions.is_empty()
             || page_tables
                 .as_ref()
                 .is_some_and(|t| t.iter().any(|(tb, _)| !crate::table_to_markdown(tb).trim().is_empty()))
@@ -214,17 +224,17 @@ fn assemble_pages_with_inline_math(
             has_emitted_content = true;
         }
 
-        if let Some(image_indices) = images_by_page.get(&((page_idx + 1) as u32)) {
-            interleave_images_into_page(
-                &mut builder,
-                paragraphs,
-                &paragraph_elem_map,
-                page_end_transition_index,
-                image_indices,
-                images,
-                (page_idx + 1) as u32,
-            );
-        }
+        let image_indices = images_by_page.get(&((page_idx + 1) as u32)).map(Vec::as_slice);
+        interleave_into_page(
+            &mut builder,
+            paragraphs,
+            &paragraph_elem_map,
+            page_end_transition_index,
+            image_indices.unwrap_or_default(),
+            images,
+            page_captions,
+            (page_idx + 1) as u32,
+        );
     }
 
     for (&page_idx, page_tables) in &tables_by_page {
@@ -268,7 +278,7 @@ struct ParagraphElementPosition {
 /// Push paragraph elements for a page without tables.
 ///
 /// Returns the element and structural-transition positions for every non-caption
-/// paragraph in page order, used by [`interleave_images_into_page`].
+/// paragraph in page order, used by [`interleave_into_page`].
 fn assemble_page_elements(
     builder: &mut InternalDocumentBuilder,
     paragraphs: &[PdfParagraph],
@@ -379,60 +389,78 @@ fn assemble_page_elements(
     (paragraph_elem_map, page_end_transition_index)
 }
 
-/// Insert each page image at its correct reading-order position among the page's
-/// already-pushed paragraph elements, so VLM captions and OCR text render inline
-/// instead of trailing the whole page.
+/// Insert each page image and push button caption at its reading-order position among
+/// the page's already-pushed paragraph elements, so VLM captions, OCR text and button
+/// captions render inline instead of trailing the whole page.
 ///
-/// For every image with a `bounding_box` on a page that has at least one
-/// positioned paragraph (`block_bbox.is_some()`), the image is inserted before the
-/// first horizontally-overlapping paragraph whose top-y is below the image's top-y.
-/// If no such paragraph exists, vertical order alone is used as a fallback. Images
-/// without a `bounding_box`, or on pages with no positioned paragraphs, retain the
-/// pre-existing append-after-text behavior.
-fn interleave_images_into_page(
+/// An item with a box on a page that has at least one positioned paragraph
+/// (`block_bbox.is_some()`) is inserted before the first horizontally-overlapping
+/// paragraph whose top-y is below the item's top-y. If no such paragraph exists,
+/// vertical order alone is used as a fallback. Images without a `bounding_box`, and
+/// items on pages with no positioned paragraphs, are appended after the text.
+#[allow(clippy::too_many_arguments)]
+fn interleave_into_page(
     builder: &mut InternalDocumentBuilder,
     paragraphs: &[PdfParagraph],
     paragraph_elem_map: &[ParagraphElementPosition],
     page_end_transition_index: u32,
     image_indices: &[u32],
     images: Option<&[crate::types::ExtractedImage]>,
+    captions: &[TextSpan],
     page_number: u32,
 ) {
     let page_has_positioned_paragraph = paragraph_elem_map
         .iter()
         .any(|position| paragraphs[position.paragraph_index].block_bbox.is_some());
+    let target = |bbox: Option<crate::types::BoundingBox>| {
+        bbox.filter(|_| page_has_positioned_paragraph)
+            .and_then(|bbox| image_target_element(paragraphs, paragraph_elem_map, page_end_transition_index, bbox))
+    };
 
-    let mut positioned: Vec<(u32, usize, u32)> = Vec::new();
-    let mut appended: Vec<u32> = Vec::new();
-
-    for (source_order, &image_index) in image_indices.iter().enumerate() {
-        let image_bbox = images
+    let image_items = image_indices.iter().map(|&image_index| {
+        let bbox = images
             .and_then(|imgs| imgs.get(image_index as usize))
             .and_then(|img| img.bounding_box);
+        (target(bbox), image_element(images, image_index, page_number))
+    });
+    let caption_items = captions.iter().map(|caption| {
+        let element = caption_element(caption, page_number);
+        (target(element.bbox), element)
+    });
 
-        let target = image_bbox
-            .filter(|_| page_has_positioned_paragraph)
-            .and_then(|bbox| image_target_element(paragraphs, paragraph_elem_map, page_end_transition_index, bbox));
-
+    let mut positioned = Vec::new();
+    let mut appended = Vec::new();
+    for (source_order, (target, element)) in image_items.chain(caption_items).enumerate() {
         match target {
-            Some(elem_idx) => positioned.push((elem_idx, source_order, image_index)),
-            None => appended.push(image_index),
+            Some(elem_idx) => positioned.push((elem_idx, source_order, element)),
+            None => appended.push(element),
         }
     }
 
     // Insert from the highest target index down so earlier insertions never shift
     // pending target indices. For an equal target, reverse source order preserves
-    // the original image order despite repeated insert-before operations.
+    // the original order despite repeated insert-before operations.
     positioned.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| right.1.cmp(&left.1)));
-    for (elem_idx, _, image_index) in positioned {
-        let elem = image_element(images, image_index, page_number);
-        builder.insert_element_before(elem_idx, elem);
+    for (elem_idx, _, element) in positioned {
+        builder.insert_element_before(elem_idx, element);
     }
 
-    for image_index in appended {
-        let elem = image_element(images, image_index, page_number);
-        builder.push_element(elem);
+    for element in appended {
+        builder.push_element(element);
     }
+}
+
+/// The paragraph a push button caption reads as, at the button's box.
+fn caption_element(caption: &TextSpan, page_number: u32) -> crate::types::internal::InternalElement {
+    let mut element = crate::types::internal::InternalElement::text(ElementKind::Paragraph, caption.text.as_str(), 0);
+    element.page = Some(page_number);
+    element.bbox = Some(BoundingBox {
+        x0: f64::from(caption.bbox.x),
+        y0: f64::from(caption.bbox.y),
+        x1: f64::from(caption.bbox.x + caption.bbox.width),
+        y1: f64::from(caption.bbox.y + caption.bbox.height),
+    });
+    element
 }
 
 /// Whether a positioned image falls between `tail` and `paragraph`, in `paragraph`'s column.
@@ -539,7 +567,18 @@ const MIN_TABLE_COVERAGE_AREA_RATIO: f32 = 0.5;
 /// Table cells are read from spans that compose a spacing accent drawn over a letter, while
 /// body text keeps it apart (`École` against `´Ecole`, `Fröhlich` against `Fro¨hlich`), so
 /// both are compared with their accents removed (#3979). ~keep
+///
+/// A grid can hold every letter and digit of a line and still lack a sign that changes what a
+/// value says, so those signs are tokens too. They are read before the accents are removed,
+/// which drops `~`. ~keep
 fn table_coverage_tokens(text: &str) -> Vec<String> {
+    let mut tokens = table_word_tokens(text);
+    tokens.extend(value_sign_tokens(text));
+    tokens
+}
+
+/// The words and the numbers of `text`, in their order and without any sign.
+fn table_word_tokens(text: &str) -> Vec<String> {
     let text = &*xberg_native_pdf::text::without_accents(text);
     let mut tokens = Vec::new();
     let mut start = 0;
@@ -566,6 +605,60 @@ fn table_coverage_tokens(text: &str) -> Vec<String> {
         tokens.push(text[start..].to_lowercase());
     }
     tokens
+}
+
+/// The signs of `text` that change what a value says. A dash counts only as a minus sign that
+/// opens a number: a dash apart from a number also marks a nil value, which a grid empties.
+/// A `~` after a letter is an accent.
+///
+/// A recognizer reads one printed minus as `-` in one place and `~` in another, so both written
+/// against a number yield one token, "this number has a minus". Every other sign, and a sign apart
+/// from a number, is its own token. A ruled line or a leader can touch the minus in one of the two
+/// texts only (`|-29,037` against `| -29,037`), so such a mark opens a number as a space does. ~keep
+fn value_sign_tokens(text: &str) -> Vec<String> {
+    let is_leader_or_rule = |c: char| matches!(c, '|' | '=' | '~' | '_' | '.' | '\u{b7}' | '\u{2026}');
+    let is_currency = |c: char| matches!(c, '$' | '\u{a3}' | '\u{a5}' | '\u{20ac}');
+    let mut signs = Vec::new();
+    let mut before: Option<char> = None;
+    for (index, character) in text.char_indices() {
+        let following = &text[index + character.len_utf8()..];
+        let sign = match character {
+            '-' | '\u{2212}' | '\u{2013}' | '\u{2014}' => (before
+                .is_none_or(|c| c.is_whitespace() || c == '(' || is_currency(c) || is_leader_or_rule(c))
+                && following.starts_with(|next: char| next.is_ascii_digit() || is_currency(next)))
+            .then_some('-'),
+            '~' => (!before.is_some_and(char::is_alphabetic)).then_some('~'),
+            '+' | '<' | '>' | '\u{b1}' | '\u{2264}' | '\u{2265}' => Some(character),
+            _ => None,
+        };
+        signs.extend(sign.map(|sign| {
+            leading_number(following.trim_start_matches(is_currency))
+                .filter(|_| matches!(sign, '-' | '~'))
+                .map_or_else(|| sign.to_string(), |number| format!("-{number}"))
+        }));
+        before = Some(character);
+    }
+    signs
+}
+
+/// The number `text` opens with, cut where [`table_coverage_tokens`] cuts one: digits with their
+/// thousands groups and decimals.
+fn leading_number(text: &str) -> Option<&str> {
+    let bytes = text.as_bytes();
+    let mut end = 0;
+    while let Some(&byte) = bytes.get(end) {
+        let joins_digits = end > 0
+            && match byte {
+                b'.' => bytes.get(end + 1).is_some_and(u8::is_ascii_digit),
+                b',' => is_three_digit_group(&bytes[end + 1..]),
+                _ => false,
+            };
+        if !byte.is_ascii_digit() && !joins_digits {
+            break;
+        }
+        end += 1;
+    }
+    (end > 0).then(|| &text[..end])
 }
 
 /// Whether `following` opens with exactly three digits: the group after a thousands separator. ~keep
@@ -600,8 +693,12 @@ fn table_coverage_token_counts(table: &crate::types::Table) -> std::collections:
 /// -- order-insensitive containment, so a table whose cell grid reassembled the same words in
 /// a different sequence than the source paragraph still counts as carrying it.
 fn table_carries_every_token(text: &str, table_token_counts: &std::collections::HashMap<String, usize>) -> bool {
+    table_carries_tokens(table_coverage_tokens(text), table_token_counts)
+}
+
+fn table_carries_tokens(tokens: Vec<String>, table_token_counts: &std::collections::HashMap<String, usize>) -> bool {
     let mut remaining = table_token_counts.clone();
-    for token in table_coverage_tokens(text) {
+    for token in tokens {
         match remaining.get_mut(&token) {
             Some(count) if *count > 0 => *count -= 1,
             _ => return false,
@@ -842,27 +939,56 @@ fn paragraph_is_covered_and_carried_by_table(
                 && (!coverage.closed_box || paragraph_lines_are_covered_by_box(paragraph, bbox))
         })
         && table_carries_every_token(text, &coverage.table)
+        // A title or a label can have the words of a longer cell that did not print it. For a table with a
+        // record of its OCR read, a line inside one cell counts only when it is one whole line of a cell that
+        // the table holds on several lines, or when the record shows that the cell got its words from this
+        // line. Beside a table without a record, a part of a cell counts too. ~keep
         && paragraph_line_texts(paragraph, text, hyphen_witnesses)
             .iter()
-            .all(|line| line_is_carried_by_rows(line, &coverage.rows))
+            .enumerate()
+            .all(|(index, line)| {
+                let horizontal = paragraph.lines.get(index).is_none_or(line_is_horizontal);
+                let read_line = coverage.read_lines.contains(&ocr_table_lines::items_in_order(line));
+                let line_may_run_in_cell =
+                    horizontal && (table.ocr_read.0.is_none() || is_a_whole_line_of_a_cell(line, table) || read_line);
+                line_is_carried_by_rows_oriented(
+                    line,
+                    &coverage.rows,
+                    &coverage.row_cells,
+                    &coverage.row_cell_tokens,
+                    line_may_run_in_cell,
+                    horizontal && table.ocr_read.0.is_some() && read_line,
+                )
+            })
 }
 
 type TokenCounts = std::collections::HashMap<String, usize>;
 
-/// The token multisets a table carries, as a whole and per row.
+/// The token multisets a table carries, as a whole, per row and per cell.
 struct TableTokenCoverage {
     table: TokenCounts,
     rows: Vec<TokenCounts>,
+    /// Each row's cells, empty for a table that only holds rendered Markdown. ~keep
+    row_cells: Vec<Vec<TokenCounts>>,
+    /// Each row's cells' words in order. ~keep
+    row_cell_tokens: Vec<Vec<Vec<String>>>,
     /// A closed box formed a cell of the table. ~keep
     closed_box: bool,
+    /// The lines that OCR read in the box and of which the table prints each word. ~keep
+    read_lines: std::collections::HashSet<Vec<String>>,
 }
 
 impl TableTokenCoverage {
     fn new(table: &crate::types::Table, closed_box: bool) -> Self {
+        let (rows, row_cells) = table_row_tokens(table);
+        let row_cell_tokens = table_row_cell_tokens(table);
         Self {
             table: table_coverage_token_counts(table),
-            rows: table_row_tokens(table),
+            rows,
+            row_cells,
+            row_cell_tokens,
             closed_box,
+            read_lines: ocr_table_lines::printed_read_lines(table),
         }
     }
 }
@@ -875,24 +1001,98 @@ fn token_counts<'a>(texts: impl IntoIterator<Item = &'a str>) -> TokenCounts {
     counts
 }
 
-/// Token multiset of each row of `table` that holds a token, in row order: the cells when
-/// populated, otherwise the lines of the rendered markdown.
-fn table_row_tokens(table: &crate::types::Table) -> Vec<TokenCounts> {
+/// Token multisets of each non-empty row of `table`, and of its cells when cells are populated.
+fn table_row_tokens(table: &crate::types::Table) -> (Vec<TokenCounts>, Vec<Vec<TokenCounts>>) {
     if table.cells.iter().any(|row| !row.is_empty()) {
-        table
-            .cells
-            .iter()
-            .map(|row| token_counts(row.iter().map(String::as_str)))
-            .filter(|counts| !counts.is_empty())
-            .collect()
+        let mut rows = Vec::new();
+        let mut row_cells = Vec::new();
+        for row in &table.cells {
+            let counts = token_counts(row.iter().map(String::as_str));
+            if counts.is_empty() {
+                continue;
+            }
+            rows.push(counts);
+            row_cells.push(
+                row.iter()
+                    .map(|cell| token_counts([cell.as_str()]))
+                    .filter(|counts| !counts.is_empty())
+                    .collect(),
+            );
+        }
+        (rows, row_cells)
     } else {
         let markdown = crate::table_to_markdown(table);
-        markdown
+        let rows = markdown
             .lines()
             .map(|line| token_counts([line]))
             .filter(|counts| !counts.is_empty())
-            .collect()
+            .collect::<Vec<_>>();
+        (rows, Vec::new())
     }
+}
+
+/// Each row's cells' words in order, in the same row order as [`table_row_tokens`].
+fn table_row_cell_tokens(table: &crate::types::Table) -> Vec<Vec<Vec<String>>> {
+    if table.cells.iter().any(|row| !row.is_empty()) {
+        let mut rows = Vec::new();
+        for row in &table.cells {
+            let tokens = row.iter().map(|cell| table_coverage_tokens(cell)).collect::<Vec<_>>();
+            if tokens.iter().all(Vec::is_empty) {
+                continue;
+            }
+            rows.push(tokens);
+        }
+        rows
+    } else {
+        Vec::new()
+    }
+}
+
+/// Whether `line` runs in order as a multi-word part of one cell of the row, such as a wrapped
+/// line of a two-line cell. A line that leaves out a word inside the cell is not a part of it,
+/// and a lone word is left to the other coverage checks. ~keep
+fn line_is_inside_a_cell(line: &[String], cells: &[Vec<String>]) -> bool {
+    line.len() >= 2
+        && cells
+            .iter()
+            .any(|cell| cell.windows(line.len()).any(|slice| slice == line))
+}
+
+/// Whether `line` runs in order through contiguous word slices of at least two cells of one row.
+/// A cell may carry extra words around its slice; a line wholly inside one cell that does not
+/// match it, or one that skips words inside a cell, is not carried.
+fn line_spans_cells(line: &[String], cells: &[Vec<String>]) -> bool {
+    if line.is_empty() {
+        return false;
+    }
+    let mut states = vec![(0usize, false, 0usize)];
+    for cell in cells {
+        let mut next = states.clone();
+        for &(position, previous_partial, consumed) in &states {
+            if position == line.len() || cell.is_empty() {
+                continue;
+            }
+            let remaining = line.len() - position;
+            for start in 0..cell.len() {
+                let leading = start > 0;
+                if leading && consumed > 0 && !previous_partial {
+                    continue;
+                }
+                for length in 1..=remaining.min(cell.len() - start) {
+                    if cell[start..start + length] != line[position..position + length] {
+                        break;
+                    }
+                    let trailing = start + length < cell.len();
+                    let whole = !leading && !trailing;
+                    next.push((position + length, !whole, consumed + 1));
+                }
+            }
+        }
+        states = next;
+    }
+    states
+        .iter()
+        .any(|&(position, _, consumed)| position == line.len() && consumed >= 2)
 }
 
 /// The text of each line of `paragraph` as it renders, or `text` alone when it has no lines.
@@ -923,138 +1123,78 @@ fn token_counts_within(inner: &TokenCounts, outer: &TokenCounts) -> bool {
 /// flattened onto one line). A line with no token is carried. A cell spanning rows printed
 /// level with another row is not carried and its line is kept: a duplicated line is harmless
 /// where a line suppressed on another row's cell can be lost. ~keep
-fn line_is_carried_by_rows(line: &str, rows: &[TokenCounts]) -> bool {
-    let line_counts = token_counts([line]);
-    line_counts.is_empty() || rows_holding_line(&line_counts, rows).is_some()
+#[cfg(test)]
+fn line_is_carried_by_rows(
+    line: &str,
+    rows: &[TokenCounts],
+    row_cells: &[Vec<TokenCounts>],
+    row_cell_tokens: &[Vec<Vec<String>>],
+) -> bool {
+    line_is_carried_by_rows_oriented(line, rows, row_cells, row_cell_tokens, true, false)
 }
 
-/// The rows that carry a line with these tokens, as [`line_is_carried_by_rows`] reads it.
-fn rows_holding_line(line_counts: &TokenCounts, rows: &[TokenCounts]) -> Option<std::ops::Range<usize>> {
-    let one_row = rows.iter().position(|row| token_counts_within(line_counts, row));
-    one_row.map(|row| row..row + 1).or_else(|| {
-        (0..rows.len()).find_map(|start| {
-            let mut joined = TokenCounts::new();
-            for (offset, row) in rows[start..].iter().enumerate() {
-                // Other lines took all its words. The rows around it are not neighbours. ~keep
-                if row.is_empty() {
-                    return None;
-                }
-                for (token, count) in row {
-                    *joined.entry(token.clone()).or_insert(0) += count;
-                }
-                if !token_counts_within(&joined, line_counts) {
-                    return None;
-                }
-                if joined == *line_counts {
-                    return Some(start..start + offset + 1);
-                }
-            }
-            None
-        })
+/// Whether `line` is one line of a cell that the table printed on several lines. ~keep
+fn is_a_whole_line_of_a_cell(line: &str, table: &crate::types::Table) -> bool {
+    let words = table_coverage_tokens(line);
+    table.cells.iter().flatten().any(|cell| {
+        cell.trim().contains('\n') && cell.lines().any(|cell_line| table_coverage_tokens(cell_line) == words)
     })
 }
 
-/// How many of the printed `words` the cells of `table` hold, each word of the table counted once.
-#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
-pub(crate) fn printed_words_held(table: &crate::types::Table, words: &[&str]) -> usize {
-    let held = table_coverage_token_counts(table);
-    token_counts(words.iter().copied())
-        .iter()
-        .map(|(token, &count)| count.min(held.get(token).copied().unwrap_or(0)))
-        .sum()
-}
-
-/// One printed line and the tables, by index, that it stands in.
-#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
-pub(crate) struct LineInTables<'a> {
-    pub(crate) text: &'a str,
-    /// The tables whose box holds the line: one row, or whole neighbouring rows, of one of them can hold it.
-    pub(crate) within: Vec<usize>,
-    /// Pairs of tables whose boxes hold the line only together: it needs a row of each.
-    pub(crate) across: Vec<(usize, usize)>,
-}
-
-/// Which of `lines` the rows of `tables` hold. Each word of a table stands for one of them. A line
-/// that one row holds pays first, so that a longer note made of the words of two rows does not take
-/// the words of the row lines; then the longer line pays first. A line with no token is not
-/// reported: no row stands for it. ~keep
-#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
-pub(crate) fn lines_held_by_tables(lines: &[LineInTables<'_>], tables: &[&crate::types::Table]) -> Vec<bool> {
-    let mut rows: Vec<Vec<TokenCounts>> = tables.iter().map(|table| table_row_tokens(table)).collect();
-    let counts: Vec<TokenCounts> = lines.iter().map(|line| token_counts([line.text])).collect();
-    let mut order: Vec<usize> = (0..lines.len()).filter(|&index| !counts[index].is_empty()).collect();
-    order.sort_by_key(|&index| {
-        let in_one_row = lines[index]
-            .within
-            .iter()
-            .any(|&table| rows[table].iter().any(|row| token_counts_within(&counts[index], row)));
-        (!in_one_row, std::cmp::Reverse(counts[index].values().sum::<usize>()))
-    });
-    let mut held = vec![false; lines.len()];
-    for index in order {
-        let line = &lines[index];
-        let owed = &counts[index];
-        let in_one_table = line
-            .within
-            .iter()
-            .find_map(|&table| rows_holding_line(owed, &rows[table]).map(|holding| (table, holding)));
-        if let Some((table, holding)) = in_one_table {
-            pay(owed.clone(), rows[table][holding].iter_mut());
-            held[index] = true;
-            continue;
-        }
-        let through_two = line.across.iter().find_map(|&(left, right)| {
-            row_of_each(owed, &rows[left], &rows[right]).map(|found| ((left, right), found))
-        });
-        if let Some(((left, right), (left_row, right_row))) = through_two {
-            let unpaid = pay(owed.clone(), std::iter::once(&mut rows[left][left_row]));
-            pay(unpaid, std::iter::once(&mut rows[right][right_row]));
-            held[index] = true;
-        }
-    }
-    held
-}
-
-/// A row of each side that together hold the line, each of them with a word of it.
-#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
-fn row_of_each(line: &TokenCounts, left: &[TokenCounts], right: &[TokenCounts]) -> Option<(usize, usize)> {
-    let shares = |row: &TokenCounts| line.keys().any(|token| row.contains_key(token));
-    left.iter()
-        .enumerate()
-        .filter(|&(_, row)| shares(row))
-        .find_map(|(first, first_row)| {
-            right
-                .iter()
-                .enumerate()
-                .filter(|&(_, row)| shares(row))
-                .find(|&(_, second_row)| {
-                    line.iter().all(|(token, &count)| {
-                        let held = |row: &TokenCounts| row.get(token).copied().unwrap_or(0);
-                        held(first_row) + held(second_row) >= count
-                    })
-                })
-                .map(|(second, _)| (first, second))
+/// Whether a line's segments run horizontally in the page frame, as table rows do. A turned
+/// label beside the grid whose words stand inside a cell is not part of that cell. ~keep
+fn line_is_horizontal(line: &PdfLine) -> bool {
+    !line.segments.is_empty()
+        && line.segments.iter().all(|segment| {
+            let angle = segment.rotation_degrees.rem_euclid(180.0);
+            angle.is_finite() && (angle <= 1.0 || angle >= 179.0)
         })
 }
 
-/// Take the words of a line out of `rows`, and return the words that they do not have.
-#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
-fn pay<'a>(mut owed: TokenCounts, rows: impl Iterator<Item = &'a mut TokenCounts>) -> TokenCounts {
-    for row in rows {
-        for (token, available) in row.iter_mut() {
-            if let Some(count) = owed.get_mut(token) {
-                let paid = (*count).min(*available);
-                *count -= paid;
-                *available -= paid;
+fn line_is_carried_by_rows_oriented(
+    line: &str,
+    rows: &[TokenCounts],
+    row_cells: &[Vec<TokenCounts>],
+    row_cell_tokens: &[Vec<Vec<String>>],
+    horizontal: bool,
+    recorded_line: bool,
+) -> bool {
+    let line_tokens = table_coverage_tokens(line);
+    let line_counts = token_counts([line]);
+    if line_counts.is_empty() {
+        return true;
+    }
+    rows.iter().enumerate().any(|(index, row)| {
+        token_counts_within(&line_counts, row)
+            && (recorded_line
+                || row_cells.get(index).is_none_or(|cells| {
+                    cells.contains(&line_counts)
+                        || cells.iter().all(|cell| {
+                            !cell.keys().any(|token| line_counts.contains_key(token))
+                                || token_counts_within(cell, &line_counts)
+                        })
+                })
+                || row_cell_tokens.get(index).is_some_and(|cells| {
+                    (horizontal && line_is_inside_a_cell(&line_tokens, cells)) || line_spans_cells(&line_tokens, cells)
+                }))
+    }) || (0..rows.len()).any(|start| {
+        let mut joined = TokenCounts::new();
+        for row in &rows[start..] {
+            for (token, count) in row {
+                *joined.entry(token.clone()).or_insert(0) += count;
+            }
+            if !token_counts_within(&joined, &line_counts) {
+                return false;
+            }
+            if joined == line_counts {
+                return true;
             }
         }
-        row.retain(|_, count| *count > 0);
-    }
-    owed.retain(|_, count| *count > 0);
-    owed
+        false
+    })
 }
 
-pub(super) fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
+fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
     paragraph
         .block_bbox
         .is_some_and(|rect| rect_is_covered_by_box(rect, bbox))
@@ -1080,8 +1220,7 @@ fn positioned_line_rect(line: &PdfLine) -> Option<(f32, f32, f32, f32)> {
         .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
 }
 
-/// Whether enough of `rect` lies in `bbox`. Both hold the low edge before the high edge on each axis. ~keep
-pub(crate) fn rect_is_covered_by_box(rect: (f32, f32, f32, f32), bbox: BoundingBox) -> bool {
+fn rect_is_covered_by_box(rect: (f32, f32, f32, f32), bbox: BoundingBox) -> bool {
     let (left, bottom, right, top) = rect;
     let para_area = (right - left) * (top - bottom);
     if !(para_area.is_finite() && para_area > 0.0) {
@@ -1452,7 +1591,7 @@ fn turned_insertion_slot(paragraphs: &[(usize, &PdfParagraph)], top: f32, degree
 /// Push paragraph elements in their established reading order, with tables interleaved.
 ///
 /// Returns the element and structural-transition positions for every non-caption
-/// paragraph in page order, used by [`interleave_images_into_page`].
+/// paragraph in page order, used by [`interleave_into_page`].
 #[allow(clippy::too_many_arguments)]
 fn assemble_page_elements_with_tables(
     builder: &mut InternalDocumentBuilder,
@@ -1466,6 +1605,49 @@ fn assemble_page_elements_with_tables(
 ) -> (Vec<ParagraphElementPosition>, u32) {
     let merged_paragraphs = merge_split_line_paragraphs(paragraphs, hyphen_witnesses);
     let paragraphs = merged_paragraphs.as_ref();
+
+    let table_token_counts: Vec<(&crate::types::Table, TableTokenCoverage)> = tables
+        .iter()
+        .zip(closed_box)
+        .filter(|(table, _)| !crate::table_to_markdown(table).trim().is_empty())
+        .map(|(&table, &boxed)| (table, TableTokenCoverage::new(table, boxed)))
+        .collect();
+    let printed_by_tables: std::collections::HashSet<usize> = paragraphs
+        .iter()
+        .enumerate()
+        .filter(|(_, para)| {
+            let effective_text = paragraph_effective_text(para, hyphen_witnesses);
+            para.caption_for.is_none()
+                && table_token_counts.iter().any(|(table, counts)| {
+                    paragraph_is_covered_and_carried_by_table(para, &effective_text, table, counts, hyphen_witnesses)
+                })
+        })
+        .map(|(index, _)| index)
+        .collect();
+    // The check of a whole paragraph comes first and its answer stands, so a page never prints more
+    // than with that check alone. ~keep
+    let mut without_lines = printed_by_tables.clone();
+    // The lines that a table prints stay in the page here. Each element that holds one gets a note of what
+    // it is without them, and the derivation of the result takes them out. Every step between reads the
+    // page that the check of a whole paragraph alone makes. The boxes of turned text are in another frame
+    // than the tables. ~keep
+    let without_table_lines = turned
+        .is_none()
+        .then(|| {
+            ocr_table_lines::without_printed_lines(
+                paragraphs,
+                &table_token_counts,
+                hyphen_witnesses,
+                &mut without_lines,
+            )
+        })
+        .flatten();
+    let asked_tables: Vec<Vec<Vec<String>>> = table_token_counts
+        .iter()
+        .filter(|(table, _)| table.ocr_read.0.is_some())
+        .map(|(table, _)| table.cells.clone())
+        .collect();
+
     let mut positioned: Vec<(f32, &crate::types::Table)> = Vec::new();
     let mut unpositioned: Vec<&crate::types::Table> = Vec::new();
 
@@ -1495,25 +1677,10 @@ fn assemble_page_elements_with_tables(
     // Tables nested in one table's upper half share its reading top; their own tops order them.
     positioned.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.0.0.total_cmp(&a.0.0)));
 
-    let table_token_counts: Vec<(&crate::types::Table, TableTokenCoverage)> = tables
-        .iter()
-        .zip(closed_box)
-        .filter(|(table, _)| !crate::table_to_markdown(table).trim().is_empty())
-        .map(|(&table, &boxed)| (table, TableTokenCoverage::new(table, boxed)))
-        .collect();
-
     let ordered_paragraphs: Vec<(usize, &PdfParagraph)> = paragraphs
         .iter()
         .enumerate()
-        .filter(|(_, para)| {
-            if para.caption_for.is_some() {
-                return false;
-            }
-            let effective_text = paragraph_effective_text(para, hyphen_witnesses);
-            !table_token_counts.iter().any(|(table, counts)| {
-                paragraph_is_covered_and_carried_by_table(para, &effective_text, table, counts, hyphen_witnesses)
-            })
-        })
+        .filter(|(index, para)| para.caption_for.is_none() && !printed_by_tables.contains(index))
         .collect();
     let mut tables_at_slot: Vec<Vec<&crate::types::Table>> =
         (0..=ordered_paragraphs.len()).map(|_| Vec::new()).collect();
@@ -1612,6 +1779,17 @@ fn assemble_page_elements_with_tables(
         }
 
         let elem_idx = push_paragraph_element(builder, para, page, hyphen_witnesses);
+        if let Some(shorter) = without_table_lines.as_deref().map(|shorter| &shorter[para_idx]) {
+            let gone = without_lines.contains(&para_idx);
+            if gone || shorter.lines.len() != para.lines.len() {
+                let rest = (!gone).then(|| rest_without_table_lines(shorter, page, hyphen_witnesses));
+                builder.note_without_table_lines(elem_idx, |element| crate::types::internal::WithoutTableLines {
+                    with_lines: element.text.clone(),
+                    rest,
+                    tables: asked_tables.clone(),
+                });
+            }
+        }
         if para.is_list_item {
             open_item_element = Some(elem_idx);
         } else if continues {
@@ -1976,6 +2154,25 @@ fn segment_owned_heading_spans(
     Some((text, receipts))
 }
 
+/// The text, the marks and the box of the element that `shorter` makes: a paragraph without the lines that
+/// a table prints. No line of `shorter` ends hard, so it makes one element. Only OCR text comes here, and
+/// inline math is off for it.
+fn rest_without_table_lines(
+    shorter: &PdfParagraph,
+    page: Option<u32>,
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+) -> crate::types::internal::TableLinesRest {
+    let mut alone = InternalDocumentBuilder::new("pdf");
+    let index = push_paragraph_element(&mut alone, shorter, page, hyphen_witnesses);
+    let element = alone.build().elements.swap_remove(index as usize);
+    crate::types::internal::TableLinesRest {
+        text: element.text,
+        annotations: element.annotations,
+        bbox: element.bbox,
+        ocr_source_spans: element.ocr_source_spans,
+    }
+}
+
 /// Convert a single PdfParagraph to the appropriate InternalElement and push it,
 /// then stamp the element with `para`'s measured dominant font size.
 ///
@@ -2184,11 +2381,155 @@ fn push_paragraph_element_by_kind(
         annotations.extend(styled);
         push_paragraph_text(builder, para, text, annotations, page, bbox)
     } else {
-        let (text, mut annotations) = get_annotated_text(para);
-        let styled = text_style_annotations(para, hyphen_witnesses, &text, &annotations);
-        annotations.extend(styled);
-        push_paragraph_text(builder, para, &text, annotations, page, bbox)
+        let ParagraphWalk {
+            text,
+            mut annotations,
+            mut styles,
+            breaks,
+            ..
+        } = walk_paragraph(para, hyphen_witnesses, None);
+        cut_styles_at(
+            &mut styles,
+            &text,
+            annotations.iter().flat_map(|run| [run.start, run.end]),
+        );
+        annotations.extend(styles);
+        if breaks.is_empty() {
+            push_paragraph_text(builder, para, &text, annotations, page, bbox)
+        } else {
+            push_paragraph_parts(builder, para, &text, &annotations, &breaks, page, bbox)
+        }
     }
+}
+
+/// A place in a paragraph's text where a line that ends hard joins the next line with a space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HardBreak {
+    /// Byte offset of the joining space in the paragraph text.
+    at: usize,
+    /// Index of the line that ends hard.
+    line: usize,
+}
+
+/// A part of a paragraph cut at its hard breaks: its byte range in the text and its last line.
+struct ParagraphPart {
+    from: usize,
+    to: usize,
+    last_line: usize,
+}
+
+/// The parts of `text` that `breaks` cut it into. A break inside one of `math_spans` is dropped, and a
+/// part with no letter or digit stays with its neighbour: a mark never stands as a paragraph.
+fn paragraph_parts(
+    text: &str,
+    breaks: &[HardBreak],
+    math_spans: &[(usize, usize)],
+    last_line: usize,
+) -> Vec<ParagraphPart> {
+    let mut parts: Vec<ParagraphPart> = Vec::with_capacity(breaks.len() + 1);
+    let mut from = 0usize;
+    for hard in breaks {
+        let inside_math = math_spans.iter().any(|&(start, end)| start < hard.at && hard.at < end);
+        if inside_math || !text[from..hard.at].chars().any(char::is_alphanumeric) {
+            continue;
+        }
+        parts.push(ParagraphPart {
+            from,
+            to: hard.at,
+            last_line: hard.line,
+        });
+        from = hard.at + 1;
+    }
+    if !text[from..].chars().any(char::is_alphanumeric)
+        && let Some(previous) = parts.pop()
+    {
+        from = previous.from;
+    }
+    parts.push(ParagraphPart {
+        from,
+        to: text.len(),
+        last_line,
+    });
+    parts
+}
+
+/// The box of lines `first..=last` of `para`, when the paragraph has a block box.
+fn lines_bounding_box(para: &PdfParagraph, first: usize, last: usize) -> Option<BoundingBox> {
+    para.block_bbox?;
+    let (left, bottom, right, top) = para.lines[first..=last]
+        .iter()
+        .flat_map(|line| &line.segments)
+        .map(super::pipeline::segment_bbox)
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))?;
+    Some(BoundingBox {
+        x0: left as f64,
+        y0: bottom as f64,
+        x1: right as f64,
+        y1: top as f64,
+    })
+}
+
+/// Push a paragraph as one element for each part that its hard breaks cut it into, and return the
+/// index of the first. The text is the one the paragraph line join built; each part keeps the
+/// annotations that fall in it, and the inline math read once over the whole text.
+fn push_paragraph_parts(
+    builder: &mut InternalDocumentBuilder,
+    para: &PdfParagraph,
+    text: &str,
+    annotations: &[TextAnnotation],
+    breaks: &[HardBreak],
+    page: Option<u32>,
+    bbox: Option<BoundingBox>,
+) -> u32 {
+    let whole = |builder: &mut InternalDocumentBuilder| {
+        push_paragraph_text(builder, para, text, annotations.to_vec(), page, bbox)
+    };
+    if crate::pdf::native::math_latex::sentinels::contains_sentinel(text) {
+        return whole(builder);
+    }
+    let math_spans = if is_typewriter_paragraph(para) {
+        Vec::new()
+    } else {
+        inline_math_spans(builder.inline_math(), text, annotations)
+    };
+    let parts = paragraph_parts(text, breaks, &math_spans, para.lines.len().saturating_sub(1));
+    if parts.len() < 2 {
+        return whole(builder);
+    }
+    let mut first = None;
+    let mut first_line = 0usize;
+    for part in parts {
+        let part_annotations: Vec<TextAnnotation> = annotations
+            .iter()
+            .filter_map(|annotation| {
+                let begin = (annotation.start as usize).clamp(part.from, part.to);
+                let end = (annotation.end as usize).clamp(part.from, part.to);
+                (begin < end).then(|| TextAnnotation {
+                    start: (begin - part.from) as u32,
+                    end: (end - part.from) as u32,
+                    kind: annotation.kind.clone(),
+                })
+            })
+            .collect();
+        let part_spans: Vec<(usize, usize)> = math_spans
+            .iter()
+            .filter(|&&(start, end)| start >= part.from && end <= part.to)
+            .map(|&(start, end)| (start - part.from, end - part.from))
+            .collect();
+        let bbox = lines_bounding_box(para, first_line, part.last_line);
+        first_line = part.last_line + 1;
+        let index = push_text_with_math_spans(
+            builder,
+            &text[part.from..part.to],
+            part_annotations,
+            &part_spans,
+            page,
+            bbox,
+        );
+        builder.set_measured_font_size(index, para.dominant_font_size);
+        first.get_or_insert(index);
+    }
+    first.expect("a split paragraph has a first part")
 }
 
 /// Push a paragraph's text, reading inline math in it unless a typewriter font sets the whole
@@ -2228,48 +2569,65 @@ fn is_typewriter_paragraph(para: &PdfParagraph) -> bool {
 fn push_text_with_inline_math(
     builder: &mut InternalDocumentBuilder,
     text: &str,
-    mut annotations: Vec<TextAnnotation>,
+    annotations: Vec<TextAnnotation>,
     page: Option<u32>,
     bbox: Option<BoundingBox>,
 ) -> u32 {
     if crate::pdf::native::math_latex::sentinels::contains_sentinel(text) {
         return push_text_with_native_math(builder, text, annotations, page, bbox);
     }
-    let spans = if !builder.inline_math()
+    let spans = inline_math_spans(builder.inline_math(), text, &annotations);
+    push_text_with_math_spans(builder, text, annotations, &spans, page, bbox)
+}
+
+/// The byte ranges of `text` that `push_text_with_inline_math` sets as inline math. Empty when
+/// inline math is off, when `text` or its annotations already hold math, and for a span that cuts
+/// its scripts or emphasis.
+fn inline_math_spans(inline_math: bool, text: &str, annotations: &[TextAnnotation]) -> Vec<(usize, usize)> {
+    if !inline_math
         || text.contains('$')
         || annotations
             .iter()
             .any(|annotation| annotation.kind.math_display().is_some())
     {
-        Vec::new()
-    } else {
-        super::math_inline::inline_math_annotations(text)
-    };
-    if spans.is_empty() {
-        return builder.push_paragraph(text, annotations, page, bbox);
+        return Vec::new();
     }
-
     let scripts: Vec<&TextAnnotation> = annotations
         .iter()
         .filter(|annotation| matches!(annotation.kind, AnnotationKind::Superscript | AnnotationKind::Subscript))
         .collect();
-    let spans: Vec<(usize, usize)> = spans
+    super::math_inline::inline_math_annotations(text)
         .into_iter()
         .map(|(start, end)| (start as usize, end as usize))
         .filter(|&(start, end)| {
-            math_span_holds_its_scripts(text, &scripts, start, end) && !crosses_emphasis(&annotations, start, end)
+            math_span_holds_its_scripts(text, &scripts, start, end) && !crosses_emphasis(annotations, start, end)
         })
-        .collect();
+        .collect()
+}
+
+/// Push `text` with the byte ranges `spans` set as inline math, written between `$` delimiters.
+fn push_text_with_math_spans(
+    builder: &mut InternalDocumentBuilder,
+    text: &str,
+    mut annotations: Vec<TextAnnotation>,
+    spans: &[(usize, usize)],
+    page: Option<u32>,
+    bbox: Option<BoundingBox>,
+) -> u32 {
     if spans.is_empty() {
         return builder.push_paragraph(text, annotations, page, bbox);
     }
+    let scripts: Vec<&TextAnnotation> = annotations
+        .iter()
+        .filter(|annotation| matches!(annotation.kind, AnnotationKind::Superscript | AnnotationKind::Subscript))
+        .collect();
     let mut marked = String::with_capacity(text.len() + 2 * spans.len());
     let mut start_map = vec![0usize; text.len() + 1];
     let mut end_map = vec![0usize; text.len() + 1];
     let mut math_annotations = Vec::with_capacity(spans.len());
     let mut converted = Vec::new();
     let mut cursor = 0usize;
-    for &(start, end) in &spans {
+    for &(start, end) in spans {
         copy_mapped(&mut marked, text, cursor, start, &mut start_map, &mut end_map);
         end_map[start] = marked.len();
         let delimited_start = marked.len();
@@ -2705,16 +3063,39 @@ fn annotated_segments_need_space(
     }
     let explicit_space = previous.text.ends_with(char::is_whitespace) || next.text.starts_with(char::is_whitespace);
     let script_boundary = previous_starts_line && raised_numeric_prefix_has_word_gap(previous, next);
+    let (_, previous_end) = previous.upright_advance_extent();
+    let (next_start, _) = next.upright_advance_extent();
+    let next_is_overlapping_word =
+        super::lines::is_overlapping_full_word(previous, next, next_word, next_start - previous_end);
     if !explicit_space
         && !script_boundary
+        && !next_is_overlapping_word
+        && previous.has_same_frame(next)
         && (super::pipeline::is_script_run_of(previous, next) || super::pipeline::is_edge_placed(previous, next))
     {
         return false;
     }
     match relation {
         SegmentRelation::SameLine => same_line_segments_need_space(previous, previous_word, next, next_word),
-        SegmentRelation::LineBreak => segments_need_space(previous, previous_word, next, next_word),
+        SegmentRelation::LineBreak => segments_need_space_at_line_break(previous, previous_word, next, next_word),
     }
+}
+
+/// Whether two runs are the raised and the lowered mark of one base (`x²ᵢ`), which overlap as
+/// stacked words do but print without a space. Two numbers keep theirs: joined, the numerator and
+/// denominator of a small fraction would read as one number.
+fn are_stacked_marks(
+    previous: (Option<SegmentScript>, &crate::pdf::hierarchy::SegmentData, &str),
+    next: (Option<SegmentScript>, &crate::pdf::hierarchy::SegmentData, &str),
+) -> bool {
+    let (Some(previous_script), Some(next_script)) = (previous.0, next.0) else {
+        return false;
+    };
+    let both_numbers =
+        previous.2.ends_with(|c: char| c.is_ascii_digit()) && next.2.starts_with(|c: char| c.is_ascii_digit());
+    previous_script.kind != next_script.kind
+        && !both_numbers
+        && super::lines::is_stacked_pair(previous.1, next.1, next.2)
 }
 
 #[derive(Clone, PartialEq)]
@@ -2843,7 +3224,8 @@ fn based_segment_script(
         .find_map(|(back, base)| {
             // A stack member can sit further from its base than a single run's lookback: the
             // later members of `H^{Z_2}_{<xy>,f}` are five runs behind `H`.
-            if script.font_size >= base.font_size
+            if !base.has_same_frame(script)
+                || script.font_size >= base.font_size
                 || !((back < super::pipeline::SCRIPT_RUN_BASE_LOOKBACK
                     && !super::pipeline::is_oversized_bracket_base(segments, index - 1 - back, index)
                     && (super::pipeline::is_script_run_of(base, script)
@@ -2918,7 +3300,7 @@ fn line_first_word(line: &PdfLine) -> Option<(String, usize)> {
     })
 }
 
-fn line_last_word(line: &PdfLine) -> Option<(String, usize)> {
+pub(super) fn line_last_word(line: &PdfLine) -> Option<(String, usize)> {
     line.segments.iter().enumerate().rev().find_map(|(index, segment)| {
         segment
             .text
@@ -3105,7 +3487,7 @@ fn cut_styles_at(annotations: &mut Vec<TextAnnotation>, text: &str, cuts: impl I
     *annotations = cut;
 }
 
-fn paragraph_has_scripts(para: &PdfParagraph) -> bool {
+pub(super) fn paragraph_has_scripts(para: &PdfParagraph) -> bool {
     let segments: Vec<_> = para.lines.iter().flat_map(|line| &line.segments).collect();
     para.lines.iter().any(|line| !line.valid_native_scripts().is_empty())
         || (0..segments.len()).any(|index| segment_script_kind(&segments, index).is_some())
@@ -3183,15 +3565,21 @@ fn extract_annotated_line(
             let prev_last = prev_seg.text.split_whitespace().next_back().unwrap_or("");
             let next_first = next_seg.text.split_whitespace().next().unwrap_or("");
 
-            if annotated_segments_need_space(
-                prev_seg,
-                prev_last,
-                next_seg,
-                next_first,
-                native_scripts,
-                prev_seg_idx == 0,
-                SegmentRelation::SameLine,
-            ) {
+            let marks_of_one_base = are_stacked_marks(
+                (script_at(prev_seg_idx), prev_seg, prev_last),
+                (script_at(run_start), next_seg, next_first),
+            );
+            if !marks_of_one_base
+                && annotated_segments_need_space(
+                    prev_seg,
+                    prev_last,
+                    next_seg,
+                    next_first,
+                    native_scripts,
+                    prev_seg_idx == 0,
+                    SegmentRelation::SameLine,
+                )
+            {
                 text.push(' ');
             }
         }
@@ -3339,6 +3727,9 @@ struct ParagraphWalk {
     /// `annotations` for emptiness, or rewrites text by them, sees a style.
     styles: Vec<TextAnnotation>,
     glyph_offset: Option<usize>,
+    /// The places where a line marked as a hard end joins the next line with a space. A join that
+    /// prints no space (a weld, a kept hyphen, a script that sets none) is no break.
+    breaks: Vec<HardBreak>,
 }
 
 fn walk_paragraph(
@@ -3352,6 +3743,7 @@ fn walk_paragraph(
             annotations: Vec::new(),
             styles: Vec::new(),
             glyph_offset: None,
+            breaks: Vec::new(),
         };
     }
 
@@ -3397,6 +3789,7 @@ fn walk_paragraph(
     let mut style_annotations: Vec<TextAnnotation> = Vec::new();
     let mut glyph_offset = None;
     let mut previous_line_idx: Option<usize> = None;
+    let mut breaks: Vec<HardBreak> = Vec::new();
 
     for (line_idx, extracted) in extracted_lines.iter().enumerate() {
         if extracted.text.is_empty() {
@@ -3426,7 +3819,12 @@ fn walk_paragraph(
         let next_seg = &current_line.segments[*next_seg_idx];
 
         let mut separator = "";
-        match classify_line_break_hyphen(previous_word, next_word, previous_seg, next_seg, hyphen_witnesses) {
+        let join = if super::pipeline::line_end_is_in_another_column(previous_line, current_line) {
+            WrapHyphen::NotApplicable
+        } else {
+            classify_line_break_hyphen(previous_word, next_word, previous_seg, next_seg, hyphen_witnesses)
+        };
+        match join {
             WrapHyphen::Weld => {
                 text.pop();
                 clamp_annotations_to(&mut annotations, text.len());
@@ -3449,6 +3847,12 @@ fn walk_paragraph(
         }
 
         let previous_end = text.len();
+        if separator == " " && previous_line.end == LineEnd::Hard {
+            breaks.push(HardBreak {
+                at: previous_end,
+                line: prev_idx,
+            });
+        }
         let line_offset = previous_end + separator.len();
         let runs_continue = line_run_keys_continue(previous_extracted.last_key.as_ref(), extracted.first_key.as_ref());
         merge_boundary_annotations(
@@ -3479,6 +3883,7 @@ fn walk_paragraph(
         annotations,
         styles: style_annotations,
         glyph_offset,
+        breaks,
     }
 }
 
@@ -3614,19 +4019,24 @@ fn join_line_texts_plain(
         let previous_segment = &lines[previous_idx].segments[previous_word.1];
         let next_segment = &lines[line_idx].segments[next_word.1];
 
-        match classify_line_break_hyphen(
-            &previous_word.0,
-            &next_word.0,
-            previous_segment,
-            next_segment,
-            hyphen_witnesses,
-        ) {
+        let join = if super::pipeline::line_end_is_in_another_column(&lines[previous_idx], &lines[line_idx]) {
+            WrapHyphen::NotApplicable
+        } else {
+            classify_line_break_hyphen(
+                &previous_word.0,
+                &next_word.0,
+                previous_segment,
+                next_segment,
+                hyphen_witnesses,
+            )
+        };
+        match join {
             WrapHyphen::Weld => {
                 result.pop();
             }
             WrapHyphen::KeepHyphen => {}
             WrapHyphen::NotApplicable => {
-                if segments_need_space(previous_segment, &previous_word.0, next_segment, &next_word.0) {
+                if segments_need_space_at_line_break(previous_segment, &previous_word.0, next_segment, &next_word.0) {
                     result.push(' ');
                 }
             }
@@ -4169,6 +4579,8 @@ fn guess_furniture_layer(para: &PdfParagraph) -> ContentLayer {
 
 #[cfg(test)]
 mod tests {
+    mod ocr_table_lines;
+
     use crate::pdf::hierarchy::SegmentData;
 
     use super::super::types::PdfLine;
@@ -4427,6 +4839,7 @@ mod tests {
 
     fn plain_segment(text: &str) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x: 0.0,
             y: 0.0,
@@ -4445,6 +4858,137 @@ mod tests {
             inferred_space_offsets: Vec::new(),
             text_style: None,
         }
+    }
+
+    #[test]
+    fn raised_and_lowered_marks_of_one_base_touch() {
+        let run = |text: &str, x: f32, width: f32, font_size: f32, baseline_y: f32| SegmentData {
+            text: text.to_string(),
+            x,
+            y: baseline_y,
+            width,
+            height: font_size,
+            font_size,
+            baseline_y,
+            ..plain_segment("")
+        };
+        let line = |raised: &str, lowered: &str| {
+            let base = run("x", 100.0, 6.0, 10.0, 700.0);
+            let upper = run(raised, 106.0, 4.0, 7.0, 703.4);
+            let lower = run(lowered, 106.0, 2.8, 7.0, 698.5);
+            let segments = [&base, &upper, &lower];
+            let scripts: Vec<_> = (0..segments.len())
+                .map(|index| segment_script(&segments, index))
+                .collect();
+            let extracted = extract_annotated_line(&segments, &scripts, &[], 0, None);
+            let marks: Vec<_> = extracted
+                .annotations
+                .into_iter()
+                .map(|annotation| (annotation.start, annotation.end, annotation.kind))
+                .collect();
+            (extracted.text, marks)
+        };
+
+        assert_eq!(
+            line("2", "i"),
+            (
+                "x2i".to_string(),
+                vec![(1, 2, AnnotationKind::Superscript), (2, 3, AnnotationKind::Subscript)]
+            )
+        );
+        assert_eq!(line("1", "2").0, "x1 2");
+    }
+
+    #[test]
+    fn annotated_full_word_over_a_larger_label_gets_a_space() {
+        let label = SegmentData {
+            text: "6502".to_string(),
+            x: 101.88,
+            y: 545.87,
+            width: 19.17,
+            height: 9.59,
+            font_size: 9.59,
+            baseline_y: 545.87,
+            ..plain_segment("")
+        };
+        let word = SegmentData {
+            text: "SALLY".to_string(),
+            x: 113.38,
+            y: 543.32,
+            width: 8.14,
+            height: 2.53,
+            font_size: 2.53,
+            baseline_y: 543.32,
+            ..plain_segment("")
+        };
+        assert!(
+            annotated_segments_need_space(&label, "6502", &word, "SALLY", &[], false, SegmentRelation::SameLine),
+            "a full word over a larger label is not a script run and keeps its space"
+        );
+    }
+
+    #[test]
+    fn annotated_word_over_a_run_of_its_own_size_is_a_label_only_past_one_glyph_or_off_the_baseline() {
+        let run = |text: &str, x: f32, width: f32, baseline_y: f32| SegmentData {
+            text: text.to_string(),
+            x,
+            y: baseline_y,
+            width,
+            height: 12.0,
+            font_size: 12.0,
+            baseline_y,
+            ..plain_segment("")
+        };
+        let joined = |first: &str, width: f32, second: &str, x: f32, baseline: f32| {
+            let prev = run(first, 100.0, width, 700.0);
+            let next = run(second, x, 40.0, baseline);
+            !annotated_segments_need_space(&prev, first, &next, second, &[], false, SegmentRelation::SameLine)
+        };
+        assert!(joined("Fro", 21.36, "\u{a8}hlich", 118.36, 700.0));
+        assert!(joined("\u{a7}", 6.67, "Department", 104.67, 700.0));
+        assert!(!joined("6502", 30.0, "SALLY", 105.0, 700.0));
+        assert!(!joined("6502", 30.0, "SALLY", 127.0, 697.0));
+        assert!(joined("S\u{b4}", 10.0, "anchez", 107.0, 700.0));
+        assert!(joined("\u{2c6}", 4.0, "Etre", 101.0, 700.0));
+        assert!(joined("https\u{200b}", 30.0, "publication", 127.0, 700.0));
+        assert!(!joined("Martinez", 40.0, "Sales", 137.0, 700.0));
+    }
+
+    #[test]
+    fn annotated_vertical_label_is_not_a_script_of_horizontal_text() {
+        let horizontal = SegmentData {
+            text: "OS-5 Session layer".to_string(),
+            x: 403.43,
+            y: 574.45,
+            width: 63.84,
+            height: 9.0,
+            font_size: 9.0,
+            baseline_y: 574.45,
+            ..plain_segment("")
+        };
+        let vertical = SegmentData {
+            text: "本中".to_string(),
+            x: 452.29,
+            y: 571.04,
+            width: 6.95,
+            height: 6.95,
+            font_size: 6.95,
+            baseline_y: 571.04,
+            vertical_writing: true,
+            ..plain_segment("")
+        };
+        assert!(
+            annotated_segments_need_space(
+                &horizontal,
+                "layer",
+                &vertical,
+                "本中",
+                &[],
+                false,
+                SegmentRelation::LineBreak,
+            ),
+            "a vertical-writing label is not a script of the horizontal line beside it"
+        );
     }
 
     #[test]
@@ -4562,6 +5106,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         }];
         let word_count = PdfParagraph::compute_word_count("", &lines);
         PdfParagraph {
@@ -5600,6 +6145,7 @@ mod tests {
             &Default::default(),
             false,
             &[],
+            &[],
         );
         assert_eq!(
             page_element_labels(&document).len(),
@@ -5621,6 +6167,7 @@ mod tests {
                 &Default::default(),
                 false,
                 &[],
+                &[],
             );
             assert_eq!(page_element_labels(&document), ["<table>"], "flags {closed_box:?}");
         }
@@ -5638,6 +6185,7 @@ mod tests {
             &[],
             &Default::default(),
             false,
+            &[],
             &[],
         );
         assert_eq!(page_element_labels(&document), ["<table>"]);
@@ -5667,6 +6215,7 @@ mod tests {
                 &[],
                 &Default::default(),
                 false,
+                &[],
                 &[],
             );
             page_element_labels(&document) == ["<table>"]
@@ -5707,6 +6256,7 @@ mod tests {
                 &[],
                 &Default::default(),
                 false,
+                &[],
                 &[],
             );
             assert_eq!(page_element_labels(&document), ["<table>"], "{name}");
@@ -6120,7 +6670,7 @@ mod tests {
             source_path: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
             image_kind: None,
             kind_confidence: None,
         }];
@@ -6169,7 +6719,7 @@ mod tests {
             source_path: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
             image_kind: None,
             kind_confidence: None,
         }
@@ -6481,6 +7031,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: true,
             is_monospace: false,
+            end: Default::default(),
         }];
         let word_count = PdfParagraph::compute_word_count("", &lines);
         let paragraph = PdfParagraph {
@@ -6558,6 +7109,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         }];
         let mut paragraph = make_paragraph("", None);
         paragraph.lines = lines;
@@ -6591,6 +7143,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
 
         let lines = vec![line];
@@ -6680,6 +7233,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
 
         let lines = vec![line];
@@ -6742,6 +7296,7 @@ mod tests {
             .map(|(i, word)| PdfLine {
                 native_scripts: Vec::new(),
                 segments: vec![SegmentData {
+                    vertical_writing: false,
                     text: word.to_string(),
                     x: i as f32 * 50.0,
                     y: 700.0,
@@ -6764,6 +7319,7 @@ mod tests {
                 dominant_font_size: 24.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             })
             .collect::<Vec<_>>();
         let word_count = PdfParagraph::compute_word_count(text, &lines);
@@ -6875,6 +7431,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![line];
@@ -6899,6 +7456,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![line];
@@ -6929,6 +7487,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             };
             let second = PdfLine {
                 native_scripts: Vec::new(),
@@ -6940,6 +7499,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             };
             let mut para = make_paragraph("", None);
             para.lines = vec![first, second];
@@ -6963,6 +7523,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let second = PdfLine {
             native_scripts: Vec::new(),
@@ -6974,6 +7535,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![first, second];
@@ -7026,6 +7588,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         }
     }
 
@@ -7075,6 +7638,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         }
     }
 
@@ -7134,6 +7698,79 @@ mod tests {
                 .any(|element| element.text.contains("specifiedcontrol")),
             "the cross-column weld must be gone"
         );
+    }
+
+    /// A Course in Machine Learning, page 83: a line of the side column follows the hyphen.
+    #[test]
+    fn a_hyphen_does_not_join_a_line_of_the_other_column() {
+        let single =
+            |text: &str, x: f32, baseline: f32| column_line(vec![column_segment(text, x, 200.0, baseline)], baseline);
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("these problems is as (undi-", 50.0, 660.0),
+            single("time. Cast the following", 280.0, 660.2),
+        ])]);
+        assert!(!words.iter().any(|word| word.contains("unditime")), "{words:?}");
+        // The lines of the two columns can stand a few points apart.
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("the cleft are summa-", 50.0, 660.0),
+            single("they are technical", 280.0, 656.0),
+        ])]);
+        assert!(!words.iter().any(|word| word.contains("summathey")), "{words:?}");
+        // arXiv 2311.15453, page 4: the caption to the left is five points lower.
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("that these profiles are associ-", 315.0, 400.1),
+            single("step restoration. Orange line", 54.0, 395.1),
+        ])]);
+        assert!(!words.iter().any(|word| word.contains("associstep")), "{words:?}");
+        // At the head of the column to the right the word goes on.
+        let words = paragraph_words(vec![paragraph_from_lines([
+            single("the cleft are summa-", 50.0, 100.0),
+            single("rized to one pulse", 280.0, 700.0),
+        ])]);
+        assert!(words.contains(&"summarized".to_owned()), "{words:?}");
+    }
+
+    /// A Course in Machine Learning, page 117: a bold letter before the tail makes the tail a run of its own.
+    #[test]
+    fn a_hyphen_joins_the_line_below_a_tail_that_follows_a_run_of_another_style() {
+        let words = paragraph_words(vec![paragraph_from_lines([
+            column_line(vec![column_segment("cor-", 356.1, 16.9, 500.0)], 500.0),
+            column_line(
+                vec![column_segment(
+                    "responding to the first layer weights and a vector of weights",
+                    72.0,
+                    267.1,
+                    486.1,
+                )],
+                486.1,
+            ),
+        ])]);
+        assert_eq!(words.first().map(String::as_str), Some("corresponding"), "{words:?}");
+    }
+
+    /// IRS Publication 590-B, page 29: the line starts with a run of its own before this tail.
+    #[test]
+    fn a_hyphen_joins_a_short_last_line_left_of_the_tail_it_follows() {
+        let words = paragraph_words(vec![paragraph_from_lines([
+            column_line(
+                vec![column_segment("the following distribu-", 96.0, 200.0, 660.0)],
+                660.0,
+            ),
+            column_line(vec![column_segment("tions:", 42.0, 24.0, 648.5)], 648.5),
+        ])]);
+        assert_eq!(words.last().map(String::as_str), Some("distributions:"), "{words:?}");
+
+        // A wide space in justified text, with a short last line, is no gutter.
+        let first = column_line(
+            vec![
+                column_segment("the words of this line stand", 50.0, 180.0, 660.0),
+                column_segment("apart, undi-", 242.0, 60.0, 660.0),
+            ],
+            660.0,
+        );
+        let last = column_line(vec![column_segment("rected.", 50.0, 40.0, 646.0)], 646.0);
+        let words = paragraph_words(vec![paragraph_from_lines([first, last])]);
+        assert_eq!(words.last().map(String::as_str), Some("undirected."), "{words:?}");
     }
 
     #[test]
@@ -7538,6 +8175,7 @@ mod tests {
             dominant_font_size: 10.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let mut first = single_segment_line("Earlier line", 700.0);
         first.segments[0].width = 150.0;
@@ -7626,6 +8264,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             };
             let second = PdfLine {
                 native_scripts: Vec::new(),
@@ -7637,6 +8276,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             };
             let mut para = make_paragraph("", None);
             para.lines = vec![first, second];
@@ -7675,6 +8315,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             };
             let second = PdfLine {
                 native_scripts: Vec::new(),
@@ -7686,6 +8327,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             };
             let mut para = make_paragraph("", None);
             para.lines = vec![first, second];
@@ -7714,6 +8356,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![line];
@@ -7744,6 +8387,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let line2 = PdfLine {
             native_scripts: Vec::new(),
@@ -7755,6 +8399,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![line1, line2];
@@ -7775,6 +8420,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![line];
@@ -7834,6 +8480,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let second = PdfLine {
             native_scripts: Vec::new(),
@@ -7845,6 +8492,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: true,
             is_monospace: false,
+            end: Default::default(),
         };
         assert_eq!(
             join_line_texts_plain(&[first, second], &Default::default()),
@@ -7867,6 +8515,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: bold,
             is_monospace: false,
+            end: Default::default(),
         }
     }
 
@@ -7969,6 +8618,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: true,
                 is_monospace: false,
+                end: Default::default(),
             };
             let second = PdfLine {
                 native_scripts: Vec::new(),
@@ -7980,6 +8630,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             };
             let mut para = make_paragraph("", None);
             para.lines = vec![first, second];
@@ -8012,6 +8663,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             };
             let mut para = make_paragraph("", None);
             para.lines = vec![wrapped_line(trailing, 700.0), wrapped_line(leading, 686.0)];
@@ -8245,6 +8897,65 @@ mod tests {
         assert_eq!(table.page_number, 3, "the caller's table keeps its number");
     }
 
+    #[test]
+    fn should_keep_a_paragraph_whose_value_signs_the_table_lacks() {
+        for (paragraph_text, cells, suppressed) in [
+            ("> 2.45 8.71", &["2.45", "8.71"][..], false),
+            ("+2.45 8.71", &["2.45", "8.71"][..], false),
+            ("~ 2.45 8.71", &["2.45", "8.71"][..], false),
+            ("\u{2212}2.45 8.71", &["2.45", "8.71"][..], false),
+            ("> 2.45 8.71", &[">", "2.45", "8.71"][..], true),
+            ("\u{2212}2.45 8.71", &["-2.45", "8.71"][..], true),
+            ("- 2.45 8.71", &["2.45", "8.71"][..], true),
+            (">2.45 8.71", &["<2.45", "8.71"][..], false),
+            ("+2.45 8.71", &["-2.45", "8.71"][..], false),
+            ("-2.45 8.71", &["<2.45", "8.71"][..], false),
+        ] {
+            let table = cells_table(&[cells]);
+            let paragraph = make_paragraph_in_box(paragraph_text, 760.0, 40.0, 560.0);
+            let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+            let labels = page_element_labels(&document);
+            assert_eq!(labels.contains(&paragraph_text), !suppressed, "{labels:?}");
+            assert!(labels.contains(&"<table>"), "{labels:?}");
+        }
+    }
+
+    /// A recognizer reads one printed minus as `~` in the page text and `-` in the cell. The number
+    /// is signed in both, so the row is not printed again. A number the table holds unsigned keeps
+    /// the text.
+    #[test]
+    fn should_suppress_a_paragraph_that_misreads_the_sign_of_a_number_the_table_signs() {
+        for (paragraph_text, cells, suppressed) in [
+            (
+                "Offsetting receipts ~40,467",
+                &["Offsetting receipts", "-40,467"][..],
+                true,
+            ),
+            (
+                "Offsetting receipts -$40,467",
+                &["Offsetting receipts", "~40,467"][..],
+                true,
+            ),
+            (
+                "Offsetting receipts ~40,467",
+                &["Offsetting receipts", "40,467"][..],
+                false,
+            ),
+            ("~40,467 -12,000", &["-40,467", "12,000"][..], false),
+            ("-27,259 | -29,037", &["-27,259 |-29,037"][..], true),
+            ("1,568 = -2,438", &["1,568 =-2,438"][..], true),
+            ("-27,259 | -29,037", &["-27,259 |29,037"][..], false),
+            ("3 -4", &["3-4"][..], false),
+        ] {
+            let table = cells_table(&[cells]);
+            let paragraph = make_paragraph_in_box(paragraph_text, 760.0, 40.0, 560.0);
+            let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+            let labels = page_element_labels(&document);
+            assert_eq!(labels.contains(&paragraph_text), !suppressed, "{labels:?}");
+            assert!(labels.contains(&"<table>"), "{labels:?}");
+        }
+    }
+
     fn cells_table(rows: &[&[&str]]) -> crate::types::Table {
         let mut table = make_table_in_box("| placeholder |", 40.0, 560.0, 800.0);
         table.cells = rows
@@ -8272,6 +8983,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         }
     }
 
@@ -8403,16 +9115,100 @@ mod tests {
 
     #[test]
     fn a_line_with_no_token_is_carried_by_a_table_with_no_rows() {
-        assert!(line_is_carried_by_rows("-- ..", &[]));
-        assert!(!line_is_carried_by_rows("Alpha", &[]));
+        assert!(line_is_carried_by_rows("-- ..", &[], &[], &[]));
+        assert!(!line_is_carried_by_rows("Alpha", &[], &[], &[]));
     }
 
     #[test]
     fn a_line_is_carried_as_whole_rows_read_across_only_when_it_holds_no_other_word() {
         let rows = rows_of(&[&["a1", "b1"], &["c1", "d1"]]);
 
-        assert!(line_is_carried_by_rows("a1 b1 c1 d1", &rows));
-        assert!(!line_is_carried_by_rows("a1 b1 c1 d1 e1", &rows));
+        assert!(line_is_carried_by_rows("a1 b1 c1 d1", &rows, &[], &[]));
+        assert!(!line_is_carried_by_rows("a1 b1 c1 d1 e1", &rows, &[], &[]));
+    }
+
+    #[test]
+    fn a_line_that_takes_only_part_of_a_cell_is_not_carried_by_the_row() {
+        let row = token_counts(["TOTAL", "NON", "GOODS"]);
+        let cells = vec![vec![token_counts(["TOTAL"]), token_counts(["NON", "GOODS"])]];
+        assert!(!line_is_carried_by_rows(
+            "TOTAL GooDS",
+            std::slice::from_ref(&row),
+            &cells,
+            &[]
+        ));
+        assert!(line_is_carried_by_rows("TOTAL NON GOODS", &[row], &cells, &[]));
+    }
+
+    #[test]
+    fn a_wrapped_line_that_is_a_contiguous_part_of_one_cell_is_carried() {
+        let row = token_counts(["The", "bus", "stops", "in", "front", "of", "the", "Ecole", "du", "nord"]);
+        let cells = vec![vec![row.clone()]];
+        let tokens = vec![vec![vec![
+            "the".to_string(),
+            "bus".to_string(),
+            "stops".to_string(),
+            "in".to_string(),
+            "front".to_string(),
+            "of".to_string(),
+            "the".to_string(),
+            "ecole".to_string(),
+            "du".to_string(),
+            "nord".to_string(),
+        ]]];
+        assert!(line_is_carried_by_rows("Ecole du nord", &[row], &cells, &tokens));
+    }
+
+    #[test]
+    fn a_turned_label_whose_words_stand_in_one_cell_is_not_carried_by_the_row() {
+        let row = token_counts(["Early crew total"]);
+        let cells = vec![vec![token_counts(["Early crew total"])]];
+        let tokens = vec![vec![vec!["early".to_string(), "crew".to_string(), "total".to_string()]]];
+        assert!(line_is_carried_by_rows(
+            "Early crew",
+            std::slice::from_ref(&row),
+            &cells,
+            &tokens
+        ));
+        assert!(!line_is_carried_by_rows_oriented(
+            "Early crew",
+            &[row],
+            &cells,
+            &tokens,
+            false,
+            false
+        ));
+    }
+
+    /// A line the table splits across two cells is carried when its words run in order through
+    /// contiguous slices of both cells, while a line taking only part of one cell is not.
+    #[test]
+    fn a_line_split_across_two_cells_is_carried_but_a_partial_cell_is_not() {
+        let cells = vec![vec![
+            token_counts(["for the byte xy (in"]),
+            token_counts(["y"]),
+            token_counts(["hexadecimal format)"]),
+        ]];
+        let row = token_counts(["for the byte xy (in", "y", "hexadecimal format)"]);
+        let tokens = vec![vec![
+            vec![
+                "for".to_string(),
+                "the".to_string(),
+                "byte".to_string(),
+                "xy".to_string(),
+                "in".to_string(),
+            ],
+            vec!["y".to_string()],
+            vec!["hexadecimal".to_string(), "format".to_string()],
+        ]];
+        assert!(line_is_carried_by_rows(
+            "(in hexadecimal format)",
+            std::slice::from_ref(&row),
+            &cells,
+            &tokens
+        ));
+        let single = vec![vec![vec!["hexadecimal".to_string(), "format".to_string()]]];
+        assert!(!line_is_carried_by_rows("hexadecimal", &[row], &cells, &single));
     }
 
     /// Text-only match is not sufficient: a paragraph carrying the same words as a table but
@@ -9102,4 +9898,311 @@ fn native_volume_limit_counts_only_matching_witness_offsets() {
     assert_eq!(text, r"V is a label. ${\mathcal{V}}(\psi_m)\rightarrow +\infty$.");
     assert_eq!(annotations.len(), 1);
     assert_eq!(annotations[0].kind.math_display(), Some(false));
+}
+
+#[cfg(test)]
+mod hard_end_join_tests {
+    use super::*;
+    use crate::pdf::hierarchy::SegmentData;
+
+    fn segment(text: &str, baseline_y: f32) -> SegmentData {
+        SegmentData {
+            vertical_writing: false,
+            text: text.to_string(),
+            x: 40.0,
+            y: baseline_y,
+            width: 5.0 * text.chars().count() as f32,
+            height: 12.0,
+            font_size: 12.0,
+            is_bold: false,
+            is_italic: false,
+            is_monospace: false,
+            baseline_y,
+            rotation_degrees: 0.0,
+            assigned_role: None,
+            ocr_heading_spans: None,
+            heading_text: None,
+            ink_extent: None,
+            inferred_space_offsets: Vec::new(),
+            text_style: None,
+        }
+    }
+
+    /// A paragraph of one segment per line, each line `(text, ends hard)`, 20 units apart going down.
+    fn paragraph(lines: &[(&str, bool)]) -> PdfParagraph {
+        let lines: Vec<PdfLine> = lines
+            .iter()
+            .enumerate()
+            .map(|(index, (text, hard_end))| {
+                let baseline_y = 700.0 - 20.0 * index as f32;
+                PdfLine {
+                    native_scripts: Vec::new(),
+                    segments: vec![segment(text, baseline_y)],
+                    baseline_y: Some(baseline_y),
+                    dominant_font_size: 12.0,
+                    is_bold: false,
+                    is_monospace: false,
+                    end: if *hard_end { LineEnd::Hard } else { LineEnd::Wrap },
+                }
+            })
+            .collect();
+        let word_count = PdfParagraph::compute_word_count("", &lines);
+        PdfParagraph {
+            text: String::new(),
+            lines,
+            dominant_font_size: 12.0,
+            heading_level: None,
+            is_bold: false,
+            is_list_item: false,
+            is_code_block: false,
+            is_formula: false,
+            is_page_furniture: false,
+            layout_class: None,
+            layout_region_path: None,
+            ocr_source_spans: Vec::new(),
+            caption_for: None,
+            block_bbox: Some((40.0, 600.0, 560.0, 712.0)),
+            word_count,
+        }
+    }
+
+    fn assemble(paragraph: PdfParagraph, inline_math: bool) -> InternalDocument {
+        assemble_internal_document_with_inline_math(
+            vec![vec![paragraph]],
+            &[],
+            &[],
+            None,
+            &[],
+            &Default::default(),
+            inline_math,
+            &[],
+            &[],
+        )
+    }
+
+    fn texts(document: &InternalDocument) -> Vec<&str> {
+        document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .map(|element| element.text.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn line_join_prints_a_break_where_it_prints_a_space() {
+        let document = assemble(paragraph(&[("Alpha one.", true), ("Bravo two.", false)]), false);
+        assert_eq!(texts(&document), ["Alpha one.", "Bravo two."]);
+    }
+
+    #[test]
+    fn line_join_prints_no_break_where_it_prints_no_space() {
+        let document = assemble(paragraph(&[("日本語の", true), ("文章です。", false)]), false);
+        assert_eq!(texts(&document), ["日本語の文章です。"]);
+    }
+
+    #[test]
+    fn line_join_keeps_a_math_span_whole_across_a_hard_end() {
+        let document = assemble(paragraph(&[("so a = b + c", true), ("= d + e holds.", false)]), true);
+        let elements = texts(&document);
+        assert_eq!(elements.len(), 1, "{elements:?}");
+        assert!(elements[0].contains("$a = b + c = d + e$"), "{elements:?}");
+    }
+
+    #[test]
+    fn line_join_marks_the_math_span_inside_the_part_that_holds_it() {
+        let document = assemble(paragraph(&[("Alpha one.", true), ("so a = b + c holds.", false)]), true);
+        let elements = texts(&document);
+        assert_eq!(elements.len(), 2, "{elements:?}");
+        assert_eq!(elements[0], "Alpha one.");
+        assert!(elements[1].contains("$a = b + c$"), "{elements:?}");
+    }
+
+    #[test]
+    fn line_join_prints_no_part_without_a_letter_or_digit() {
+        let trailing = assemble(paragraph(&[("Alpha one.", true), ("____", false)]), false);
+        assert_eq!(texts(&trailing), ["Alpha one. ____"]);
+        let leading = assemble(paragraph(&[("____", true), ("Alpha one.", false)]), false);
+        assert_eq!(texts(&leading), ["____ Alpha one."]);
+    }
+
+    #[test]
+    fn split_paragraph_keeps_the_words_of_the_unsplit_text() {
+        let lines = [("Alpha one.", true), ("Bravo two.", true), ("Charlie three.", false)];
+        let unsplit: Vec<(&str, bool)> = lines.iter().map(|&(text, _)| (text, false)).collect();
+        let joined = assemble(paragraph(&unsplit), false);
+        let split = assemble(paragraph(&lines), false);
+        assert_eq!(texts(&joined).len(), 1);
+        assert_eq!(texts(&split).len(), 3);
+        let words = |document: &InternalDocument| -> Vec<String> {
+            texts(document)
+                .iter()
+                .flat_map(|text| text.split_whitespace().map(str::to_owned))
+                .collect()
+        };
+        assert_eq!(words(&split), words(&joined));
+    }
+
+    #[test]
+    fn split_paragraph_gives_each_part_the_box_of_its_own_lines() {
+        let document = assemble(paragraph(&[("Alpha one.", true), ("Bravo two.", false)]), false);
+        let boxes: Vec<&BoundingBox> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .filter_map(|element| element.bbox.as_ref())
+            .collect();
+        assert_eq!(boxes.len(), 2);
+        assert!(boxes[0].y0 > boxes[1].y1, "{boxes:?}");
+    }
+
+    fn bounding_boxes(document: &InternalDocument) -> Vec<Option<BoundingBox>> {
+        document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .map(|element| element.bbox)
+            .collect()
+    }
+
+    fn paragraph_elements(document: &InternalDocument) -> Vec<&crate::types::internal::InternalElement> {
+        document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .collect()
+    }
+
+    #[test]
+    fn split_paragraph_has_no_box_where_the_paragraph_has_none() {
+        let mut unboxed = paragraph(&[("Alpha one.", true), ("Bravo two.", false)]);
+        unboxed.block_bbox = None;
+        let document = assemble(unboxed, false);
+        assert_eq!(bounding_boxes(&document), [None, None]);
+    }
+
+    #[test]
+    fn split_paragraph_boxes_each_part_by_its_own_lines() {
+        let document = assemble(
+            paragraph(&[("Alpha one.", true), ("Bravo two.", true), ("Charlie three.", false)]),
+            false,
+        );
+        let boxes = bounding_boxes(&document);
+        assert_eq!(boxes.len(), 3);
+        let boxes: Vec<BoundingBox> = boxes
+            .into_iter()
+            .map(|bbox| bbox.expect("each part has a box"))
+            .collect();
+        assert!(boxes[0].y0 > boxes[1].y1, "{boxes:?}");
+        assert!(boxes[1].y0 > boxes[2].y1, "{boxes:?}");
+        assert!(boxes[0].y1 - boxes[0].y0 < 20.0, "{boxes:?}");
+    }
+
+    #[test]
+    fn split_paragraph_keeps_the_box_of_the_paragraph_when_no_part_is_cut() {
+        let whole = assemble(paragraph(&[("Alpha one.", false), ("____", false)]), false);
+        let held = assemble(paragraph(&[("Alpha one.", true), ("____", false)]), false);
+        assert_eq!(paragraph_elements(&held).len(), 1);
+        assert_eq!(bounding_boxes(&held), bounding_boxes(&whole));
+    }
+
+    #[test]
+    fn split_paragraph_stamps_the_font_size_on_every_part() {
+        let document = assemble(
+            paragraph(&[("Alpha one.", true), ("Bravo two.", true), ("Charlie three.", false)]),
+            false,
+        );
+        let sizes: Vec<Option<f32>> = paragraph_elements(&document)
+            .iter()
+            .map(|element| element.measured_font_size())
+            .collect();
+        assert_eq!(sizes, [Some(12.0), Some(12.0), Some(12.0)]);
+    }
+
+    #[test]
+    fn split_paragraph_gives_each_part_the_annotations_that_fall_in_it() {
+        let mut bold = paragraph(&[("Alpha one.", true), ("Bravo two.", false)]);
+        for line in &mut bold.lines {
+            line.is_bold = true;
+            for segment in &mut line.segments {
+                segment.is_bold = true;
+            }
+        }
+        let document = assemble(bold, false);
+        let markdown = crate::rendering::render_markdown(&document);
+        assert_eq!(markdown.trim_end(), "**Alpha one.**\n\n**Bravo two.**");
+        let parts = paragraph_elements(&document);
+        assert_eq!(parts.len(), 2);
+        for part in parts {
+            let ranges: Vec<(u32, u32)> = part
+                .annotations
+                .iter()
+                .filter(|annotation| annotation.kind == AnnotationKind::Bold)
+                .map(|annotation| (annotation.start, annotation.end))
+                .collect();
+            assert_eq!(ranges, [(0, part.text.len() as u32)], "{:?}", part.text);
+        }
+    }
+
+    #[test]
+    fn split_paragraph_starts_an_annotation_where_its_text_starts_in_the_part() {
+        let mut mixed = paragraph(&[("Alpha one.", true), ("Bravo charlie", false)]);
+        let mut bold = segment("two.", 680.0);
+        bold.x = 110.0;
+        bold.is_bold = true;
+        mixed.lines[1].segments.push(bold);
+        let document = assemble(mixed, false);
+        assert_eq!(texts(&document), ["Alpha one.", "Bravo charlie two."]);
+        let ranges: Vec<Vec<(u32, u32)>> = paragraph_elements(&document)
+            .iter()
+            .map(|part| {
+                part.annotations
+                    .iter()
+                    .filter(|annotation| annotation.kind == AnnotationKind::Bold)
+                    .map(|annotation| (annotation.start, annotation.end))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(ranges, [vec![], vec![(14, 18)]]);
+    }
+
+    #[test]
+    fn split_paragraph_stays_whole_when_the_text_holds_a_math_sentinel() {
+        let text = format!("Alpha {}x{} one.", '\u{FDD0}', '\u{FDD1}');
+        let document = assemble(paragraph(&[(text.as_str(), true), ("Bravo two.", false)]), false);
+        assert_eq!(paragraph_elements(&document).len(), 1);
+    }
+
+    #[test]
+    fn split_paragraph_ignores_inline_math_in_a_typewriter_paragraph() {
+        let mut typed = paragraph(&[("so a = b + c", true), ("= d + e holds.", false)]);
+        for line in &mut typed.lines {
+            line.is_monospace = true;
+            for segment in &mut line.segments {
+                segment.is_monospace = true;
+            }
+        }
+        let document = assemble(typed, true);
+        let elements = texts(&document);
+        assert_eq!(elements.len(), 2, "{elements:?}");
+        assert!(elements.iter().all(|text| !text.contains('$')), "{elements:?}");
+    }
+
+    #[test]
+    fn split_paragraph_reads_no_inline_math_in_text_that_holds_a_dollar_sign() {
+        let document = assemble(
+            paragraph(&[("cost $5 so a = b + c", true), ("= d + e holds.", false)]),
+            true,
+        );
+        assert_eq!(texts(&document).len(), 2);
+    }
+
+    #[test]
+    fn split_paragraph_cuts_where_a_math_span_ends_with_the_line() {
+        let document = assemble(paragraph(&[("so a = b + c", true), ("holds here.", false)]), true);
+        let elements = texts(&document);
+        assert_eq!(elements.len(), 2, "{elements:?}");
+        assert!(elements[0].ends_with("$a = b + c$"), "{elements:?}");
+        assert_eq!(elements[1], "holds here.");
+    }
 }

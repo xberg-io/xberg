@@ -1,6 +1,6 @@
 use std::{cell::Cell, cmp::Ordering};
 
-use super::*;
+use super::{super::Characters, *};
 
 thread_local! {
     static LEVEL_COMPARISONS: Cell<usize> = const { Cell::new(0) };
@@ -257,4 +257,139 @@ fn a_longer_prefix_can_fit_after_an_oversized_first_char() {
     });
 
     assert_eq!(splitter.chunks("abcdef").next(), Some("ab"));
+}
+
+struct CountingBytes(Cell<usize>);
+
+impl ChunkSizer for CountingBytes {
+    fn size(&self, chunk: &str) -> usize {
+        self.0.set(self.0.get() + chunk.len());
+        chunk.chars().count()
+    }
+}
+
+fn counting_config(sizer: &CountingBytes) -> ChunkConfig<&CountingBytes> {
+    ChunkConfig {
+        capacity: 64.into(),
+        overlap: 0,
+        sizer,
+        trim: true,
+    }
+}
+
+#[test]
+fn distant_paragraph_break_is_not_sized_for_every_chunk() {
+    let text = "word\n".repeat(20_000) + "\nend";
+    let sizer = CountingBytes(Cell::new(0));
+
+    let splitter = TextSplitter::new(counting_config(&sizer));
+    let chunks = splitter.chunks(&text).collect::<Vec<_>>();
+
+    // Thirteen "word" lines are exactly 64 chars once the trailing newline is trimmed.
+    let full = ["word"; 13].join("\n");
+    let mut expected = vec![full.as_str(); 20_000 / 13];
+    let last = ["word"; 20_000 % 13].join("\n") + "\n\nend";
+    expected.push(&last);
+    assert_eq!(chunks, expected);
+    let sized = sizer.0.get();
+    assert!(sized < 50 * text.len(), "sized {sized} bytes of {}", text.len());
+}
+
+#[test]
+fn distant_markdown_heading_is_not_sized_for_every_chunk() {
+    let text = "word word.\n\n".repeat(5_000) + "# Title\n\nend";
+    let sizer = CountingBytes(Cell::new(0));
+
+    let splitter = MarkdownSplitter::new(counting_config(&sizer));
+    let chunks = splitter.chunks(&text).collect::<Vec<_>>();
+
+    // Five paragraphs are 58 chars; a sixth would make 70.
+    let full = ["word word."; 5].join("\n\n");
+    let mut expected = vec![full.as_str(); 5_000 / 5];
+    expected.push("# Title\n\nend");
+    assert_eq!(chunks, expected);
+    let sized = sizer.0.get();
+    assert!(sized < 50 * text.len(), "sized {sized} bytes of {}", text.len());
+}
+
+struct Words;
+
+impl ChunkSizer for Words {
+    fn size(&self, chunk: &str) -> usize {
+        chunk.split_whitespace().count()
+    }
+}
+
+#[test]
+fn a_probed_prefix_within_capacity_does_not_accept_the_whole_section() {
+    // The first probe, past 32 bytes, holds two long words; the whole section holds twelve.
+    let line = "x".repeat(20);
+    let text = [line.as_str(); 12].join("\n") + "\n\nend";
+    let config = ChunkConfig {
+        capacity: 4.into(),
+        overlap: 0,
+        sizer: Words,
+        trim: true,
+    };
+
+    let chunks = TextSplitter::new(config).chunks(&text).collect::<Vec<_>>();
+
+    let full = [line.as_str(); 4].join("\n");
+    assert_eq!(chunks, [full.as_str(), full.as_str(), full.as_str(), "end"]);
+}
+
+#[test]
+fn should_keep_the_mark_of_a_list_item_with_its_text() {
+    let item = "**Compass**: this entry explains the compass in a few words.";
+    for (mark, gap) in ["-", "*", "2.", "3)"].into_iter().cartesian_product([" ", " \n\n"]) {
+        let text = format!("The harbour is old.\n\n{mark}{gap}{item}");
+        for capacity in 20..=text.len() {
+            let config = ChunkConfig {
+                capacity: capacity.into(),
+                overlap: 0,
+                sizer: Characters,
+                trim: true,
+            };
+            let chunks: Vec<_> = MarkdownSplitter::new(config).chunks(&text).collect();
+            assert!(
+                chunks
+                    .iter()
+                    .all(|chunk| !chunk.trim_end().ends_with(&format!("\n{mark}"))),
+                "{capacity}: {chunks:?}"
+            );
+            let joined: String = chunks.concat().split_whitespace().collect();
+            assert_eq!(joined, text.split_whitespace().collect::<String>(), "{capacity}");
+        }
+    }
+}
+
+#[test]
+fn should_keep_the_opening_mark_of_a_line_with_the_line() {
+    for (mark, line) in [
+        ("##", "## The compass of the harbour"),
+        ("{", "  {\"id\": 17, \"label\": \"the compass of the harbour\"},"),
+    ] {
+        let text = format!("The harbour is old.\n\n{line}\n");
+        for capacity in 20..=text.len() {
+            let chunks: Vec<_> = MarkdownSplitter::new(capacity).chunks(&text).collect();
+            assert!(
+                chunks
+                    .iter()
+                    .all(|chunk| chunk.lines().last().is_none_or(|last| last.trim() != mark)),
+                "{capacity}: {chunks:?}"
+            );
+            let joined: String = chunks.concat().split_whitespace().collect();
+            assert_eq!(joined, text.split_whitespace().collect::<String>(), "{capacity}");
+        }
+    }
+}
+
+#[test]
+fn should_keep_a_closing_code_fence_with_its_code() {
+    let text = "Some prose here.\n\n```\ncode\n```\n\nMore prose follows here.";
+    let chunks: Vec<_> = MarkdownSplitter::new(40).chunks(text).collect();
+    assert_eq!(
+        chunks,
+        ["Some prose here.\n\n```\ncode\n```", "More prose follows here."]
+    );
 }

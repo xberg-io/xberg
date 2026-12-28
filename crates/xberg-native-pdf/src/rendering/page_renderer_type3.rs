@@ -211,7 +211,17 @@ impl PageRenderer {
         if self.type3_depth >= MAX_TYPE3_DEPTH {
             return Ok(());
         }
-        let operators = match parse_content_stream(data) {
+        if self.type3_glyphs_left == 0 {
+            if !std::mem::replace(&mut self.type3_limit_reported, true) {
+                crate::diagnostics::diag_warn!(
+                    operation = "render_glyph",
+                    "Type 3 glyph limit of {MAX_TYPE3_GLYPHS_PER_PAGE} reached; later glyphs are not drawn"
+                );
+            }
+            return Ok(());
+        }
+        self.type3_glyphs_left -= 1;
+        let operators = match parse_content_stream_for(data, doc.limits()) {
             Ok(ops) => ops,
             Err(_) => return Ok(()), // malformed glyph — skip, width already applied ~keep
         };

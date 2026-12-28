@@ -69,46 +69,14 @@ impl EncryptionHandler {
             "PDF is encrypted"
         );
 
-        // FIPS / sovereign-compliance gate. PDF Standard Security
-        // R≤4 (ISO 32000-1 §7.6.3) hard-requires MD5 + RC4 (R=2/3)
-        // or MD5 + AES-128 (R=4) — MD5 is forbidden under FIPS
-        // 140-3 regardless of which symmetric cipher follows. This is
-        // a provider-level check, not a compile-time one: the default
-        // 'rust-crypto' provider always allows legacy algorithms, but
-        // a FIPS-validated CryptoProvider installed via
-        // `crate::crypto::set_provider` can reject them, and we reject
-        // early here so callers get a clear error rather than a panic
-        // deep inside the cipher path. Issue #236. ~keep
+        // R≤4 (ISO 32000-1 §7.6.3) requires MD5, so reject a provider that refuses legacy
+        // algorithms here rather than deep inside the cipher path. ~keep
         if !crate::crypto::active().is_legacy_allowed() && dict.revision <= 4 {
             return Err(Error::InvalidPdf(format!(
                 "active CryptoProvider '{}' rejects PDF Standard Security R={} \
                  (R≤4 requires MD5; FIPS 140-3 forbids MD5). \
-                 Re-encrypt the document at R=6 (AES-256), or do not install \
-                 a legacy-rejecting CryptoProvider at process startup if \
-                 opening R≤4 documents is required.",
+                 Re-encrypt the document at R=6 (AES-256).",
                 crate::crypto::active().name(),
-                dict.revision
-            )));
-        }
-
-        // Runtime crypto-governance policy (#230). Orthogonal to the
-        // provider: under the default `compat` policy this is a no-op
-        // (byte-stable); a `strict`/`fips-strict` policy can forbid
-        // reading legacy R≤4 (which fundamentally needs the MD5 KDF,
-        // ISO 32000-1 §7.6.3 Algorithm 2). ~keep
-        if dict.revision <= 4 {
-            crate::crypto::record_algorithm_use(crate::crypto::AlgorithmId::HashMd5);
-        }
-        if dict.revision <= 4
-            && !crate::crypto::active_policy()
-                .allows(crate::crypto::AlgorithmId::HashMd5, crate::crypto::AlgorithmUse::Read)
-        {
-            return Err(Error::InvalidPdf(format!(
-                "active crypto SecurityPolicy (mode={}) forbids opening PDF \
-                 Standard Security R={} (R≤4 requires MD5 key derivation, \
-                 denied for read). Set a 'compat' crypto policy to read \
-                 legacy-encrypted documents.",
-                crate::crypto::active_policy().mode().token(),
                 dict.revision
             )));
         }
@@ -137,43 +105,45 @@ impl EncryptionHandler {
     /// `Ok(true)` if authentication succeeded, `Ok(false)` if it failed,
     /// or an error if the encryption is unsupported.
     pub fn authenticate(&mut self, password: &[u8]) -> Result<bool> {
-        if let Some(key) = algorithms::authenticate_user_password(
-            password,
-            &self.dict.user_password,
-            &self.dict.owner_password,
-            self.dict.permissions,
-            &self.file_id,
-            self.dict.revision,
-            self.dict.key_length_bytes(),
-            self.dict.encrypt_metadata,
-            self.dict.user_encryption.as_deref(),
-        ) {
-            self.encryption_key = Some(key);
-            tracing::info!("authenticated with user password");
-            self.warn_on_perms_mismatch();
-            return Ok(true);
+        for key_length in self.dict.candidate_key_lengths() {
+            if let Some(key) = algorithms::authenticate_user_password(
+                password,
+                &self.dict.user_password,
+                &self.dict.owner_password,
+                self.dict.permissions,
+                &self.file_id,
+                self.dict.revision,
+                key_length,
+                self.dict.encrypt_metadata,
+                self.dict.user_encryption.as_deref(),
+            ) {
+                self.encryption_key = Some(key);
+                tracing::info!("authenticated with user password");
+                self.warn_on_perms_mismatch();
+                return Ok(true);
+            }
+
+            // Try authenticating as owner password (Algorithm 7 for R≤4, Algorithm 12 for R≥5)
+            // ~keep
+            if let Some(key) = algorithms::authenticate_owner_password(
+                password,
+                &self.dict.user_password,
+                &self.dict.owner_password,
+                self.dict.permissions,
+                &self.file_id,
+                self.dict.revision,
+                key_length,
+                self.dict.encrypt_metadata,
+                self.dict.owner_encryption.as_deref(),
+            )? {
+                self.encryption_key = Some(key);
+                tracing::info!("authenticated with owner password");
+                self.warn_on_perms_mismatch();
+                return Ok(true);
+            }
         }
 
-        // Try authenticating as owner password (Algorithm 7 for R≤4, Algorithm 12 for R≥5)
-        // ~keep
-        if let Some(key) = algorithms::authenticate_owner_password(
-            password,
-            &self.dict.user_password,
-            &self.dict.owner_password,
-            self.dict.permissions,
-            &self.file_id,
-            self.dict.revision,
-            self.dict.key_length_bytes(),
-            self.dict.encrypt_metadata,
-            self.dict.owner_encryption.as_deref(),
-        )? {
-            self.encryption_key = Some(key);
-            tracing::info!("authenticated with owner password");
-            self.warn_on_perms_mismatch();
-            return Ok(true);
-        }
-
-        tracing::warn!("password authentication failed");
+        crate::diagnostics::diag_warn!("password authentication failed");
         Ok(false)
     }
 
@@ -185,7 +155,7 @@ impl EncryptionHandler {
             return;
         };
         if !algorithms::verify_perms(key, perms, self.dict.permissions, self.dict.encrypt_metadata) {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 "encryption /Perms does not match /P or /EncryptMetadata; permissions may have been altered"
             );
         }
@@ -219,6 +189,12 @@ impl EncryptionHandler {
     /// Get the encryption algorithm.
     pub fn algorithm(&self) -> Algorithm {
         self.algorithm
+    }
+
+    /// Whether metadata streams are stored in the clear: `/EncryptMetadata false`, which ISO
+    /// 32000-1 Table 21 gives a meaning only for `/V` 4 and 5.
+    pub(crate) fn metadata_is_clear(&self) -> bool {
+        self.dict.version >= 4 && !self.dict.encrypt_metadata
     }
 
     /// Decrypt a stream using the encryption key.

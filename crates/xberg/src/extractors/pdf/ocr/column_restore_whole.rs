@@ -68,7 +68,7 @@ struct ReadLines<'a> {
 impl<'a> ReadLines<'a> {
     fn new(read: &'a ExtractedDocument, inventory: &'a Inventory<'_>) -> Option<Self> {
         let blocks = &read.ocr_internal_document.as_ref()?.elements;
-        let public = read.ocr_elements.as_deref()?;
+        let public = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
         let slots = Slots::new(read, &inventory.words)?;
         let owned = slots
             .lines

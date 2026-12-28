@@ -18,6 +18,21 @@ fn get_model_dir() -> PathBuf {
     get_workspace_root().join(".xberg/paddle-ocr")
 }
 
+/// Skip a test whose model is not downloaded. When `XBERG_REQUIRE_MODELS=1`, a
+/// missing model fails the test instead.
+fn skip_if_model_missing(model: &std::path::Path) -> bool {
+    if model.exists() {
+        return false;
+    }
+    assert!(
+        std::env::var_os("XBERG_REQUIRE_MODELS").is_none_or(|value| value != "1"),
+        "XBERG_REQUIRE_MODELS=1 but {} is unavailable",
+        model.display()
+    );
+    eprintln!("SKIP: model {} not downloaded", model.display());
+    true
+}
+
 /// Create a simple test image with black text "HELLO" on white background.
 /// This avoids needing PNG decoder features.
 fn create_test_image() -> image::RgbImage {
@@ -56,8 +71,7 @@ fn create_test_image() -> image::RgbImage {
 fn diagnostic_detection_pipeline() {
     let model_dir = get_model_dir();
 
-    if !model_dir.join("det/model.onnx").exists() {
-        eprintln!("SKIP: Models not downloaded at {:?}", model_dir);
+    if skip_if_model_missing(&model_dir.join("det/model.onnx")) {
         return;
     }
 
@@ -106,16 +120,12 @@ fn diagnostic_detection_pipeline() {
             padding, max_side, box_score, box_thresh, unclip
         );
 
-        let result = ocr_engine.detect(
-            &img,
-            *padding,
-            *max_side,
-            *box_score,
-            *box_thresh,
-            *unclip,
-            *do_angle,
-            *most_angle,
-        );
+        let mut options = xberg_paddle_ocr::DetectOptions::new(*padding, *max_side, *box_score, *box_thresh, *unclip);
+        options.do_angle = *do_angle;
+        options.most_angle = *most_angle;
+        let result = ocr_engine
+            .detect_detailed(&img, &options, &|| false)
+            .map(xberg_paddle_ocr::OcrResult::from);
 
         match &result {
             Ok(ocr_result) => {
@@ -151,8 +161,7 @@ fn diagnostic_raw_ort_inference() {
     let model_dir = get_model_dir();
     let det_model = model_dir.join("det/model.onnx");
 
-    if !det_model.exists() {
-        eprintln!("SKIP: Detection model not found at {:?}", det_model);
+    if skip_if_model_missing(&det_model) {
         return;
     }
 
@@ -221,8 +230,7 @@ fn diagnostic_crnn_model_output() {
     let model_dir = get_model_dir();
     let rec_model = model_dir.join("rec/model.onnx");
 
-    if !rec_model.exists() {
-        eprintln!("SKIP: Recognition model not found");
+    if skip_if_model_missing(&rec_model) {
         return;
     }
 

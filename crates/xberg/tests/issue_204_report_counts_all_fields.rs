@@ -38,14 +38,14 @@ fn page(content: &str) -> PageContent {
         image_preprocessing: None,
         hierarchy: None,
         is_blank: None,
-        layout_regions: None,
+        layout_regions: Vec::new(),
         speaker_notes: None,
         section_name: None,
         sheet_name: None,
         ocr_confidence: None,
         native_content: None,
         geometry: None,
-        viewports: None,
+        viewports: Vec::new(),
     }
 }
 
@@ -60,7 +60,7 @@ fn should_count_findings_from_every_field_not_only_content() {
         bounding_box: None,
         ..Default::default()
     })];
-    document.pages = Some(vec![page(&format!("Page names {SUBJECT}."))]);
+    document.pages = vec![page(&format!("Page names {SUBJECT}."))];
     document.metadata.title = Some(SUBJECT.to_string());
 
     redact_with_entities(&mut document, &RedactionConfig::default(), &[person_entity()])

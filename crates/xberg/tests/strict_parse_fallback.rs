@@ -4,7 +4,7 @@
 mod helpers;
 
 use helpers::{extract_bytes_document, extract_uri_document};
-use xberg::{ExtractionConfig, SecurityLimits, XbergError};
+use xberg::{ExtractInput, ExtractionConfig, OutputFormat, SecurityLimits, XbergError, extract};
 
 const HELM_TEMPLATE: &[u8] = b"{{- if .Values.enabled }}\napiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: {{ include \"chart.fullname\" . }}\n{{- end }}\n";
 
@@ -28,7 +28,7 @@ async fn should_fall_back_to_plain_text_for_helm_template_yaml() {
         .expect("lenient extraction must succeed");
     assert!(doc.content.contains("kind: StatefulSet"), "got: {}", doc.content);
     assert!(
-        has_fallback_warning(&doc, "application/x-yaml"),
+        has_fallback_warning(&doc, "application/yaml"),
         "{:?}",
         doc.processing_warnings
     );
@@ -43,7 +43,7 @@ async fn should_fall_back_for_yaml_read_from_a_file() {
         .await
         .expect("lenient file extraction must succeed");
     assert!(doc.content.contains("kind: StatefulSet"), "got: {}", doc.content);
-    assert!(has_fallback_warning(&doc, "application/x-yaml"));
+    assert!(has_fallback_warning(&doc, "application/yaml"));
 
     let err = extract_uri_document(&path, Some("application/x-yaml"), &strict())
         .await
@@ -125,7 +125,11 @@ mod xml {
 
     #[tokio::test]
     async fn should_fall_back_to_plain_text_for_invalid_xml() {
-        let doc = extract_bytes_document(UNTERMINATED_XML, "application/xml", &ExtractionConfig::default())
+        let plain = ExtractionConfig {
+            output_format: OutputFormat::Plain,
+            ..Default::default()
+        };
+        let doc = extract_bytes_document(UNTERMINATED_XML, "application/xml", &plain)
             .await
             .expect("lenient extraction must succeed");
         assert!(doc.content.contains("<a>text</root"), "got: {}", doc.content);
@@ -139,6 +143,33 @@ mod xml {
             .await
             .expect_err("strict extraction must fail");
         assert!(matches!(err, XbergError::Parsing { .. }), "got: {err:?}");
+    }
+
+    #[tokio::test]
+    async fn should_keep_rendered_fallback_content_within_max_content_size() {
+        for (output_format, expected, truncated) in [
+            (OutputFormat::Plain, "<root><a>text</root", false),
+            (OutputFormat::Markdown, "\\<root\\>\\<a\\>text\n", true),
+        ] {
+            let config = ExtractionConfig {
+                security_limits: Some(SecurityLimits {
+                    max_content_size: UNTERMINATED_XML.len(),
+                    ..Default::default()
+                }),
+                output_format: output_format.clone(),
+                ..Default::default()
+            };
+            let doc = extract_bytes_document(UNTERMINATED_XML, "application/xml", &config)
+                .await
+                .expect("lenient extraction must succeed");
+            assert_eq!(doc.content, expected, "{output_format:?}");
+            assert_eq!(
+                has_fallback_warning(&doc, "max_content_size"),
+                truncated,
+                "{output_format:?}: {:?}",
+                doc.processing_warnings
+            );
+        }
     }
 
     fn svg_with_long_text(len: usize) -> Vec<u8> {
@@ -200,6 +231,39 @@ async fn should_truncate_fallback_content_on_a_char_boundary_and_warn() {
         .await
         .expect("lenient extraction must succeed");
     assert!(doc.content.len() <= 101, "len {}", doc.content.len());
+    assert!(!doc.content.contains('\u{FFFD}'), "cut inside a character");
+    assert!(
+        has_fallback_warning(&doc, "max_content_size"),
+        "{:?}",
+        doc.processing_warnings
+    );
+}
+
+#[tokio::test]
+async fn a_bytes_upload_truncates_shared_fallback_content_on_a_char_boundary() {
+    let body = "é: {{ x }}\n".repeat(50);
+    assert!(body.len() > 97);
+    let config = ExtractionConfig {
+        security_limits: Some(SecurityLimits {
+            max_content_size: 97,
+            ..Default::default()
+        }),
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
+    let upload = bytes::Bytes::from(body.into_bytes());
+    let input = ExtractInput::from_bytes(upload, "application/x-yaml", None);
+    let doc = extract(input, &config)
+        .await
+        .expect("lenient extraction must succeed")
+        .results
+        .remove(0);
+    assert_eq!(
+        doc.content.len(),
+        95,
+        "the shared fallback must be truncated on a char boundary: content {:?}",
+        doc.content
+    );
     assert!(!doc.content.contains('\u{FFFD}'), "cut inside a character");
     assert!(
         has_fallback_warning(&doc, "max_content_size"),

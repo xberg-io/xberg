@@ -1,15 +1,15 @@
 //! Text repair utilities for PDF extraction.
 //!
-//! Handles three classes of text corruption common in PDFs with broken font encodings:
+//! Handles two classes of text corruption common in PDFs with broken font encodings:
 //!
-//! 1. **Ligature corruption** – contextual heuristics repair ligature glyphs
-//!    (fi, fl, ff, ffi, ffl) that map to wrong characters.
-//!
-//! 2. **Broken word spacing** – PDFs with broken CMap/ToUnicode tables may cause
+//! 1. **Broken word spacing** – PDFs with broken CMap/ToUnicode tables may cause
 //!    spaces to be inserted mid-word. Repaired by rejoining single-letter fragments.
 //!
-//! 3. **Unicode normalization** – curly quotes, fraction slash, and other PDF-specific
+//! 2. **Unicode normalization** – curly quotes, fraction slash, and other PDF-specific
 //!    Unicode characters are normalized to their ASCII equivalents.
+//!
+//! ASCII signs are never read as ligatures. A font that stores `fi` under the code of `!` or `#`
+//! cannot be told from a healthy one here, and healthy text writes `#include`, `a*b` and `说"好"`. ~keep
 
 use std::borrow::Cow;
 
@@ -54,138 +54,6 @@ fn record_replacement(
 ) {
     if enabled {
         replacements.push(TextReplacement { before, after });
-    }
-}
-
-/// Repair ligature corruption using contextual heuristics.
-///
-/// Some PDF fonts have broken ToUnicode CMaps that map ligature glyphs to
-/// ASCII characters. This function detects and repairs these patterns:
-///
-/// **f-ligatures**: `!` → fi/ff, `"` → ffi, `#` → fi/fl
-/// **t-ligature**: `*` → tt
-///
-/// All patterns are contextual: the corrupt character must appear between
-/// alphabetic characters (mid-word), where it virtually never occurs in real text.
-pub(super) fn repair_contextual_ligatures(text: &str) -> Cow<'_, str> {
-    repair_contextual_ligatures_mapped(text, false).text
-}
-
-pub(super) fn repair_contextual_ligatures_mapped(text: &str, record: bool) -> RepairedText<'_> {
-    if text.len() < 2 {
-        return RepairedText::unchanged(text);
-    }
-
-    let mut result = String::with_capacity(text.len() + 16);
-    let mut repaired = false;
-    let mut replacements = Vec::new();
-    let bytes = text.as_bytes();
-    let chars = text.chars().peekable();
-    let mut byte_idx = 0;
-    let mut prev_is_alpha = false;
-    let mut prev_is_space_or_start = true;
-
-    for ch in chars {
-        let char_len = ch.len_utf8();
-        let next_byte_idx = byte_idx + char_len;
-
-        let next_is_alpha = if next_byte_idx < bytes.len() {
-            if let Some(&next_byte) = bytes.get(next_byte_idx) {
-                (next_byte as char).is_alphabetic()
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-
-        let next_is_lower = if next_byte_idx < bytes.len() {
-            if let Some(&next_byte) = bytes.get(next_byte_idx) {
-                (next_byte as char).is_lowercase()
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-
-        let next_is_vowel = if next_byte_idx < bytes.len() {
-            if let Some(&next_byte) = bytes.get(next_byte_idx) {
-                matches!(
-                    next_byte as char,
-                    'a' | 'e' | 'i' | 'o' | 'u' | 'A' | 'E' | 'I' | 'O' | 'U'
-                )
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-
-        let output_start = result.len();
-        match ch {
-            '!' if prev_is_alpha && next_is_vowel => {
-                result.push_str("ff");
-                repaired = true;
-            }
-            '!' if prev_is_alpha && next_is_alpha => {
-                result.push_str("fi");
-                repaired = true;
-            }
-            // NOTE: deliberately NO letter+'!'+end-of-string repair. A sentence-final
-            '"' if prev_is_alpha && next_is_alpha => {
-                result.push_str("ffi");
-                repaired = true;
-            }
-            '#' if prev_is_alpha && next_is_alpha => {
-                result.push_str("fi");
-                repaired = true;
-            }
-            '#' if prev_is_space_or_start && next_is_lower => {
-                result.push_str("fi");
-                repaired = true;
-            }
-            '!' if prev_is_space_or_start && next_is_lower => {
-                result.push_str("fi");
-                repaired = true;
-            }
-            '*' if prev_is_alpha && next_is_alpha => {
-                result.push_str("tt");
-                repaired = true;
-            }
-            // NOTE: deliberately NO letter+'*'+end/non-alpha repair.
-
-            // Issue #1556 removed the ':'→"ti" and 'M'→"tti" arms: both are ordinary
-            // characters that occur constantly in healthy text (ratios, times, URLs,
-            // units like "nM"/"µM", identifiers), and corrupted arbitrary text
-            // (e.g. "aMb" -> "attib"). The evidence that justified them at
-            // introduction — a per-font broken-CMap signal from pdfium's
-            // has_unicode_map_error() — no longer exists in this codebase; pdfium was
-            // removed as a backend and that font-level detection was never ported to
-            // pdf_oxide. Re-add only alongside a real document-level evidence gate. ~keep
-            _ => result.push(ch),
-        }
-
-        if record && result[output_start..] != text[byte_idx..next_byte_idx] {
-            record_replacement(
-                &mut replacements,
-                record,
-                byte_idx..next_byte_idx,
-                output_start..result.len(),
-            );
-        }
-        prev_is_alpha = ch.is_alphabetic();
-        prev_is_space_or_start = ch.is_whitespace();
-        byte_idx = next_byte_idx;
-    }
-
-    if repaired {
-        RepairedText {
-            text: Cow::Owned(result),
-            replacements,
-        }
-    } else {
-        RepairedText::unchanged(text)
     }
 }
 
@@ -911,12 +779,93 @@ fn is_dup_punct_byte(b: u8) -> bool {
     matches!(b, b',' | b'.' | b';' | b':')
 }
 
+/// A combining mark or joiner that `char::is_alphabetic` leaves out: an accent, a virama or nukta,
+/// a tone or cantillation mark, a zero-width joiner. It belongs to the letter before it.
+fn is_word_internal_mark(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0300}'..='\u{036F}'
+            | '\u{0483}'..='\u{0489}'
+            | '\u{0591}'..='\u{05BD}'
+            | '\u{05BF}'
+            | '\u{05C1}'
+            | '\u{05C2}'
+            | '\u{05C4}'
+            | '\u{05C5}'
+            | '\u{05C7}'
+            | '\u{0610}'..='\u{061A}'
+            | '\u{064B}'..='\u{065F}'
+            | '\u{0670}'
+            | '\u{06D6}'..='\u{06DC}'
+            | '\u{06DF}'..='\u{06E4}'
+            | '\u{06E7}'
+            | '\u{06E8}'
+            | '\u{06EA}'..='\u{06ED}'
+            | '\u{093C}'
+            | '\u{094D}'
+            | '\u{0951}'..='\u{0954}'
+            | '\u{09BC}'
+            | '\u{09CD}'
+            | '\u{0A3C}'
+            | '\u{0A4D}'
+            | '\u{0ABC}'
+            | '\u{0ACD}'
+            | '\u{0B3C}'
+            | '\u{0B4D}'
+            | '\u{0BCD}'
+            | '\u{0C4D}'
+            | '\u{0CBC}'
+            | '\u{0CCD}'
+            | '\u{0D3B}'
+            | '\u{0D3C}'
+            | '\u{0D4D}'
+            | '\u{0DCA}'
+            | '\u{0E3A}'
+            | '\u{0E47}'..='\u{0E4E}'
+            | '\u{0EBA}'
+            | '\u{0EC8}'..='\u{0ECE}'
+            | '\u{0F84}'
+            | '\u{1037}'
+            | '\u{1039}'
+            | '\u{103A}'
+            | '\u{17C9}'..='\u{17D3}'
+            | '\u{17DD}'
+            | '\u{1AB0}'..='\u{1AFF}'
+            | '\u{1DC0}'..='\u{1DFF}'
+            | '\u{200C}'
+            | '\u{200D}'
+            | '\u{20D0}'..='\u{20F0}'
+            | '\u{FE20}'..='\u{FE2F}'
+    )
+}
+
+/// A letter, or what a word can end in before a break: a combining mark or an apostrophe.
+fn ends_word_fragment(c: char) -> bool {
+    c.is_alphabetic() || is_word_internal_mark(c) || matches!(c, '\'' | '\u{2019}')
+}
+
+/// Whether a U+00AD between `previous` and `next` stands for a hyphen: at the end of a word, or
+/// between characters that are not both letters.
+fn soft_hyphen_shows(previous: Option<char>, next: Option<char>) -> bool {
+    match (previous, next) {
+        (_, None) => true,
+        (_, Some(next)) if next.is_whitespace() => true,
+        // The last soft hyphen of a run decides. ~keep
+        (_, Some('\u{00AD}')) => false,
+        (Some(previous), Some(next)) => {
+            !previous.is_whitespace() && !(ends_word_fragment(previous) && next.is_alphabetic())
+        }
+        (None, Some(_)) => false,
+    }
+}
+
 /// Normalize text encoding: handle soft hyphens, PDF word-break markers,
 /// and strip control characters.
 ///
 /// - `\u{00AD}` (soft hyphen) at end of text → replaced with `-` so downstream
 ///   hyphen-rejoining logic can merge word fragments.
-/// - `\u{00AD}` mid-text → removed (invisible break hint).
+/// - `\u{00AD}` mid-text between two letters → removed (invisible break hint). Next to anything
+///   else, such as a digit in a part number, it is a hyphen the page shows → replaced with `-`.
 /// - `\x02` (STX) followed by space/newline → both removed, rejoining the word
 ///   fragments. Pdfium emits `\x02` at soft-hyphen positions where the hyphen
 ///   character was discarded by the PDF producer.
@@ -932,8 +881,7 @@ pub(super) fn normalize_text_encoding(text: &str) -> Cow<'_, str> {
     while let Some(ch) = chars.next() {
         match ch {
             '\u{00AD}' => {
-                let at_end = chars.peek().is_none_or(|c| c.is_whitespace());
-                if at_end {
+                if soft_hyphen_shows(result.chars().next_back(), chars.peek().copied()) {
                     result.push('-');
                 }
             }
@@ -968,7 +916,9 @@ pub(super) fn normalize_text_encoding_with_inferred_spaces<'a>(
         let (old_byte, ch) = chars[index];
         match ch {
             '\u{00AD}' => {
-                if chars.get(index + 1).is_none_or(|(_, next)| next.is_whitespace()) {
+                // The character written before this one, as `normalize_text_encoding` sees it. ~keep
+                let previous = normalized.get(..new_byte).and_then(|head| head.chars().next_back());
+                if soft_hyphen_shows(previous, chars.get(index + 1).map(|&(_, next)| next)) {
                     new_byte += 1;
                 }
                 index += 1;
@@ -1016,58 +966,6 @@ pub(super) fn apply_to_all_segments(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_repair_contextual_ligatures_empty() {
-        assert_eq!(repair_contextual_ligatures(""), "");
-    }
-
-    #[test]
-    fn test_repair_contextual_ligatures_single_char() {
-        assert_eq!(repair_contextual_ligatures("a"), "a");
-    }
-
-    #[test]
-    fn test_repair_contextual_ligatures_no_corruption() {
-        assert_eq!(repair_contextual_ligatures("hello world"), "hello world");
-    }
-
-    #[test]
-    fn test_repair_contextual_ligatures_mid_word_fi() {
-        assert_eq!(repair_contextual_ligatures("di!erent"), "different");
-        assert_eq!(repair_contextual_ligatures("speci!c"), "specific");
-    }
-
-    #[test]
-    fn test_repair_contextual_ligatures_mid_word_ff() {
-        assert_eq!(repair_contextual_ligatures("di!erent effort"), "different effort");
-        assert_eq!(repair_contextual_ligatures("e!ective"), "effective");
-    }
-
-    #[test]
-    fn test_repair_contextual_ligatures_mid_word_ffi() {
-        assert_eq!(repair_contextual_ligatures("e\u{22}cient"), "efficient");
-    }
-
-    #[test]
-    fn test_repair_contextual_ligatures_word_start() {
-        assert_eq!(repair_contextual_ligatures("#nancial"), "financial");
-        assert_eq!(repair_contextual_ligatures("!nally"), "finally");
-    }
-
-    #[test]
-    fn test_repair_contextual_ligatures_normal_punctuation() {
-        assert_eq!(repair_contextual_ligatures("say \"hello\""), "say \"hello\"");
-        assert_eq!(repair_contextual_ligatures("hello # world"), "hello # world");
-    }
-
-    #[test]
-    fn test_repair_contextual_ligatures_multiple() {
-        assert_eq!(
-            repair_contextual_ligatures("ef!cient and #nancial"),
-            "efficient and financial"
-        );
-    }
 
     #[test]
     fn test_repair_broken_word_spacing() {
@@ -1176,6 +1074,28 @@ mod tests {
     #[test]
     fn test_normalize_mid_word_soft_hyphen_removed() {
         assert_eq!(normalize_text_encoding("soft\u{00AD}ware"), "software");
+    }
+
+    #[test]
+    fn test_normalize_soft_hyphen_between_digits_is_a_hyphen() {
+        assert_eq!(
+            normalize_text_encoding("SS\u{00AD}2541\u{00AD}03\u{00AD}M"),
+            "SS-2541-03-M"
+        );
+        assert_eq!(normalize_text_encoding("2023\u{00AD}06\u{00AD}15"), "2023-06-15");
+    }
+
+    #[test]
+    fn test_normalize_consecutive_soft_hyphens_in_a_word_are_removed() {
+        assert_eq!(normalize_text_encoding("soft\u{00AD}\u{00AD}ware"), "software");
+        assert_eq!(normalize_text_encoding("soft\u{00AD}\u{00AD}"), "soft-");
+    }
+
+    #[test]
+    fn test_normalize_inferred_spaces_after_a_soft_hyphen_behind_a_control_character() {
+        let (text, spaces) = normalize_text_encoding_with_inferred_spaces("a\u{1}\u{00AD}b c", &[5]);
+        assert_eq!(text, "ab c");
+        assert_eq!(spaces, vec![2]);
     }
 
     #[test]
@@ -1526,60 +1446,33 @@ mod tests {
 }
 
 #[cfg(test)]
-mod overreach_regression_tests {
-    //! Regression tests: ligature repair must not fire on common punctuation
-    //! patterns (sentence-final '!', footnote '*', word-final 'M').
+mod soft_hyphen_mark_tests {
     use super::*;
 
     #[test]
-    fn sentence_final_exclamation_is_preserved() {
-        assert_eq!(repair_contextual_ligatures("Encore du contenu!"), "Encore du contenu!");
-        assert_eq!(repair_contextual_ligatures("Thank you!"), "Thank you!");
+    fn a_soft_hyphen_after_an_accent_or_apostrophe_stays_invisible() {
+        assert_eq!(normalize_text_encoding("cafe\u{301}\u{AD}teria"), "cafe\u{301}teria");
+        assert_eq!(normalize_text_encoding("l\u{2019}\u{AD}eau"), "l\u{2019}eau");
     }
 
     #[test]
-    fn footnote_star_is_preserved() {
-        assert_eq!(repair_contextual_ligatures("value*"), "value*");
+    fn a_soft_hyphen_after_a_virama_tone_mark_or_joiner_stays_invisible() {
         assert_eq!(
-            repair_contextual_ligatures("significant* results"),
-            "significant* results"
+            normalize_text_encoding("\u{935}\u{93F}\u{926}\u{94D}\u{AD}\u{92F}\u{93E}\u{932}\u{92F}"),
+            "\u{935}\u{93F}\u{926}\u{94D}\u{92F}\u{93E}\u{932}\u{92F}"
+        );
+        assert_eq!(
+            normalize_text_encoding("\u{E17}\u{E35}\u{E48}\u{AD}\u{E19}\u{E35}\u{E48}"),
+            "\u{E17}\u{E35}\u{E48}\u{E19}\u{E35}\u{E48}"
+        );
+        assert_eq!(
+            normalize_text_encoding("\u{995}\u{9CD}\u{200D}\u{AD}\u{9B7}"),
+            "\u{995}\u{9CD}\u{200D}\u{9B7}"
         );
     }
 
     #[test]
-    fn word_final_uppercase_m_is_preserved() {
-        assert_eq!(repair_contextual_ligatures("50 µM"), "50 µM");
-        assert_eq!(repair_contextual_ligatures("about 3 µM."), "about 3 µM.");
-    }
-
-    #[test]
-    fn mid_word_repairs_still_fire() {
-        assert_eq!(repair_contextual_ligatures("di!erent"), "different");
-        assert_eq!(repair_contextual_ligatures("speci!c"), "specific");
-    }
-
-    // Issue #1556: ':' -> "ti" and 'M' -> "tti" were removed outright (not gated) because
-    // they rewrite ordinary text. Healthy documents must pass through unchanged. ~keep
-    #[test]
-    fn colon_and_uppercase_m_never_rewritten() {
-        assert_eq!(repair_contextual_ligatures("aMb"), "aMb");
-        assert_eq!(repair_contextual_ligatures("ges:one"), "ges:one");
-        assert_eq!(repair_contextual_ligatures("progeM"), "progeM");
-        assert_eq!(repair_contextual_ligatures("ratio:x"), "ratio:x");
-        assert_eq!(repair_contextual_ligatures("TestMethodOrder"), "TestMethodOrder");
-        assert_eq!(repair_contextual_ligatures("currentTimeMillis"), "currentTimeMillis");
-        assert_eq!(
-            repair_contextual_ligatures("TestMethodOrder(OrderAnnotation.class)"),
-            "TestMethodOrder(OrderAnnotation.class)"
-        );
-        assert_eq!(
-            repair_contextual_ligatures("engine:junit-jupiter"),
-            "engine:junit-jupiter"
-        );
-        assert_eq!(repair_contextual_ligatures("class:example"), "class:example");
-        assert_eq!(
-            repair_contextual_ligatures("method:skippedTest()"),
-            "method:skippedTest()"
-        );
+    fn a_soft_hyphen_after_a_mark_still_shows_before_a_digit() {
+        assert_eq!(normalize_text_encoding("\u{926}\u{94D}\u{AD}7"), "\u{926}\u{94D}-7");
     }
 }

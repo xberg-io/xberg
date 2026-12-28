@@ -12,6 +12,11 @@ use crate::core::config::concurrency::ForkSafeCollect as _;
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use rayon::prelude::*;
 
+/// A render of a run of the named backend that starts at this batch takes this much longer.
+#[cfg(test)]
+pub(super) static TEST_SLOW_RENDER: std::sync::Mutex<Option<(&str, usize, std::time::Duration)>> =
+    std::sync::Mutex::new(None);
+
 impl<'a> PageOcrContext<'a> {
     /// Render this batch's pages, or encode the caller's own images, and report their bytes.
     pub(super) async fn render_batch(self, batch_start: usize) -> OcrRunResult<(Self, RenderedBatch<'a>)> {
@@ -128,7 +133,7 @@ impl<'a> PageOcrContext<'a> {
             #[cfg(feature = "pdf")]
             mut paragraph_rasters,
             #[cfg(feature = "pdf")]
-            mut half_turned_pages,
+            mut page_turns,
             mut public_ocr_pages,
             mut ocr_page_heights,
             mut pages_text_claimed_by_tables,
@@ -151,6 +156,8 @@ impl<'a> PageOcrContext<'a> {
             mut native_ink_owned,
             #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
             mut native_placed_words,
+            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+            mut hidden_layer_alignment,
             #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
             mut tall_source_used,
             #[cfg(feature = "pdf")]
@@ -219,6 +226,8 @@ impl<'a> PageOcrContext<'a> {
         } = self;
 
         let batch_end = (batch_start + batch_size).min(total_pages);
+        #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        let mut page_permits = None;
 
         #[allow(unused_variables)]
         let (batch_slice, encoded) = if has_stored_scan {
@@ -263,18 +272,61 @@ impl<'a> PageOcrContext<'a> {
                         })?;
                 let default_security_limits = crate::extractors::security::SecurityLimits::default();
                 let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
-                let rendered = crate::pdf::render::capture_render_warnings(|| {
-                    render_full_pdf_ocr_batch_with_dpi(
-                        doc,
-                        page_rotations,
-                        batch_start..batch_end,
-                        security_limits,
-                        config.images.as_ref(),
-                        preprocessing_render_dpi,
-                    )
-                });
+                let render_doc = std::sync::Arc::clone(doc);
+                let page_rotations = page_rotations.clone();
+                let limits = security_limits.clone();
+                let images_config = config.images.clone();
+                let cancel_token = config.runtime.cancel_token.clone();
+                let wait_token = cancel_token.clone();
+                #[cfg(test)]
+                let delay = TEST_SLOW_RENDER
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .filter(|(name, start, _)| *name == backend_name.as_str() && *start == batch_start)
+                    .map(|(_, _, delay)| delay);
+                let rendered = async {
+                    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+                    {
+                        page_permits = crate::extractors::pdf::ocr::page_permits::page_raster_pool(config)
+                            .acquire(batch_end - batch_start, wait_token.as_ref())
+                            .await?;
+                    }
+                    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+                    let hold = page_permits.clone();
+                    #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
+                    let hold = None::<()>;
+                    let (rendered, warnings, _hold) =
+                        crate::extractors::pdf::spawn_pdf_blocking_until_stopped(wait_token.as_ref(), move || {
+                            #[cfg(test)]
+                            if let Some(delay) = delay {
+                                std::thread::sleep(delay);
+                            }
+                            let mut warnings = Vec::new();
+                            render_full_pdf_ocr_batch_with_dpi(
+                                &render_doc,
+                                &page_rotations,
+                                batch_start..batch_end,
+                                &limits,
+                                images_config.as_ref(),
+                                preprocessing_render_dpi,
+                                &mut warnings,
+                            )
+                            .map(|rendered| (rendered, warnings, hold))
+                        })
+                        .await?;
+                    Ok::<_, crate::XbergError>((rendered, warnings))
+                }
+                .await;
                 let ((pages, batch_raster_dpis), warnings) = match rendered {
                     Ok(rendered) => rendered,
+                    // The time limit interrupted the render of a whole-document run: the batch
+                    // loop records its pages as unread. ~keep
+                    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+                    Err(crate::XbergError::Timeout { .. })
+                        if document_page_loop_token(config, content, detached_page.is_some()).is_some() =>
+                    {
+                        Default::default()
+                    }
                     Err(error) => {
                         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                         let error = diagnose_djot_budget_refusal(
@@ -426,7 +478,7 @@ impl<'a> PageOcrContext<'a> {
                 #[cfg(feature = "pdf")]
                 paragraph_rasters,
                 #[cfg(feature = "pdf")]
-                half_turned_pages,
+                page_turns,
                 public_ocr_pages,
                 ocr_page_heights,
                 pages_text_claimed_by_tables,
@@ -449,6 +501,8 @@ impl<'a> PageOcrContext<'a> {
                 native_ink_owned,
                 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
                 native_placed_words,
+                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+                hidden_layer_alignment,
                 #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
                 tall_source_used,
                 #[cfg(feature = "pdf")]
@@ -518,6 +572,8 @@ impl<'a> PageOcrContext<'a> {
             RenderedBatch {
                 slice: batch_slice,
                 encoded,
+                #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+                _page_permits: page_permits,
             },
         ))
     }

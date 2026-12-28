@@ -42,8 +42,9 @@ required. 4 means the third root of 4 is required; the small figure placed over 
 
 2. Solve the equation 3$x^{2}-15=0.$
 
-| We have | 3x2 = 15, |
+|  |  |
 | --- | --- |
-| or | x2 = 5 . |
+| We have | 3x<sup>2</sup> = 15, |
+| or | x<sup>2</sup> = 5 . |
 |  | √ |
 | Extract the square root, | x = ± 5 . |

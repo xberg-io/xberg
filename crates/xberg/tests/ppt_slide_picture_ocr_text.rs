@@ -87,11 +87,7 @@ struct Run {
 impl Run {
     /// The content of the only slide. The deck has one slide, so the result has one page.
     fn slide_content(&self) -> &str {
-        let pages = self
-            .document
-            .pages
-            .as_ref()
-            .expect("the picture is on slide 1, so the result has pages");
+        let pages = &self.document.pages;
         assert_eq!(pages.len(), 1, "the deck has one slide");
         assert_eq!(pages[0].page_number, 1);
         pages[0].content.as_str()
@@ -270,7 +266,7 @@ fn counts_in_rendered_outputs(backends: [&'static str; 6]) -> Vec<(&'static str,
 }
 
 #[test]
-fn json_dot_and_custom_renderer_slide_content_has_no_picture_words() {
+fn json_slide_content_has_the_picture_words_once_and_dot_and_custom_renderer_content_has_none() {
     let counts = counts_in_rendered_outputs([
         "ppt-slide-picture-json-append-on",
         "ppt-slide-picture-json-append-off",
@@ -283,8 +279,8 @@ fn json_dot_and_custom_renderer_slide_content_has_no_picture_words() {
     assert_eq!(
         counts,
         vec![
-            ("json", "append_ocr_text on", 0, 0),
-            ("json", "append_ocr_text off", 0, 0),
+            ("json", "append_ocr_text on", 1, 1),
+            ("json", "append_ocr_text off", 1, 1),
             ("dot", "append_ocr_text on", 0, 0),
             ("dot", "append_ocr_text off", 0, 0),
             ("custom renderer", "append_ocr_text on", 0, 0),
@@ -294,16 +290,49 @@ fn json_dot_and_custom_renderer_slide_content_has_no_picture_words() {
     );
 }
 
+/// A registered renderer whose render call fails, so its output falls back to plain `content`.
+struct UnwritableRenderer(&'static str);
+
+impl xberg::plugins::Plugin for UnwritableRenderer {
+    fn name(&self) -> &str {
+        self.0
+    }
+}
+
+impl xberg::plugins::Renderer for UnwritableRenderer {
+    fn render_result(&self, _result: &xberg::ExtractedDocument) -> xberg::Result<String> {
+        Err(xberg::XbergError::validation("the renderer failed"))
+    }
+}
+
 #[test]
-fn a_custom_format_name_with_no_renderer_gives_plain_slide_content_with_the_picture_words_once() {
+fn a_format_name_with_no_renderer_is_a_validation_error() {
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Custom("no-such-renderer".to_string()),
+        ..Default::default()
+    };
+
+    let error = extract_bytes_document_blocking(&deck(), POWERPOINT_97_MIME_TYPE, &config)
+        .expect_err("an unregistered renderer name is rejected");
+
+    assert!(
+        matches!(error, xberg::XbergError::Validation { ref message, .. } if message.contains("`no-such-renderer`")),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_failing_custom_renderer_gives_plain_slide_content_with_the_picture_words_once() {
+    const UNWRITABLE: &str = "ppt-slide-picture-unwritable";
+    register_renderer(Arc::new(UnwritableRenderer(UNWRITABLE))).expect("the renderer registers");
     let backends = [
-        "ppt-slide-picture-no-renderer-append-on",
-        "ppt-slide-picture-no-renderer-append-off",
+        "ppt-slide-picture-failing-renderer-append-on",
+        "ppt-slide-picture-failing-renderer-append-off",
     ];
 
     for ((setting, append_ocr_text), backend) in APPEND_ON_AND_OFF.into_iter().zip(backends) {
         let run = extract(backend, PICTURE_WORDS, |config| {
-            config.output_format = OutputFormat::Custom("no-such-renderer".to_string());
+            config.output_format = OutputFormat::Custom(UNWRITABLE.to_string());
             config.images = Some(ImageExtractionConfig {
                 append_ocr_text,
                 ..Default::default()
@@ -343,8 +372,5 @@ fn a_registered_renderer_receives_the_slide_content_of_the_result_without_the_pi
     assert_eq!(run.ocr_calls, 1);
     // Only the picture has a slide number, so the slide content the caller gets is empty.
     assert_eq!(run.document.content, "page 1: \"\"");
-    assert_eq!(
-        run.document.content,
-        pages_written(run.document.pages.as_deref().unwrap_or_default())
-    );
+    assert_eq!(run.document.content, pages_written(run.document.pages.as_slice()));
 }

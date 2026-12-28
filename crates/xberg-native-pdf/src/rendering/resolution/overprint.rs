@@ -44,7 +44,7 @@ impl OverprintResolver {
         };
         let mode = gs.overprint_mode;
 
-        let participating: SmallVec<[ParticipatingChannel; 8]> = match color {
+        let participating: SmallVec<ParticipatingChannel, 8> = match color {
             ResolvedColor::Rgba { .. } => {
                 // RGB sources don't route to ink plates per §11.7.4.
                 // Backends that act on plates skip RGB intents entirely;

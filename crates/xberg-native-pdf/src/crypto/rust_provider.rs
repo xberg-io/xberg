@@ -10,11 +10,9 @@
 //!
 //! [`is_legacy_allowed`] returns `true`: every algorithm PDF specs
 //! reference is permitted, including MD5, SHA-1 (sign and verify),
-//! and RC4. Use [`super::AwsLcProvider`] (Phase 6) for FIPS-validated
-//! deployments.
+//! and RC4.
 //!
 //! [`is_legacy_allowed`]: super::CryptoProvider::is_legacy_allowed
-//! [`super::AwsLcProvider`]: super::AwsLcProvider
 
 use super::error::{Error, Result};
 use super::provider::{CryptoProvider, Hasher, SignatureVerifier, Signer, SigningKeyMaterial, SymmetricCipher};
@@ -22,9 +20,7 @@ use super::types::{AesKeySize, EcCurve, HashAlgorithm, Padding, RsaPublicKey};
 
 /// The default Rust-only crypto provider.
 ///
-/// Constructed via [`Self::new`]. Has no fields — providers are
-/// stateless apart from any backend-specific initialization (which
-/// the FIPS provider needs but this one doesn't).
+/// Constructed via [`Self::new`]. Has no fields.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RustCryptoProvider;
 

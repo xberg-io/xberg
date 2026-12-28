@@ -11,6 +11,8 @@ on:
       - "tools/**"
       - "docs-site/**"
       - "scripts/**"
+      - "docker/**"
+      - ".dockerignore"
       - "*.toml"
       - "*.yaml"
       - "*.yml"
@@ -40,7 +42,8 @@ on:
 
 concurrency:
   group: ci-lint-${{ github.ref }}
-  cancel-in-progress: true
+  # A push never cancels a running one; only a manual dispatch does. ~keep
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
@@ -81,10 +84,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: true
-      - name: Install Python and uv
+      - name: Install Python, uv and Ruby
         uses: xberg-io/actions/setup-mise@v1
         with:
-          install-args: python uv
+          install-args: python uv ruby
       - name: Resolve the mise Python version
         id: mise-python
         shell: bash
@@ -235,6 +238,30 @@ jobs:
       # dereferenced as a pointer. Go is exempt -- cgo type-checks against the header. ~keep
       - name: Verify FFI declaration checker and compare surfaces
         run: mise run ffi:verify:declarations
+
+  ffi-header-freshness:
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && (github.event.pull_request.draft != true) }}
+    name: Committed C headers match cbindgen
+    runs-on: ubuntu-latest
+    env:
+      POLY_TRUST: "1"
+    steps:
+      # submodules: false -- builds the FFI crate only; no fixtures. ~keep
+      - uses: actions/checkout@v7
+        with:
+          submodules: false
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: ffi-header
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+      - name: Install poly
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          tools: github:Goldziher/poly
+      - name: Verify the committed C headers
+        run: mise run ffi:verify:header
 
   alef-readme-paths:
     if: >-
@@ -411,9 +438,9 @@ jobs:
           echo "$clang_venv/bin" >>"$GITHUB_PATH"
           "$clang_venv/bin/clang-format" --version
       - name: Install poly
-        uses: polylint/polylint@v0
+        uses: xberg-io/actions/setup-mise@v1
         with:
-          version: "0.36.1"
+          tools: github:Goldziher/poly
       # `alef verify` (aliased as `mise run alef:verify`) is a purpose-built freshness
       # check: it recomputes each generated file's expected hash from the current
       # Rust source, applies the configured formatter to the in-memory render, and
@@ -556,9 +583,9 @@ jobs:
       # formatted files. The bindings job deliberately omits them because `alef verify`
       # recomputes hashes without writing or formatting generated files. ~keep
       - name: Install poly
-        uses: polylint/polylint@v0
+        uses: xberg-io/actions/setup-mise@v1
         with:
-          version: "0.36.1"
+          tools: github:Goldziher/poly
       # `mise run e2e:verify` (`alef e2e generate` then `git diff --exit-code e2e/`)
       # was previously invoked by nothing -- it was only named in a comment on
       # the alef-bindings-freshness job above as though it ran. Wiring it here
@@ -677,13 +704,6 @@ jobs:
       # ~keep On Ubuntu 26.04 bindgen pairs the default Clang 21 headers with libclang 22.
       # The Ubuntu 24.04 image uses Clang 18 for both sides of the PHP header parse.
       runner: ubuntu-24.04
-      # poly-version is deliberately unset so the reusable workflow resolves the
-      # newest release. A pin goes stale against the tree: an alef regen reformats
-      # with the poly bundled in the alef toolchain, so `poly fmt --check` then fails
-      # on files the regen itself just rewrote -- `c0aa8575e2` re-indented
-      # docs-site/src/components/ApiSnippetGroup.astro under a newer poly while the
-      # pin still enforced v0.21.0's rules. Reverting the file is not the fix; the
-      # next regen undoes it. ~keep
       # Deliberately false. This input once had to be true because poly.toml defined an
       # `alef-snippets` hook and only this input installed the alef CLI poly needed
       # (`× alef-snippets / poly-hook: 1: alef: not found`, jobs 93568055890/93702252442).
@@ -717,16 +737,11 @@ jobs:
       # `poly fmt --check packages/elixir` reports "All formatted"; with PATH=/usr/bin:/bin
       # it reports the same 240 files CI did. ~keep
       setup-elixir: true
-      # poly's rubocop and steep hooks both run `bundle exec` with root =
-      # packages/ruby (poly.toml:644,650). Without a Ruby toolchain the Lint step
-      # dies with `poly-hook: 1: bundle: not found` -- which is what it started
-      # doing once install-system-deps got it past the native build failure above.
-      # The reusable workflow's ruby-working-directory already defaults to
-      # packages/ruby, so it needs no override. ~keep
+      # poly's steep project check runs `bundle exec` in packages/ruby, which the reusable
+      # workflow's ruby-working-directory already defaults to. rbcop runs in-process. ~keep
       setup-ruby: true
-      # The three hooks below were the remaining `×` in the Lint step once setup-ruby got
-      # rubocop and steep to `✓`. None of them was a code-quality failure -- each was a
-      # missing or mismatched toolchain, so the hook could never report anything useful.
+      # The three hooks below failed on a missing or mismatched toolchain, not on code
+      # quality, so they could never report anything useful without it.
       #
       # checkstyle died with `UnsupportedClassVersionError:
       # com/puppycrawl/tools/checkstyle/api/CheckstyleException has been compiled by a more
@@ -737,7 +752,7 @@ jobs:
       java-version: "25"
       # golangci-lint failed with `poly-hook: 1: golangci-lint: not found`. ~keep
       setup-go: true
-      go-version: "1.27.4"
+      go-version: "1.27.5"
       golangci-lint-version: "v2.15.0"
       # dart-analyze failed with no Dart SDK present. ~keep
       setup-dart: true

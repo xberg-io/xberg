@@ -253,3 +253,176 @@ fn two_columns_with_notes_in_both_margins() -> (Vec<TextSpan>, Vec<usize>) {
     let order = vec![0, 1, 14, 2, 15, 3, 16, 4, 5, 6, 7, 8, 17, 9, 18, 10, 19, 11, 12, 13];
     (spans, order)
 }
+
+/// A paragraph of `lines` body lines with a two-line note beside every fourth, read top to
+/// bottom. Returns the page, that order and the order with every note gathered before the
+/// paragraph.
+fn page_of_many_notes(lines: usize) -> (Vec<TextSpan>, Vec<usize>, Vec<usize>) {
+    let baseline = |row: usize| (lines - row) as f32 * 13.0;
+    let mut spans: Vec<TextSpan> = (0..lines)
+        .map(|row| span(BODY_LINE, 138.0, baseline(row), 380.0, 10.0))
+        .collect();
+    for row in (0..lines).step_by(4) {
+        for (line, drop) in [0.0, 9.6].into_iter().enumerate() {
+            spans.push(span(
+                &format!("Note line {line}"),
+                40.0,
+                baseline(row) - drop,
+                88.0,
+                8.0,
+            ));
+        }
+    }
+    let mut order: Vec<usize> = (0..spans.len()).collect();
+    order.sort_by(|&a, &b| spans[b].bbox.y.total_cmp(&spans[a].bbox.y));
+    let gathered = (lines..spans.len()).chain(0..lines).collect();
+    (spans, order, gathered)
+}
+
+/// [`page_of_many_notes`] with a span as tall as the page at each of `tall_sizes`, read last.
+fn page_of_many_notes_with_tall_spans(lines: usize, tall_sizes: &[f32]) -> (Vec<TextSpan>, Vec<usize>, Vec<usize>) {
+    let (mut spans, mut order, mut gathered) = page_of_many_notes(lines);
+    for &size in tall_sizes {
+        let mut tall = span(BODY_LINE, 138.0, 0.0, 380.0, size);
+        tall.bbox.height = 13.0 * lines as f32 + 20.0;
+        order.push(spans.len());
+        gathered.push(spans.len());
+        spans.push(tall);
+    }
+    (spans, order, gathered)
+}
+
+fn spans_probed_gathering(lines: usize, tall_sizes: &[f32]) -> usize {
+    let (spans, mut order, gathered) = page_of_many_notes_with_tall_spans(lines, tall_sizes);
+    SPANS_PROBED.with(|probed| probed.set(0));
+    gather(&spans, &mut order);
+    assert_eq!(order, gathered);
+    SPANS_PROBED.with(std::cell::Cell::get)
+}
+
+#[test]
+fn should_gather_margin_notes_within_a_linear_count_of_probed_spans() {
+    let small = spans_probed_gathering(1_000, &[]);
+    let large = spans_probed_gathering(10_000, &[]);
+
+    assert!(small > 0);
+    assert!(
+        large <= 11 * small,
+        "{small} spans probed for 1,000 lines, {large} for 10,000"
+    );
+}
+
+#[test]
+fn should_gather_notes_beside_page_tall_spans_within_a_linear_count_of_probed_spans() {
+    // One tall span set in the body's size and one in the notes'.
+    let small = spans_probed_gathering(1_000, &[10.0, 8.0]);
+    let large = spans_probed_gathering(10_000, &[10.0, 8.0]);
+
+    assert!(small > 0);
+    assert!(
+        large <= 11 * small,
+        "probed {small} spans for 1,000 lines, {large} for 10,000"
+    );
+}
+
+/// `count` columns of two lettered lines each, set 20 points apart on the same two baselines.
+fn columns_on_shared_baselines(count: usize) -> Vec<TextSpan> {
+    (0..count)
+        .flat_map(|column| {
+            let x = 30.0 * column as f32;
+            [span("a", x, 100.0, 10.0, 8.0), span("b", x, 90.0, 10.0, 8.0)]
+        })
+        .collect()
+}
+
+fn spans_probed_joining(count: usize) -> usize {
+    let spans = columns_on_shared_baselines(count);
+    let notes: Vec<usize> = (0..spans.len()).collect();
+    SPANS_PROBED.with(|probed| probed.set(0));
+    let columns = note_columns(&spans, &notes);
+    assert_eq!(columns, vec![notes]);
+    SPANS_PROBED.with(std::cell::Cell::get)
+}
+
+#[test]
+fn should_join_many_columns_within_a_linear_count_of_probed_spans() {
+    // Each of the other columns costs its two baselines and then its two spans.
+    assert_eq!(spans_probed_joining(1_000), 4 * 999);
+    assert_eq!(spans_probed_joining(10_000), 4 * 9_999);
+}
+
+#[test]
+fn should_keep_a_marker_column_apart_once_the_join_steps_are_spent() {
+    // Two note blocks of two lines each, with a marker tabbed off each block's first line.
+    let spans = vec![
+        span("1", 20.0, 100.0, 4.0, 8.0),
+        span("First note", 40.0, 100.0, 80.0, 8.0),
+        span("runs on", 40.0, 90.4, 80.0, 8.0),
+        span("2", 20.0, 60.0, 4.0, 8.0),
+        span("Second note", 40.0, 60.0, 80.0, 8.0),
+        span("runs on", 40.0, 50.4, 80.0, 8.0),
+    ];
+    let notes: Vec<usize> = (0..spans.len()).collect();
+
+    assert_eq!(
+        note_columns_within(&spans, &notes, MAX_COLUMN_JOIN_STEPS),
+        vec![vec![0, 1, 2, 3, 4, 5]]
+    );
+    assert_eq!(
+        note_columns_within(&spans, &notes, 0),
+        vec![vec![0, 3], vec![1, 2, 4, 5]]
+    );
+}
+
+#[test]
+fn should_find_the_first_later_extent_that_shares_width() {
+    let extents: Vec<(f32, f32)> = (0..200)
+        .map(|at| {
+            let left = ((at * 37) % 101) as f32;
+            (left, left + 1.0 + ((at * 13) % 7) as f32)
+        })
+        .collect();
+    let expected: Vec<Option<usize>> = extents
+        .iter()
+        .enumerate()
+        .map(|(at, &(left, right))| {
+            (at + 1..extents.len()).find(|&below| extents[below].0 < right && extents[below].1 > left)
+        })
+        .collect();
+
+    assert_eq!(next_sharing_width(&extents), expected);
+}
+
+#[test]
+fn extents_that_only_touch_share_no_width() {
+    assert_eq!(
+        next_sharing_width(&[(0.0, 10.0), (10.0, 20.0), (5.0, 15.0)]),
+        vec![Some(2), Some(2), None]
+    );
+}
+
+#[test]
+fn of_two_sizes_setting_equally_many_characters_the_one_first_seen_later_is_the_body_size() {
+    let ten = span("abcde", 0.0, 100.0, 50.0, 10.0);
+    let twelve = span("abcde", 0.0, 80.0, 50.0, 12.0);
+
+    assert_eq!(body_font_size(&[ten.clone(), twelve.clone()]), Some(12.0));
+    assert_eq!(body_font_size(&[twelve.clone(), ten.clone()]), Some(10.0));
+    // Ten is read last here, but twelve was still first seen after it.
+    let split_ten = [
+        span("abc", 0.0, 100.0, 30.0, 10.0),
+        twelve,
+        span("de", 0.0, 60.0, 20.0, 10.0),
+    ];
+    assert_eq!(body_font_size(&split_ten), Some(12.0));
+}
+
+#[test]
+fn body_size_is_picked_out_of_thousands_of_sizes() {
+    let mut spans: Vec<TextSpan> = (0..5_000)
+        .map(|at| span("ab", 0.0, at as f32, 10.0, 1.0 + at as f32 * 0.5))
+        .collect();
+    spans.push(span("c", 0.0, 0.0, 10.0, 1.0 + 1_234.0 * 0.5));
+
+    assert_eq!(body_font_size(&spans), Some(618.0));
+}

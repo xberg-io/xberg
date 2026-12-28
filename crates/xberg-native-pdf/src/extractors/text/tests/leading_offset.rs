@@ -297,6 +297,20 @@ fn span_origins(stream: &str, vertical: bool) -> Vec<(String, f32, f32)> {
         .collect()
 }
 
+/// The character and the origin of each character of the character layer, in the order the content stream
+/// makes them.
+fn char_origins(stream: &str, vertical: bool) -> Vec<(char, f32, f32)> {
+    let mut font = half_em_font();
+    font.wmode = u8::from(vertical);
+    let mut extractor = TextExtractor::new();
+    extractor.add_font("F1".to_string(), font);
+    extractor.extract_spans = false;
+    extractor.run_content_stream(stream.as_bytes()).unwrap();
+    let round = |v: f32| (v * 100.0).round() / 100.0;
+    let chars = extractor.chars.iter();
+    chars.map(|c| (c.char, round(c.origin_x), round(c.origin_y))).collect()
+}
+
 fn starts(stream: &str) -> Vec<(String, f32)> {
     span_origins(stream, false)
         .into_iter()
@@ -354,6 +368,43 @@ fn a_tm_a_word_space_past_the_run_ends_it_at_its_glyphs() {
     assert_eq!(spans.first(), Some(&("abc".to_string(), 72.0, 15.0)));
 }
 
+/// A `TJ` offset before the first glyph moves the pen the run is drawn at, so a positive offset that sets
+/// the pen back places the whole word at the moved pen (#4904). ~keep
+#[test]
+fn leading_tj_offset_moves_the_run_to_the_moved_pen() {
+    assert_eq!(
+        span_boxes("BT /F1 10 Tf 300 600 Td [8000 (HELLO)] TJ ET"),
+        [("HELLO".to_string(), 220.0, 25.0)]
+    );
+    assert_eq!(
+        span_boxes("BT /F1 10 Tf 300 600 Td [8000 1000 (HELLO)] TJ ET"),
+        [("HELLO".to_string(), 210.0, 25.0)]
+    );
+    assert_eq!(
+        span_boxes("BT /F1 10 Tf 300 600 Td [-50 (HELLO)] TJ ET"),
+        [("HELLO".to_string(), 300.5, 25.0)]
+    );
+}
+
+/// A zero or missing `TJ` offset after a glyph with no text still starts the run at the pen the glyph
+/// moved to, without marking the run as continuing the previous array's pen (#4977). ~keep
+#[test]
+fn zero_or_missing_offset_after_a_textless_glyph_anchors_the_run_without_marking_pen_continuation() {
+    for array in ["[<01> 0 (abc)]", "[<01> (abc)]"] {
+        let stream = format!("BT /F1 10 Tf 300 600 Td {array} TJ ET");
+        assert_eq!(span_boxes(&stream), [("abc".to_string(), 310.0, 15.0)], "{array}");
+        let mut extractor = extractor();
+        extractor.extract_spans = true;
+        extractor.run_content_stream(stream.as_bytes()).unwrap();
+        extractor.flush_tj_span_buffer().unwrap();
+        extractor.settle_span_holds();
+        assert!(
+            extractor.pen_continuations.is_empty(),
+            "{array}: a zero or missing offset marked the run as a pen continuation"
+        );
+    }
+}
+
 /// A lead that moves the pen on, back to the left, does not end the run at its glyphs: the run keeps the
 /// 8 points of the pen move. The end of the run at its glyphs is for a lead that reaches forward. ~keep
 #[test]
@@ -377,6 +428,19 @@ fn tj_offset_is_not_scaled_by_horizontal_scaling_in_vertical_writing() {
     let last_y = |tz: u32, offset: i32| {
         let stream = format!("BT /F1 10 Tf {tz} Tz 72 700 Td [(a) {offset} (b)] TJ ET");
         span_origins(&stream, true).last().map(|(_, _, y)| *y).unwrap()
+    };
+    for tz in [100, 200] {
+        assert_eq!((last_y(tz, -3000) - last_y(tz, -1000)).abs(), 20.0, "Tz {tz}");
+    }
+}
+
+/// The character layer keeps the same rule: 2000 more units of offset move the next character 20 points
+/// more at 100 and at 200 percent.
+#[test]
+fn tj_offset_is_not_scaled_by_horizontal_scaling_in_vertical_writing_for_characters() {
+    let last_y = |tz: u32, offset: i32| {
+        let stream = format!("BT /F1 10 Tf {tz} Tz 72 700 Td [(a) {offset} (b)] TJ ET");
+        char_origins(&stream, true).last().map(|(_, _, y)| *y).unwrap()
     };
     for tz in [100, 200] {
         assert_eq!((last_y(tz, -3000) - last_y(tz, -1000)).abs(), 20.0, "Tz {tz}");

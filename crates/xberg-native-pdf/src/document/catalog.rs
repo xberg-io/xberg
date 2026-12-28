@@ -101,7 +101,7 @@ impl PdfDocument {
             if let Ok(obj) = self.load_object(ObjectRef::new(num, generation))
                 && obj.as_dict().and_then(|d| d.get("Type")).and_then(|t| t.as_name()) == Some("Catalog")
             {
-                tracing::warn!(target: LOG_TARGET, "Catalog discovered by object scan: {} {} obj", num, generation);
+                crate::diagnostics::diag_warn!(target: LOG_TARGET, "Catalog discovered by object scan: {} {} obj", num, generation);
                 return Some(obj);
             }
         }
@@ -288,9 +288,22 @@ impl PdfDocument {
         if let Some(cached) = self.output_intent_cmyk_profile_cache.lock_or_recover().as_ref() {
             return cached.clone();
         }
+        let generation = self.authentication_generation();
         let resolved = self.compute_output_intent_cmyk_profile();
-        *self.output_intent_cmyk_profile_cache.lock_or_recover() = Some(resolved.clone());
+        self.store_output_intent_cmyk_profile(generation, resolved.clone());
         resolved
+    }
+
+    /// Memoises the output-intent lookup unless `authenticate` ran since `generation`.
+    pub(super) fn store_output_intent_cmyk_profile(
+        &self,
+        generation: u64,
+        resolved: Option<std::sync::Arc<crate::color::IccProfile>>,
+    ) {
+        let mut cache = self.output_intent_cmyk_profile_cache.lock_or_recover();
+        if self.authentication_generation() == generation {
+            *cache = Some(resolved);
+        }
     }
 
     /// True when the document catalog declares an `/OutputIntents`
@@ -374,7 +387,7 @@ impl PdfDocument {
                 Some(4) => 4u8, // only CMYK; ignore RGB/Gray output intents here ~keep
                 _ => continue,
             };
-            let bytes = match profile_stream.decode_stream_data() {
+            let bytes = match self.decode_stream(&profile_stream) {
                 Ok(b) => b,
                 Err(error) => {
                     crate::error::trace_recovery("decode_output_intent_profile", &error);
@@ -383,7 +396,7 @@ impl PdfDocument {
             };
             match crate::color::IccProfile::parse(bytes, n) {
                 Some(prof) => return Some(std::sync::Arc::new(prof)),
-                None => tracing::warn!(
+                None => crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "parse_output_intent_profile",
                     error_code = "invalid_icc_profile",

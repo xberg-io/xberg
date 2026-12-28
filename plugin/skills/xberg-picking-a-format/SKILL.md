@@ -5,8 +5,8 @@ name: xberg-picking-a-format
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:a2f204c34c2eb303812f0b7b0a9acf29c879edd1985b8cc3312555b347378e1e
-Source-Hash: blake3:b92770c541d93508be81f4e504ec549be3c875f8c5604bf9c16d6572566131a2
+Content-Hash: blake3:c60311232d730e8ab2a6b25659547b6dbc6132c6ee0fb2347e983867b8f7ae73
+Source-Hash: blake3:9130668e69ea2e55d7beac650df7bb82662cf4a556ecf448b459bec5a0a779f0
 Schema-Version: v1
 -->
 
@@ -15,17 +15,20 @@ Schema-Version: v1
 Xberg has two orthogonal format knobs. Get them right up front and the
 downstream code stays simple.
 
-| Knob                | What it controls                                  | Values                                 | Default          |
-| ------------------- | ------------------------------------------------- | -------------------------------------- | ---------------- |
-| `--format`          | How the CLI prints the result                     | `text`, `json`, `toon`                 | `text` (`extract`), `json` (`batch`) |
-| `--content-format`  | How extracted content is rendered inside `result` | `plain`, `markdown`, `djot`, `html`, `json`, `doctags` | `plain`     |
-| `--token-reduction` | Strip whitespace / boilerplate for LLM contexts   | `off`, `light`, `moderate`, `aggressive`, `maximum` | `off`  |
+| Knob                | What it controls                                  | Values                                                                 | Default    |
+| ------------------- | ------------------------------------------------- | ---------------------------------------------------------------------- | ---------- |
+| `--format`          | How the CLI prints the result                     | `text`, `json`, `toon`                                                 | `text`     |
+| `--content-format`  | How extracted content is rendered inside `result` | `plain`, `markdown`, `djot`, `html`, `json`, `doc-tags`, `docx`, `pdf` | `markdown` |
+| `--token-reduction` | Strip whitespace / boilerplate for LLM contexts   | `off`, `light`, `moderate`, `aggressive`, `maximum`                    | `off`      |
 
 `--format json` returns an envelope wrapping the `ExtractedDocument` — the
 document lives under `.result` for `extract` and under `.results[]` for
 `batch`, with `content`, `metadata`, `tables`, and `images` as fields of
 that nested document. `--format text` prints just `content`.
 `--content-format` is what shows up inside that `content` field.
+
+Content is Markdown unless you ask for something else. Layout detection needs a structured format: a `layout`
+section with plain output is a validation error.
 
 ## Decision tree
 
@@ -62,7 +65,7 @@ Index a corpus into a RAG store with tables and headings preserved:
 
 ```bash
 xberg batch docs/*.pdf --format json --content-format markdown \
-  | jq -c '.result | {content: .content, tables: .tables}'
+  | jq -c '.results[] | {content: .content, tables: .tables}'
 ```
 
 Strip a file to bare text for a token-tight summarizer:
@@ -87,7 +90,8 @@ xberg extract file.pdf --format json | jq '.result.metadata'
 - Reach for `plain` only when downstream cannot tolerate any markup.
 - Reach for `djot` only if you're already in a djot/pandoc pipeline.
 - Reach for `html` only when re-rendering for the web.
-- Reach for `json` for a heading-driven content tree, or `doctags` for Docling-compatible output.
+- Reach for `json` for a heading-driven content tree, or `doc-tags` for Docling-compatible output (`doctags` in config
+  files and `XBERG_OUTPUT_FORMAT`).
 
 ## Token-reduction (orthogonal)
 

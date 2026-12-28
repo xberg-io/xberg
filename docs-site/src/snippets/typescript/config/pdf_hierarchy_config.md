@@ -8,7 +8,6 @@ const config = {
       enabled: true,
       kClusters: 6,
       includeBbox: true,
-      ocrCoverageThreshold: 0.8,
     },
   },
 };

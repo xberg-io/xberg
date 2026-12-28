@@ -15,8 +15,9 @@ including the 30 distinct two-digit record numbers.
 
 `large-scan.pdf` is a synthetic single-page PDF with one 4600 × 7100 grayscale
 image on a 46 × 71 inch page. The image contains a large heading and 42 rows
-of fine print. The 64 MiB regression asserts that OCR succeeds and recovers
-the heading; it makes no assertion about the fine print at the reduced DPI.
+of fine print. The 64 MiB regression asserts that OCR succeeds, recovers
+the heading, and keeps the 42 `number` and 42 `reviewer` words of the fine
+print at the reduced DPI.
 
 `raw-records.png` keeps the 30 source lines and recolors the background to
 RGB (196, 188, 170), below the 80% paper-luminance floor of the automatic

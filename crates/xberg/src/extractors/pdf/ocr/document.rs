@@ -7,6 +7,8 @@ use super::scoring::{MIN_OCR_NATIVE_ALNUM_RETENTION_RATIO, NativeTextStats, eval
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use crate::core::config::ExtractionConfig;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+use crate::core::config::OcrConfig;
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use crate::core::config::OcrQualityThresholds;
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
@@ -311,6 +313,7 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<BandPage<'_>
     }
     let rows: Vec<&str> = layer_source_rows(layer).collect();
     let keys: Vec<String> = rows.iter().map(|row| line_key(row)).collect();
+    let markers = list_marker_tokens(&rows);
     let structured = band.is_some_and(|band| band.structured);
     let table_shaped = |at: usize| {
         let row = raw[lines[at]].trim();
@@ -359,6 +362,18 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<BandPage<'_>
         RowPairing::Equal,
         |row| patterns[row].is_some(),
         |row, at| patterns[row].as_ref().is_some_and(|pattern| pattern.is_match(&ocr[at])),
+    );
+    pair_free_rows(
+        &mut pairs,
+        &mut used,
+        RowPairing::Equal,
+        |row| {
+            band.is_none()
+                && keys[row]
+                    .split_once(' ')
+                    .is_some_and(|(leading, _)| markers.contains_key(leading))
+        },
+        |row, at| list_marker_covers(&keys[row], &ocr[at], &markers),
     );
     if let Some(band) = band {
         let structured = band.structured;
@@ -613,6 +628,11 @@ impl<'k> MisreadCandidates<'k> {
     fn misreads(&self, native: &NativeRow, at: usize) -> bool {
         native.misread_score(self.keys[at], &self.shapes[at]).is_some()
     }
+    /// Take OCR row `at` out of `pool` after another pass claimed it. ~keep
+    fn release(&self, pool: &mut MisreadPool, at: usize) {
+        pool.by_length.remove(&(self.shapes[at].length, at));
+        pool.by_place.remove(&at);
+    }
     /// The OCR rows that `used` leaves free, for the native rows that look for their misread. ~keep
     fn pool(&self, used: &[bool]) -> MisreadPool {
         let by_place: std::collections::BTreeSet<usize> = (0..self.shapes.len())
@@ -811,6 +831,20 @@ fn glued_symbol_row_pattern(key: &str, whole: bool) -> Option<regex::Regex> {
         .then(|| marked_row_pattern_reading(key, whole, true))
         .flatten()
 }
+/// A literal of a marked row pattern whose `1`, `i` and `l` match the OCR confusions a read makes
+/// between a digit one and a letter. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn ocr_confusable_literal(literal: &str) -> String {
+    let mut out = String::new();
+    for ch in literal.chars() {
+        match ch {
+            '1' | 'i' | 'l' => out.push_str("[1il]"),
+            _ => out.push_str(&regex::escape(&ch.to_string())),
+        }
+    }
+    out
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn marked_row_pattern_reading(key: &str, whole: bool, symbols_glue: bool) -> Option<regex::Regex> {
     const UNKNOWN_RUN: &str = " ?[^ ]* ?";
@@ -827,7 +861,7 @@ fn marked_row_pattern_reading(key: &str, whole: bool, symbols_glue: bool) -> Opt
             .map_or(rest.len(), |run| start + run);
         let (before, run, after) = (&rest[..start], &rest[start..end], &rest[end..]);
         let at_word_edge = before.is_empty() || before.ends_with(' ') || after.is_empty() || after.starts_with(' ');
-        pattern.push_str(&regex::escape(before.trim()));
+        pattern.push_str(&ocr_confusable_literal(before.trim()));
         let token = if before.trim().is_empty() {
             "(?:[^ ]+ )?"
         } else if after.trim().is_empty() {
@@ -843,7 +877,7 @@ fn marked_row_pattern_reading(key: &str, whole: bool, symbols_glue: bool) -> Opt
         });
         rest = after;
     }
-    pattern.push_str(&regex::escape(rest.trim()));
+    pattern.push_str(&ocr_confusable_literal(rest.trim()));
     pattern.push_str(if whole { "$" } else { "(?: |$)" });
     regex::Regex::new(&pattern).ok()
 }
@@ -1021,7 +1055,7 @@ fn no_ocr_rich_assets_besides_tables(doc: &crate::types::internal::InternalDocum
         && doc.children.is_none()
         && doc.annotations.is_none()
         && doc.prebuilt_pages.is_none()
-        && doc.pre_rendered_content.is_none()
+        && doc.supplied_content.is_none()
         && doc.revisions.is_none()
         && doc.llm_usage.is_none()
         && doc.processing_warnings.is_empty()
@@ -1071,6 +1105,29 @@ fn segmenting_ocr_text(element: &crate::types::internal::InternalElement) -> boo
             | ElementKind::ListItem { .. }
     ) && element.layer == crate::types::document_structure::ContentLayer::Body
         && element.annotations.is_empty()
+}
+
+/// Whether a page's structure is only OCR text blocks and tables, whatever words they hold: no
+/// image, link, formula, markup or metadata beside them.
+#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+pub(super) fn ocr_page_holds_only_text_and_tables_with(
+    doc: &crate::types::internal::InternalDocument,
+    is_private_metadata: impl Fn(&str, &serde_json::Value) -> bool,
+) -> bool {
+    use crate::types::internal::ElementKind;
+
+    let mut metadata = doc.metadata.clone();
+    metadata.additional.retain(|key, value| {
+        key != crate::ocr_metadata_keys::OCR_PAGE_SEGMENTATION_MODES_METADATA_KEY && !is_private_metadata(key, value)
+    });
+    no_ocr_rich_assets_besides_tables(doc)
+        && metadata.is_empty()
+        && doc.elements.iter().all(|element| {
+            segmenting_ocr_text(element)
+                || (matches!(element.kind, ElementKind::Table { .. })
+                    && element.layer == crate::types::document_structure::ContentLayer::Body
+                    && element.annotations.is_empty())
+        })
 }
 
 /// Whether a page's structure holds nothing but its read text cut into blocks: the same words,
@@ -1262,22 +1319,57 @@ pub(super) fn ocr_page_has_only_plain_payload_with(
 
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 pub(in crate::extractors::pdf) fn native_preservation_is_automatic(config: &ExtractionConfig, page: u32) -> bool {
-    automatic_tesseract_page(config, page) && config.ocr.as_ref().is_some_and(|ocr| ocr.element_config.is_none())
+    config
+        .ocr
+        .as_ref()
+        .is_some_and(|ocr| ocr.element_config.is_none() && automatic_tesseract_page_settings(config, ocr, page))
+}
+
+/// Budget-recovery admission matches an explicit automatic Tesseract section and also the absent
+/// section, which runs the same default Tesseract settings on an automatic scan page. The absent
+/// section counts only while the automatic backend is registered, matching the automatic fallback
+/// gate that selected the page for OCR. ~keep
+#[cfg(all(
+    feature = "pdf",
+    feature = "ocr",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+pub(in crate::extractors::pdf) fn budget_recovery_preserves_native(config: &ExtractionConfig, page: u32) -> bool {
+    match config.ocr.as_ref() {
+        Some(ocr) => ocr.element_config.is_none() && automatic_tesseract_page_settings(config, ocr, page),
+        None => {
+            crate::plugins::registry::automatic_ocr_backend_is_registered(config.plugins())
+                && automatic_tesseract_page_settings(config, &OcrConfig::default(), page)
+        }
+    }
+}
+
+#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+pub(super) fn automatic_tesseract_page(config: &ExtractionConfig, page: u32) -> bool {
+    config
+        .ocr
+        .as_ref()
+        .is_some_and(|ocr| automatic_tesseract_page_settings(config, ocr, page))
 }
 
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
-pub(super) fn automatic_tesseract_page(config: &ExtractionConfig, page: u32) -> bool {
+fn automatic_tesseract_page_settings(config: &ExtractionConfig, ocr: &OcrConfig, page: u32) -> bool {
     #[cfg(feature = "layout-types")]
     if config.layout.is_some() {
         return false;
     }
     !config.ocr_mode.forces_all()
         && !config.requested_ocr_pages().is_some_and(|pages| pages.contains(&page))
-        && !config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled())
+        && !config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
         && !config.images.as_ref().is_some_and(|images| images.include_page_rasters)
-        && config.ocr.as_ref().is_some_and(|ocr| {
-            ocr.enabled && ocr.backend == "tesseract" && ocr.pipeline.is_none() && ocr.auto_rotate != Some(true)
-        })
+        && ocr.enabled
+        && crate::plugins::registry::uses_stock_tesseract_profile(config.plugins(), &ocr.backend)
+        && ocr.pipeline.is_none()
 }
 
 /// Whether a page with lost-glyph markers is judged on its readable text when OCR may replace it.
@@ -1430,6 +1522,8 @@ pub(super) struct Type0ReadEvidence<'a> {
     pub(super) ink_owned: bool,
     pub(super) words_covered: bool,
     pub(super) placed_words: &'a std::collections::HashSet<String>,
+    /// The page's noise verdict judged the read low in confidence.
+    pub(super) noisy_read: bool,
 }
 
 /// A native layer that lost Type0 ink survives only when the page also shows it is visible
@@ -1445,7 +1539,87 @@ pub(super) fn type0_native_is_corroborated(
     (evidence.ink_owned
         || evidence.words_covered
         || native_spells_read(native, read, evidence.placed_words, thresholds))
-        && native_survives_type0_ink_loss(native, read, thresholds)
+        && (native_survives_type0_ink_loss(native, read, thresholds)
+            || (evidence.noisy_read && native_survives_noisy_type0_read(native, read, thresholds)))
+}
+
+/// Whether a low-confidence read leaves most broken words of a clean layer unrepaired. Such a read holds the
+/// layer's words only as a second, noisy copy, however large its share of them. Noise matches a few broken words
+/// by chance, so half must be repaired (see [`read_repairs_word`]). A lost glyph beside a digit can be a sign or a
+/// decimal point, so such a layer is left to the share rule. ~keep
+#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+pub(super) fn native_survives_noisy_type0_read(native: &str, read: &str, thresholds: &OcrQualityThresholds) -> bool {
+    use super::super::unmapped_glyphs::{is_lost_glyph, strip_native_fragment};
+
+    if lost_glyph_marks_a_number(native) {
+        return false;
+    }
+    let mut cleaned = native.to_owned();
+    strip_native_fragment(&mut cleaned);
+    if !super::scoring::native_layer_is_clean(&cleaned, thresholds) {
+        return false;
+    }
+    let letters = |token: &str| -> Vec<char> {
+        token
+            .trim_matches(|c: char| !c.is_alphanumeric() && !is_lost_glyph(c))
+            .chars()
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let broken: std::collections::HashSet<Vec<char>> = native
+        .split_whitespace()
+        .filter(|token| token.contains(is_lost_glyph) && token.contains(char::is_alphanumeric))
+        .map(letters)
+        .collect();
+    let read: std::collections::HashSet<Vec<char>> = read.split_whitespace().map(letters).collect();
+    let repaired = broken
+        .iter()
+        .filter(|word| read.iter().any(|candidate| read_repairs_word(word, candidate)))
+        .count();
+    broken.len() >= thresholds.min_meaningful_words.max(1) && repaired * 2 < broken.len()
+}
+
+/// Whether `seen` reads the word `broken`: each lost glyph stands for one to three letters or digits, as a
+/// ligature does, and every other character matches. ~keep
+#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+fn read_repairs_word(broken: &[char], seen: &[char]) -> bool {
+    use super::super::unmapped_glyphs::is_lost_glyph;
+
+    const MAX_LETTERS_PER_GLYPH: usize = 3;
+    // A longer token is no word, and the match costs the product of the two lengths. ~keep
+    const MAX_WORD_CHARS: usize = 64;
+    if broken.len() > MAX_WORD_CHARS || seen.len() < broken.len() || seen.len() > broken.len() * MAX_LETTERS_PER_GLYPH {
+        return false;
+    }
+    // `reached[n]`: the part of `broken` matched so far can read as the first `n` characters of `seen`.
+    let mut reached = vec![false; seen.len() + 1];
+    reached[0] = true;
+    for &glyph in broken {
+        let mut next = vec![false; seen.len() + 1];
+        for start in (0..seen.len()).filter(|&start| reached[start]) {
+            if is_lost_glyph(glyph) {
+                let letters = seen[start..].iter().take(MAX_LETTERS_PER_GLYPH);
+                for (offset, _) in letters.take_while(|letter| letter.is_alphanumeric()).enumerate() {
+                    next[start + offset + 1] = true;
+                }
+            } else if seen[start] == glyph {
+                next[start + 1] = true;
+            }
+        }
+        reached = next;
+    }
+    reached[seen.len()]
+}
+
+/// Whether a lost glyph of `native` touches a digit.
+#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+fn lost_glyph_marks_a_number(native: &str) -> bool {
+    use super::super::unmapped_glyphs::is_lost_glyph;
+
+    native
+        .chars()
+        .zip(native.chars().skip(1))
+        .any(|(a, b)| (is_lost_glyph(a) && b.is_numeric()) || (a.is_numeric() && is_lost_glyph(b)))
 }
 
 /// Compare recoverable native word occurrences only after the same page render lost Type0 ink. ~keep
@@ -1477,7 +1651,44 @@ pub(super) fn native_survives_type0_ink_loss(native: &str, read: &str, threshold
         }
     }
     total >= thresholds.min_meaningful_words.max(1)
-        && (retained as f64) < total as f64 * MIN_LAYER_WORD_SHARE_READ_BY_OCR
+        && ((retained as f64) < total as f64 * MIN_LAYER_WORD_SHARE_READ_BY_OCR
+            || read_brings_nothing_to_broken_words(native, &cleaned, read))
+}
+
+/// Whether a lost glyph broke a word of `native` and the read brings nothing the layer lacks: each word and number
+/// of the read, counted with repeats, is one of the layer or two adjacent ones run together, and it holds no math or
+/// currency sign more often than the layer. A lost glyph beside a digit can be a sign or a decimal point, so it
+/// always fails this. A render that keeps the width of the lost glyph lets OCR read the same broken words, so a high
+/// share of native words does not show that OCR saw the glyph. ~keep
+#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+fn read_brings_nothing_to_broken_words(native: &str, cleaned: &str, read: &str) -> bool {
+    use super::super::unmapped_glyphs::is_lost_glyph;
+
+    let marks_a_word = native
+        .split_whitespace()
+        .any(|token| token.contains(is_lost_glyph) && token.contains(char::is_alphanumeric));
+    if lost_glyph_marks_a_number(native) || !marks_a_word {
+        return false;
+    }
+    const SIGNS: &str = "$%+-<=>\u{a2}\u{a3}\u{a4}\u{a5}\u{ac}\u{b0}\u{b1}\u{d7}\u{f7}";
+    let is_sign = |c: &char| SIGNS.contains(*c) || matches!(c, '\u{20a0}'..='\u{20cf}' | '\u{2190}'..='\u{22ff}');
+    let words: Vec<String> = whole_words(cleaned).collect();
+    let mut held = ahash::AHashMap::<String, usize>::new();
+    for joined in words.windows(2).map(|pair| pair.concat()) {
+        *held.entry(joined).or_default() += 1;
+    }
+    let signs = cleaned.chars().filter(is_sign).map(String::from);
+    for word in words.into_iter().chain(signs) {
+        *held.entry(word).or_default() += 1;
+    }
+    whole_words(read)
+        .chain(read.chars().filter(is_sign).map(String::from))
+        .all(|word| {
+            held.get_mut(&word)
+                .filter(|count| **count > 0)
+                .map(|count| *count -= 1)
+                .is_some()
+        })
 }
 
 /// Native source rows restored before OCR when complete native-page preservation is unproved. ~keep
@@ -1508,6 +1719,137 @@ pub(super) fn line_key(line: &str) -> String {
         .map(str::to_lowercase)
         .collect::<Vec<_>>()
         .join(" ")
+}
+/// How a leading token was recognized as a list marker. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LeadingMarkerKind {
+    /// A bullet glyph, which OCR may omit or misread.
+    Glyph,
+    /// A repeated lowercase letter that stands for a symbol-font bullet, which must keep an OCR
+    /// leading token so an omitted real letter stays content. ~keep
+    RepeatedLetter,
+}
+/// Whether a single character is a bullet glyph a source row may open with. A value sign or a
+/// currency sign before a number is content, not a list marker. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn is_bullet_marker_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '•' | '·'
+            | '◦'
+            | '▪'
+            | '▫'
+            | '‣'
+            | '⁃'
+            | '∙'
+            | '●'
+            | '○'
+            | '■'
+            | '□'
+            | '►'
+            | '▶'
+            | '▸'
+            | '▹'
+            | '➤'
+            | '➢'
+            | '❖'
+            | '◆'
+            | '◇'
+            | '-'
+            | '–'
+            | '—'
+            | '*'
+    )
+}
+/// The first character of the row before line-key case folding strips its case. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn raw_leading_char(row: &str) -> Option<char> {
+    row.replace("\\|", " ")
+        .split(|c: char| c.is_whitespace() || c == '|')
+        .find(|word| !word.is_empty())
+        .and_then(|word| word.chars().next())
+}
+/// Whether a dash-like leading token is followed by a number, which makes the dash a minus sign
+/// rather than a list bullet. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn dash_precedes_number(ch: char, rest: &str) -> bool {
+    matches!(ch, '-' | '–' | '—')
+        && rest
+            .chars()
+            .next()
+            .is_some_and(|next| next.is_numeric() || matches!(next, '+' | '-' | '$' | '€' | '£' | '¥'))
+}
+/// Leading tokens that open source rows as list markers: a lone bullet glyph, or a lowercase
+/// single character repeated before consecutive rows whose text opens capitalized (a bullet glyph
+/// mapped to a letter, such as `r` in a symbol font). A repeated ordinary word, an uppercase
+/// letter and a minus sign before a number are no marker. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn list_marker_tokens(rows: &[&str]) -> ahash::AHashMap<String, LeadingMarkerKind> {
+    const MIN_REPEATED_MARKER_ROWS: usize = 3;
+    let mut markers = ahash::AHashMap::new();
+    let mut repeated: Option<(String, usize)> = None;
+    for row in rows {
+        let key = line_key(row);
+        let Some((leading, rest)) = key.split_once(' ') else {
+            repeated = None;
+            continue;
+        };
+        let single = leading.chars().next().filter(|_| leading.chars().count() == 1);
+        let Some(ch) = single else {
+            repeated = None;
+            continue;
+        };
+        if is_bullet_marker_char(ch) && !dash_precedes_number(ch, rest) {
+            markers.insert(leading.to_string(), LeadingMarkerKind::Glyph);
+            repeated = None;
+        } else if ch.is_ascii_lowercase()
+            && raw_leading_char(row).is_some_and(|raw| raw.is_ascii_lowercase())
+            && rest_opens_capitalized(row)
+        {
+            match &mut repeated {
+                Some((previous, count)) if previous == leading => {
+                    *count += 1;
+                    if *count >= MIN_REPEATED_MARKER_ROWS {
+                        markers.insert(leading.to_string(), LeadingMarkerKind::RepeatedLetter);
+                    }
+                }
+                _ => repeated = Some((leading.to_string(), 1)),
+            }
+        } else {
+            repeated = None;
+        }
+    }
+    markers
+}
+/// Whether the row's text after its leading token opens with a capital letter. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn rest_opens_capitalized(row: &str) -> bool {
+    row.split_whitespace()
+        .nth(1)
+        .and_then(|word| word.chars().next())
+        .is_some_and(char::is_uppercase)
+}
+/// Whether the OCR row holds the source row after a list marker as one whole row, allowing only an
+/// optional leading OCR token in place of the marker. A repeated lowercase letter keeps a leading
+/// OCR token when it is a marker; when OCR omits that letter, the native row is content. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn list_marker_covers(source: &str, read: &str, markers: &ahash::AHashMap<String, LeadingMarkerKind>) -> bool {
+    let Some((leading, rest)) = source.split_once(' ') else {
+        return false;
+    };
+    let Some(kind) = markers.get(leading).copied() else {
+        return false;
+    };
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let read: Vec<&str> = read.split_whitespace().collect();
+    if words.is_empty() {
+        return false;
+    }
+    match kind {
+        LeadingMarkerKind::Glyph => read == words || (read.len() == words.len() + 1 && read[1..] == words),
+        LeadingMarkerKind::RepeatedLetter => read.len() == words.len() + 1 && read[1..] == words,
+    }
 }
 /// The box of one line on its page. Both sides of a merge give their boxes in one coordinate
 /// space, with `top` below `bottom` on the axis of reading order; the unit does not matter. ~keep
@@ -1745,6 +2087,8 @@ fn layer_lines_missing_and_owned<'a>(
         key: boxes.ocr[at].key.clone(),
         native_key,
     };
+    let layer_rows: Vec<&str> = layer_source_rows(layer).collect();
+    let markers = list_marker_tokens(&layer_rows);
     let mut layer_boxes: ahash::AHashMap<&str, std::collections::VecDeque<usize>> = ahash::AHashMap::new();
     for (at, line) in boxes.layer.iter().enumerate() {
         layer_boxes.entry(line.key.as_str()).or_default().push_back(at);
@@ -1754,7 +2098,7 @@ fn layer_lines_missing_and_owned<'a>(
     let mut missing = Vec::new();
     let mut misread = Vec::new();
     let mut unplaced = Vec::new();
-    for (row, line) in layer_source_rows(layer).enumerate() {
+    for (row, line) in layer_rows.iter().copied().enumerate() {
         let key = line_key(line);
         // The native boxes are keyed on their readable text (see `segments_line_at`). ~keep
         let box_key = line_key(&super::super::unmapped_glyphs::readable_text(line));
@@ -1773,8 +2117,15 @@ fn layer_lines_missing_and_owned<'a>(
         match owned {
             Some(at) => {
                 ocr_used[at] = true;
-                if owned_row_covers_source(&key, &boxes.ocr[at].key) {
-                    read.spend(at, &key);
+                let covers = owned_row_covers_source(&key, &boxes.ocr[at].key);
+                let marker_covers = list_marker_covers(&key, &boxes.ocr[at].key, &markers);
+                if covers || marker_covers {
+                    let spend = if covers {
+                        key.as_str()
+                    } else {
+                        key.split_once(' ').map_or(key.as_str(), |(_, rest)| rest)
+                    };
+                    read.spend(at, spend);
                 } else {
                     missing.push((row, line));
                     if candidates.misreads(&NativeRow::new(&key, false), at) {
@@ -1789,17 +2140,32 @@ fn layer_lines_missing_and_owned<'a>(
     // its box owns) comes from OCR when one OCR row holds it whole, in words no other row took.
     // Rows without markers take their words first, so a marked row never takes the read of an
     // equal one. ~keep
-    let (marked, unmarked): (Vec<_>, Vec<_>) = unplaced
-        .into_iter()
-        .partition(|(_, line)| line.contains(super::super::unmapped_glyphs::is_lost_glyph));
+    let (marked, unmarked): (Vec<_>, Vec<_>) = unplaced.into_iter().partition(|(_, line)| {
+        let key = line_key(line);
+        line.contains(super::super::unmapped_glyphs::is_lost_glyph)
+            || key
+                .split_once(' ')
+                .is_some_and(|(leading, _)| markers.contains_key(leading))
+    });
     let mut pool = candidates.pool(&ocr_used);
     for (row, line) in unmarked.into_iter().chain(marked) {
         let key = line_key(line);
-        if read.take_whole(&key) {
+        if let Some(at) = read.take_whole(&key) {
+            candidates.release(&mut pool, at);
+            continue;
+        }
+        let marker_at = key.split_once(' ').and_then(|(leading, rest)| {
+            let kind = *markers.get(leading)?;
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            read.take_marker_row(&words, kind)
+        });
+        if let Some(at) = marker_at {
+            candidates.release(&mut pool, at);
             continue;
         }
         missing.push((row, line));
         if let Some(at) = candidates.take_best(&mut pool, &NativeRow::new(&key, false), row) {
+            read.take_row(at);
             misread.push(misread_at(at, key));
         }
     }
@@ -1821,6 +2187,31 @@ impl<'a> OcrRowSpans<'a> {
         let rows: Vec<Vec<&str>> = ocr.iter().map(|line| line.key.split_whitespace().collect()).collect();
         let taken = rows.iter().map(|row| vec![false; row.len()]).collect();
         Self { rows, taken }
+    }
+    /// Take a whole unused OCR row that holds `words` after a marker: a glyph marker may be omitted
+    /// by OCR, while a repeated-letter marker needs its own leading OCR token. ~keep
+    fn take_marker_row(&mut self, words: &[&str], kind: LeadingMarkerKind) -> Option<usize> {
+        if words.is_empty() {
+            return None;
+        }
+        let at = (0..self.rows.len()).find(|&at| {
+            if !self.taken[at].iter().all(|taken| !taken) {
+                return false;
+            }
+            let row: &[&str] = &self.rows[at];
+            match kind {
+                LeadingMarkerKind::Glyph => row == words || (row.len() == words.len() + 1 && row[1..] == *words),
+                LeadingMarkerKind::RepeatedLetter => row.len() == words.len() + 1 && row[1..] == *words,
+            }
+        })?;
+        self.taken[at].fill(true);
+        Some(at)
+    }
+    /// Mark every word span of OCR row `at` taken, so no other row claims its content. ~keep
+    fn take_row(&mut self, at: usize) {
+        if let Some(taken) = self.taken.get_mut(at) {
+            taken.fill(true);
+        }
     }
     /// The first untaken run of the words of `key` in OCR row `at`, marked taken. A row with
     /// lost-glyph markers takes the untaken words its pattern matches. ~keep
@@ -1872,12 +2263,12 @@ impl<'a> OcrRowSpans<'a> {
     }
     /// Whether one OCR row holds `key` whole in untaken words, read marker-aware. The pattern of a
     /// marked key and the words of a plain key are read once for all rows. ~keep
-    fn take_whole(&mut self, key: &str) -> bool {
+    fn take_whole(&mut self, key: &str) -> Option<usize> {
         if let Some(pattern) = marked_row_pattern(key, false) {
-            return (0..self.rows.len()).any(|at| self.take_marked(at, &pattern));
+            return (0..self.rows.len()).find(|&at| self.take_marked(at, &pattern));
         }
         let words: Vec<&str> = key.split_whitespace().collect();
-        (0..self.rows.len()).any(|at| self.take_words(at, &words))
+        (0..self.rows.len()).find(|&at| self.take_words(at, &words))
     }
 }
 /// Restore unproved native rows after the OCR stage has been chosen. Without geometry, only
@@ -3318,16 +3709,10 @@ pub(super) fn undo_auto_rotate_document_bboxes(
     // Prefer the backend's own reported processed-image size; fall back to the
     // swap a lossless quarter-turn of the original raster implies, in case a
     // future backend sets `auto_rotated` without the paired width/height keys.
-    let reported_dimensions = metadata
-        .additional
-        .get(crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)
+    let (reported_width, reported_height) = crate::ocr_receipt::processed_size_values(metadata);
+    let reported_dimensions = reported_width
         .and_then(serde_json::Value::as_u64)
-        .zip(
-            metadata
-                .additional
-                .get(crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)
-                .and_then(serde_json::Value::as_u64),
-        );
+        .zip(reported_height.and_then(serde_json::Value::as_u64));
     let (processed_width, processed_height) = match reported_dimensions {
         Some((width, height)) => (width as f64, height as f64),
         None if matches!(correction_degrees, 90 | 270) => (f64::from(render_height), f64::from(render_width)),
@@ -3422,7 +3807,7 @@ pub(super) fn build_mixed_ocr_page_document_in_page_box(
     }
     super::pipeline::undo_backend_raster_correction(result, image_width_px, image_height_px);
     let mut backend_tables = crate::types::tables::into_owned_tables(std::mem::take(&mut result.tables));
-    let mut raw_backend_elements = result.ocr_elements.take().unwrap_or_default();
+    let mut raw_backend_elements = std::mem::take(&mut result.ocr_elements);
     let (element_layout_width, element_layout_height) =
         resolved_ocr_layout_dimensions(&result.metadata, image_width_px, image_height_px);
     let (backend_elements, element_margin_outcome) = public_ocr_elements_for_pdf_page(
@@ -3662,11 +4047,12 @@ pub(super) fn single_stage_pipeline_for_layout(
         stages: vec![crate::core::config::OcrPipelineStage {
             backend: ocr_config.backend.clone(),
             priority: 100,
-            language: if ocr_config.language.len() == 1 && ocr_config.language[0] == "eng" {
+            language: if crate::ocr_language::is_default_language(&ocr_config.language) {
                 None
             } else {
                 Some(ocr_config.language.clone())
             },
+            preprocessing: None,
             tesseract_config: ocr_config.tesseract_config.clone(),
             paddle_ocr_settings: None,
             vlm_config: ocr_config.vlm_config.clone(),
@@ -3803,13 +4189,35 @@ pub(crate) fn valid_page_boundary(native_text: &str, boundary: &crate::types::Pa
 /// page on its readable text: only a page the run may keep native (automatic mode, no configured
 /// pipeline, no hidden-layer probe) and whose native text the same page's ink corroborates. A
 /// page it refuses is judged as before the markers were kept. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 pub(super) fn accepted_ocr_page_replacements(
     native_text: &str,
     boundaries: &[crate::types::PageBoundary],
     ocr_results: &ahash::AHashMap<u32, String>,
     thresholds: &OcrQualityThresholds,
     judge_marked_page: impl Fn(u32) -> bool,
+) -> ahash::AHashMap<u32, String> {
+    accepted_ocr_page_replacements_with_covered(
+        native_text,
+        boundaries,
+        ocr_results,
+        thresholds,
+        judge_marked_page,
+        |_| false,
+    )
+}
+
+/// The accepted OCR page replacements, with `covered_native_page` naming pages whose painted
+/// native text is mostly hidden by later paint: the visible OCR read replaces such a layer
+/// regardless of how much covered text it would drop. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(super) fn accepted_ocr_page_replacements_with_covered(
+    native_text: &str,
+    boundaries: &[crate::types::PageBoundary],
+    ocr_results: &ahash::AHashMap<u32, String>,
+    thresholds: &OcrQualityThresholds,
+    judge_marked_page: impl Fn(u32) -> bool,
+    mut covered_native_page: impl FnMut(u32) -> bool,
 ) -> ahash::AHashMap<u32, String> {
     let mut page_counts = std::collections::HashMap::new();
     for boundary in boundaries {
@@ -3876,6 +4284,15 @@ pub(super) fn accepted_ocr_page_replacements(
             let native_page = &native_text[byte_start..byte_end];
             let loss = destructive_ocr_information_loss(native_page, text, thresholds, judge_marked_page(**page));
             if let Some((native_alnum, ocr_alnum)) = loss {
+                if covered_native_page(**page) {
+                    tracing::debug!(
+                        page = **page,
+                        native_alnum,
+                        ocr_alnum,
+                        "replacing a covered native text layer with the visible OCR read"
+                    );
+                    return true;
+                }
                 tracing::warn!(
                     page = **page,
                     native_alnum,
@@ -4427,12 +4844,6 @@ pub(super) fn analyze_container_markers(
 // than from `crate::ocr`: this PDF OCR path also compiles under `ocr-pipeline` (VLM OCR,
 // e.g. the `binstall` CLI) or under `layout-detection` alone (layout without any OCR
 // backend enabled), where the `ocr` module — gated on `ocr`/`ocr-wasm` — is absent. ~keep
-#[cfg(any(
-    feature = "ocr",
-    feature = "ocr-wasm",
-    all(feature = "ocr-pipeline", feature = "pdf")
-))]
-use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
 // The render-space adapter needs this import only with layout detection; the shared resolver imports it locally.
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 use crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY;
@@ -4456,19 +4867,10 @@ pub(super) fn valid_ocr_layout_dimension(value: &serde_json::Value) -> Option<u3
     all(feature = "ocr-pipeline", feature = "pdf")
 ))]
 pub(super) fn processed_ocr_layout_dimensions(metadata: &crate::types::Metadata) -> Option<(u32, u32)> {
-    let width = metadata
-        .additional
-        .get(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)
-        .and_then(valid_ocr_layout_dimension);
-    let height = metadata
-        .additional
-        .get(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)
-        .and_then(valid_ocr_layout_dimension);
-
-    match (width, height) {
-        (Some(width), Some(height)) => Some((width, height)),
-        _ => None,
-    }
+    let (width, height) = crate::ocr_receipt::processed_size_values(metadata);
+    width
+        .and_then(valid_ocr_layout_dimension)
+        .zip(height.and_then(valid_ocr_layout_dimension))
 }
 
 // Defined exactly where it is called, which is not a single feature set. Three
@@ -5154,7 +5556,9 @@ pub(super) fn apply_ocr_text_list_fallback(paragraphs: &mut [crate::pdf::structu
         if paragraph.is_list_item || paragraph.is_code_block || paragraph.is_formula || paragraph.is_page_furniture {
             continue;
         }
-        if crate::pdf::structure::pipeline::looks_like_list_item(paragraph.text.trim()) {
+        // OCR reads the table number `54.529` as `54. 529`. As a list item it would take another number. ~keep
+        let has_letters = paragraph.text.chars().any(char::is_alphabetic);
+        if has_letters && crate::pdf::structure::pipeline::looks_like_list_item(paragraph.text.trim()) {
             paragraph.is_list_item = true;
             paragraph.heading_level = None;
             paragraph.layout_class = Some(crate::pdf::structure::types::LayoutHintClass::ListItem);
@@ -5319,7 +5723,7 @@ pub(super) fn heuristically_restructured_ocr_pages_with_furniture_strip(
             inject_placeholders: false,
             layout_hints: None,
             allow_single_column: true,
-            cancel_token: config.cancel_token.as_ref(),
+            cancel_token: config.runtime.cancel_token.as_ref(),
             #[cfg(feature = "layout-detection")]
             layout_images: None,
             #[cfg(feature = "layout-detection")]
@@ -5820,6 +6224,7 @@ pub(super) fn recognized_table_to_public_table(
         cell_styles: Vec::new(),
         has_header: true,
         cell_annotations: Vec::new(),
+        ocr_read: Default::default(),
     }
 }
 
@@ -5998,9 +6403,9 @@ mod public_ocr_handoff_tests {
         assert!(markdown.contains("**Native** appendix remains."), "{markdown}");
         assert!(markdown.find(TABLE).unwrap() < markdown.find("Table caption outside").unwrap());
         assert_eq!(derived.tables.len(), 1);
-        assert_eq!(derived.images.as_ref().unwrap().len(), 1);
+        assert_eq!(derived.images.len(), 1);
         assert_eq!(
-            derived.annotations.as_ref().unwrap()[0].content.as_deref(),
+            derived.annotations.as_slice()[0].content.as_deref(),
             Some("Native review note")
         );
         let structure = derived.document.unwrap();
@@ -6207,6 +6612,7 @@ mod tests {
     /// module adds, so a `.lines`-populated paragraph is what exercises that check.
     fn bare_paragraph(text: &str) -> PdfParagraph {
         let segment = crate::pdf::hierarchy::SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x: 0.0,
             y: 0.0,
@@ -6232,6 +6638,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         PdfParagraph {
             word_count: PdfParagraph::compute_word_count("", std::slice::from_ref(&line)),

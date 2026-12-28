@@ -38,14 +38,17 @@ fn geometry_and_layer_source() -> Vec<u8> {
 fn should_preserve_exact_span_geometry_filtering_rotation_scripts_and_origin_dimensions() {
     let document = xberg_native_pdf::PdfDocument::from_bytes(geometry_and_layer_source()).unwrap();
     assert_eq!(document.page_count().unwrap(), 1);
-    let hidden = xberg_native_pdf::optional_content::compute_default_off_ocgs(&document);
-    assert_eq!(
-        hidden.len(),
-        1,
+    let hidden = xberg_native_pdf::optional_content::compute_default_off_layers(&document);
+    assert!(
+        !hidden.is_empty(),
         "a real default-off layer must exercise filtered extraction"
     );
     let mut jobs = 0;
-    for excluded in [HashSet::new(), hidden, HashSet::from(["absent-layer".to_owned()])] {
+    for excluded in [
+        HashSet::new(),
+        HashSet::from(["Hidden".to_owned()]),
+        HashSet::from(["absent-layer".to_owned()]),
+    ] {
         let reference = if excluded.is_empty() {
             document
                 .extract_page_text_with_options(0, ReadingOrder::ColumnAware)
@@ -61,7 +64,8 @@ fn should_preserve_exact_span_geometry_filtering_rotation_scripts_and_origin_dim
                 )
                 .unwrap()
         };
-        let page = page_text_with_options_excluding_layers(&document, 0, &excluded).unwrap();
+        let excluded_layers = xberg_native_pdf::optional_content::ExcludedLayers::from(excluded.clone());
+        let page = page_text_with_options_excluding_layers(&document, 0, &excluded_layers).unwrap();
         assert_eq!(
             serde_json::to_value(&page.spans).unwrap(),
             serde_json::to_value(reference).unwrap()

@@ -1,14 +1,11 @@
 //! Issue #291 / GH#1364: a structurally invalid `/Font` resource makes `xberg_native_pdf`
 //! drop every glyph painted with that font while the page still renders `Ok`. Asserts
-//! the dropped glyphs surface as one deduped `ProcessingWarning` per distinct cause,
+//! the render reports the dropped glyphs as one `ProcessingWarning` per distinct cause,
 //! with a resolvable-font case as the negative control.
 
 #![cfg(feature = "pdf")]
 
-use xberg::ProcessingWarning;
-use xberg::pdf::render::{
-    install_pdf_render_diagnostics, render_pdf_page_to_png, take_xberg_native_pdf_render_warnings,
-};
+use xberg::pdf::render::PdfRenderSession;
 
 /// Build a minimal one-page PDF whose `/Resources /Font /F1` entry points at
 /// object 5, which is a PDF string (`(NotAFontDict)`) rather than a font
@@ -152,51 +149,30 @@ fn build_pdf_with_resolvable_font() -> Vec<u8> {
 
 /// Issue #291 / GH#1364: a page whose `/Font` resource is structurally
 /// invalid renders successfully (as it must — a broken font resource must
-/// not fail the whole page) but drops every glyph drawn with it. Before this
-/// fix nothing surfaced that: `RenderedImage` has no diagnostic field, and
-/// xberg_native_pdf's own warning had no subscriber installed to receive it, so the
-/// drop was invisible twice over. (It reported through `log::warn!` then and
-/// through `tracing::warn!` since the 1.0.1 fork migration — the second time
-/// this went dark, the target was unchanged and only the transport moved.)
+/// not fail the whole page) but drops every glyph drawn with it, so the render
+/// has to report the loss.
 ///
-/// This asserts the xberg-side capture end to end: rendering the *same* page
-/// twice (e.g. once for a preview and once for OCR, or a retry) hits the
-/// identical xberg_native_pdf cause both times, so the two `tracing::warn!` records
-/// must dedup into exactly one `ProcessingWarning`, sourced `"pdf-render"`
-/// and naming the page — not one warning per render call.
+/// This asserts the report end to end: rendering the *same* page twice returns the same
+/// one warning each time, sourced `"pdf-render"` and naming the page.
 #[test]
 fn test_dropped_glyphs_from_malformed_font_produce_one_deduped_warning() {
-    // Capture is opt-in — a library must not seize the process-global `tracing` dispatcher
-    // on its own. An application (here, the test) asks for it.
-    //
-    // ★ This assertion holding here is NOT evidence that capture works in the CLI. A test
-    // binary installs no subscriber of its own, so `install_pdf_render_diagnostics` always
-    // wins the single global dispatcher slot; `xberg-cli` claims that slot first and composes
-    // `glyph_drop_capture_layer()` into its own stack instead. Both paths need exercising.
-    assert!(
-        install_pdf_render_diagnostics(),
-        "no other component should own the tracing dispatcher in this test binary"
-    );
-
-    // Drain any residual state from a previous render on this thread so the
-    // assertion below is exact, not "at least".
-    let _ = take_xberg_native_pdf_render_warnings();
-
     let pdf = build_pdf_with_malformed_font_resource();
+    let session = PdfRenderSession::open(&pdf, None).expect("the fixture opens");
 
-    let first_png = render_pdf_page_to_png(&pdf, 0, Some(150), None)
+    let (first_png, warnings) = session
+        .render_page_to_png_with_warnings(0, Some(150))
         .expect("page with a malformed font resource must still render");
     assert!(!first_png.is_empty(), "renderer must still produce page bytes");
 
-    let second_png =
-        render_pdf_page_to_png(&pdf, 0, Some(150), None).expect("re-rendering the same page must also succeed");
+    let (second_png, again) = session
+        .render_page_to_png_with_warnings(0, Some(150))
+        .expect("re-rendering the same page must also succeed");
     assert!(!second_png.is_empty(), "renderer must still produce page bytes");
 
-    let warnings = take_xberg_native_pdf_render_warnings();
     assert_eq!(
         warnings.len(),
         1,
-        "two renders hitting the identical malformed-font cause must dedup to one warning, got: {warnings:?}"
+        "the malformed font is one cause, so one warning, got: {warnings:?}"
     );
 
     let warning = &warnings[0];
@@ -222,40 +198,30 @@ fn test_dropped_glyphs_from_malformed_font_produce_one_deduped_warning() {
         warning.message
     );
 
-    // A second drain on the same thread must come back empty: warnings are
-    // consumed, not accumulated forever across unrelated render calls.
-    let drained_again = take_xberg_native_pdf_render_warnings();
-    assert!(
-        drained_again.is_empty(),
-        "take_xberg_native_pdf_render_warnings must drain, not peek: got {drained_again:?}"
+    let messages = |warnings: &[xberg::ProcessingWarning]| -> Vec<String> {
+        warnings.iter().map(|warning| warning.message.to_string()).collect()
+    };
+    assert_eq!(
+        messages(&again),
+        messages(&warnings),
+        "a second render returns the same one warning"
     );
 }
 
 /// Negative control: a page whose font resolves cleanly (a declared base-14
 /// font) must not produce a glyph-drop warning. Without this, a change that
-/// makes the capture logger too broad (e.g. matching on level alone) would
+/// makes the report too broad (e.g. matching on level alone) would
 /// pass the positive test above while flooding every normal render with
 /// spurious warnings.
 #[test]
 fn test_resolvable_font_page_produces_no_glyph_drop_warning() {
-    // Install first, otherwise "no warnings" would pass trivially because capture was never
-    // armed — a test that passes when the code is broken.
-    //
-    // ★ That guard is necessary but NOT sufficient, and this test is the standing example:
-    // when the capture went dark on the xberg_native_pdf 1.0.1 log->tracing migration it kept
-    // passing, because an empty buffer satisfies `warnings.is_empty()` just as well as a
-    // working sink that found nothing. Only the positive tests caught the regression.
-    assert!(
-        install_pdf_render_diagnostics(),
-        "no other component should own the tracing dispatcher in this test binary"
-    );
-    let _ = take_xberg_native_pdf_render_warnings();
-
     let pdf = build_pdf_with_resolvable_font();
-    let png = render_pdf_page_to_png(&pdf, 0, Some(150), None).expect("page with a resolvable font must render");
+    let (png, warnings) = PdfRenderSession::open(&pdf, None)
+        .expect("the fixture opens")
+        .render_page_to_png_with_warnings(0, Some(150))
+        .expect("page with a resolvable font must render");
     assert!(!png.is_empty(), "renderer must still produce page bytes");
 
-    let warnings: Vec<ProcessingWarning> = take_xberg_native_pdf_render_warnings();
     assert!(
         warnings.is_empty(),
         "a page whose font resolves cleanly must not produce a glyph-drop warning, got: {warnings:?}"

@@ -7,8 +7,6 @@ pub struct SchemaGather;
 
 /// Result of [`SchemaGather::forward`].
 pub struct SchemaGatherOutput {
-    /// `[1, H]`; the `[P]` token's hidden state (prompt context).
-    pub pc_emb: Tensor,
     /// `[F, H]`; per-field / per-label embeddings.
     pub field_embs: Tensor,
 }
@@ -21,7 +19,6 @@ impl SchemaGather {
         let h = hidden_states.squeeze(0)?;
         let all = h.index_select(schema_indices, 0)?;
 
-        let pc_emb = all.narrow(0, 0, 1)?;
         let n = all.dim(0)?;
         let hidden_dim = all.dim(1)?;
         let field_embs = if n > 1 {
@@ -30,6 +27,6 @@ impl SchemaGather {
             Tensor::zeros((0, hidden_dim), all.dtype(), all.device())?
         };
 
-        Ok(SchemaGatherOutput { pc_emb, field_embs })
+        Ok(SchemaGatherOutput { field_embs })
     }
 }

@@ -49,6 +49,9 @@ const MIN_DISTINCT_LETTERS_IN_LONG_WORD: usize = 3;
 pub(super) struct ProbeOutcome {
     /// Pages whose ink contradicts their layer; the script rule must leave them to OCR.
     pub(super) contradicted: Vec<u32>,
+    /// The pages of `contradicted` whose read proved the layer wrong. A page that is read as a scan
+    /// only because it could not be read is not one of them. ~keep
+    pub(super) refuted: Vec<u32>,
     pub(super) warnings: Vec<crate::types::ProcessingWarning>,
     pub(super) reads: Option<std::sync::Arc<super::ocr::read_reuse::ProbeReads>>,
 }
@@ -259,7 +262,7 @@ pub(super) async fn contradicted_pages(
     let (Some(boundaries), false) = (layer.boundaries, candidates.is_empty()) else {
         return Ok(outcome);
     };
-    let document = match super::pdf_reopen(config).open(content.clone()) {
+    let document = match super::pdf_reopen(config).open_shared(content) {
         Ok(document) => document,
         Err(error) => {
             tracing::debug!(%error, "script evidence skipped the ink probe: the PDF could not be opened");
@@ -335,13 +338,20 @@ async fn read_through_page_route(
         content,
         probe.config,
         layout_pages,
+        #[cfg(feature = "layout-detection")]
+        None,
         (super::ocr::NativeKeptPages::default(), outcome.reads.clone()),
     )
     .await;
     super::ensure_pdf_not_cancelled(probe.config)?;
     Ok(match run {
         Ok(run) => {
-            judge_reads(probe, pages, (&run.output.1, &run.output.7), outcome);
+            judge_reads(
+                probe,
+                pages,
+                (&run.pages.results_map, &run.pages.confidence_by_page),
+                outcome,
+            );
             true
         }
         Err(error) => {
@@ -411,6 +421,7 @@ fn reference_reader(probe: &Probe<'_>) -> ExtractionConfig {
         backend: latin.backend.clone(),
         priority: 100,
         language: Some(latin.language.clone()),
+        preprocessing: None,
         tesseract_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
@@ -462,14 +473,20 @@ fn judge_reads(
              had no scored words); their native text is kept."
         )));
     }
-    outcome.contradicted.extend(pages.iter().copied().filter(|page| {
-        page_text(probe.layer, probe.boundaries, *page)
-            .zip(reads.get(page))
-            .is_some_and(|(native, read)| {
-                read_is_confident(confidence.get(page).and_then(|c| c.score), probe.thresholds)
-                    && read_contradicts_layer(native, read)
-            })
-    }));
+    let refuted: Vec<u32> = pages
+        .iter()
+        .copied()
+        .filter(|page| {
+            page_text(probe.layer, probe.boundaries, *page)
+                .zip(reads.get(page))
+                .is_some_and(|(native, read)| {
+                    read_is_confident(confidence.get(page).and_then(|c| c.score), probe.thresholds)
+                        && read_contradicts_layer(native, read)
+                })
+        })
+        .collect();
+    outcome.contradicted.extend_from_slice(&refuted);
+    outcome.refuted.extend(refuted);
 }
 
 /// The config the probe reads with: suspected recognition noise is discarded whatever the caller
@@ -518,6 +535,48 @@ mod tests {
     fn a_confident_prose_read_in_another_script_contradicts_the_layer() {
         let layer = format!("\u{FFFD}{ARABIC}");
         assert!(read_contradicts_layer(&layer, ENGLISH));
+    }
+
+    #[test]
+    fn only_a_page_whose_read_proves_the_layer_wrong_is_refuted() {
+        let layer = format!("\u{FFFD}{ARABIC}");
+        let text = format!("{layer}{layer}");
+        let boundaries = [
+            PageBoundary {
+                byte_start: 0,
+                byte_end: layer.len(),
+                page_number: 1,
+            },
+            PageBoundary {
+                byte_start: layer.len(),
+                byte_end: text.len(),
+                page_number: 2,
+            },
+        ];
+        let config = ExtractionConfig::default();
+        let thresholds = crate::core::config::OcrQualityThresholds::default();
+        let probe = Probe {
+            layer: &text,
+            boundaries: &boundaries,
+            config: &config,
+            thresholds: &thresholds,
+        };
+        let reads = ahash::AHashMap::from([(1, ENGLISH.to_owned())]);
+        let confidence = ahash::AHashMap::from([(
+            1,
+            crate::types::page::PageOcrConfidence {
+                score: Some(0.95),
+                word_count: 17,
+                backend: "tesseract".to_owned(),
+            },
+        )]);
+        let mut outcome = ProbeOutcome {
+            contradicted: vec![2],
+            ..Default::default()
+        };
+        judge_reads(&probe, &[1], (&reads, &confidence), &mut outcome);
+        assert_eq!(outcome.contradicted, vec![2, 1]);
+        assert_eq!(outcome.refuted, vec![1], "the page that was not read is not refuted");
     }
 
     #[test]
@@ -636,10 +695,7 @@ mod tests {
             ocr: Some(crate::OcrConfig {
                 backend: "paddleocr".to_string(),
                 language: vec!["khm".to_string()],
-                tesseract_config: Some(crate::types::TesseractConfig {
-                    language: vec!["khm".to_string()],
-                    ..Default::default()
-                }),
+                tesseract_config: Some(crate::types::TesseractConfig::default()),
                 tessdata_path: Some("/models".into()),
                 ..Default::default()
             }),
@@ -655,7 +711,7 @@ mod tests {
         let reader = reference_reader(&probe);
         let ocr = reader.ocr.as_ref().unwrap();
         assert_eq!(ocr.backend, "tesseract");
-        assert_eq!(ocr.effective_tesseract_language(), ["eng"]);
+        assert_eq!(ocr.tesseract_languages(), ["eng"]);
         assert_eq!(ocr.tessdata_path.as_deref(), Some(std::path::Path::new("/models")));
         assert!(ocr.effective_thresholds().discard_suspected_ocr_noise);
         let pipeline = ocr.effective_pipeline().expect("one fixed stage");

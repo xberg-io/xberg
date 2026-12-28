@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
+use ahash::AHashMap;
 use comrak::nodes::{
     Ast, AstNode, LineColumn, NodeAlert, NodeCode, NodeCodeBlock, NodeFootnoteDefinition, NodeFootnoteReference,
     NodeHeading, NodeLink, NodeList, NodeMath, NodeTable, NodeTableRow, NodeValue, TableAlignment,
@@ -17,14 +18,17 @@ use comrak::nodes::{
 
 use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
 use crate::types::internal::{
-    ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, InternalDocument, InternalElement, MARKDOWN_LINE_BREAKS_ATTRIBUTE,
-    is_record_group, list_item_source_label_from_attributes,
+    ADMONITION_BLOCKS_ATTRIBUTE, ADMONITION_BODY_ATTRIBUTE, ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, INLINE_IMAGE_MARK,
+    InternalDocument, InternalElement, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE, MARKDOWN_INLINE_IMAGES_ATTRIBUTE,
+    MARKDOWN_LINE_BREAKS_ATTRIBUTE, MarkdownInlineImage, MarkdownInlineImages, PICTURE_PLACEHOLDER_ATTRIBUTE,
+    VERBATIM_HTML_ATTRIBUTE, is_record_group, list_item_source_label_from_attributes, task_state_from_attributes,
 };
+use crate::types::render_settings::RenderLinkStyle;
 
 use super::common::{
-    FootnoteCollector, NestingKind, RenderState, annotated_math, handle_container_end, has_tex_comment,
-    is_body_element, is_container_end, is_transparent_annotation, join_tex_lines, parse_metadata_entries,
-    safe_image_url, safe_link_url, sorted_inline_annotations, valid_math_annotation,
+    FootnoteCollector, MAX_INLINE_ANNOTATION_DEPTH, NestingKind, RenderState, annotated_math, handle_container_end,
+    has_tex_comment, is_body_element, is_container_end, is_transparent_annotation, join_tex_lines,
+    parse_metadata_entries, safe_image_url, safe_link_url, sorted_inline_annotations, valid_math_annotation,
 };
 use super::markdown::literal_span;
 
@@ -371,12 +375,26 @@ fn clear_span_markers(node: &AstNode<'_>) {
     }
 }
 
-/// Mark code as a literal span, so `finish_markdown` keeps it as comrak writes it. A code span is
-/// marked from outside: a marker inside it would change the backtick fence comrak chooses for it.
+/// Mark code and raw blocks as literal spans, so `finish_markdown` keeps them as comrak writes them.
+/// A code span is marked from outside: a marker inside it would change the backtick fence comrak
+/// chooses for it.
 fn mark_code<'a>(node: &'a AstNode<'a>, arena: &'a comrak::Arena<'a>) {
+    // The bridge puts a `Raw` node directly in a block container only for a raw block.
+    let in_block_container = node.parent().is_some_and(|parent| {
+        matches!(
+            parent.data.borrow().value,
+            NodeValue::Document
+                | NodeValue::BlockQuote
+                | NodeValue::Item(..)
+                | NodeValue::TaskItem(..)
+                | NodeValue::Alert(..)
+                | NodeValue::FootnoteDefinition(..)
+        )
+    });
     let mut data = node.data.borrow_mut();
     match &mut data.value {
         NodeValue::CodeBlock(block) => block.literal = literal_span::mark(&block.literal),
+        NodeValue::Raw(raw) if in_block_container => *raw = mark_raw_lines(raw),
         NodeValue::Code(_) => {
             drop(data);
             node.insert_before(mk(arena, NodeValue::Raw(literal_span::OPEN.into())));
@@ -384,6 +402,21 @@ fn mark_code<'a>(node: &'a AstNode<'a>, arena: &'a comrak::Arena<'a>) {
         }
         _ => {}
     }
+}
+
+/// `raw` with each line a literal span of its own, except a comment line, which
+/// `finish_markdown` drops, and a blank line, so that runs of them still collapse.
+fn mark_raw_lines(raw: &str) -> String {
+    raw.split_inclusive('\n')
+        .map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || (trimmed.starts_with("<!--") && trimmed.ends_with("-->")) {
+                line.to_string()
+            } else {
+                literal_span::mark(line)
+            }
+        })
+        .collect()
 }
 
 /// A reader strips a paragraph's leading whitespace, but after a list marker it moves the item's
@@ -538,8 +571,9 @@ fn write_math_as_code<'a>(node: &'a AstNode<'a>, math: NodeMath) {
         node.detach();
         return;
     }
-    // A backtick can pair with one in a neighbouring code span, so that TeX keeps the code forms.
-    if math.literal.contains('`') {
+    // A backtick can pair with one in a neighbouring code span. Inline math writes it as a
+    // character reference; a `$$` block, or TeX that could open markup, keeps the code forms. ~keep
+    if math.literal.contains('`') && (math.display_math || math.literal.contains(['$', '<'])) {
         let alone = math.display_math && node.parent().is_some_and(|parent| holds_only(parent, node));
         write_backtick_math_as_code(node, math, alone);
         return;
@@ -622,14 +656,6 @@ pub(crate) fn inline_math_closes(tex: &str, next: Option<char>) -> bool {
 /// a reader that unescapes before it looks for math.
 fn write_escaped_math<'a>(node: &'a AstNode<'a>, delimiter: &str, tex: &str, escape_markdown: bool) {
     node.data.borrow_mut().value = NodeValue::Raw(delimited_math(delimiter, tex, escape_markdown));
-}
-
-/// TeX on one line between `$` or `$$`, escaped as Markdown text a reader turns back into the TeX,
-/// as this writer writes math that is not alone in its paragraph. For Markdown another converter
-/// wrote; the caller asks `inline_math_closes` whether single-dollar math can close where it goes.
-#[cfg(any(feature = "office", test))]
-pub(crate) fn escaped_math_text(tex: &str, display: bool) -> String {
-    delimited_math(if display { "$$" } else { "$" }, &dollar_math_inline(tex), true)
 }
 
 fn delimited_math(delimiter: &str, tex: &str, escape_markdown: bool) -> String {
@@ -898,6 +924,183 @@ fn same_annotation_variant(a: &AnnotationKind, b: &AnnotationKind) -> bool {
     std::mem::discriminant(a) == std::mem::discriminant(b)
 }
 
+/// Whether the sentence of a later element writes the image `elem` stands for.
+pub(super) fn stands_in_sentence(elem: &InternalElement) -> bool {
+    elem.attributes
+        .as_ref()
+        .is_some_and(|attributes| attributes.contains_key(MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE))
+}
+
+/// The OCR text of the picture `elem` stands for, when it may be rendered.
+pub(super) fn image_ocr_content<'a>(doc: &'a InternalDocument, elem: &InternalElement) -> Option<&'a str> {
+    let ElementKind::Image { image_index } = elem.kind else {
+        return None;
+    };
+    super::common::image_ocr_text(doc, elem, image_index)
+}
+
+/// `text` with a mark where each of the element's in-sentence images stands, the annotations
+/// moved onto it, and the images.
+pub(super) fn marked_sentence(
+    text: &str,
+    annotations: &[TextAnnotation],
+    attributes: Option<&AHashMap<String, String>>,
+) -> Option<(MarkdownInlineImages, Vec<TextAnnotation>)> {
+    let mut inline = inline_images(attributes)?;
+    // A later step that rewrote the text leaves the marks stale; the images then follow it. ~keep
+    if inline.text.replace(INLINE_IMAGE_MARK, "").trim() != text {
+        let marks: String = inline.images.iter().map(|_| INLINE_IMAGE_MARK).collect();
+        inline.text = format!("{text} {marks}");
+    }
+    let annotations = annotations_around_marks(&inline.text, text, annotations);
+    Some((inline, annotations))
+}
+
+/// Replace each mark in `rendered` with what `write` makes of its image, in order.
+pub(super) fn fill_inline_images(
+    rendered: &str,
+    images: &[MarkdownInlineImage],
+    write: impl Fn(&MarkdownInlineImage) -> String,
+) -> String {
+    let mut images = images.iter();
+    let mut filled = String::with_capacity(rendered.len());
+    for (position, piece) in rendered.split(INLINE_IMAGE_MARK).enumerate() {
+        if position > 0
+            && let Some(image) = images.next()
+        {
+            filled.push_str(&write(image));
+        }
+        filled.push_str(piece);
+    }
+    filled
+}
+
+fn inline_images(attributes: Option<&AHashMap<String, String>>) -> Option<MarkdownInlineImages> {
+    serde_json::from_str(attributes?.get(MARKDOWN_INLINE_IMAGES_ATTRIBUTE)?).ok()
+}
+
+/// The picture that a paragraph's whole text stands for.
+fn placeholder_picture(attributes: Option<&AHashMap<String, String>>) -> Option<MarkdownInlineImage> {
+    serde_json::from_str(attributes?.get(PICTURE_PLACEHOLDER_ATTRIBUTE)?).ok()
+}
+
+/// Write the picture of a placeholder paragraph into `parent`, inside its link when it has one.
+/// Returns `false` when the picture's address is refused, so that the text is written instead.
+fn append_placeholder_picture<'a>(
+    arena: &'a comrak::Arena<'a>,
+    parent: &'a AstNode<'a>,
+    picture: &MarkdownInlineImage,
+    annotations: &[TextAnnotation],
+) -> bool {
+    let Some(address) = safe_image_url(&picture.url) else {
+        return false;
+    };
+    let link = annotations.iter().find_map(|annotation| match &annotation.kind {
+        AnnotationKind::Link { url, title } => safe_link_url(url).map(|url| (url, title.as_deref().unwrap_or(""))),
+        _ => None,
+    });
+    let holder = link.map_or(parent, |(url, title)| {
+        let link = mk(arena, NodeValue::Link(Box::new(NodeLink::new(url.to_owned(), title))));
+        parent.append(link);
+        link
+    });
+    let picture_title = picture.title.as_deref().unwrap_or("");
+    let image = mk(
+        arena,
+        NodeValue::Image(Box::new(NodeLink::new(address.to_owned(), picture_title))),
+    );
+    if !picture.alt.is_empty() {
+        image.append(mk_text(arena, &picture.alt));
+    }
+    holder.append(image);
+    true
+}
+
+/// Move `annotations`, which index `text`, onto `marked`: the same text with a mark for each
+/// image and possibly blanks at its ends. A mark at either end of an annotation stays outside it.
+fn annotations_around_marks(marked: &str, text: &str, annotations: &[TextAnnotation]) -> Vec<TextAnnotation> {
+    let mut marks = Vec::new();
+    let mut unmarked = String::with_capacity(marked.len());
+    for character in marked.chars() {
+        if character == INLINE_IMAGE_MARK {
+            marks.push(unmarked.len());
+        } else {
+            unmarked.push(character);
+        }
+    }
+    let lead = unmarked.find(text).unwrap_or(0);
+    let width = INLINE_IMAGE_MARK.len_utf8();
+    annotations
+        .iter()
+        .map(|annotation| {
+            let start = annotation.start as usize + lead;
+            let end = annotation.end as usize + lead;
+            // `marks` is in order. ~keep
+            let before_start = marks.partition_point(|&mark| mark <= start);
+            let before_end = marks.partition_point(|&mark| mark < end);
+            TextAnnotation {
+                start: (start + width * before_start) as u32,
+                end: (end + width * before_end) as u32,
+                kind: annotation.kind.clone(),
+            }
+        })
+        .collect()
+}
+
+/// Turn each mark in the inline nodes of `parent` into its image, in order.
+fn place_inline_images<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, images: &[MarkdownInlineImage]) {
+    if images.is_empty() {
+        return;
+    }
+    let mut images = images.iter();
+    for node in parent.descendants().collect::<Vec<_>>() {
+        let text = match &node.data.borrow().value {
+            NodeValue::Text(text) if text.contains(INLINE_IMAGE_MARK) => text.to_string(),
+            _ => continue,
+        };
+        for (position, piece) in text.split(INLINE_IMAGE_MARK).enumerate() {
+            if position > 0
+                && let Some(MarkdownInlineImage {
+                    alt, url, title, link, ..
+                }) = images.next()
+            {
+                let title = title.as_deref().unwrap_or("");
+                // A refused address leaves the alternative text in the picture's place. ~keep
+                let image = match safe_image_url(url) {
+                    Some(url) => {
+                        let image = mk(arena, NodeValue::Image(Box::new(NodeLink::new(url.to_owned(), title))));
+                        if !alt.is_empty() {
+                            image.append(mk_text(arena, alt));
+                        }
+                        image
+                    }
+                    None => mk_text(arena, alt),
+                };
+                // A picture already inside a link keeps that one: links do not nest. ~keep
+                let in_link = node
+                    .ancestors()
+                    .any(|ancestor| matches!(ancestor.data.borrow().value, NodeValue::Link(_)));
+                let link = link
+                    .as_ref()
+                    .filter(|_| !in_link)
+                    .and_then(|(url, title)| safe_link_url(url).map(|url| (url, title.as_deref().unwrap_or(""))));
+                match link {
+                    Some((url, title)) => {
+                        let holder = mk(arena, NodeValue::Link(Box::new(NodeLink::new(url.to_owned(), title))));
+                        holder.append(image);
+                        node.insert_before(holder);
+                    }
+                    None => node.insert_before(image),
+                }
+            }
+            if !piece.is_empty() {
+                node.insert_before(mk_text(arena, piece));
+            }
+        }
+        node.detach();
+    }
+}
+
 /// Pre-process elements: merge consecutive fully-annotated paragraphs of the
 /// same kind into a single paragraph.  Returns a new element list with the
 /// consolidated paragraphs.
@@ -925,6 +1128,9 @@ fn consolidate_paragraphs(elements: &[InternalElement]) -> Vec<ConsolidatedEleme
             && elem.layer == ContentLayer::Body
             && !elem.text.is_empty()
             && !has_hard_line_breaks(elem.attributes.as_ref())
+            && elem.admonition_depth() == 0
+            && inline_images(elem.attributes.as_ref()).is_none()
+            && placeholder_picture(elem.attributes.as_ref()).is_none()
             && let Some(kind) = uniform_annotation_kind(elem)
         {
             let mut merged_text = elem.text.clone();
@@ -938,6 +1144,9 @@ fn consolidate_paragraphs(elements: &[InternalElement]) -> Vec<ConsolidatedEleme
                     || next.layer != ContentLayer::Body
                     || next.text.is_empty()
                     || has_hard_line_breaks(next.attributes.as_ref())
+                    || next.admonition_depth() != 0
+                    || inline_images(next.attributes.as_ref()).is_some()
+                    || placeholder_picture(next.attributes.as_ref()).is_some()
                 {
                     break;
                 }
@@ -961,14 +1170,10 @@ fn consolidate_paragraphs(elements: &[InternalElement]) -> Vec<ConsolidatedEleme
                     merged_text_len = merged_text.len(),
                     "consolidated paragraphs"
                 );
-                let ann = TextAnnotation {
-                    start: 0,
-                    end: merged_text.len() as u32,
-                    kind: kind.clone(),
-                };
+                let annotations = merged_annotations(kind, &elements[i..j], merged_text.len());
                 result.push(ConsolidatedElement::Merged {
                     text: merged_text,
-                    annotations: vec![ann],
+                    annotations,
                 });
                 i = j;
                 continue;
@@ -980,6 +1185,39 @@ fn consolidate_paragraphs(elements: &[InternalElement]) -> Vec<ConsolidatedEleme
     }
 
     result
+}
+
+/// The annotations of `paragraphs` joined with one space into `merged_len` bytes: their shared
+/// formatting once, over all of it, and every annotation that is not bold, italic or strikethrough
+/// at its new offset.
+fn merged_annotations(kind: &AnnotationKind, paragraphs: &[InternalElement], merged_len: usize) -> Vec<TextAnnotation> {
+    let mut annotations = vec![TextAnnotation {
+        start: 0,
+        end: merged_len as u32,
+        kind: kind.clone(),
+    }];
+    let mut offset = 0u32;
+    for paragraph in paragraphs {
+        let len = paragraph.text.len() as u32;
+        annotations.extend(
+            paragraph
+                .annotations
+                .iter()
+                .filter(|annotation| {
+                    !matches!(
+                        annotation.kind,
+                        AnnotationKind::Bold | AnnotationKind::Italic | AnnotationKind::Strikethrough
+                    )
+                })
+                .map(|annotation| TextAnnotation {
+                    start: annotation.start.min(len) + offset,
+                    end: annotation.end.min(len) + offset,
+                    kind: annotation.kind.clone(),
+                }),
+        );
+        offset += len + 1;
+    }
+    annotations
 }
 
 /// Either a reference to an original element (by index) or a merged paragraph.
@@ -1023,7 +1261,26 @@ enum ElementView<'a> {
 fn rendered_annotations<'t>(text: &str, annotations: &'t [TextAnnotation]) -> Vec<&'t TextAnnotation> {
     let start_of = |annotation: &TextAnnotation| text.ceil_char_boundary((annotation.start as usize).min(text.len()));
     let end_of = |annotation: &TextAnnotation| text.floor_char_boundary((annotation.end as usize).min(text.len()));
-    let sorted = sorted_inline_annotations(text, annotations);
+    let mut sorted = sorted_inline_annotations(text, annotations);
+    // A repeated formatting of one range adds nothing, and each copy would be one more level of nesting. ~keep
+    let mut seen = HashSet::new();
+    sorted.retain(|annotation| {
+        !matches!(
+            annotation.kind,
+            AnnotationKind::Bold
+                | AnnotationKind::Italic
+                | AnnotationKind::Strikethrough
+                | AnnotationKind::Underline
+                | AnnotationKind::Subscript
+                | AnnotationKind::Superscript
+                | AnnotationKind::Highlight
+                | AnnotationKind::Code
+        ) || seen.insert((
+            start_of(annotation),
+            end_of(annotation),
+            std::mem::discriminant(&annotation.kind),
+        ))
+    });
     let mut rendered = Vec::with_capacity(sorted.len());
     let mut rest = sorted.as_slice();
     while let Some((&outer, following)) = rest.split_first() {
@@ -1064,7 +1321,26 @@ fn build_inlines<'a>(
     text: &str,
     annotations: &[TextAnnotation],
 ) {
-    if annotations.is_empty() {
+    build_nested_inlines(arena, parent, text, annotations, 0);
+}
+
+/// [`build_inlines`] at `depth` levels of annotation nesting.
+fn build_nested_inlines<'a>(
+    arena: &'a comrak::Arena<'a>,
+    parent: &'a AstNode<'a>,
+    text: &str,
+    annotations: &[TextAnnotation],
+    depth: usize,
+) {
+    // Same-range annotations consume no text as they nest; bound their recursion. ~keep
+    let limit_reached = depth >= MAX_INLINE_ANNOTATION_DEPTH;
+    if limit_reached && !annotations.is_empty() {
+        tracing::warn!(
+            depth_limit = MAX_INLINE_ANNOTATION_DEPTH,
+            "inline annotation nesting limit reached"
+        );
+    }
+    if annotations.is_empty() || limit_reached {
         if !text.is_empty() {
             append_text(arena, parent, text);
         }
@@ -1130,7 +1406,7 @@ fn build_inlines<'a>(
             })
             .collect();
 
-        append_annotated_span(arena, parent, span, &ann.kind, &inner);
+        append_annotated_span(arena, parent, span, &ann.kind, &inner, depth + 1);
         pos = end;
 
         i += 1;
@@ -1213,9 +1489,29 @@ fn append_annotated_span<'a>(
     span: &str,
     kind: &AnnotationKind,
     inner: &[TextAnnotation],
+    depth: usize,
 ) {
     if let Some((literal, display_math)) = annotated_math(span, kind) {
         parent.append(mk(arena, NodeValue::Math(NodeMath::new(literal, display_math))));
+        return;
+    }
+    if let Some(picture) = crate::types::internal::annotated_picture(kind)
+        && let Some(address) = safe_image_url(&picture.url)
+    {
+        let title = picture.title.as_deref().unwrap_or("");
+        let image = mk(
+            arena,
+            NodeValue::Image(Box::new(NodeLink::new(address.to_owned(), title))),
+        );
+        if !picture.alt.is_empty() {
+            image.append(mk_text(arena, &picture.alt));
+        }
+        parent.append(image);
+        return;
+    }
+    if let Some(html) = crate::types::internal::raw_inline(span, kind) {
+        let html = crate::types::internal::raw_inline_markdown(html);
+        parent.append(mk(arena, NodeValue::HtmlInline(html)));
         return;
     }
 
@@ -1269,12 +1565,12 @@ fn append_annotated_span<'a>(
     match kind {
         AnnotationKind::Bold => {
             let strong = mk(arena, NodeValue::Strong(Default::default()));
-            build_inlines(arena, strong, trimmed, inner_for_node);
+            build_nested_inlines(arena, strong, trimmed, inner_for_node, depth);
             parent.append(strong);
         }
         AnnotationKind::Italic => {
             let emph = mk(arena, NodeValue::Emph(Default::default()));
-            build_inlines(arena, emph, trimmed, inner_for_node);
+            build_nested_inlines(arena, emph, trimmed, inner_for_node, depth);
             parent.append(emph);
         }
         AnnotationKind::Code => {
@@ -1285,27 +1581,27 @@ fn append_annotated_span<'a>(
         }
         AnnotationKind::Strikethrough => {
             let strike = mk(arena, NodeValue::Strikethrough(Default::default()));
-            build_inlines(arena, strike, trimmed, inner_for_node);
+            build_nested_inlines(arena, strike, trimmed, inner_for_node, depth);
             parent.append(strike);
         }
         AnnotationKind::Underline => {
             let underline = mk(arena, NodeValue::Underline);
-            build_inlines(arena, underline, trimmed, inner_for_node);
+            build_nested_inlines(arena, underline, trimmed, inner_for_node, depth);
             parent.append(underline);
         }
         AnnotationKind::Subscript => {
             let sub = mk(arena, NodeValue::Subscript);
-            build_inlines(arena, sub, trimmed, inner_for_node);
+            build_nested_inlines(arena, sub, trimmed, inner_for_node, depth);
             parent.append(sub);
         }
         AnnotationKind::Superscript => {
             let sup = mk(arena, NodeValue::Superscript);
-            build_inlines(arena, sup, trimmed, inner_for_node);
+            build_nested_inlines(arena, sup, trimmed, inner_for_node, depth);
             parent.append(sup);
         }
         AnnotationKind::Highlight => {
             let hl = mk(arena, NodeValue::Highlight);
-            build_inlines(arena, hl, trimmed, inner_for_node);
+            build_nested_inlines(arena, hl, trimmed, inner_for_node, depth);
             parent.append(hl);
         }
         AnnotationKind::Link { url, title } => match safe_link_url(url) {
@@ -1314,11 +1610,14 @@ fn append_annotated_span<'a>(
                     arena,
                     NodeValue::Link(Box::new(NodeLink::new(url.to_owned(), title.as_deref().unwrap_or("")))),
                 );
-                build_inlines(arena, link, trimmed, inner);
+                build_nested_inlines(arena, link, trimmed, inner, depth);
                 parent.append(link);
             }
-            None => build_inlines(arena, parent, trimmed, inner),
+            None => build_nested_inlines(arena, parent, trimmed, inner, depth),
         },
+        AnnotationKind::Custom { .. } if crate::types::internal::is_inserted_annotation(kind) => {
+            build_nested_inlines(arena, parent, trimmed, inner_for_node, depth);
+        }
         // `rendered_annotations` leaves these out, so they never open a span. ~keep
         AnnotationKind::Color { .. } | AnnotationKind::FontSize { .. } | AnnotationKind::Custom { .. } => {
             append_text(arena, parent, trimmed);
@@ -1360,12 +1659,6 @@ fn streamed_table_markdown(
     if num_cols == 0 || cells.len().checked_mul(num_cols)? < STREAM_TABLE_MIN_CELLS {
         return None;
     }
-    if attributes.is_some_and(|attributes| {
-        attributes.contains_key(super::table_math::TABLE_CELL_MATH_ATTRIBUTE)
-            || attributes.contains_key(super::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE)
-    }) {
-        return None;
-    }
     // `strip_arxiv_watermark_noise` counts the text it has searched from the document's start, and
     // the backtick pass counts per block, so both read a chunk differently from the whole table.
     let cell_blocks_chunking = |cell: &String| {
@@ -1385,11 +1678,15 @@ fn streamed_table_markdown(
         let table_node = if first {
             build_table(
                 &arena,
-                rows,
-                has_header,
-                attributes,
-                TableRenderMode::Markdown,
-                Some(num_cols),
+                &TableInput {
+                    cells: rows,
+                    cell_annotations: &[],
+                    has_header,
+                    attributes,
+                    mode: TableRenderMode::Markdown,
+                    columns: Some(num_cols),
+                    br_in_tables: doc.render_settings.br_in_tables,
+                },
             )?
         } else {
             let mut under_header: Vec<Vec<String>> = Vec::with_capacity(rows.len() + 1);
@@ -1397,11 +1694,15 @@ fn streamed_table_markdown(
             under_header.extend(rows.iter().cloned());
             build_table(
                 &arena,
-                &under_header,
-                true,
-                attributes,
-                TableRenderMode::Markdown,
-                Some(num_cols),
+                &TableInput {
+                    cells: &under_header,
+                    cell_annotations: &[],
+                    has_header: true,
+                    attributes,
+                    mode: TableRenderMode::Markdown,
+                    columns: Some(num_cols),
+                    br_in_tables: doc.render_settings.br_in_tables,
+                },
             )?
         };
         let root = mk(&arena, NodeValue::Document);
@@ -1467,24 +1768,34 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
 /// `|` line — not a valid GFM table, and not parseable as one on re-read.
 /// Callers should fall back to something else (e.g. the table's flat
 /// `markdown` field) rather than emit that.
-fn build_table<'a>(
-    arena: &'a comrak::Arena<'a>,
-    cells: &[Vec<String>],
+#[derive(Clone, Copy)]
+struct TableInput<'a> {
+    cells: &'a [Vec<String>],
+    cell_annotations: &'a [crate::types::TableCellAnnotation],
     has_header: bool,
-    attributes: Option<&ahash::AHashMap<String, String>>,
+    attributes: Option<&'a ahash::AHashMap<String, String>>,
     mode: TableRenderMode,
     columns: Option<usize>,
-) -> Option<&'a AstNode<'a>> {
+    br_in_tables: bool,
+}
+
+fn build_table<'a>(arena: &'a comrak::Arena<'a>, input: &TableInput<'_>) -> Option<&'a AstNode<'a>> {
+    let TableInput {
+        cells,
+        cell_annotations,
+        has_header,
+        attributes,
+        mode,
+        columns,
+        br_in_tables,
+    } = *input;
     let num_cols = columns.unwrap_or_else(|| cells.iter().map(|r| r.len()).max().unwrap_or(0));
     if num_cols == 0 {
         return None;
     }
     let synthetic_header_rows = usize::from(!has_header && mode == TableRenderMode::Markdown);
     let line_breaks = has_hard_line_breaks(attributes);
-    let mut annotations = super::table_math::read_annotations(attributes, cells);
-    for (cell, scripts) in super::table_scripts::read_annotations(attributes, cells) {
-        annotations.entry(cell).or_default().extend(scripts);
-    }
+    let annotations = super::table_math::annotations_from_records(cells, cell_annotations);
 
     let table_node = mk(
         arena,
@@ -1515,7 +1826,9 @@ fn build_table<'a>(
             let content = row.get(col).map(|s| s.as_str()).unwrap_or("");
             if !content.is_empty() {
                 let cell_annotations = annotations.get(&(row_idx, col)).map(Vec::as_slice).unwrap_or(&[]);
-                if line_breaks {
+                // HTML writes a cell's newline as a break with or without the attribute, as the plain
+                // Markdown table writer does. ~keep
+                if line_breaks || ((br_in_tables || mode == TableRenderMode::Html) && content.contains('\n')) {
                     // A GFM cell cannot hold a newline and comrak allows no line break node in a cell, so
                     // both Markdown and HTML write a cell's line break as `<br>`. ~keep
                     build_inlines_with_breaks(arena, cell_node, content, cell_annotations, || {
@@ -1534,6 +1847,39 @@ fn build_table<'a>(
     Some(table_node)
 }
 
+/// A table with cell annotations as the Markdown writer writes it in a document.
+pub(super) fn annotated_table_markdown(
+    cells: &[Vec<String>],
+    cell_annotations: &[crate::types::TableCellAnnotation],
+    has_header: bool,
+) -> String {
+    let writer_defaults = InternalDocument::new("docx");
+    // The plain table writer keeps a cell's line break as `<br>`; the AST writer only with this. ~keep
+    let attributes: Option<ahash::AHashMap<String, String>> =
+        cells.iter().flatten().any(|cell| cell.contains('\n')).then(|| {
+            [(HARD_LINE_BREAKS_ATTRIBUTE.to_string(), String::new())]
+                .into_iter()
+                .collect()
+        });
+    let arena = comrak::Arena::new();
+    let root = mk(&arena, NodeValue::Document);
+    let input = TableInput {
+        cells,
+        cell_annotations,
+        has_header,
+        attributes: attributes.as_ref(),
+        mode: TableRenderMode::Markdown,
+        columns: None,
+        br_in_tables: false,
+    };
+    let Some(table_node) = build_table(&arena, &input) else {
+        return String::new();
+    };
+    root.append(table_node);
+    trim_inline_ends(root);
+    super::markdown::write_document(&writer_defaults, &arena, root)
+}
+
 fn build_retained_grid_html<'a>(
     arena: &'a comrak::Arena<'a>,
     table: &crate::types::Table,
@@ -1542,10 +1888,7 @@ fn build_retained_grid_html<'a>(
     let grid = crate::types::document_structure::decode_retained_grid(attributes)?;
     let occupied = crate::extraction::derive::validated_table_grid_occupancy(table, &grid)?;
     let anchors: ahash::AHashMap<_, _> = grid.cells.iter().map(|cell| ((cell.row, cell.col), cell)).collect();
-    let mut annotations = super::table_math::read_annotations(attributes, &table.cells);
-    for (position, scripts) in super::table_scripts::read_annotations(attributes, &table.cells) {
-        annotations.entry(position).or_default().extend(scripts);
-    }
+    let annotations = super::table_math::table_annotations(table);
     let options = super::markdown::comrak_options();
     let header_rows = closed_header_rows(&grid);
     let row_html = GridHtmlRows {
@@ -1673,7 +2016,7 @@ fn append_grid_html_cell<'a>(
     }
     html.push('>');
     let inline_parent = mk(arena, NodeValue::Paragraph);
-    if line_breaks {
+    if line_breaks || cell.content.contains('\n') {
         build_inlines_with_breaks(arena, inline_parent, &cell.content, annotations, || {
             NodeValue::LineBreak
         });
@@ -1780,6 +2123,7 @@ enum ContainerKind {
     List,
     BlockQuote,
     Group,
+    Admonition,
 }
 
 /// Build a comrak AST from an `InternalDocument`.
@@ -1791,6 +2135,21 @@ pub(crate) fn build_comrak_ast<'a>(doc: &InternalDocument, arena: &'a comrak::Ar
     let root = build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Markdown, false);
     trim_inline_ends(root);
     root
+}
+
+/// HTML output shows a tag kept from the source as text, as it shows a kept block: only the
+/// `<br>` that the renderer writes itself is markup.
+fn escape_kept_tags<'a>(root: &'a AstNode<'a>) {
+    for node in root.descendants() {
+        let mut data = node.data.borrow_mut();
+        if let NodeValue::HtmlInline(html) = &mut data.value
+            && html != "<br>"
+        {
+            // HTML has no table syntax for the `|` to end, so it is shown as written. ~keep
+            let text = std::mem::take(html).replace("&#124;", "|");
+            data.value = NodeValue::Text(text.into());
+        }
+    }
 }
 
 /// [`build_comrak_ast`] for output that is only written: a large top-level table is not built as
@@ -1805,6 +2164,7 @@ pub(crate) fn build_comrak_ast_streaming<'a>(doc: &InternalDocument, arena: &'a 
 pub(crate) fn build_html_comrak_ast<'a>(doc: &InternalDocument, arena: &'a comrak::Arena<'a>) -> &'a AstNode<'a> {
     let root = build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Html, false);
     trim_inline_ends(root);
+    escape_kept_tags(root);
     root
 }
 
@@ -1819,6 +2179,8 @@ fn build_comrak_ast_with_table_mode<'a>(
     // has none, so it would leave budget for a stamp the node path never reaches. Where any text
     // could be a stamp, tables are built as nodes and spend it as before.
     let stream_tables = stream_tables && (doc.include_watermarks || !document_mentions_arxiv(doc));
+    // Reference links are numbered across the whole document, so no table is written on its own.
+    let stream_tables = stream_tables && doc.render_settings.link_style == RenderLinkStyle::Inline;
     // The paragraph holding the last streamed table: a footnote reference after it opens its own
     // paragraph, as it does after a table node, instead of joining the final table row.
     let mut streamed_table_paragraph: Option<&'a AstNode<'a>> = None;
@@ -1841,6 +2203,10 @@ fn build_comrak_ast_with_table_mode<'a>(
     );
 
     let mut container_stack: Vec<ContainerEntry<'a>> = Vec::new();
+    // The code block holding the last escaped raw blocks, which a directly following one joins.
+    let mut escaped_raw_run: Option<&'a AstNode<'a>> = None;
+    // Counted apart so that no element has to walk a deeply nested stack. ~keep
+    let mut open_admonitions = 0usize;
 
     /// Return the current parent node (top of container stack, or root).
     fn current_parent<'b, 'a>(root: &'b &'a AstNode<'a>, stack: &'b [ContainerEntry<'a>]) -> &'a AstNode<'a> {
@@ -1867,6 +2233,20 @@ fn build_comrak_ast_with_table_mode<'a>(
             MERGED_PARAGRAPHS.with(|merged| merged.set(true));
         }
         let view = consolidated_elem.resolve(&doc.elements);
+
+        // An admonition's blocks end at the first element that is not part of its body. A merged
+        // paragraph is never part of one.
+        let admonition_depth = match &view {
+            ElementView::Ref(elem) if is_body_element(elem) => Some(elem.admonition_depth()),
+            ElementView::Ref(_) => None,
+            ElementView::Merged { .. } => Some(0),
+        };
+        if let Some(depth) = admonition_depth {
+            for _ in depth..open_admonitions {
+                pop_container(&mut container_stack, ContainerKind::Admonition);
+            }
+            open_admonitions = open_admonitions.min(depth);
+        }
 
         let (elem_kind, elem_text, elem_annotations, elem_depth, _elem_anchor, elem_attributes, render_image_ocr) =
             match &view {
@@ -1919,6 +2299,19 @@ fn build_comrak_ast_with_table_mode<'a>(
                 }
             };
 
+        let in_sentence =
+            elem_attributes.is_some_and(|attributes| attributes.contains_key(MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE));
+        // A picture in its sentence still has its OCR text written here. ~keep
+        if in_sentence && orig_idx.is_none_or(|index| image_ocr_content(doc, &doc.elements[index]).is_none()) {
+            continue;
+        }
+        let in_place = marked_sentence(elem_text, elem_annotations, elem_attributes);
+        let (elem_text, elem_annotations) = match &in_place {
+            Some((inline, annotations)) => (inline.text.as_str(), annotations.as_slice()),
+            None => (elem_text, elem_annotations),
+        };
+        let images = in_place.as_ref().map_or(&[][..], |(inline, _)| &inline.images);
+
         match elem_kind {
             ElementKind::PageBreak => {
                 if let Some((_, crossed_page_break)) = &mut paged_list {
@@ -1939,7 +2332,17 @@ fn build_comrak_ast_with_table_mode<'a>(
                 .filter(|c| matches!(c.data.borrow().value, NodeValue::Item(..) | NodeValue::TaskItem(..)))
                 .last();
             match last_item {
-                Some(item) => item,
+                Some(item) => {
+                    // An item without text holds only the blocks under it, the first of which
+                    // then stands beside the marker. ~keep
+                    if let Some(first) = item.first_child()
+                        && matches!(first.data.borrow().value, NodeValue::Paragraph)
+                        && first.first_child().is_none()
+                    {
+                        first.detach();
+                    }
+                    item
+                }
                 None => {
                     let list_meta = match parent.data.borrow().value {
                         NodeValue::List(ref m) => m.clone(),
@@ -1976,16 +2379,19 @@ fn build_comrak_ast_with_table_mode<'a>(
                     append_label(arena, heading, label);
                 }
                 build_inlines(arena, heading, elem_text, elem_annotations);
-                if doc.source_format == "xml" {
-                    for value in crate::rendering::common::readable_xml_attribute_values(elem_attributes) {
-                        append_text(arena, heading, " ");
-                        append_text(arena, heading, &value);
-                    }
+                place_inline_images(arena, heading, images);
+                let attributes = crate::rendering::common::heading_attribute_text(&doc.source_format, elem_attributes);
+                if !attributes.is_empty() {
+                    append_text(arena, heading, &attributes);
                 }
                 parent.append(heading);
             }
 
             ElementKind::Paragraph => {
+                if orig_idx.is_some_and(|index| doc.elements[index].is_thematic_break()) {
+                    parent.append(mk(arena, NodeValue::ThematicBreak(Default::default())));
+                    continue;
+                }
                 if elem_text.is_empty() && elem_annotations.is_empty() {
                     tracing::trace!(index = orig_idx, "skipping empty paragraph");
                     continue;
@@ -2014,6 +2420,10 @@ fn build_comrak_ast_with_table_mode<'a>(
                             para = None;
                             continue;
                         }
+                        // Under another line, a line of `=` is read as that line's heading underline. ~keep
+                        if text.bytes().all(|byte| byte == b'=') {
+                            para = None;
+                        }
                         let open = *para.get_or_insert_with(|| mk(arena, NodeValue::Paragraph));
                         if open.first_child().is_some() {
                             open.append(mk(arena, NodeValue::SoftBreak));
@@ -2025,11 +2435,18 @@ fn build_comrak_ast_with_table_mode<'a>(
                     continue;
                 }
                 let para = mk(arena, NodeValue::Paragraph);
+                if let Some(picture) = placeholder_picture(elem_attributes)
+                    && append_placeholder_picture(arena, para, &picture, elem_annotations)
+                {
+                    parent.append(para);
+                    continue;
+                }
                 if has_hard_line_breaks(elem_attributes) {
                     build_inlines_with_breaks(arena, para, elem_text, elem_annotations, || NodeValue::LineBreak);
                 } else {
                     build_inlines(arena, para, elem_text, elem_annotations);
                 }
+                place_inline_images(arena, para, images);
                 parent.append(para);
             }
 
@@ -2059,6 +2476,16 @@ fn build_comrak_ast_with_table_mode<'a>(
                         Some(list_parent),
                     )
                 };
+                if let Some(checked) = task_state_from_attributes(elem_attributes) {
+                    // HTML has a checkbox of its own, in the form comrak writes for a task item. ~keep
+                    let checkbox = match (table_mode, checked) {
+                        (TableRenderMode::Markdown, true) => "[x] ",
+                        (TableRenderMode::Markdown, false) => "[ ] ",
+                        (TableRenderMode::Html, true) => "<input type=\"checkbox\" checked=\"\" disabled=\"\" /> ",
+                        (TableRenderMode::Html, false) => "<input type=\"checkbox\" disabled=\"\" /> ",
+                    };
+                    item_para.append(mk(arena, NodeValue::Raw(checkbox.to_string())));
+                }
                 if let Some(label) = source_label.filter(|_| ordinal.is_none()) {
                     item_para.append(mk_text(arena, &format!("{label} ")));
                 }
@@ -2070,6 +2497,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                 } else {
                     build_inlines(arena, item_para, item_text, item_annotations.as_ref());
                 }
+                place_inline_images(arena, item_para, images);
                 if let (Some(item), Some(list_parent)) = (item, list_parent) {
                     item.append(item_para);
                     list_parent.append(item);
@@ -2079,7 +2507,8 @@ fn build_comrak_ast_with_table_mode<'a>(
             ElementKind::Code => {
                 let lang = elem_attributes
                     .and_then(|attrs| attrs.get("language").map(|s| s.as_str()))
-                    .unwrap_or("");
+                    .filter(|language| !language.is_empty())
+                    .unwrap_or(&doc.render_settings.code_language);
                 let code_block = mk(
                     arena,
                     NodeValue::CodeBlock(Box::new(NodeCodeBlock::fenced(lang, elem_text))),
@@ -2131,6 +2560,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                     };
                     if stream_tables
                         && table_mode == TableRenderMode::Markdown
+                        && table.cell_annotations.is_empty()
                         && matches!(parent.data.borrow().value, NodeValue::Document)
                         && let Some(written) = streamed_table_markdown(doc, &table.cells, has_header, elem_attributes)
                     {
@@ -2140,7 +2570,18 @@ fn build_comrak_ast_with_table_mode<'a>(
                         streamed_table_paragraph = Some(para);
                         continue;
                     }
-                    match build_table(arena, &table.cells, has_header, elem_attributes, table_mode, None) {
+                    match build_table(
+                        arena,
+                        &TableInput {
+                            cells: &table.cells,
+                            cell_annotations: &table.cell_annotations,
+                            has_header,
+                            attributes: elem_attributes,
+                            mode: table_mode,
+                            columns: None,
+                            br_in_tables: table_mode == TableRenderMode::Markdown && doc.render_settings.br_in_tables,
+                        },
+                    ) {
                         Some(table_node) => {
                             tracing::trace!(table_index, rows = table.cells.len(), "rendering table");
                             parent.append(table_node);
@@ -2159,7 +2600,11 @@ fn build_comrak_ast_with_table_mode<'a>(
 
             ElementKind::Image { image_index } => {
                 let image = doc.images.get(image_index as usize);
-                let desc = image.and_then(|img| img.description.as_deref()).unwrap_or("");
+                // A picture that could not be read keeps the words of its element. ~keep
+                let desc = match image {
+                    Some(img) => img.description.as_deref().unwrap_or(""),
+                    None => elem_text,
+                };
                 let url = match image {
                     None => {
                         if desc.is_empty() {
@@ -2187,11 +2632,16 @@ fn build_comrak_ast_with_table_mode<'a>(
                     let ocr_result = image.and_then(|img| img.ocr_result.as_ref()).unwrap();
                     append_image_ocr(arena, parent, &ocr_result.content, elem_attributes);
                 } else {
-                    let para = mk(arena, NodeValue::Paragraph);
-                    let img_node = mk(arena, NodeValue::Image(Box::new(NodeLink::new(url, ""))));
-                    img_node.append(mk_text(arena, desc));
-                    para.append(img_node);
-                    parent.append(para);
+                    if !in_sentence {
+                        let para = mk(arena, NodeValue::Paragraph);
+                        let title = orig_idx
+                            .and_then(|index| doc.elements[index].image_title())
+                            .unwrap_or("");
+                        let img_node = mk(arena, NodeValue::Image(Box::new(NodeLink::new(url, title))));
+                        img_node.append(mk_text(arena, desc));
+                        para.append(img_node);
+                        parent.append(para);
+                    }
 
                     if render_image_ocr
                         && doc.append_ocr_text
@@ -2265,7 +2715,15 @@ fn build_comrak_ast_with_table_mode<'a>(
             ElementKind::DefinitionDescription => {
                 let dd = mk(arena, NodeValue::Paragraph);
                 let prefix = format!(": {}", elem_text);
-                build_inlines(arena, dd, &prefix, &[]);
+                let shifted: Vec<TextAnnotation> = elem_annotations
+                    .iter()
+                    .map(|annotation| TextAnnotation {
+                        start: annotation.start.saturating_add(2),
+                        end: annotation.end.saturating_add(2),
+                        kind: annotation.kind.clone(),
+                    })
+                    .collect();
+                build_inlines(arena, dd, &prefix, &shifted);
                 parent.append(dd);
             }
 
@@ -2276,18 +2734,32 @@ fn build_comrak_ast_with_table_mode<'a>(
                 let title = elem_attributes.and_then(|attrs| attrs.get("title").map(|s| s.as_str()));
 
                 let alert_type = admonition_alert_type(kind_str);
+                // Without a body the element text is the label, which the HTML title already shows. ~keep
+                let repeats_title = table_mode == TableRenderMode::Html
+                    && title == Some(elem_text)
+                    && !elem_attributes.is_some_and(|attrs| attrs.contains_key(ADMONITION_BODY_ATTRIBUTE));
+                let body = if repeats_title { "" } else { elem_text };
+                let holds_blocks = elem_attributes.is_some_and(|attrs| attrs.contains_key(ADMONITION_BLOCKS_ATTRIBUTE));
 
                 if let Some(at) = alert_type {
                     let alert = mk(
                         arena,
                         NodeValue::Alert(Box::new(NodeAlert::new(at, title.map(|s| s.to_string())))),
                     );
-                    if !elem_text.is_empty() {
+                    if !body.is_empty() {
                         let para = mk(arena, NodeValue::Paragraph);
-                        build_inlines(arena, para, elem_text, elem_annotations);
+                        build_inlines(arena, para, body, elem_annotations);
                         alert.append(para);
                     }
                     parent.append(alert);
+                    if holds_blocks {
+                        open_admonitions += 1;
+                        container_stack.push(ContainerEntry {
+                            node: alert,
+                            kind: ContainerKind::Admonition,
+                            empty_list_cursor: false,
+                        });
+                    }
                 } else {
                     let bq = mk(arena, NodeValue::BlockQuote);
                     let title_display = title.unwrap_or(kind_str);
@@ -2297,12 +2769,20 @@ fn build_comrak_ast_with_table_mode<'a>(
                     title_para.append(strong);
                     bq.append(title_para);
 
-                    if !elem_text.is_empty() {
+                    if !body.is_empty() {
                         let body_para = mk(arena, NodeValue::Paragraph);
-                        build_inlines(arena, body_para, elem_text, elem_annotations);
+                        build_inlines(arena, body_para, body, elem_annotations);
                         bq.append(body_para);
                     }
                     parent.append(bq);
+                    if holds_blocks {
+                        open_admonitions += 1;
+                        container_stack.push(ContainerEntry {
+                            node: bq,
+                            kind: ContainerKind::Admonition,
+                            empty_list_cursor: false,
+                        });
+                    }
                 }
             }
 
@@ -2311,6 +2791,26 @@ fn build_comrak_ast_with_table_mode<'a>(
                 // (pulldown-cmark reports an HTML block line by line), and a blank line ends the
                 // run, so the next block starts a line of its own instead of being glued onto
                 // the raw text (`</div># Heading`). ~keep
+                let verbatim = table_mode == TableRenderMode::Markdown
+                    || elem_attributes.is_some_and(|attributes| attributes.contains_key(VERBATIM_HTML_ATTRIBUTE));
+                if !verbatim {
+                    let run =
+                        escaped_raw_run.filter(|run| parent.last_child().is_some_and(|last| std::ptr::eq(last, *run)));
+                    if let Some(run) = run {
+                        if let NodeValue::CodeBlock(block) = &mut run.data.borrow_mut().value {
+                            block.literal.push_str(elem_text);
+                            block.literal.push('\n');
+                        }
+                    } else {
+                        let code_block = mk(
+                            arena,
+                            NodeValue::CodeBlock(Box::new(NodeCodeBlock::fenced("", format!("{elem_text}\n")))),
+                        );
+                        parent.append(code_block);
+                        escaped_raw_run = Some(code_block);
+                    }
+                    continue;
+                }
                 const SEPARATOR: &str = "\n\n";
                 let merged = parent.last_child().is_some_and(|last| {
                     if let NodeValue::Raw(previous) = &mut last.data.borrow_mut().value {
@@ -2466,7 +2966,11 @@ fn build_comrak_ast_with_table_mode<'a>(
             let key = elem.anchor.as_deref().unwrap_or("?");
             let fndef = mk(arena, NodeValue::FootnoteDefinition(footnote_definition(key)));
             let para = mk(arena, NodeValue::Paragraph);
-            para.append(mk_text(arena, &elem.text));
+            if elem.annotations.is_empty() {
+                para.append(mk_text(arena, &elem.text));
+            } else {
+                build_inlines(arena, para, &elem.text, &elem.annotations);
+            }
             fndef.append(para);
             root.append(fndef);
         }
@@ -2517,6 +3021,7 @@ fn pop_container(stack: &mut Vec<ContainerEntry<'_>>, target: ContainerKind) {
             (ContainerKind::List, ContainerKind::List)
                 | (ContainerKind::BlockQuote, ContainerKind::BlockQuote)
                 | (ContainerKind::Group, ContainerKind::Group)
+                | (ContainerKind::Admonition, ContainerKind::Admonition)
         ) {
             let entry = stack.remove(i);
             if entry.empty_list_cursor && entry.node.first_child().is_none() {
@@ -3114,6 +3619,15 @@ mod tests {
     }
 
     #[test]
+    fn line_breaks_paragraph_keeps_a_line_of_equals_signs_from_underlining_the_line_above() {
+        let mut doc = InternalDocument::new("zip");
+        doc.escape_markdown = true;
+        doc.push_element(line_breaks_paragraph("Title\n=====\nbody", 0, true));
+
+        assert_eq!(crate::rendering::render_markdown(&doc), "Title\n\n=====\nbody\n");
+    }
+
+    #[test]
     fn line_breaks_paragraph_keeps_its_lines_in_markdown_and_leaves_html_unchanged() {
         let document = |marked: bool| {
             let text = "\n first row\n\n\n  second row  \r   third\r\nfourth\n\u{1}\nfifth\n\
@@ -3610,7 +4124,7 @@ mod tests {
             kind_confidence: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         });
         let out = render(&doc);
         assert!(out.contains("image_0.png"), "image link must appear; got: {}", out);
@@ -3649,7 +4163,7 @@ mod tests {
             kind_confidence: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         });
         let out = render(&doc);
         assert!(
@@ -3679,6 +4193,19 @@ mod tests {
             out
         );
         assert!(out.contains("Only text."), "paragraph must still render; got: {}", out);
+    }
+
+    #[test]
+    fn should_write_the_words_of_a_picture_that_could_not_be_read() {
+        use crate::types::internal::ElementKind;
+
+        let mut b = InternalDocumentBuilder::new("test");
+        b.push_element(crate::types::internal::InternalElement::text(
+            ElementKind::Image { image_index: u32::MAX },
+            "A lost plate",
+            0,
+        ));
+        assert_eq!(render(&b.build()), "![A lost plate]()\n");
     }
 
     #[test]
@@ -4864,28 +5391,6 @@ mod tests {
         assert_eq!(markdown, "Then $$x^2$$ holds.\n");
     }
 
-    /// The equation writer for html-to-markdown's output shares this writer's escaping.
-    #[test]
-    fn escaped_math_text_is_what_the_writer_writes_for_math_in_prose() {
-        for (tex, display) in [
-            ("a<b", false),
-            (" x ", false),
-            (r"\{x\} * [y]", false),
-            ("_a ~ b&c", false),
-            (r"x * \{y\}", true),
-        ] {
-            let span = if display {
-                format!("$${tex}$$")
-            } else {
-                format!("${tex}$")
-            };
-            let mut builder = InternalDocumentBuilder::new("test");
-            push_math_paragraph(&mut builder, &format!("Let {span} hold."), &[span.as_str()]);
-            let markdown = crate::rendering::render_markdown(&builder.build());
-            assert_eq!(markdown, format!("Let {} hold.\n", escaped_math_text(tex, display)));
-        }
-    }
-
     #[test]
     fn should_keep_dollars_and_blank_lines_in_tex_inside_one_math_block() {
         let mut builder = InternalDocumentBuilder::new("test");
@@ -5609,7 +6114,7 @@ mod tests {
     #[test]
     fn should_keep_separate_raw_runs_after_inline_dollar_escapes() {
         let mut builder = InternalDocumentBuilder::new("test");
-        builder.push_paragraph("price $5 and $10", vec![crate::builder::code(0, 8)], None, None);
+        builder.push_paragraph("price $5 and $10", vec![crate::types::builder::code(0, 8)], None, None);
         builder.push_raw_block("html", "<pre>α\n\n", None);
         builder.push_raw_block("html", "β</pre>", None);
         builder.push_list(false);
@@ -5621,5 +6126,98 @@ mod tests {
             "inline dollar escape did not run: {markdown:?}"
         );
         assert!(markdown.contains("<pre>α\n\nβ</pre>\n\n- item\n"), "got: {markdown:?}");
+    }
+
+    fn nested_on_a_small_stack(annotations: Vec<TextAnnotation>) -> (usize, String) {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(move || {
+                let mut builder = InternalDocumentBuilder::new("test");
+                builder.push_paragraph("a", annotations, None, None);
+                let doc = builder.build();
+                let arena = comrak::Arena::new();
+                let root = build_comrak_ast(&doc, &arena);
+                let links = root
+                    .descendants()
+                    .filter(|node| matches!(node.data.borrow().value, NodeValue::Link(..)))
+                    .count();
+                (links, crate::rendering::render_markdown(&doc))
+            })
+            .expect("the thread should start")
+            .join()
+            .expect("the rendering should finish")
+    }
+
+    #[test]
+    fn should_bound_the_nesting_of_annotations_that_cover_one_range() {
+        let links = (0..5_000)
+            .map(|index| {
+                annotated(
+                    0..1,
+                    AnnotationKind::Link {
+                        url: format!("https://example.com/{index}"),
+                        title: None,
+                    },
+                )
+            })
+            .collect();
+        assert_eq!(nested_on_a_small_stack(links).0, MAX_INLINE_ANNOTATION_DEPTH);
+    }
+
+    #[test]
+    fn should_write_a_repeated_formatting_of_one_range_once() {
+        let formats = (0..5_000)
+            .flat_map(|_| {
+                [
+                    annotated(0..1, AnnotationKind::Bold),
+                    annotated(0..1, AnnotationKind::Italic),
+                ]
+            })
+            .collect();
+        assert_eq!(nested_on_a_small_stack(formats).1, "**_a_**\n");
+    }
+
+    #[test]
+    fn should_keep_the_links_of_merged_uniformly_formatted_paragraphs() {
+        let mut b = InternalDocumentBuilder::new("test");
+        let link = AnnotationKind::Link {
+            url: "https://example.com/r.pdf".to_string(),
+            title: None,
+        };
+        b.push_paragraph(
+            "Download the report",
+            vec![annotated(0..19, AnnotationKind::Bold), annotated(0..19, link.clone())],
+            None,
+            None,
+        );
+        b.push_paragraph(
+            "Annual edition",
+            vec![annotated(0..14, AnnotationKind::Bold), annotated(7..14, link)],
+            None,
+            None,
+        );
+        assert_eq!(
+            crate::rendering::render_markdown(&b.build()),
+            "**[Download the report](https://example.com/r.pdf) Annual [edition](https://example.com/r.pdf)**\n"
+        );
+    }
+
+    #[test]
+    fn should_keep_the_backslashes_of_a_raw_block() {
+        let mut b = InternalDocumentBuilder::new("test");
+        b.push_raw_block("latex", r"\[ E = mc^2 \]", None);
+        b.push_raw_block("jsx", r"const re = /\[a\]\*/;", None);
+        assert_eq!(
+            crate::rendering::render_markdown(&b.build()),
+            "\\[ E = mc^2 \\]\nconst re = /\\[a\\]\\*/;\n"
+        );
+    }
+
+    #[test]
+    fn should_leave_one_blank_line_after_a_raw_block() {
+        let mut b = InternalDocumentBuilder::new("test");
+        b.push_raw_block("html", "<hr>", None);
+        b.push_paragraph("after", vec![], None, None);
+        assert_eq!(crate::rendering::render_markdown(&b.build()), "<hr>\n\nafter\n");
     }
 }

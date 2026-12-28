@@ -25,7 +25,7 @@ pub mod types;
 
 #[cfg(layout_detection)]
 /// High-level layout detection engine wrapping model loading and inference.
-pub mod engine;
+pub(crate) mod engine;
 #[cfg(layout_detection)]
 /// Error types for layout detection failures.
 pub mod error;
@@ -38,15 +38,15 @@ pub(crate) mod model_manager;
 #[cfg(layout_detection)]
 /// Model implementations for layout detection (RT-DETR, and ORT-only: YOLO, TATR, SLANeXT,
 /// PP-DocLayout-V3, table classifier).
-pub mod models;
+pub(crate) mod models;
 #[cfg(layout_detection)]
 /// Postprocessing heuristics for raw model detections. NMS (ORT-only, YOLO) lives under
 /// `feature = "layout-detection"`; RT-DETR is NMS-free.
-pub mod postprocessing;
+pub(crate) mod postprocessing;
 #[cfg(layout_detection)]
 /// Image preprocessing (resize, normalization) for layout model input. Letterbox
 /// preprocessing (ORT-only, YOLO/YOLOX) lives under `feature = "layout-detection"`.
-pub mod preprocessing;
+pub(crate) mod preprocessing;
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 /// Optional page rectification from PP-DocLayout-V4's predicted deformation.
 pub(crate) mod rectify;
@@ -54,7 +54,7 @@ pub(crate) mod rectify;
 /// ONNX Runtime session creation and configuration helpers. ORT-only — used by the
 /// bare-`ort::Session` models (YOLO, TATR, SLANeXT); the seam-based models (RT-DETR,
 /// table classifier, PP-DocLayout-V3) go through `crate::inference` instead.
-pub mod session;
+pub(crate) mod session;
 
 pub use types::{BBox, DetectionResult, LayoutClass, LayoutDetection, PageDeformation, Point2D};
 
@@ -65,13 +65,13 @@ pub use error::LayoutError;
 #[cfg(all(layout_detection, not(target_arch = "wasm32")))]
 pub use model_manager::LayoutModelManager;
 #[cfg(layout_detection)]
-pub use models::LayoutModel;
-#[cfg(layout_detection)]
 pub use models::rtdetr::RtDetrModel;
 #[cfg(all(layout_detection, feature = "pdf"))]
 pub use models::table_classifier::{TableClassifier, TableType};
 #[cfg(feature = "layout-detection")]
 pub use models::yolo::{YoloModel, YoloVariant};
+#[cfg(layout_detection)]
+pub use models::{LayoutModel, LayoutModelOutput};
 
 #[cfg(all(
     feature = "layout-detection",
@@ -93,7 +93,7 @@ use crate::core::config::layout::LayoutDetectionConfig;
     feature = "layout-detection",
     any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
 ))]
-use crate::model_cache::{ModelCache, ModelLease};
+use crate::models::cache::{ModelCache, ModelLease};
 
 /// Bound retained layout sessions by model size and primary-path concurrency.
 ///
@@ -149,8 +149,8 @@ struct ModelSessionKey {
     acceleration: ModelAccelerationKey,
     /// Intra-op threads the session was built with, or 0 when it runs on the shared ONNX Runtime
     /// pool, where the budget is ignored and so cannot tell two sessions apart. Without that
-    /// pool (`sceptre-ocr-ort` supplies its own environment) each session owns its threads, so a
-    /// pooled session built for another budget must not be handed out.
+    /// pool (an environment xberg did not build) each session owns its threads, so a pooled
+    /// session built for another budget must not be handed out.
     threads: usize,
 }
 
@@ -162,7 +162,7 @@ impl ModelSessionKey {
     fn new(acceleration: ModelAccelerationKey, thread_budget: usize) -> Self {
         Self {
             acceleration,
-            threads: crate::ort_discovery::session_threads_key(thread_budget),
+            threads: crate::inference::discovery::session_threads_key(thread_budget),
         }
     }
 }
@@ -480,7 +480,7 @@ pub(crate) fn take_or_create_engine(
     let engine = CACHED_ENGINE.take_or_create_matching(
         |engine| engine.matches_config(&desired_config, thread_budget),
         || {
-            crate::ort_discovery::ensure_ort_available();
+            crate::inference::discovery::ensure_ort_available();
             LayoutEngine::from_config_with_thread_budget(create_config, thread_budget)
         },
         LayoutError::pool_wait_timeout,
@@ -520,7 +520,7 @@ pub(crate) fn take_or_create_tatr(
     let result = CACHED_TATR.take_or_create_matching(
         |model| model.matches_session(&session_key),
         || {
-            crate::ort_discovery::ensure_ort_available();
+            crate::inference::discovery::ensure_ort_available();
             let manager = LayoutModelManager::new(None);
             let model_path = manager.ensure_tatr_model()?;
             let model = models::tatr::TatrModel::from_file(
@@ -611,7 +611,7 @@ pub(crate) fn take_or_create_slanet(
     let result = cache.take_or_create_matching(
         |model| model.matches_session(&session_key),
         || {
-            crate::ort_discovery::ensure_ort_available();
+            crate::inference::discovery::ensure_ort_available();
             let manager = LayoutModelManager::new(None);
             let model_path = manager.ensure_slanet_model(variant)?;
             let model = models::slanet::SlanetModel::from_file(
@@ -653,14 +653,20 @@ pub(crate) fn take_or_create_slanet(
 pub(crate) fn table_model_unavailable_warning(
     source: &'static str,
     model_name: &str,
+    accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
 ) -> crate::types::ProcessingWarning {
     crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
+    let mut message = format!(
+        "layout detection found table regions but the {model_name} table model is not available; \
+         table structure recognition was skipped; check that the model is downloaded"
+    );
+    if let Some(note) = crate::inference::discovery::explicit_provider_note(accel) {
+        message.push_str("; ");
+        message.push_str(&note);
+    }
     crate::types::ProcessingWarning {
         source: std::borrow::Cow::Borrowed(source),
-        message: std::borrow::Cow::Owned(format!(
-            "layout detection found table regions but the {model_name} table model is not available; \
-             table structure recognition was skipped; check that the model is downloaded"
-        )),
+        message: std::borrow::Cow::Owned(message),
     }
 }
 
@@ -716,7 +722,7 @@ pub(crate) fn take_or_create_table_classifier(
     let result = CACHED_TABLE_CLASSIFIER.take_or_create_matching(
         |model| model.matches_session(&session_key),
         || {
-            crate::ort_discovery::ensure_ort_available();
+            crate::inference::discovery::ensure_ort_available();
             let manager = LayoutModelManager::new(None);
             let model_path = manager.ensure_table_classifier()?;
             let model = models::table_classifier::TableClassifier::from_file_with_thread_budget(
@@ -813,6 +819,26 @@ mod availability_tests {
     use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
     use std::sync::Arc;
     use std::time::Duration;
+
+    #[test]
+    fn the_table_model_warning_names_an_explicitly_requested_provider() {
+        let cuda = AccelerationConfig {
+            provider: ExecutionProviderType::Cuda,
+            device_id: 0,
+        };
+        let plain = "layout detection found table regions but the TATR table model is not available; \
+                     table structure recognition was skipped; check that the model is downloaded";
+        assert_eq!(
+            table_model_unavailable_warning("pdf_tables", "TATR", Some(&cuda)).message,
+            format!("{plain}; the cuda execution provider was requested explicitly, so there was no CPU retry")
+        );
+        if std::env::var_os("XBERG_ORT_EP").is_none() {
+            assert_eq!(
+                table_model_unavailable_warning("pdf_tables", "TATR", None).message,
+                plain
+            );
+        }
+    }
 
     fn acceleration_key(device_id: u32) -> ModelAccelerationKey {
         Some(AccelerationConfig {
@@ -961,7 +987,7 @@ mod availability_tests {
     #[test]
     fn configured_model_pool_is_shared_across_thread_budgets() {
         let name = "configured_model_pool_is_shared_across_thread_budgets";
-        if crate::ort_discovery::test_ort_environment(name).is_none() {
+        if crate::inference::discovery::test_ort_environment(name).is_none() {
             return;
         }
         // Under the shared ONNX Runtime pool the key carries no thread budget, so a session
@@ -998,6 +1024,6 @@ mod availability_tests {
             .unwrap();
 
         assert!(lease.matches_session(&lookup));
-        assert_eq!(**lease, 1, "the pooled session must be reused, not rebuilt");
+        assert_eq!(**lease, 1, "only a shared-pool session is reused across thread budgets");
     }
 }

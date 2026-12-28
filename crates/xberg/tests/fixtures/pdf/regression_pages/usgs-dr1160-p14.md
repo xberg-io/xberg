@@ -5,7 +5,7 @@
 | code |  | detections detections |  | Minimum | Median | Mean | Maximum |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Abbreviations of analytes are shown in parenthesis after analyte name. USGS, | U.S. Geological | Survey; wu, | water unfiltered; E, |  | estimated; V, | value affected by |  |
-| systematic contamination, which is attributed in this study to laboratory contamination for PFHxA;-, |  | no | data] |  |  |  |  |
+| systematic contamination, which is attributed in this study to laboratory contamination for PFHxA; —, |  | no | data] |  |  |  |  |
 | USGS |  | Percent of |  |  | Concentration |  |  |
 |  |  | Number of |  |  | (nanograms per liter) |  |  |
 | parameter | Analyte | samples with |  |  |  |  |  |
@@ -30,11 +30,11 @@
 | 54237 | Perfluorotridecanoate (PFTrDA), linear, wu | 2 | 3 | E0.31 | E0.35 | E1.01 | 2.4 |
 | 54227 | Perfluorododecanoate (PFDoA), linear, wu | 1 | 1 | E0.56 | E0.56 | E0.56 | E0.56 |
 | 54228 | Perfluoroheptanesulfonate (PFHpS), linear, wu | 1 | 1 | E1.56 | E1.56 | E1.56 | E1.56 |
-| 54220 | 8:2 Fluorotelomersulfonate (8:2 FTS), linear, wu | 0 | 0 | — | — | — |  |
-| 54221 | 4:2 Fluorotelomersulfonate (4:2 FTS), linear, wu | 0 | 0 | — | — | — |  |
-| 54225 | Perfluorodecanesulfonate (PFDS), linear, wu | 0 | 0 | — | — | — |  |
-| 54231 | Perfluorononanesulfonate (PFNS), linear, wu | 0 | 0 | — | — | — |  |
-| 54233 | Perfluorooctanesulfonamide (PFOSA, also called FOSA), | 0 | 0 | — | — | — |  |
+| 54220 | 8:2 Fluorotelomersulfonate (8:2 FTS), linear, wu | 0 | 0 | — | — | — | — |
+| 54221 | 4:2 Fluorotelomersulfonate (4:2 FTS), linear, wu | 0 | 0 | — | — | — | — |
+| 54225 | Perfluorodecanesulfonate (PFDS), linear, wu | 0 | 0 | — | — | — | — |
+| 54231 | Perfluorononanesulfonate (PFNS), linear, wu | 0 | 0 | — | — | — | — |
+| 54233 | Perfluorooctanesulfonamide (PFOSA, also called FOSA), | 0 | 0 | — | — | — | — |
 |  | linear, wu |  |  |  |  |  |  |
 
 may be affected by contamination. Environmental results less than or equal to 10 times the 95-percent upper confidence limit for the 95th percentile of the PFHxA concentrations measured in blanks (Mueller and others, 2015) were qualified with a "V" remark code. The 95-percent upper confidence limit of the 95th percentile of PFHxA concentrations measured in blank samples was 0.513 ng/L. Therefore, all environmental and rep- licate samples with concentrations of PFHxA reported above the RL and below 5.13 ng/L were qualified with a "V" remark code. The rationale was that potential contamination for this subset of samples could be as great as 10 percent of the mea- sured value; thus, the effect of the contamination bias on the environmental value may be of significance for the measured PFHxA concentrations in these samples. For concentrations in environmental samples \>5.13 ng/L, the potential contamination bias would be \<10 percent of the reported concentration and is less significant to the environmental values; thus, these values were not qualified with a "V" remark code but were flagged with value qualifier "v" in NWIS, indicating that PFHxA was detected in the laboratory method blank. The PFHxA contamination bias resulted in 36 samples (29 environmental and 7 replicate samples) with PFHxA concentrations greater than the RL and \<5.13 ng/L qualified with a "V" remark code. Selected additional results were also qualified with a "V" remark code because the laboratory method blank completed during the analysis had one or more detections of PFAS. Perfluorononanoate (PFNA) concentrations for six

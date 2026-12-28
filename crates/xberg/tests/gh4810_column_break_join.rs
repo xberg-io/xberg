@@ -86,7 +86,7 @@ fn break_pdf() -> Vec<u8> {
         };
         text.push_str(&format!("BT /F1 10 Tf {space:.2} Tw {x} {y} Td ({line}) Tj ET\n"));
     }
-    let objects = vec![
+    let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \

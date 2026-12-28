@@ -71,10 +71,10 @@ impl GlyphDropTally {
     ///
     /// Whether to emit is the caller's call: the rasterizer owns a
     /// page-scoped latch, so this module holds no reporting state of its own.
-    pub(crate) fn warning(&self, font_name: &str) -> Option<crate::extractors::warnings::Warning> {
+    pub(crate) fn warning(&self, font_name: &str) -> Option<crate::diagnostics::warnings::Warning> {
         let (reason, char_code, gid) = self.first?;
-        Some(crate::extractors::warnings::Warning {
-            category: crate::extractors::warnings::WarningCategory::GlyphDropped,
+        Some(crate::diagnostics::warnings::Warning {
+            category: crate::diagnostics::warnings::WarningCategory::GlyphDropped,
             page: None,
             message: format!(
                 "font '{font_name}' painted nothing for {} glyph(s) while advancing the cursor; \
@@ -91,10 +91,10 @@ impl GlyphDropTally {
     /// Only callers that actually render from the decoded string may build
     /// this; the CID-direct and CJK-substitution paths paint from the raw
     /// codes, and a decode miss says nothing about what they draw.
-    pub(crate) fn warning_omitted(&self, font_name: &str) -> Option<crate::extractors::warnings::Warning> {
+    pub(crate) fn warning_omitted(&self, font_name: &str) -> Option<crate::diagnostics::warnings::Warning> {
         let (reason, char_code, _) = self.first?;
-        Some(crate::extractors::warnings::Warning {
-            category: crate::extractors::warnings::WarningCategory::GlyphDropped,
+        Some(crate::diagnostics::warnings::Warning {
+            category: crate::diagnostics::warnings::WarningCategory::GlyphDropped,
             page: None,
             message: format!(
                 "font '{font_name}' omitted {} glyph(s) from fallback shaping ({reason}); \
@@ -329,6 +329,92 @@ pub(crate) enum ByteMode {
     /// fixed width for the whole stream — see `get_byte_mode` for when this
     /// is selected over the fixed-width variants above.
     Codespace(std::sync::Arc<crate::fonts::cid_cmap::CidCMap>),
+    /// Mixed-width codespace of a predefined legacy CMap named by `/Encoding`.
+    Legacy(LegacyCodespace),
+}
+
+/// The codespaces Adobe's legacy predefined CMaps (ISO 32000-1 Table 118)
+/// declare: one-byte codes beside longer ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LegacyCodespace {
+    /// Two bytes after a lead of `first_lead`-0xFE: GBK and KSCms-UHC from 0x81, HKscs-B5 and
+    /// ETHK-B5 from 0x87, HKdlb-B5 from 0x8E, HKgccs-B5 from 0x8A, and GB-EUC, KSC-EUC, ETen-B5 and the other HK B5 sets from 0xA1.
+    Common { first_lead: u8 },
+    /// EUC-H/V and 78-EUC-H/V (Japan1): 0xA1-0xFE leads, plus the 0x8E single shift before a half-width kana byte.
+    EucJp,
+    /// GBpc-EUC, GBTpc-EUC and B5pc: 0xFD-0xFF are single bytes.
+    MacChinese,
+    /// KSCpc-EUC: 0x81-0x84 and 0xFE are single bytes.
+    MacKorean,
+    /// GBK2K: a second byte of 0x30-0x39 makes a four-byte code.
+    Gbk2k,
+    /// CNS-EUC: the 0x8E lead opens a four-byte code.
+    CnsEuc,
+}
+
+impl LegacyCodespace {
+    /// `None` for the fixed-width names of the same families (`GB-H`, `KSC-H`, `CNS1-H`, `Uni*`).
+    fn from_name(name: &str) -> Option<Self> {
+        if name.contains("UCS2") || name.contains("UTF") {
+            None
+        } else if ["GBpc-EUC", "GBTpc-EUC", "B5pc"]
+            .iter()
+            .any(|family| name.starts_with(family))
+        {
+            Some(Self::MacChinese)
+        } else if name.starts_with("KSCpc-EUC") {
+            Some(Self::MacKorean)
+        } else if name.starts_with("GBK2K") {
+            Some(Self::Gbk2k)
+        } else if name.starts_with("CNS-EUC") {
+            Some(Self::CnsEuc)
+        } else if name.starts_with("EUC-") || name.starts_with("78-EUC-") {
+            Some(Self::EucJp)
+        } else if ["EUC", "GBK", "B5", "KSCms"].iter().any(|family| name.contains(family)) {
+            let first_lead = if name.starts_with("HKscs") || name.starts_with("ETHK") {
+                0x87
+            } else if name.starts_with("HKdlb") {
+                0x8E
+            } else if name.starts_with("HKgccs") {
+                0x8A
+            } else if name.starts_with("GBK") || name.starts_with("KSCms") {
+                0x81
+            } else {
+                0xA1
+            };
+            Some(Self::Common { first_lead })
+        } else {
+            None
+        }
+    }
+
+    /// Byte length of the code at the start of `rest`; one for a code the string cuts short, except a CNS
+    /// `0x8E` code.
+    fn code_length(self, rest: &[u8]) -> usize {
+        let Some(&lead) = rest.first() else {
+            return 1;
+        };
+        let is_lead = match self {
+            Self::Common { first_lead } => (first_lead..=0xFE).contains(&lead),
+            Self::EucJp | Self::CnsEuc => lead == 0x8E || (0xA1..=0xFE).contains(&lead),
+            Self::MacChinese => (0xA1..=0xFC).contains(&lead),
+            Self::MacKorean => (0xA1..=0xFD).contains(&lead),
+            Self::Gbk2k => (0x81..=0xFE).contains(&lead),
+        };
+        if !is_lead {
+            return 1;
+        }
+        // 0x8E always opens a four-byte CNS plane code; a truncated tail is consumed whole rather than
+        // re-split as two-byte codes (#4978). ~keep
+        if self == Self::CnsEuc && lead == 0x8E {
+            return rest.len().min(4);
+        }
+        let length = match (self, rest.get(1)) {
+            (Self::Gbk2k, Some(0x30..=0x39)) => 4,
+            _ => 2,
+        };
+        if length <= rest.len() { length } else { 1 }
+    }
 }
 
 /// True when a Type0 font's `/Encoding` is a UTF-8 (variable-width) CMap —
@@ -362,6 +448,13 @@ pub(crate) fn get_byte_mode(font: Option<&FontInfo>) -> ByteMode {
 
     if let Some(mode) = byte_mode_from_embedded_codespace(font) {
         return mode;
+    }
+
+    // A predefined `/Encoding` name fixes the codespace, so it outranks the ToUnicode width. ~keep
+    if let crate::fonts::Encoding::Standard(name) = &font.encoding
+        && let Some(codespace) = LegacyCodespace::from_name(name)
+    {
+        return ByteMode::Legacy(codespace);
     }
 
     // If the ToUnicode CMap declares a 2-byte codespace range, always use
@@ -425,9 +518,7 @@ fn byte_mode_from_standard_encoding_name(name: &str) -> ByteMode {
         ByteMode::TwoByte
     } else if name.contains("RKSJ") {
         ByteMode::ShiftJIS
-    } else if name.contains("EUC")
-        || name.contains("GBK")
-        || name.contains("GBpc")
+    } else if name.contains("GBpc")
         || name.contains("GB-")
         || name.contains("CNS")
         || name.contains("B5")
@@ -479,6 +570,13 @@ impl<'a> Iterator for TextCharIter<'a> {
                     (b as u32, 1)
                 }
             }
+            ByteMode::Legacy(codespace) => {
+                let len = codespace.code_length(&self.bytes[self.index..]);
+                let code = self.bytes[self.index..self.index + len]
+                    .iter()
+                    .fold(0u32, |code, &b| (code << 8) | u32::from(b));
+                (code, len)
+            }
             ByteMode::Codespace(cid_map) => {
                 let len = cid_map.code_length(self.bytes, self.index).max(1);
                 let mut code: u32 = 0;
@@ -497,7 +595,7 @@ impl<'a> Iterator for TextCharIter<'a> {
 
 /// Segment `bytes` into UTF-8-CMap character codes (1–4 bytes each, by
 /// lead-byte width; invalid lead bytes consume one byte so the scan can't
-/// stall). Both `decode_text_to_unicode` and `char_codes` read this same
+/// stall). Both `decode_text_to_unicode` and `char_codes_with_len` read this same
 /// segmentation, so decoded text and per-code lookups stay aligned.
 fn utf8_codes(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
     utf8_codes_with_len(bytes).map(|(code, _)| code)
@@ -529,23 +627,13 @@ fn utf8_codes_with_len(bytes: &[u8]) -> impl Iterator<Item = (u32, usize)> + '_ 
     })
 }
 
-/// The per-character codes `decode_text_to_unicode` decodes `bytes` into,
-/// in decode segmentation order. Parallel per-character arrays (the
-/// rasterizer's CID/width lookups) must be built from this rather than
-/// `TextCharIter`, or a UTF-8 CMap's variable-width segmentation
-/// desynchronises the indices. Only the rasterizer builds such arrays, so
-/// this is reachable only from a paint path.
-pub(crate) fn char_codes(bytes: &[u8], font: &FontInfo) -> Vec<u32> {
-    char_codes_with_len(bytes, font)
-        .into_iter()
-        .map(|(code, _)| code)
-        .collect()
-}
-
-/// [`char_codes`], paired with the byte count each code consumed, for the
-/// advance computation: Tw applies only to the single-byte code 32
-/// (ISO 32000-1 §9.3.3), so a 2-byte CID 0x0020 under Identity-H must not
-/// take it.
+/// The per-character codes `decode_text_to_unicode` decodes `bytes` into, in
+/// decode segmentation order, each with the byte count it consumed. Parallel
+/// per-character arrays (the rasterizer's CID/width lookups) must be built from
+/// this rather than `TextCharIter`, or a UTF-8 CMap's variable-width
+/// segmentation desynchronises the indices. Tw applies only to the single-byte
+/// code 32 (ISO 32000-1 §9.3.3), so a 2-byte CID 0x0020 under Identity-H must
+/// not take it.
 pub(crate) fn char_codes_with_len(bytes: &[u8], font: &FontInfo) -> Vec<(u32, usize)> {
     if font_has_utf8_cmap(font) {
         utf8_codes_with_len(bytes).collect()
@@ -757,8 +845,8 @@ fn decode_generic_type0_bytes(
 /// purely to keep that function within the repository's line-length
 /// guideline; behavior is unchanged. ~keep
 fn decode_latin1_fallback(bytes: &[u8]) -> String {
-    crate::extractors::recovery_tally::record(|counts| {
-        counts.charge(&crate::extractors::recovery_tally::RecoverySnapshot {
+    crate::diagnostics::recovery_tally::record(|counts| {
+        counts.charge(&crate::diagnostics::recovery_tally::RecoverySnapshot {
             missing_font_decodes: 1,
             missing_font_bytes: bytes.len() as u64,
             ..Default::default()
@@ -1026,6 +1114,42 @@ mod tests {
         assert!(!crate::text::bidi::looks_rtl(&format!("{}AB", '\u{FFFD}')));
     }
 
+    /// Each predefined legacy CMap splits by its own codespace (Adobe cmap-resources), and a code
+    /// the string cuts short stays one byte; a cut-short CNS `0x8E` code takes the rest.
+    #[test]
+    fn legacy_codespaces_split_each_family_by_its_single_and_multi_byte_ranges() {
+        let cases: [(&str, &[u8], &[usize]); 17] = [
+            ("GBpc-EUC-H", &[0xFD, 0x41, 0xFE, 0x41, 0xD6, 0xD0], &[1, 1, 1, 1, 2]),
+            ("GBTpc-EUC-H", &[0xFD, 0x41, 0xD6, 0xD0], &[1, 1, 2]),
+            ("B5pc-H", &[0xFD, 0x41, 0xFE, 0x41, 0xA4, 0xA4], &[1, 1, 1, 1, 2]),
+            ("KSCpc-EUC-H", &[0x84, 0x41, 0xFE, 0x41, 0xC7, 0xD1], &[1, 1, 1, 1, 2]),
+            ("CNS-EUC-H", &[0x8E, 0xA1, 0xA1, 0xA1, 0xC4, 0xE3], &[4, 2]),
+            ("GBK2K-H", &[0x81, 0x39, 0xEE, 0x39, 0x32], &[4, 1]),
+            ("GBK-EUC-H", &[0x41, 0xD6], &[1, 1]),
+            ("CNS-EUC-V", &[0x8E, 0xA1, 0xA1], &[3]),
+            ("KSC-EUC-H", &[0x81, 0x41, 0xC7, 0xD1], &[1, 1, 2]),
+            ("GB-EUC-H", &[0xA0, 0x41, 0xD6, 0xD0], &[1, 1, 2]),
+            ("ETen-B5-H", &[0x87, 0x41, 0xA4, 0xA4], &[1, 1, 2]),
+            ("HKscs-B5-H", &[0x86, 0x41, 0x87, 0x41], &[1, 1, 2]),
+            ("KSCms-UHC-H", &[0x81, 0x41], &[2]),
+            ("78-EUC-V", &[0x8E, 0xA6, 0x41], &[2, 1]),
+            ("ETHK-B5-H", &[0x86, 0x41, 0x87, 0x41], &[1, 1, 2]),
+            ("HKdlb-B5-H", &[0x8D, 0x41, 0x8E, 0x41], &[1, 1, 2]),
+            ("EUC-H", &[0x8E, 0xA6, 0x90, 0x41, 0xA4, 0xA2], &[2, 1, 1, 2]),
+        ];
+        for (name, bytes, expected) in cases {
+            let codespace = LegacyCodespace::from_name(name).expect("legacy CMap name");
+            let mut index = 0;
+            let lengths: Vec<usize> = std::iter::from_fn(|| {
+                let length = (index < bytes.len()).then(|| codespace.code_length(&bytes[index..]))?;
+                index += length;
+                Some(length)
+            })
+            .collect();
+            assert_eq!(lengths, expected, "{name}");
+        }
+    }
+
     /// UTF-8-CMap codes are lead-byte-width segmented; an invalid lead byte
     /// consumes exactly one byte, and a truncated tail clamps rather than
     /// stalling the scan.
@@ -1038,17 +1162,6 @@ mod tests {
         assert_eq!(codes, vec![0x41, 0xC3A9, 0xE4B8AD, 0xF09F_9880, 0x80, 0xE4B8]);
     }
 
-    /// The rasterizer's parallel CID/width arrays must be built from the same
-    /// segmentation the decode uses: for a UTF-8 codespace CMap that is
-    /// variable-width, not `TextCharIter`'s fixed grouping.
-    #[test]
-    fn char_codes_uses_decode_segmentation_for_utf8_cmaps() {
-        let font = utf8_cmap_font();
-        assert!(font_has_utf8_cmap(&font), "fixture font must select the UTF-8 route");
-        let bytes = [0x41, 0xC3, 0xA9, 0xE4, 0xB8, 0xAD];
-        assert_eq!(char_codes(&bytes, &font), vec![0x41, 0xC3A9, 0xE4B8AD]);
-    }
-
     /// The advance path keys word spacing off the byte count, so the
     /// segmentation must report how many bytes each code consumed. A
     /// multi-byte code equal to 0x20 must be distinguishable from the
@@ -1056,6 +1169,7 @@ mod tests {
     #[test]
     fn char_codes_with_len_reports_the_bytes_each_code_consumed() {
         let font = utf8_cmap_font();
+        assert!(font_has_utf8_cmap(&font), "fixture font must select the UTF-8 route");
         let bytes = [0x41, 0xC3, 0xA9, 0xE4, 0xB8, 0xAD];
         assert_eq!(
             char_codes_with_len(&bytes, &font),

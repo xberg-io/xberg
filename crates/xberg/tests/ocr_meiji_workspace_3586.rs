@@ -49,7 +49,7 @@ fn stripped(text: &str) -> String {
 #[allow(clippy::print_stderr)]
 fn meiji_scans_over_the_default_workspace_are_read_instead_of_refused() {
     let Some(tessdata) = installed_vertical_japanese() else {
-        eprintln!("skipped: jpn_vert.traineddata is not installed");
+        helpers::require_or_skip("XBERG_REQUIRE_TESSDATA", "jpn_vert.traineddata");
         return;
     };
     let config = ExtractionConfig {

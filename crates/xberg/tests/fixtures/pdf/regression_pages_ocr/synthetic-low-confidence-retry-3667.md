@@ -204,7 +204,7 @@ is
 
 be
 
-oe
+pe
 
 ae
 
@@ -254,7 +254,7 @@ Oe
 
 oS
 
-os,
+aes
 
 ey
 
@@ -300,7 +300,7 @@ x
 
 a
 
-e
+a
 
 S
 

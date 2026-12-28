@@ -18,6 +18,9 @@ impl TextSpan {
     /// page-y extent is driven by the advance (`width`), not the font height: a 90 degree run advances
     /// along page y. ~keep
     pub fn page_y_extent(&self) -> (f32, f32) {
+        if self.wmode != 0 {
+            return (self.bbox.y, self.bbox.y + self.bbox.height);
+        }
         let (sin, cos) = self.rotation_degrees.to_radians().sin_cos();
         let origin = self.bbox.y;
         let advance = self.bbox.width * sin;
@@ -38,11 +41,41 @@ impl TextSpan {
         if !self.overlaps(bounds) {
             return false;
         }
-        if self.rotation_degrees.abs() <= f32::EPSILON {
+        if self.rotation_degrees.abs() <= f32::EPSILON || self.wmode != 0 {
             return true;
         }
         let (low, high) = self.page_y_extent();
         let middle = (low + high) / 2.0;
         middle >= bounds.2 && middle <= bounds.3
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::Rect;
+
+    fn vertical_span(x: f32, y: f32, width: f32, height: f32, rotation_degrees: f32) -> TextSpan {
+        TextSpan {
+            bbox: Rect::new(x, y, width, height),
+            wmode: 1,
+            rotation_degrees,
+            ..TextSpan::default()
+        }
+    }
+
+    #[test]
+    fn vertical_span_page_bbox_and_y_extent_stay_in_its_physical_box() {
+        let span = vertical_span(100.0, 420.0, 20.0, 200.0, 90.0);
+        assert_eq!(span.page_bbox(), span.bbox);
+        assert_eq!(span.page_y_extent(), (420.0, 620.0));
+    }
+
+    #[test]
+    fn vertical_span_on_page_test_uses_its_physical_box() {
+        let bounds = (0.0, 612.0, 0.0, 792.0);
+        assert!(vertical_span(100.0, 420.0, 20.0, 200.0, 90.0).piece_is_on_page(bounds));
+        assert!(!vertical_span(700.0, 420.0, 20.0, 200.0, 90.0).piece_is_on_page(bounds));
+        assert!(!vertical_span(100.0, -250.0, 20.0, 200.0, 90.0).piece_is_on_page(bounds));
     }
 }

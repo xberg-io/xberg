@@ -7,8 +7,9 @@
 use super::page_pass_cache::PageLookup;
 use super::page_pass_stats::PagePassEvent;
 use super::*;
+use crate::content::walk::{ContentVisitor, ContentWalk, UnmatchedRestore};
 
-const MAX_PAGE_CONTENT_BYTES: usize = 256 * 1024 * 1024;
+const MAX_PAGE_CONTENT_BYTES: usize = crate::limits::DEFAULT_MAX_BYTES;
 const MAX_PAGE_CONTENT_ITEMS: usize = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -56,7 +57,7 @@ pub(super) struct RawSpanKey {
 struct PageInterpretation {
     page_index: usize,
     config: crate::extractors::TextExtractionConfig,
-    excluded_layers: HashSet<String>,
+    excluded_layers: crate::optional_content::ExcludedLayers,
     excluded_inks: HashSet<String>,
     script_geometry: ScriptGeometry,
     visibility: TextVisibility,
@@ -147,7 +148,7 @@ impl InterpretedPage {
 /// One page's raw flattened-geometry spans read once for several orderings, with what the read
 /// did to the document so each ordering after the first repeats it as another read would.
 ///
-/// From [`PdfDocument::raw_page_spans`]; ordered by [`PdfDocument::order_raw_page_spans`].
+/// From [`PdfDocument::raw_page_spans_with_layers`]; ordered by [`PdfDocument::order_raw_page_spans`].
 #[doc(hidden)]
 pub struct RawPageSpans {
     page: usize,
@@ -410,6 +411,76 @@ impl PageContentCache {
     }
 }
 
+/// The `Do` operators of one content stream, read for the ink names of the Forms they paint.
+struct FormInks<'a> {
+    doc: &'a PdfDocument,
+    parent_resources: &'a Object,
+    xobjects: &'a std::collections::HashMap<String, Object>,
+    out: &'a mut Vec<String>,
+    visited: &'a mut std::collections::HashSet<crate::object::ObjectRef>,
+    depth: u32,
+    result: Result<()>,
+}
+
+impl FormInks<'_> {
+    fn form(&mut self, name: &str) -> Result<()> {
+        let doc = self.doc;
+        let Some(xobj_entry) = self.xobjects.get(name) else {
+            return Ok(());
+        };
+        let xobj_ref = xobj_entry.as_reference();
+        // Cycle through indirect refs: silent skip. ~keep
+        if let Some(r) = xobj_ref
+            && !self.visited.insert(r)
+        {
+            return Ok(());
+        }
+        let Ok(xobj) = doc.resolve_borrowed(xobj_entry) else {
+            return Ok(());
+        };
+        let (form_dict, form_stream) = match &*xobj {
+            Object::Stream { dict, .. } => {
+                if dict.get("Subtype").and_then(Object::as_name) != Some("Form") {
+                    return Ok(());
+                }
+                let data = match xobj_ref {
+                    Some(r) => doc.decode_stream_with_encryption(&xobj, r)?,
+                    None => doc.decode_stream(&xobj)?,
+                };
+                (dict.clone(), data)
+            }
+            _ => return Ok(()),
+        };
+
+        // §8.10.1: form may override resources or inherit the parent's. ~keep
+        let form_resources = match form_dict.get("Resources") {
+            Some(res) => doc.resolve_borrowed(res)?,
+            None => crate::document::ResolvedObject::Direct(self.parent_resources),
+        };
+        doc.collect_inks_from_resources(&form_resources, self.out)?;
+
+        // Recurse into the form's own content stream looking for nested
+        // `Do`. Malformed streams are tolerated — we want graceful
+        // degradation in a discovery API, not a hard error. ~keep
+        let Ok(form_ops) = crate::content::parser::parse_content_stream_for(&form_stream, doc.limits()) else {
+            return Ok(());
+        };
+        doc.walk_form_xobject_tree_for_inks(&form_ops, &form_resources, self.out, self.visited, self.depth + 1)
+    }
+}
+
+impl<'op> ContentVisitor<&'op crate::content::operators::Operator> for FormInks<'_> {
+    type State = ();
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Ignore;
+
+    fn operator(&mut self, _state: &mut (), _depth: usize, operator: &'op crate::content::operators::Operator) -> bool {
+        if let crate::content::operators::Operator::Do { name } = operator {
+            self.result = self.form(name);
+        }
+        self.result.is_ok()
+    }
+}
+
 impl PdfDocument {
     /// Internal helper: extract raw (unsorted) text spans from a page.
     ///
@@ -630,7 +701,7 @@ impl PdfDocument {
                     self.interpret_page_spans(PageInterpretation {
                         page_index,
                         config: crate::extractors::TextExtractionConfig::default(),
-                        excluded_layers: HashSet::new(),
+                        excluded_layers: crate::optional_content::ExcludedLayers::new(),
                         excluded_inks: HashSet::new(),
                         script_geometry,
                         visibility: TextVisibility::All,
@@ -816,7 +887,7 @@ impl PdfDocument {
         self.extract_spans_impl(
             page_index,
             config,
-            HashSet::new(),
+            crate::optional_content::ExcludedLayers::new(),
             HashSet::new(),
             ScriptGeometry::Flatten,
             TextVisibility::All,
@@ -832,7 +903,7 @@ impl PdfDocument {
         self.extract_spans_impl(
             page_index,
             crate::extractors::TextExtractionConfig::default(),
-            excluded_layers,
+            crate::optional_content::ExcludedLayers::from_names(excluded_layers),
             excluded_inks,
             ScriptGeometry::Flatten,
             TextVisibility::All,
@@ -843,7 +914,7 @@ impl PdfDocument {
         &self,
         page_index: usize,
         config: crate::extractors::TextExtractionConfig,
-        excluded_layers: HashSet<String>,
+        excluded_layers: crate::optional_content::ExcludedLayers,
         excluded_inks: HashSet<String>,
         script_geometry: ScriptGeometry,
         visibility: TextVisibility,
@@ -947,7 +1018,7 @@ impl PdfDocument {
         );
         let _entered = span.enter();
         if self.is_encrypted_unreadable() {
-            tracing::warn!(target: LOG_TARGET, "PDF is encrypted and could not be decrypted; returning no spans");
+            crate::diagnostics::diag_warn!(target: LOG_TARGET, "PDF is encrypted and could not be decrypted; returning no spans");
             return Ok(InterpretedPage::skipped());
         }
         use crate::extractors::TextExtractor;
@@ -974,7 +1045,7 @@ impl PdfDocument {
         let content_data = match self.get_page_content_shared(page_index) {
             Ok(data) => data,
             Err(error) => {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "decode_page_content",
                     page_index,
@@ -1010,7 +1081,7 @@ impl PdfDocument {
         extractor.set_page_index(page_index as u32);
         extractor.set_offpage_bounds(self.offpage_span_bounds(page_index));
         if !excluded_layers.is_empty() {
-            extractor.set_excluded_layers(excluded_layers);
+            extractor.set_excluded_layer_set(excluded_layers);
         }
         if !excluded_inks.is_empty() {
             extractor.set_excluded_inks(excluded_inks);
@@ -1019,7 +1090,7 @@ impl PdfDocument {
             extractor.set_resources(resources.clone());
             extractor.set_document(self);
             if let Err(error) = self.load_fonts(resources, &mut extractor) {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "load_page_fonts",
                     page_index,
@@ -1077,7 +1148,7 @@ impl PdfDocument {
     }
 
     fn assemble_painting_text(&self, page_index: usize, spans: Vec<crate::layout::TextSpan>) -> Result<String> {
-        let text = self.assemble_text_from_spans(page_index, spans, &Default::default())?;
+        let text = self.assemble_text_from_spans(page_index, spans, &Default::default(), &Default::default())?;
         Ok(Self::apply_mixed_rtl_line_pass(text))
     }
 
@@ -1092,7 +1163,7 @@ impl PdfDocument {
         let spans = self.extract_spans_impl(
             page_index,
             crate::extractors::TextExtractionConfig::default(),
-            HashSet::new(),
+            crate::optional_content::ExcludedLayers::new(),
             HashSet::new(),
             ScriptGeometry::Flatten,
             visibility,
@@ -1135,12 +1206,12 @@ impl PdfDocument {
             return self.extract_text(page_index);
         }
 
-        let spans = self.extract_spans_filtered(page_index, excluded_layers, excluded_inks)?;
+        let spans = self.extract_spans_filtered(page_index, excluded_layers.clone(), excluded_inks)?;
         let options = crate::converters::ConversionOptions {
             extract_tables: true,
             ..Default::default()
         };
-        self.assemble_text_from_spans(page_index, spans, &options)
+        self.assemble_text_from_spans(page_index, spans, &options, &excluded_layers)
     }
 
     /// Extract text from a region of a page with layer/ink filtering applied.
@@ -1160,14 +1231,14 @@ impl PdfDocument {
         let spans = if excluded_layers.is_empty() && excluded_inks.is_empty() {
             self.extract_spans(page_index)?
         } else {
-            self.extract_spans_filtered(page_index, excluded_layers, excluded_inks)?
+            self.extract_spans_filtered(page_index, excluded_layers.clone(), excluded_inks)?
         };
         let options = crate::converters::ConversionOptions {
             extract_tables: true,
             include_region: Some((region, mode)),
             ..Default::default()
         };
-        self.assemble_text_from_spans(page_index, spans, &options)
+        self.assemble_text_from_spans(page_index, spans, &options, &excluded_layers)
     }
 
     /// Geometric `ColumnAware` (XY-cut) span ordering. Shared by the
@@ -1299,12 +1370,46 @@ impl PdfDocument {
         excluded_layers: HashSet<String>,
         excluded_inks: HashSet<String>,
     ) -> Result<Vec<crate::layout::TextSpan>> {
-        let raw = self.raw_page_spans(page_index, excluded_layers, excluded_inks)?;
+        self.extract_spans_filtered_with_reading_order_with_layers(
+            page_index,
+            reading_order,
+            crate::optional_content::ExcludedLayers::from_names(excluded_layers),
+            excluded_inks,
+        )
+    }
+
+    /// Like [`Self::extract_spans_filtered_with_reading_order`], with identity-aware layers.
+    #[doc(hidden)]
+    pub fn extract_spans_filtered_with_reading_order_with_layers(
+        &self,
+        page_index: usize,
+        reading_order: ReadingOrder,
+        excluded_layers: crate::optional_content::ExcludedLayers,
+        excluded_inks: HashSet<String>,
+    ) -> Result<Vec<crate::layout::TextSpan>> {
+        let raw = self.raw_page_spans_with_layers(page_index, excluded_layers, excluded_inks)?;
         self.order_raw_page_spans(&raw, reading_order)
     }
 
-    /// The raw spans [`Self::extract_spans_filtered_with_reading_order`] orders, read once so that
-    /// [`Self::order_raw_page_spans`] can order them several ways without reading the page again.
+    /// [`Self::raw_page_spans_with_layers`] with the excluded layers given by name.
+    #[cfg(test)]
+    pub(crate) fn raw_page_spans(
+        &self,
+        page_index: usize,
+        excluded_layers: HashSet<String>,
+        excluded_inks: HashSet<String>,
+    ) -> Result<RawPageSpans> {
+        self.raw_page_spans_with_layers(
+            page_index,
+            crate::optional_content::ExcludedLayers::from_names(excluded_layers),
+            excluded_inks,
+        )
+    }
+
+    /// The page's spans before reading order, with identity-aware optional-content and ink exclusions.
+    ///
+    /// These are the spans [`Self::extract_spans_filtered_with_reading_order_with_layers`] orders, read once
+    /// so that [`Self::order_raw_page_spans`] can order them several ways without reading the page again.
     ///
     /// Empty sets read through the page-pass cache, as the unfiltered call does; any exclusion
     /// interprets the page with it. The read has the document effects that call's read has.
@@ -1312,10 +1417,10 @@ impl PdfDocument {
     /// # Errors
     /// Returns an error when the page, fonts or content cannot be decoded.
     #[doc(hidden)]
-    pub fn raw_page_spans(
+    pub fn raw_page_spans_with_layers(
         &self,
         page_index: usize,
-        excluded_layers: HashSet<String>,
+        excluded_layers: crate::optional_content::ExcludedLayers,
         excluded_inks: HashSet<String>,
     ) -> Result<RawPageSpans> {
         let filtered = !excluded_layers.is_empty() || !excluded_inks.is_empty();
@@ -1356,7 +1461,7 @@ impl PdfDocument {
         })
     }
 
-    /// [`Self::extract_spans_filtered_with_reading_order`] over spans [`Self::raw_page_spans`]
+    /// [`Self::extract_spans_filtered_with_reading_order`] over spans [`Self::raw_page_spans_with_layers`]
     /// read: equal to that call's result, and to its document effects when each ordering after
     /// the first stands for another read.
     ///
@@ -1427,20 +1532,52 @@ impl PdfDocument {
         self.order_onpage_spans(page_index, reading_order, spans)
     }
 
+    /// Top-to-bottom ordering anchor: a short sideways label standing in the outer page margin
+    /// aligns with the row it belongs to, while body text and figure labels keep their run
+    /// baseline so their existing reading order is preserved.
+    fn top_to_bottom_anchor(span: &crate::layout::TextSpan, page_width: f32) -> f32 {
+        if span.wmode != 0 {
+            return span.reading_order_y();
+        }
+        if span.rotation_degrees == 0.0 {
+            return span.bbox.y;
+        }
+        let painted = span.page_bbox();
+        let font = if span.font_size.is_finite() && span.font_size > 0.0 {
+            span.font_size
+        } else {
+            painted.height
+        };
+        let in_side_margin = painted.x <= page_width * 0.1 || painted.right() >= page_width * 0.9;
+        let short_label = painted.height <= font * 2.5 && painted.width <= font * 2.5;
+        if in_side_margin && short_label {
+            crate::layout::column_tail::page_vertical_anchor(span)
+        } else {
+            span.bbox.y
+        }
+    }
+
     /// [`Self::order_extracted_spans`] after off-page spans are dropped.
     fn order_onpage_spans(
         &self,
         page_index: usize,
         reading_order: ReadingOrder,
-        mut spans: Vec<crate::layout::TextSpan>,
+        spans: Vec<crate::layout::TextSpan>,
     ) -> Result<Vec<crate::layout::TextSpan>> {
+        let mut spans = crate::layout::column_tail::coalesce_vertical_glyph_runs(spans);
         match reading_order {
             ReadingOrder::TopToBottom => {
-                crate::utils::sort_by_visual_rows(
+                let page_width = self
+                    .get_page_media_box(page_index)
+                    .map(|(left, _, right, _)| right - left)
+                    .unwrap_or(f32::INFINITY);
+                crate::utils::sort_by_visual_rows_oriented(
                     &mut spans,
-                    |span| span.bbox.y,
+                    |span| Self::top_to_bottom_anchor(span, page_width),
+                    |span| span.font_size.max(span.reading_order_height()),
                     |span| span.bbox.x,
-                    |span| span.font_size.max(span.bbox.height),
+                    |span| span.wmode != 0,
+                    |span| !span.text.trim().is_empty(),
                 );
             }
             ReadingOrder::ColumnAware => {
@@ -1701,6 +1838,60 @@ impl PdfDocument {
         })
     }
 
+    /// Like [`Self::extract_page_spans_with_options`] with optional-content layers excluded and
+    /// optional preserved script geometry / CMSY witnesses.
+    ///
+    /// Empty `excluded_layers` goes through the same cached read as
+    /// [`Self::extract_page_spans_with_options`] / [`Self::extract_page_spans_with_cmsy_capture`].
+    #[doc(hidden)]
+    pub fn extract_page_spans_filtered_with_layers(
+        &self,
+        page_index: usize,
+        reading_order: ReadingOrder,
+        excluded_layers: crate::optional_content::ExcludedLayers,
+        preserve_script_geometry: bool,
+        witnesses: Option<&mut Vec<crate::layout::TextSpan>>,
+    ) -> Result<crate::layout::PageText> {
+        let spans = if excluded_layers.is_empty() {
+            if preserve_script_geometry {
+                self.cached_page_spans(page_index, ScriptGeometry::Preserve, witnesses)?
+            } else {
+                self.cached_page_spans(page_index, ScriptGeometry::Flatten, None)?
+            }
+        } else {
+            let script_geometry = if preserve_script_geometry {
+                ScriptGeometry::Preserve
+            } else {
+                ScriptGeometry::Flatten
+            };
+            let capture_cmsy = preserve_script_geometry && witnesses.is_some();
+            let page = self.interpret_page_spans(PageInterpretation {
+                page_index,
+                config: crate::extractors::TextExtractionConfig::default(),
+                excluded_layers,
+                excluded_inks: HashSet::new(),
+                script_geometry,
+                visibility: TextVisibility::All,
+                capture_cmsy,
+                pair_geometries: false,
+                caller: "filtered_page_spans",
+            })?;
+            self.record_mc_actualtext(page_index, page.mc_actualtext.as_deref().cloned());
+            if let (Some(output), Some(found)) = (witnesses, &page.cmsy) {
+                output.clone_from(found);
+            }
+            page.spans.as_ref().clone()
+        };
+        let spans = self.order_extracted_spans(page_index, reading_order, spans)?;
+        let media_box = self.get_page_media_box(page_index)?;
+        Ok(crate::layout::PageText {
+            spans,
+            chars: Vec::new(),
+            page_width: media_box.2 - media_box.0,
+            page_height: media_box.3 - media_box.1,
+        })
+    }
+
     /// Extract positioned page spans while retaining script baselines.
     ///
     /// Reading order, clipping and erase filtering match
@@ -1811,7 +2002,7 @@ impl PdfDocument {
         let content_data = match self.get_page_content_shared(page_index) {
             Ok(data) => data,
             Err(error) => {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "decode_page_content",
                     page_index,
@@ -1837,7 +2028,7 @@ impl PdfDocument {
             extractor.set_document(self);
 
             if let Err(error) = self.load_fonts(resources, &mut extractor) {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "load_page_fonts",
                     page_index,
@@ -1998,9 +2189,9 @@ impl PdfDocument {
     /// every visited resource tree.
     ///
     /// **Cycle handling:** indirect XObject references are deduplicated by
-    /// `ObjectRef`; recursion depth is bounded at `MAX_RECURSION_DEPTH` (100).
-    /// A cycle below the depth bound is silently terminated; a tree deeper
-    /// than the bound returns [`Error::RecursionLimitExceeded`].
+    /// `ObjectRef`, and a cycle is silently terminated. Forms deeper than
+    /// [`ResourceLimits::max_form_depth`](crate::ResourceLimits::max_form_depth)
+    /// are not read.
     ///
     /// **Out of scope:** tiling / shading patterns (§8.7) and annotation
     /// appearance streams (§12.5.5) — both can declare their own colour
@@ -2010,13 +2201,15 @@ impl PdfDocument {
         let _warnings = self.warning_scope();
         let resources = self.get_page_resources_shared(page_index)?;
         let content_data = self.get_page_content_shared(page_index)?;
-        let operators = crate::content::parser::parse_content_stream(&content_data)?;
+        let operators = crate::content::parser::parse_content_stream_for(&content_data, self.limits())?;
 
         let mut ink_names: Vec<String> = Vec::new();
         let mut visited: std::collections::HashSet<crate::object::ObjectRef> = std::collections::HashSet::new();
 
         self.collect_inks_from_resources(&resources, &mut ink_names)?;
         self.walk_form_xobject_tree_for_inks(&operators, &resources, &mut ink_names, &mut visited, 0)?;
+        // The walk skips a form it cannot parse, a cancelled parse included. ~keep
+        self.limits().check_interrupt()?;
 
         ink_names.sort();
         ink_names.dedup();
@@ -2071,8 +2264,8 @@ impl PdfDocument {
         visited: &mut std::collections::HashSet<crate::object::ObjectRef>,
         depth: u32,
     ) -> Result<()> {
-        if depth >= MAX_RECURSION_DEPTH {
-            return Err(Error::RecursionLimitExceeded(MAX_RECURSION_DEPTH));
+        if depth >= self.limits().max_form_depth {
+            return Ok(());
         }
         let xobjects = match parent_resources.as_dict() {
             Some(rd) => match rd.get("XObject") {
@@ -2086,57 +2279,22 @@ impl PdfDocument {
             None => return Ok(()),
         };
 
-        for op in operators {
-            let name = match op {
-                crate::content::operators::Operator::Do { name } => name,
-                _ => continue,
-            };
-            let xobj_entry = match xobj_dict.get(name) {
-                Some(o) => o,
-                None => continue,
-            };
-            let xobj_ref = xobj_entry.as_reference();
-            if let Some(r) = xobj_ref {
-                // Cycle through indirect refs: silent skip below depth bound. ~keep
-                if !visited.insert(r) {
-                    continue;
-                }
+        let mut forms = FormInks {
+            doc: self,
+            parent_resources,
+            xobjects: xobj_dict,
+            out,
+            visited,
+            depth,
+            result: Ok(()),
+        };
+        let mut walk = ContentWalk::new(());
+        for operator in operators {
+            if !walk.step(&mut forms, operator) {
+                break;
             }
-            let xobj = match self.resolve_borrowed(xobj_entry) {
-                Ok(o) => o,
-                Err(_) => continue,
-            };
-            let (form_dict, form_stream) = match &*xobj {
-                Object::Stream { dict, .. } => {
-                    if dict.get("Subtype").and_then(Object::as_name) != Some("Form") {
-                        continue;
-                    }
-                    let data = match xobj_ref {
-                        Some(r) => self.decode_stream_with_encryption(&xobj, r)?,
-                        None => xobj.decode_stream_data()?,
-                    };
-                    (dict.clone(), data)
-                }
-                _ => continue,
-            };
-
-            // §8.10.1: form may override resources or inherit the parent's. ~keep
-            let form_resources = match form_dict.get("Resources") {
-                Some(res) => self.resolve_borrowed(res)?,
-                None => crate::document::ResolvedObject::Direct(parent_resources),
-            };
-            self.collect_inks_from_resources(&form_resources, out)?;
-
-            // Recurse into the form's own content stream looking for nested
-            // `Do`. Malformed streams are tolerated — we want graceful
-            // degradation in a discovery API, not a hard error. ~keep
-            let form_ops = match crate::content::parser::parse_content_stream(&form_stream) {
-                Ok(ops) => ops,
-                Err(_) => continue,
-            };
-            self.walk_form_xobject_tree_for_inks(&form_ops, &form_resources, out, visited, depth + 1)?;
         }
-        Ok(())
+        forms.result
     }
 
     /// Extract individual characters from a PDF page.
@@ -2196,7 +2354,11 @@ impl PdfDocument {
         if let Some(cached) = self.page_chars_cache.lock_or_recover().get(&page_index) {
             return Ok(std::sync::Arc::clone(cached));
         }
-        let mut chars = self.extract_chars_impl(page_index, HashSet::new(), HashSet::new())?;
+        let mut chars = self.extract_chars_impl(
+            page_index,
+            crate::optional_content::ExcludedLayers::new(),
+            HashSet::new(),
+        )?;
         // The cached page outlives the extractor's growth slack. ~keep
         chars.shrink_to_fit();
         let chars = std::sync::Arc::new(chars);
@@ -2219,13 +2381,17 @@ impl PdfDocument {
         excluded_layers: HashSet<String>,
         excluded_inks: HashSet<String>,
     ) -> Result<Vec<crate::layout::TextChar>> {
-        self.extract_chars_impl(page_index, excluded_layers, excluded_inks)
+        self.extract_chars_impl(
+            page_index,
+            crate::optional_content::ExcludedLayers::from_names(excluded_layers),
+            excluded_inks,
+        )
     }
 
     fn extract_chars_impl(
         &self,
         page_index: usize,
-        excluded_layers: HashSet<String>,
+        excluded_layers: crate::optional_content::ExcludedLayers,
         excluded_inks: HashSet<String>,
     ) -> Result<Vec<crate::layout::TextChar>> {
         use crate::extractors::TextExtractor;
@@ -2239,7 +2405,7 @@ impl PdfDocument {
         let content_data = match self.get_page_content_shared(page_index) {
             Ok(data) => data,
             Err(error) => {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "decode_page_content",
                     page_index,
@@ -2263,7 +2429,7 @@ impl PdfDocument {
             extractor.invisible_text_page = Some(page_index);
         }
         if !excluded_layers.is_empty() {
-            extractor.set_excluded_layers(excluded_layers);
+            extractor.set_excluded_layer_set(excluded_layers);
         }
         if !excluded_inks.is_empty() {
             extractor.set_excluded_inks(excluded_inks);
@@ -2273,7 +2439,7 @@ impl PdfDocument {
             extractor.set_resources(resources.clone());
             extractor.set_document(self);
             if let Err(error) = self.load_fonts(resources, &mut extractor) {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "load_page_fonts",
                     page_index,
@@ -2369,7 +2535,13 @@ impl PdfDocument {
                 use crate::pipeline::reading_order::xycut::XYCutStrategy;
                 let config = crate::extractors::TextExtractionConfig::new().with_profile(p);
                 let mut s = self.extract_spans_raw_with_extraction_config(page_index, config)?;
-                s.sort_by(|a, b| crate::utils::row_aware_span_cmp(a.bbox.y, a.bbox.x, b.bbox.y, b.bbox.x));
+                crate::layout::column_tail::sort_by_reading_order(
+                    &mut s,
+                    |span| span.reading_order_y(),
+                    |span| span.bbox.x,
+                    |span| span.wmode != 0,
+                    |span| !span.text.trim().is_empty(),
+                );
                 if !include_artifacts {
                     s.retain(|span| span.artifact_type.is_none());
                 }
@@ -2744,7 +2916,13 @@ impl PdfDocument {
                 use crate::pipeline::reading_order::xycut::XYCutStrategy;
                 let config = crate::extractors::TextExtractionConfig::new().with_profile(p);
                 let mut s = self.extract_spans_raw_with_extraction_config(page_index, config)?;
-                s.sort_by(|a, b| crate::utils::row_aware_span_cmp(a.bbox.y, a.bbox.x, b.bbox.y, b.bbox.x));
+                crate::layout::column_tail::sort_by_reading_order(
+                    &mut s,
+                    |span| span.reading_order_y(),
+                    |span| span.bbox.x,
+                    |span| span.wmode != 0,
+                    |span| !span.text.trim().is_empty(),
+                );
                 if !include_artifacts {
                     s.retain(|span| span.artifact_type.is_none());
                 }
@@ -3014,47 +3192,6 @@ impl PdfDocument {
         Ok(lines.into_iter().map(TextLine::new).collect())
     }
 
-    /// Extract hierarchical content structure from a page.
-    ///
-    /// Returns the page's hierarchical content structure with all children populated.
-    /// For tagged PDFs with structure trees, returns the structure with extracted content.
-    /// For untagged PDFs, returns a synthetic hierarchy based on geometric analysis.
-    ///
-    /// # Arguments
-    ///
-    /// * `page_index` - The page to extract from (0-indexed)
-    ///
-    /// # Returns
-    ///
-    /// `Ok(Some(structure))` if structure is found or generated,
-    /// `Ok(None)` if no structure is available,
-    /// `Err` if an error occurs during extraction
-    ///
-    /// # PDF Spec Compliance
-    ///
-    /// - ISO 32000-1:2008, Section 14.7 - Logical Structure
-    /// - ISO 32000-1:2008, Section 14.8 - Tagged PDF
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// # use xberg_native_pdf::document::PdfDocument;
-    /// # fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let mut doc = PdfDocument::open("example.pdf")?;
-    ///
-    /// // Extract hierarchical structure from first page
-    /// if let Some(structure) = doc.extract_hierarchical_content(0)? {
-    ///     println!("Document structure type: {}", structure.structure_type);
-    ///     println!("Number of children: {}", structure.children.len());
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn extract_hierarchical_content(&self, page_index: usize) -> Result<Option<crate::elements::StructureElement>> {
-        use crate::extractors::HierarchicalExtractor;
-        HierarchicalExtractor::extract_page(self, page_index)
-    }
-
     /// Get the raw content stream data for a page.
     ///
     /// This returns the decoded content stream bytes for the specified page.
@@ -3113,7 +3250,7 @@ impl PdfDocument {
         } else {
             // Direct stream object (rare but possible)
             // For direct objects, use regular decoding (no encryption key) ~keep
-            contents_ref.decode_stream_data()?
+            self.decode_stream(contents_ref)?
         };
 
         tracing::trace!(target: LOG_TARGET,
@@ -3170,7 +3307,7 @@ impl PdfDocument {
                     entry
                 }
             } else {
-                self.page_content_item_or_warn(content_item.decode_stream_data(), page_index)
+                self.page_content_item_or_warn(self.decode_stream(content_item), page_index)
                     .map(std::sync::Arc::new)
             };
             if let Some(decoded) = decoded {
@@ -3190,7 +3327,7 @@ impl PdfDocument {
         match result {
             Ok(decoded) => Some(decoded),
             Err(error) => {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "decode_optional_page_content",
                     page_index,

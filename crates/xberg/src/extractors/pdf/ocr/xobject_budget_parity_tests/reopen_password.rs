@@ -43,13 +43,13 @@ fn password_pdf() -> bytes::Bytes {
 
 /// The per-page route opens the source itself to count the pages it reads.
 #[tokio::test]
-#[serial_test::serial]
 async fn the_per_page_pipeline_reads_a_user_password_pdf_only_with_the_configured_password() {
     let pdf = password_pdf();
     let mut reads = Vec::new();
     for passwords in [Some(vec!["secret".to_string()]), None] {
-        let (_guard, calls) = observer(Reply::Text);
-        let (mut config, _) = config(80 * 1024 * 1024, 80 * 1024 * 1024);
+        let (plugins, calls) = observer(Reply::Text);
+        let (config, _) = config(80 * 1024 * 1024, 80 * 1024 * 1024);
+        let mut config = config.with_plugin_set(plugins);
         config.pdf_options = Some(PdfConfig {
             passwords,
             ..PdfConfig::default()
@@ -101,7 +101,6 @@ fn inline_image_pdf() -> Vec<u8> {
 
 /// The document image-XObject recovery reopens the source to read its embedded images.
 #[tokio::test]
-#[serial_test::serial]
 async fn the_document_image_xobject_recovery_reads_a_user_password_pdf_only_with_the_configured_password() {
     let source = inline_image_pdf();
     let plain = bytes::Bytes::from(source.clone());
@@ -112,8 +111,9 @@ async fn the_document_image_xobject_recovery_reads_a_user_password_pdf_only_with
         (locked.clone(), Some(vec!["secret".to_string()])),
         (locked, None),
     ] {
-        let (_guard, calls) = observer(Reply::Text);
-        let (mut config, ocr) = config(80 * 1024 * 1024, 80 * 1024 * 1024);
+        let (plugins, calls) = observer(Reply::Text);
+        let (config, ocr) = config(80 * 1024 * 1024, 80 * 1024 * 1024);
+        let mut config = config.with_plugin_set(plugins);
         config.pdf_options = Some(PdfConfig {
             passwords,
             ..PdfConfig::default()

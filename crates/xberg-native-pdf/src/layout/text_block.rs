@@ -316,11 +316,20 @@ impl TextStyles {
             return None;
         }
         let mut slice: Option<TextStyles> = None;
-        for (range, style) in self.runs() {
-            if range.end <= start || range.start >= end {
+        let covering = self
+            .runs
+            .partition_point(|(at, _)| *at as usize <= start)
+            .saturating_sub(1);
+        for (index, (at, style)) in self.runs.iter().enumerate().skip(covering) {
+            let at = *at as usize;
+            if at >= end {
+                break;
+            }
+            let next = self.runs.get(index + 1).map_or(self.len, |(next, _)| *next);
+            if next as usize <= start {
                 continue;
             }
-            let from = range.start.max(start) - start;
+            let from = at.max(start) - start;
             match slice.as_mut() {
                 Some(runs) => runs.restyle(from, style.clone()),
                 None => slice = Some(TextStyles::new(style.clone(), end - start)),
@@ -360,12 +369,15 @@ impl TextStyles {
 /// It holds for the `bbox.x` and `bbox.width` it was measured against and for no other: a pass that
 /// moves or resizes the span and does not measure again leaves a range [`TextSpan::ink_x_range`]
 /// does not return, rather than one that no longer fits the span. ~keep
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InkExtent {
     start: f32,
     end: f32,
+    has_range: bool,
     bbox_x: f32,
     bbox_width: f32,
+    /// Width of each drawn glyph along the run without `Tc`, `Tw` or `TJ` offsets.
+    glyph_widths: Option<std::sync::Arc<[f32]>>,
 }
 
 impl InkExtent {
@@ -376,14 +388,45 @@ impl InkExtent {
         (start.is_finite() && end.is_finite() && start <= end).then_some(Self {
             start,
             end,
+            has_range: true,
             bbox_x: bbox.x,
             bbox_width: bbox.width,
+            glyph_widths: None,
         })
     }
 
+    fn measured_with_glyphs(range: Option<(f32, f32)>, bbox: &Rect, glyph_widths: Vec<f32>) -> Option<Self> {
+        let range = range.filter(|&(start, end)| start.is_finite() && end.is_finite() && start <= end);
+        let glyph_widths: Option<std::sync::Arc<[f32]>> = {
+            let glyphs: Vec<f32> = glyph_widths.into_iter().map(|width| width.abs()).collect();
+            (!glyphs.is_empty() && glyphs.iter().all(|width| width.is_finite())).then(|| glyphs.into())
+        };
+        if range.is_none() && glyph_widths.is_none() {
+            return None;
+        }
+        let (start, end) = range.unwrap_or((0.0, 0.0));
+        Some(Self {
+            start,
+            end,
+            has_range: range.is_some(),
+            bbox_x: bbox.x,
+            bbox_width: bbox.width,
+            glyph_widths,
+        })
+    }
+
+    fn bbox_matches(&self, bbox: &Rect) -> bool {
+        self.bbox_x.to_bits() == bbox.x.to_bits() && self.bbox_width.to_bits() == bbox.width.to_bits()
+    }
+
     fn range_for(&self, bbox: &Rect) -> Option<(f32, f32)> {
-        (self.bbox_x.to_bits() == bbox.x.to_bits() && self.bbox_width.to_bits() == bbox.width.to_bits())
-            .then_some((self.start, self.end))
+        (self.has_range && self.bbox_matches(bbox)).then_some((self.start, self.end))
+    }
+
+    fn glyph_widths_for(&self, bbox: &Rect) -> Option<&[f32]> {
+        self.bbox_matches(bbox)
+            .then_some(self.glyph_widths.as_deref())
+            .flatten()
     }
 }
 
@@ -445,6 +488,13 @@ impl Default for TextSpan {
 }
 
 impl TextSpan {
+    /// Whether the span is a layout artifact with no letter or digit: dot leaders, ruled lines of dashes, single
+    /// symbols. Such a run is decoration, not text of the page.
+    pub fn is_layout_decoration(&self) -> bool {
+        self.artifact_type == Some(crate::extractors::text::ArtifactType::Layout)
+            && !self.text.chars().any(char::is_alphanumeric)
+    }
+
     /// Record `offset` as the byte position of a synthesized space in [`Self::text`].
     pub fn mark_inferred_space(&mut self, offset: usize) {
         if let Err(index) = self.inferred_space_offsets.binary_search(&offset) {
@@ -460,7 +510,15 @@ impl TextSpan {
     /// The `(start, end)` x range of the span's visible glyphs (see [`InkExtent`]), when the
     /// extractor measured it for the span's current `bbox`.
     pub fn ink_x_range(&self) -> Option<(f32, f32)> {
-        self.ink_extent.and_then(|ink| ink.range_for(&self.bbox))
+        self.ink_extent.as_ref().and_then(|ink| ink.range_for(&self.bbox))
+    }
+
+    /// Width of each drawn glyph along the span's writing axis without spacing or kerning
+    /// adjustments, when the extractor recorded it for the current `bbox`.
+    pub fn glyph_widths(&self) -> Option<&[f32]> {
+        self.ink_extent
+            .as_ref()
+            .and_then(|ink| ink.glyph_widths_for(&self.bbox))
     }
 
     /// Records `range` as the x range of the span's visible glyphs for its current `bbox`.
@@ -468,11 +526,49 @@ impl TextSpan {
         self.ink_extent = InkExtent::measured(range, &self.bbox);
     }
 
+    /// Records the visible ink range and each glyph's own width without spacing.
+    pub fn set_ink_and_glyph_widths(&mut self, range: Option<(f32, f32)>, glyph_widths: Vec<f32>) {
+        self.ink_extent = InkExtent::measured_with_glyphs(range, &self.bbox, glyph_widths);
+    }
+
     /// Whether the span is still the one ligature glyph the decoder marked: `ligature_glyph` is set
     /// and the text is still exactly a ligature's letters. Text added after the mark ends it.
     #[inline]
     pub(crate) fn is_expanded_ligature(&self) -> bool {
         self.ligature_glyph && crate::extractors::text::is_ligature_expansion(&self.text)
+    }
+
+    /// The y coordinate at which the span starts in reading order.
+    ///
+    /// A horizontal span starts on its baseline (`bbox.y`). A vertical-writing span's box covers the
+    /// whole physical column, with `bbox.y` at its lower end, while its reading starts at the top
+    /// of that box. Sorting or measuring a vertical span by `bbox.y` therefore makes its position
+    /// depend on how many glyphs the column holds. ~keep
+    pub fn reading_order_y(&self) -> f32 {
+        if self.wmode == 0 {
+            self.bbox.y
+        } else {
+            self.bbox.y + self.bbox.height
+        }
+    }
+
+    /// The span's type-size analogue for reading-order and spacing decisions.
+    ///
+    /// For a horizontal span this is the box height, keeping existing upright calculations
+    /// byte-identical. For a vertical-writing span `bbox.height` is the advance length of the whole
+    /// column, not a font size, so the span's font size is used instead (with the across-line width
+    /// as a fallback when no font size was recorded). ~keep
+    pub fn reading_order_height(&self) -> f32 {
+        if self.wmode == 0 {
+            return self.bbox.height;
+        }
+        if self.font_size.is_finite() && self.font_size > 0.0 {
+            self.font_size
+        } else if self.bbox.width.is_finite() && self.bbox.width > 0.0 {
+            self.bbox.width
+        } else {
+            self.bbox.height
+        }
     }
 
     /// Where the run physically sits on the page.
@@ -495,7 +591,10 @@ impl TextSpan {
     /// Mirrors [`crate::elements::PathContent::rendered_bbox`]: a derived accessor
     /// rather than a second stored rectangle that could drift out of sync.
     pub fn page_bbox(&self) -> Rect {
-        if self.rotation_degrees == 0.0 {
+        // A vertical-writing span is already measured in page space by the
+        // extractor (its advance runs down text y, which `rotation_degrees`
+        // does not describe), so it needs no run-frame rotation. ~keep
+        if self.rotation_degrees == 0.0 || self.wmode != 0 {
             return self.bbox;
         }
         // Conjugate the run frame by the clockwise page rotation already
@@ -548,6 +647,10 @@ impl TextSpan {
         let char_count = self.text.chars().count();
         if char_count == 0 {
             return Vec::new();
+        }
+
+        if self.wmode != 0 {
+            return self.to_chars_vertical(char_count);
         }
 
         // Preferred path: accurate per-glyph x-origins captured from the
@@ -604,14 +707,43 @@ impl TextSpan {
         }
     }
 
+    /// Decompose a vertical-writing span down its column: each glyph's box has the span's
+    /// across-line width and its own vertical advance, placed from the top of the span down.
+    /// Negative `char_widths` are the extractor's signed vertical advances. ~keep
+    fn to_chars_vertical(&self, char_count: usize) -> Vec<TextChar> {
+        let uniform = self.bbox.height / char_count as f32;
+        let has_widths = self.char_widths.len() == char_count;
+        let mut top = self.bbox.y + self.bbox.height;
+        self.text
+            .chars()
+            .enumerate()
+            .map(|(i, c)| {
+                let advance = if has_widths && self.char_widths[i].is_finite() {
+                    self.char_widths[i].abs()
+                } else {
+                    uniform
+                };
+                let char_y = top - advance;
+                top = char_y;
+                self.text_char_at_rect(c, Rect::new(self.bbox.x, char_y, self.bbox.width, advance), advance)
+            })
+            .collect()
+    }
+
     /// Builds a single [`TextChar`] at `char_x` with `width`, inheriting every other
     /// styling and geometry field from this span. Split out of [`Self::to_chars`]'s
-    /// three branches, which otherwise built an identical [`TextChar`] shape from
+    /// branches, which otherwise built an identical [`TextChar`] shape from
     /// differently-derived `(char_x, width)` pairs.
     fn text_char_at(&self, c: char, char_x: f32, width: f32) -> TextChar {
+        self.text_char_at_rect(c, Rect::new(char_x, self.bbox.y, width, self.bbox.height), width)
+    }
+
+    /// Builds one [`TextChar`] from an explicit glyph box and advance, inheriting every
+    /// styling field from this span.
+    fn text_char_at_rect(&self, c: char, bbox: Rect, advance: f32) -> TextChar {
         TextChar {
             char: c,
-            bbox: Rect::new(char_x, self.bbox.y, width, self.bbox.height),
+            bbox,
             font_name: self.font_name.clone(),
             font_size: self.font_size,
             font_weight: self.font_weight,
@@ -619,16 +751,59 @@ impl TextSpan {
             is_monospace: self.is_monospace,
             color: self.color,
             mcid: self.mcid,
-            origin_x: char_x,
-            origin_y: self.bbox.y,
+            origin_x: bbox.x,
+            origin_y: bbox.y,
             rotation_degrees: self.rotation_degrees,
-            advance_width: width,
-            rendered_advance: width,
+            advance_width: advance,
+            rendered_advance: advance,
             ascent: 0.95 * self.font_size,
             descent: -0.35 * self.font_size,
             matrix: Some([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
         }
     }
+}
+
+/// The spans as column geometry should see them: when upright inked spans outnumber rotated
+/// runs, each rotated run's stored `bbox` (which flattens its advance onto its own axis) is
+/// replaced by its page-space [`TextSpan::page_bbox`] so a turned line cannot appear to cross
+/// into a neighbouring column. Upright pages and pages whose rotated runs are not a minority
+/// borrow the original slice unchanged, keeping their output byte-identical.
+///
+/// `keep_rotation` keeps a turned run's orientation metadata (`rotation_degrees`, `mirrored`
+/// and `page_rotation_applied`) for callers whose orientation predicates still need to
+/// recognize it. Passing `false` clears that metadata on the copy, so applying the view again
+/// (at a nested column-probe entry point, for example) is a no-op on the already-normalized
+/// boxes.
+pub fn column_layout_spans(spans: &[TextSpan], keep_rotation: bool) -> std::borrow::Cow<'_, [TextSpan]> {
+    let (mut upright, mut rotated) = (0usize, 0usize);
+    for span in spans.iter().filter(|span| !span.text.trim().is_empty()) {
+        if span.rotation_degrees == 0.0 {
+            upright += 1;
+        } else {
+            rotated += 1;
+        }
+    }
+    if rotated == 0 || upright <= rotated {
+        return std::borrow::Cow::Borrowed(spans);
+    }
+    std::borrow::Cow::Owned(
+        spans
+            .iter()
+            .map(|span| {
+                if span.rotation_degrees == 0.0 {
+                    return span.clone();
+                }
+                let mut layout = span.clone();
+                layout.bbox = span.page_bbox();
+                if !keep_rotation {
+                    layout.rotation_degrees = 0.0;
+                    layout.mirrored = false;
+                    layout.page_rotation_applied = 0;
+                }
+                layout
+            })
+            .collect(),
+    )
 }
 
 /// A single character with its position and styling.
@@ -743,7 +918,7 @@ pub struct TextChar {
 
     /// Full transformation matrix [a, b, c, d, e, f].
     ///
-    /// The composed text matrix (CTM × Tm) that transforms this character
+    /// The composed text rendering matrix (Tm × CTM) that transforms this character
     /// from text space to device space. Provides complete transformation
     /// info for advanced use cases like re-rendering or precise positioning.
     ///

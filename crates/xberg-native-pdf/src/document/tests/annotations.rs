@@ -355,3 +355,139 @@ fn limiting_pages_drops_cached_annotation_summaries() {
         "limit_pages must drop annotation summaries cached for the previous page set"
     );
 }
+
+#[test]
+fn annotation_dictionaries_written_inline_in_annots_are_read() {
+    let pdf = super::common::pdf_from_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] >>",
+        "<< /Type /Page /Parent 2 0 R /Annots [<< /Type /Annot /Subtype /FreeText /Rect [10 10 150 40] \
+         /Contents (Inline note) >> 4 0 R] >>",
+        "<< /Type /Annot /Subtype /FreeText /Rect [10 60 150 90] /Contents (Referenced note) >>",
+    ]);
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+    let contents: Vec<_> = doc
+        .get_annotations(0)
+        .unwrap()
+        .into_iter()
+        .map(|annotation| annotation.contents)
+        .collect();
+    assert_eq!(
+        contents,
+        [Some("Inline note".to_string()), Some("Referenced note".to_string())]
+    );
+}
+
+#[test]
+fn hidden_inline_widget_with_indirect_flags_is_not_printed() {
+    // `0` is the control: the same widget, not hidden, prints its value.
+    for (flags, printed) in [("0", true), ("2", false)] {
+        let pdf = super::common::pdf_from_objects(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] >>",
+            "<< /Type /Page /Parent 2 0 R /Annots [<< /Type /Annot /Subtype /Widget /FT /Tx /F 4 0 R \
+             /Rect [10 10 150 40] /V (Secret value) >>] >>",
+            flags,
+        ]);
+        let doc = PdfDocument::from_bytes(pdf).unwrap();
+        let text = doc.extract_text(0).unwrap();
+        assert_eq!(text.contains("Secret value"), printed, "/F {flags}: {text:?}");
+    }
+}
+
+/// Just under 1 MiB, so the 16 MiB budget holds 16 copies and not 17.
+const LARGE: usize = (1 << 20) - 1024;
+
+/// A page without body text whose `/Annots` lists `annotations` (objects 4 onwards), followed by
+/// `values`.
+fn page_listing(annotations: &[&str], values: &[&str]) -> PdfDocument {
+    let annots: String = (0..annotations.len()).map(|i| format!("{} 0 R ", 4 + i)).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] >>".to_string(),
+        format!("<< /Type /Page /Parent 2 0 R /Annots [{annots}] >>"),
+    ];
+    objects.extend(annotations.iter().chain(values).map(|object| (*object).to_string()));
+    PdfDocument::from_bytes(super::common::pdf_from_objects(&objects)).unwrap()
+}
+
+fn appearance_form(word: &str) -> String {
+    let content = format!("BT /F1 12 Tf 2 5 Td ({word}) Tj ET");
+    format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 100 20] /Resources << /Font << /F1 << /Type /Font \
+         /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    )
+}
+
+#[test]
+fn inherited_widget_values_are_copied_within_the_budget_and_never_replaced() {
+    let large = "a".repeat(LARGE);
+    let parent = format!("<< /FT /Ch /V ({large}) /Parent 22 0 R >>");
+    let widget = "<< /Type /Annot /Subtype /Widget /Rect [10 10 20 20] /Parent 21 0 R >>";
+    let doc = page_listing(&[widget; 17], &[&parent, "<< /V (Stale) >>"]);
+
+    for _ in 0..2 {
+        let spans = doc.extract_widget_spans(0);
+        assert_eq!(spans.len(), 16);
+        assert!(spans.iter().all(|span| span.text == large));
+    }
+}
+
+#[test]
+fn an_inherited_default_appearance_is_copied_within_the_budget() {
+    let parent = format!(
+        "<< /FT /Tx /DA (/Helv 9 Tf {}) >>",
+        " ".repeat(LARGE - "/Helv 9 Tf ".len())
+    );
+    let widget = "<< /Type /Annot /Subtype /Widget /Rect [10 10 20 20] /V (x) /Parent 21 0 R >>";
+    let doc = page_listing(&[widget; 17], &[&parent]);
+
+    let sizes: Vec<f32> = doc.extract_widget_spans(0).iter().map(|span| span.font_size).collect();
+    let mut expected = vec![9.0; 16];
+    // The height-derived size: 0.7 of 10 points. ~keep
+    expected.push(7.0);
+    assert_eq!(sizes, expected);
+}
+
+#[test]
+fn a_popup_of_a_hidden_annotation_shows_nothing() {
+    let popup = "<< /Type /Annot /Subtype /Popup /Rect [10 10 20 20] /Parent 5 0 R /Contents (Own) >>";
+    let read = |flags: &str| {
+        let parent = format!("<< /Type /Annot /Subtype /Text /Contents (Parent) {flags} >>");
+        let doc = page_listing(&[popup], &[&parent, "2"]);
+        let mut text = String::new();
+        doc.append_non_widget_annotation_text(0, &mut text);
+        text
+    };
+
+    assert_eq!(read(""), "Parent");
+    assert_eq!(read("/F 2"), "");
+    assert_eq!(read("/F 6 0 R"), "");
+}
+
+#[test]
+fn an_appearance_does_not_stand_in_for_contents_the_budget_refuses() {
+    let annotation = "<< /Type /Annot /Subtype /FreeText /Rect [10 10 150 40] /Contents 21 0 R \
+                      /AP << /N 22 0 R >> >>";
+    let large = "a".repeat(LARGE);
+    let contents = format!("({large})");
+    let form = appearance_form("Appearance");
+
+    // Without /Contents the appearance is read, so its absence below means something. ~keep
+    let control = page_listing(
+        &["<< /Type /Annot /Subtype /FreeText /Rect [10 10 150 40] /AP << /N 5 0 R >> >>"],
+        &[&form],
+    );
+    let mut text = String::new();
+    control.append_non_widget_annotation_text(0, &mut text);
+    assert_eq!(text, "Appearance");
+
+    let doc = page_listing(&[annotation; 17], &[&contents, &form]);
+    let mut text = String::new();
+    doc.append_non_widget_annotation_text(0, &mut text);
+    assert_eq!(text, vec![large.as_str(); 16].join("\n"));
+    let spans = doc.annotation_content_spans(0);
+    assert_eq!(spans.len(), 16);
+    assert!(spans.iter().all(|span| span.text == large));
+}

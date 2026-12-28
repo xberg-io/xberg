@@ -1,3 +1,9 @@
 """CLI proxy package."""
 
-__version__ = "0.1.0"
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    __version__ = version("xberg-cli")
+except PackageNotFoundError:
+    # A source tree that is not installed has no version, so no release can be resolved from it.
+    __version__ = "0.0.0+uninstalled"

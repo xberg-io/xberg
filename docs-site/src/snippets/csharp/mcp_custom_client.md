@@ -1,7 +1,8 @@
 ```csharp title="C#"
 using System;
 using System.Diagnostics;
-using System.IO;
+using System.Text;
+using System.Text.Json;
 using System.Threading.Tasks;
 
 var processInfo = new ProcessStartInfo
@@ -11,43 +12,69 @@ var processInfo = new ProcessStartInfo
     UseShellExecute = false,
     RedirectStandardInput = true,
     RedirectStandardOutput = true,
-    RedirectStandardError = true
+    StandardOutputEncoding = Encoding.UTF8
 };
 
-var process = Process.Start(processInfo)
+using var process = Process.Start(processInfo)
     ?? throw new InvalidOperationException("Failed to start the xberg MCP server process");
 
-var clientInput = process.StandardInput;
-var clientOutput = process.StandardOutput;
+async Task SendAsync(object message)
+{
+    await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(message));
+    await process.StandardInput.FlushAsync();
+}
 
-// Initialize session by sending initialize request
-var initRequest = new
+// Reads until the response to request id arrives, skipping notifications.
+async Task<JsonElement> ResultOfAsync(int id)
+{
+    while (await process.StandardOutput.ReadLineAsync() is { } line)
+    {
+        using var message = JsonDocument.Parse(line);
+        var root = message.RootElement;
+        if (!root.TryGetProperty("id", out var messageId) || messageId.GetInt32() != id)
+        {
+            continue;
+        }
+        if (root.TryGetProperty("error", out var error))
+        {
+            throw new InvalidOperationException(error.ToString());
+        }
+        return root.GetProperty("result").Clone();
+    }
+    throw new InvalidOperationException("The server closed the connection");
+}
+
+await SendAsync(new
 {
     jsonrpc = "2.0",
     id = 1,
     method = "initialize",
-    parameters = new { }
-};
+    @params = new
+    {
+        protocolVersion = "2025-06-18",
+        capabilities = new { },
+        clientInfo = new { name = "xberg-example", version = "1.0.0" }
+    }
+});
+await ResultOfAsync(1);
+await SendAsync(new { jsonrpc = "2.0", method = "notifications/initialized" });
 
-await clientInput.WriteLineAsync(System.Text.Json.JsonSerializer.Serialize(initRequest));
-await clientInput.FlushAsync();
-
-var initResponse = await clientOutput.ReadLineAsync();
-Console.WriteLine($"Init response: {initResponse}");
-
-// List available tools
-var listRequest = new
+await SendAsync(new
 {
     jsonrpc = "2.0",
     id = 2,
-    method = "tools/list"
-};
+    method = "tools/call",
+    @params = new
+    {
+        name = "extract",
+        arguments = new { input = new { kind = "uri", uri = "document.pdf" } }
+    }
+});
+var result = await ResultOfAsync(2);
 
-await clientInput.WriteLineAsync(System.Text.Json.JsonSerializer.Serialize(listRequest));
-await clientInput.FlushAsync();
+// The text block holds the extraction result as JSON.
+Console.WriteLine(result.GetProperty("content")[0].GetProperty("text").GetString());
 
-var listResponse = await clientOutput.ReadLineAsync();
-Console.WriteLine($"Available tools: {listResponse}");
-
-process?.WaitForExit();
+process.StandardInput.Close();
+await process.WaitForExitAsync();
 ```

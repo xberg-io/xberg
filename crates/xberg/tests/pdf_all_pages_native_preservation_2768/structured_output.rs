@@ -36,6 +36,56 @@ pub(super) fn stamped_table_pages() -> Vec<u8> {
     bytes
 }
 
+/// The words of a page without the syntax its output format adds: numeric and XML character references,
+/// backslash escapes and, for every format, typographic quotes, which structured output writes in ASCII.
+fn unescaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        let c = match c {
+            '&' => match rest.split_once(';').and_then(|(name, tail)| {
+                let decoded = match name {
+                    "amp" => '&',
+                    "lt" => '<',
+                    "gt" => '>',
+                    "quot" => '"',
+                    _ => char::from_u32(name.strip_prefix('#')?.parse().ok()?)?,
+                };
+                Some((decoded, tail))
+            }) {
+                Some((decoded, tail)) => {
+                    rest = tail;
+                    decoded
+                }
+                None => c,
+            },
+            '\\' => match rest.chars().next().filter(char::is_ascii_punctuation) {
+                Some(escaped) => {
+                    rest = &rest[1..];
+                    escaped
+                }
+                None => c,
+            },
+            _ => c,
+        };
+        out.push(match c {
+            '\u{2018}' | '\u{2019}' => '\'',
+            '\u{201c}' | '\u{201d}' => '"',
+            _ => c,
+        });
+    }
+    out
+}
+
+#[test]
+fn unescaped_reads_the_words_of_every_output_format() {
+    assert_eq!(
+        unescaped("&#95;6, \\_6, &amp; &#39;90 '90 \u{2018}90 R&D a\\b"),
+        "_6, _6, & '90 '90 '90 R&D a\\b"
+    );
+}
+
 async fn read(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
     super::helpers::extract_bytes_document(bytes, "application/pdf", config)
         .await
@@ -44,8 +94,8 @@ async fn read(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
 
 fn assert_same_tables(actual: &ExtractedDocument, forced: &ExtractedDocument) {
     assert_eq!(actual.tables.len(), 2, "all accepted OCR tables survive");
-    let actual_pages = actual.pages.as_ref().unwrap();
-    let forced_pages = forced.pages.as_ref().unwrap();
+    let actual_pages = &actual.pages;
+    let forced_pages = &forced.pages;
     assert_eq!(actual_pages.len(), 2);
     for (actual_page, forced_page) in actual_pages.iter().zip(forced_pages) {
         assert_eq!(actual_page.page_number, forced_page.page_number);
@@ -64,13 +114,7 @@ fn assert_same_tables(actual: &ExtractedDocument, forced: &ExtractedDocument) {
 
 fn assert_same_page_payload(actual: &ExtractedDocument, forced: &ExtractedDocument) {
     assert_same_tables(actual, forced);
-    for (page, reference) in actual
-        .pages
-        .as_ref()
-        .unwrap()
-        .iter()
-        .zip(forced.pages.as_ref().unwrap())
-    {
+    for (page, reference) in actual.pages.iter().zip(&forced.pages) {
         assert_eq!(page.content, reference.content, "per-page OCR text survives");
     }
 }
@@ -109,7 +153,7 @@ fn assert_rejects_changed_table_text(page: &xberg::types::PageContent, reference
 #[tokio::test]
 async fn automatic_all_pages_keeps_the_ocr_tables_and_page_texts() {
     let models = tempfile::tempdir().unwrap();
-    let automatic = super::pinned_config(models.path());
+    let automatic = super::plain_config(models.path());
     let bytes = stamped_table_pages();
     let native = read(
         &bytes,
@@ -119,28 +163,15 @@ async fn automatic_all_pages_keeps_the_ocr_tables_and_page_texts() {
         },
     )
     .await;
-    assert_eq!(native.pages.as_ref().unwrap().len(), 2);
-    assert!(
-        native
-            .pages
-            .as_ref()
-            .unwrap()
-            .iter()
-            .all(|page| page.content.contains("REVIEW COPY"))
-    );
+    assert_eq!(native.pages.len(), 2);
+    assert!(native.pages.iter().all(|page| page.content.contains("REVIEW COPY")));
     let forced = whole_document_control(&bytes, &automatic).await;
     let actual = read(&bytes, &automatic).await;
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
     assert_same_tables(&actual, &forced);
     super::plain_contract::assert_page_ranges(&actual);
     super::plain_contract::assert_page_ranges(&forced);
-    for (page, reference) in actual
-        .pages
-        .as_ref()
-        .unwrap()
-        .iter()
-        .zip(forced.pages.as_ref().unwrap())
-    {
+    for (page, reference) in actual.pages.iter().zip(&forced.pages) {
         super::plain_contract::assert_scanned_table_body(page, reference);
         assert_rejects_changed_table_text(page, reference);
     }
@@ -155,7 +186,7 @@ async fn requested_document_structure_and_semantic_elements_keep_the_whole_docum
     let bytes = stamped_table_pages();
     let forced = whole_document_control(&bytes, &automatic).await;
     assert!(!forced.document.as_ref().unwrap().nodes.is_empty());
-    assert!(!forced.elements.as_ref().unwrap().is_empty());
+    assert!(!forced.elements.as_slice().is_empty());
     let actual = read(&bytes, &automatic).await;
     assert_same_page_payload(&actual, &forced);
     assert_eq!(
@@ -181,7 +212,7 @@ async fn requested_ocr_elements_keep_the_whole_document_payload() {
     let forced = whole_document_control(&bytes, &automatic).await;
     let actual = read(&bytes, &automatic).await;
     assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Ocr));
-    assert!(!forced.ocr_elements.as_ref().unwrap().is_empty());
+    assert!(!forced.ocr_elements.is_empty());
     assert_eq!(
         serde_json::to_value(&actual.ocr_elements).unwrap(),
         serde_json::to_value(&forced.ocr_elements).unwrap()
@@ -190,23 +221,40 @@ async fn requested_ocr_elements_keep_the_whole_document_payload() {
 }
 
 #[tokio::test]
-async fn non_plain_formats_keep_the_whole_document_ocr_route() {
+async fn every_output_format_accepts_the_same_pages_as_plain_output() {
     let models = tempfile::tempdir().unwrap();
     let baseline = super::pinned_config(models.path());
     let bytes = stamped_table_pages();
+    let plain = read(
+        &bytes,
+        &ExtractionConfig {
+            output_format: xberg::OutputFormat::Plain,
+            ..baseline.clone()
+        },
+    )
+    .await;
     for format in [
         xberg::OutputFormat::Markdown,
         xberg::OutputFormat::Html,
         xberg::OutputFormat::Djot,
     ] {
         let config = ExtractionConfig {
-            output_format: format,
+            output_format: format.clone(),
             ..baseline.clone()
         };
         let forced = whole_document_control(&bytes, &config).await;
         let actual = read(&bytes, &config).await;
-        assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Ocr));
-        assert!(!actual.content.trim().is_empty());
-        assert_same_page_payload(&actual, &forced);
+        assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
+        assert_same_tables(&actual, &forced);
+        for (page, plain_page) in actual.pages.iter().zip(&plain.pages) {
+            let content = unescaped(&page.content);
+            for word in unescaped(&plain_page.content).split_whitespace() {
+                assert!(
+                    content.contains(word),
+                    "{format:?} page {} lost {word:?}: {content}",
+                    page.page_number
+                );
+            }
+        }
     }
 }

@@ -704,6 +704,8 @@ fn should_default_every_capability_to_the_least_capable_value() {
             emits_structured_markdown: false,
             confidence_semantics: ConfidenceSemantics::Uncalibrated,
             page_orientation_handling: PageOrientationHandling::RequiresUpright,
+            deskews_raster: false,
+            stock_tesseract_profile: false,
         }
     );
 }
@@ -922,8 +924,193 @@ fn a_supplied_png_must_declare_the_raster_dimensions() {
     };
     let raster = OcrRaster::from_rgb8_with_png(vec![0; 2 * 3 * 3], 2, 3, header(2, 3)).expect("matching header");
     assert!(raster.is_encoded());
-    for png in [header(3, 2), Arc::new(Vec::new()), Arc::new(b"not a png at all, just text".to_vec())] {
+    for png in [
+        header(3, 2),
+        Arc::new(Vec::new()),
+        Arc::new(b"not a png at all, just text".to_vec()),
+    ] {
         let error = OcrRaster::from_rgb8_with_png(vec![0; 2 * 3 * 3], 2, 3, png).expect_err("wrong or missing header");
         assert!(matches!(error, crate::XbergError::Validation { .. }), "{error:?}");
     }
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+#[test]
+fn built_in_backends_declare_their_raster_capabilities() {
+    let registry = crate::plugins::registry::OcrBackendRegistry::new();
+    assert!(registry.list().contains(&"tesseract".to_string()));
+    for name in registry.list() {
+        let capabilities = registry.get(&name).expect("a listed backend").capabilities();
+        assert_eq!(capabilities.stock_tesseract_profile, name == "tesseract", "{name}");
+        assert_eq!(
+            capabilities.deskews_raster,
+            name == "paddle-ocr" || name == "sceptre",
+            "{name}"
+        );
+    }
+}
+
+#[cfg(all(feature = "pdf", feature = "ocr"))]
+struct DeclaringBackend {
+    name: &'static str,
+    deskews_raster: bool,
+    stock_tesseract_profile: bool,
+}
+
+#[cfg(all(feature = "pdf", feature = "ocr"))]
+impl Plugin for DeclaringBackend {
+    fn name(&self) -> &str {
+        self.name
+    }
+    fn version(&self) -> String {
+        "1.0.0".to_string()
+    }
+    fn initialize(&self) -> crate::Result<()> {
+        Ok(())
+    }
+    fn shutdown(&self) -> crate::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+impl OcrBackend for DeclaringBackend {
+    async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::types::ExtractedDocument> {
+        Ok(crate::types::ExtractedDocument::default())
+    }
+    fn supports_language(&self, _: &str) -> bool {
+        true
+    }
+    fn backend_type(&self) -> OcrBackendType {
+        OcrBackendType::Custom
+    }
+    fn capabilities(&self) -> OcrCapabilities {
+        OcrCapabilities {
+            deskews_raster: self.deskews_raster,
+            stock_tesseract_profile: self.stock_tesseract_profile,
+            ..Default::default()
+        }
+    }
+}
+
+#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[test]
+#[serial_test::serial]
+fn a_custom_backend_opts_into_the_capability_routes() {
+    use crate::plugins::registry::uses_stock_tesseract_profile;
+
+    for (name, declares) in [("declaring-ocr", true), ("plain-ocr", false)] {
+        register_ocr_backend(std::sync::Arc::new(DeclaringBackend {
+            name,
+            deskews_raster: declares,
+            stock_tesseract_profile: declares,
+        }))
+        .expect("register the backend");
+        let config = OcrConfig {
+            backend: name.to_string(),
+            backend_options: Some(serde_json::json!({"deskew": true})),
+            ..Default::default()
+        };
+
+        let refused = crate::core::config::ocr::deskew_request::reject_for_pdf(
+            crate::plugins::set::default_plugin_set(),
+            &config,
+        )
+        .is_err();
+        let stock = uses_stock_tesseract_profile(crate::plugins::set::default_plugin_set(), name);
+        let inherited = OcrConfig {
+            backend: name.to_string(),
+            tesseract_config: Some(crate::types::TesseractConfig::default()),
+            preprocessing: Some(crate::types::ImagePreprocessingConfig::default()),
+            ..Default::default()
+        };
+        let refused_inherited = crate::core::config::ocr::deskew_request::reject_for_pdf(
+            crate::plugins::set::default_plugin_set(),
+            &inherited,
+        )
+        .is_err();
+        let mut routed = config.clone();
+        crate::extractors::image::apply_default_whole_image_tesseract_psm(
+            crate::plugins::set::default_plugin_set(),
+            &mut routed,
+        );
+        unregister_ocr_backend(name).expect("remove the backend");
+
+        assert_eq!(refused, declares, "{name}");
+        assert_eq!(refused_inherited, declares, "{name}");
+        assert_eq!(stock, declares, "{name}");
+        let psm = routed.tesseract_config.map(|tesseract| tesseract.psm);
+        assert_eq!(psm, declares.then_some(Some(11)), "{name}");
+    }
+}
+
+struct ReceiptOcrBackend;
+
+impl Plugin for ReceiptOcrBackend {
+    fn name(&self) -> &str {
+        "receipt-ocr"
+    }
+
+    fn version(&self) -> String {
+        "1.0.0".to_string()
+    }
+
+    fn initialize(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn shutdown(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl OcrBackend for ReceiptOcrBackend {
+    async fn process_image(&self, _image_bytes: &[u8], _config: &OcrConfig) -> Result<ExtractedDocument> {
+        let mut document = ExtractedDocument {
+            content: "Receipted text".to_string(),
+            ..Default::default()
+        };
+        crate::ocr_receipt::set_processed_size(&mut document.metadata.additional, 640, 480);
+        crate::ocr_receipt::set_psm(&mut document.metadata.additional, 11);
+        Ok(document)
+    }
+
+    fn supports_language(&self, _lang: &str) -> bool {
+        true
+    }
+
+    fn backend_type(&self) -> OcrBackendType {
+        OcrBackendType::Custom
+    }
+}
+
+#[tokio::test]
+async fn process_page_types_the_receipt_the_backend_published() {
+    let backend: Arc<dyn OcrBackend> = Arc::new(ReceiptOcrBackend);
+
+    let read = backend
+        .process_page(bytes::Bytes::from_static(b"fake image data"), &OcrConfig::default())
+        .await
+        .unwrap();
+
+    assert_eq!(read.document.content, "Receipted text");
+    assert_eq!(read.processed_size, Some((640, 480)));
+    assert_eq!(read.psm, Some(11));
+}
+
+#[tokio::test]
+async fn process_page_leaves_an_unpublished_receipt_empty() {
+    let backend = MockOcrBackend { languages: Vec::new() };
+
+    let read = backend
+        .process_page(bytes::Bytes::from_static(b"fake image data"), &OcrConfig::default())
+        .await
+        .unwrap();
+
+    assert_eq!(read.document.content, "Mocked OCR text");
+    assert_eq!(read.processed_size, None);
+    assert_eq!(read.psm, None);
 }

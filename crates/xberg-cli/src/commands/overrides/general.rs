@@ -107,24 +107,29 @@ impl ExtractionOverrides {
         if let Some(max_concurrent) = self.max_concurrent {
             config.max_concurrent_extractions = Some(max_concurrent);
         }
+    }
+
+    /// Apply `--max-threads` and `--max-concurrent-ocr`, which size the process rather than one
+    /// extraction.
+    pub fn apply_runtime(&self, runtime: &mut xberg::ConcurrencyConfig) {
         if let Some(max_threads) = self.max_threads {
-            let concurrency = config.concurrency.get_or_insert_with(Default::default);
-            concurrency.max_threads = Some(max_threads);
+            runtime.max_threads = Some(max_threads);
         }
         if let Some(max_concurrent_ocr) = self.max_concurrent_ocr {
-            let concurrency = config.concurrency.get_or_insert_with(Default::default);
-            concurrency.max_concurrent_ocr = Some(max_concurrent_ocr);
+            runtime.max_concurrent_ocr = Some(max_concurrent_ocr);
         }
     }
 
     pub(super) fn apply_pages(&self, config: &mut ExtractionConfig) {
-        let has_page_flag = self.extract_pages.is_some() || self.page_markers.is_some();
+        let extract_pages = self.extract_pages.value();
+        let page_markers = self.page_markers.value();
+        let has_page_flag = extract_pages.is_some() || page_markers.is_some();
         if has_page_flag {
             let mut page_config = config.pages.clone().unwrap_or_default();
-            if let Some(extract) = self.extract_pages {
+            if let Some(extract) = extract_pages {
                 page_config.extract_pages = extract;
             }
-            if let Some(markers) = self.page_markers {
+            if let Some(markers) = page_markers {
                 page_config.insert_page_markers = markers;
             }
             config.pages = Some(page_config);
@@ -132,10 +137,11 @@ impl ExtractionOverrides {
     }
 
     pub(super) fn apply_images(&self, config: &mut ExtractionConfig) {
-        let has_image_flag = self.extract_images.is_some() || self.target_dpi.is_some();
+        let extract_images = self.extract_images.value();
+        let has_image_flag = extract_images.is_some() || self.target_dpi.is_some();
         if has_image_flag {
             let mut img = config.images.clone().unwrap_or_default();
-            if let Some(extract) = self.extract_images {
+            if let Some(extract) = extract_images {
                 img.extract_images = extract;
             }
             if let Some(dpi) = self.target_dpi {
@@ -153,8 +159,14 @@ impl ExtractionOverrides {
     }
 
     pub(super) fn apply_cache(&self, config: &mut ExtractionConfig) {
-        if let Some(no_cache_flag) = self.no_cache {
+        if let Some(no_cache_flag) = self.no_cache.value() {
             config.use_cache = !no_cache_flag;
+        }
+        // Without an `ocr` section the OCR cache has no switch of its own, and adding the section
+        // would change how OCR runs, so the whole cache is bypassed. ~keep
+        #[cfg(feature = "ocr-surface")]
+        if self.ocr_no_cache.value() == Some(true) && config.ocr.is_none() {
+            config.use_cache = false;
         }
         if let Some(ns) = &self.cache_namespace {
             config.cache_namespace = Some(ns.clone());

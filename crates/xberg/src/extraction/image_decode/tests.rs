@@ -778,24 +778,171 @@ fn flatten_alpha_for_ocr_png(image: &image::DynamicImage) -> bytes::Bytes {
     bytes::Bytes::from(png)
 }
 
-/// Issue #4716: a transparent picture whose colour channels carry the content is handed to the
-/// OCR engine as stored, so flattening does not replace its pixels.
+/// Issue #4868: dark labels on a transparent canvas whose hidden pixels are stored as black must
+/// be composited onto white, not handed over as stored where OCR reads black on black.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
     all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
 ))]
 #[test]
-fn flatten_alpha_for_ocr_keeps_a_picture_whose_colours_carry_content() {
-    let mut content = image::RgbaImage::from_pixel(2, 1, image::Rgba([0, 0, 0, 0]));
+fn flatten_alpha_for_ocr_composites_content_bearing_dark_ink_onto_white() {
+    let mut content = image::RgbaImage::from_pixel(3, 1, image::Rgba([0, 0, 0, 0]));
     content.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
     content.put_pixel(1, 0, image::Rgba([40, 50, 60, 128]));
     let data = flatten_alpha_for_ocr_png(&image::DynamicImage::ImageRgba8(content));
 
     let out = super::flatten_alpha_for_ocr(&data, &SecurityLimits::default());
+    let flattened = image::load_from_memory(&out).expect("decode flattened PNG").into_rgb8();
+
+    assert_eq!(flattened.get_pixel(0, 0).0, [10, 20, 30], "the dark label is kept");
+    assert_eq!(
+        flattened.get_pixel(1, 0).0,
+        [147, 152, 157],
+        "partially transparent ink is composited onto white"
+    );
+    assert_eq!(
+        flattened.get_pixel(2, 0).0,
+        [255, 255, 255],
+        "hidden transparent black becomes white"
+    );
+}
+
+/// A content-bearing picture with only light ink keeps its labels visible on a black background,
+/// even when the transparent pixels are stored as black.
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+#[test]
+fn flatten_alpha_for_ocr_composites_content_bearing_light_ink_onto_black() {
+    let mut content = image::RgbaImage::from_pixel(3, 1, image::Rgba([0, 0, 0, 0]));
+    content.put_pixel(0, 0, image::Rgba([250, 250, 250, 255]));
+    content.put_pixel(1, 0, image::Rgba([200, 220, 240, 255]));
+    let data = flatten_alpha_for_ocr_png(&image::DynamicImage::ImageRgba8(content));
+
+    let out = super::flatten_alpha_for_ocr(&data, &SecurityLimits::default());
+    let flattened = image::load_from_memory(&out).expect("decode flattened PNG").into_rgb8();
 
     assert_eq!(
-        out, data,
-        "a content-bearing transparent picture must be passed as stored"
+        flattened.get_pixel(0, 0).0,
+        [250, 250, 250],
+        "the first light label is kept"
+    );
+    assert_eq!(
+        flattened.get_pixel(1, 0).0,
+        [200, 220, 240],
+        "the second light label is kept"
+    );
+    assert_eq!(
+        flattened.get_pixel(2, 0).0,
+        [0, 0, 0],
+        "hidden transparent black composites onto black"
+    );
+}
+
+/// Issue #4868, keeping the light labels of #4716: a content-bearing picture that also holds light
+/// ink needs a midtone background, since white hides its light labels and black hides its dark ones.
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+#[test]
+fn flatten_alpha_for_ocr_composites_mixed_ink_onto_a_midtone() {
+    let mut content = image::RgbaImage::from_pixel(3, 1, image::Rgba([0, 0, 0, 0]));
+    content.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
+    content.put_pixel(1, 0, image::Rgba([250, 250, 250, 255]));
+    let data = flatten_alpha_for_ocr_png(&image::DynamicImage::ImageRgba8(content));
+
+    let out = super::flatten_alpha_for_ocr(&data, &SecurityLimits::default());
+    let flattened = image::load_from_memory(&out).expect("decode flattened PNG").into_rgb8();
+
+    assert_eq!(flattened.get_pixel(0, 0).0, [10, 20, 30], "the dark ink is kept");
+    assert_eq!(flattened.get_pixel(1, 0).0, [250, 250, 250], "the light ink is kept");
+    assert_eq!(
+        flattened.get_pixel(2, 0).0,
+        [super::MIXED_INK_BACKGROUND; 3],
+        "mixed dark and light ink keeps a contrasting midtone background"
+    );
+}
+
+/// Issue #5030: a plot saved with a transparent white margin around an opaque white page has its
+/// white page counted as light ink. The hidden light canvas means the page is the background, not
+/// light ink, so the margin composites onto white rather than a midtone that washes out labels.
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+#[test]
+fn flatten_alpha_for_ocr_keeps_a_transparent_white_margin_plot_on_white() {
+    let mut plot = image::RgbaImage::from_pixel(3, 1, image::Rgba([255, 255, 255, 0]));
+    plot.put_pixel(1, 0, image::Rgba([255, 255, 255, 255]));
+    plot.put_pixel(2, 0, image::Rgba([10, 20, 30, 255]));
+    let data = flatten_alpha_for_ocr_png(&image::DynamicImage::ImageRgba8(plot));
+
+    let out = super::flatten_alpha_for_ocr(&data, &SecurityLimits::default());
+    let flattened = image::load_from_memory(&out).expect("decode flattened PNG").into_rgb8();
+
+    assert_eq!(
+        flattened.get_pixel(0, 0).0,
+        [255, 255, 255],
+        "the transparent white margin composites onto the white page"
+    );
+    assert_eq!(flattened.get_pixel(1, 0).0, [255, 255, 255], "the white page is kept");
+    assert_eq!(flattened.get_pixel(2, 0).0, [10, 20, 30], "the dark label is kept");
+}
+
+/// A light hidden canvas shows all the ink on white, so the picture is read once. The same picture with
+/// hidden black is read on white and black too.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+#[test]
+fn a_picture_on_a_light_hidden_canvas_has_no_other_read() {
+    for (hidden, others) in [(255, None), (0, Some([u8::MAX, 0].as_slice()))] {
+        let mut plot = image::RgbaImage::from_pixel(3, 1, image::Rgba([hidden, hidden, hidden, 0]));
+        plot.put_pixel(1, 0, image::Rgba([255, 255, 255, 255]));
+        plot.put_pixel(2, 0, image::Rgba([10, 20, 30, 255]));
+        let data = flatten_alpha_for_ocr_png(&image::DynamicImage::ImageRgba8(plot));
+
+        let (_, picture) = super::picture_for_ocr(&data, &SecurityLimits::default());
+
+        assert_eq!(
+            picture.map(|picture| picture.other_backgrounds),
+            others,
+            "hidden {hidden}"
+        );
+    }
+}
+
+/// Issue #4716 with a transparent white canvas: light-only multicolour ink is still the picture's
+/// ink, not a white page background. Only a mixed dark-and-light picture may use the hidden light
+/// canvas to pick white; light-only ink composites onto black so it stays visible to OCR.
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+#[test]
+fn flatten_alpha_for_ocr_composites_light_only_ink_on_a_transparent_white_canvas_onto_black() {
+    let mut content = image::RgbaImage::from_pixel(3, 1, image::Rgba([255, 255, 255, 0]));
+    content.put_pixel(0, 0, image::Rgba([250, 250, 250, 255]));
+    content.put_pixel(1, 0, image::Rgba([200, 220, 240, 255]));
+    let data = flatten_alpha_for_ocr_png(&image::DynamicImage::ImageRgba8(content));
+
+    let out = super::flatten_alpha_for_ocr(&data, &SecurityLimits::default());
+    let flattened = image::load_from_memory(&out).expect("decode flattened PNG").into_rgb8();
+
+    assert_eq!(
+        flattened.get_pixel(0, 0).0,
+        [250, 250, 250],
+        "the first light label is kept"
+    );
+    assert_eq!(
+        flattened.get_pixel(1, 0).0,
+        [200, 220, 240],
+        "the second light label is kept"
+    );
+    assert_eq!(
+        flattened.get_pixel(2, 0).0,
+        [0, 0, 0],
+        "light-only ink puts the transparent white canvas on black"
     );
 }
 
@@ -898,4 +1045,19 @@ fn source_audit_skips_only_modules_that_exist_in_test_builds_alone() {
             "{reported:?} compiles outside tests"
         );
     }
+}
+
+#[test]
+fn a_second_tiff_directory_is_seen() {
+    // Header, then a directory with no entries whose next-directory link is the last four bytes.
+    let single = b"II*\0\x08\0\0\0\0\0\0\0\0\0";
+    let double = b"II*\0\x08\0\0\0\0\0\x0e\0\0\0";
+    assert!(!super::tiff_has_more_frames(single));
+    assert!(super::tiff_has_more_frames(double));
+    assert!(!super::tiff_has_more_frames(b"not a TIFF"));
+
+    let big_single = b"II+\0\x08\0\0\0\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    let big_double = b"II+\0\x08\0\0\0\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x20\0\0\0\0\0\0\0";
+    assert!(!super::tiff_has_more_frames(big_single));
+    assert!(super::tiff_has_more_frames(big_double));
 }

@@ -15,7 +15,6 @@ fn person_schema() -> Value {
 fn citation_inputs(emit_citations: bool, ocr_elements: &[Value]) -> CitationInputs<'_> {
     CitationInputs {
         ocr_elements,
-        element_metadata: &[],
         emit_citations,
         match_threshold: 0.8,
         fused_confidence: 0.95,
@@ -101,7 +100,10 @@ fn object_recovery_merges_original_fields_without_overwriting_the_strict_validat
 
     assert_eq!(recovery.strict.outcome, Outcome::PartialSuccess);
     assert_eq!(recovery.strict.structured_output, valid);
-    assert_eq!(recovery.unvalidated_candidate, Some(invalid));
+    assert_eq!(
+        recovery.unvalidated_candidate,
+        Some(json!({"name": "Alice", "relationship": "parent", "note": "retained"}))
+    );
     assert_eq!(recovery.batches[1].batch_index, 1);
     assert_eq!(recovery.batches[1].errors.len(), 1);
     assert_eq!(

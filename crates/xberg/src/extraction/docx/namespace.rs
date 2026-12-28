@@ -60,6 +60,9 @@ pub(crate) struct Canonicalized<'a> {
 /// so the downstream parser reports or tolerates it as before; `gave_up` flags the case where
 /// that loses content. Nesting depth is not limited here: the body parsers enforce the shared
 /// budget identically whatever the prefix, and the pass is linear in the part size.
+///
+/// `xml` must not start with a byte order mark (`read_package_xml` drops it): the reader skips one
+/// without counting it, so the copied ranges would be off by its length.
 pub(crate) fn canonicalize_prefixes(xml: &str) -> Canonicalized<'_> {
     let Some(scan) = scan_declarations(xml) else {
         return Canonicalized {
@@ -826,18 +829,6 @@ mod tests {
         assert_eq!(
             parse_with_rels([Flavor::Strict; 5], &strict_rels),
             parse([Flavor::Conventional; 5])
-        );
-    }
-
-    #[test]
-    fn strict_drawingml_theme_is_read() {
-        let strict = r#"<a:theme xmlns:a="http://purl.oclc.org/ooxml/drawingml/main" name="T"><a:themeElements><a:clrScheme name="c"><a:dk1><a:srgbClr val="000000"/></a:dk1></a:clrScheme></a:themeElements></a:theme>"#;
-        let theme = crate::extraction::docx::theme::parse_theme_xml(&strict_to_transitional(strict)).unwrap();
-        assert!(theme.color_scheme.is_some());
-        let unconverted = crate::extraction::docx::theme::parse_theme_xml(strict).unwrap();
-        assert!(
-            unconverted.color_scheme.is_none(),
-            "control: strict URI alone must not match"
         );
     }
 

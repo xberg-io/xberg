@@ -386,6 +386,11 @@ where
         {
             end = earlier;
         }
+        if let Some(earlier) = start_of_cut_mark(self.text, start, end)
+            && earlier > self.prev_item_end
+        {
+            end = earlier;
+        }
         let chunk = self.text.get(start..end)?;
         self.chunk_stats.update_max_chunk_size(end - start);
 
@@ -545,18 +550,27 @@ where
         if retry == Retry::SkipSemantic {
             return (None, None);
         }
+        let mut previous_level = None;
         self.chunk_sizer.find_correct_level(
             self.cursor,
             &self.capacity,
             self.semantic_split
                 .levels_in_remaining_text(self.cursor)
                 .filter_map(|level| {
+                    let lower_level = previous_level.replace(level);
                     self.semantic_split
                         .semantic_chunks(self.cursor, remaining_text, level)
                         .next()
-                        .map(|(_, str)| (level, str))
+                        .map(|(_, str)| (level, str, lower_level))
                 })
-                .filter(|&(_, str)| !(retry != Retry::First && is_mark_only(str))),
+                .filter(|&(_, str, _)| !(retry != Retry::First && is_mark_only(str))),
+            |lower_level, section_end| {
+                lower_level
+                    .into_iter()
+                    .flat_map(|level| self.semantic_split.semantic_chunks(self.cursor, remaining_text, level))
+                    .map(|(offset, str)| offset + str.len())
+                    .take_while(move |end| *end <= section_end)
+            },
             self.trim,
         )
     }
@@ -605,10 +619,11 @@ where
             self.cursor,
             &self.capacity,
             FallbackLevel::iter()
-                .filter_map(|level| level.sections(window).next().map(|(_, str)| (level, str)))
-                .filter(|&(level, str)| {
+                .filter_map(|level| level.sections(window).next().map(|(_, str)| (level, str, None)))
+                .filter(|&(level, str, _)| {
                     !(retry != Retry::First && level == FallbackLevel::Sentence && is_mark_only(str))
                 }),
+            |_, _| std::iter::empty(),
             self.trim,
         );
 
@@ -713,6 +728,26 @@ where
 /// as a mark, so typographic bullets and quotes are covered along with ASCII punctuation.
 fn is_mark_only(text: &str) -> bool {
     !text.trim().is_empty() && lacks_content(text)
+}
+
+/// Where the last line of the chunk `start..end` starts, when that line must go to the next chunk: it
+/// holds only the mark of a list item, or the opening mark of a line that goes on after `end` (a heading
+/// or quote marker, a table pipe). The mark belongs with the text that follows it.
+fn start_of_cut_mark(text: &str, start: usize, end: usize) -> Option<usize> {
+    let chunk = text.get(start..end)?.trim_end();
+    let line_start = start + chunk.rfind('\n')? + 1;
+    let mark = text[line_start..start + chunk.len()].trim_start();
+    let number = mark.strip_suffix(['.', ')']).unwrap_or_default();
+    let is_item_mark =
+        matches!(mark, "-" | "*" | "+") || (!number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()));
+    let rest = &text[start + chunk.len()..];
+    let rest_of_line = rest.split('\n').next().unwrap_or_default();
+    let is_cut = if is_item_mark {
+        !lacks_content(rest)
+    } else {
+        !mark.is_empty() && lacks_content(mark) && !lacks_content(rest_of_line)
+    };
+    (is_cut && !lacks_content(&text[start..line_start])).then_some(line_start)
 }
 
 /// How a chunk is rebuilt after the previous attempt produced only marks.

@@ -38,10 +38,8 @@ fn ocr_config(max_pages: Option<usize>) -> ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
             language: vec!["eng".to_string()],
-            tesseract_config: Some(TesseractConfig {
-                use_cache: false,
-                ..Default::default()
-            }),
+            tesseract_config: Some(TesseractConfig::default()),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         }),
         ocr_mode: xberg::OcrMode::Force,
@@ -77,7 +75,7 @@ fn image_extraction_config() -> ExtractionConfig {
 }
 
 fn assert_one_image_per_frame(result: &xberg::types::ExtractedDocument) {
-    let images = result.images.as_ref().expect("images must be returned");
+    let images = &result.images;
     assert_eq!(images.len(), 3, "one image per frame, got {images:#?}");
     assert_eq!(
         images.iter().map(|image| image.page_number).collect::<Vec<_>>(),
@@ -124,7 +122,7 @@ fn assert_one_image_per_frame(result: &xberg::types::ExtractedDocument) {
         "each placeholder must stay on its page: {:?}",
         result.content
     );
-    let pages = result.pages.as_ref().expect("pages must be returned");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 3);
     for (index, page) in pages.iter().enumerate() {
         assert_eq!(page.page_number, index as u32 + 1);
@@ -157,7 +155,7 @@ fn three_frame_tiff_yields_one_page_per_frame_with_that_frames_text() {
     let tiff = multi_page_tiff(3);
     let result = extract_bytes_document_blocking(&tiff, "image/tiff", &ocr_config(None)).expect("OCR must not error");
 
-    let pages = result.pages.as_ref().expect("pages must be returned");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 3, "one page per frame, got {pages:#?}");
     for (index, (page, expected)) in pages.iter().zip(FRAMES.map(|(_, word)| word)).enumerate() {
         assert_eq!(page.page_number, index as u32 + 1);
@@ -210,7 +208,7 @@ fn tiff_at_the_max_pages_cap_keeps_every_frame() {
     let tiff = multi_page_tiff(3);
     let result =
         extract_bytes_document_blocking(&tiff, "image/tiff", &ocr_config(Some(3))).expect("OCR must not error");
-    assert_eq!(result.pages.as_ref().map(Vec::len), Some(3));
+    assert_eq!(result.pages.len(), 3);
 }
 
 #[test]
@@ -271,7 +269,7 @@ fn a_directory_link_past_the_end_of_the_file_keeps_the_frames_read_and_warns() {
     tiff[link..link + 4].copy_from_slice(&past_end);
 
     let result = extract_bytes_document_blocking(&tiff, "image/tiff", &ocr_config(None)).expect("OCR must not error");
-    let pages = result.pages.as_ref().expect("pages");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 2, "the two readable frames are kept");
     assert!(pages[0].content.to_ascii_uppercase().contains("HELLO"));
     assert!(pages[1].content.contains("1172"));
@@ -297,12 +295,12 @@ fn a_frame_that_cannot_be_decoded_is_reported_and_the_other_frames_are_still_rea
     tiff[compression + 8..compression + 10].copy_from_slice(&9999u16.to_le_bytes());
 
     let result = extract_bytes_document_blocking(&tiff, "image/tiff", &ocr_config(None)).expect("OCR must not error");
-    let pages = result.pages.as_ref().expect("pages");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 3);
     assert!(pages[0].content.to_ascii_uppercase().contains("HELLO"));
     assert!(pages[1].content.is_empty(), "the undecodable frame is a blank page");
     assert!(pages[2].content.to_ascii_uppercase().contains("ESPRESSO"));
-    let failures = result.ocr_page_failures.as_ref().expect("failure recorded");
+    let failures = result.ocr_page_failures.as_slice();
     assert_eq!(failures.iter().map(|failure| failure.page).collect::<Vec<_>>(), vec![2]);
 }
 
@@ -312,7 +310,7 @@ fn markdown_output_keeps_each_frames_text_on_its_own_page() {
     let mut config = ocr_config(None);
     config.output_format = xberg::core::config::OutputFormat::Markdown;
     let result = extract_bytes_document_blocking(&tiff, "image/tiff", &config).expect("OCR must not error");
-    let pages = result.pages.as_ref().expect("pages");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 3);
     for (page, word) in pages.iter().zip(FRAMES.map(|(_, word)| word)) {
         assert!(page.content.to_ascii_uppercase().contains(word), "{:?}", page.content);
@@ -332,7 +330,7 @@ fn chunks_report_the_frame_pages_they_span() {
         ..Default::default()
     });
     let result = extract_bytes_document_blocking(&tiff, "image/tiff", &config).expect("OCR must not error");
-    let chunks = result.chunks.as_ref().expect("chunks");
+    let chunks = result.chunks.as_slice();
     let hello = chunks
         .iter()
         .find(|chunk| chunk.content.to_ascii_uppercase().contains("HELLO"))
@@ -357,11 +355,11 @@ fn an_undecodable_first_frame_does_not_fail_the_frames_after_it() {
     tiff[compression + 8..compression + 10].copy_from_slice(&9999u16.to_le_bytes());
 
     let result = extract_bytes_document_blocking(&tiff, "image/tiff", &ocr_config(None)).expect("OCR must not error");
-    let pages = result.pages.as_ref().expect("pages");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 3);
     assert!(pages[0].content.is_empty());
     assert!(pages[1].content.contains("1172"));
     assert!(pages[2].content.to_ascii_uppercase().contains("ESPRESSO"));
-    let failures = result.ocr_page_failures.as_ref().expect("failure recorded");
+    let failures = result.ocr_page_failures.as_slice();
     assert_eq!(failures.iter().map(|failure| failure.page).collect::<Vec<_>>(), vec![1]);
 }

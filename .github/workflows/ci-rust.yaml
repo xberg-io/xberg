@@ -24,7 +24,7 @@ on:
       - "mise-tasks/nli/**"
       - "tools/benchmark-harness/nli_qualification/**"
       - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the publish-crates step. ~keep
+      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
       - ".github/workflows/publish.yaml"
       - "scripts/ci/install-system-deps/**"
       - ".github/actions/install-system-deps/**"
@@ -34,11 +34,14 @@ on:
       # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
       # pin bump changes what this workflow actually verifies. ~keep
       - "test_documents"
+  schedule:
+    - cron: "43 1 * * *"
   workflow_dispatch:
 
 concurrency:
   group: ci-rust-${{ github.ref }}
-  cancel-in-progress: true
+  # A push or a scheduled run never cancels a running one; only a manual dispatch does. ~keep
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -139,7 +142,7 @@ jobs:
         shell: bash
 
       - name: Clippy full ORT surface (layout + OCR + ML)
-        run: mise run rust:lint:features full,classification-onnx,captioning-onnx
+        run: mise run rust:lint:features full,api-compat,classification-onnx,captioning-onnx
         shell: bash
 
       - name: Clippy no-ORT tract engine
@@ -242,6 +245,11 @@ jobs:
       # compile break in minutes instead of via the ~20-minute Docker build (#325).
       - name: Check xberg-cli --features all
         run: cargo check --locked -p xberg-cli --features all
+        shell: bash
+
+      # The Core and Full images add this feature to `all`. ~keep
+      - name: Check xberg-cli --features all,url-ingestion-browser
+        run: cargo check --locked -p xberg-cli --features all,url-ingestion-browser
         shell: bash
 
       # #762: the per-feature xberg-cli clippy legs used to live here as the LAST step of
@@ -412,6 +420,9 @@ jobs:
           XBERG_TEST_PHASES: ${{ matrix.phases }}
           XBERG_TEST_SHARD: ${{ matrix.shard }}
           XBERG_REQUIRE_TEST_FIXTURES: "1"
+          # ~keep Not XBERG_REQUIRE_MODELS: tests read that one as "the orientation and candle models are
+          # provisioned", which this job does not do.
+          XBERG_REQUIRE_TESSDATA: "1"
           # ~keep Optimize macOS tests to shrink __eh_frame below the compact-unwind table's 16 MB offset limit.
           CARGO_PROFILE_TEST_OPT_LEVEL: "${{ runner.os == 'macOS' && '1' || '0' }}"
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH || '' }}
@@ -434,9 +445,9 @@ jobs:
       - name: Run doctests
         if: matrix.doctests
         run: |
-          features=full,formula-recognition,classification-onnx,bundle-tessdata-eng
+          features=full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
           if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "aarch64" ]; then
-            features=full-no-candle,formula-recognition,classification-onnx,bundle-tessdata-eng
+            features=full-no-candle,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
           fi
           echo "xberg doctest features: ${features}"
 
@@ -726,48 +737,57 @@ jobs:
         with: { models: doc-ori, cache-key-suffix: document-orientation-onnx }
       - uses: ./.github/actions/qualify-ocr-orientation
 
+  # The legs of `narrow-feature-legs`, read from the file that `mise run rust:check:feature-matrix` runs. ~keep
+  feature-matrix:
+    name: Feature matrix
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.read.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the feature matrix
+        id: read
+        run: |
+          set -euo pipefail
+          matrix="$(bash mise-tasks/rust/check/feature-matrix.sh --json)"
+          echo "matrix=${matrix}" >>"$GITHUB_OUTPUT"
+        shell: bash
+
   # Isolated feature closures catch cfg dependencies hidden by `full` (#741).
   # `no-ort-target` and `formats-no-heic` cover the PDF closure used by shipping
   # mobile, desktop and Swift configurations. Independent matrix legs with
   # `fail-fast: false` expose every broken closure even when another leg fails.
   #
-  # Only the Sceptre ORT leg provisions ONNX Runtime; the other feature sets need
-  # no ORT or Tesseract setup. The email leg lints test targets
-  # without Tokio so fixture constants gated wider than their callers fail CI (#2281).
-  # XML and HWPX each lint the library alone so helpers only called by other features
-  # fail as dead code rather than passing cargo check with warnings (#2243). ~keep
+  # The feature sets, and what each leg provisions, are in scripts/ci/rust/feature-matrix.txt.
+  # The email leg lints test targets without Tokio so fixture constants gated wider than their
+  # callers fail CI (#2281). XML and HWPX each lint the library alone so helpers only called by
+  # other features fail as dead code rather than passing cargo check with warnings (#2243). ~keep
   narrow-feature-legs:
     name: Narrow feature leg (${{ matrix.name }})
+    needs: feature-matrix
     if: >-
       ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: pdf
-            features: pdf
-          - name: pdf-ocr-pipeline
-            features: pdf,ocr-pipeline
-          - name: pdf-ocr-pipeline-tokio
-            features: pdf,ocr-pipeline,tokio-runtime
-          - name: sceptre-ocr-ort
-            features: sceptre-ocr-ort
-          - name: no-ort-target
-            features: no-ort-target
-          - name: formats-no-heic
-            features: formats-no-heic
-          - name: email
-            features: email
-          - name: xml
-            features: xml
-          - name: hwpx
-            features: hwpx
+      matrix: ${{ fromJSON(needs.feature-matrix.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+
+      # The `full`, `server` and `mobile` sets link every native dependency, too large for the stock disk. ~keep
+      - name: Free disk space
+        if: matrix.system_deps
+        uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
 
       - name: Setup Rust
         uses: xberg-io/actions/setup-rust@v1
@@ -775,32 +795,105 @@ jobs:
           cache-key-prefix: rust-feature-leg-${{ matrix.name }}
           use-sccache: "true"
 
-      - name: Setup ONNX Runtime for standalone Sceptre ORT
-        if: matrix.name == 'sceptre-ocr-ort'
+      - name: Install system dependencies
+        if: matrix.system_deps
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        if: matrix.ort
         uses: ./.github/actions/setup-onnx-runtime
         with:
           dest-dir: crates/xberg-ffi
 
+      - name: Setup Tesseract cache
+        if: matrix.system_deps
+        uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: feature-leg-${{ matrix.name }}
+
       - name: cargo clippy -p xberg --no-default-features --features ${{ matrix.features }} --all-targets
-        if: matrix.name != 'email' && matrix.name != 'xml' && matrix.name != 'hwpx'
+        if: matrix.mode == 'all'
         run: cargo clippy --locked -p xberg --no-default-features --features "${{ matrix.features }}" --all-targets -- -D warnings
         shell: bash
 
-      - name: Install mise
-        if: matrix.name == 'email' || matrix.name == 'xml' || matrix.name == 'hwpx'
-        uses: xberg-io/actions/setup-mise@v1
+      - name: cargo clippy -p xberg --no-default-features --features ${{ matrix.features }} --lib
+        if: matrix.mode == 'lib'
+        run: cargo clippy --locked -p xberg --no-default-features --features "${{ matrix.features }}" --lib -- -D warnings
+        shell: bash
+
+  # Tests that no broad test cell runs; see scripts/ci/rust/run-feature-test-leg.sh. ~keep
+  feature-test-legs:
+    name: Feature test leg (${{ matrix.name }})
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mcp-http, system_deps: false, ort: false }
+          - { name: plan-regions, system_deps: false, ort: false }
+          - { name: ocr-wasm, system_deps: true, ort: false }
+          - { name: tract-parity, system_deps: true, ort: true }
+          - { name: no-tokio, system_deps: false, ort: false }
+          - { name: no-optional, system_deps: false, ort: false }
+          - { name: captioning-onnx, system_deps: false, ort: true }
+          - { name: ner-candle, system_deps: false, ort: false }
+          - { name: prometheus, system_deps: false, ort: false }
+          - { name: no-paddle-pdf, system_deps: true, ort: false }
+          - { name: installed-tessdata, system_deps: true, ort: false }
+          - { name: cli, system_deps: true, ort: true }
+    steps:
+      - uses: actions/checkout@v7
         with:
-          install: "false"
+          submodules: recursive
 
-      - name: Clippy email without Tokio
-        if: matrix.name == 'email'
-        run: mise run rust:lint:email
+      # The CLI builds with its default features, which pull every backend. ~keep
+      - name: Free disk space
+        if: matrix.name == 'cli'
+        uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+
+      # The library test harness embeds fixtures with include_bytes!, so every leg needs the corpus. ~keep
+      - name: Fetch test_documents fixtures
+        uses: xberg-io/actions/fetch-test-documents@v1
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-feature-test-${{ matrix.name }}
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        if: matrix.system_deps
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        if: matrix.ort
+        uses: ./.github/actions/setup-onnx-runtime
+
+      - name: Setup Tesseract cache
+        if: matrix.system_deps
+        uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: feature-test-${{ matrix.name }}
+
+      - name: Install the Khmer and German OCR models
+        if: matrix.name == 'installed-tessdata'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr-khm tesseract-ocr-deu
         shell: bash
 
-      - name: Clippy standalone library feature
-        if: matrix.name == 'xml' || matrix.name == 'hwpx'
-        run: mise run rust:lint:feature "${{ matrix.features }}"
+      - name: Run the ${{ matrix.name }} tests
+        run: bash scripts/ci/rust/run-feature-test-leg.sh "${{ matrix.name }}"
         shell: bash
+        env:
+          XBERG_REQUIRE_TEST_FIXTURES: "1"
 
   # GH#2085: chunking cost must stay linear in document size. The `chunking_pipeline` tests
   # include a ratio-based scaling guard that is only meaningful with optimizations on, and the
@@ -839,7 +932,7 @@ jobs:
   # standalone at default features, where Cargo 1.100's `unused_dependencies` lint fired on
   # dependencies only optional features use, and `build.warnings = deny` failed it. Workspace
   # builds unify features across members and never see that, so this leg packages and verifies
-  # the publish-crates list the same way, before a tag does. ~keep
+  # the PUBLISH_CRATES list the same way, before a tag does. ~keep
   crate-packages:
     name: Crate package verification
     if: >-
@@ -917,10 +1010,10 @@ jobs:
   # links Tesseract. Every other leg (`pdf-heuristic`, `core-cli`, `candle-ocr`,
   # `liter-llm`) is native-dependency-free, so their setup steps are skipped by matrix flag
   # instead of paying the ORT/Tesseract download on every leg -- that is the cost this job
-  # trades for correctness: 7 separate runners (with 2 of them provisioning ORT and/or
+  # trades for correctness: 8 separate runners (with 2 of them provisioning ORT and/or
   # Tesseract) instead of 1 shared, but silently-never-executed, step.
   #
-  # `feature_profile_tests` (pdf-heuristic, pdf-ocr, core-cli) is pure `clap` command
+  # `feature_profile_tests` (pdf-heuristic, pdf-ocr, core-cli, formats-core-cli-html) is pure `clap` command
   # introspection with no include_bytes! fixtures, so no test_documents fetch is needed.
   xberg-cli-feature-legs:
     name: xberg-cli feature leg (${{ matrix.name }})
@@ -949,6 +1042,14 @@ jobs:
             run_tests: true
           - name: core-cli
             features: core-cli
+            needs_ort: false
+            needs_tesseract: false
+            run_tests: true
+          # No-OCR CLI leg for the forced-OCR rejection regression (#4880): builds the binary
+          # without any xberg OCR feature and runs the integration test that asserts it rejects
+          # forced OCR.
+          - name: formats-core-cli-html
+            features: formats,core-cli,html
             needs_ort: false
             needs_tesseract: false
             run_tests: true
@@ -992,11 +1093,11 @@ jobs:
         with:
           label: xberg-cli-${{ matrix.name }}
 
-      - name: cargo clippy -p xberg-cli --features ${{ matrix.name }}
+      - name: cargo clippy -p xberg-cli --features ${{ matrix.features }}
         run: cargo clippy --locked -p xberg-cli --no-default-features --features "${{ matrix.features }}" -- -D warnings
         shell: bash
 
-      - name: cargo test -p xberg-cli feature_profile_tests --features ${{ matrix.name }}
+      - name: cargo test -p xberg-cli feature_profile_tests --features ${{ matrix.features }}
         if: matrix.run_tests
         run: |
           set -euo pipefail
@@ -1004,6 +1105,18 @@ jobs:
             feature_profile_tests 2>&1 | tee /tmp/feature-profile-tests-${{ matrix.name }}.log
           if ! grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/feature-profile-tests-${{ matrix.name }}.log; then
             echo "::error::feature_profile_tests matched 0 tests for the ${{ matrix.name }} feature leg -- clap command-introspection coverage for this leg silently dropped to zero" >&2
+            exit 1
+          fi
+        shell: bash
+
+      - name: cargo test -p xberg-cli issue_4880_force_ocr_without_ocr --features ${{ matrix.features }}
+        if: matrix.name == 'formats-core-cli-html'
+        run: |
+          set -euo pipefail
+          cargo test --locked -p xberg-cli --no-default-features --features "${{ matrix.features }}" \
+            --test issue_4880_force_ocr_without_ocr 2>&1 | tee /tmp/issue-4880-${{ matrix.name }}.log
+          if ! grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/issue-4880-${{ matrix.name }}.log; then
+            echo "::error::issue_4880_force_ocr_without_ocr matched 0 tests for the ${{ matrix.name }} feature leg" >&2
             exit 1
           fi
         shell: bash
@@ -1048,20 +1161,11 @@ jobs:
   # provisions a real pdfium runtime via the existing `download-pdfium` composite action
   # before running the concurrent and pre-cancelled extraction tests.
   #
-  # Version pin: 7678, the release the checked-in bindings were generated against
-  # (crates/xberg-pdfium-render/src/lib.rs includes bindgen/pdfium_7678.rs, the only binding set
-  # in the tree). Every other pdfium version pin in the repo now agrees -- the three install
-  # scripts and the four Dockerfiles -- so this job no longer diverges from the script default
-  # (GH#1882; it read 7881 until then, against 7678 bindings).
-  #
-  # Every `FPDF_*` symbol resolves via `dlopen` at run time, not at compile time, so a mismatch
-  # is never a build error. `DynamicPdfiumBindings::new` probes all 446 required symbols before
-  # constructing anything, so a MISSING symbol does fail cleanly as
-  # `XbergError::MissingDependency` -- an earlier version of this comment claimed such a mismatch
-  # "can crash the test process", which the probe disproves. The case that genuinely goes
-  # undetected is a symbol that is still exported but whose signature or struct layout changed:
-  # nothing validates arity or layout (build.rs sets layout_tests(false)), so that is silent UB.
-  # Keeping binary and bindings on one version is what avoids it.
+  # The runtime is the pinned build in scripts/pdfium-version; `mise run pdfium:check` matches it
+  # against the `pdfium-render` binding set Cargo.toml selects. Every `FPDF_*` symbol resolves via `dlopen` at run time, so a
+  # mismatch is never a build error: a missing symbol fails the bind as
+  # `XbergError::MissingDependency`, while a symbol whose signature or struct layout changed is
+  # silent UB. Checking the binding set against the pinned build is what avoids it.
   #
   # `stage-pdfium-runtime` (the second existing composite action) copies the runtime library
   # into a binding crate/package directory for build-time linking or co-located dlopen (e.g.
@@ -1095,17 +1199,17 @@ jobs:
           cache-key-prefix: rust-pdfium-engine
           use-sccache: "true"
 
-      - name: Download Pdfium runtime (pinned to the checked-in bindings' release)
+      - name: Download Pdfium runtime (pinned by scripts/pdfium-version)
         uses: ./.github/actions/download-pdfium
-        with:
-          pdfium-version: "7678"
 
       - name: Run Pdfium engine tests (real library required)
         run: |
           set -euo pipefail
           for test_name in \
             extractors::pdf::tests::pdfium_engine_serializes_concurrent_extractions_when_the_library_is_available \
-            extractors::pdf::pdfium_engine::tests::should_stop_pdfium_extraction_before_opening_the_document_when_cancelled; do
+            extractors::pdf::pdfium_engine::tests::should_stop_pdfium_extraction_before_opening_the_document_when_cancelled \
+            extractors::pdf::pdfium_engine::whole_page_tests::should_keep_supplementary_plane_characters_in_whole_page_text \
+            extractors::pdf::pdfium_engine::whole_page_tests::should_keep_unembedded_cjk_text_without_a_host_cjk_font; do
             cargo test --locked -p xberg --features "pdf,pdf-pdfium" --lib \
               -- --exact "$test_name" --nocapture 2>&1 | tee /tmp/pdfium-engine-test.log
             if ! grep -qE '^test result: ok\. 1 passed; 0 failed; 0 ignored;' /tmp/pdfium-engine-test.log; then
@@ -1122,25 +1226,6 @@ jobs:
           # Turns the test's soft-skip-on-absence into a hard failure (see mod.rs:4008-4050): both
           # the unreadable-fixture path and the bind-failure path assert `!require_pdfium`.
           XBERG_REQUIRE_PDFIUM: "1"
-
-      # The fork binds pdfium through one process-global cell, so its tests run on one thread.
-      # Fixtures are test_documents/vendored/pdfium-render. The test count is asserted: a filter
-      # or feature typo would otherwise pass with zero tests. ~keep
-      - name: Run xberg-pdfium-render tests (real library required)
-        run: |
-          set -euo pipefail
-          cargo test --locked -p xberg-pdfium-render 2>&1 | tee /tmp/pdfium-render-test.log
-          passed=$(grep -E '^test result: ok\. [0-9]+ passed' /tmp/pdfium-render-test.log | head -1 | sed -E 's/^test result: ok\. ([0-9]+) passed.*/\1/')
-          if [ -z "${passed}" ] || [ "${passed}" -lt 50 ]; then
-            echo "::error::Expected at least 50 passing xberg-pdfium-render tests, saw '${passed:-none}'" >&2
-            exit 1
-          fi
-        shell: bash
-        env:
-          RUST_TEST_THREADS: "1"
-          LD_LIBRARY_PATH: ${{ env.XBERG_PDFIUM_PREBUILT }}/lib
-          DYLD_LIBRARY_PATH: ${{ env.XBERG_PDFIUM_PREBUILT }}/lib
-          DYLD_FALLBACK_LIBRARY_PATH: ${{ env.XBERG_PDFIUM_PREBUILT }}/lib
 
   # No libpdfium here: type-checks the pdfium engine and proves a build without it still refuses
   # PdfBackend::Pdfium with the actionable validation error instead of falling back to native. ~keep
@@ -1207,6 +1292,10 @@ jobs:
           show-initial: "false"
           show-final: "true"
 
+      # The library test harness embeds fixtures with include_bytes!. ~keep
+      - name: Fetch test_documents fixtures
+        uses: xberg-io/actions/fetch-test-documents@v1
+
       - name: Setup Rust
         uses: xberg-io/actions/setup-rust@v1
         with:
@@ -1264,6 +1353,30 @@ jobs:
           # raise the watchdog for CI only (still bounded well under the 45-min job timeout). ~keep
           XBERG_MODEL_DOWNLOAD_TIMEOUT_SECS: "900"
 
+      - name: Run the tests the unit legs skip
+        run: |
+          for attempt in 1 2 3; do
+            if [ $attempt -gt 1 ]; then
+              backoff=$((15 * 3 ** (attempt - 2)))
+              echo "::warning::skipped-test run failed; retry attempt $attempt/3 after ${backoff}s backoff..."
+              sleep $backoff
+            fi
+
+            if bash scripts/ci/rust/run-live-hf-skipped-tests.sh; then
+              exit 0
+            fi
+          done
+
+          echo "::error::the tests the unit legs skip failed after 3 attempts"
+          exit 1
+        shell: bash
+        env:
+          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH || '' }}
+          DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
+          DYLD_FALLBACK_LIBRARY_PATH: ${{ env.DYLD_FALLBACK_LIBRARY_PATH || '' }}
+          RUST_LOG: warn
+          XBERG_MODEL_DOWNLOAD_TIMEOUT_SECS: "900"
+
       - name: Run tract/ORT parity tests
         run: |
           # The tract backend's whole point is bit-close parity with ONNX Runtime. These tests
@@ -1274,7 +1387,7 @@ jobs:
           # var and weights, it self-skips). The `tract` feature is only compiled here — the
           # main unit-test job builds `full`, which does not include it — so this is the sole
           # CI enforcement of the branch's core correctness claim. Same 3-attempt retry as above.
-          # inference::ort_optimized runs here too: its saved-graph bit-identity test needs the
+          # inference::ort::optimized runs here too: its saved-graph bit-identity test needs the
           # same layout models and the same hard failure when they are missing (ADR 0018).
           for attempt in 1 2 3; do
             if [ $attempt -gt 1 ]; then
@@ -1287,14 +1400,14 @@ jobs:
               -p xberg \
               --features "layout-detection,auto-rotate,tract" \
               --lib \
-              -- inference::tract_backend inference::ort_optimized --nocapture 2>&1 | tee "/tmp/tract-backend-attempt-${attempt}.log" \
+              -- inference::tract inference::ort::optimized --nocapture 2>&1 | tee "/tmp/tract-backend-attempt-${attempt}.log" \
               && grep -qE '^test result: ok\. [1-9][0-9]* passed' "/tmp/tract-backend-attempt-${attempt}.log" \
-              && grep -qxF 'test inference::ort_optimized::tests::saved_layout_graphs_reproduce_online_outputs_bit_for_bit ... ok' "/tmp/tract-backend-attempt-${attempt}.log"; then
+              && grep -qxF 'test inference::ort::optimized::tests::saved_layout_graphs_reproduce_online_outputs_bit_for_bit ... ok' "/tmp/tract-backend-attempt-${attempt}.log"; then
               exit 0
             fi
           done
 
-          echo "::error::tract parity tests failed, matched 0 tests, or did not run the saved-graph bit-identity test after 3 attempts -- inference::tract_backend is the sole tract/ORT parity enforcement in CI, and XBERG_REQUIRE_TRACT_PARITY only guards against missing models, not a zero-match filter"
+          echo "::error::tract parity tests failed, matched 0 tests, or did not run the saved-graph bit-identity test after 3 attempts -- inference::tract is the sole tract/ORT parity enforcement in CI, and XBERG_REQUIRE_TRACT_PARITY only guards against missing models, not a zero-match filter"
           exit 1
         shell: bash
         env:

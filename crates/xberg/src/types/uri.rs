@@ -29,6 +29,7 @@ pub struct ExtractedUri {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum UriKind {
     /// A clickable hyperlink (web URL, file link).
     Hyperlink,

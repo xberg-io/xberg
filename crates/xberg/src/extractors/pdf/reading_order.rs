@@ -148,6 +148,20 @@ fn reading_order_cmp(a: &OrderBlock, b: &OrderBlock) -> std::cmp::Ordering {
     }
 }
 
+/// Stable insertion sort of block indices.
+///
+/// [`reading_order_cmp`] is not transitive, so `slice::sort_by` may panic on it.
+#[cfg(feature = "layout-detection")]
+fn insertion_sort_by(indices: &mut [usize], compare: impl Fn(usize, usize) -> std::cmp::Ordering) {
+    for end in 1..indices.len() {
+        let mut position = end;
+        while position > 0 && compare(indices[position], indices[position - 1]).is_lt() {
+            indices.swap(position, position - 1);
+            position -= 1;
+        }
+    }
+}
+
 /// Is there a block strictly between `i` and `j` that horizontally overlaps
 /// either, interrupting the `i → j` reading-order edge?
 ///
@@ -164,6 +178,52 @@ fn has_sequence_interruption(blocks: &[OrderBlock], i: usize, j: usize) -> bool 
             && bi.is_strictly_above(bw)
             && bw.is_strictly_above(bj)
     })
+}
+
+/// Whether `upper` must be read before `lower` although they share no column:
+/// a block between them spans both, so they sit in successive bands of the page.
+///
+/// Port of docling `_is_separated_above`.
+#[cfg(feature = "layout-detection")]
+fn is_separated_above(blocks: &[OrderBlock], upper: usize, lower: usize) -> bool {
+    let top = &blocks[upper];
+    let bottom = &blocks[lower];
+    !top.overlaps_horizontally(bottom)
+        && top.is_strictly_above(bottom)
+        && blocks.iter().enumerate().any(|(w, bw)| {
+            w != upper
+                && w != lower
+                && top.is_strictly_above(bw)
+                && bw.is_strictly_above(bottom)
+                && bw.overlaps_horizontally(top)
+                && bw.overlaps_horizontally(bottom)
+        })
+}
+
+/// Make `heads`, already sorted, honour every [`is_separated_above`] pair.
+///
+/// The sort compares only neighbors and its comparator is intransitive, so a head can end up before one that must be
+/// read first. Each such predecessor moves in front of it; an already consistent list is unchanged. ~keep
+#[cfg(feature = "layout-detection")]
+fn hoist_separated_heads(blocks: &[OrderBlock], mut pending: Vec<usize>) -> Vec<usize> {
+    let mut ordered = Vec::with_capacity(pending.len());
+    while let Some(&first) = pending.first() {
+        let mut next = first;
+        // The bound stops a cycle that degenerate, near-zero-height blocks could form. ~keep
+        for _ in 0..pending.len() {
+            let upper = pending
+                .iter()
+                .copied()
+                .find(|&other| other != next && is_separated_above(blocks, other, next));
+            match upper {
+                Some(upper) => next = upper,
+                None => break,
+            }
+        }
+        pending.retain(|&head| head != next);
+        ordered.push(next);
+    }
+    ordered
 }
 
 /// Build the up/down predecessor maps over `blocks`.
@@ -255,11 +315,18 @@ fn walk_to_unvisited_root(start: usize, up: &[Vec<usize>], visited: &[bool]) -> 
     }
 }
 
-/// Emit `start`'s successor subtree in reading order.
+/// Emit `start`'s successor subtree in reading order. A root that `waits` is left for a later head.
 ///
 /// Port of docling `_depth_first_search_downwards` (iterative, explicit stack).
 #[cfg(feature = "layout-detection")]
-fn emit_downwards(start: usize, order: &mut Vec<usize>, visited: &mut [bool], up: &[Vec<usize>], dn: &[Vec<usize>]) {
+fn emit_downwards(
+    start: usize,
+    order: &mut Vec<usize>,
+    visited: &mut [bool],
+    up: &[Vec<usize>],
+    dn: &[Vec<usize>],
+    waits: impl Fn(usize, &[bool]) -> bool,
+) {
     let mut stack: Vec<(usize, usize)> = vec![(start, 0)];
     while let Some(&(node, offset)) = stack.last() {
         let mut next = offset;
@@ -267,7 +334,7 @@ fn emit_downwards(start: usize, order: &mut Vec<usize>, visited: &mut [bool], up
         while next < dn[node].len() {
             let child = dn[node][next];
             let root = walk_to_unvisited_root(child, up, visited);
-            if !visited[root] {
+            if !visited[root] && !waits(root, visited) {
                 order.push(root);
                 visited[root] = true;
                 let top = stack.len() - 1;
@@ -312,7 +379,7 @@ fn is_multi_column(blocks: &[OrderBlock]) -> bool {
 fn order_blocks_by_graph(blocks: &[OrderBlock], page_width_pts: Option<f32>) -> Vec<usize> {
     let n = blocks.len();
     let (raw_up, raw_dn) = build_updown_maps(blocks);
-    let (up, mut dn) = match page_width_pts.filter(|width| width.is_finite() && *width > 0.0) {
+    let (mut up, mut dn) = match page_width_pts.filter(|width| width.is_finite() && *width > 0.0) {
         Some(page_width_pts) => {
             let dilated = dilate_horizontally(blocks, &raw_up, &raw_dn, page_width_pts);
             build_updown_maps(&dilated)
@@ -320,12 +387,30 @@ fn order_blocks_by_graph(blocks: &[OrderBlock], page_width_pts: Option<f32>) -> 
         None => (raw_up, raw_dn),
     };
 
-    for children in dn.iter_mut() {
-        children.sort_by(|&a, &b| reading_order_cmp(&blocks[a], &blocks[b]));
+    // The upward walk takes the first unvisited predecessor, so predecessors
+    // need reading order as much as successors do. ~keep
+    for neighbors in up.iter_mut().chain(dn.iter_mut()) {
+        insertion_sort_by(neighbors, |a, b| reading_order_cmp(&blocks[a], &blocks[b]));
     }
 
     let mut heads: Vec<usize> = (0..n).filter(|&k| up[k].is_empty()).collect();
-    heads.sort_by(|&a, &b| reading_order_cmp(&blocks[a], &blocks[b]));
+    insertion_sort_by(&mut heads, |a, b| {
+        if is_separated_above(blocks, a, b) {
+            std::cmp::Ordering::Less
+        } else if is_separated_above(blocks, b, a) {
+            std::cmp::Ordering::Greater
+        } else {
+            reading_order_cmp(&blocks[a], &blocks[b])
+        }
+    });
+    let heads = hoist_separated_heads(blocks, heads);
+    // A walk can reach a head before the heads loop does; it must not pass a head above it. ~keep
+    let waits = |root: usize, visited: &[bool]| {
+        up[root].is_empty()
+            && heads
+                .iter()
+                .any(|&head| head != root && !visited[head] && is_separated_above(blocks, head, root))
+    };
 
     let mut visited = vec![false; n];
     let mut order = Vec::with_capacity(n);
@@ -333,7 +418,7 @@ fn order_blocks_by_graph(blocks: &[OrderBlock], page_width_pts: Option<f32>) -> 
         if !visited[head] {
             order.push(head);
             visited[head] = true;
-            emit_downwards(head, &mut order, &mut visited, &up, &dn);
+            emit_downwards(head, &mut order, &mut visited, &up, &dn, waits);
         }
     }
     // Safety net: append any block the traversal missed (degenerate geometry /
@@ -1447,6 +1532,7 @@ mod tests {
 
     fn planned_segment(text: &str, x: f32, y: f32, width: f32, height: f32) -> crate::pdf::hierarchy::SegmentData {
         crate::pdf::hierarchy::SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x,
             y,
@@ -1626,6 +1712,91 @@ mod tests {
                 "invalid page width {invalid_width:?} must preserve the legacy graph"
             );
         }
+    }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn graph_order_does_not_panic_on_an_intransitive_layout() {
+        // Every block reaches the common top, so all are heads, and their
+        // staggered bottoms make `reading_order_cmp` cyclic.
+        let mut state = 0u32;
+        let mut next = |modulus: u32| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            ((state >> 16) % modulus) as f32
+        };
+        let blocks: Vec<OrderBlock> = (0..32)
+            .map(|_| {
+                let left = next(500);
+                let width = 10.0 + next(90);
+                order_block(left, next(100), left + width, 200.0)
+            })
+            .collect();
+
+        let mut order = order_blocks_by_graph(&blocks, None);
+
+        order.sort_unstable();
+        assert_eq!(order, (0..blocks.len()).collect::<Vec<_>>());
+    }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn predecessors_are_visited_left_to_right_whatever_the_block_order() {
+        // Three columns, listed right to left, over a full-width footer.
+        let blocks = vec![
+            order_block(410.0, 500.0, 550.0, 700.0),
+            order_block(230.0, 500.0, 370.0, 700.0),
+            order_block(50.0, 500.0, 190.0, 700.0),
+            order_block(50.0, 400.0, 550.0, 450.0),
+        ];
+
+        assert_eq!(order_blocks_by_graph(&blocks, Some(600.0)), [2, 1, 0, 3]);
+    }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn heads_split_by_a_spanning_block_read_top_down() {
+        let blocks = vec![
+            order_block(250.0, 750.0, 350.0, 770.0), // centred title
+            order_block(50.0, 650.0, 550.0, 730.0),  // full-width paragraph
+            order_block(250.0, 600.0, 350.0, 620.0), // centred heading
+            order_block(50.0, 540.0, 150.0, 560.0),  // short left line under it
+            order_block(50.0, 100.0, 290.0, 200.0),
+            order_block(310.0, 100.0, 550.0, 200.0),
+        ];
+
+        assert_eq!(order_blocks_by_graph(&blocks, Some(600.0)), [0, 1, 2, 5, 3, 4]);
+    }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn a_separated_head_is_read_first_even_when_the_sort_never_compares_the_pair() {
+        // The heads sort to [1, 0, 3, 2], although blocks 2 and 3 are both separated above block 1.
+        let blocks = vec![
+            order_block(40.0, 20.0, 90.0, 60.0),
+            order_block(50.0, 50.0, 110.0, 60.0),
+            order_block(110.0, 170.0, 170.0, 220.0),
+            order_block(110.0, 200.0, 210.0, 230.0),
+            order_block(90.0, 140.0, 140.0, 150.0),
+            order_block(110.0, 60.0, 170.0, 90.0),
+        ];
+
+        assert_eq!(order_blocks_by_graph(&blocks, None), [3, 2, 4, 5, 1, 0]);
+    }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn a_walk_does_not_emit_a_head_before_the_head_separated_above_it() {
+        // Block 0 is separated above block 2, and the walk from head 4 reaches block 2 first.
+        let blocks = vec![
+            order_block(0.0, 300.0, 100.0, 320.0),
+            order_block(0.0, 200.0, 200.0, 220.0),
+            order_block(150.0, 100.0, 250.0, 120.0),
+            order_block(0.0, 140.0, 100.0, 160.0),
+            order_block(-400.0, 100.0, -300.0, 120.0),
+            order_block(-400.0, 20.0, 250.0, 40.0),
+        ];
+
+        assert_eq!(order_blocks_by_graph(&blocks, None), [4, 0, 1, 3, 2, 5]);
     }
 
     #[cfg(feature = "layout-detection")]
@@ -2664,6 +2835,7 @@ mod tests {
     fn test_reorder_segments_two_column_independent_of_hint_order() {
         fn seg(text: &str, x: f32, y: f32) -> crate::pdf::hierarchy::SegmentData {
             crate::pdf::hierarchy::SegmentData {
+                vertical_writing: false,
                 text: text.to_string(),
                 x,
                 y,
@@ -2723,6 +2895,7 @@ mod tests {
     fn test_reorder_segments_full_width_heading_breaks_columns() {
         fn seg(text: &str, x: f32, y: f32) -> crate::pdf::hierarchy::SegmentData {
             crate::pdf::hierarchy::SegmentData {
+                vertical_writing: false,
                 text: text.to_string(),
                 x,
                 y,
@@ -2981,6 +3154,7 @@ mod tests {
     fn test_intra_region_segment_ordering_heading_before_subsections() {
         fn seg(text: &str, x: f32, y: f32) -> crate::pdf::hierarchy::SegmentData {
             crate::pdf::hierarchy::SegmentData {
+                vertical_writing: false,
                 text: text.to_string(),
                 x,
                 y,
@@ -3041,6 +3215,7 @@ mod tests {
     fn test_intra_region_subsection_ordering() {
         fn seg(text: &str, x: f32, y: f32) -> crate::pdf::hierarchy::SegmentData {
             crate::pdf::hierarchy::SegmentData {
+                vertical_writing: false,
                 text: text.to_string(),
                 x,
                 y,

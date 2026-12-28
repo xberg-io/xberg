@@ -129,16 +129,16 @@ stub_auto_cargo() {
 stub_mime_cargo() {
 	xberg_stub cargo \
 		'printf "%s\n" "$*" >>"$XBERG_TRACE"' \
-		'expected=11; case "$*" in *core::extractor::bytes*) expected=4; case "$*" in *tower-service*) expected=6 ;; esac ;; esac' \
+		'expected=11; case "$*" in *core::extractor::bytes*) expected=6 ;; esac' \
 		'case " $* " in *" --list "*) for ((i=0;i<${LIST_COUNT:-$expected};i++)); do printf "regression_%s: test\n" "$i"; done ;;' \
 		'*) printf "test result: ok. %s passed; 0 failed; 0 ignored;\n" "${RUN_COUNT:-$expected}" ;; esac'
 }
 
-@test "MIME verification should collect and execute both feature graphs with all 32 regressions" {
+@test "MIME verification should collect and execute both feature graphs with all 34 regressions" {
 	stub_mime_cargo
 	run bash "$REPOSITORY_ROOT/scripts/ci/rust/run-mime-tests.sh"
 	xberg_assert_status 0
-	xberg_assert_output_contains 'configurations expected 2, observed 2; tests expected 32, passed 32'
+	xberg_assert_output_contains 'configurations expected 2, observed 2; tests expected 34, passed 34'
 	[ "$(wc -l <"$XBERG_TRACE" | tr -d '[:space:]')" -eq 8 ]
 	[ "$(grep -c -- '--features tokio-runtime,tower-service' "$XBERG_TRACE")" -eq 4 ]
 	[ "$(grep -c -- '--list' "$XBERG_TRACE")" -eq 4 ]
@@ -149,7 +149,7 @@ stub_mime_cargo() {
 	export LIST_COUNT=0
 	run bash "$REPOSITORY_ROOT/scripts/ci/rust/run-mime-tests.sh"
 	xberg_assert_status 1
-	xberg_assert_output_contains 'expected 4 tests, listed 0'
+	xberg_assert_output_contains 'expected 6 tests, listed 0'
 	[ "$(wc -l <"$XBERG_TRACE" | tr -d '[:space:]')" -eq 1 ]
 }
 
@@ -158,6 +158,22 @@ stub_mime_cargo() {
 	export RUN_COUNT=0
 	run bash "$REPOSITORY_ROOT/scripts/ci/rust/run-mime-tests.sh"
 	xberg_assert_status 1
-	xberg_assert_output_contains 'expected 4 passing tests with none ignored'
+	xberg_assert_output_contains 'expected 6 passing tests with none ignored'
 	[ "$(wc -l <"$XBERG_TRACE" | tr -d '[:space:]')" -eq 2 ]
+}
+
+@test "OCR orientation qualification should name every ignored two-table test" {
+	script="$REPOSITORY_ROOT/scripts/ci/rust/run-ocr-orientation-tests.sh"
+	checked=0
+	for target in ocr_multitable_orientation_2497 ocr_mixed_tables_2497; do
+		while read -r case_name; do
+			grep -qw -- "$case_name" "$script" || {
+				echo "$target::$case_name is not run"
+				return 1
+			}
+			checked=$((checked + 1))
+		done < <(grep -A2 '^#\[ignore' "$REPOSITORY_ROOT/crates/xberg/tests/$target.rs" |
+			sed -n 's/^async fn \([a-z0-9_]*\).*/\1/p')
+	done
+	[ "$checked" -ge 9 ]
 }

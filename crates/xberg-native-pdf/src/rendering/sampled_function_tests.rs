@@ -39,7 +39,7 @@ fn sampled_tint_transform_at_the_dimension_cap_still_evaluates() {
     let bc = vec![0.5_f32; MAX_SAMPLED_FUNCTION_DIMS];
 
     assert_eq!(
-        evaluate_type0_multi(&obj, &dict, &bc),
+        evaluate_type0_multi(&obj, &dict, &bc, &crate::limits::ResourceLimits::default()),
         Some(vec![0.0]),
         "a {MAX_SAMPLED_FUNCTION_DIMS}-dimension tint transform is legal and must still evaluate"
     );
@@ -55,7 +55,7 @@ fn sampled_tint_transform_past_the_dimension_cap_is_rejected() {
     let bc = vec![0.5_f32; dims];
 
     assert_eq!(
-        evaluate_type0_multi(&obj, &dict, &bc),
+        evaluate_type0_multi(&obj, &dict, &bc, &crate::limits::ResourceLimits::default()),
         None,
         "a {dims}-dimension /Domain must be rejected before the 2^{dims} corner loop"
     );
@@ -71,7 +71,11 @@ fn sampled_function_with_reversed_domain_or_range_is_rejected() {
             key.to_string(),
             Object::Array(vec![Object::Integer(1), Object::Integer(0)]),
         );
-        assert_eq!(evaluate_type0_multi(&obj, &dict, &[0.5]), None, "{key}");
+        assert_eq!(
+            evaluate_type0_multi(&obj, &dict, &[0.5], &crate::limits::ResourceLimits::default()),
+            None,
+            "{key}"
+        );
     }
 }
 

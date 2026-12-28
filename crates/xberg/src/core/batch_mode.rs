@@ -19,13 +19,7 @@ task_local! {
 /// Check if we're currently in batch processing mode.
 ///
 /// Returns `false` if the task-local is not set (single-file mode).
-#[cfg(any(
-    feature = "office",
-    feature = "excel",
-    feature = "excel-wasm",
-    feature = "iwork",
-    feature = "html"
-))]
+#[cfg(any(feature = "office", feature = "iwork", feature = "html"))]
 pub(crate) fn is_batch_mode() -> bool {
     BATCH_MODE.try_with(|cell| cell.get()).unwrap_or(false)
 }
@@ -41,11 +35,7 @@ where
     BATCH_MODE.scope(Cell::new(true), future).await
 }
 
-#[cfg(all(
-    test,
-    not(target_arch = "wasm32"),
-    any(feature = "office", feature = "excel", feature = "excel-wasm", feature = "iwork")
-))]
+#[cfg(all(test, not(target_arch = "wasm32"), any(feature = "office", feature = "iwork")))]
 mod tests {
     use super::*;
 

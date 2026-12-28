@@ -22,6 +22,7 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -95,35 +96,50 @@ struct Node {
 class DocumentBuilder : public librevenge::RVNGTextInterface {
   public:
     std::vector<Node> nodes;
+    // Past either limit nothing more is recorded. libwpd's walk cannot be stopped from a
+    // callback without throwing through it, so the caller reports `exceeded` afterwards. ~keep
+    size_t maxNodes = (std::numeric_limits<size_t>::max)();
+    size_t maxTextBytes = (std::numeric_limits<size_t>::max)();
+    bool exceeded = false;
+
+    void push(Node node) {
+        const size_t bytes = node.text.size() + node.text2.size();
+        if (exceeded || nodes.size() >= maxNodes || bytes > maxTextBytes - textBytes_) {
+            exceeded = true;
+            return;
+        }
+        textBytes_ += bytes;
+        nodes.push_back(std::move(node));
+    }
 
     void insertText(const RVNGString &s) override {
         // `size()` (bytes) avoids `len()`'s multibyte truncation/NUL-stop. ~keep
         if (s.cstr())
-            nodes.push_back({NodeKind::Text, std::string(s.cstr(), s.size())});
+            push({NodeKind::Text, std::string(s.cstr(), s.size())});
     }
     void insertTab() override {
-        nodes.push_back({NodeKind::Tab});
+        push({NodeKind::Tab});
     }
     void insertSpace() override {
-        nodes.push_back({NodeKind::Space});
+        push({NodeKind::Space});
     }
     void insertLineBreak() override {
-        nodes.push_back({NodeKind::LineBreak});
+        push({NodeKind::LineBreak});
     }
     void closeParagraph() override {
-        nodes.push_back({NodeKind::ParagraphEnd});
+        push({NodeKind::ParagraphEnd});
     }
     void closeListElement() override {
-        nodes.push_back({NodeKind::ListItemEnd});
+        push({NodeKind::ListItemEnd});
     }
     void closeTableCell() override {
-        nodes.push_back({NodeKind::TableCellEnd});
+        push({NodeKind::TableCellEnd});
     }
     void closeTableRow() override {
-        nodes.push_back({NodeKind::TableRowEnd});
+        push({NodeKind::TableRowEnd});
     }
     void closeTable() override {
-        nodes.push_back({NodeKind::TableEnd});
+        push({NodeKind::TableEnd});
     }
 
     void openParagraph(const RVNGPropertyList &props) override {
@@ -133,7 +149,7 @@ class DocumentBuilder : public librevenge::RVNGTextInterface {
             if (level >= 1 && level <= 6) {
                 Node n{NodeKind::Heading};
                 n.level = level;
-                nodes.push_back(n);
+                push(n);
             }
         }
     }
@@ -157,17 +173,17 @@ class DocumentBuilder : public librevenge::RVNGTextInterface {
             flags.subscript = pos.rfind("sub", 0) == 0;
         }
         if (flags.bold)
-            nodes.push_back({NodeKind::BoldStart});
+            push({NodeKind::BoldStart});
         if (flags.italic)
-            nodes.push_back({NodeKind::ItalicStart});
+            push({NodeKind::ItalicStart});
         if (flags.underline)
-            nodes.push_back({NodeKind::UnderlineStart});
+            push({NodeKind::UnderlineStart});
         if (flags.strikethrough)
-            nodes.push_back({NodeKind::StrikethroughStart});
+            push({NodeKind::StrikethroughStart});
         if (flags.superscript)
-            nodes.push_back({NodeKind::SuperscriptStart});
+            push({NodeKind::SuperscriptStart});
         if (flags.subscript)
-            nodes.push_back({NodeKind::SubscriptStart});
+            push({NodeKind::SubscriptStart});
         spanStack_.push_back(flags);
     }
     void closeSpan() override {
@@ -176,17 +192,17 @@ class DocumentBuilder : public librevenge::RVNGTextInterface {
         SpanFlags flags = spanStack_.back();
         spanStack_.pop_back();
         if (flags.subscript)
-            nodes.push_back({NodeKind::SubscriptEnd});
+            push({NodeKind::SubscriptEnd});
         if (flags.superscript)
-            nodes.push_back({NodeKind::SuperscriptEnd});
+            push({NodeKind::SuperscriptEnd});
         if (flags.strikethrough)
-            nodes.push_back({NodeKind::StrikethroughEnd});
+            push({NodeKind::StrikethroughEnd});
         if (flags.underline)
-            nodes.push_back({NodeKind::UnderlineEnd});
+            push({NodeKind::UnderlineEnd});
         if (flags.italic)
-            nodes.push_back({NodeKind::ItalicEnd});
+            push({NodeKind::ItalicEnd});
         if (flags.bold)
-            nodes.push_back({NodeKind::BoldEnd});
+            push({NodeKind::BoldEnd});
     }
 
     void openOrderedListLevel(const RVNGPropertyList &) override {
@@ -216,49 +232,49 @@ class DocumentBuilder : public librevenge::RVNGTextInterface {
             level.counter += 1;
             n.counter = level.counter;
         }
-        nodes.push_back(n);
+        push(n);
     }
 
     // Headers/footers recur every page; bracketing events let a consumer
     // place them wherever, instead of the shim splicing them inline. ~keep
     void openHeader(const RVNGPropertyList &) override {
-        nodes.push_back({NodeKind::HeaderStart});
+        push({NodeKind::HeaderStart});
     }
     void closeHeader() override {
-        nodes.push_back({NodeKind::HeaderEnd});
+        push({NodeKind::HeaderEnd});
     }
     void openFooter(const RVNGPropertyList &) override {
-        nodes.push_back({NodeKind::FooterStart});
+        push({NodeKind::FooterStart});
     }
     void closeFooter() override {
-        nodes.push_back({NodeKind::FooterEnd});
+        push({NodeKind::FooterEnd});
     }
 
     // Footnote/endnote are distinct kinds (not one merged "note" kind) so a
     // consumer can number/label them as two sequences, not one counter. ~keep
     void openFootnote(const RVNGPropertyList &) override {
-        nodes.push_back({NodeKind::NoteStart});
+        push({NodeKind::NoteStart});
     }
     void closeFootnote() override {
-        nodes.push_back({NodeKind::NoteEnd});
+        push({NodeKind::NoteEnd});
     }
     void openEndnote(const RVNGPropertyList &) override {
-        nodes.push_back({NodeKind::EndnoteStart});
+        push({NodeKind::EndnoteStart});
     }
     void closeEndnote() override {
-        nodes.push_back({NodeKind::EndnoteEnd});
+        push({NodeKind::EndnoteEnd});
     }
     void openComment(const RVNGPropertyList &) override {
-        nodes.push_back({NodeKind::AsideStart, "comment"});
+        push({NodeKind::AsideStart, "comment"});
     }
     void closeComment() override {
-        nodes.push_back({NodeKind::AsideEnd});
+        push({NodeKind::AsideEnd});
     }
     void openTextBox(const RVNGPropertyList &) override {
-        nodes.push_back({NodeKind::AsideStart, "box"});
+        push({NodeKind::AsideStart, "box"});
     }
     void closeTextBox() override {
-        nodes.push_back({NodeKind::AsideEnd});
+        push({NodeKind::AsideEnd});
     }
 
     void openLink(const RVNGPropertyList &props) override {
@@ -267,10 +283,10 @@ class DocumentBuilder : public librevenge::RVNGTextInterface {
         // (ptr, size), like insertText: avoids truncating at an embedded NUL. ~keep
         if (href && href->getStr().cstr())
             n.text = std::string(href->getStr().cstr(), href->getStr().size());
-        nodes.push_back(n);
+        push(n);
     }
     void closeLink() override {
-        nodes.push_back({NodeKind::LinkEnd});
+        push({NodeKind::LinkEnd});
     }
 
     void insertField(const RVNGPropertyList &props) override {
@@ -291,7 +307,7 @@ class DocumentBuilder : public librevenge::RVNGTextInterface {
             n.text = fieldType;
         else
             n.text = "field";
-        nodes.push_back(n);
+        push(n);
     }
 
     // libwpd emits "Author" as `meta:initial-creator`; `dc:creator` is
@@ -310,7 +326,7 @@ class DocumentBuilder : public librevenge::RVNGTextInterface {
             n.text = key;
             // (ptr, size): avoids truncating a value with an embedded NUL. ~keep
             n.text2 = std::string(value->getStr().cstr(), value->getStr().size());
-            nodes.push_back(n);
+            push(n);
         }
     }
     void startDocument(const RVNGPropertyList &) override {}
@@ -328,25 +344,25 @@ class DocumentBuilder : public librevenge::RVNGTextInterface {
     // Recorded fully (open events too) so a consumer can lay cells out on a
     // real grid: column, column span, row span, header-row flag. ~keep
     void openTable(const RVNGPropertyList &) override {
-        nodes.push_back({NodeKind::TableStart});
+        push({NodeKind::TableStart});
     }
     void openTableRow(const RVNGPropertyList &props) override {
         const librevenge::RVNGProperty *header = props["librevenge:is-header-row"];
         Node n{NodeKind::TableRowStart};
         n.ordered = header && header->getInt() != 0;
-        nodes.push_back(n);
+        push(n);
     }
     void openTableCell(const RVNGPropertyList &props) override {
         Node n{NodeKind::TableCellStart};
         n.level = getIntOr(props, "librevenge:column", -1);
         n.counter = std::max(1, getIntOr(props, "table:number-columns-spanned", 1));
         n.counter2 = std::max(1, getIntOr(props, "table:number-rows-spanned", 1));
-        nodes.push_back(n);
+        push(n);
     }
     void insertCoveredTableCell(const RVNGPropertyList &props) override {
         Node n{NodeKind::CoveredTableCell};
         n.level = getIntOr(props, "librevenge:column", -1);
-        nodes.push_back(n);
+        push(n);
     }
 
     void openFrame(const RVNGPropertyList &) override {}
@@ -382,6 +398,7 @@ class DocumentBuilder : public librevenge::RVNGTextInterface {
         return p ? p->getInt() : fallback;
     }
 
+    size_t textBytes_ = 0;
     std::vector<SpanFlags> spanStack_;
     std::vector<ListLevel> listStack_;
 };
@@ -659,6 +676,7 @@ enum {
     XBERG_WPD_OUT_OF_MEMORY = 4,
     XBERG_WPD_PANIC = 5,
     XBERG_WPD_ENCRYPTED = 6,
+    XBERG_WPD_LIMIT_EXCEEDED = 7,
 };
 
 namespace {
@@ -703,8 +721,9 @@ int xberg_wpd_is_supported(const unsigned char *data, unsigned long len) {
  * On failure, *out_err may be set to a malloc'd, NUL-terminated diagnostic
  * message (freed the same way) describing the underlying C++ exception; it
  * is left null when no additional detail is available. ~keep */
-int xberg_wpd_extract_document(const unsigned char *data, unsigned long len, char **out_buf,
-                               unsigned long *out_len, char **out_err) {
+int xberg_wpd_extract_document(const unsigned char *data, unsigned long len,
+                               unsigned long max_nodes, unsigned long max_text_bytes,
+                               char **out_buf, unsigned long *out_len, char **out_err) {
     if (!out_buf || !out_len)
         return XBERG_WPD_INVALID_ARGS;
     *out_buf = nullptr;
@@ -723,6 +742,8 @@ int xberg_wpd_extract_document(const unsigned char *data, unsigned long len, cha
             return XBERG_WPD_UNSUPPORTED_FORMAT;
 
         DocumentBuilder builder;
+        builder.maxNodes = max_nodes;
+        builder.maxTextBytes = max_text_bytes;
         libwpd::WPDResult result = libwpd::WPDocument::parse(&input, &builder, nullptr);
         if (result != libwpd::WPD_OK) {
             // Encryption/password failures are distinguished from generic parse
@@ -734,6 +755,9 @@ int xberg_wpd_extract_document(const unsigned char *data, unsigned long len, cha
                 return XBERG_WPD_ENCRYPTED;
             return XBERG_WPD_PARSE_ERROR;
         }
+
+        if (builder.exceeded)
+            return XBERG_WPD_LIMIT_EXCEEDED;
 
         std::string blob = serialize(builder.nodes);
         if (blob.size() > (std::numeric_limits<unsigned long>::max)())

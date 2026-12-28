@@ -9,6 +9,68 @@ use super::*;
 use crate::cache::MutexExt;
 
 impl<'doc> TextExtractor<'doc> {
+    /// Key each form-local font binding used by spans and characters created in
+    /// this form under a name unique to the form, so resolving and merging them
+    /// after the form scope closes does not read another scope's font under the
+    /// same resource alias. ~keep
+    fn key_form_fonts(
+        &mut self,
+        spans_before: usize,
+        chars_before: usize,
+        form_ref: crate::object::ObjectRef,
+        caller_fonts: &crate::document::ExtractorFonts,
+    ) {
+        let mut keys = ahash::AHashMap::<String, String>::new();
+        let mut keyed: Vec<(String, Arc<FontInfo>)> = Vec::new();
+        for alias in self
+            .spans
+            .get(spans_before..)
+            .unwrap_or(&[])
+            .iter()
+            .map(|span| span.font_name.to_string())
+            .chain(
+                self.chars
+                    .get(chars_before..)
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|character| character.font_name.to_string()),
+            )
+        {
+            if alias.starts_with(crate::document::FORM_FONT_KEY_PREFIX) || keys.contains_key(&alias) {
+                continue;
+            }
+            let Some(font) = self.fonts.get(&alias) else {
+                continue;
+            };
+            if caller_fonts
+                .get(&alias)
+                .is_some_and(|caller| std::ptr::eq(Arc::as_ptr(caller), Arc::as_ptr(font)))
+            {
+                continue;
+            }
+            let key = format!(
+                "{}{}:{}:{alias}",
+                crate::document::FORM_FONT_KEY_PREFIX,
+                form_ref.id,
+                form_ref.generation
+            );
+            keyed.push((key.clone(), Arc::clone(font)));
+            keys.insert(alias, key);
+        }
+        for (key, font) in keyed {
+            self.fonts.insert(key, font);
+        }
+        for span in self.spans.get_mut(spans_before..).unwrap_or(&mut []) {
+            if let Some(key) = keys.get(span.font_name.as_str()) {
+                span.font_name = key.as_str().into();
+            }
+        }
+        for character in self.chars.get_mut(chars_before..).unwrap_or(&mut []) {
+            if let Some(key) = keys.get(character.font_name.as_str()) {
+                character.font_name = key.as_str().into();
+            }
+        }
+    }
     /// Resolve XObject name to ObjectRef using cached mapping.
     fn resolve_xobject_ref(&mut self, name: &str) -> Result<Option<ObjectRef>> {
         if let Some(cached) = self.cached_xobject_refs.get(name) {
@@ -203,12 +265,39 @@ impl<'doc> TextExtractor<'doc> {
         area
     }
 
+    /// Charge one walk of a Form to the page's content budget. `false` when it does not fit, which
+    /// is reported once and ends Form walking for the page.
+    fn charge_form_content(&mut self, doc: &crate::document::PdfDocument, len: usize) -> bool {
+        // Keeps the number of walks bounded when the Forms are tiny. ~keep
+        const MIN_FORM_CHARGE: usize = 4_096;
+        let limit = doc.limits().max_form_content_bytes;
+        if limit == 0 {
+            return true;
+        }
+        let cost = len.max(MIN_FORM_CHARGE);
+        if cost <= limit.saturating_sub(self.form_content_bytes) {
+            self.form_content_bytes += cost;
+            return true;
+        }
+        self.form_content_spent = true;
+        let message =
+            format!("Form XObject content limit of {limit} bytes reached; the text of further forms is omitted");
+        crate::diagnostics::diag_warn!(target: LOG_TARGET, "{}", message);
+        doc.push_structured_warning(crate::extractors::warnings::Warning {
+            category: crate::extractors::warnings::WarningCategory::OperatorCapExceeded,
+            page: crate::extractors::warnings::current_page(),
+            message,
+            spec_section: None,
+        });
+        false
+    }
+
     pub(super) fn process_xobject(&mut self, name: &str) -> Result<()> {
-        if self.xobject_depth >= Self::MAX_XOBJECT_DEPTH {
+        if self.xobject_depth >= self.max_form_depth() {
             self.xobject_subtree_depth = None;
             return Ok(());
         }
-        if self.xobject_decode_count >= Self::MAX_XOBJECT_DECODES {
+        if self.form_content_spent {
             self.xobject_subtree_depth = None;
             return Ok(());
         }
@@ -232,7 +321,7 @@ impl<'doc> TextExtractor<'doc> {
         // HashSet without floating-point equality hazards.
         // Infinite-recursion cycles are still prevented because a truly recursive
         // call re-enters with the *same* XObject ref AND the same CTM at that
-        // nesting depth; the depth limiter (MAX_XOBJECT_DEPTH) provides a
+        // nesting depth; the depth limiter (`max_form_depth`) provides a
         // second backstop. ~keep
         let current_ctm = self.state_stack.current().ctm;
         let ctm_key = Self::quantize_ctm(current_ctm);
@@ -291,18 +380,25 @@ impl<'doc> TextExtractor<'doc> {
             self.skip_nonpainting_text || !self.excluded_layers.is_empty() || !self.excluded_inks.is_empty();
         // Cached spans carry no hold identity. A placed scope or a character
         // verdict pass must walk the form to preserve its groups. ~keep
-        let span_cache_open = self.extract_spans && !has_filters && !self.verdict_run && !self.inside_placed_pdf;
+        // Spans drawn under an inherited MCID carry this caller's id and scope. ~keep
+        let span_cache_open = self.extract_spans
+            && !has_filters
+            && !self.verdict_run
+            && !self.inside_placed_pdf
+            && self.current_mcid.is_none();
         if span_cache_open {
+            let max_form_depth = self.max_form_depth();
             let cached_spans = doc
                 .xobject_spans_cache
                 .lock_or_recover()
                 .get(&spans_cache_key)
                 .filter(|cached| {
-                    cached.required_depth <= Self::MAX_XOBJECT_DEPTH - self.xobject_depth
+                    cached.required_depth <= max_form_depth - self.xobject_depth
                         && cached.matches_inherited_fonts(&self.fonts)
                         && cached.matches_descendant_placements(caller_ctm_bits, &self.processed_xobjects)
                 })
                 .map(|cached| {
+                    cached.install_fonts(&mut self.fonts);
                     // A flattened hit must reserve the placements its cold walk would visit,
                     // including descendants whose text was clipped by the parent. ~keep
                     self.processed_xobjects
@@ -369,7 +465,6 @@ impl<'doc> TextExtractor<'doc> {
                     // page has any active fonts; if not, skip. ~keep
                 }
 
-                self.xobject_decode_count += 1;
                 // Share the decoded stream: a document that invokes a heavy Form once per
                 // placement would otherwise deep-copy it on every hit (18.6 MB per call in
                 // the benchmark that motivated this), and the parse only reads it. ~keep
@@ -380,7 +475,7 @@ impl<'doc> TextExtractor<'doc> {
                     match doc.decode_stream_with_encryption(&xobject, xobject_ref) {
                         Ok(data) => doc.share_decoded_form_stream(xobject_ref, data),
                         Err(error) => {
-                            tracing::warn!(target: LOG_TARGET,
+                            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                                 error_code = error.telemetry_code(),
                                 error_offset = ?error.telemetry_offset(),
                                 "failed to decode Form XObject stream; skipping"
@@ -397,6 +492,11 @@ impl<'doc> TextExtractor<'doc> {
                         stream_data.len()
                     );
                     doc.xobject_text_free_cache.lock_or_recover().insert(xobject_ref);
+                    return Ok(());
+                }
+
+                if !self.charge_form_content(doc, stream_data.len()) {
+                    self.xobject_subtree_depth = None;
                     return Ok(());
                 }
 
@@ -435,7 +535,7 @@ impl<'doc> TextExtractor<'doc> {
                     };
 
                     if let Err(error) = doc.load_fonts(&xobj_res, self) {
-                        tracing::warn!(
+                        crate::diagnostics::diag_warn!(
                             target: crate::LOG_TARGET_ROOT,
                             operation = "load_form_fonts",
                             error_code = error.telemetry_code(),
@@ -460,8 +560,11 @@ impl<'doc> TextExtractor<'doc> {
                 // marks `extract_text` correctly dropped. ~keep
                 let chars_before = self.chars.len();
 
-                // Save graphics state (implicit q per ISO 32000-1 §8.10.1) ~keep
-                self.state_stack.save();
+                // Save graphics state (implicit q per ISO 32000-1 §8.10.1). The form's own
+                // `q`, `Q` and marked content must not change its caller's. ~keep
+                let state_frame = self.state_stack.enter_isolated();
+                let marked_depth = self.marked_content_stack.len();
+                let enclosing_marked_floor = std::mem::replace(&mut self.marked_content_floor, marked_depth);
 
                 let state = self.state_stack.current_mut();
                 state.ctm = form_matrix.multiply(&state.ctm);
@@ -480,7 +583,7 @@ impl<'doc> TextExtractor<'doc> {
                 self.mcid_scope_stack
                     .push(crate::structure::McidScope::Form(xobject_ref));
 
-                let has_placed_tag = Self::has_placed_tag(&stream_data);
+                let has_placed_tag = Self::has_placed_tag(&stream_data, self.max_operators(), self.interrupt());
                 let enclosing_hold = self.placed_hold;
                 // The page pre-scan cannot count text behind a Do operator. ~keep
                 let inherits_unheld_placed_scope =
@@ -506,6 +609,13 @@ impl<'doc> TextExtractor<'doc> {
                 self.xobject_depth += 1;
                 let parse_result = self.run_content_stream(&stream_data);
                 self.xobject_depth -= 1;
+                // A run the form left open belongs to the form's state and scope. ~keep
+                self.flush_tj_span_buffer()?;
+                self.marked_content_stack.truncate(marked_depth);
+                self.marked_content_floor = enclosing_marked_floor;
+                self.update_artifact_state();
+                self.update_layer_state();
+                self.current_mcid = self.enclosing_mcid();
                 let required_depth = self.xobject_subtree_depth.map(|depth| depth + 1);
                 self.xobject_subtree_depth = parent_subtree_depth
                     .zip(required_depth)
@@ -518,7 +628,10 @@ impl<'doc> TextExtractor<'doc> {
                 // restored even on errors. ~keep
                 self.mcid_scope_stack.pop();
                 if let Err(error) = parse_result {
-                    tracing::warn!(
+                    if matches!(error, Error::Cancelled) {
+                        return Err(error);
+                    }
+                    crate::diagnostics::diag_warn!(
                         target: crate::LOG_TARGET_ROOT,
                         operation = "parse_form_content",
                         error_code = error.telemetry_code(),
@@ -538,81 +651,55 @@ impl<'doc> TextExtractor<'doc> {
                 // span cache so cached results are already clipped. Byte-identical
                 // on every form whose painted text lies inside its BBox (the
                 // conformant majority) — only out-of-BBox marks are dropped. ~keep
-                if let Some([bx0, by0, bx1, by1]) = form_bbox {
-                    let grew = self.spans.len() > spans_before || self.chars.len() > chars_before;
-                    if grew && bx1 > bx0 && by1 > by0 {
-                        // Map the BBox corners through the form CTM into page space
-                        // and take the axis-aligned bound (a superset for rotated
-                        // forms — conservative, never over-clips). ~keep
-                        let c = [
-                            form_ctm.transform_point(bx0, by0),
-                            form_ctm.transform_point(bx1, by0),
-                            form_ctm.transform_point(bx1, by1),
-                            form_ctm.transform_point(bx0, by1),
-                        ];
-                        let min_x = c.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
-                        let max_x = c.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max);
-                        let min_y = c.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
-                        let max_y = c.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
-                        if min_x.is_finite() && max_x.is_finite() && min_y.is_finite() && max_y.is_finite() {
-                            // Tolerance so glyphs sitting exactly on the clip edge
-                            // are kept (conformant clipping is exact; this only
-                            // guards float rounding, far below any real margin). ~keep
-                            const TOL: f32 = 1.0;
-                            let inside_bbox = |b: &crate::geometry::Rect| {
-                                let cx = b.x + b.width * 0.5;
-                                let cy = b.y + b.height * 0.5;
-                                cx >= min_x - TOL && cx <= max_x + TOL && cy >= min_y - TOL && cy <= max_y + TOL
-                            };
-                            let inside = |s: &TextSpan| inside_bbox(&s.bbox);
-                            // Fast path: when every span this form painted is
-                            // already inside its /BBox (the conformant majority —
-                            // and where this clip is a no-op anyway), skip the
-                            // split_off/extend allocation churn entirely. Only the
-                            // rare out-of-BBox case (the draft-galley underlay)
-                            // pays for the rebuild. Cheap O(form-spans) scan, no
-                            // allocation; keeps large form-heavy docs fast. ~keep
-                            let spans_stray = self.spans[spans_before..].iter().any(|s| !inside(s));
-                            let chars_stray = self.chars[chars_before..].iter().any(|c| !inside_bbox(&c.bbox));
-                            if spans_stray || chars_stray {
-                                // Out-of-BBox spans exist. Distinguish a real
-                                // figure form (whose stray out-of-BBox text is a
-                                // draft-galley underlay safe to drop) from a
-                                // full-page content-frame wrapper whose declared
-                                // BBox happens to exclude real body text. A
-                                // conformant *renderer* clips both, but every text
-                                // *extractor* (poppler/pdftotext, the common
-                                // reference) keeps a wrapper's body — and that body
-                                // may be its only copy. The discriminator is
-                                // coverage: a figure occupies a sub-region of the
-                                // page; a wrapper covers most of it. Only clip when
-                                // the form is figure-sized, so the galley-dedup win
-                                // stays while page-wrapper bodies are preserved. ~keep
-                                let clip_area = (max_x - min_x) * (max_y - min_y);
-                                // ≥60% of page area ⇒ content-frame wrapper, not a
-                                // figure (figures measured ≤27%; wrappers ≥82%). ~keep
-                                let is_page_wrapper = page_area.is_some_and(|pa| clip_area >= 0.6 * pa);
-                                if !is_page_wrapper {
-                                    if spans_stray {
-                                        super::marked_content::retain_held_from(
-                                            &mut self.spans,
-                                            &mut self.span_holds,
-                                            spans_before,
-                                            inside,
-                                        );
-                                    }
-                                    if chars_stray {
-                                        super::marked_content::retain_held_from(
-                                            &mut self.chars,
-                                            &mut self.char_holds,
-                                            chars_before,
-                                            |character| inside_bbox(&character.bbox),
-                                        );
-                                    }
-                                }
+                if let Some(bbox) = form_bbox
+                    && (self.spans.len() > spans_before || self.chars.len() > chars_before)
+                    && let Some(clip) = super::form_bbox_clip::FormBBoxClip::new(bbox, &form_ctm)
+                {
+                    // Cut every run and glyph at the box instead of keeping or
+                    // dropping the whole run by its centre. Fast paths inside the
+                    // clip skip all spans/glyphs already inside (the conformant
+                    // majority), so only boundary-crossing runs pay for the cut. ~keep
+                    let spans_stray = self.spans.len() > spans_before
+                        && self.spans[spans_before..].iter().any(|s| clip.span_needs_clip(s));
+                    let chars_stray = self.chars.len() > chars_before
+                        && self.chars[chars_before..].iter().any(|c| !clip.char_inside(c));
+                    if spans_stray || chars_stray {
+                        // Out-of-BBox text exists. Distinguish a real figure form
+                        // (whose stray text is a draft-galley underlay safe to
+                        // clip) from a full-page content-frame wrapper whose
+                        // declared BBox happens to exclude real body text. A
+                        // conformant *renderer* clips both, but every text
+                        // *extractor* (poppler/pdftotext, the common reference)
+                        // keeps a wrapper's body — and that body may be its only
+                        // copy. The discriminator is coverage: a figure occupies a
+                        // sub-region of the page; a wrapper covers most of it. Only
+                        // clip when the form is figure-sized, so the galley-dedup
+                        // win stays while page-wrapper bodies are preserved. ~keep
+                        let clip_area = clip.page_clip_area();
+                        // ≥60% of page area ⇒ content-frame wrapper, not a
+                        // figure (figures measured ≤27%; wrappers ≥82%). ~keep
+                        let is_page_wrapper = page_area.is_some_and(|pa| clip_area >= 0.6 * pa);
+                        if !is_page_wrapper {
+                            if spans_stray {
+                                self.clip_form_spans_to_bbox(spans_before, &clip);
+                            }
+                            if chars_stray {
+                                super::marked_content::retain_held_from(
+                                    &mut self.chars,
+                                    &mut self.char_holds,
+                                    chars_before,
+                                    |character| clip.char_inside(character),
+                                );
                             }
                         }
                     }
+                }
+
+                // Keep a form's own font bindings distinct from the caller's under
+                // the same resource alias, so a later form or the page does not
+                // decode or merge this form's spans with the wrong font. ~keep
+                if let Some(caller_fonts) = &saved_fonts {
+                    self.key_form_fonts(spans_before, chars_before, xobject_ref, caller_fonts);
                 }
 
                 // Cache span results for self-contained Form XObjects.
@@ -653,8 +740,16 @@ impl<'doc> TextExtractor<'doc> {
                 }
 
                 // Restore graphics state (implicit Q per ISO 32000-1 §8.10.1) ~keep
-                self.state_stack.restore();
-                if let Some(fonts) = saved_fonts {
+                self.state_stack.leave_isolated(state_frame);
+                self.forget_drawn_end();
+                if let Some(mut fonts) = saved_fonts {
+                    // Carry this form's keyed fonts to the caller for span merging; a
+                    // raw resource alias keeps the caller's own binding. ~keep
+                    for (name, font) in &self.fonts {
+                        if name.starts_with(crate::document::FORM_FONT_KEY_PREFIX) {
+                            fonts.insert(name.clone(), std::sync::Arc::clone(font));
+                        }
+                    }
                     self.fonts = fonts;
                 }
                 self.restore_cached_current_font();

@@ -62,7 +62,7 @@ pub(super) fn without_leading_titles(region: &[HocrWord], page_height: f32, rule
     if ruled {
         return None;
     }
-    let median_height = super::median_region_word_height(region).max(1);
+    let median_height = super::median_word_height(region).max(1);
     let rows = super::numeric_rows(region, (median_height / 2).max(MIN_ROW_TOLERANCE));
     if rows.len() < MIN_TABLE_ROWS + 1 {
         return None;
@@ -98,25 +98,22 @@ pub(super) fn without_leading_titles(region: &[HocrWord], page_height: f32, rule
         return None;
     }
     let (left, right) = extent(table.iter().flatten().copied())?;
-    let table_centre = (left + right) / 2;
+    let table_centre = left.midpoint(right);
     let table_width = right.saturating_sub(left);
     let centred = titles.iter().all(|row| {
         extent(row.iter().copied()).is_some_and(|(start, end)| {
-            ((start + end) / 2).abs_diff(table_centre) <= median_height.saturating_mul(CENTRE_TOLERANCE_HEIGHTS)
-                && end.saturating_sub(start).saturating_mul(100) >= table_width.saturating_mul(MIN_TITLE_WIDTH_PERCENT)
+            let centred = start.midpoint(end).abs_diff(table_centre)
+                <= median_height.saturating_mul(CENTRE_TOLERANCE_HEIGHTS)
+                && end.saturating_sub(start).saturating_mul(100) >= table_width.saturating_mul(MIN_TITLE_WIDTH_PERCENT);
+            // Prose set full width above a narrow table extends beyond both of its edges.
+            centred || (start < left && end > right)
         })
     });
     if !centred || !title_stands_apart(titles, table) || split_titled_region(region, page_height).is_some() {
         return None;
     }
-    let cutoff = titles.iter().flatten().map(|word| word.top + word.height / 2).max()?;
-    Some(
-        region
-            .iter()
-            .filter(|word| word.top + word.height / 2 > cutoff)
-            .cloned()
-            .collect(),
-    )
+    let cutoff = titles.iter().flatten().map(|word| word.mid_y()).max()?;
+    Some(region.iter().filter(|word| word.mid_y() > cutoff).cloned().collect())
 }
 
 /// Whether the words of `line` all lie between the leftmost and rightmost edge of `other`.
@@ -146,7 +143,7 @@ fn sits_over_cells(line: &[&HocrWord], below: &[&HocrWord]) -> bool {
     for word in line {
         let Some(cell) = below
             .iter()
-            .position(|cell| (cell.left..=cell.right()).contains(&((word.left + word.right()) / 2)))
+            .position(|cell| (cell.left..=cell.right()).contains(&word.mid_x()))
         else {
             return false;
         };
@@ -169,7 +166,7 @@ fn extent<'a>(words: impl Iterator<Item = &'a HocrWord> + Clone) -> Option<(u32,
 /// Whether the gap from the last title line to the header is wider than the table's row pitch.
 fn title_stands_apart(titles: &[Vec<&HocrWord>], table: &[Vec<&HocrWord>]) -> bool {
     let centre = |row: &[&HocrWord]| {
-        let sum: u64 = row.iter().map(|word| u64::from(word.top + word.height / 2)).sum();
+        let sum: u64 = row.iter().map(|word| u64::from(word.mid_y())).sum();
         (sum / row.len().max(1) as u64) as u32
     };
     let mut pitches: Vec<u32> = table
@@ -249,6 +246,28 @@ mod tests {
     }
 
     #[test]
+    fn title_centres_are_exact_at_the_coordinate_limit() {
+        let offset = u32::MAX - 400;
+        let shifted: Vec<HocrWord> = log_table()
+            .into_iter()
+            .map(|word| HocrWord {
+                left: word.left + offset,
+                ..word
+            })
+            .collect();
+
+        let rest = without_leading_titles(&shifted, 792.0, false).expect("both title lines are found");
+
+        let geometry = |words: &[HocrWord]| -> Vec<(String, u32, u32)> {
+            words
+                .iter()
+                .map(|word| (word.text.clone(), word.left, word.top))
+                .collect()
+        };
+        assert_eq!(geometry(&rest), geometry(&shifted[13..]));
+    }
+
+    #[test]
     fn a_header_row_as_close_as_the_body_rows_is_not_a_title() {
         let mut words = log_table();
         for word in words.iter_mut().filter(|word| word.top >= 157 && word.top < 170) {
@@ -273,6 +292,36 @@ mod tests {
             word.left -= 60;
         }
         assert!(without_leading_titles(&words, 792.0, false).is_none());
+    }
+
+    #[test]
+    fn a_full_width_prose_paragraph_above_a_narrow_table_is_not_a_table_row() {
+        let mut words = vec![
+            word("The", 65, 80, 50),
+            word("sentence", 117, 80, 70),
+            word("above", 189, 80, 55),
+            word("the", 246, 80, 45),
+            word("table", 293, 80, 60),
+            word("continues", 77, 92, 78),
+            word("right", 157, 92, 50),
+            word("across", 209, 92, 60),
+            word("here.", 271, 92, 68),
+        ];
+        for (index, label) in ["Obs.", "X1", "X2", "X3", "Y"].iter().enumerate() {
+            words.push(word(label, 160 + index as u32 * 40, 140, 12));
+        }
+        for row in 0..4_u32 {
+            let top = 158 + row * 18;
+            for (index, value) in ["1", "0", "3", "2"].iter().enumerate() {
+                words.push(word(value, 160 + index as u32 * 40, top, 12));
+            }
+        }
+        let rest = without_leading_titles(&words, 792.0, false).expect("the sentence above the table is stripped");
+        let texts: Vec<&str> = rest.iter().map(|word| word.text.as_str()).collect();
+        for prose in ["The", "sentence", "above", "continues", "here."] {
+            assert!(!texts.contains(&prose), "{prose} stayed in the table: {texts:?}");
+        }
+        assert!(texts.contains(&"Obs.") && texts.contains(&"X3"), "{texts:?}");
     }
 
     #[test]

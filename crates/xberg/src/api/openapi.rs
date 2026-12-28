@@ -1,7 +1,7 @@
 //! OpenAPI 3.1 schema generation for Xberg API.
 //!
 //! This module generates OpenAPI documentation from Rust types using utoipa.
-//! The schema is available at the `/openapi.json` endpoint.
+//! The schema is available at the `/v2/openapi.json` endpoint.
 
 #[cfg(feature = "api")]
 use utoipa::OpenApi;
@@ -16,7 +16,7 @@ use utoipa::OpenApi;
     info(
         title = "Xberg API",
         version = env!("CARGO_PKG_VERSION"),
-        description = "High-performance document intelligence API for extracting text, metadata, and structured data from PDFs, Office documents, images, and 116 formats.",
+        description = "High-performance document intelligence API for extracting text, metadata, and structured data from PDFs, Office documents, images, and 134 formats.",
         contact(
             name = "Xberg",
             url = "https://xberg.io"
@@ -26,13 +26,11 @@ use utoipa::OpenApi;
         )
     ),
     servers(
-        (url = "http://localhost:8000", description = "Local development server"),
-        (url = "https://api.xberg.io", description = "Production server (example)")
+        (url = "http://localhost:8000", description = "Local development server")
     ),
     paths(
         crate::api::handlers::health_handler,
         crate::api::readiness::ready_handler,
-        crate::api::handlers::info_handler,
         crate::api::handlers::extract_handler,
         crate::api::handlers::extract_async_handler,
         crate::api::handlers::job_status_handler,
@@ -44,19 +42,14 @@ use utoipa::OpenApi;
         crate::api::handlers::cache_manifest_handler,
         crate::api::handlers::cache_warm_handler,
         crate::api::handlers::version_handler,
-        crate::api::openweb::openweb_external_handler,
-        crate::api::openweb::openweb_docling_handler,
-        crate::api::openweb::openweb_docling_async_handler,
-        crate::api::openweb::openweb_docling_status_handler,
-        crate::api::openweb::openweb_docling_result_handler,
     ),
     components(
         schemas(
             crate::api::types::HealthResponse,
             crate::api::readiness::ReadyResponse,
             crate::api::types::PluginStatus,
-            crate::api::types::InfoResponse,
             crate::api::types::ErrorResponse,
+            crate::api::types::ErrorCode,
             crate::api::types::CacheStatsResponse,
             crate::api::types::CacheClearResponse,
             crate::api::types::VersionResponse,
@@ -68,11 +61,17 @@ use utoipa::OpenApi;
             crate::api::types::ManifestEntryResponse,
             crate::api::types::WarmRequest,
             crate::api::types::WarmResponse,
+            crate::api::handlers::JsonUnifiedExtractRequest,
+            crate::api::handlers::JsonExtractInput,
+            crate::api::handlers::JsonExtractInputObject,
+            crate::api::handlers::ExtractMultipartForm,
+            crate::api::handlers::DetectMultipartForm,
             crate::core::mime::SupportedFormat,
             crate::core::config::MimeDetectionPolicy,
             crate::core::config::ExtractionResult,
             crate::core::config::ExtractionSummary,
             crate::core::config::ExtractionErrorItem,
+            crate::core::config::ExtractionErrorType,
             crate::types::extraction::ExtractedDocument,
             crate::types::extraction::Chunk,
             crate::types::extraction::ChunkMetadata,
@@ -88,14 +87,13 @@ use utoipa::OpenApi;
             crate::types::ocr_elements::OcrElementLevel,
             crate::types::ocr_elements::OcrElementConfig,
             crate::types::metadata::Metadata,
+            crate::types::metadata::SourceInfo,
             crate::types::tables::Table,
             crate::types::page::PageContent,
             crate::types::coordinate_frame::CoordinateOrigin,
             crate::types::coordinate_frame::CoordinateUnit,
             crate::types::coordinate_frame::OcrPageCoordinateFrame,
             crate::types::coordinate_frame::PdfPageCoordinateFrame,
-            crate::types::djot::DjotContent,
-            crate::types::djot::DjotAttributeGroup,
             // Nested schemas reachable from the types above. utoipa emits a `$ref`
             // for each of these but only defines a component for types listed here,
             // so omitting one produces a dangling pointer (#251). ~keep
@@ -106,10 +104,6 @@ use utoipa::OpenApi;
             crate::types::extraction::LlmUsage,
             crate::types::extraction::OcrPageFailure,
             crate::types::extraction::ProcessingWarning,
-            crate::types::djot::DjotImage,
-            crate::types::djot::DjotLink,
-            crate::types::djot::Footnote,
-            crate::types::djot::FormattedBlock,
             crate::types::annotations::PdfAnnotation,
             crate::types::classification::PageClassification,
             crate::types::document_structure::DocumentStructure,
@@ -127,10 +121,6 @@ use utoipa::OpenApi;
             // inlined — a container-level `schema(value_type = u32)` changes `NodeIndex`'s
             // own schema body, not how a referring field is typed, so `DocumentNode::parent`
             // is still emitted as a `$ref`. ~keep
-            crate::types::djot::BlockType,
-            crate::types::djot::InlineElement,
-            crate::types::djot::InlineType,
-            crate::types::djot::Attributes,
             crate::types::document_structure::DocumentNode,
             crate::types::document_structure::DocumentRelationship,
             crate::types::document_structure::RelationshipKind,
@@ -140,12 +130,6 @@ use utoipa::OpenApi;
             crate::types::document_structure::AnnotationKind,
             crate::types::document_structure::TableGrid,
             crate::types::document_structure::GridCell,
-            crate::api::types::OpenWebDocumentResponse,
-            crate::api::types::OpenWebDocumentMetadata,
-            crate::api::types::DoclingCompatResponse,
-            crate::api::types::DoclingCompatDocument,
-            crate::api::types::DoclingCompatError,
-            crate::api::types::DoclingTaskStatusResponse,
             // Second-order nested schemas: reachable only through fields on the
             // "transitive closure" types above (`Metadata::pages`/`::format`,
             // `PageContent::layout_regions`/`::hierarchy`, `ExtractedImage::qr_codes`,
@@ -186,15 +170,8 @@ use utoipa::OpenApi;
             crate::types::formats::ImagePreprocessingMetadata,
             crate::SparseEmbedding,
             crate::MultiVectorEmbedding,
-            // `Metadata::format`'s discriminated-union target and its format-specific
-            // variants. `PdfMetadata` (feature `pdf`), `DocxMetadata`/`BibtexMetadata`/
-            // `CitationMetadata`/`FictionBookMetadata`/`DbfMetadata`/`EpubMetadata`
-            // (feature `office`), `JatsMetadata` (feature `xml`), and `AudioMetadata`
-            // (feature `transcription-types`) are registered by the matching gated
-            // `OpenApi` document below since their struct definitions are themselves
-            // `#[cfg]`-gated; every other variant type here compiles unconditionally
-            // under `api` regardless of which format feature is enabled, since only the
-            // `FormatMetadata` *variant* — not the struct — is feature-gated. ~keep
+            // `Metadata::format`'s discriminated-union target and its variants. Some variant
+            // types are registered by `ResultPayloadSchemas` below instead. ~keep
             crate::types::metadata::FormatMetadata,
             crate::types::metadata::ExcelMetadata,
             crate::types::metadata::EmailMetadata,
@@ -215,7 +192,6 @@ use utoipa::OpenApi;
             crate::types::metadata::OcrMetadata,
             crate::types::metadata::CsvMetadata,
             crate::types::metadata::PstMetadata,
-            crate::types::metadata::ErrorMetadata,
             crate::types::metadata::BibtexMetadata,
             crate::types::metadata::CitationMetadata,
             crate::types::metadata::YearRange,
@@ -230,26 +206,16 @@ use utoipa::OpenApi;
     tags(
         (name = "health", description = "Health and status endpoints"),
         (name = "extraction", description = "Document extraction endpoints"),
-        (name = "cache", description = "Cache management endpoints"),
-        (name = "openweb", description = "OpenWebUI compatibility endpoints")
+        (name = "cache", description = "Cache management endpoints")
     )
 )]
 #[cfg_attr(alef, alef(skip))]
 pub struct ApiDoc;
 
-// Schemas for types that only exist behind an optional feature.
-//
-// utoipa's `components(schemas(..))` list is a single attribute argument list and
-// cannot carry `#[cfg]` on individual entries, so a type gated behind a feature
-// cannot simply be added to `ApiDoc` above — the reference would fail to compile
-// in any build without that feature. Each group therefore gets its own gated
-// `OpenApi` document, merged into the spec by `openapi_json`.
-//
-// Every type below IS reachable from `ExtractedDocument` when its feature is on,
-// so leaving it unregistered emits a `$ref` with no matching component — a
-// dangling pointer that makes the published spec unusable for codegen (#251). ~keep
-
-#[cfg(all(feature = "api", feature = "tree-sitter"))]
+// Result payloads reached from `ExtractedDocument` that `ApiDoc` does not list. Leaving one
+// unregistered emits a `$ref` with no matching component, which makes the published spec
+// unusable for codegen (#251). ~keep
+#[cfg(feature = "api")]
 #[derive(OpenApi)]
 #[openapi(components(schemas(
     crate::types::metadata::CodeDataAttribute,
@@ -257,62 +223,117 @@ pub struct ApiDoc;
     crate::types::metadata::CodeMetadata,
     crate::types::metadata::CodeChunkInfo,
     crate::types::metadata::CodeDataNode,
+    crate::types::confidence::ExtractionConfidence,
+    crate::types::confidence::SchemaCompliance,
+    crate::types::keywords::Keyword,
+    crate::types::keywords::KeywordAlgorithm,
+    crate::types::pdf_metadata::PdfMetadata,
+    crate::types::metadata::DocxMetadata,
+    crate::types::metadata::AudioMetadata,
 )))]
 #[cfg_attr(alef, alef(skip))]
-struct TreeSitterSchemas;
+struct ResultPayloadSchemas;
 
-#[cfg(all(feature = "api", feature = "heuristics"))]
-#[derive(OpenApi)]
-#[openapi(components(schemas(
-    crate::heuristics::confidence::ExtractionConfidence,
-    crate::heuristics::confidence::SchemaCompliance,
-)))]
-#[cfg_attr(alef, alef(skip))]
-struct HeuristicsSchemas;
-
-#[cfg(all(feature = "api", any(feature = "keywords-yake", feature = "keywords-rake")))]
-#[derive(OpenApi)]
-#[openapi(components(schemas(crate::keywords::types::Keyword, crate::keywords::types::KeywordAlgorithm,)))]
-#[cfg_attr(alef, alef(skip))]
-struct KeywordSchemas;
-
-// `PdfMetadata` lives in `crate::pdf::metadata`, a module gated on the `pdf` feature
-// (unlike the `office`/`xml`/`transcription-types` format-metadata structs, which are
-// unconditional and registered directly on `ApiDoc` above — only their `FormatMetadata`
-// *variant* is feature-gated). Reachable via `Metadata::format` when `pdf` is enabled. ~keep
-#[cfg(all(feature = "api", feature = "pdf"))]
-#[derive(OpenApi)]
-#[openapi(components(schemas(crate::pdf::metadata::PdfMetadata)))]
-#[cfg_attr(alef, alef(skip))]
-struct PdfSchemas;
-
-// `DocxMetadata` (unlike its `office`-gated siblings `BibtexMetadata`/`CitationMetadata`/
-// `FictionBookMetadata`/`DbfMetadata`/`EpubMetadata`, which are unconditional structs
-// registered on `ApiDoc` above) is itself `#[cfg(feature = "office")]`, so it needs its
-// own gated document. Reachable via `Metadata::format` when `office` is enabled. ~keep
-#[cfg(all(feature = "api", feature = "office"))]
-#[derive(OpenApi)]
-#[openapi(components(schemas(crate::types::metadata::DocxMetadata)))]
-#[cfg_attr(alef, alef(skip))]
-struct OfficeSchemas;
-
-// `AudioMetadata` is `#[cfg(feature = "transcription-types")]`. Reachable via
-// `Metadata::format` when `transcription-types` is enabled. ~keep
-#[cfg(all(feature = "api", feature = "transcription-types"))]
-#[derive(OpenApi)]
-#[openapi(components(schemas(crate::types::metadata::AudioMetadata)))]
-#[cfg_attr(alef, alef(skip))]
-struct TranscriptionSchemas;
-
-// `/metrics` is only routed when the `prometheus` feature is enabled (it requires both
-// `api` and `otel`; see the `prometheus` feature definition), so — same as the schema
-// groups above — its path lives in its own gated `OpenApi` document rather than in
-// `ApiDoc::paths(..)` directly, which would fail to compile without the feature.
+// `/admin/metrics` is only routed when the `prometheus` feature is enabled (it requires both
+// `api` and `otel`; see the `prometheus` feature definition), so its path lives in its
+// own gated `OpenApi` document rather than in `ApiDoc::paths(..)` directly, which would
+// fail to compile without the feature.
 #[cfg(all(feature = "api", feature = "prometheus"))]
 #[derive(OpenApi)]
 #[openapi(paths(crate::api::handlers::metrics_handler))]
 #[cfg_attr(alef, alef(skip))]
 struct PrometheusPaths;
+
+#[cfg(feature = "api-compat")]
+#[derive(OpenApi)]
+#[openapi(
+    paths(
+        crate::api::openweb::openweb_external_handler,
+        crate::api::openweb::openweb_docling_handler,
+        crate::api::openweb::openweb_docling_async_handler,
+        crate::api::openweb::openweb_docling_status_handler,
+        crate::api::openweb::openweb_docling_result_handler,
+    ),
+    components(schemas(
+        crate::api::types::OpenWebDocumentResponse,
+        crate::api::types::OpenWebDocumentMetadata,
+        crate::api::types::DoclingCompatResponse,
+        crate::api::types::DoclingCompatDocument,
+        crate::api::types::DoclingCompatError,
+        crate::api::types::DoclingTaskStatusResponse,
+    )),
+    tags((name = "openweb", description = "OpenWebUI compatibility endpoints"))
+)]
+#[cfg_attr(alef, alef(skip))]
+struct CompatPaths;
+
+/// Name of the bearer security scheme.
+#[cfg(feature = "api")]
+const BEARER_SCHEME: &str = "bearerAuth";
+
+/// Declare bearer authentication and the responses it can cause.
+///
+/// The API token is optional per deployment, so the requirement list also allows none. `/health`
+/// and `/ready` are never protected. The `/admin` operations always require the admin token and
+/// answer `403` to any other credential.
+///
+/// Runs on the merged document: a `utoipa::Modify` on [`ApiDoc`] would miss the paths merged in
+/// after it.
+#[cfg(feature = "api")]
+fn add_bearer_auth(document: &mut utoipa::openapi::OpenApi) {
+    use utoipa::openapi::{
+        Content, Ref, Response,
+        security::{Http, HttpAuthScheme, SecurityRequirement, SecurityScheme},
+    };
+
+    document
+        .components
+        .get_or_insert_with(Default::default)
+        .add_security_scheme(BEARER_SCHEME, SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)));
+    document.security = Some(vec![
+        SecurityRequirement::default(),
+        SecurityRequirement::new(BEARER_SCHEME, Vec::<String>::new()),
+    ]);
+
+    let error_response = |description: &str| {
+        let mut response = Response::new(description);
+        response.content.insert(
+            "application/json".to_string(),
+            Content::new(Some(Ref::from_schema_name("ErrorResponse"))).into(),
+        );
+        response
+    };
+    let unauthorized = error_response("Missing or invalid token");
+    let forbidden = error_response("The admin token is required, or the server has none");
+    for (path, item) in document.paths.paths.iter_mut() {
+        if path == "/health" || path == "/ready" {
+            continue;
+        }
+        let operations = [
+            &mut item.get,
+            &mut item.put,
+            &mut item.post,
+            &mut item.delete,
+            &mut item.patch,
+        ];
+        let admin = path.starts_with("/admin/");
+        for operation in operations.into_iter().flatten() {
+            if admin {
+                operation.security = Some(vec![SecurityRequirement::new(BEARER_SCHEME, Vec::<String>::new())]);
+                operation
+                    .responses
+                    .responses
+                    .entry("403".to_string())
+                    .or_insert_with(|| forbidden.clone().into());
+            }
+            operation
+                .responses
+                .responses
+                .entry("401".to_string())
+                .or_insert_with(|| unauthorized.clone().into());
+        }
+    }
+}
 
 /// Generate OpenAPI JSON schema.
 ///
@@ -332,20 +353,12 @@ pub fn openapi_json() -> String {
     #[allow(unused_mut)]
     let mut document = ApiDoc::openapi();
 
-    #[cfg(feature = "tree-sitter")]
-    document.merge(TreeSitterSchemas::openapi());
-    #[cfg(feature = "heuristics")]
-    document.merge(HeuristicsSchemas::openapi());
-    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
-    document.merge(KeywordSchemas::openapi());
-    #[cfg(feature = "pdf")]
-    document.merge(PdfSchemas::openapi());
-    #[cfg(feature = "office")]
-    document.merge(OfficeSchemas::openapi());
-    #[cfg(feature = "transcription-types")]
-    document.merge(TranscriptionSchemas::openapi());
+    document.merge(ResultPayloadSchemas::openapi());
+    #[cfg(feature = "api-compat")]
+    document.merge(CompatPaths::openapi());
     #[cfg(feature = "prometheus")]
     document.merge(PrometheusPaths::openapi());
+    add_bearer_auth(&mut document);
 
     document.to_pretty_json().unwrap_or_else(|_| "{}".to_string())
 }
@@ -395,7 +408,7 @@ mod tests {
         assert!(!schema.is_empty());
         assert!(schema.contains("Xberg API"));
         assert!(schema.contains("/health"));
-        assert!(schema.contains("/extract"));
+        assert!(schema.contains("/v2/extract"));
     }
 
     #[test]
@@ -426,21 +439,41 @@ mod tests {
     fn test_openapi_includes_all_endpoints() {
         let schema = openapi_json();
         assert!(schema.contains("/health"));
-        assert!(schema.contains("/info"));
-        assert!(schema.contains("/version"));
-        assert!(schema.contains("/extract"));
-        assert!(schema.contains("/detect"));
-        assert!(schema.contains("/cache/stats"));
-        assert!(schema.contains("/cache/clear"));
-        assert!(schema.contains("/cache/manifest"));
-        assert!(schema.contains("/cache/warm"));
+        assert!(schema.contains("/v2/version"));
+        assert!(schema.contains("/v2/extract"));
+        assert!(schema.contains("/v2/detect"));
+        assert!(schema.contains("/admin/cache/stats"));
+        assert!(schema.contains("/admin/cache/clear"));
+        assert!(schema.contains("/admin/cache/manifest"));
+        assert!(schema.contains("/admin/cache/warm"));
+    }
+
+    #[test]
+    #[cfg(feature = "api")]
+    fn should_document_the_compat_routes_only_with_api_compat_and_never_info() {
+        let document: serde_json::Value =
+            serde_json::from_str(&openapi_json()).expect("OpenAPI document must be valid JSON");
+        let paths = document["paths"]
+            .as_object()
+            .expect("document must have a paths object");
+
+        for path in [
+            "/process",
+            "/v1/convert/file",
+            "/v1/convert/file/async",
+            "/v1/status/poll/{task_id}",
+            "/v1/result/{task_id}",
+        ] {
+            assert_eq!(paths.contains_key(path), cfg!(feature = "api-compat"), "{path}");
+        }
+        assert!(!paths.contains_key("/info"));
     }
 
     /// The async job endpoints are routed, so they must also be documented.
     ///
-    /// `/extract-async` and `/jobs/{job_id}` are live routes in `create_router`,
+    /// `/v2/extract-async` and `/v2/jobs/{job_id}` are live routes of `router`,
     /// but they were absent from `ApiDoc`'s `paths(..)` list, making the entire
-    /// async workflow invisible to `/openapi.json` and to every generated client
+    /// async workflow invisible to `/v2/openapi.json` and to every generated client
     /// (#249).
     #[test]
     #[cfg(feature = "api")]
@@ -454,29 +487,32 @@ mod tests {
 
         let async_operations: Vec<&str> = ["get", "post", "put", "delete"]
             .into_iter()
-            .filter(|method| paths["/extract-async"].get(*method).is_some())
+            .filter(|method| paths["/v2/extract-async"].get(*method).is_some())
             .collect();
         assert_eq!(
             async_operations,
             vec!["post"],
-            "/extract-async must expose exactly POST"
+            "/v2/extract-async must expose exactly POST"
         );
 
         let job_operations: Vec<&str> = ["get", "post", "put", "delete"]
             .into_iter()
-            .filter(|method| paths["/jobs/{job_id}"].get(*method).is_some())
+            .filter(|method| paths["/v2/jobs/{job_id}"].get(*method).is_some())
             .collect();
         assert_eq!(
             job_operations,
             vec!["get", "delete"],
-            "/jobs/{{job_id}} must expose exactly GET and DELETE"
+            "/v2/jobs/{{job_id}} must expose exactly GET and DELETE"
         );
 
         // Collect refs from the 202 subtree rather than asserting one fixed JSON
         // path: utoipa may emit the reference bare or wrapped (e.g. in `allOf`),
         // and the property under test is which schema it points at, not the shape.
         let mut accepted_refs = Vec::new();
-        collect_refs(&paths["/extract-async"]["post"]["responses"]["202"], &mut accepted_refs);
+        collect_refs(
+            &paths["/v2/extract-async"]["post"]["responses"]["202"],
+            &mut accepted_refs,
+        );
         assert_eq!(
             accepted_refs,
             vec!["#/components/schemas/AsyncJobResponse"],
@@ -491,7 +527,7 @@ mod tests {
         }
     }
 
-    /// `/extract` and `/extract-async` both reject an unsupported request `Content-Type`
+    /// `/v2/extract` and `/v2/extract-async` both reject an unsupported request `Content-Type`
     /// with HTTP 415 (see `UnifiedExtractRequest::from_request`), but the OpenAPI document
     /// did not declare 415 as a possible response for either operation — an undocumented
     /// status code that fails contract testing (schemathesis) even though the handler
@@ -503,7 +539,7 @@ mod tests {
             serde_json::from_str(&openapi_json()).expect("OpenAPI document must be valid JSON");
         let paths = &document["paths"];
 
-        for (path, method) in [("/extract", "post"), ("/extract-async", "post")] {
+        for (path, method) in [("/v2/extract", "post"), ("/v2/extract-async", "post")] {
             let responses = &paths[path][method]["responses"];
             assert_eq!(
                 responses["415"]["description"].as_str(),
@@ -522,7 +558,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "api")]
+    #[cfg(feature = "api-compat")]
     fn should_document_docling_async_endpoints_in_openapi() {
         let document: serde_json::Value =
             serde_json::from_str(&openapi_json()).expect("OpenAPI document must be valid JSON");
@@ -594,7 +630,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "api")]
+    #[cfg(feature = "api-compat")]
     fn should_declare_422_499_501_504_on_the_openweb_extraction_operations() {
         let document: serde_json::Value =
             serde_json::from_str(&openapi_json()).expect("OpenAPI document must be valid JSON");
@@ -619,13 +655,15 @@ mod tests {
         let document: serde_json::Value =
             serde_json::from_str(&openapi_json()).expect("OpenAPI document must be valid JSON");
 
-        for (path, method) in [
-            ("/extract", "post"),
-            ("/extract-async", "post"),
-            ("/process", "put"),
-            ("/v1/convert/file", "post"),
-            ("/v1/convert/file/async", "post"),
-        ] {
+        let mut operations = vec![("/v2/extract", "post"), ("/v2/extract-async", "post")];
+        if cfg!(feature = "api-compat") {
+            operations.extend([
+                ("/process", "put"),
+                ("/v1/convert/file", "post"),
+                ("/v1/convert/file/async", "post"),
+            ]);
+        }
+        for (path, method) in operations {
             let responses = &document["paths"][path][method]["responses"];
             for status in ["503", "504"] {
                 let mut refs = Vec::new();
@@ -739,7 +777,6 @@ mod tests {
         "OcrMetadata",
         "CsvMetadata",
         "PstMetadata",
-        "ErrorMetadata",
         "BibtexMetadata",
         "CitationMetadata",
         "YearRange",
@@ -749,6 +786,7 @@ mod tests {
         "JatsMetadata",
         "ContributorRole",
         "EpubMetadata",
+        "SourceInfo",
     ];
 
     /// Second-order nested types were reachable only through a field on an
@@ -781,6 +819,72 @@ mod tests {
             "these types are reachable from ExtractedDocument's response schema but missing \
              from components.schemas — add them to ApiDoc's schemas(..) list"
         );
+    }
+
+    #[test]
+    #[cfg(feature = "api")]
+    fn should_declare_optional_bearer_auth_and_a_401_on_protected_operations() {
+        let schema = openapi_json();
+        let document: serde_json::Value = serde_json::from_str(&schema).expect("OpenAPI document must be valid JSON");
+
+        assert_eq!(
+            document["components"]["securitySchemes"]["bearerAuth"],
+            serde_json::json!({"type": "http", "scheme": "bearer"})
+        );
+        assert_eq!(document["security"], serde_json::json!([{}, {"bearerAuth": []}]));
+        let mut refs = Vec::new();
+        collect_refs(&document["paths"]["/v2/extract"]["post"]["responses"]["401"], &mut refs);
+        assert_eq!(refs, vec!["#/components/schemas/ErrorResponse"]);
+        for path in ["/health", "/ready"] {
+            let operation = &document["paths"][path]["get"];
+            assert!(operation.is_object(), "{path} must be documented");
+            assert!(operation["responses"]["401"].is_null(), "{path} is never protected");
+        }
+        let admin = &document["paths"]["/admin/cache/stats"]["get"];
+        assert_eq!(admin["security"], serde_json::json!([{"bearerAuth": []}]));
+        let mut refs = Vec::new();
+        collect_refs(&admin["responses"]["403"], &mut refs);
+        assert_eq!(refs, vec!["#/components/schemas/ErrorResponse"]);
+        assert!(document["paths"]["/v2/extract"]["post"]["responses"]["403"].is_null());
+        assert!(!schema.contains("api.xberg.io"));
+    }
+
+    #[test]
+    #[cfg(feature = "api")]
+    fn should_document_both_request_bodies_of_the_extract_endpoints() {
+        let document: serde_json::Value =
+            serde_json::from_str(&openapi_json()).expect("OpenAPI document must be valid JSON");
+
+        for path in ["/v2/extract", "/v2/extract-async"] {
+            let content = &document["paths"][path]["post"]["requestBody"]["content"];
+            assert_eq!(
+                content["application/json"]["schema"]["$ref"], "#/components/schemas/JsonUnifiedExtractRequest",
+                "{path}"
+            );
+            assert_eq!(
+                content["multipart/form-data"]["schema"]["$ref"], "#/components/schemas/ExtractMultipartForm",
+                "{path}"
+            );
+        }
+
+        let properties = |name: &str| {
+            let mut names: Vec<String> = document["components"]["schemas"][name]["properties"]
+                .as_object()
+                .expect("an object schema")
+                .keys()
+                .cloned()
+                .collect();
+            names.sort();
+            names
+        };
+        let mut accepted = crate::api::handlers::ACCEPTED_EXTRACT_MULTIPART_FIELDS.to_vec();
+        accepted.sort_unstable();
+        assert_eq!(properties("ExtractMultipartForm"), accepted);
+        assert_eq!(
+            properties("JsonUnifiedExtractRequest"),
+            ["config", "format", "include_image_data", "inputs"]
+        );
+        assert!(properties("JsonExtractInputObject").contains(&"type".to_string()));
     }
 
     #[test]

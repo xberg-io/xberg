@@ -18,7 +18,7 @@ class MyPlugin implements IPostProcessor {
     }
 
     @Override
-    public void process(ExtractedDocument result, ExtractionConfig config) {
+    public ExtractedDocument process(ExtractedDocument result, ExtractionConfig config) {
         logger.info("Processing " + result.mimeType() +
             " (" + result.content().length() + " bytes)");
 
@@ -27,21 +27,17 @@ class MyPlugin implements IPostProcessor {
         if (result.content().isEmpty()) {
             logger.warning("Processing resulted in empty content");
         }
+        return result;
     }
 
     @Override
     public String processing_stage() {
-        return "my-plugin";
+        return "\"Middle\""; // a JSON string: "Early", "Middle" or "Late"
     }
 
     @Override
     public boolean should_process(ExtractedDocument result, ExtractionConfig config) {
         return true;
-    }
-
-    @Override
-    public long estimated_duration_ms(ExtractedDocument result) {
-        return 0;
     }
 
     @Override

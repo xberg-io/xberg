@@ -1,6 +1,6 @@
 //! Bounded CLX records and character properties parsed once per group. ~keep
 
-use super::super::chpx;
+use super::super::{MAX_GROUP_BYTES, chpx};
 use crate::error::{Result, XbergError};
 use crate::extractors::security::SecurityBudget;
 
@@ -53,7 +53,6 @@ fn read_piece_property(
     remaining: &[u8],
     budget: &mut SecurityBudget,
 ) -> Result<(usize, chpx::ScriptProperty, Option<bool>, Option<chpx::Toggle>)> {
-    const MAX_GROUP_BYTES: i16 = 0x3fa2;
     let header = remaining
         .get(1..3)
         .ok_or_else(|| XbergError::parsing("DOC property group header is truncated"))?;

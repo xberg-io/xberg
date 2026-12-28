@@ -110,6 +110,11 @@ fn add_text(operators: &mut String, rows: &[usize], scale: f32, bottom: f32, ren
 fn make_raster() -> Stream {
     let mut operators = String::new();
     add_text(&mut operators, COMPLETE, 1.0, 0.0, 0, None);
+    raster_of(operators)
+}
+
+/// A picture of the text that `operators` draw on one page.
+fn raster_of(operators: String) -> Stream {
     let vector = PdfDocument::from_bytes(page_pdf(operators, None)).expect("open synthetic source page");
     let rendered = rendering::render_page(&vector, 0, &rendering::RenderOptions::with_dpi(RASTER_DPI))
         .expect("render independent vector source text");
@@ -180,7 +185,7 @@ async fn extract(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
 
 fn words(doc: &ExtractedDocument) -> Vec<&str> {
     let content = doc.content.split_whitespace().collect::<Vec<_>>();
-    let pages = doc.pages.as_deref().expect("one extracted page");
+    let pages = &doc.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].page_number, 1);
     assert_eq!(pages[0].content.split_whitespace().collect::<Vec<_>>(), content);
@@ -261,7 +266,7 @@ async fn plain_auto_recovers_words_missing_from_a_partial_hidden_layer() {
             missing.push((percent, words(&automatic).len()));
         } else {
             assert!(automatic.metadata.ocr_used);
-            assert!(automatic.tables.is_empty());
+            assert!(automatic.tables.is_empty(), "{:?}", automatic.tables);
         }
     }
     assert!(
@@ -404,7 +409,7 @@ fn trailing_cut_scan(raster: &Stream, cut: bool, extra: Option<&str>) -> (String
 }
 
 fn assert_page_words(document: &ExtractedDocument, page: usize, expected: &[&str]) {
-    let pages = document.pages.as_ref().expect("page content");
+    let pages = &document.pages;
     assert_eq!(pages.len(), 2);
     assert_eq!(pages[page].page_number as usize, page + 1);
     let actual = pages[page].content.split_whitespace().collect::<Vec<_>>();
@@ -445,8 +450,8 @@ async fn multipage_hidden_layers_recover_only_the_pages_missing_picture_words() 
         assert_eq!(automatic.content.split_whitespace().count(), 162);
         for (page, cut) in [first_cut, second_cut].into_iter().enumerate() {
             assert_page_words(&automatic, page, &expected(COMPLETE));
-            let output = &automatic.pages.as_ref().expect("page content")[page];
-            let native_page = &native.pages.as_ref().expect("native pages")[page];
+            let output = &automatic.pages[page];
+            let native_page = &native.pages[page];
             if cut {
                 assert_ne!(
                     output.content,
@@ -477,11 +482,7 @@ async fn complete_scans_and_native_neighbors_preserve_their_original_page_conten
             assert_page_words(&automatic, page, &expected(COMPLETE));
         }
         let native_page = if native_first { 0 } else { 1 };
-        assert!(
-            automatic.pages.as_ref().expect("pages")[native_page]
-                .ocr_confidence
-                .is_none()
-        );
+        assert!(automatic.pages[native_page].ocr_confidence.is_none());
     }
 
     let pdf = pages_pdf(vec![
@@ -511,9 +512,9 @@ async fn multipage_recovery_keeps_unmatched_hidden_words_on_their_own_page() {
     )
     .await;
     let automatic = extract(&pdf, &default_tesseract()).await;
-    let native_first = &native.pages.as_ref().expect("native pages")[0].content;
+    let native_first = &native.pages[0].content;
     assert!(native_first.contains("X512"));
-    assert_eq!(automatic.pages.as_ref().expect("pages")[0].content, *native_first);
+    assert_eq!(automatic.pages[0].content, *native_first);
     assert_page_words(&automatic, 1, &expected(COMPLETE));
 }
 
@@ -582,7 +583,7 @@ fn rot(text: &str) -> String {
         .collect()
 }
 
-fn junk_layer_scan(raster: &Stream, rows: &[usize], render_mode: u8) -> Vec<u8> {
+fn junk_layer_operators(rows: &[usize], render_mode: u8) -> String {
     let mut operators = "q 612 0 0 792 0 0 cm /Scan Do Q\n".to_owned();
     add_text(&mut operators, rows, 1.0, 0.0, render_mode, None);
     for &index in rows {
@@ -590,7 +591,11 @@ fn junk_layer_scan(raster: &Stream, rows: &[usize], render_mode: u8) -> Vec<u8> 
         assert_eq!(operators.matches(&format!("({text})")).count(), 1);
         operators = operators.replace(&format!("({text})"), &format!("({})", rot(text)));
     }
-    page_pdf(operators, Some(raster.clone()))
+    operators
+}
+
+fn junk_layer_scan(raster: &Stream, rows: &[usize], render_mode: u8) -> Vec<u8> {
+    page_pdf(junk_layer_operators(rows, render_mode), Some(raster.clone()))
 }
 
 fn junk_words(rows: &[usize]) -> Vec<String> {
@@ -694,7 +699,7 @@ async fn low_confidence_ocr_does_not_replace_an_invisible_layer() {
         },
     )
     .await;
-    let confidence = forced.pages.as_ref().and_then(|pages| pages[0].ocr_confidence.as_ref());
+    let confidence = forced.pages[0].ocr_confidence.as_ref();
     let score = confidence
         .and_then(|confidence| confidence.score)
         .expect("calibrated score");
@@ -799,6 +804,30 @@ async fn the_probe_decision_follows_the_language_check_on_a_covered_layer() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_decision_is_captured_when_another_thread_logs_it_first() {
+    let log = || {
+        tracing::debug!(
+            page = 1,
+            plausible = false,
+            probed = true,
+            "Hidden PDF text probe decision"
+        )
+    };
+    let ((), decisions) = probe_capture::capture(
+        async {
+            std::thread::scope(|scope| {
+                scope.spawn(log);
+            });
+            log();
+        },
+        "plausible",
+        None,
+    )
+    .await;
+    assert_eq!(decisions, [("1".into(), "false".into(), "true".into())]);
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn stock_use_native_probe_publishes_text_without_tables_and_keeps_page_ranges() {
     let raster = make_raster();
     let (document, decisions) = probe_capture::capture(
@@ -811,10 +840,10 @@ async fn stock_use_native_probe_publishes_text_without_tables_and_keeps_page_ran
     assert_eq!(document.extraction_method, Some(ExtractionMethod::Mixed));
     assert_eq!(words(&document), expected(COMPLETE));
     assert!(document.tables.is_empty());
-    let page = &document.pages.as_ref().unwrap()[0];
+    let page = &document.pages[0];
     assert!(page.tables.is_empty());
     assert!(!document.content.contains("| --- |"));
-    let boundaries = document.metadata.pages.as_ref().unwrap().boundaries.as_ref().unwrap();
+    let boundaries = &document.metadata.pages.as_ref().unwrap().boundaries;
     assert_eq!(boundaries.len(), 1);
     let boundary = &boundaries[0];
     assert_eq!(boundary.page_number, page.page_number);
@@ -843,4 +872,303 @@ async fn confident_ocr_keeps_an_invisible_layer_that_lies_off_the_words_of_the_p
     for word in junk_words(PARTIAL) {
         assert!(kept.contains(&word.as_str()), "the layer word {word} was replaced");
     }
+}
+
+/// A hidden layer whose every character is replaced by one symbol, so that it holds no text.
+fn symbol_layer(rows: &[usize]) -> String {
+    let mut operators = "q 612 0 0 792 0 0 cm /Scan Do Q\n".to_owned();
+    add_text(&mut operators, rows, 1.0, 0.0, 3, None);
+    for &index in rows {
+        let text = LINES[index].1;
+        let junk: String = text.chars().map(|c| if c == ' ' { ' ' } else { '?' }).collect();
+        operators = operators.replace(&format!("({text})"), &format!("({junk})"));
+    }
+    operators
+}
+
+fn default_config_with_pages() -> ExtractionConfig {
+    ExtractionConfig {
+        ocr: None,
+        ..default_tesseract()
+    }
+}
+
+#[tokio::test]
+async fn a_default_config_reads_a_scanned_page_whose_hidden_layer_holds_only_symbols() {
+    let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
+    let native = extract(
+        &pdf,
+        &ExtractionConfig {
+            ocr_mode: xberg::OcrMode::Disabled,
+            ..default_config_with_pages()
+        },
+    )
+    .await;
+    assert!(!native.content.chars().any(char::is_alphanumeric), "{}", native.content);
+
+    let automatic = extract(&pdf, &default_config_with_pages()).await;
+
+    assert!(automatic.metadata.ocr_used);
+    assert_eq!(words(&automatic), expected(COMPLETE));
+}
+
+#[tokio::test]
+async fn a_default_config_replaces_a_hidden_junk_layer_that_covers_a_whole_scanned_page() {
+    let raster = make_raster();
+    let pdf = junk_layer_scan(&raster, COMPLETE, 3);
+    let automatic = extract(&pdf, &default_config_with_pages()).await;
+    assert_eq!(words(&automatic), expected(COMPLETE));
+}
+
+#[tokio::test]
+async fn a_default_config_reads_a_long_hidden_layer_beside_a_native_page() {
+    let mut native_operators = String::new();
+    add_text(&mut native_operators, COMPLETE, 1.0, 0.0, 0, None);
+    let pdf = pages_pdf(vec![
+        (native_operators, None),
+        (junk_layer_operators(COMPLETE, 3), Some(make_raster())),
+    ]);
+
+    let automatic = extract(&pdf, &default_config_with_pages()).await;
+
+    for page in 0..2 {
+        assert_page_words(&automatic, page, &expected(COMPLETE));
+    }
+    assert!(
+        automatic.pages[0].ocr_confidence.is_none(),
+        "the native page was read by OCR"
+    );
+}
+
+#[tokio::test]
+async fn a_symbol_layer_page_is_read_inside_a_document_with_native_pages() {
+    let mut native_operators = String::new();
+    add_text(&mut native_operators, COMPLETE, 1.0, 0.0, 0, None);
+    let pdf = pages_pdf(vec![
+        (native_operators, None),
+        (symbol_layer(COMPLETE), Some(make_raster())),
+    ]);
+
+    let automatic = extract(&pdf, &default_config_with_pages()).await;
+
+    for page in 0..2 {
+        assert_page_words(&automatic, page, &expected(COMPLETE));
+    }
+    assert!(
+        automatic.pages[0].ocr_confidence.is_none(),
+        "the native page was read by OCR"
+    );
+}
+
+/// A scan of a table of zero amounts under a hidden layer that says the same.
+fn amounts_scan(rows: &[&str]) -> (Vec<u8>, usize) {
+    let text = |render_mode: u8| {
+        let mut operators = format!("BT /F1 12 Tf {render_mode} Tr\n");
+        for (index, row) in rows.iter().enumerate() {
+            let y = 720 - 22 * index;
+            let row = row.replace('(', "\\(").replace(')', "\\)");
+            writeln!(operators, "1 0 0 1 72 {y} Tm ({row}) Tj").expect("write a row");
+        }
+        operators.push_str("ET\n");
+        operators
+    };
+    let layer = format!("q 612 0 0 792 0 0 cm /Scan Do Q\n{}", text(3));
+    let dollars = rows.iter().map(|row| row.matches('$').count()).sum();
+    (page_pdf(layer, Some(raster_of(text(0)))), dollars)
+}
+
+#[tokio::test]
+async fn a_hidden_layer_of_zero_amounts_is_not_read() {
+    let dashes = ["$ -    $ -    ( $ - )    $ -    % -    $ -    ** $ -"; 12];
+    let mut headed = vec!["Quarterly Balance Sheet"];
+    headed.extend(dashes);
+    for rows in [&dashes[..], &headed[..]] {
+        let (pdf, dollars) = amounts_scan(rows);
+
+        let automatic = extract(&pdf, &default_config_with_pages()).await;
+
+        assert!(!automatic.metadata.ocr_used, "{}", automatic.content);
+        assert_eq!(automatic.content.matches('$').count(), dollars, "{}", automatic.content);
+    }
+}
+
+const BAR_WIDTHS: [usize; 12] = [12, 25, 18, 31, 22, 40, 15, 28, 35, 20, 33, 26];
+
+/// Known limit: a text bar chart is a correct layer that the rule still selects, and OCR reads its
+/// marks as letters. `fixtures/pdf_symbol_layer_bar_chart/make.py` makes this page with `pdftoppm`.
+#[tokio::test]
+async fn known_limit_a_bar_chart_of_one_symbol_is_read_as_letters() {
+    let pdf = include_bytes!("fixtures/pdf_symbol_layer_bar_chart/bar-chart.pdf");
+
+    let automatic = extract(pdf, &default_config_with_pages()).await;
+
+    assert!(automatic.metadata.ocr_used, "{}", automatic.content);
+    assert!(
+        automatic.content.matches('*').count() < BAR_WIDTHS.iter().sum::<usize>() / 2,
+        "the marks are read now, so change this test and the stated limit: {}",
+        automatic.content
+    );
+}
+
+/// The same limit on the chart as this library's renderer rasterizes it.
+#[tokio::test]
+async fn known_limit_a_bar_chart_in_another_rendering_is_read_as_letters() {
+    let rows: Vec<String> = BAR_WIDTHS
+        .iter()
+        .enumerate()
+        .map(|(row, &width)| format!("Q{row} {}", "*".repeat(width)))
+        .collect();
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    let (pdf, _) = amounts_scan(&rows);
+
+    let automatic = extract(&pdf, &default_config_with_pages()).await;
+
+    assert!(automatic.metadata.ocr_used, "{}", automatic.content);
+    assert!(
+        automatic.content.matches('*').count() < BAR_WIDTHS.iter().sum::<usize>() / 2,
+        "the marks are read now, so change this test and the stated limit: {}",
+        automatic.content
+    );
+}
+
+/// Holds every page render longer than the time limit and its grace.
+#[cfg(feature = "bundle-tessdata-eng")]
+fn slow_render() -> xberg::core::config::RenderAdmissionHook {
+    xberg::core::config::RenderAdmissionHook::new(|_| {
+        std::thread::sleep(std::time::Duration::from_secs(15));
+        xberg::core::config::RenderAdmissionDecision::Admit
+    })
+}
+
+/// A render that runs on past the time limit and its grace leaves both time limits due when it
+/// returns. The text layer must still come back.
+#[cfg(feature = "bundle-tessdata-eng")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_render_slower_than_the_time_limit_returns_the_text_layer() {
+    let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
+    let config = ExtractionConfig {
+        extraction_timeout_secs: 3,
+        ..default_config_with_pages()
+    };
+    let options = xberg::cancellation::ExtractOptions::new().with_render_admission_hook(slow_render());
+
+    let input = ExtractInput::from_bytes(pdf, "application/pdf", None);
+    let mut result = xberg::extract_with_options(input, &config, &options)
+        .await
+        .expect("extract synthetic scan");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(result.results.len(), 1);
+    let document = result.results.remove(0);
+
+    assert!(!document.content.trim().is_empty(), "the text layer was lost");
+    assert!(
+        !document.content.chars().any(char::is_alphanumeric),
+        "{}",
+        document.content
+    );
+    assert!(
+        document
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.source == "timeout"),
+        "{:?}",
+        document.processing_warnings
+    );
+}
+
+/// The batch entry point has its own timer around each input. It must give the same grace.
+#[cfg(feature = "bundle-tessdata-eng")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_render_slower_than_the_time_limit_returns_the_text_layer_from_a_batch() {
+    let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
+    let config = ExtractionConfig {
+        extraction_timeout_secs: 3,
+        ..default_config_with_pages()
+    };
+    let options = xberg::cancellation::ExtractOptions::new().with_render_admission_hook(slow_render());
+    let inputs = vec![ExtractInput::from_bytes(pdf, "application/pdf", None)];
+
+    let batch = xberg::extract_batch_with_options(inputs, &config, &options)
+        .await
+        .expect("the batch runs");
+
+    assert!(batch.errors.is_empty(), "{:?}", batch.errors);
+    let document = &batch.results[0];
+    assert!(!document.content.trim().is_empty(), "the text layer was lost");
+    assert!(
+        document
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.source == "timeout"),
+        "{:?}",
+        document.processing_warnings
+    );
+}
+
+// ~keep Needs an unoptimized build: an optimized one reads the pages before the shortest limit.
+#[cfg(all(feature = "bundle-tessdata-eng", debug_assertions))]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_time_limit_during_a_symbol_layer_read_returns_a_result_not_an_error() {
+    const SCANS: usize = 40;
+    // No heading row. The same heading on every page is removed as a running header once enough pages
+    // are read, so the words of a page would depend on how far the read got.
+    const BODY: &[usize] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    let mut native_operators = String::new();
+    add_text(&mut native_operators, BODY, 1.0, 0.0, 0, None);
+    let raster = raster_of(native_operators.clone());
+    let mut pages = vec![(native_operators, None)];
+    pages.extend((0..SCANS).map(|_| (symbol_layer(BODY), Some(raster.clone()))));
+    let pdf = pages_pdf(pages);
+
+    // A loaded host can read no page within a limit, or meet a page slower than every page before
+    // it. The limit is then tried longer.
+    for secs in [6, 12, 24, 48, 96] {
+        let config = ExtractionConfig {
+            extraction_timeout_secs: secs,
+            ..default_config_with_pages()
+        };
+        let options = xberg::cancellation::ExtractOptions::new().with_max_threads(1);
+        let input = ExtractInput::from_bytes(pdf.clone(), "application/pdf", None);
+        let mut batch = match xberg::extract_with_options(input, &config, &options).await {
+            Err(xberg::XbergError::Timeout { .. }) => continue,
+            other => other.expect("a document that reaches the time limit returns the pages it finished"),
+        };
+        assert!(batch.errors.is_empty(), "{:?}", batch.errors.len());
+        let document = batch.results.remove(0);
+        let warning = document
+            .processing_warnings
+            .iter()
+            .find(|warning| warning.source == "timeout")
+            .unwrap_or_else(|| {
+                panic!(
+                    "the limit must cut the document short: {:?}",
+                    document.processing_warnings
+                )
+            });
+        if warning.message.starts_with("OCR did not finish") {
+            continue;
+        }
+        let first_unread: usize = warning
+            .message
+            .split("page ")
+            .nth(1)
+            .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+            .unwrap_or_else(|| panic!("the warning names no page: {}", warning.message));
+        if first_unread == 2 {
+            continue;
+        }
+        let pages = &document.pages;
+        for page in &pages[..first_unread - 1] {
+            let read: Vec<&str> = page.content.split_whitespace().collect();
+            assert_eq!(read, expected(BODY), "page {}", page.page_number);
+        }
+        let unread = &pages[first_unread - 1].content;
+        assert!(!unread.trim().is_empty(), "the unread page lost its native text");
+        assert!(
+            !unread.chars().any(char::is_alphanumeric),
+            "page {first_unread} was read"
+        );
+        return;
+    }
+    panic!("no limit tried read a scanned page");
 }

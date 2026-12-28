@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Provision the pinned libpdfium, then run the real-pdfium tests (fork crate and the xberg pdfium engine)"
+#MISE description="Provision the pinned libpdfium, then run the real-pdfium tests (the xberg pdfium engine)"
 #MISE depends=["pdfium:provision"]
 #USAGE flag "--log <file>" help="Also write the combined test output to this file"
 # shellcheck disable=SC2154 # usage_* are set by mise from the #USAGE lines
@@ -16,7 +16,4 @@ run() {
   RUST_TEST_THREADS=1 cargo test --locked "$@"
 }
 
-{
-  run -p xberg-pdfium-render
-  run -p xberg --features pdf,pdf-pdfium --lib extractors::pdf::
-} 2>&1 | if [ -n "${usage_log:-}" ]; then tee "$usage_log"; else cat; fi
+run -p xberg --features pdf,pdf-pdfium --lib extractors::pdf:: 2>&1 | if [ -n "${usage_log:-}" ]; then tee "$usage_log"; else cat; fi

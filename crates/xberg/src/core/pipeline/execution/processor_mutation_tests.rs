@@ -7,7 +7,7 @@ use crate::types::builder::superscript;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::redaction::RedactionStrategy;
 use async_trait::async_trait;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Mutex, RecursiveRwLock as RwLock};
 
 type Calls = Arc<Mutex<Vec<(&'static str, String, String)>>>;
 
@@ -55,7 +55,7 @@ fn document() -> DerivedResult {
     let result = crate::extraction::derive::derive_with_surfaces(builder.build(), false, OutputFormat::Markdown, true);
     assert_eq!(result.content, "secret");
     assert_eq!(result.formatted_content.as_deref(), Some("<sup>secret</sup>\n"));
-    let pages = result.pages.as_ref().expect("actual derived page");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(
         (pages[0].page_number, pages[0].content.as_str()),
@@ -117,7 +117,7 @@ fn assert_plain_output(result: DerivedResult, expected: &str) {
             .iter()
             .any(|warning| warning.source == "output_format")
     );
-    let page = &result.pages.as_ref().unwrap()[0];
+    let page = &result.pages[0];
     assert_eq!(
         (page.page_number, page.content.as_str()),
         (1, "<sup>[REDACTED]</sup>\n")
@@ -258,7 +258,7 @@ async fn should_allow_a_real_late_noop_after_builtin_redaction_without_recertify
     assert_eq!(result.content, "[REDACTED]");
     assert_eq!(result.formatted_content.as_deref(), Some("<sup>[REDACTED]</sup>\n"));
     assert_eq!(result.redaction_report.as_ref().unwrap().total_redacted, 3);
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(
         (pages[0].page_number, pages[0].content.as_str()),

@@ -60,6 +60,21 @@ use super::hierarchy::{SegmentData, has_oblique_overlay};
 #[cfg(feature = "pdf")]
 use super::structure::lines::{leading_opener_touches, segments_are_touching, trailing_marker_touches};
 
+/// Confidence given to a word read from the text layer. Native text carries no recognition score.
+#[cfg(feature = "pdf")]
+const NATIVE_WORD_CONFIDENCE: f64 = 95.0;
+
+/// Largest coordinate or extent a word made from a segment takes. It is far beyond any page, and
+/// low enough that adding two of them cannot overflow a `u32`. ~keep
+#[cfg(feature = "pdf")]
+const MAX_WORD_COORD: u32 = u32::MAX / 4;
+
+/// Round a page measurement to a word coordinate within `0..=MAX_WORD_COORD`.
+#[cfg(feature = "pdf")]
+fn word_coord(value: f32) -> u32 {
+    (value.round().max(0.0) as u32).min(MAX_WORD_COORD)
+}
+
 /// Convert a PDF `SegmentData` to an `HocrWord` for table reconstruction, adding
 /// `advance_offset`/`top_offset` to the segment's upright-frame position before
 /// clamping to the unsigned `HocrWord` fields.
@@ -95,14 +110,14 @@ use super::structure::lines::{leading_opener_touches, segments_are_touching, tra
 #[cfg(feature = "pdf")]
 fn segment_to_hocr_word_lifted(seg: &SegmentData, page_height: f32, advance_offset: f32, top_offset: f32) -> HocrWord {
     let (advance, cross) = seg.upright_origin();
-    let top_image = (page_height - (cross + seg.height) + top_offset).round().max(0.0) as u32;
+    let top_image = word_coord(page_height - (cross + seg.height) + top_offset);
     HocrWord {
         text: seg.text.clone(),
-        left: (advance + advance_offset).round().max(0.0) as u32,
+        left: word_coord(advance + advance_offset),
         top: top_image,
-        width: seg.width.round().max(0.0) as u32,
-        height: seg.height.round().max(0.0) as u32,
-        confidence: 95.0,
+        width: word_coord(seg.width),
+        height: word_coord(seg.height),
+        confidence: NATIVE_WORD_CONFIDENCE,
     }
 }
 
@@ -158,8 +173,8 @@ fn split_segment_to_words_lifted(
     // below advances along via `frac_start * seg.width` — consistent
     // whether or not the run is rotated.
     let (advance, cross) = seg.upright_origin();
-    let top_image = (page_height - (cross + seg.height) + top_offset).round().max(0.0) as u32;
-    let seg_height = seg.height.round().max(0.0) as u32;
+    let top_image = word_coord(page_height - (cross + seg.height) + top_offset);
+    let seg_height = word_coord(seg.height);
 
     let mut search_start = 0;
     let spans: Vec<(&str, usize)> = text
@@ -172,8 +187,8 @@ fn split_segment_to_words_lifted(
         .collect();
     if let Some(fields) = fixed_width_fortran_fields(&seg.text, seg.is_monospace) {
         let (advance, cross) = seg.upright_origin();
-        let top_image = (page_height - (cross + seg.height) + top_offset).round().max(0.0) as u32;
-        let seg_height = seg.height.round().max(0.0) as u32;
+        let top_image = word_coord(page_height - (cross + seg.height) + top_offset);
+        let seg_height = word_coord(seg.height);
         return fields
             .into_iter()
             .map(|(start, end, text)| {
@@ -181,11 +196,11 @@ fn split_segment_to_words_lifted(
                 let frac_width = (end - start) as f32 / total_bytes;
                 HocrWord {
                     text,
-                    left: (advance + advance_offset + frac_start * seg.width).round().max(0.0) as u32,
+                    left: word_coord(advance + advance_offset + frac_start * seg.width),
                     top: top_image,
-                    width: (frac_width * seg.width).round().max(1.0) as u32,
+                    width: word_coord((frac_width * seg.width).max(1.0)),
                     height: seg_height,
-                    confidence: 95.0,
+                    confidence: NATIVE_WORD_CONFIDENCE,
                 }
             })
             .collect();
@@ -197,8 +212,8 @@ fn split_segment_to_words_lifted(
         let visible_width = crate::rendering::table_scripts::script_free_byte_len(word);
         let frac_start = visible_offset as f32 / total_bytes;
         let frac_width = visible_width as f32 / total_bytes;
-        let left = (advance + advance_offset + frac_start * seg.width).round().max(0.0) as u32;
-        let mut width = (frac_width * seg.width).round().max(1.0) as u32;
+        let left = word_coord(advance + advance_offset + frac_start * seg.width);
+        let mut width = word_coord((frac_width * seg.width).max(1.0));
         // A turned run's words are placed proportionally by byte count, where the whitespace
         // between them takes an average glyph's width. That overstates the real space so a
         // multi-word cell in a turned table can split into columns. Give each word but the
@@ -207,7 +222,7 @@ fn split_segment_to_words_lifted(
             && let Some(&(_, next_offset)) = spans.get(index + 1)
         {
             let gap = next_offset.saturating_sub(offset + word.len()) as f32;
-            width += (gap * 0.5 * seg.width / total_bytes).round().max(0.0) as u32;
+            width = (width + word_coord(gap * 0.5 * seg.width / total_bytes)).min(MAX_WORD_COORD);
         }
         words.push(HocrWord {
             text: word.to_string(),
@@ -215,7 +230,7 @@ fn split_segment_to_words_lifted(
             top: top_image,
             width,
             height: seg_height,
-            confidence: 95.0,
+            confidence: NATIVE_WORD_CONFIDENCE,
         });
     }
 
@@ -510,8 +525,8 @@ fn merge_touching_segment_boundaries(
 fn merge_hocr_words(prev: HocrWord, next: HocrWord) -> HocrWord {
     let left = prev.left.min(next.left);
     let top = prev.top.min(next.top);
-    let right = (prev.left + prev.width).max(next.left + next.width);
-    let bottom = (prev.top + prev.height).max(next.top + next.height);
+    let right = prev.right().max(next.right());
+    let bottom = prev.bottom().max(next.bottom());
 
     let mut text = prev.text;
     text.push_str(&next.text);
@@ -731,13 +746,63 @@ fn post_process_table_inner(
         return None;
     }
 
+    reject_prose_cells(&table, min_columns, layout_guided)?;
+
+    let HeaderSplit {
+        header_rows,
+        data_rows,
+        has_header,
+        record_key,
+    } = split_header_rows(&table, layout_guided)?;
+    let (mut processed, split_title_value_columns) = merge_header_rows(header_rows, data_rows)?;
+    fold_fragment_columns(
+        &mut processed,
+        split_title_value_columns,
+        layout_guided,
+        column_positions.as_deref_mut(),
+    )?;
+
+    prune_spurious_interior_column(&mut processed, layout_guided, column_positions.as_deref_mut());
+
+    if layout_guided {
+        fold_coincident_fragment_columns_left(&mut processed, column_positions.as_deref_mut());
+    }
+
+    // An OCR-split row-label tail (a word-group, or the number in `Item 1`) mints its own
+    // near-empty column that would otherwise trip the sparsity/asymmetry gates below and reject
+    // the entire table. Fold it into its left neighbour before those gates run (#1797, #1928).
+    // Scoped to the OCR path; layout-guided regions have their own stray-column cleanup. ~keep
+    if !layout_guided {
+        fold_sparse_label_tail_columns_left(&mut processed, column_positions);
+    }
+
+    reject_sparse_grid(&processed, layout_guided)?;
+    reject_list_or_word_grid(&processed, layout_guided)?;
+    reject_text_flow(&processed, layout_guided, definition_grid)?;
+    reject_content_asymmetry(&processed, layout_guided, definition_grid)?;
+    reject_wrapped_prose(&processed, definition_grid, record_key)?;
+    reject_prose_columns(&processed)?;
+    normalize_cells(&mut processed);
+
+    tracing::debug!(
+        target: "xberg::table_reconstruct",
+        rows = processed.len(),
+        cols = processed[0].len(),
+        "post_process_table_inner: accepted table"
+    );
+
+    Some((processed, has_header))
+}
+
+/// Reject a grid whose cells are too long to be table values, or that is too narrow.
+fn reject_prose_cells(table: &[Vec<String>], min_columns: usize, layout_guided: bool) -> Option<()> {
     let rejection_rows = table.len();
     let rejection_cols = table.first().map_or(0, Vec::len);
 
     let mut non_empty = 0usize;
     let mut long_cells = 0usize;
     let mut total_chars = 0usize;
-    for row in &table {
+    for row in table {
         for cell in row {
             let trimmed = cell.trim();
             if trimmed.is_empty() {
@@ -832,13 +897,26 @@ fn post_process_table_inner(
         return None;
     }
 
-    let record_key = record_key_column(&table, table.first().map_or(0, Vec::len));
-    let detected_start = find_data_start(&table, layout_guided);
+    Some(())
+}
+
+/// The rows of a candidate table, divided into its header block and its data.
+struct HeaderSplit {
+    header_rows: Vec<Vec<String>>,
+    data_rows: Vec<Vec<String>>,
+    has_header: bool,
+    record_key: Option<usize>,
+}
+
+fn split_header_rows(table: &[Vec<String>], layout_guided: bool) -> Option<HeaderSplit> {
+    let col_count = table.first().map_or(0, Vec::len);
+    let record_key = record_key_column(table, table.first().map_or(0, Vec::len));
+    let detected_start = find_data_start(table, layout_guided);
     // A record table's header is its leading label block: at least two rows that set two or more
     // cells across the table and hold no record identifier. A single row keeps the established
     // data-start scan. The rows below the block are data even when they fill one column (a
     // measure's cell continuing from the page above).
-    let record_header = record_key.map(|column| record_table_header_rows(&table, column));
+    let record_header = record_key.map(|column| record_table_header_rows(table, column));
     let data_start = match record_header {
         Some(rows) if (2..=MAX_RECORD_TABLE_HEADER_ROWS).contains(&rows) => rows,
         _ => detected_start,
@@ -849,7 +927,7 @@ fn post_process_table_inner(
     } else {
         Vec::new()
     };
-    let has_header = !header_rows.is_empty();
+    let has_header = !header_rows.is_empty() || first_row_heads_the_values_below(table);
     let mut data_rows = table[data_start..].to_vec();
 
     if header_rows.len() > MAX_MERGED_HEADER_ROWS {
@@ -894,6 +972,20 @@ fn post_process_table_inner(
         data_rows = data_rows[1..].to_vec();
     }
 
+    Some(HeaderSplit {
+        header_rows,
+        data_rows,
+        has_header,
+        record_key,
+    })
+}
+
+/// Fuse the header block into one row above the data, and flag the columns that hold only
+/// the tail of a title.
+fn merge_header_rows(
+    header_rows: Vec<Vec<String>>,
+    data_rows: Vec<Vec<String>>,
+) -> Option<(Vec<Vec<String>>, Vec<bool>)> {
     let column_count = header_rows.first().or_else(|| data_rows.first()).map_or(0, Vec::len);
 
     if column_count == 0 {
@@ -913,7 +1005,7 @@ fn post_process_table_inner(
     // than a standalone column label. Geometry alone cannot distinguish "In thousands" from
     // "debit", and folding the latter silently moves its values under the next column (#2029).
     // ~keep
-    let mut split_title_value_columns: Vec<bool> = (0..column_count)
+    let split_title_value_columns: Vec<bool> = (0..column_count)
         .map(|column| {
             header_rows.len() >= 2
                 && column > 0
@@ -955,8 +1047,18 @@ fn post_process_table_inner(
         return None;
     }
 
+    Some((processed, split_title_value_columns))
+}
+
+/// Fold the empty, header-less and fragment columns into their neighbours.
+fn fold_fragment_columns(
+    processed: &mut [Vec<String>],
+    mut split_title_value_columns: Vec<bool>,
+    layout_guided: bool,
+    mut column_positions: Option<&mut Vec<u32>>,
+) -> Option<()> {
     let mut data_char_counts: Vec<usize> = (0..processed[0].len())
-        .map(|column| column_data_char_count(&processed, column))
+        .map(|column| column_data_char_count(processed, column))
         .collect();
     let mut total_data_chars: usize = data_char_counts.iter().sum();
     let mut col = 0;
@@ -988,17 +1090,15 @@ fn post_process_table_inner(
         let drift_split_target = drift_fragment
             .then(|| {
                 let left = col.checked_sub(1).filter(|&neighbour| {
-                    columns_are_row_disjoint(&processed, neighbour, col)
-                        && column_reads_as_values(&processed, neighbour)
+                    columns_are_row_disjoint(processed, neighbour, col) && column_reads_as_values(processed, neighbour)
                 });
                 let right = (col + 1 < processed[0].len()).then_some(col + 1).filter(|&neighbour| {
-                    columns_are_row_disjoint(&processed, col, neighbour)
-                        && column_reads_as_values(&processed, neighbour)
+                    columns_are_row_disjoint(processed, col, neighbour) && column_reads_as_values(processed, neighbour)
                 });
                 left.or(right)
             })
             .flatten()
-            .filter(|_| column_reads_as_values(&processed, col));
+            .filter(|_| column_reads_as_values(processed, col));
         // ~keep The title column is the left neighbour, so it exists only when one does. Earlier
         // folds shift a flagged column left, and it can reach column 0 with its flag still set.
         let split_title_column = col
@@ -1017,7 +1117,7 @@ fn post_process_table_inner(
             && column_is_a_header_fragment(&header_text, col, processed[0].len(), empty_count, data_row_count);
 
         if data_empty {
-            merge_header_only_column(&mut processed, col, header_text, column_positions.as_deref_mut());
+            merge_header_only_column(processed, col, header_text, column_positions.as_deref_mut());
             total_data_chars -= data_char_counts.remove(col);
             split_title_value_columns.remove(col);
         } else if sparse_and_headerless || header_fragment || split_title_value_track {
@@ -1025,7 +1125,7 @@ fn post_process_table_inner(
             let previous_target_chars = data_char_counts[target_before_fold];
             let moved_chars = data_char_counts[col];
             fold_column_into_neighbour(
-                &mut processed,
+                processed,
                 col,
                 Some(target_before_fold),
                 split_title_column,
@@ -1038,7 +1138,7 @@ fn post_process_table_inner(
             };
             data_char_counts.remove(col);
             split_title_value_columns.remove(col);
-            let merged_chars = column_data_char_count(&processed, target_after_fold);
+            let merged_chars = column_data_char_count(processed, target_after_fold);
             data_char_counts[target_after_fold] = merged_chars;
             total_data_chars = total_data_chars - previous_target_chars - moved_chars + merged_chars;
         } else {
@@ -1068,20 +1168,10 @@ fn post_process_table_inner(
         return None;
     }
 
-    prune_spurious_interior_column(&mut processed, layout_guided, column_positions.as_deref_mut());
+    Some(())
+}
 
-    if layout_guided {
-        fold_coincident_fragment_columns_left(&mut processed, column_positions.as_deref_mut());
-    }
-
-    // An OCR-split row-label tail (a word-group, or the number in `Item 1`) mints its own
-    // near-empty column that would otherwise trip the sparsity/asymmetry gates below and reject
-    // the entire table. Fold it into its left neighbour before those gates run (#1797, #1928).
-    // Scoped to the OCR path; layout-guided regions have their own stray-column cleanup. ~keep
-    if !layout_guided {
-        fold_sparse_label_tail_columns_left(&mut processed, column_positions);
-    }
-
+fn reject_sparse_grid(processed: &[Vec<String>], layout_guided: bool) -> Option<()> {
     let data_row_count = processed.len() - 1;
     if data_row_count > 0 {
         for c in 0..processed[0].len() {
@@ -1119,36 +1209,38 @@ fn post_process_table_inner(
         }
     }
 
-    {
-        let total_data_cells = data_row_count * processed[0].len();
-        if total_data_cells > 0 {
-            let filled = processed[1..]
-                .iter()
-                .flat_map(|row| row.iter())
-                .filter(|cell| !cell.trim().is_empty())
-                .count();
-            let too_sparse = if layout_guided {
-                filled * 20 < total_data_cells * 3
-            } else {
-                filled * 5 < total_data_cells * 2
-            };
-            if too_sparse {
-                tracing::debug!(
-                    target: "xberg::table_reconstruct",
-                    reason = "overall_density",
-                    filled,
-                    total_data_cells,
-                    density = filled as f64 / total_data_cells as f64,
-                    limit = if layout_guided { 3.0 / 20.0 } else { 2.0 / 5.0 },
-                    rows = processed.len(),
-                    cols = processed[0].len(),
-                    "post_process_table_inner: rejected table"
-                );
-                return None;
-            }
+    let total_data_cells = data_row_count * processed[0].len();
+    if total_data_cells > 0 {
+        let filled = processed[1..]
+            .iter()
+            .flat_map(|row| row.iter())
+            .filter(|cell| !cell.trim().is_empty())
+            .count();
+        let too_sparse = if layout_guided {
+            filled * 20 < total_data_cells * 3
+        } else {
+            filled * 5 < total_data_cells * 2
+        };
+        if too_sparse {
+            tracing::debug!(
+                target: "xberg::table_reconstruct",
+                reason = "overall_density",
+                filled,
+                total_data_cells,
+                density = filled as f64 / total_data_cells as f64,
+                limit = if layout_guided { 3.0 / 20.0 } else { 2.0 / 5.0 },
+                rows = processed.len(),
+                cols = processed[0].len(),
+                "post_process_table_inner: rejected table"
+            );
+            return None;
         }
     }
 
+    Some(())
+}
+
+fn reject_list_or_word_grid(processed: &[Vec<String>], layout_guided: bool) -> Option<()> {
     // A candidate whose column 0 is bare list markers ("1.", "a)", "•") end to end — the
     // header row included — is an ordered/bulleted list, not a table: the marker is
     // line-numbering supplied by the source layout, not a discrete data value
@@ -1179,7 +1271,7 @@ fn post_process_table_inner(
         }
     }
 
-    let dense_numeric_grid = is_dense_numeric_grid(&processed);
+    let dense_numeric_grid = is_dense_numeric_grid(processed);
 
     if processed[0].len() >= 5 {
         let mut single_word_cells = 0usize;
@@ -1198,10 +1290,10 @@ fn post_process_table_inner(
             }
         }
         let threshold = if layout_guided { 85 } else { 70 };
-        let dense_scalar_grid = layout_guided && is_dense_scalar_grid(&processed);
+        let dense_scalar_grid = layout_guided && is_dense_scalar_grid(processed);
         if !dense_numeric_grid
             && !dense_scalar_grid
-            && !is_predominantly_numeric_short_grid(&processed)
+            && !is_predominantly_numeric_short_grid(processed)
             && non_empty_cells >= 6
             && single_word_cells * 100 > non_empty_cells * threshold
         {
@@ -1220,6 +1312,10 @@ fn post_process_table_inner(
         }
     }
 
+    Some(())
+}
+
+fn reject_text_flow(processed: &[Vec<String>], layout_guided: bool, definition_grid: bool) -> Option<()> {
     if processed[0].len() >= 2 {
         // The marker relaxation below applies only when column 0 has no header label of its
         // own. A header cell like "Line" or "#" means the punctuated numbers beneath it are
@@ -1276,88 +1372,95 @@ fn post_process_table_inner(
         }
     }
 
-    {
-        let num_cols = processed[0].len();
-        let col_char_counts: Vec<usize> = (0..num_cols)
-            .map(|c| {
-                processed[1..]
-                    .iter()
-                    .map(|row| row.get(c).map_or(0, |cell| cell.trim().len()))
-                    .sum()
-            })
-            .collect();
-        let total_chars_asym: usize = col_char_counts.iter().sum();
+    Some(())
+}
 
-        if total_chars_asym > 0 {
-            let (dominant_column, dominant_char_count) = col_char_counts
+fn reject_content_asymmetry(processed: &[Vec<String>], layout_guided: bool, definition_grid: bool) -> Option<()> {
+    let data_row_count = processed.len() - 1;
+    let num_cols = processed[0].len();
+    let col_char_counts: Vec<usize> = (0..num_cols)
+        .map(|c| {
+            processed[1..]
                 .iter()
-                .copied()
-                .enumerate()
-                .max_by_key(|&(_, count)| count)
-                .unwrap_or((0, 0));
-            let max_col_share = dominant_char_count as f64 / total_chars_asym as f64;
-            let dominant_threshold = if layout_guided { 0.92 } else { 0.85 };
-            let label_value_table = dominant_column == 0 && is_label_value_table(&processed);
-            // A definition grid's order column is short labels against single
-            // characters (`Credit Tier | x`, `Bad Debt Factor | =`), so it owns
-            // almost all the characters by construction; the caller established
-            // the label/value shape from geometry as well as text
-            // (xberg-io/xberg#3351).
-            if max_col_share > dominant_threshold && !label_value_table && !definition_grid {
-                tracing::debug!(
-                    target: "xberg::table_reconstruct",
-                    reason = "content_asymmetry_dominant_column",
-                    max_col_share,
-                    dominant_threshold,
-                    rows = processed.len(),
-                    cols = processed[0].len(),
-                    "post_process_table_inner: rejected table"
-                );
-                return None;
-            }
+                .map(|row| row.get(c).map_or(0, |cell| cell.trim().len()))
+                .sum()
+        })
+        .collect();
+    let total_chars_asym: usize = col_char_counts.iter().sum();
 
-            if !layout_guided {
-                for (c, &col_chars) in col_char_counts.iter().enumerate() {
-                    let char_share = col_chars as f64 / total_chars_asym as f64;
-                    let empty_in_col = processed[1..]
-                        .iter()
-                        .filter(|row| row.get(c).is_none_or(|cell| cell.trim().is_empty()))
-                        .count();
-                    let empty_ratio = empty_in_col as f64 / data_row_count as f64;
+    if total_chars_asym > 0 {
+        let (dominant_column, dominant_char_count) = col_char_counts
+            .iter()
+            .copied()
+            .enumerate()
+            .max_by_key(|&(_, count)| count)
+            .unwrap_or((0, 0));
+        let max_col_share = dominant_char_count as f64 / total_chars_asym as f64;
+        let dominant_threshold = if layout_guided { 0.92 } else { 0.85 };
+        let label_value_table = dominant_column == 0 && is_label_value_table(processed);
+        // A definition grid's order column is short labels against single
+        // characters (`Credit Tier | x`, `Bad Debt Factor | =`), so it owns
+        // almost all the characters by construction; the caller established
+        // the label/value shape from geometry as well as text
+        // (xberg-io/xberg#3351).
+        if max_col_share > dominant_threshold && !label_value_table && !definition_grid {
+            tracing::debug!(
+                target: "xberg::table_reconstruct",
+                reason = "content_asymmetry_dominant_column",
+                max_col_share,
+                dominant_threshold,
+                rows = processed.len(),
+                cols = processed[0].len(),
+                "post_process_table_inner: rejected table"
+            );
+            return None;
+        }
 
-                    // A column with its own non-empty header label (e.g. a bank statement's
-                    // "DEPOSIT", populated on only a minority of transaction rows) is a
-                    // legitimate, intentionally sparse column, not a stray annotation/footnote
-                    // fragment split from prose -- mirrors `prune_spurious_interior_column`'s
-                    // established rule elsewhere in this file (`header[column].trim().is_empty()`
-                    // gates eligibility there too), rather than introducing a new signal
-                    // (xberg-io/xberg#1649). ~keep
-                    let column_has_own_header = processed
-                        .first()
-                        .and_then(|header| header.get(c))
-                        .is_some_and(|cell| !cell.trim().is_empty());
-                    if column_is_a_sparse_fragment_for_ocr(col_chars, total_chars_asym, empty_in_col, data_row_count)
-                        && !column_has_own_header
-                    {
-                        tracing::debug!(
-                            target: "xberg::table_reconstruct",
-                            reason = "content_asymmetry_sparse_column",
-                            col = c,
-                            char_share,
-                            empty_ratio,
-                            char_share_limit = 0.15,
-                            empty_ratio_limit = 0.5,
-                            rows = processed.len(),
-                            cols = processed[0].len(),
-                            "post_process_table_inner: rejected table"
-                        );
-                        return None;
-                    }
+        if !layout_guided {
+            for (c, &col_chars) in col_char_counts.iter().enumerate() {
+                let char_share = col_chars as f64 / total_chars_asym as f64;
+                let empty_in_col = processed[1..]
+                    .iter()
+                    .filter(|row| row.get(c).is_none_or(|cell| cell.trim().is_empty()))
+                    .count();
+                let empty_ratio = empty_in_col as f64 / data_row_count as f64;
+
+                // A column with its own non-empty header label (e.g. a bank statement's
+                // "DEPOSIT", populated on only a minority of transaction rows) is a
+                // legitimate, intentionally sparse column, not a stray annotation/footnote
+                // fragment split from prose -- mirrors `prune_spurious_interior_column`'s
+                // established rule elsewhere in this file (`header[column].trim().is_empty()`
+                // gates eligibility there too), rather than introducing a new signal
+                // (xberg-io/xberg#1649). ~keep
+                let column_has_own_header = processed
+                    .first()
+                    .and_then(|header| header.get(c))
+                    .is_some_and(|cell| !cell.trim().is_empty());
+                if column_is_a_sparse_fragment_for_ocr(col_chars, total_chars_asym, empty_in_col, data_row_count)
+                    && !column_has_own_header
+                {
+                    tracing::debug!(
+                        target: "xberg::table_reconstruct",
+                        reason = "content_asymmetry_sparse_column",
+                        col = c,
+                        char_share,
+                        empty_ratio,
+                        char_share_limit = 0.15,
+                        empty_ratio_limit = 0.5,
+                        rows = processed.len(),
+                        cols = processed[0].len(),
+                        "post_process_table_inner: rejected table"
+                    );
+                    return None;
                 }
             }
         }
     }
 
+    Some(())
+}
+
+fn reject_wrapped_prose(processed: &[Vec<String>], definition_grid: bool, record_key: Option<usize>) -> Option<()> {
     if processed.len() > 3 && processed[0].len() >= 2 {
         let last_col = processed[0].len() - 1;
         let mut continuation_count = 0usize;
@@ -1381,7 +1484,7 @@ fn post_process_table_inner(
         }
         if eligible_transitions >= 3
             && continuation_count * 10 > eligible_transitions * 4
-            && !has_recurring_numeric_tracks(&processed)
+            && !has_recurring_numeric_tracks(processed)
         {
             tracing::debug!(
                 target: "xberg::table_reconstruct",
@@ -1402,7 +1505,7 @@ fn post_process_table_inner(
     // prose columns, not a table: a wrapped table cell continues in one column while the
     // others hold values (nougat_005 page 1 read its SUMMARY and INDICATORS columns as a
     // 16-row table, row by row). ~keep
-    if !definition_grid && !has_recurring_numeric_tracks(&processed) {
+    if !definition_grid && !has_recurring_numeric_tracks(processed) {
         // A record table restarts each wrapped cell at a key row and leaves the key column blank
         // on its continuation lines; its wraps are cells wrapping, not columns of running prose.
         // The Federal Register's measure tables restart on the `CMIT ID` column (xberg-io/xberg#3445).
@@ -1418,6 +1521,16 @@ fn post_process_table_inner(
                 target: "xberg::table_reconstruct",
                 reason = "parallel_column_wraps",
                 wrapping_columns,
+                rows = processed.len(),
+                cols = processed[0].len(),
+                "post_process_table_inner: rejected table"
+            );
+            return None;
+        }
+        if is_short_paragraph(processed) {
+            tracing::debug!(
+                target: "xberg::table_reconstruct",
+                reason = "short_paragraph",
                 rows = processed.len(),
                 cols = processed[0].len(),
                 "post_process_table_inner: rejected table"
@@ -1440,88 +1553,92 @@ fn post_process_table_inner(
         }
     }
 
-    {
-        let num_cols = processed[0].len();
-        let num_data_rows = processed.len() - 1;
-        if num_data_rows > 20 && num_cols <= 3 {
-            let total_data_cells = num_data_rows * num_cols;
-            let filled_cells = processed[1..]
-                .iter()
-                .flat_map(|row| row.iter())
-                .filter(|cell| !cell.trim().is_empty())
-                .count();
-            if total_data_cells > 0 && looks_like_prose_in_columns(&processed[1..], num_cols) {
-                tracing::debug!(
-                    target: "xberg::table_reconstruct",
-                    reason = "prose_in_columns_high_row_low_column",
-                    filled_cells,
-                    total_data_cells,
-                    fill_ratio = filled_cells as f64 / total_data_cells as f64,
-                    rows = processed.len(),
-                    cols = num_cols,
-                    "post_process_table_inner: rejected table"
-                );
-                return None;
-            }
+    Some(())
+}
+
+fn reject_prose_columns(processed: &[Vec<String>]) -> Option<()> {
+    let num_cols = processed[0].len();
+    let num_data_rows = processed.len() - 1;
+    if num_data_rows > 20 && num_cols <= 3 {
+        let total_data_cells = num_data_rows * num_cols;
+        let filled_cells = processed[1..]
+            .iter()
+            .flat_map(|row| row.iter())
+            .filter(|cell| !cell.trim().is_empty())
+            .count();
+        if total_data_cells > 0 && looks_like_prose_in_columns(&processed[1..], num_cols) {
+            tracing::debug!(
+                target: "xberg::table_reconstruct",
+                reason = "prose_in_columns_high_row_low_column",
+                filled_cells,
+                total_data_cells,
+                fill_ratio = filled_cells as f64 / total_data_cells as f64,
+                rows = processed.len(),
+                cols = num_cols,
+                "post_process_table_inner: rejected table"
+            );
+            return None;
         }
     }
 
-    {
-        let num_cols = processed[0].len();
-        let num_data_rows = processed.len() - 1;
-        if (3..=5).contains(&num_cols) && num_data_rows >= 5 {
-            let col_avg_lengths: Vec<f64> = (0..num_cols)
-                .map(|c| {
-                    let mut total_len = 0usize;
-                    let mut count = 0usize;
-                    for row in processed.iter().skip(1) {
-                        let cell = row.get(c).map(|s| s.trim()).unwrap_or("");
-                        if !cell.is_empty() {
-                            total_len += cell.len();
-                            count += 1;
-                        }
+    let num_cols = processed[0].len();
+    let num_data_rows = processed.len() - 1;
+    if (3..=5).contains(&num_cols) && num_data_rows >= 5 {
+        let col_avg_lengths: Vec<f64> = (0..num_cols)
+            .map(|c| {
+                let mut total_len = 0usize;
+                let mut count = 0usize;
+                for row in processed.iter().skip(1) {
+                    let cell = row.get(c).map(|s| s.trim()).unwrap_or("");
+                    if !cell.is_empty() {
+                        total_len += cell.len();
+                        count += 1;
                     }
-                    if count > 0 {
-                        total_len as f64 / count as f64
-                    } else {
-                        0.0
-                    }
-                })
-                .collect();
+                }
+                if count > 0 {
+                    total_len as f64 / count as f64
+                } else {
+                    0.0
+                }
+            })
+            .collect();
 
-            let text_col_avgs: Vec<f64> = col_avg_lengths.iter().copied().filter(|&avg| avg > 15.0).collect();
+        let text_col_avgs: Vec<f64> = col_avg_lengths.iter().copied().filter(|&avg| avg > 15.0).collect();
 
-            if text_col_avgs.len() >= 3 {
-                let min_avg = text_col_avgs.iter().copied().fold(f64::INFINITY, f64::min);
-                let max_avg = text_col_avgs.iter().copied().fold(0.0_f64, f64::max);
+        if text_col_avgs.len() >= 3 {
+            let min_avg = text_col_avgs.iter().copied().fold(f64::INFINITY, f64::min);
+            let max_avg = text_col_avgs.iter().copied().fold(0.0_f64, f64::max);
 
-                if min_avg > 0.0 && max_avg <= min_avg * 2.0 {
-                    let total_data_cells = num_data_rows * num_cols;
-                    let filled_cells = processed[1..]
-                        .iter()
-                        .flat_map(|row| row.iter())
-                        .filter(|cell| !cell.trim().is_empty())
-                        .count();
-                    let fill_rate = filled_cells as f64 / total_data_cells as f64;
-                    if fill_rate > 0.75 {
-                        tracing::debug!(
-                            target: "xberg::table_reconstruct",
-                            reason = "uniform_column_prose",
-                            min_avg,
-                            max_avg,
-                            fill_rate,
-                            fill_rate_limit = 0.75,
-                            rows = processed.len(),
-                            cols = num_cols,
-                            "post_process_table_inner: rejected table"
-                        );
-                        return None;
-                    }
+            if min_avg > 0.0 && max_avg <= min_avg * 2.0 {
+                let total_data_cells = num_data_rows * num_cols;
+                let filled_cells = processed[1..]
+                    .iter()
+                    .flat_map(|row| row.iter())
+                    .filter(|cell| !cell.trim().is_empty())
+                    .count();
+                let fill_rate = filled_cells as f64 / total_data_cells as f64;
+                if fill_rate > 0.75 {
+                    tracing::debug!(
+                        target: "xberg::table_reconstruct",
+                        reason = "uniform_column_prose",
+                        min_avg,
+                        max_avg,
+                        fill_rate,
+                        fill_rate_limit = 0.75,
+                        rows = processed.len(),
+                        cols = num_cols,
+                        "post_process_table_inner: rejected table"
+                    );
+                    return None;
                 }
             }
         }
     }
 
+    Some(())
+}
+
+fn normalize_cells(processed: &mut [Vec<String>]) {
     for cell in &mut processed[0] {
         let text = cell.trim().replace("  ", " ");
         *cell = text;
@@ -1533,12 +1650,21 @@ fn post_process_table_inner(
     // part code `HRE - HReco`). Row 0 already never reaches this loop, kept above (xberg-io/
     // xberg#1582). ~keep
     let numeric_columns: Vec<bool> = (0..processed[0].len())
-        .map(|col| column_is_numeric_for_normalization(&processed, col))
+        .map(|col| column_is_numeric_for_normalization(processed, col))
+        .collect();
+    let sign_columns: Vec<bool> = (0..processed[0].len())
+        .map(|col| next_column_holds_only_signed_numbers(processed, col))
         .collect();
 
     for row in processed.iter_mut().skip(1) {
-        for (col, cell) in row.iter_mut().enumerate() {
-            if numeric_columns.get(col).copied().unwrap_or(false) {
+        for col in 0..row.len() {
+            let signs_next = sign_columns.get(col).copied().unwrap_or(false)
+                && is_lone_dash_cell(row[col].trim())
+                && row.get(col + 1).is_some_and(|next| !next.trim().is_empty());
+            let cell = &mut row[col];
+            if signs_next {
+                *cell = "-".to_string();
+            } else if numeric_columns.get(col).copied().unwrap_or(false) {
                 normalize_data_cell(cell);
             } else {
                 let trimmed = cell.trim().to_string();
@@ -1546,15 +1672,6 @@ fn post_process_table_inner(
             }
         }
     }
-
-    tracing::debug!(
-        target: "xberg::table_reconstruct",
-        rows = processed.len(),
-        cols = processed[0].len(),
-        "post_process_table_inner: accepted table"
-    );
-
-    Some((processed, has_header))
 }
 
 fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {
@@ -1585,6 +1702,28 @@ fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {
     {
         return 1;
     }
+    if let Some(first_row) = table.first()
+        && first_row.len() >= 2
+        && first_row.iter().all(|cell| {
+            let cell = cell.trim();
+            !cell.is_empty() && cell.chars().any(char::is_alphabetic) && !cell_has_amount_syntax(cell)
+        })
+        && first_row
+            .iter()
+            .filter(|cell| cell.chars().any(|character| character.is_ascii_digit()))
+            .count()
+            >= 2
+        && first_row
+            .iter()
+            .filter(|cell| {
+                cell.chars().any(char::is_alphabetic) && !cell.chars().any(|character| character.is_ascii_digit())
+            })
+            .count()
+            >= 1
+        && table.get(1).is_some_and(|row| digit_cell_count(row) > 0)
+    {
+        return 1;
+    }
 
     let col_count = table.first().map_or(0, Vec::len);
     let required_digit_cells = DEFAULT_MIN_DATA_ROW_DIGIT_CELLS.min(col_count.max(1));
@@ -1599,6 +1738,7 @@ fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {
         return 1;
     }
     let first_numeric_row = earliest_data_row_before(table, first_numeric_row);
+    let first_numeric_row = before_misread_code_rows(table, first_numeric_row);
     if !layout_guided
         && first_numeric_row > 0
         && table.get(first_numeric_row).is_some_and(|row| {
@@ -1661,6 +1801,42 @@ fn earliest_data_row_before(table: &[Vec<String>], first_numeric_row: usize) -> 
                 .count()
                 >= required
         })
+        .unwrap_or(first_numeric_row)
+}
+
+/// Rows that must open with one code shape before a row above them counts as a misread one.
+const CODE_ROW_MIN_REPEATS: usize = 3;
+
+/// The shape of a code of ASCII capitals and digits, such as `99H` for `01H`, with each `O` taken
+/// as the zero it can be misread from. `None` without a capital that is no `O`, or without a digit.
+fn code_shape(cell: &str) -> Option<String> {
+    let shape: String = cell
+        .trim()
+        .chars()
+        .map(|c| if c.is_ascii_digit() || c == 'O' { '9' } else { c })
+        .collect();
+    let is_code = shape.chars().all(|c| c == '9' || c.is_ascii_uppercase())
+        && shape.contains('9')
+        && shape.contains(|c: char| c.is_ascii_uppercase());
+    is_code.then_some(shape)
+}
+
+/// OCR reads the code `00H` as `OOH`. Such a row holds no digit, so the digit count takes it as
+/// the last line of the header. It is data when its first cell has the shape of the codes that
+/// open the rows below. ~keep
+fn before_misread_code_rows(table: &[Vec<String>], first_numeric_row: usize) -> usize {
+    let shape = |row: usize| table.get(row)?.first().and_then(|cell| code_shape(cell));
+    let Some(code) = shape(first_numeric_row) else {
+        return first_numeric_row;
+    };
+    let repeats = |row: usize| shape(row).as_ref() == Some(&code);
+    if !(first_numeric_row..first_numeric_row + CODE_ROW_MIN_REPEATS).all(repeats) {
+        return first_numeric_row;
+    }
+    (0..first_numeric_row)
+        .rev()
+        .take_while(|&row| repeats(row))
+        .last()
         .unwrap_or(first_numeric_row)
 }
 
@@ -1790,6 +1966,18 @@ fn row_reads_as_year_header(row: &[String]) -> bool {
             cell.strip_prefix("Year ")
                 .is_some_and(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
         })
+}
+
+/// Whether the first row holds column labels over values. Period labels that carry digits
+/// (`Metric | FY 2021 | FY 2022`) count as numeric cells, so such a row looks like data. ~keep
+pub(crate) fn first_row_heads_the_values_below(table: &[Vec<String>]) -> bool {
+    let [first, second, ..] = table else {
+        return false;
+    };
+    let (Some((corner, labels)), Some((_, values))) = (first.split_first(), second.split_first()) else {
+        return false;
+    };
+    !corner.chars().any(|character| character.is_ascii_digit()) && row_reads_as_structural_period_header(labels, values)
 }
 
 /// A neutral period-header row is identified by its relationship to the first amount row, not by
@@ -3283,6 +3471,84 @@ fn line_returns_to_row_start(above: &[String], below: &[String]) -> bool {
         && below[first].trim().starts_with(char::is_lowercase)
 }
 
+/// Fewest words of each full line of a paragraph that was cut into cells.
+const MIN_PARAGRAPH_LINE_WORDS: usize = 8;
+
+/// Fewest columns of a paragraph whose last line was cut into cells too.
+const MIN_CUT_PARAGRAPH_COLUMNS: usize = 4;
+
+/// Whether every cell of the grid runs on into the next one, from the first word to the full stop.
+///
+/// Each row fills its cells from the left, and a cell opens with a capital only after the end of a
+/// sentence. The cells of a table have labels, blanks between them, or a full stop in more than one cell of
+/// the last row. ~keep
+fn is_cut_at_word_spaces(grid: &[Vec<String>]) -> bool {
+    let is_full = |cell: &&String| !cell.trim().is_empty();
+    let is_filled_from_the_left =
+        |row: &Vec<String>| row.iter().take_while(is_full).count() == row.iter().filter(is_full).count();
+    let ends_a_sentence = |cell: &str| cell.ends_with(['.', '?', '!']);
+    let cells: Vec<&str> = grid
+        .iter()
+        .flatten()
+        .map(|cell| cell.trim())
+        .filter(|cell| !cell.is_empty())
+        .collect();
+    let last_row = grid.last().map_or(0, |row| row.iter().filter(is_full).count());
+    grid.first().is_some_and(|row| row.len() >= MIN_CUT_PARAGRAPH_COLUMNS)
+        && grid.iter().all(is_filled_from_the_left)
+        && cells.windows(2).all(|pair| {
+            if ends_a_sentence(pair[0]) {
+                pair[1].starts_with(char::is_uppercase)
+            } else {
+                pair[1].starts_with(char::is_lowercase)
+            }
+        })
+        && cells[cells.len() - last_row..]
+            .iter()
+            .filter(|cell| ends_a_sentence(cell))
+            .count()
+            == 1
+        && cells.last().is_some_and(|cell| cell.ends_with('.'))
+}
+
+/// Whether the grid is one paragraph whose lines were cut at wide word spaces.
+///
+/// `row_continuation_flow` needs more rows than a paragraph of three lines has. Here every line but the
+/// last is long, each line runs on into the next, and the last line is the end of a sentence that stands
+/// alone at the left. A last line in more than one cell counts only where [`is_cut_at_word_spaces`]. A
+/// digit anywhere keeps the grid. ~keep
+fn is_short_paragraph(grid: &[Vec<String>]) -> bool {
+    let Some((last, lines)) = grid.split_last() else {
+        return false;
+    };
+    let text = |row: &[String]| {
+        row.iter()
+            .map(|cell| cell.trim())
+            .filter(|cell| !cell.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let runs_on = |pair: &[Vec<String>]| {
+        let (above, below) = (text(&pair[0]), text(&pair[1]));
+        if above.ends_with(['.', '?', '!']) {
+            below.starts_with(char::is_uppercase)
+        } else {
+            below.starts_with(char::is_lowercase)
+        }
+    };
+    let ends_the_paragraph = last.split_first().is_some_and(|(first, rest)| {
+        let first = first.trim();
+        first.starts_with(char::is_lowercase) && first.ends_with('.') && rest.iter().all(|cell| cell.trim().is_empty())
+    });
+    lines.len() >= 2
+        && (ends_the_paragraph || is_cut_at_word_spaces(grid))
+        && grid.windows(2).all(runs_on)
+        && lines
+            .iter()
+            .all(|row| text(row).split_whitespace().count() >= MIN_PARAGRAPH_LINE_WORDS)
+        && !grid.iter().flatten().any(|cell| cell.contains(char::is_numeric))
+}
+
 /// Recurring numeric tracks are positive table evidence strong enough to
 /// distinguish wrapped row labels from prose flowing across inferred cells. ~keep
 fn has_recurring_numeric_tracks(grid: &[Vec<String>]) -> bool {
@@ -3935,14 +4201,13 @@ fn normalize_data_cell(cell: &mut String) {
         return;
     }
 
-    let mut text = normalize_dash_glyphs_and_spacing(trimmed);
-    text = text.replace("E-", "e-").replace("E+", "e+");
-
-    if text == "-" {
-        text.clear();
+    let text = normalize_dash_glyphs_and_spacing(trimmed);
+    if !looks_like_numeric_literal(&text) {
+        *cell = trimmed.to_string();
+        return;
     }
 
-    *cell = text;
+    *cell = text.replace("E-", "e-").replace("E+", "e+");
 }
 
 /// Rewrites em-dash, en-dash and minus-sign glyphs to an ASCII hyphen and collapses the
@@ -3994,6 +4259,26 @@ fn column_is_numeric_for_normalization(table: &[Vec<String>], col: usize) -> boo
 /// [`column_is_numeric_for_normalization`].
 fn is_lone_dash_cell(text: &str) -> bool {
     matches!(text, "-" | "\u{2014}" | "\u{2013}" | "\u{2212}")
+}
+
+/// Whether the column after `col` holds numbers only in data rows where `col` holds no value
+/// of its own, and at least one of those rows holds a lone dash. Such a dash is the minus sign of
+/// the number beside it, printed in a column of its own, and not a nil value: a column of amounts
+/// is also filled in rows where the one before it holds a number. A row with an empty cell before
+/// its number does not decide, so one dash that OCR missed does not erase the others.
+fn next_column_holds_only_signed_numbers(table: &[Vec<String>], col: usize) -> bool {
+    let mut signed = false;
+    for row in table.iter().skip(1) {
+        let Some(next) = row.get(col + 1).map(|cell| cell.trim()).filter(|cell| !cell.is_empty()) else {
+            continue;
+        };
+        let sign = row[col].trim();
+        if !next.starts_with(|c: char| c.is_ascii_digit()) || !(sign.is_empty() || is_lone_dash_cell(sign)) {
+            return false;
+        }
+        signed |= !sign.is_empty();
+    }
+    signed
 }
 
 /// Whether `text` — already run through [`normalize_dash_glyphs_and_spacing`] — is a bare
@@ -4055,6 +4340,7 @@ mod tests {
     #[cfg(feature = "pdf")]
     fn make_seg(text: &str, x: f32, y: f32, width: f32, height: f32) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x,
             y,
@@ -4073,6 +4359,24 @@ mod tests {
             text_style: None,
             inferred_space_offsets: Vec::new(),
         }
+    }
+
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn word_geometry_from_a_segment_is_capped_at_the_coordinate_limit() {
+        let seg = make_seg("Hello", 1.0e12, -1.0e12, 1.0e12, 1.0e12);
+        let word = &split_segment_to_words(&seg, 800.0)[0];
+        assert_eq!(
+            (word.left, word.top, word.width, word.height),
+            (MAX_WORD_COORD, 800, MAX_WORD_COORD, MAX_WORD_COORD)
+        );
+
+        let seg = make_seg("Col A", 1.0e12, 500.0, 1.0e12, 12.0);
+        let words = split_segment_to_words(&seg, 800.0);
+        assert_eq!(
+            words.iter().map(|word| word.left).collect::<Vec<_>>(),
+            vec![MAX_WORD_COORD; 2]
+        );
     }
 
     #[cfg(feature = "pdf")]
@@ -4728,6 +5032,31 @@ mod tests {
     }
 
     #[test]
+    fn a_code_misread_without_digits_opens_the_data() {
+        let table = |codes: [&str; 4]| -> Vec<Vec<String>> {
+            [
+                ["", "", "Table 3-12.", "Encoding of Descriptors"],
+                ["Value", "Type", "", "Description"],
+                [codes[0], "General", "", "Null descriptor"],
+                [codes[1], "TLB: 4", "", "KByte pages, 4-way"],
+                [codes[2], "TLB: 4", "", "MByte pages, fully associative"],
+                [codes[3], "TLB: 4", "", "KByte pages, 64 entries"],
+            ]
+            .iter()
+            .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+            .collect()
+        };
+
+        for layout_guided in [false, true] {
+            let start = |codes| find_data_start(&table(codes), layout_guided);
+            assert_eq!(start(["OOH", "01H", "02H", "03H"]), 2);
+            assert_eq!(start(["Code", "01H", "02H", "03H"]), 3, "a label stays in the header");
+            assert_eq!(start(["ISO", "100", "200", "400"]), 3, "plain numbers are no codes");
+            assert_eq!(start(["OOH", "01H", "02K", "03H"]), 3, "the shape must repeat");
+        }
+    }
+
+    #[test]
     fn complete_label_row_is_the_whole_header_above_section_rows() {
         let table: Vec<Vec<String>> = [
             ["Security", "Shares", "Value"],
@@ -5180,6 +5509,98 @@ mod tests {
             "",
         ]);
         assert!(line_returns_to_row_start(&broken, &returned));
+    }
+
+    #[test]
+    fn a_paragraph_of_three_lines_cut_into_cells_is_not_a_table() {
+        let paragraphs = [
+            vec![
+                row(&[
+                    "Beyond the courtyard,",
+                    "a narrow pathway",
+                    "led toward the lighthouse. During",
+                ]),
+                row(&[
+                    "at midday,",
+                    "the keeper inspected a brass compass and",
+                    "repaired a cracked",
+                ]),
+                row(&["window before supper.", "", ""]),
+            ],
+            vec![
+                row(&["Across the quiet harbor, fishing boats arrived", "with silver baskets."]),
+                row(&[
+                    "Neighbors delivered warm bread to the dock and counted",
+                    "lamps while the",
+                ]),
+                row(&["evening tide rose gently.", ""]),
+            ],
+            vec![
+                row(&[
+                    "The coastal",
+                    "archive",
+                    "opened",
+                    "its wooden shutters before sunrise. Volunteers",
+                    "",
+                    "",
+                ]),
+                row(&[
+                    "carried",
+                    "maps into the",
+                    "reading",
+                    "room",
+                    "and carefully recorded",
+                    "each original",
+                ]),
+                row(&["label", "beside the central", "register.", "", "", ""]),
+            ],
+        ];
+        for paragraph in paragraphs {
+            assert!(is_short_paragraph(&paragraph), "{paragraph:?}");
+            assert_eq!(post_process_table(paragraph, false, false), None);
+        }
+    }
+
+    #[test]
+    fn a_small_table_of_words_is_not_a_paragraph() {
+        let table = |last: [&str; 2], value: &str| {
+            vec![
+                row(&["Name of the option in the file", "What the option does there"]),
+                row(&["maximum number of open network", value]),
+                row(&last),
+            ]
+        };
+        let value = "how many clients may wait";
+        assert!(is_short_paragraph(&table(["connections.", ""], value)));
+        assert!(!is_short_paragraph(&table(["connections.", "in the queue"], value)));
+        assert!(!is_short_paragraph(&table(["connections", ""], value)));
+        assert!(!is_short_paragraph(&table(["Connections.", ""], value)));
+        assert!(!is_short_paragraph(&table(
+            ["connections.", ""],
+            "up to 100 clients may wait"
+        )));
+        assert!(!is_short_paragraph(&table(["connections.", ""], "limit")));
+    }
+
+    #[test]
+    fn a_table_of_wrapped_cells_is_not_a_paragraph_cut_at_word_spaces() {
+        let table = |first: [&str; 4], last: [&str; 4]| {
+            vec![
+                row(&first),
+                row(&["name of the", "folder that holds", "the maps", "of the coast"]),
+                row(&last),
+            ]
+        };
+        let first = ["the option and", "what it does", "in the", "reading room"];
+        let last = ["harbor", "and the", "river.", ""];
+        assert!(is_short_paragraph(&table(first, last)));
+        // A label in the first row, a blank before a cell, and two cells that each end a sentence.
+        assert!(!is_short_paragraph(&table(
+            ["the option and", "What it does", "in the", "reading room"],
+            last
+        )));
+        assert!(!is_short_paragraph(&table(first, ["harbor", "", "river.", ""])));
+        assert!(!is_short_paragraph(&table(first, ["harbor.", "And the", "river.", ""])));
     }
 
     #[test]
@@ -7279,11 +7700,11 @@ mod tests {
         );
     }
 
-    /// Regression: a genuine numeric/financial table must keep getting the full
-    /// normalisation — an em-dash nil cell emptied, `"- 3"` joined to `"-3"`, and a
-    /// scientific-notation exponent lowercased — exactly as before #1582.
+    /// A genuine numeric/financial table still normalises its numeric literals — `"- 3"`
+    /// joined to `"-3"` and a scientific-notation exponent lowercased — while a nil dash cell
+    /// keeps the dash the document printed.
     #[test]
-    fn test_numeric_column_normalization_is_unchanged_by_prose_gate() {
+    fn test_numeric_column_normalization_keeps_nil_dashes_and_normalizes_numbers() {
         let table = vec![
             vec!["Item".to_string(), "2024".to_string(), "2023".to_string()],
             vec!["Omzet".to_string(), "1234".to_string(), "1100".to_string()],
@@ -7298,7 +7719,7 @@ mod tests {
         let processed = post_process_table(table, true, false).expect("financial table must be accepted");
         assert_eq!(
             processed[2],
-            vec!["Bijzondere baten".to_string(), String::new(), "-3".to_string()]
+            vec!["Bijzondere baten".to_string(), "\u{2014}".to_string(), "-3".to_string()]
         );
         assert_eq!(
             processed[3],
@@ -7311,7 +7732,7 @@ mod tests {
     }
 
     /// A column of thousands-separated amounts gets the same normalisation as a column of
-    /// plain digits: its nil dashes are emptied and `"- 5,000"` is joined to `"-5,000"`
+    /// plain digits: `"- 5,000"` is joined to `"-5,000"` while nil dashes stay as printed
     /// (xberg-io/xberg#1914).
     #[test]
     fn comma_grouped_amount_column_is_normalized_like_plain_digits() {
@@ -7325,12 +7746,51 @@ mod tests {
         let processed = post_process_table(table, true, false).expect("amount table must be accepted");
         assert_eq!(
             processed[2],
-            vec!["Bravo".to_string(), String::new(), "-5,000".to_string()]
+            vec!["Bravo".to_string(), "-".to_string(), "-5,000".to_string()]
         );
         assert_eq!(
             processed[4],
-            vec!["Delta".to_string(), "7,450".to_string(), String::new()]
+            vec!["Delta".to_string(), "7,450".to_string(), "\u{2014}".to_string()]
         );
+    }
+
+    /// A text cell that lands in a numeric column keeps its own em dash rather than becoming a
+    /// hyphen, and a dash-only marker keeps every glyph it was read with.
+    #[test]
+    fn a_text_or_dash_marker_in_a_numeric_column_keeps_its_signs() {
+        let table = vec![
+            vec!["Item".to_string(), "Amount".to_string(), "Marker".to_string()],
+            vec!["Alpha".to_string(), "1,200".to_string(), "\u{2014}".to_string()],
+            vec![
+                "Bravo".to_string(),
+                "Your credit is\u{2014}".to_string(),
+                "\u{2014}_\u{2014}".to_string(),
+            ],
+            vec!["Charlie".to_string(), "1,300".to_string(), "\u{2014}".to_string()],
+        ];
+        let processed = post_process_table(table, true, false).expect("numeric table must be accepted");
+        assert_eq!(processed[2][1], "Your credit is\u{2014}");
+        assert_eq!(processed[2][2], "\u{2014}_\u{2014}");
+        assert_eq!(processed[1][2], "\u{2014}");
+    }
+
+    #[test]
+    fn a_minus_sign_in_a_column_of_its_own_is_kept() {
+        let row = |cells: [&str; 5]| cells.map(str::to_string).to_vec();
+        let table = vec![
+            row(["Item", "Amount", "Level", "Mark", ""]),
+            row(["Harbour", "2.29", "2.16", "\u{2212}", "2.45"]),
+            row(["Meadow", "3.42", "8.29", "9.58", ""]),
+            row(["Quarry", "5.55", "5.42", "-", "8.71"]),
+            row(["Orchard", "6.68", "2.55", "6.84", ""]),
+            row(["Lighthouse", "8.81", "8.68", "-", ""]),
+            row(["Windmill", "1.04", "4.10", "", "5.97"]),
+        ];
+        let processed = post_process_table(table, false, false).expect("amount table must be accepted");
+        assert_eq!(processed[1], row(["Harbour", "2.29", "2.16", "-", "2.45"]));
+        assert_eq!(processed[3], row(["Quarry", "5.55", "5.42", "-", "8.71"]));
+        assert_eq!(processed[5], row(["Lighthouse", "8.81", "8.68", "-", ""]));
+        assert_eq!(processed[6], row(["Windmill", "1.04", "4.10", "", "5.97"]));
     }
 
     /// Commas count as thousands separators only in groups of three digits after a first
@@ -7729,6 +8189,45 @@ mod tests {
             };
             assert_eq!(processed[1], expected);
         }
+    }
+
+    #[test]
+    fn subscripted_column_labels_are_a_header_row() {
+        let table = vec![
+            vec!["Obs.".into(), "X1".into(), "X2".into(), "X3".into(), "Y".into()],
+            vec!["1".into(), "0".into(), "3".into(), "0".into(), "Red".into()],
+            vec!["2".into(), "2".into(), "0".into(), "0".into(), "Red".into()],
+        ];
+        assert_eq!(find_data_start(&table, false), 1);
+        let split = split_header_rows(&table, false).expect("header split");
+        assert!(split.has_header);
+        assert_eq!(split.header_rows, vec![table[0].clone()]);
+    }
+
+    #[test]
+    fn a_first_row_of_labels_with_digits_is_the_header_and_a_data_row_is_not() {
+        let row = |cells: [&str; 4]| cells.map(String::from).to_vec();
+        let body = [
+            row(["Cash", "1,204", "1,263", "1,322"]),
+            row(["Inventory", "1,521", "1,580", "1,639"]),
+        ];
+        for header in [
+            ["Metric", "FY 2021", "FY 2022", "FY 2023"],
+            ["", "Q1", "Q2", "Q3"],
+            ["Metric", "2021", "2022", "2023"],
+        ] {
+            let table = [&[row(header)], &body[..]].concat();
+            assert!(first_row_heads_the_values_below(&table), "{header:?}");
+        }
+        assert!(!first_row_heads_the_values_below(&body));
+        let dated = [
+            row(["2020", "FY 2021", "FY 2022", "FY 2023"]),
+            row(["2021", "1", "2", "3"]),
+        ];
+        assert!(
+            !first_row_heads_the_values_below(&dated),
+            "the first column holds a value"
+        );
     }
 
     #[test]
@@ -8630,6 +9129,7 @@ mod fixed_width_fortran_tests {
 
     fn segment(text: &str, monospace: bool) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x: 100.0,
             y: 700.0,

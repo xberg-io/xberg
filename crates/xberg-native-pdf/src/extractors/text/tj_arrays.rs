@@ -32,10 +32,18 @@ enum PrimaryGap {
 impl<'doc> TextExtractor<'doc> {
     /// Get the current artifact type from the marked content stack.
     pub(super) fn current_artifact_type(&self) -> Option<ArtifactType> {
-        self.marked_content_stack
+        let mut tags = self
+            .marked_content_stack
             .iter()
             .rev()
-            .find_map(|ctx| ctx.artifact_type.clone())
+            .filter_map(|ctx| ctx.artifact_type.clone());
+        let innermost = tags.next()?;
+        if innermost != ArtifactType::Layout {
+            return Some(innermost);
+        }
+        // ~keep A layout tag says less than any other tag around it: a layout run inside a page, background or
+        // pagination artifact is that artifact's text.
+        Some(tags.find(|tag| *tag != ArtifactType::Layout).unwrap_or(innermost))
     }
 
     /// Flush accumulated TJ buffer into a single TextSpan.
@@ -47,7 +55,6 @@ impl<'doc> TextExtractor<'doc> {
             return Ok(());
         }
 
-        let total_width = buffer.accumulated_width * buffer.user_h_scale;
         if buffer.pen_continuation {
             self.pen_continuations.insert(SpanKey::at(
                 self.span_sequence_counter,
@@ -81,22 +88,27 @@ impl<'doc> TextExtractor<'doc> {
         // consumer already tolerates. ~keep
         if reordered {
             buffer.char_widths.clear();
+            buffer.glyph_widths.clear();
             inferred_space_offsets.clear();
         }
         let style = self
             .read_styles
             .then(|| buffer.text_styles(&text, !reordered))
             .flatten();
+        if let Some(stretch) = buffer.stretch() {
+            self.stretched_spans.insert(self.span_sequence_counter, stretch);
+        }
 
+        let advance_scale = buffer.advance_scale();
+        let mut char_widths = std::mem::take(&mut buffer.char_widths);
+        let mut glyph_widths = std::mem::take(&mut buffer.glyph_widths);
+        for width in char_widths.iter_mut().chain(glyph_widths.iter_mut()) {
+            *width *= advance_scale;
+        }
         let mut span = TextSpan {
             provenance: None,
             text,
-            bbox: Rect {
-                x: buffer.user_pos_x,
-                y: buffer.user_pos_y,
-                width: total_width,
-                height: effective_font_size,
-            },
+            bbox: buffer.span_bbox(buffer.accumulated_width, effective_font_size),
             font_name: font_name_span.into(),
             font_size: effective_font_size,
             font_weight,
@@ -106,7 +118,7 @@ impl<'doc> TextExtractor<'doc> {
                 buffer.fill_color_rgb.2,
             ),
             mcid: buffer.mcid,
-            mcid_scope: Some(self.current_mcid_scope()),
+            mcid_scope: Some(self.current_mcid_owner_scope()),
             sequence: self.span_sequence_counter,
             split_boundary_before: false,
             offset_semantic: false,
@@ -118,14 +130,7 @@ impl<'doc> TextExtractor<'doc> {
             is_monospace: buffer.is_monospace,
             primary_detected: false,
             artifact_type: self.current_artifact_type(),
-            char_widths: {
-                let mut cw = std::mem::take(&mut buffer.char_widths);
-                let h = buffer.user_h_scale;
-                for w in &mut cw {
-                    *w *= h;
-                }
-                cw
-            },
+            char_widths,
             char_x_offsets: Vec::new(),
             heading_level: None,
             rotation_degrees: buffer.rotation_degrees,
@@ -140,7 +145,7 @@ impl<'doc> TextExtractor<'doc> {
             ink_extent: None,
             style,
         };
-        span.set_ink_x_range(buffer.user_ink_range());
+        span.set_ink_and_glyph_widths(buffer.user_ink_range(), glyph_widths);
         self.capture_cmsy_witness(&span, &buffer, resource.as_deref());
         self.span_sequence_counter += 1;
 
@@ -317,13 +322,20 @@ impl<'doc> TextExtractor<'doc> {
             char_space,
             word_space,
         };
-        let verdicts = self.primary_tj_offset_verdicts(array, &metrics, font_name.as_deref(), pull)?;
+        // The threshold judges an array whose `Tc` is its word gap, in both modes. ~keep
+        let detector_font = font_name.as_deref().filter(|_| pull.tracking <= 0.0);
+        let verdicts = self.primary_tj_offset_verdicts(array, &metrics, detector_font, pull)?;
 
         for (idx, element) in array.iter().enumerate() {
             match element {
                 TextElement::String(s) => {
                     let repair_zero_widths = !Self::has_following_tj_displacement(array, idx);
-                    self.append_tj_string_with_tracking_boundaries(&mut buffer, s, repair_zero_widths)?;
+                    self.append_tj_string_with_tracking_boundaries(
+                        &mut buffer,
+                        s,
+                        repair_zero_widths,
+                        pull.tracking > 0.0,
+                    )?;
                 }
                 TextElement::Offset(offset) => {
                     let verdict = verdicts.get(idx).copied().flatten();
@@ -464,19 +476,20 @@ impl<'doc> TextExtractor<'doc> {
         buffer: &mut TjBuffer,
         text: &[u8],
         repair_zero_widths: bool,
+        taken_back: bool,
     ) -> Result<()> {
         let state = self.state_stack.current();
         let tracking = state.char_space * (state.horizontal_scaling / 100.0);
         const COLUMN_TRACKING_EM: f32 = 2.0;
         let can_split = state.font_size > 0.0
-            && state.char_space >= state.font_size * COLUMN_TRACKING_EM
+            && (taken_back || state.char_space >= state.font_size * COLUMN_TRACKING_EM)
             && tracking.is_finite()
             && tracking > 0.0
             && buffer.wmode == 0
-            && buffer.rotation_degrees == 0.0
+            && (taken_back || buffer.rotation_degrees == 0.0)
             && !buffer.mirrored
             && buffer.render_mode == 0
-            && text.len() <= 32_767
+            && text.len() <= MAX_WORD_SPLIT_BYTES
             && text
                 .windows(2)
                 .any(|pair| pair[0].is_ascii_alphanumeric() && pair[1].is_ascii_alphanumeric())
@@ -564,12 +577,35 @@ impl<'doc> TextExtractor<'doc> {
             self.tj_stats_len = self.tj_offset_history.len();
         }
 
+        if let Some(gap) = self.tracked_word_gap(array, idx, offset, pull.tracking) {
+            self.apply_subthreshold_tj_offset(offset, &mut buffer)?;
+            // The glyph's advance holds the whole gap, so the space takes its width from there: the
+            // pen can stand past the next glyph here, where a space span would sort after it. ~keep
+            let next_is_text = matches!(
+                array.get(idx + 1),
+                Some(TextElement::String(next)) if next.first().is_some_and(|byte| !byte.is_ascii_whitespace())
+            );
+            let after_text = buffer.unicode.ends_with(|c: char| !c.is_whitespace());
+            if next_is_text
+                && after_text
+                && let Some(last) = buffer.char_widths.last_mut()
+            {
+                let width = self.tj_offset_advance(gap);
+                *last -= width;
+                buffer.char_widths.push(width);
+                buffer.glyph_widths.push(0.0);
+                buffer.push_inferred_space();
+            }
+            return Ok((buffer, false));
+        }
+
         // Check if this offset indicates a word boundary
         // Per PDF spec: negative offsets increase spacing
         // Use geometry-based adaptive threshold ~keep
         let word_gap = match verdict {
             Some(PrimaryGap::LeadsWord) => {
                 self.advance_position_for_offset(offset)?;
+                buffer.clear_glyph_tracking();
                 return Ok((buffer, false));
             }
             Some(gap) => gap == PrimaryGap::Word,
@@ -586,32 +622,50 @@ impl<'doc> TextExtractor<'doc> {
             let fresh = self.flush_buffer_at_tj_word_boundary(array, idx, offset, buffer)?;
             Ok((fresh, true))
         } else {
-            // Sub-threshold offset: matrix advances but the
-            // current buffer keeps accumulating, so apply
-            // the offset unconditionally here as well. ~keep
-            let at_positioned_pen = self.positioned_pen == Some(self.state_stack.current().text_matrix);
-            self.advance_position_for_offset(offset)?;
-            // A sub-threshold offset moves the pen but not the end of the run drawn last: the pen
-            // stays the positioned pen until a glyph or an offset past the threshold moves it. ~keep
-            let pen = self.state_stack.current().text_matrix;
-            if at_positioned_pen && self.drawn_end.is_none_or(|end| self.baseline_reach(pen, end).0 >= 0.0) {
-                self.positioned_pen = Some(pen);
-            }
-            // Fold the same displacement into the buffer's
-            // advance record. Historically only the text matrix
-            // moved, so these kerning/word-space offsets were
-            // dropped from `char_widths`/`accumulated_width` —
-            // leaving the span's reconstructed per-glyph positions
-            // drifting behind the true render (poppler/PDFium/
-            // pymupdf all fold the offset into the advance). On
-            // justified body text drawn as one continuous buffer,
-            // the many small post-space offsets accumulate into a
-            // multi-point undershoot. Folding keeps
-            // `sum(char_widths) == accumulated_width == matrix
-            // advance` by construction. ~keep
-            self.fold_offset_into_buffer(&mut buffer, offset);
+            self.apply_subthreshold_tj_offset(offset, &mut buffer)?;
             Ok((buffer, false))
         }
+    }
+
+    /// Apply a sub-threshold `TJ` offset: the matrix advances while the current buffer keeps
+    /// accumulating. ~keep
+    fn apply_subthreshold_tj_offset(&mut self, offset: f32, buffer: &mut TjBuffer) -> Result<()> {
+        let at_positioned_pen = self.positioned_pen == Some(self.state_stack.current().text_matrix);
+        // A glyph with no text adds width but leaves no glyph to anchor the run at: a leading
+        // offset after it still starts the run it draws at the moved pen (#4977). ~keep
+        let leading = buffer.is_empty() && buffer.char_widths.is_empty();
+        self.advance_position_for_offset(offset)?;
+        // A leading offset moves the pen before the first glyph: the run starts at the moved
+        // pen, not at the position where the array began (#4904). A zero offset after a textless
+        // glyph still re-anchors the run, since the textless advance moved the pen off its origin. ~keep
+        if leading && (offset != 0.0 || buffer.accumulated_width != 0.0) {
+            let pen_continuation = buffer.pen_continuation;
+            *buffer = TjBuffer::new_with_provenance_cache(
+                self.state_stack.current(),
+                self.current_mcid,
+                self.cached_current_font.clone(),
+                &self.font_provenance_cache,
+            );
+            // The run starts at the pen the offset left, so its gap to the run before it is the
+            // drawn one, not a fallback-width overlap (#4977); a zero offset keeps its prior mark. ~keep
+            buffer.pen_continuation = offset != 0.0 || pen_continuation;
+        }
+        // A sub-threshold offset moves the pen but not the end of the run drawn last: the pen
+        // stays the positioned pen until a glyph or an offset past the threshold moves it. ~keep
+        let pen = self.state_stack.current().text_matrix;
+        if at_positioned_pen && self.drawn_end.is_none_or(|end| self.baseline_reach(pen, end).0 >= 0.0) {
+            self.positioned_pen = Some(pen);
+        }
+        // Fold the same displacement into the buffer's advance record. Historically only the text
+        // matrix moved, so these kerning/word-space offsets were dropped from
+        // `char_widths`/`accumulated_width` — leaving the span's reconstructed per-glyph positions
+        // drifting behind the true render (poppler/PDFium/pymupdf all fold the offset into the
+        // advance). On justified body text drawn as one continuous buffer, the many small
+        // post-space offsets accumulate into a multi-point undershoot. Folding keeps
+        // `sum(char_widths) == accumulated_width == matrix advance` by construction. ~keep
+        self.fold_offset_into_buffer(buffer, offset);
+        buffer.clear_glyph_tracking();
+        Ok(())
     }
 
     /// A `TJ` offset past the word-boundary threshold: flush the current

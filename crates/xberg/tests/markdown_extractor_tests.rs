@@ -47,7 +47,7 @@ async fn test_pandoc_baseline_yaml_fields() {
 
     assert_eq!(result.metadata.title.as_deref(), Some("Test Document"));
     assert_eq!(result.metadata.created_by.as_deref(), Some("John Doe"));
-    assert_eq!(result.metadata.created_at, Some("2024-01-15".to_string()));
+    assert_eq!(result.metadata.created_at, Some("2024-01-15T00:00:00Z".to_string()));
 
     assert!(result.metadata.keywords.is_some());
     let keywords = result.metadata.keywords.as_ref().unwrap();
@@ -262,7 +262,7 @@ async fn test_standard_yaml_metadata_fields() {
 
     assert_eq!(result.metadata.title.as_deref(), Some("Standard Fields Test"));
     assert_eq!(result.metadata.created_by.as_deref(), Some("Test Author"));
-    assert_eq!(result.metadata.created_at, Some("2024-12-06".to_string()));
+    assert_eq!(result.metadata.created_at, Some("2024-12-06T00:00:00Z".to_string()));
 }
 
 /// Test extraction of description field (maps to subject)
@@ -488,5 +488,138 @@ async fn test_pandoc_flavored_markdown_end_to_end() {
     assert!(
         result.content.contains("done task") && result.content.contains("pending task"),
         "task list items present"
+    );
+}
+
+/// Links and code spans inside pipe-table cells render like the paragraph above them.
+#[tokio::test]
+async fn should_render_inline_markup_in_markdown_table_cells() {
+    let markdown = b"See [the guide](https://example.com/guide) and `run()`.\n\n\
+| Name  | Where                                      |\n\
+|-------|--------------------------------------------|\n\
+| guide | See [the guide](https://example.com/guide) |\n\
+| call  | Use `run()`                                |\n";
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        use_cache: false,
+        ..Default::default()
+    };
+    let result = extract_bytes_document(markdown, "text/markdown", &config)
+        .await
+        .expect("Markdown table with inline markup should extract");
+
+    assert_eq!(
+        result.content,
+        "See [the guide](https://example.com/guide) and `run()`.\n\n\
+         | Name | Where |\n| --- | --- |\n\
+         | guide | See [the guide](https://example.com/guide) |\n\
+         | call | Use `run()` |\n"
+    );
+    let table = &result.tables[0];
+    assert_eq!(
+        table.cells,
+        vec![
+            vec!["Name".to_string(), "Where".to_string()],
+            vec!["guide".to_string(), "See the guide".to_string()],
+            vec!["call".to_string(), "Use run()".to_string()],
+        ]
+    );
+    assert!(
+        table
+            .cell_annotations
+            .iter()
+            .any(|record| matches!(&record.annotation.kind, xberg::types::AnnotationKind::Link { url, .. } if url == "https://example.com/guide")),
+        "table link annotation missing: {table:?}"
+    );
+    assert!(
+        table
+            .cell_annotations
+            .iter()
+            .any(|record| matches!(record.annotation.kind, xberg::types::AnnotationKind::Code)),
+        "table code annotation missing: {table:?}"
+    );
+    let uris = result.uris.as_slice();
+    assert!(
+        uris.iter()
+            .any(|uri| uri.url == "https://example.com/guide" && uri.label.as_deref() == Some("the guide")),
+        "table link URI missing: {uris:?}"
+    );
+}
+
+#[tokio::test]
+async fn should_record_a_markdown_table_link_in_uris_without_a_paragraph_link() {
+    let markdown = b"| Name | Where |
+| --- | --- |
+| guide | [the guide](https://example.com/table-only) |
+";
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        use_cache: false,
+        ..Default::default()
+    };
+    let result = extract_bytes_document(markdown, "text/markdown", &config)
+        .await
+        .expect("Markdown table link should extract");
+
+    assert!(
+        result.content.contains("[the guide](https://example.com/table-only)"),
+        "table link lost: {}",
+        result.content
+    );
+    let uris = result.uris.as_slice();
+    assert!(
+        uris.iter()
+            .any(|uri| uri.url == "https://example.com/table-only" && uri.label.as_deref() == Some("the guide")),
+        "table-only link missing: {uris:?}"
+    );
+}
+
+#[tokio::test]
+async fn should_render_markdown_table_inline_markup_in_html() {
+    let markdown = b"| Name | Where |
+| --- | --- |
+| guide | [the guide](https://example.com/guide) |
+| call | **bold** *italic* `run()` |
+";
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Html,
+        use_cache: false,
+        ..Default::default()
+    };
+    let result = extract_bytes_document(markdown, "text/markdown", &config)
+        .await
+        .expect("Markdown table HTML should extract");
+
+    for expected in [
+        "<table>",
+        r#"<a href="https://example.com/guide">the guide</a>"#,
+        "<strong>bold</strong>",
+        "<em>italic</em>",
+        "<code>run()</code>",
+    ] {
+        assert!(
+            result.content.contains(expected),
+            "HTML table missing {expected:?}: {}",
+            result.content
+        );
+    }
+}
+
+/// All inline marks a Markdown table cell can hold survive rendering.
+#[tokio::test]
+async fn should_render_emphasis_and_strikethrough_in_markdown_table_cells() {
+    let markdown = b"| Mark | Note |\n| --- | --- |\n| **bold** *italic* ~~strike~~ | `code` |\n";
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        use_cache: false,
+        ..Default::default()
+    };
+    let result = extract_bytes_document(markdown, "text/markdown", &config)
+        .await
+        .expect("Markdown table with inline marks should extract");
+
+    assert_eq!(
+        result.content,
+        "| Mark | Note |\n| --- | --- |\n| **bold** *italic* ~~strike~~ | `code` |\n"
     );
 }

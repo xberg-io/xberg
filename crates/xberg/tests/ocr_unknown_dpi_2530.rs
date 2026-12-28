@@ -2,7 +2,9 @@
 
 mod helpers;
 
-use xberg::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
+#[cfg(feature = "pdf")]
+use xberg::core::config::OutputFormat;
+use xberg::core::config::{ExtractionConfig, OcrConfig};
 use xberg::types::{ExtractionMethod, ImagePreprocessingConfig, TesseractConfig};
 
 const PNG: &[u8] = include_bytes!("fixtures/ocr_unknown_dpi_2530/records.png");
@@ -95,13 +97,13 @@ fn explicit_preprocessing() -> OcrConfig {
     OcrConfig {
         tesseract_config: Some(TesseractConfig {
             psm: Some(6),
-            preprocessing: Some(ImagePreprocessingConfig {
-                target_dpi: 280,
-                deskew: false,
-                contrast_enhance: true,
-                binarization_method: "none".into(),
-                ..Default::default()
-            }),
+            ..Default::default()
+        }),
+        preprocessing: Some(ImagePreprocessingConfig {
+            target_dpi: 280,
+            deskew: false,
+            contrast_enhance: true,
+            binarization_method: "none".into(),
             ..Default::default()
         }),
         ..Default::default()
@@ -140,6 +142,17 @@ fn a_large_scanned_pdf_keeps_its_heading_under_the_native_ocr_budget() {
 
     assert_eq!(output.extraction_method, Some(ExtractionMethod::Ocr));
     assert_eq!(output.content.lines().next(), Some("Quarterly Accounts Report"));
+    let words: Vec<&str> = output.content.split_whitespace().collect();
+    assert_eq!(
+        words.iter().filter(|word| **word == "number").count(),
+        42,
+        "the unbinarized retry keeps every line number word"
+    );
+    assert_eq!(
+        words.iter().filter(|word| **word == "reviewer").count(),
+        42,
+        "the unbinarized retry keeps every reviewer word"
+    );
     let dpi = output.metadata.image_preprocessing.expect("budgeted raster upscale");
     assert_eq!(dpi.target_dpi, 300);
     assert!(dpi.scale_factor > 1.0 && dpi.final_dpi < dpi.target_dpi, "{dpi:?}");

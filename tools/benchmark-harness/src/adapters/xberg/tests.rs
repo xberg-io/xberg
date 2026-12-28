@@ -70,16 +70,21 @@ fn xberg_extraction_limit_follows_the_run_timeout() {
         OutputFormat::Markdown,
         false,
         XbergPdfBackend::Native,
-        None,
         run_timeout,
     )
     .unwrap();
-    assert_eq!(steady.extraction_timeout_secs, Some(7140));
+    assert_eq!(steady.extraction_timeout_secs, 7140);
 }
 
 #[test]
-fn a_run_timeout_below_the_margin_never_yields_a_zero_xberg_limit() {
-    assert_eq!(extraction_timeout_secs(std::time::Duration::from_secs(30)), 1);
+fn a_short_run_timeout_is_not_reduced_by_the_margin() {
+    for (run_secs, expected) in [(0, 1), (30, 30), (61, 61), (119, 119), (120, 60)] {
+        assert_eq!(
+            extraction_timeout_secs(std::time::Duration::from_secs(run_secs)),
+            expected,
+            "{run_secs}"
+        );
+    }
 }
 
 fn create_executable_file(directory: &Path) -> PathBuf {
@@ -180,7 +185,7 @@ fn sceptre_ort_variants_enable_only_the_requested_structure_option() {
 
     let mut autorotate = Vec::new();
     push_sceptre_args(&mut autorotate, SCEPTRE_ORT_OPTIONS_JSON);
-    autorotate.extend(["--ocr-auto-rotate".to_string(), "true".to_string()]);
+    autorotate.push("--ocr-auto-rotate".to_string());
     assert!(!autorotate.iter().any(|arg| arg == "--layout"));
     assert!(autorotate.iter().any(|arg| arg == "--ocr-auto-rotate"));
 }
@@ -329,7 +334,6 @@ fn steady_baseline_and_layout_configs_match_cli_semantics() {
         OutputFormat::Plaintext,
         false,
         XbergPdfBackend::Native,
-        None,
         default_run_timeout(),
     )
     .unwrap();
@@ -343,7 +347,6 @@ fn steady_baseline_and_layout_configs_match_cli_semantics() {
         OutputFormat::Markdown,
         true,
         XbergPdfBackend::Native,
-        Some(3),
         default_run_timeout(),
     )
     .unwrap();
@@ -351,8 +354,22 @@ fn steady_baseline_and_layout_configs_match_cli_semantics() {
     assert!(layout.layout.is_some());
     assert!(layout.use_layout_for_markdown);
     assert!(layout.ocr_mode.forces_all());
-    assert_eq!(layout.concurrency.as_ref().and_then(|value| value.max_threads), Some(3));
     assert_eq!(layout.ocr.as_ref().map(|ocr| ocr.backend.as_str()), Some("tesseract"));
+}
+
+#[test]
+fn steady_adapter_carries_the_thread_budget() {
+    let adapter = create_xberg_steady_adapter(
+        XbergPipeline::Baseline,
+        OutputFormat::Markdown,
+        true,
+        true,
+        XbergPdfBackend::Native,
+        Some(3),
+        default_run_timeout(),
+    )
+    .unwrap();
+    assert_eq!(adapter.configured_thread_budget(), Some(3));
 }
 
 #[test]
@@ -375,7 +392,6 @@ fn steady_layout_configs_select_their_detector() {
             OutputFormat::Markdown,
             true,
             XbergPdfBackend::Native,
-            None,
             default_run_timeout(),
         )
         .unwrap()
@@ -393,7 +409,6 @@ fn steady_layout_configs_select_their_detector() {
         OutputFormat::Markdown,
         true,
         XbergPdfBackend::Native,
-        None,
         default_run_timeout(),
     )
     .unwrap();
@@ -471,7 +486,6 @@ fn plaintext_layout_steady_config_is_rejected() {
             OutputFormat::Plaintext,
             false,
             XbergPdfBackend::Native,
-            None,
             default_run_timeout(),
         )
         .expect_err("a plaintext layout cell must not run");
@@ -483,7 +497,6 @@ fn plaintext_layout_steady_config_is_rejected() {
         OutputFormat::Plaintext,
         false,
         XbergPdfBackend::Native,
-        None,
         default_run_timeout(),
     )
     .expect("baseline plaintext remains valid");
@@ -492,7 +505,6 @@ fn plaintext_layout_steady_config_is_rejected() {
         OutputFormat::Markdown,
         false,
         XbergPdfBackend::Native,
-        None,
         default_run_timeout(),
     )
     .expect("layout markdown remains valid");
@@ -526,7 +538,7 @@ fn auto_ocr_variants_configure_ocr_without_forcing_it() {
                 assert_eq!(ocr.backend, "tesseract");
             }
             AutoOcrBackend::Paddle => {
-                assert!(args.windows(2).any(|pair| pair == ["--ocr", "true"]));
+                assert!(args.iter().any(|arg| arg == "--ocr"));
                 assert!(args.windows(2).any(|pair| pair == ["--ocr-backend", "paddle-ocr"]));
             }
         }
@@ -538,7 +550,7 @@ fn forced_ocr_variants_still_force_ocr() {
     let forces_ocr = |pipeline| {
         let mut args = Vec::new();
         push_pipeline_args(&mut args, pipeline);
-        args.windows(2).any(|pair| pair == ["--force-ocr", "true"])
+        args.iter().any(|arg| arg == "--force-ocr")
     };
     for pipeline in [
         XbergPipeline::BaselinePaddle,
@@ -641,7 +653,6 @@ fn best_run_pdf_route_config_carries_the_set_without_touching_ocr() {
                     OutputFormat::Markdown,
                     ocr_enabled,
                     XbergPdfBackend::Native,
-                    None,
                     default_run_timeout(),
                 )
                 .unwrap()
@@ -659,7 +670,6 @@ fn steady_and_cold_probe_share_forced_tesseract_config() {
         OutputFormat::Markdown,
         true,
         XbergPdfBackend::Native,
-        Some(4),
         default_run_timeout(),
     )
     .unwrap();
@@ -680,7 +690,6 @@ fn steady_and_cold_probe_share_forced_tesseract_config() {
         !steady.use_cache && !cold.use_cache,
         "request-level use_cache=false keeps OCR cold"
     );
-    assert_eq!(steady.concurrency.as_ref().and_then(|value| value.max_threads), Some(4));
 }
 
 #[test]
@@ -746,4 +755,26 @@ fn explicit_binary_override_rejects_file_without_executable_extension() {
     assert!(message.contains(XBERG_CLI_BINARY_ENV_VAR));
     assert!(message.contains(path.to_string_lossy().as_ref()));
     assert!(message.contains("has no executable extension"));
+}
+
+#[test]
+fn xberg_adapters_get_the_whole_run_timeout() {
+    let run_timeout = std::time::Duration::from_secs(1800);
+    for batch in [false, true] {
+        let adapter = adapter_with_identity(
+            XbergPipeline::Baseline,
+            OutputFormat::Markdown,
+            batch,
+            false,
+            XbergPdfBackend::Native,
+            run_timeout,
+            ExecutableBuildIdentity {
+                build_id: "test-build".to_string(),
+                path: std::path::PathBuf::from("/nonexistent/xberg"),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(adapter.effective_timeout(run_timeout), run_timeout, "batch: {batch}");
+    }
 }

@@ -21,8 +21,14 @@ check_lib() {
     die "$name is not a readable native library: $symbols"
   fi
 
-  bad="$(printf '%s\n' "$symbols" | grep -oE '__isoc23[a-z_]*|__libc_single_threaded' | sort -u || true)"
-  [ -z "$bad" ] || die "$name references too-new symbols: $(echo "$bad" | tr '\n' ' ')"
+  # Each helper appears in a known glibc release, so it is only too new for a floor below that. ~keep
+  local too_new=()
+  if gt 2.32 "$MAX_GLIBC"; then too_new+=(-e '__libc_single_threaded'); fi
+  if gt 2.38 "$MAX_GLIBC"; then too_new+=(-e '__isoc23[a-z_]*'); fi
+  if [ "${#too_new[@]}" -gt 0 ]; then
+    bad="$(printf '%s\n' "$symbols" | grep -oE "${too_new[@]}" | sort -u || true)"
+    [ -z "$bad" ] || die "$name references too-new symbols: $(echo "$bad" | tr '\n' ' ')"
+  fi
 
   highest="$(
     printf '%s\n' "$symbols" |
@@ -33,6 +39,10 @@ check_lib() {
   )"
   if [ -n "$highest" ] && gt "$highest" "$MAX_GLIBC"; then
     die "$name requires glibc $highest > floor $MAX_GLIBC"
+  fi
+  # Bundled third-party libraries may import nothing versioned; our own always link libc.
+  if [ -z "$highest" ] && [[ "$name" == *xberg* ]]; then
+    die "$name has no GLIBC_* version requirement, so the floor was not checked"
   fi
 
   if ! find "$root" -name 'libonnxruntime*.so*' -type f | grep -q .; then
@@ -46,7 +56,7 @@ verify_tree() {
   while IFS= read -r lib; do
     found=1
     check_lib "$lib" "$root"
-  done < <(find "$root" \( -name '*.so' -o -name '*.so.*' -o -name '*.node' \) -type f)
+  done < <(find "$root" \( -name '*.so' -o -name '*.so.*' -o -name '*.node' -o -name xberg \) -type f)
   [ "$found" = 1 ] || die "no native library found under $root"
 }
 

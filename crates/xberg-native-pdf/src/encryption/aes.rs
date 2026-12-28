@@ -10,9 +10,7 @@
 //! PDF Spec: Section 7.6.2 - General Encryption Algorithm
 //!
 //! All functions in this module delegate to
-//! [`crate::crypto::active`]'s [`SymmetricCipher`] implementation
-//! so the FIPS-validated `AwsLcProvider` (Phase 6) can swap in for
-//! the default `RustCryptoProvider` without touching any caller.
+//! [`crate::crypto::active`]'s [`SymmetricCipher`] implementation.
 //! Issue #236.
 //!
 //! [`SymmetricCipher`]: crate::crypto::SymmetricCipher
@@ -119,6 +117,7 @@ pub fn aes128_decrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Result<Vec<u8>, &'s
 }
 
 /// Encrypt data using AES-256 in CBC mode with PKCS#7 padding.
+#[cfg(test)]
 pub fn aes256_encrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Result<Vec<u8>, &'static str> {
     active()
         .symmetric()

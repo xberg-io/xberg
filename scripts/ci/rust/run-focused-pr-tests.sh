@@ -194,14 +194,14 @@ run_pdf_cases() {
     single_merged_title_accepts_overhang_at_exactly_the_upper_metric_allowance; do
     run_exact "$single_title::$single_title_case" --native-pdf --lib
   done
-  run_exact 'extractors::warnings::tests::nested_warning_scope_restores_the_outer_sink' --native-pdf --lib
-  run_exact 'extractors::warnings::tests::unwinding_restores_the_outer_warning_scope' --native-pdf --lib
-  run_exact 'extractors::warnings::tests::automatic_warning_outside_a_scope_is_not_retained' --native-pdf --lib
+  run_exact 'diagnostics::warnings::tests::nested_warning_scope_restores_the_outer_sink' --native-pdf --lib
+  run_exact 'diagnostics::warnings::tests::unwinding_restores_the_outer_warning_scope' --native-pdf --lib
+  run_exact 'diagnostics::warnings::tests::automatic_warning_outside_a_scope_is_not_retained' --native-pdf --lib
   run_exact explicit_global_warnings_round_trip_with_a_bounded_backlog --native-pdf --test extraction_api_regression
   run_exact shared_type0_font_replays_only_the_missing_tounicode_warning_once_per_document \
     --native-pdf --test extraction_api_regression
   run_exact concurrent_renderers_keep_their_own_dropped_glyph_warnings --native-pdf --test test_glyph_drop_reporting
-  run_exact 'extractors::warnings::tests::overlapping_warning_scopes_keep_each_threads_warnings' --native-pdf --lib
+  run_exact 'diagnostics::warnings::tests::overlapping_warning_scopes_keep_each_threads_warnings' --native-pdf --lib
   run_exact a_dropped_glyph_warns_on_every_page_it_paints --native-pdf --test test_glyph_drop_reporting
   run_exact 'rendering::text_rasterizer::tests::glyph_drop_warning_hides_font_and_preserves_details' --native-pdf --lib
   run_exact 'render_parity::fully_mapped_fonts_render_without_drop_warnings' --native-pdf --test test_decoder_characterization
@@ -252,6 +252,15 @@ run_pdf_cases() {
     --test pdf_embedded_psm6_addition_2327
   run_exact automatic_ocr_keeps_every_decodable_layer_token_of_a_page_with_an_undecodable_header --test ocr_layer_tokens_2952
   run_exact the_structured_markdown_page_keeps_the_same_layer_tokens_in_reading_order --test ocr_layer_tokens_2952
+  local layer_route
+  for layer_route in \
+    the_mixed_route_keeps_the_layer_tokens_of_its_ocr_page \
+    the_plain_page_route_takes_the_layer_spelling \
+    the_markdown_page_route_takes_the_layer_spelling \
+    the_plain_mixed_route_takes_the_layer_spelling \
+    the_markdown_mixed_route_takes_the_layer_spelling; do
+    run_exact "$layer_route" --test ocr_layer_tokens_2952
+  done
   run_exact the_table_of_contents_page_keeps_its_clean_read_without_the_layers_question_marks --test ocr_layer_tokens_toc_3027
   run_type0_cases
   run_type0_noisy_render_cases
@@ -510,7 +519,7 @@ run_office_page_cases() {
   done
   run_exact 'extractors::docx::tests::direct_docx_reads_from_the_only_foreign_blocking_worker_complete' --lib
   run_exact 'extractors::docx::tests::should_parse_inline_without_tokio_and_check_cancellation_before_parsing' --lib
-  run_exact 'extractors::docx::tests::should_resume_a_blocking_docx_worker_panic' --lib
+  run_exact 'extractors::docx::tests::should_return_an_error_when_a_blocking_docx_worker_panics' --lib
   run_exact 'extractors::docx::tests::should_report_docx_worker_shutdown_as_cancellation' --lib
   run_exact 'extractors::docx::tests::should_match_single_extraction_in_batch_mode' --lib
   run_exact 'extractors::excel::tests::a_plain_sheet_page_starts_with_its_sheet_name' --lib
@@ -519,7 +528,7 @@ run_office_page_cases() {
   run_exact 'extractors::excel::tests::direct_excel_reads_from_the_only_foreign_blocking_worker_complete' --lib
   run_exact 'extractors::excel::tests::single_and_batch_excel_outputs_match_for_bytes_and_paths' --lib
   run_exact 'extractors::excel::tests::cancelled_excel_worker_does_not_call_the_parser' --lib
-  run_exact 'extractors::excel::tests::single_excel_read_resumes_the_worker_panic' --lib
+  run_exact 'extractors::excel::tests::single_excel_read_returns_an_error_when_the_worker_panics' --lib
   run_exact 'extractors::excel::tests::pre_cancelled_excel_path_returns_cancellation_inline' --lib
   run_exact 'extractors::docx::tests::docx_queues_on_a_shared_worker_and_honors_typed_cancellation' --lib
   run_exact 'engine::extract_impl::tests::a_panicking_excel_read_leaves_sibling_batch_results_intact' --lib
@@ -563,12 +572,13 @@ run_mixed_plain_cases() {
   for test_name in \
     detected_scan_without_native_elements_renders_the_accepted_table \
     selected_scan_renders_prose_before_and_after_the_ocr_table \
-    selected_scan_keeps_section_labels_that_table_assembly_drops; do
+    selected_scan_keeps_section_labels_that_table_assembly_drops \
+    selected_scan_keeps_repeated_table_captions_and_plain_rows; do
     run_exact "mixed_tables::$test_name" --test pdf_all_pages_native_preservation_2768
   done
   run_exact 'extractors::pdf::ocr::pipeline::mixed_plain::inline_group_tests::mixed_plain_drops_a_repeat_of_projected_prose' --lib
-  if [ "$((passed - before))" -ne 8 ]; then
-    printf 'Expected 8 executed mixed Plain tests, observed %s\n' "$((passed - before))" >&2
+  if [ "$((passed - before))" -ne 9 ]; then
+    printf 'Expected 9 executed mixed Plain tests, observed %s\n' "$((passed - before))" >&2
     exit 1
   fi
 }
@@ -614,7 +624,7 @@ stage_layout_models() {
 
 case "$suite" in
 pdf-ocr)
-  expected=139
+  expected=144
   check_mixed_decision_layer_handoffs
   run_pdf_cases
   run_retained_read_cases
@@ -750,7 +760,7 @@ pdf-regression-pages)
   # ~keep The snapshots are written with the default features on, as the test's TEST_COMMAND
   # names, so this suite runs the whole test file rather than run_exact's --no-default-features.
   # ~keep The count is the tests that build with `pdf` alone; the OCR suite below runs the rest.
-  expected=28
+  expected=29
   cargo_args=(test --locked -p xberg --features "$features" --test pdf_regression_pages)
   cargo "${cargo_args[@]}" -- --list --color never 2>&1 | tee "$log_dir/list.log"
   if ! grep -Fxq "$expected tests, 0 benchmarks" "$log_dir/list.log"; then
@@ -775,7 +785,6 @@ pdf-regression-pages-ocr)
     input_checks::ocr_write_mode_refuses_a_same_name_page_with_different_bytes
     route_witnesses::ocr_route_reads_a_known_scan_with_tesseract
     route_witnesses::staged_layout_model_serves_a_known_table_page
-    route_witnesses::forced_ocr_read_prints_each_text_of_a_table_once
     route_witnesses::witnesses_reject_the_native_read_of_their_pages
     route_witnesses::table_witness_names_a_failed_layout_stage
     route_witnesses::scan_witness_refuses_an_untagged_ocr_element
@@ -787,6 +796,7 @@ pdf-regression-pages-ocr)
     input_checks::variants::a_variant_differing_only_in_trailing_whitespace_does_not_match
     input_checks::variants::an_empty_or_partial_output_does_not_match_a_variant
     input_checks::variants::write_mode_keeps_the_golden_of_a_page_read_as_a_variant
+    ocr_threshold_pages::embedded_image_retry_follows_the_callers_noise_threshold
   )
   expected=${#test_names[@]}
   # ~keep The workflow stages both default layout models with its setup-layout-models step. The suite

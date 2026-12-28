@@ -36,7 +36,7 @@ fn assert_painted_exhibit_table(bytes: &[u8], last_identifier: &str) {
         ..Default::default()
     };
     let result = helpers::extract_bytes_document_blocking(bytes, "application/pdf", &config).unwrap();
-    assert_eq!(result.pages.as_ref().unwrap().len(), 105);
+    assert_eq!(result.pages.len(), 105);
     let p91: Vec<_> = result.tables.iter().filter(|table| table.page_number == 91).collect();
     assert_eq!(p91.len(), 1);
     assert_eq!(
@@ -60,17 +60,23 @@ fn assert_painted_exhibit_table(bytes: &[u8], last_identifier: &str) {
     );
 
     let document = result.document.as_ref().unwrap();
-    for expected in ["Wei Y", "A LLP"] {
-        assert_eq!(
-            document
-                .nodes
-                .iter()
-                .filter(|node| { node.page == Some(92) && node.content.text() == Some(expected) })
-                .count(),
-            1,
-            "page 92 retains {expected}"
-        );
-    }
+    let page_92 = |expected: &str| {
+        document
+            .nodes
+            .iter()
+            .filter(|node| node.page == Some(92) && node.content.text() == Some(expected))
+            .count()
+    };
+    assert_eq!(page_92("A LLP"), 1);
+    let names = result
+        .tables
+        .iter()
+        .filter(|table| table.page_number == 92)
+        .flat_map(|table| table.cells.iter().flatten())
+        .filter(|cell| cell.contains("Fujian Wei Ya Culture Communication Co., Ltd."))
+        .count();
+    assert_eq!(names, 1, "the table on page 92 holds the whole name");
+    assert_eq!(page_92("Wei Y"), 0, "a cut copy of the name follows the table");
     assert!(
         document.nodes.iter().all(|node| {
             node.page != Some(91)

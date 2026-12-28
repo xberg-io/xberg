@@ -71,7 +71,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hook_is_rust_only_and_not_serialized_on_extraction_config() {
+    fn hook_is_runtime_state_and_not_serialized_on_extraction_config() {
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let calls_in_hook = std::sync::Arc::clone(&calls);
         let hook = RenderAdmissionHook::new(move |_| {
@@ -79,16 +79,20 @@ mod tests {
             RenderAdmissionDecision::Skip
         });
         let config = crate::core::config::ExtractionConfig {
-            render_admission_hook: Some(hook),
+            runtime: crate::core::config::ExtractionRuntime {
+                render_admission_hook: Some(hook),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let value = serde_json::to_value(&config).expect("config serializes");
-        assert!(value.get("render_admission_hook").is_none());
+        assert!(value.get("runtime").is_none());
         let parsed: crate::core::config::ExtractionConfig = serde_json::from_value(value).expect("config deserializes");
-        assert!(parsed.render_admission_hook.is_none());
+        assert!(parsed.runtime.render_admission_hook.is_none());
         let clone = config.clone();
         assert_eq!(
             clone
+                .runtime
                 .render_admission_hook
                 .expect("clone keeps the hook")
                 .admit(RenderAdmissionRequest {

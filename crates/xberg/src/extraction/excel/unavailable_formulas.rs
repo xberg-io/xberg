@@ -163,17 +163,13 @@ pub(super) fn show_unavailable_formulas(
 }
 
 /// Formula entries as `"<cell_ref>=<formula>"` joined by `"; "`, at most
-/// [`MAX_METADATA_ENTRIES_PER_SHEET`] of them, with each reference relative to `origin` (the top-left
-/// formula cell, matching the convention of the other cell references this extractor reports).
-/// `None` when there are no formulas.
-pub(super) fn format_formula_entries<'a>(
-    entries: impl Iterator<Item = ((u32, u32), &'a str)>,
-    origin: (u32, u32),
-) -> Option<String> {
+/// [`MAX_METADATA_ENTRIES_PER_SHEET`] of them. Positions are zero-based sheet coordinates, so each
+/// reference names the cell a spreadsheet application shows. `None` when there are no formulas.
+pub(super) fn format_formula_entries<'a>(entries: impl Iterator<Item = ((u32, u32), &'a str)>) -> Option<String> {
     let joined = entries
         .filter(|(_, formula)| !formula.is_empty())
         .take(MAX_METADATA_ENTRIES_PER_SHEET)
-        .map(|((row, col), formula)| format!("{}={formula}", super::cell_reference(row - origin.0, col - origin.1)))
+        .map(|((row, col), formula)| format!("{}={formula}", super::cell_reference(row, col)))
         .collect::<Vec<_>>()
         .join("; ");
     (!joined.is_empty()).then_some(joined)
@@ -181,11 +177,11 @@ pub(super) fn format_formula_entries<'a>(
 
 /// The sheet's non-empty formulas, as [`format_formula_entries`] lists them.
 pub(super) fn format_sheet_formulas(formulas: &Range<String>) -> Option<String> {
-    let origin = formulas.start()?;
+    // `Range::cells` counts from the range's first cell, not from A1.
+    let start = formulas.start()?;
     format_formula_entries(
         formulas
             .cells()
-            .map(|(row, col, formula)| ((origin.0 + row as u32, origin.1 + col as u32), formula.as_str())),
-        origin,
+            .map(|(row, col, formula)| ((start.0 + row as u32, start.1 + col as u32), formula.as_str())),
     )
 }

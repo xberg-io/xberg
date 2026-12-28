@@ -9,7 +9,7 @@ impl PageRenderer {
         let space_name = gs.fill_color_space.clone();
         let resolved_space = self.color_spaces.get(&space_name);
         gs.fill_color_components.clear();
-        gs.fill_color_components.extend_from_slice(components);
+        gs.fill_color_components.extend(components);
         // ISO 32000-1 §8.6.3 + §11.7.4.3: `sc` mutates the
         // current fill colour for the active colour space.
         // Clear any stale CMYK identity left over from a
@@ -76,7 +76,7 @@ impl PageRenderer {
         let space_name = gs.stroke_color_space.clone();
         let resolved_space = self.color_spaces.get(&space_name);
         gs.stroke_color_components.clear();
-        gs.stroke_color_components.extend_from_slice(components);
+        gs.stroke_color_components.extend(components);
         gs.stroke_color_cmyk = None;
 
         match space_name.as_str() {
@@ -124,7 +124,7 @@ impl PageRenderer {
         let space_name = gs.fill_color_space.clone();
         let resolved_space = self.color_spaces.get(&space_name);
         gs.fill_color_components.clear();
-        gs.fill_color_components.extend_from_slice(components);
+        gs.fill_color_components.extend(components);
         gs.fill_color_cmyk = None;
         // §8.7.3: retain the pattern name for the Fill path when the
         // active fill space is /Pattern; clear it otherwise so a
@@ -185,7 +185,7 @@ impl PageRenderer {
         let space_name = gs.stroke_color_space.clone();
         let resolved_space = self.color_spaces.get(&space_name);
         gs.stroke_color_components.clear();
-        gs.stroke_color_components.extend_from_slice(components);
+        gs.stroke_color_components.extend(components);
         gs.stroke_color_cmyk = None;
         match space_name.as_str() {
             "DeviceGray" | "G" if !components.is_empty() => {

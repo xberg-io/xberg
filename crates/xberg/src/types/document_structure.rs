@@ -162,7 +162,7 @@ impl DocumentStructure {
     /// assert!(structure.node_types.contains(&"paragraph".to_string()));
     /// ```
     pub fn finalize_node_types(&mut self) {
-        let mut types: Vec<&'static str> = self.nodes.iter().map(|n| n.content.node_type_name()).collect();
+        let mut types: Vec<&'static str> = self.nodes.iter().map(|n| n.content.node_type_str()).collect();
         types.sort_unstable();
         types.dedup();
         self.node_types = types.into_iter().map(|s| s.to_string()).collect();
@@ -295,6 +295,7 @@ pub enum ContentLayer {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(tag = "node_type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum NodeContent {
     /// Document title.
     Title {
@@ -458,37 +459,6 @@ pub enum NodeContent {
     },
 }
 
-impl NodeContent {
-    /// Return the snake_case type name for this node content variant.
-    ///
-    /// Matches the `node_type` serde tag value (i.e. `rename_all = "snake_case"`).
-    pub fn node_type_name(&self) -> &'static str {
-        match self {
-            Self::Title { .. } => "title",
-            Self::Heading { .. } => "heading",
-            Self::Paragraph { .. } => "paragraph",
-            Self::List { .. } => "list",
-            Self::ListItem { .. } => "list_item",
-            Self::Table { .. } => "table",
-            Self::Image { .. } => "image",
-            Self::Code { .. } => "code",
-            Self::Quote => "quote",
-            Self::Formula { .. } => "formula",
-            Self::Footnote { .. } => "footnote",
-            Self::Comment { .. } => "comment",
-            Self::Group { .. } => "group",
-            Self::PageBreak => "page_break",
-            Self::Slide { .. } => "slide",
-            Self::DefinitionList => "definition_list",
-            Self::DefinitionItem { .. } => "definition_item",
-            Self::Citation { .. } => "citation",
-            Self::Admonition { .. } => "admonition",
-            Self::RawBlock { .. } => "raw_block",
-            Self::MetadataBlock { .. } => "metadata_block",
-        }
-    }
-}
-
 /// Structured table grid with cell-level metadata.
 ///
 /// Stores row/column dimensions and a flat list of cells with position info.
@@ -585,6 +555,7 @@ pub struct TextAnnotation {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(tag = "annotation_type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum AnnotationKind {
     /// Bold (strong) text formatting.
     #[default]
@@ -798,7 +769,7 @@ impl NodeContent {
         }
     }
 
-    /// Get the serde tag discriminant string for this variant.
+    /// Return the snake_case type name of this variant, which is its `node_type` serde tag value.
     pub fn node_type_str(&self) -> &'static str {
         match self {
             NodeContent::Title { .. } => "title",

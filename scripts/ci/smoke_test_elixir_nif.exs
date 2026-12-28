@@ -14,7 +14,9 @@ defmodule Runner do
     true = Code.prepend_path(ebin)
 
     Mix.Project.in_project(:xberg, File.cwd!(), fn _project ->
-      Code.compile_file("/package/lib/xberg/native.ex")
+      Code.compile_file(
+        Path.join(System.get_env("XBERG_PACKAGE_DIR", "/package"), "lib/xberg/native.ex")
+      )
     end)
 
     {:module, Xberg.Native} = Code.ensure_loaded(Xberg.Native)

@@ -1504,3 +1504,70 @@ fn should_keep_short_bold_labels_as_text_in_a_headingless_document() {
         );
     }
 }
+
+/// A short line indented far right and 17 pt above a lower-case paragraph stays apart: the gap is
+/// 1.4 line pitches and the ordinary leading threshold is 1.5.
+#[test]
+fn compute_paragraph_gap_ys_breaks_a_short_indented_line_at_seventeen_points() {
+    let mut short = seg_at("Summary of results", 432.0, 342.0, 10.0, false);
+    short.width = 76.0;
+    let segments = vec![
+        short,
+        seg_at(
+            "for the first harbour and the best lamps, which the",
+            315.0,
+            325.0,
+            10.0,
+            false,
+        ),
+        seg_at(
+            "keeper put into five groups, and those of group",
+            315.0,
+            313.0,
+            10.0,
+            false,
+        ),
+    ];
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 1, "one gap above the paragraph: {gaps:?}");
+}
+
+/// A full-width line whose next line sits close, as before a subscript, is not a short line:
+/// the indentation gap and pitch ratio alone must not split it.
+#[test]
+fn compute_paragraph_gap_ys_keeps_a_full_line_before_a_close_line_together() {
+    let mut full = seg_at(
+        "The value is considerably less than the limit given",
+        120.0,
+        343.0,
+        10.0,
+        false,
+    );
+    full.width = 300.0;
+    let mut below = seg_at("in the table, and this sentence goes on", 315.0, 335.0, 10.0, false);
+    below.width = 320.0;
+    let segments = vec![full, below];
+    assert!(compute_paragraph_gap_ys(&segments).is_empty());
+}
+
+/// A wrapped line at the column edge at ordinary pitch still joins the paragraph below it.
+#[test]
+fn compute_paragraph_gap_ys_keeps_a_wrapped_line_at_ordinary_pitch() {
+    let segments = vec![
+        seg_at(
+            "for the first harbour and the best lamps, which the",
+            315.0,
+            342.0,
+            10.0,
+            false,
+        ),
+        seg_at(
+            "keeper put into five groups, and those of group",
+            315.0,
+            330.0,
+            10.0,
+            false,
+        ),
+    ];
+    assert!(compute_paragraph_gap_ys(&segments).is_empty());
+}

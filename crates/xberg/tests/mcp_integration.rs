@@ -116,7 +116,7 @@ fn test_batch_extraction_params_structure() {
 #[test]
 fn test_config_merge_in_mcp_context() {
     let default_config = xberg::core::config::ExtractionConfig::default();
-    assert_eq!(default_config.use_cache, true, "Default cache should be enabled");
+    assert_eq!(default_config.use_cache, false, "Default cache should be disabled");
     assert_eq!(
         default_config.ocr_mode.forces_all(),
         false,
@@ -141,8 +141,8 @@ fn test_config_merge_in_mcp_context() {
     );
 
     assert_eq!(
-        request_config.use_cache, true,
-        "Unspecified use_cache should default to true"
+        request_config.use_cache, false,
+        "Unspecified use_cache should default to false"
     );
     assert_eq!(
         request_config.output_format,
@@ -459,7 +459,7 @@ fn test_mcp_minimal_config() {
         None => xberg::core::config::ExtractionConfig::default(),
     };
 
-    assert_eq!(config.use_cache, true);
+    assert_eq!(config.use_cache, false);
     assert_eq!(config.output_format, xberg::core::config::OutputFormat::Markdown);
 }
 
@@ -620,19 +620,81 @@ async fn test_mcp_batch_extraction_semantics() {
 ///
 /// `OutputFormat` has a `Custom(String)` catch-all variant, so an unknown format
 /// string deserializes successfully rather than erroring. This allows registering
-/// custom renderers by name.
-#[test]
-fn test_mcp_error_invalid_format_field() {
+/// custom renderers by name; extraction rejects a name that no renderer has.
+#[tokio::test]
+async fn test_mcp_error_invalid_format_field() {
     let config_json = json!({
         "output_format": "invalid_format_that_does_not_exist",
     });
 
     let result: Result<xberg::core::config::ExtractionConfig, _> = serde_json::from_value(config_json);
 
-    assert!(result.is_ok());
+    let config = result.expect("an unknown name parses as a custom renderer name");
     assert_eq!(
-        result.unwrap().output_format,
+        config.output_format,
         xberg::OutputFormat::Custom("invalid_format_that_does_not_exist".to_string())
+    );
+    let error = extract_bytes_document(b"hello", "text/plain", &config)
+        .await
+        .expect_err("no renderer has that name");
+    assert!(
+        matches!(error, xberg::XbergError::Validation { ref message, .. }
+            if message.contains("`invalid_format_that_does_not_exist`")),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_config_file_can_name_a_renderer_that_is_registered_after_loading() {
+    struct LateRenderer;
+    impl xberg::plugins::Plugin for LateRenderer {
+        fn name(&self) -> &str {
+            "registered-after-load"
+        }
+    }
+    impl xberg::plugins::Renderer for LateRenderer {
+        fn render_result(&self, result: &xberg::ExtractedDocument) -> xberg::Result<String> {
+            Ok(result.content.to_uppercase())
+        }
+    }
+
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let path = dir.path().join("xberg.json");
+    std::fs::write(
+        &path,
+        r#"{"output_format": "registered-after-load", "use_cache": false}"#,
+    )
+    .expect("write the config file");
+
+    let config = xberg::core::config::ExtractionConfig::from_file(&path).expect("loading does not need the renderer");
+    xberg::plugins::register_renderer(std::sync::Arc::new(LateRenderer)).expect("register the renderer");
+
+    let document = extract_bytes_document(b"hello", "text/plain", &config)
+        .await
+        .expect("the renderer is registered by now");
+
+    assert_eq!(document.content, "HELLO");
+    xberg::plugins::unregister_renderer("registered-after-load").expect("unregister the renderer");
+}
+
+#[tokio::test]
+async fn a_per_input_override_with_an_unregistered_renderer_name_is_rejected() {
+    let input = xberg::ExtractInput {
+        config: Some(xberg::core::config::FileExtractionConfig {
+            output_format: Some(xberg::OutputFormat::Custom("never-registered".to_string())),
+            ..Default::default()
+        }),
+        ..xberg::ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None)
+    };
+
+    let error = xberg::extract(input, &xberg::core::config::ExtractionConfig::default())
+        .await
+        .expect_err("no renderer has that name");
+
+    assert!(
+        matches!(error, xberg::XbergError::Validation { ref message, .. }
+            if message.contains("`never-registered`")),
+        "{error}"
     );
 }
 
@@ -762,7 +824,8 @@ fn test_mcp_request_response_roundtrip() {
     let response_config = serde_json::to_value(&config).expect("Failed to serialize");
 
     assert_eq!(original_config.get("use_cache"), response_config.get("use_cache"));
-    assert_eq!(original_config.get("force_ocr"), response_config.get("force_ocr"));
+    assert_eq!(response_config.get("force_ocr"), None);
+    assert_eq!(response_config.get("ocr_mode"), Some(&json!({"mode": "force"})));
     assert_eq!(
         original_config.get("output_format"),
         response_config.get("output_format")
@@ -786,7 +849,10 @@ fn test_mcp_config_partial_updates() {
     let updated = update_config;
 
     assert_eq!(updated.ocr_mode.forces_all(), true);
-    assert_eq!(updated.use_cache, true);
+    assert_eq!(
+        updated.use_cache, false,
+        "a field the update leaves out has its default"
+    );
 }
 
 /// Test MCP API consistency for all formats

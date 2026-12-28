@@ -22,11 +22,12 @@ fn embed_preset(name: &str) -> Vec<Vec<f32>> {
         ..Default::default()
     };
     xberg::embed_texts(
-        vec![
+        &[
             "The quick brown fox jumps over the lazy dog.".to_string(),
             "A treatise on the migratory patterns of arctic terns.".to_string(),
         ],
         &config,
+        xberg::EmbedRole::Raw,
     )
     .unwrap_or_else(|e| panic!("embed with preset {name}: {e}"))
 }
@@ -40,6 +41,15 @@ fn assert_valid(out: &[Vec<f32>], dims: usize, name: &str) {
     );
     assert!(out[0].iter().any(|&v| v != 0.0), "{name}: vector must not be all-zero");
     assert_ne!(out[0], out[1], "{name}: distinct inputs must yield distinct vectors");
+}
+
+#[test]
+fn fast_preset_embeds_384_dim() {
+    if should_skip() {
+        eprintln!("XBERG_SKIP_LIVE_HF=1, skipping");
+        return;
+    }
+    assert_valid(&embed_preset("fast"), 384, "fast");
 }
 
 #[test]

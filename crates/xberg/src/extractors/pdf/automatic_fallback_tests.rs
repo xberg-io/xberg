@@ -168,7 +168,6 @@ fn automatic_page_acceptance_excludes_every_explicit_ocr_request() {
         serde_json::json!({"result_format": "element_based"}),
         serde_json::json!({"force_ocr_pages": [1]}),
         serde_json::json!({"force_ocr_pages": [2]}),
-        serde_json::json!({"ocr": {"auto_rotate": true}}),
         serde_json::json!({"ocr": {"element_config": {"include_elements": true}}}),
         serde_json::json!({"images": {"include_page_rasters": true}}),
         serde_json::json!({"ocr": {"backend": "custom"}}),
@@ -191,13 +190,21 @@ fn automatic_page_acceptance_excludes_every_explicit_ocr_request() {
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[test]
 #[serial_test::serial]
-fn automatic_page_acceptance_excludes_non_plain_renderers() {
-    for format in ["markdown", "html", "djot", "json", "doctags", "custom-renderer"] {
+fn automatic_page_acceptance_does_not_depend_on_the_output_format() {
+    for format in [
+        "plain",
+        "markdown",
+        "html",
+        "djot",
+        "json",
+        "doctags",
+        "custom-renderer",
+    ] {
         let config = serde_json::from_value(serde_json::json!({
             "ocr": {"enabled": true}, "output_format": format,
         }))
         .unwrap();
-        assert!(!super::automatic_page_acceptance_supported(&config), "{format}");
+        assert!(super::automatic_page_acceptance_supported(&config), "{format}");
     }
 }
 
@@ -312,7 +319,7 @@ fn plain_page_acceptance_keeps_only_accepted_segmentation_modes_in_page_order() 
 fn accepted_ocr_text_without_a_prebuilt_sidecar_keeps_its_derived_spatial_element() {
     let page = recognized_page(2);
     let control = crate::extraction::derive::derive_extraction_result(page.clone(), false, crate::OutputFormat::Plain);
-    assert_eq!(control.ocr_elements.as_ref().unwrap().len(), 1);
+    assert_eq!(control.ocr_elements.len(), 1);
     let pages = ahash::AHashMap::from([(2, page)]);
     let replacements = ahash::AHashMap::from([(2, "accepted OCR text".into())]);
     let (mut document, _, _) = super::select_pdf_document(
@@ -391,10 +398,7 @@ fn mixed_rejected_page_keeps_native_tables_and_excludes_its_ocr_payload() {
             .contains_key(crate::ocr_metadata_keys::OCR_PAGE_SEGMENTATION_MODES_METADATA_KEY)
     );
     let actual = crate::extraction::derive::derive_extraction_result(document, false, crate::OutputFormat::Plain);
-    let elements = actual
-        .ocr_elements
-        .as_ref()
-        .expect("the accepted page carries OCR text");
+    let elements = &actual.ocr_elements;
     assert_eq!(elements.len(), 1);
     assert_eq!(elements[0].page_number, 2);
     assert_eq!(elements[0].text, "accepted OCR text");
@@ -505,7 +509,7 @@ fn assert_registered_backend_identity() {
         fn drop(&mut self) {
             crate::plugins::registry::get_ocr_backend_registry()
                 .write()
-                .register(self.0.clone())
+                .replace(self.0.clone())
                 .expect("restore the original built-in backend");
         }
     }
@@ -519,7 +523,7 @@ fn assert_registered_backend_identity() {
     let original = RestoreBackend(registry.read().get("tesseract").unwrap());
     registry
         .write()
-        .register(std::sync::Arc::new(
+        .replace(std::sync::Arc::new(
             crate::ocr::tesseract_backend::TesseractBackend::new(),
         ))
         .unwrap();
@@ -542,9 +546,6 @@ fn automatic_page_acceptance_handles_all_auto_rotate_states() {
             }),
             ..Default::default()
         };
-        assert_eq!(
-            super::automatic_page_acceptance_supported(&config),
-            auto_rotate != Some(true)
-        );
+        assert!(super::automatic_page_acceptance_supported(&config), "{auto_rotate:?}");
     }
 }

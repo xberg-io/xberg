@@ -87,7 +87,19 @@ static MD_LINK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[([^\]]*)\]\
 /// filter as junk (`https://example.com` -> `httpsexamplecom`), penalizing precision for a
 /// framework that emits bare links relative to one that emits markdown links — both discard
 /// the url the same way here. ~keep
-static BARE_URL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:https?://|www\.)\S+").expect("invalid regex"));
+static BARE_URL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:https?://|www\.)[^\s|<]+").expect("invalid regex"));
+
+/// HTML comments, declarations and tags. A `<` not followed by a tag name (`x < 5`, an autolinked
+/// address) is text, and so is one whose content is not attribute syntax (`i<n && j>0`). ~keep
+static HTML_MARKUP_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?s)<!--.*?-->|<![A-Za-z][^<>]*>|</?[A-Za-z][A-Za-z0-9:-]*",
+        r#"(?:\s+[A-Za-z_:][-A-Za-z0-9_:.]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+))?)*"#,
+        r"\s*/?>",
+    ))
+    .expect("invalid regex")
+});
 
 /// Strip markdown link and image syntax so URL components don't become tokens.
 /// `![alt](url)` → `alt`, `[text](url)` → `text`, and a bare `https://…`/`www.…` URL is
@@ -372,11 +384,15 @@ const INVISIBLE_CHARACTERS: [char; 5] = [
 /// `fi`) — into their canonical form so semantically identical text always tokenizes the same
 /// regardless of source-encoding quirks. Applied BEFORE the alphanumeric filter. ~keep
 ///
+/// HTML comments and tags become spaces first, so `<td>a</td><td>b</td>` is two tokens and a
+/// `<!-- image -->` placeholder is none, on ground truth and extraction alike.
+///
 /// Horizontal whitespace between two CJK characters is then removed (see
 /// [`remove_whitespace_between_cjk`]), so one output that spaces every CJK glyph and another
 /// that does not tokenize identically. Line breaks are kept as bigram boundaries.
 pub fn tokenize(text: &str) -> Vec<String> {
-    let text = strip_markdown_links(text);
+    let text = HTML_MARKUP_RE.replace_all(text, " ");
+    let text = strip_markdown_links(&text);
     let text: String = text.chars().filter(|c| !INVISIBLE_CHARACTERS.contains(c)).collect();
     let text: String = text.nfkc().collect();
     let text = remove_whitespace_between_cjk(&text);

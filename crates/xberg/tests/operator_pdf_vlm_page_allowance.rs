@@ -13,7 +13,7 @@ use lopdf::{Document, Object, Stream, dictionary};
 use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
-use xberg::core::config::{ConcurrencyConfig, ExtractionConfig, LlmConfig, OcrConfig, PageConfig, VlmFallbackPolicy};
+use xberg::core::config::{ExtractionConfig, LlmConfig, OcrConfig, PageConfig, VlmFallbackPolicy};
 use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
 use xberg::types::ExtractedDocument;
 
@@ -171,6 +171,11 @@ async fn provider_pages(server: &MockServer) -> BTreeSet<usize> {
 }
 
 fn config(server: &MockServer, max_pages: usize) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(3),
+        max_concurrent_ocr: Some(3),
+    })
+    .expect("size the process before the first extraction");
     ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: LOCAL_BACKEND.into(),
@@ -191,10 +196,6 @@ fn config(server: &MockServer, max_pages: usize) -> ExtractionConfig {
             extract_pages: true,
             ..Default::default()
         }),
-        concurrency: Some(ConcurrencyConfig {
-            max_threads: Some(3),
-            max_concurrent_ocr: Some(3),
-        }),
         use_cache: false,
         ..Default::default()
     }
@@ -211,7 +212,7 @@ async fn extract(config: &ExtractionConfig) -> ExtractedDocument {
 }
 
 fn assert_unselected_pages_retained(result: &ExtractedDocument, sent: &BTreeSet<usize>) {
-    let pages = result.pages.as_ref().expect("page output requested");
+    let pages = &result.pages;
     assert_eq!(pages.len(), PAGE_WIDTHS.len());
     for (index, page) in pages.iter().enumerate() {
         let number = index + 1;
@@ -270,7 +271,7 @@ async fn forced_ocr_keeps_native_text_when_escalation_is_refused_and_local_ocr_f
     assert!(sent.is_empty());
     assert!(!result.content.contains(LOCAL_TEXT));
     assert_unselected_pages_retained(&result, &sent);
-    assert_eq!(result.ocr_page_failures, None, "native text covers every page");
+    assert!(result.ocr_page_failures.is_empty(), "native text covers every page");
     assert!(result.processing_warnings.iter().any(|warning| {
         warning.source == "ocr_pipeline" && warning.message.starts_with("VLM escalation skipped for pages 1-3:")
     }));
@@ -359,6 +360,6 @@ async fn direct_and_always_vlm_keep_reading_every_page() {
         }
         let result = extract(&extraction).await;
         assert_eq!(provider_pages(&server).await, BTreeSet::from([1, 2, 3]));
-        assert_eq!(result.pages.expect("page output requested").len(), 3);
+        assert_eq!(result.pages.len(), 3);
     }
 }

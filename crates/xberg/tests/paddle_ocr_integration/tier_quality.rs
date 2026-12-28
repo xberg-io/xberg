@@ -25,6 +25,24 @@ fn compute_tf1(predicted: &str, reference: &str) -> f64 {
     2.0 * precision * recall / (precision + recall)
 }
 
+/// Where the Hugging Face cache under `cache_dir` holds a pinned manifest artifact.
+fn cached_model(cache_dir: &std::path::Path, relative_path: &str) -> PathBuf {
+    let entry = ModelManager::manifest()
+        .into_iter()
+        .find(|entry| entry.relative_path == relative_path)
+        .expect("artifact listed in the model manifest");
+    let revision = entry
+        .source_url
+        .split("/resolve/")
+        .nth(1)
+        .and_then(|tail| tail.split('/').next())
+        .expect("manifest URL pins a revision");
+    cache_dir
+        .join("models--xberg-io--paddleocr-onnx-models/snapshots")
+        .join(revision)
+        .join(relative_path)
+}
+
 /// Ground truth for the complex_document test image.
 const COMPLEX_DOC_GT: &str = "Sales Report 2024 This report contains quarterly sales data for our products. Q1 Sales: Product Units Revenue Widget A 150 ,500 Widget B 200 ,000 Widget C 100 ,000 Q2 Sales: Product Units Revenue Widget A 180 ,000 Widget B 220 ,200 Widget C 130 ,400 Summary: Total Q1 Revenue: ,500 Total Q2 Revenue: ,600 Prepared by: John Doe Date: 2024-03-15 Department: Finance";
 
@@ -199,20 +217,26 @@ async fn test_mobile_tier_model_cache() {
 
     let config = PaddleOcrConfig::new("en")
         .with_cache_dir(cache_dir.clone())
+        .with_model_version("pp-ocrv5")
         .with_model_tier("mobile");
     let backend = PaddleOcrBackend::with_config(config).expect("Failed to create backend");
 
     let ocr_config = OcrConfig {
         backend: "paddle-ocr".to_string(),
         language: vec!["en".to_string()],
-        paddle_ocr_settings: Some(PaddleOcrConfig::new("en").with_model_tier("mobile")),
+        paddle_ocr_settings: Some(
+            PaddleOcrConfig::new("en")
+                .with_cache_dir(cache_dir.clone())
+                .with_model_tier("mobile")
+                .with_model_version("pp-ocrv5"),
+        ),
         ..Default::default()
     };
 
     let result: xberg::Result<ExtractedDocument> = backend.process_image(&image_bytes, &ocr_config).await;
     assert!(result.is_ok(), "Mobile tier OCR failed: {:?}", result.err());
 
-    let det_file = cache_dir.join("v2").join("det").join("mobile").join("model.onnx");
+    let det_file = cached_model(&cache_dir, "v2/det/mobile.onnx");
     assert!(det_file.exists(), "Mobile det model not cached at {:?}", det_file);
 
     let det_size = std::fs::metadata(&det_file).unwrap().len();
@@ -240,13 +264,19 @@ async fn test_tier_model_differentiation() {
     for tier in ["server", "mobile"] {
         let config = PaddleOcrConfig::new("en")
             .with_cache_dir(cache_dir.clone())
+            .with_model_version("pp-ocrv5")
             .with_model_tier(tier);
         let backend = PaddleOcrBackend::with_config(config).expect("Failed to create backend");
 
         let ocr_config = OcrConfig {
             backend: "paddle-ocr".to_string(),
             language: vec!["en".to_string()],
-            paddle_ocr_settings: Some(PaddleOcrConfig::new("en").with_model_tier(tier)),
+            paddle_ocr_settings: Some(
+                PaddleOcrConfig::new("en")
+                    .with_cache_dir(cache_dir.clone())
+                    .with_model_tier(tier)
+                    .with_model_version("pp-ocrv5"),
+            ),
             ..Default::default()
         };
 
@@ -254,8 +284,8 @@ async fn test_tier_model_differentiation() {
         assert!(result.is_ok(), "{tier} tier OCR failed: {:?}", result.err());
     }
 
-    let server_det = cache_dir.join("v2").join("det").join("server").join("model.onnx");
-    let mobile_det = cache_dir.join("v2").join("det").join("mobile").join("model.onnx");
+    let server_det = cached_model(&cache_dir, "v2/det/server.onnx");
+    let mobile_det = cached_model(&cache_dir, "v2/det/mobile.onnx");
     assert!(server_det.exists(), "Server det model not cached");
     assert!(mobile_det.exists(), "Mobile det model not cached");
     assert_ne!(server_det, mobile_det, "Server and mobile det paths should differ");

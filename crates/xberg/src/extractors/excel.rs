@@ -4,13 +4,15 @@ use crate::Result;
 use crate::cancellation::check_cancelled;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::excel::{
-    DeclaredTableHeaders, SpreadsheetOptions, is_xlsx_family_path, read_excel_bytes_with_options,
-    read_excel_file_with_options, read_xlsx_family_file_with_options, read_xlsx_table_headers,
+    DeclaredTableHeaders, SpreadsheetOptions, is_xlsx_family_path, read_converted_spreadsheet_file,
+    read_excel_bytes_with_options, read_excel_file_with_options, read_xlsx_family_file_with_options,
+    read_xlsx_table_headers, utf16_file_parts_to_utf8, utf16_parts_to_utf8,
 };
 use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
+use crate::types::metadata_keys;
 use crate::types::page::PageContent;
 use crate::types::tables::Table;
 use crate::types::{ExcelMetadata, ExcelSheet, Metadata, ProcessingWarning};
@@ -54,43 +56,55 @@ fn classify_formula(cell: &str) -> &'static str {
     }
 }
 
-/// Scan all cells in a workbook for DDE / external-call formula strings.
+const DDE_WARNING_SOURCE: &str = "excel_dde_scan";
+
+/// Add one warning per cell of a sheet's grid that holds a DDE or external-call formula string.
 ///
-/// Returns one `ProcessingWarning` per matching cell (capped at 100 to avoid
-/// flooding the warnings list on adversarial documents). The warning carries
-/// the sheet name, zero-based row/col coordinates, and the classified formula
-/// kind so downstream consumers can triage.
-fn scan_for_dde_warnings(workbook: &crate::types::ExcelWorkbook) -> Vec<ProcessingWarning> {
+/// The scan runs where a grid is built, because a grid leaves out parts of the sheet and only
+/// its builder knows where each grid cell sits. `position` turns a grid row and column into the
+/// zero-based sheet row and column, which the warning names one-based as `R<row>C<col>`.
+/// `warnings` gets at most 100 of these per workbook, so an adversarial document cannot flood it.
+pub(crate) fn warn_external_formulas(
+    warnings: &mut Vec<ProcessingWarning>,
+    sheet_name: &str,
+    grid: &[Vec<String>],
+    position: impl Fn(usize, usize) -> (u32, u32),
+) {
     const MAX_DDE_WARNINGS: usize = 100;
     let pattern = dde_pattern();
-    let mut warnings = Vec::new();
+    let mut count = warnings
+        .iter()
+        .filter(|warning| warning.source == DDE_WARNING_SOURCE)
+        .count();
 
-    'outer: for sheet in &workbook.sheets {
-        if let Some(ref cells) = sheet.table_cells {
-            for (row_idx, row) in cells.iter().enumerate() {
-                for (col_idx, cell) in row.iter().enumerate() {
-                    if !cell.is_empty() && pattern.is_match(cell) {
-                        let kind = classify_formula(cell);
-                        warnings.push(ProcessingWarning {
-                            source: Cow::Borrowed("excel_dde_scan"),
-                            message: Cow::Owned(format!(
-                                "Cell [{sheet}!R{row}C{col}] contains \
-                                 a {kind} formula that may reference external resources",
-                                sheet = sheet.name,
-                                row = row_idx + 1,
-                                col = col_idx + 1,
-                            )),
-                        });
-                        if warnings.len() >= MAX_DDE_WARNINGS {
-                            break 'outer;
-                        }
-                    }
-                }
+    for (row_idx, row) in grid.iter().enumerate() {
+        for (col_idx, cell) in row.iter().enumerate() {
+            if count >= MAX_DDE_WARNINGS {
+                return;
+            }
+            if !cell.is_empty() && pattern.is_match(cell) {
+                let kind = classify_formula(cell);
+                let (sheet_row, sheet_col) = position(row_idx, col_idx);
+                warnings.push(ProcessingWarning {
+                    source: Cow::Borrowed(DDE_WARNING_SOURCE),
+                    message: Cow::Owned(format!(
+                        "Cell [{sheet_name}!R{row}C{col}] contains \
+                         a {kind} formula that may reference external resources",
+                        row = u64::from(sheet_row) + 1,
+                        col = u64::from(sheet_col) + 1,
+                    )),
+                });
+                count += 1;
             }
         }
     }
+}
 
-    warnings
+/// Remove the external-formula warnings added after the first `len` warnings, for a sheet
+/// that was read and then left out of the output.
+pub(crate) fn discard_external_formula_warnings(warnings: &mut Vec<ProcessingWarning>, len: usize) {
+    let added = warnings.split_off(len);
+    warnings.extend(added.into_iter().filter(|warning| warning.source != DDE_WARNING_SOURCE));
 }
 
 /// Validate an Excel workbook against security limits.
@@ -141,6 +155,88 @@ fn needs_page_text(config: &ExtractionConfig) -> bool {
             config.output_format,
             OutputFormat::Markdown | OutputFormat::Djot | OutputFormat::Html | OutputFormat::DocTags
         )
+}
+
+fn spreadsheet_options(config: &ExtractionConfig) -> SpreadsheetOptions {
+    let filter = config.content_filter.as_ref();
+    SpreadsheetOptions {
+        final_view: config
+            .spreadsheet_options
+            .as_ref()
+            .is_some_and(|options| options.final_view),
+        skip_hidden_sheets: filter.is_some_and(|filter| !filter.include_hidden_text),
+        skip_comments: filter.is_some_and(|filter| !filter.include_comments),
+    }
+}
+
+#[cfg(feature = "office")]
+fn is_binary_workbook_mime(mime_type: &str) -> bool {
+    mime_type == "application/vnd.ms-excel.sheet.binary.macroEnabled.12"
+}
+
+/// The embedded objects to leave out with the hidden sheets, or `None` when they cannot be told
+/// apart. `package` opens the workbook's ZIP package.
+#[cfg(feature = "office")]
+fn hidden_sheet_objects<R: std::io::Read + std::io::Seek>(
+    workbook: &crate::types::ExcelWorkbook,
+    binary_workbook: bool,
+    options: SpreadsheetOptions,
+    limit: usize,
+    package: impl FnOnce() -> Option<R>,
+) -> Option<std::collections::HashSet<String>> {
+    // A binary workbook part names its sheets in a form the relationship walk cannot read, so
+    // only the parser can say that such a workbook hides nothing. ~keep
+    let binary_without_hidden_sheets = binary_workbook && !workbook.metadata.contains_key("hidden_sheets");
+    if !options.skip_hidden_sheets || binary_without_hidden_sheets {
+        return Some(Default::default());
+    }
+    crate::extraction::excel::hidden_sheet_embedding_parts(package()?, limit)
+}
+
+/// Extract the workbook's embedded objects into `doc`, leaving the `hidden` parts unread.
+#[cfg(feature = "office")]
+async fn attach_embedded_objects<R: std::io::Read + std::io::Seek + Send>(
+    doc: &mut InternalDocument,
+    package: R,
+    hidden: Option<std::collections::HashSet<String>>,
+    config: &ExtractionConfig,
+) {
+    use crate::extraction::ooxml_embedded::{extract_ooxml_embedded_objects_excluding, has_embedded_objects};
+
+    let Some(hidden) = hidden else {
+        if has_embedded_objects(package, "xl/embeddings/") {
+            doc.processing_warnings.push(crate::types::ProcessingWarning {
+                source: Cow::Borrowed("excel"),
+                message: Cow::Borrowed(
+                    "Could not tell which embedded objects belong to hidden sheets; no embedded objects \
+                     were extracted",
+                ),
+            });
+        }
+        return;
+    };
+    let (children, warnings) =
+        extract_ooxml_embedded_objects_excluding(package, "xl/embeddings/", "excel", config, &hidden).await;
+    if !children.is_empty() {
+        doc.children = Some(children);
+    }
+    doc.processing_warnings.extend(warnings);
+}
+
+/// `set_modified_date` is only built with `office`, which this extractor does not require.
+fn record_modified_at(metadata: &mut Metadata, raw: Option<&str>) {
+    let Some(raw) = raw.map(str::trim).filter(|raw| !raw.is_empty()) else {
+        return;
+    };
+    match crate::utils::datetime::normalize_document_date(raw) {
+        Some(date) => metadata.modified_at = Some(date),
+        None => {
+            metadata.additional.insert(
+                Cow::Borrowed(crate::types::metadata_keys::SOURCE_MODIFIED_DATE),
+                raw.into(),
+            );
+        }
+    }
 }
 
 /// Excel spreadsheet extractor using calamine.
@@ -286,14 +382,14 @@ impl ExcelExtractor {
                     image_preprocessing: None,
                     hierarchy: None,
                     is_blank: Some(false),
-                    layout_regions: None,
+                    layout_regions: Vec::new(),
                     speaker_notes: None,
                     section_name: None,
                     sheet_name: name_opt,
                     ocr_confidence: None,
                     native_content: None,
                     geometry: None,
-                    viewports: None,
+                    viewports: Vec::new(),
                 });
             } else {
                 let content = match name_opt.as_deref() {
@@ -309,14 +405,14 @@ impl ExcelExtractor {
                     image_preprocessing: None,
                     hierarchy: None,
                     is_blank: Some(true),
-                    layout_regions: None,
+                    layout_regions: Vec::new(),
                     speaker_notes: None,
                     section_name: None,
                     sheet_name: name_opt,
                     ocr_confidence: None,
                     native_content: None,
                     geometry: None,
-                    viewports: None,
+                    viewports: Vec::new(),
                 });
             }
         }
@@ -363,53 +459,62 @@ impl ExcelExtractor {
         let mut additional = AHashMap::new();
         let wb_meta = &workbook.metadata;
 
-        let title = wb_meta.get("title").cloned();
-        let subject = wb_meta.get("subject").cloned();
-        let created_by = wb_meta.get("created_by").or_else(|| wb_meta.get("creator")).cloned();
-        let modified_by = wb_meta.get("modified_by").cloned();
-        let created_at = wb_meta.get("created_at").cloned();
-        let modified_at = wb_meta.get("modified_at").cloned();
+        let title = wb_meta.get(metadata_keys::TITLE).cloned();
+        let subject = wb_meta.get(metadata_keys::SUBJECT).cloned();
+        let created_by = wb_meta
+            .get(metadata_keys::CREATED_BY)
+            .or_else(|| wb_meta.get("creator"))
+            .cloned();
+        let modified_by = wb_meta.get(metadata_keys::MODIFIED_BY).cloned();
+        let created_at = wb_meta.get(metadata_keys::CREATED_AT).cloned();
+        let modified_at = wb_meta.get(metadata_keys::MODIFIED_AT).cloned();
         let authors = created_by.as_ref().map(|a| vec![a.clone()]);
-        let keywords = wb_meta.get("keywords").map(|k| {
+        let keywords = wb_meta.get(metadata_keys::KEYWORDS).map(|k| {
             k.split(',')
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect()
         });
-        let language = wb_meta.get("language").cloned();
+        let language = wb_meta.get(metadata_keys::LANGUAGE).cloned();
 
         for (key, value) in &workbook.metadata {
             match key.as_str() {
-                "title" | "subject" | "created_by" | "creator" | "modified_by" | "created_at" | "modified_at"
-                | "keywords" | "language" => {}
+                metadata_keys::TITLE
+                | metadata_keys::SUBJECT
+                | metadata_keys::CREATED_BY
+                | "creator"
+                | metadata_keys::MODIFIED_BY
+                | metadata_keys::CREATED_AT
+                | metadata_keys::MODIFIED_AT
+                | metadata_keys::KEYWORDS
+                | metadata_keys::LANGUAGE => {}
+                key if crate::types::metadata_keys::is_reserved_metadata_key(key) => {}
                 _ => {
                     additional.insert(Cow::Owned(key.clone()), serde_json::json!(value));
                 }
             }
         }
 
-        let metadata = Metadata {
+        let mut metadata = Metadata {
             title,
             subject,
             authors,
             keywords,
             language,
-            created_at,
-            modified_at,
             created_by,
             modified_by,
             format: Some(crate::types::FormatMetadata::Excel(excel_metadata)),
             additional,
             ..Default::default()
         };
+        metadata.record_created_at(created_at.as_deref());
+        record_modified_at(&mut metadata, modified_at.as_deref());
 
-        let dde_warnings = scan_for_dde_warnings(&workbook);
         let revisions = workbook.revisions.clone();
 
         let mut doc = Self::build_internal_document(workbook, table_headers, page_tables, page_text);
         doc.metadata = metadata;
         doc.revisions = revisions;
-        doc.processing_warnings.extend(dde_warnings);
 
         doc
     }
@@ -421,18 +526,9 @@ pub(crate) async fn run_excel_read<T: Send + 'static>(
     cancel: Option<&crate::cancellation::CancellationToken>,
     read: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
-
-    let batch = crate::core::batch_mode::is_batch_mode();
     crate::core::runtime::run_blocking(runtime, cancel, move |token| {
         let _sheet_cancel = crate::extraction::excel::scope_sheet_cancel(token);
-        if batch {
-            // Keep a parser panic confined to its workbook's batch item. ~keep
-            catch_unwind(AssertUnwindSafe(read))
-                .map_err(|_| crate::XbergError::parsing("Excel extraction task failed: worker panicked"))?
-        } else {
-            read()
-        }
+        read()
     })
     .await
 }
@@ -443,8 +539,8 @@ impl ExcelExtractor {
     #[cfg_attr(feature = "otel", tracing::instrument(
         skip(self, content, owned, config),
         fields(
-            extractor.name = self.name(),
-            content.size_bytes = content.len(),
+            { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+            { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
         )
     ))]
     #[cfg_attr(any(not(feature = "tokio-runtime"), target_arch = "wasm32"), allow(unused_variables))]
@@ -468,26 +564,39 @@ impl ExcelExtractor {
         };
 
         let security_limits = config.security_limits.clone().unwrap_or_default();
-        let options = SpreadsheetOptions {
-            final_view: config
-                .spreadsheet_options
-                .as_ref()
-                .is_some_and(|options| options.final_view),
-        };
+        let options = spreadsheet_options(config);
 
         let ooxml = is_ooxml_zip_mime(mime_type);
-        let cancel = config.cancel_token.as_ref();
+        #[cfg(feature = "office")]
+        let (embeds, binary_workbook) = (
+            ooxml && config.max_archive_depth > 0,
+            is_binary_workbook_mime(mime_type),
+        );
+        let cancel = config.runtime.cancel_token.as_ref();
         check_cancelled(cancel)?;
         let read = move |content: &[u8]| {
+            let converted = utf16_parts_to_utf8(content, &security_limits)?;
+            let content = converted.as_deref().unwrap_or(content);
             let result = read_excel_bytes_with_options(content, extension, &security_limits, options)?;
             let table_headers = if ooxml {
                 read_xlsx_table_headers(std::io::Cursor::new(content), security_limits.max_archive_size)
             } else {
                 DeclaredTableHeaders::default()
             };
-            Ok::<_, crate::XbergError>((result, table_headers))
+            #[cfg(feature = "office")]
+            let hidden_objects = embeds
+                .then(|| {
+                    let limit = security_limits.max_archive_size;
+                    hidden_sheet_objects(&result.0, binary_workbook, options, limit, || {
+                        Some(std::io::Cursor::new(content))
+                    })
+                })
+                .flatten();
+            #[cfg(not(feature = "office"))]
+            let hidden_objects = None::<std::collections::HashSet<String>>;
+            Ok::<_, crate::XbergError>((result, table_headers, hidden_objects))
         };
-        let ((workbook, read_warnings), table_headers) = {
+        let ((workbook, read_warnings), table_headers, hidden_objects) = {
             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
             if let Some(runtime) = crate::core::runtime::current_global_runtime() {
                 let content = crate::core::io::owned_or_copy(owned, content);
@@ -513,18 +622,10 @@ impl ExcelExtractor {
 
         #[cfg(feature = "office")]
         if config.max_archive_depth > 0 && is_ooxml_zip_mime(mime_type) {
-            let (children, embed_warnings) = crate::extraction::ooxml_embedded::extract_ooxml_embedded_objects(
-                content,
-                "xl/embeddings/",
-                "excel",
-                config,
-            )
-            .await;
-            if !children.is_empty() {
-                doc.children = Some(children);
-            }
-            doc.processing_warnings.extend(embed_warnings);
+            attach_embedded_objects(&mut doc, std::io::Cursor::new(content), hidden_objects, config).await;
         }
+        #[cfg(not(feature = "office"))]
+        drop(hidden_objects);
 
         Ok(doc)
     }
@@ -555,7 +656,7 @@ impl InternalDocumentExtractor for ExcelExtractor {
     #[cfg_attr(feature = "otel", tracing::instrument(
         skip(self, path, config),
         fields(
-            extractor.name = self.name(),
+            { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
         )
     ))]
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
@@ -568,13 +669,13 @@ impl InternalDocumentExtractor for ExcelExtractor {
 
         let security_limits = config.security_limits.clone().unwrap_or_default();
         let ooxml = is_ooxml_zip_mime(mime_type);
-        let options = SpreadsheetOptions {
-            final_view: config
-                .spreadsheet_options
-                .as_ref()
-                .is_some_and(|options| options.final_view),
-        };
-        let cancel = config.cancel_token.as_ref();
+        #[cfg(feature = "office")]
+        let (embeds, binary_workbook) = (
+            ooxml && config.max_archive_depth > 0,
+            is_binary_workbook_mime(mime_type),
+        );
+        let options = spreadsheet_options(config);
+        let cancel = config.runtime.cancel_token.as_ref();
         check_cancelled(cancel)?;
         let path_str = path_str.to_owned();
         let read = move || {
@@ -583,10 +684,42 @@ impl InternalDocumentExtractor for ExcelExtractor {
             } else {
                 None
             };
+            let converted = utf16_file_parts_to_utf8(BufReader::new(File::open(&path_str)?), &security_limits)?;
+            if let Some(data) = converted {
+                let result = read_converted_spreadsheet_file(&path_str, &data, &security_limits, options)?;
+                #[cfg(feature = "office")]
+                let hidden_objects = embeds
+                    .then(|| {
+                        let limit = security_limits.max_archive_size;
+                        hidden_sheet_objects(&result.0, binary_workbook, options, limit, || {
+                            Some(std::io::Cursor::new(data.as_slice()))
+                        })
+                    })
+                    .flatten();
+                #[cfg(not(feature = "office"))]
+                let hidden_objects = None::<std::collections::HashSet<String>>;
+                let table_headers = if ooxml {
+                    read_xlsx_table_headers(std::io::Cursor::new(data), security_limits.max_archive_size)
+                } else {
+                    DeclaredTableHeaders::default()
+                };
+                return Ok::<_, crate::XbergError>((result, table_headers, reader, hidden_objects));
+            }
             let result = match &mut reader {
                 Some(reader) => read_xlsx_family_file_with_options(reader, &security_limits, options)?,
                 None => read_excel_file_with_options(&path_str, &security_limits, options)?,
             };
+            #[cfg(feature = "office")]
+            let hidden_objects = embeds
+                .then(|| {
+                    let limit = security_limits.max_archive_size;
+                    hidden_sheet_objects(&result.0, binary_workbook, options, limit, || {
+                        File::open(&path_str).ok().map(BufReader::new)
+                    })
+                })
+                .flatten();
+            #[cfg(not(feature = "office"))]
+            let hidden_objects = None::<std::collections::HashSet<String>>;
             // Best effort: a package whose tables cannot be read declares no header rows.
             let table_headers = match (ooxml, &mut reader) {
                 (false, _) => None,
@@ -601,9 +734,9 @@ impl InternalDocumentExtractor for ExcelExtractor {
                     .ok()
                     .map(|file| read_xlsx_table_headers(BufReader::new(file), security_limits.max_archive_size)),
             };
-            Ok::<_, crate::XbergError>((result, table_headers.unwrap_or_default(), reader))
+            Ok::<_, crate::XbergError>((result, table_headers.unwrap_or_default(), reader, hidden_objects))
         };
-        let ((workbook, read_warnings), table_headers, reader) = {
+        let ((workbook, read_warnings), table_headers, reader, hidden_objects) = {
             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
             if let Some(runtime) = crate::core::runtime::current_global_runtime() {
                 run_excel_read(&runtime, cancel, read).await?
@@ -615,7 +748,7 @@ impl InternalDocumentExtractor for ExcelExtractor {
             read()?
         };
         #[cfg(not(feature = "office"))]
-        drop(reader);
+        drop((reader, hidden_objects));
         let mut budget = SecurityBudget::from_config(config);
         validate_workbook_budget(&workbook, &mut budget)?;
         let mut doc = Self::workbook_to_internal_document(
@@ -629,25 +762,24 @@ impl InternalDocumentExtractor for ExcelExtractor {
 
         #[cfg(feature = "office")]
         if config.max_archive_depth > 0 && is_ooxml_zip_mime(mime_type) {
-            use crate::extraction::ooxml_embedded::{
-                extract_ooxml_embedded_objects, extract_ooxml_embedded_objects_from_reader,
-            };
             use std::io::{Seek, SeekFrom};
 
-            let (children, embed_warnings) = if let Some(mut reader) = reader {
+            if let Some(mut reader) = reader {
                 reader.seek(SeekFrom::Start(0))?;
-                extract_ooxml_embedded_objects_from_reader(reader, "xl/embeddings/", "excel", config).await
+                attach_embedded_objects(&mut doc, reader, hidden_objects, config).await;
             } else {
                 let file_bytes = crate::core::io::open_file_bytes(path)?;
-                extract_ooxml_embedded_objects(&file_bytes, "xl/embeddings/", "excel", config).await
-            };
-            if !children.is_empty() {
-                doc.children = Some(children);
+                let package = std::io::Cursor::new(&file_bytes[..]);
+                attach_embedded_objects(&mut doc, package, hidden_objects, config).await;
             }
-            doc.processing_warnings.extend(embed_warnings);
         }
 
         Ok(doc)
+    }
+
+    // A sheet over the limit is skipped with a warning while the workbook is read.
+    fn enforces_table_cell_limit(&self) -> bool {
+        false
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -722,6 +854,19 @@ mod tests {
     }
 
     #[test]
+    fn should_not_copy_a_reserved_workbook_property() {
+        let mut workbook = make_workbook(vec![]);
+        for key in ["extraction_method", "xberg:internal:x", "slug"] {
+            workbook.metadata.insert(key.to_string(), "value".to_string());
+        }
+
+        let doc = ExcelExtractor::workbook_to_internal_document(workbook, &DeclaredTableHeaders::default(), true, true);
+
+        let keys: Vec<&str> = doc.metadata.additional.keys().map(|key| key.as_ref()).collect();
+        assert_eq!(keys, ["slug"]);
+    }
+
+    #[test]
     fn test_excel_extractor_plugin_interface() {
         let extractor = ExcelExtractor::new();
         assert_eq!(extractor.name(), "excel-extractor");
@@ -772,7 +917,7 @@ mod tests {
         let doc = ExcelExtractor::build_internal_document(workbook, &DeclaredTableHeaders::default(), true, true);
         let result =
             crate::extraction::derive::derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
-        let pages = result.pages.expect("pages");
+        let pages = result.pages;
         assert!(
             Arc::ptr_eq(&pages[0].tables[0], &result.tables[0]),
             "the page and the document share one grid"
@@ -790,7 +935,8 @@ mod tests {
         let doc = ExcelExtractor::build_internal_document(workbook, &DeclaredTableHeaders::default(), true, true);
         let result =
             crate::extraction::derive::derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
-        let pages = result.pages.expect("one page per sheet");
+        let pages = result.pages;
+        assert_eq!(pages.len(), 2);
         for (page, name) in pages.iter().zip(["Budget", "Notes"]) {
             assert!(page.content.starts_with(name), "{pages:?}");
             assert!(result.content.contains(&page.content), "{:?}", result.content);
@@ -954,6 +1100,17 @@ mod tests {
         make_workbook(vec![make_sheet("Sheet1", Some(vec![vec![cell_value.to_string()]]))])
     }
 
+    /// Scans every sheet of a workbook as a grid that starts at A1.
+    fn scan_for_dde_warnings(workbook: &ExcelWorkbook) -> Vec<ProcessingWarning> {
+        let mut warnings = Vec::new();
+        for sheet in &workbook.sheets {
+            if let Some(cells) = &sheet.table_cells {
+                warn_external_formulas(&mut warnings, &sheet.name, cells, |row, col| (row as u32, col as u32));
+            }
+        }
+        warnings
+    }
+
     #[test]
     fn test_dde_formula_emits_warning() {
         let workbook = make_dde_workbook("=DDE(\"winword\",\"c:\\test.doc\",\"All\")");
@@ -1012,15 +1169,18 @@ mod tests {
 
     #[test]
     fn test_dde_warning_cap_at_100() {
-        let cells: Vec<Vec<String>> = (0..200)
+        let cells: Vec<Vec<String>> = (0..60)
             .map(|i| vec![format!("=DDE(\"app\",\"topic\",\"item{}\")", i)])
             .collect();
-        let workbook = make_workbook(vec![make_sheet("Big", Some(cells))]);
+        let workbook = make_workbook(vec![
+            make_sheet("First", Some(cells.clone())),
+            make_sheet("Second", Some(cells)),
+        ]);
         let warnings = scan_for_dde_warnings(&workbook);
         assert_eq!(
             warnings.len(),
             100,
-            "DDE warnings must be capped at 100, got {}",
+            "DDE warnings must be capped at 100 per workbook, got {}",
             warnings.len()
         );
     }
@@ -1036,25 +1196,6 @@ mod tests {
             let warnings = scan_for_dde_warnings(&workbook);
             assert_eq!(warnings.len(), 1, "case-insensitive match failed for {:?}", variant);
         }
-    }
-
-    #[test]
-    fn test_workbook_to_internal_document_includes_dde_warnings() {
-        let workbook = make_workbook(vec![make_sheet(
-            "Injection",
-            Some(vec![
-                vec!["=DDE(\"app\",\"topic\",\"data\")".to_string()],
-                vec!["normal".to_string()],
-            ]),
-        )]);
-        let doc = ExcelExtractor::workbook_to_internal_document(workbook, &DeclaredTableHeaders::default(), true, true);
-        let dde_warnings: Vec<_> = doc
-            .processing_warnings
-            .iter()
-            .filter(|w| w.source == "excel_dde_scan")
-            .collect();
-        assert_eq!(dde_warnings.len(), 1, "one DDE warning expected in InternalDocument");
-        assert!(dde_warnings[0].message.contains("DDE"), "{}", dde_warnings[0].message);
     }
 
     #[test]
@@ -1084,6 +1225,312 @@ mod tests {
         );
         assert!(pages[0].content.starts_with("## "), "content must start with H2 marker");
         assert!(pages[0].content.contains("Profit"));
+    }
+
+    #[test]
+    fn should_publish_a_modified_date_as_rfc_3339_or_keep_it_as_written() {
+        for (stated, published, kept) in [
+            ("2024-02-20", Some("2024-02-20T00:00:00Z"), None),
+            ("some Tuesday", None, Some("some Tuesday")),
+        ] {
+            let mut metadata = Metadata::default();
+            record_modified_at(&mut metadata, Some(stated));
+            assert_eq!(metadata.modified_at.as_deref(), published, "{stated}");
+            let source = metadata.additional.get("source_modified_date");
+            assert_eq!(source.and_then(|value| value.as_str()), kept, "{stated}");
+        }
+    }
+
+    /// A visible, a hidden and a very-hidden sheet, each embedding its own object. The hidden
+    /// sheet also embeds the visible sheet's second object and reaches one through a drawing.
+    #[cfg(feature = "office")]
+    fn xlsx_embedding_per_sheet(hidden_relationships: Option<&str>) -> Vec<u8> {
+        use std::io::Write;
+
+        let relationships = |entries: &[(&str, &str, &str)]| {
+            let entries: String = entries
+                .iter()
+                .map(|(id, kind, target)| {
+                    format!(
+                        r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}"/>"#
+                    )
+                })
+                .collect();
+            format!(
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{entries}</Relationships>"#
+            )
+        };
+        let workbook_relationships = relationships(&[
+            ("rId1", "worksheet", "worksheets/sheet1.xml"),
+            ("rId2", "worksheet", "worksheets/sheet2.xml"),
+            ("rId3", "worksheet", "worksheets/sheet3.xml"),
+        ]);
+        let package_relationships = relationships(&[("rId1", "officeDocument", "xl/workbook.xml")]);
+        let shown = relationships(&[
+            ("rId1", "package", "../embeddings/shown.txt"),
+            ("rId2", "package", "../embeddings/shared.txt"),
+        ]);
+        let hidden = hidden_relationships.map_or_else(
+            || {
+                relationships(&[
+                    ("rId1", "package", r"..\Embeddings\SECRET.txt"),
+                    ("rId2", "package", "../embeddings/shared.txt"),
+                    ("rId3", "drawing", "../drawings/drawing1.xml"),
+                ])
+            },
+            str::to_owned,
+        );
+        let very_hidden = relationships(&[("rId1", "package", "/xl/embeddings/very.txt")]);
+        let drawing = relationships(&[("rId1", "package", "../embeddings/drawn.txt")]);
+        let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#;
+        let parts = [
+            (
+                "[Content_Types].xml",
+                r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>"#,
+            ),
+            ("_rels/.rels", package_relationships.as_str()),
+            (
+                "xl/workbook.xml",
+                r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Shown" sheetId="1" r:id="rId1"/><sheet name="Secret" sheetId="2" state="hidden" r:id="rId2"/><sheet name="Buried" sheetId="3" state="veryHidden" r:id="rId3"/></sheets></workbook>"#,
+            ),
+            ("xl/_rels/workbook.xml.rels", workbook_relationships.as_str()),
+            ("xl/worksheets/sheet1.xml", sheet),
+            ("xl/worksheets/sheet2.xml", sheet),
+            ("xl/worksheets/sheet3.xml", sheet),
+            ("xl/worksheets/_rels/sheet1.xml.rels", shown.as_str()),
+            ("xl/worksheets/_rels/sheet2.xml.rels", hidden.as_str()),
+            ("xl/worksheets/_rels/sheet3.xml.rels", very_hidden.as_str()),
+            ("xl/drawings/drawing1.xml", "<drawing/>"),
+            ("xl/drawings/_rels/drawing1.xml.rels", drawing.as_str()),
+            ("xl/embeddings/shown.txt", "shown object"),
+            ("xl/embeddings/shared.txt", "shared object"),
+            ("xl/embeddings/Secret.txt", "secret object"),
+            ("xl/embeddings/very.txt", "very secret object"),
+            ("xl/embeddings/drawn.txt", "drawn object"),
+            ("xl/embeddings/unlinked.txt", "unlinked object"),
+        ];
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, contents) in parts {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .expect("part");
+            zip.write_all(contents.as_bytes()).expect("part bytes");
+        }
+        zip.finish().expect("archive").into_inner()
+    }
+
+    /// The child paths and warnings of both routes, the bytes one first.
+    #[cfg(feature = "office")]
+    async fn extract_embeddings(bytes: &[u8], include_hidden_text: bool) -> [(Vec<String>, Vec<String>); 2] {
+        const MIME: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        let config = ExtractionConfig {
+            content_filter: Some(crate::core::config::ContentFilterConfig {
+                include_hidden_text,
+                ..Default::default()
+            }),
+            use_cache: false,
+            ..Default::default()
+        };
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("book.xlsx");
+        std::fs::write(&path, bytes).expect("workbook file");
+        let extractor = ExcelExtractor::new();
+        let from_bytes = extractor
+            .extract_content(bytes, MIME, &config)
+            .await
+            .expect("the workbook extracts");
+        let from_path = extractor
+            .extract_path(&path, MIME, &config)
+            .await
+            .expect("the workbook file extracts");
+
+        [from_bytes, from_path].map(|document| {
+            let mut paths: Vec<String> = document
+                .children
+                .unwrap_or_default()
+                .into_iter()
+                .map(|child| child.path)
+                .collect();
+            paths.sort_unstable();
+            let warnings = document
+                .processing_warnings
+                .into_iter()
+                .filter(|warning| warning.source == "excel")
+                .map(|warning| warning.message.into_owned())
+                .collect();
+            (paths, warnings)
+        })
+    }
+
+    #[cfg(feature = "office")]
+    #[tokio::test]
+    async fn should_leave_out_objects_only_a_hidden_sheet_embeds() {
+        let bytes = xlsx_embedding_per_sheet(None);
+
+        for (include_hidden_text, expected) in [
+            (
+                true,
+                &[
+                    "Secret.txt",
+                    "drawn.txt",
+                    "shared.txt",
+                    "shown.txt",
+                    "unlinked.txt",
+                    "very.txt",
+                ][..],
+            ),
+            (false, &["shared.txt", "shown.txt", "unlinked.txt"][..]),
+        ] {
+            for (paths, warnings) in extract_embeddings(&bytes, include_hidden_text).await {
+                assert_eq!(paths, expected, "include_hidden_text={include_hidden_text}");
+                assert_eq!(warnings, Vec::<String>::new());
+            }
+        }
+    }
+
+    #[cfg(feature = "office")]
+    #[tokio::test]
+    async fn should_not_report_objects_only_a_hidden_sheet_embeds() {
+        let config = ExtractionConfig {
+            content_filter: Some(crate::core::config::ContentFilterConfig {
+                include_hidden_text: false,
+                ..Default::default()
+            }),
+            // Only the very hidden sheet's object is longer than this.
+            max_embedded_file_bytes: Some(16),
+            use_cache: false,
+            ..Default::default()
+        };
+
+        let document = ExcelExtractor::new()
+            .extract_content(
+                &xlsx_embedding_per_sheet(None),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                &config,
+            )
+            .await
+            .expect("the workbook extracts");
+
+        let mut paths: Vec<String> = document
+            .children
+            .unwrap_or_default()
+            .into_iter()
+            .map(|child| child.path)
+            .collect();
+        paths.sort_unstable();
+        assert_eq!(paths, ["shared.txt", "shown.txt", "unlinked.txt"]);
+        let warnings: Vec<&str> = document
+            .processing_warnings
+            .iter()
+            .filter(|warning| warning.source == "excel_embedded_objects")
+            .map(|warning| warning.message.as_ref())
+            .collect();
+        assert_eq!(warnings, Vec::<&str>::new());
+    }
+
+    #[cfg(feature = "office")]
+    #[tokio::test]
+    async fn should_leave_all_objects_out_when_a_hidden_sheets_links_cannot_be_read() {
+        let bytes = xlsx_embedding_per_sheet(Some("<Relationships><Relationship"));
+
+        for (paths, warnings) in extract_embeddings(&bytes, false).await {
+            assert_eq!(paths, Vec::<String>::new());
+            assert_eq!(
+                warnings,
+                [
+                    "Could not tell which embedded objects belong to hidden sheets; no embedded objects were \
+                  extracted"
+                ]
+            );
+        }
+    }
+
+    #[cfg(feature = "office")]
+    fn xlsx_stating_dates(stated: &str) -> Vec<u8> {
+        use std::io::Write;
+
+        let core = format!(
+            r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dcterms="http://purl.org/dc/terms/"><dcterms:created>{stated}</dcterms:created><dcterms:modified>{stated}</dcterms:modified></cp:coreProperties>"#
+        );
+        let parts = [
+            (
+                "[Content_Types].xml",
+                r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#,
+            ),
+            (
+                "_rels/.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/workbook.xml",
+                r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#,
+            ),
+            ("docProps/core.xml", core.as_str()),
+        ];
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, contents) in parts {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .expect("part");
+            zip.write_all(contents.as_bytes()).expect("part bytes");
+        }
+        zip.finish().expect("archive").into_inner()
+    }
+
+    #[cfg(feature = "office")]
+    #[tokio::test]
+    async fn should_publish_workbook_dates_as_rfc_3339_or_keep_them_as_written() {
+        for (stated, published, kept) in [
+            ("2024-01-15T10:30:00", Some("2024-01-15T10:30:00Z"), None),
+            ("some Tuesday", None, Some("some Tuesday")),
+        ] {
+            let metadata = ExcelExtractor::new()
+                .extract_content(
+                    &xlsx_stating_dates(stated),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    &ExtractionConfig::default(),
+                )
+                .await
+                .expect("the workbook extracts")
+                .metadata;
+
+            assert_eq!(metadata.created_at.as_deref(), published, "{stated}");
+            assert_eq!(metadata.modified_at.as_deref(), published, "{stated}");
+            for key in ["source_date", "source_modified_date"] {
+                let value = metadata.additional.get(key).and_then(|value| value.as_str());
+                assert_eq!(value, kept, "{stated} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn should_map_each_content_filter_switch_to_its_spreadsheet_option() {
+        let skipped = |filter| {
+            let config = ExtractionConfig {
+                content_filter: filter,
+                ..Default::default()
+            };
+            let options = spreadsheet_options(&config);
+            (options.skip_hidden_sheets, options.skip_comments)
+        };
+        let filter = |include_hidden_text, include_comments| {
+            Some(crate::core::config::ContentFilterConfig {
+                include_hidden_text,
+                include_comments,
+                ..Default::default()
+            })
+        };
+
+        assert_eq!(skipped(None), (false, false));
+        assert_eq!(skipped(filter(true, true)), (false, false));
+        assert_eq!(skipped(filter(false, true)), (true, false));
+        assert_eq!(skipped(filter(true, false)), (false, true));
     }
 
     /// xberg-io/xberg#119: a sheet named in the `hidden_sheets` workbook-metadata
@@ -1219,7 +1666,7 @@ mod tests {
                     cancel.cancel();
                 }
                 let config = ExtractionConfig {
-                    cancel_token: Some(cancel.clone()),
+                    runtime: crate::core::config::ExtractionRuntime::with_token(cancel.clone()),
                     max_archive_depth: 0,
                     ..Default::default()
                 };
@@ -1480,7 +1927,7 @@ mod tests {
                     [header.clone(), None, None, None],
                     "{suffix}"
                 );
-                let pages = result.pages.as_ref().expect("Excel always has pages");
+                let pages = &result.pages;
                 assert_eq!(
                     pages
                         .iter()
@@ -1620,17 +2067,15 @@ mod tests {
     /// `read_excel_bytes`) always extracts successfully here, while the fixed code rejects it.
     #[cfg(all(feature = "excel", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     #[test]
-    fn single_excel_read_resumes_the_worker_panic() {
-        let panic = std::panic::catch_unwind(|| {
-            let runtime = crate::core::runtime::global_runtime().unwrap();
-            runtime.block_on(run_excel_read(runtime.handle(), None, || -> Result<()> {
-                panic!("single workbook worker panic")
-            }))
-        })
-        .expect_err("the worker panic must reach the single caller");
-        assert_eq!(
-            panic.downcast_ref::<&str>().copied(),
-            Some("single workbook worker panic")
+    fn single_excel_read_returns_an_error_when_the_worker_panics() {
+        let runtime = crate::core::runtime::global_runtime().unwrap();
+        let result = runtime.block_on(run_excel_read(runtime.handle(), None, || -> Result<()> {
+            panic!("single workbook worker panic")
+        }));
+        assert!(
+            matches!(&result, Err(crate::XbergError::Other(text))
+                if text == "internal error in blocking task: single workbook worker panic"),
+            "{result:?}"
         );
     }
 
@@ -1645,7 +2090,7 @@ mod tests {
         let token = crate::cancellation::CancellationToken::new();
         token.cancel();
         let config = ExtractionConfig {
-            cancel_token: Some(token),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token),
             max_archive_depth: 0,
             ..Default::default()
         };
@@ -1663,7 +2108,7 @@ mod tests {
         let token = crate::cancellation::CancellationToken::new();
         token.cancel();
         let config = ExtractionConfig {
-            cancel_token: Some(token),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token),
             max_archive_depth: 0,
             ..Default::default()
         };
@@ -2079,10 +2524,10 @@ mod tests {
         let document = &output.results[0];
 
         assert!(document.content.contains("Hello"), "{}", document.content);
-        let pages = document.pages.as_ref().expect("chunking implies per-page output");
+        let pages = &document.pages;
         assert_eq!(pages.len(), 1);
         assert!(pages[0].content.contains("Hello"), "{:?}", pages[0].content);
-        let chunks = document.chunks.as_ref().expect("chunks");
+        let chunks = document.chunks.as_slice();
         assert!(!chunks.is_empty());
         for chunk in chunks {
             assert!(chunk.content.contains("Hello"));
@@ -2179,7 +2624,7 @@ mod tests {
                 let input = crate::ExtractInput::from_bytes(data.clone(), XLSX_MIME, None);
                 let output = crate::extract(input, &config).await.unwrap();
                 let document = &output.results[0];
-                let pages = document.pages.as_ref().unwrap();
+                let pages = &document.pages;
                 let names: Vec<_> = pages.iter().map(|page| page.sheet_name.as_deref().unwrap()).collect();
                 assert_eq!(names, ["Data", "Empty", "Q&A_[x]", "Blank"], "{format:?}");
                 for page in pages {
@@ -2197,7 +2642,7 @@ mod tests {
                     pages[2].content
                 );
                 if chunked {
-                    let chunks = document.chunks.as_ref().unwrap();
+                    let chunks = document.chunks.as_slice();
                     assert!(
                         chunks.iter().any(|chunk| chunk.metadata.first_page == Some(3)),
                         "{format:?}: no chunk on the third sheet"
@@ -2223,7 +2668,7 @@ mod tests {
 
         let input = crate::ExtractInput::from_bytes(data, XLSX_MIME, None);
         let output = crate::extract(input, &config).await.unwrap();
-        let pages = output.results[0].pages.as_ref().expect("pages requested");
+        let pages = &output.results[0].pages;
 
         assert_eq!(pages.len(), 1);
         assert!(pages[0].content.contains("Hello"), "{:?}", pages[0].content);

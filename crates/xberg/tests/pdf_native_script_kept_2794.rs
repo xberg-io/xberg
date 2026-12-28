@@ -9,7 +9,7 @@ mod helpers;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use xberg::core::config::PageConfig;
-use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, replace_ocr_backend, unregister_ocr_backend};
 use xberg::types::{ExtractedDocument, ExtractionMethod};
 use xberg::{ExtractionConfig, OcrConfig, OutputFormat};
 
@@ -19,7 +19,6 @@ const THEN_SCANNED: &[u8] = include_bytes!("fixtures/pdf/khmer-cluster-2536/khme
 const AMONG_ENGLISH: &[u8] = include_bytes!("fixtures/pdf/khmer-cluster-2536/khmer-among-english-pages.pdf");
 const ECHOED: &[u8] = include_bytes!("fixtures/pdf/khmer-cluster-2536/echoed-khmer.pdf");
 const KHMER_PAGE_LETTERS: usize = 222;
-const ECHOED_KHMER_LETTERS: usize = 144;
 const ECHOED_OCR_CALLS: usize = 1;
 const ENGLISH: &str = "The quarterly report contains useful readable text about the country and its people.";
 const KHMER: &str = "ខ្ញុំស្រលាញ់ប្រទេសកម្ពុជា សួស្តីភ្នំពេញ ប្រទេសកម្ពុជាមានប្រជាជនច្រើន សៀវភៅសាលារៀន";
@@ -155,7 +154,7 @@ fn read(backend_text: &'static str, disable_ocr: bool) -> ExtractedDocument {
 
 fn read_with(source: &[u8], backend: Arc<dyn OcrBackend>, disable_ocr: bool) -> ExtractedDocument {
     let _guard = Guard;
-    register_ocr_backend(backend).unwrap();
+    replace_ocr_backend(backend).unwrap();
     let pipeline = serde_json::json!({"stages": [
         {"backend": "tesseract", "priority": 100, "language": ["khm"]},
     ]});
@@ -195,11 +194,7 @@ fn a_khm_stage_that_reads_english_leaves_the_native_khmer_page() {
         .collect();
     assert_eq!(kept.len(), 1, "{:?}", automatic.processing_warnings);
     assert!(
-        automatic
-            .ocr_page_failures
-            .iter()
-            .flatten()
-            .all(|failure| !failure.recovered),
+        automatic.ocr_page_failures.iter().all(|failure| !failure.recovered),
         "{:?}",
         automatic.ocr_page_failures
     );
@@ -249,7 +244,7 @@ fn a_failed_page_read_whose_image_was_read_is_not_reported_as_recovered_when_the
     // The retry reads the page's embedded figure, and that text is appended after the native page as
     // image text. The failed page read itself must add nothing, so the native page is unchanged.
     assert_eq!(automatic.content, format!("{}\n\n{ENGLISH}", native.content));
-    let failures: Vec<_> = automatic.ocr_page_failures.iter().flatten().collect();
+    let failures: Vec<_> = automatic.ocr_page_failures.iter().collect();
     assert!(!failures.is_empty(), "{:?}", automatic.processing_warnings);
     assert!(failures.iter().all(|failure| !failure.recovered), "{failures:?}");
     assert!(
@@ -267,8 +262,8 @@ fn a_failed_page_read_whose_image_was_read_is_not_reported_as_recovered_when_the
 fn only_the_marked_page_of_a_document_with_readable_pages_keeps_its_native_text() {
     let native = read_with(AMONG_ENGLISH, Arc::new(Fixed(ENGLISH)), true);
     let automatic = read_with(AMONG_ENGLISH, Arc::new(Fixed(ENGLISH)), false);
-    let native_pages = native.pages.as_ref().unwrap();
-    let pages = automatic.pages.as_ref().unwrap();
+    let native_pages = &native.pages;
+    let pages = &automatic.pages;
     assert_eq!(pages.len(), 4);
     assert_eq!(khmer_count(&native_pages[1].content), KHMER_PAGE_LETTERS);
     assert_eq!(pages[1].content, native_pages[1].content);
@@ -298,8 +293,8 @@ fn a_marked_page_beside_a_scan_keeps_its_native_text_when_the_whole_document_rea
     let native = read_with(THEN_SCANNED, Arc::new(Fixed(ENGLISH)), true);
     let backend = counting(ENGLISH, usize::MAX);
     let automatic = read_with(THEN_SCANNED, backend.clone(), false);
-    let native_pages = native.pages.as_ref().unwrap();
-    let pages = automatic.pages.as_ref().unwrap();
+    let native_pages = &native.pages;
+    let pages = &automatic.pages;
     assert_eq!(pages.len(), 2);
     assert_eq!(khmer_count(&native_pages[0].content), KHMER_PAGE_LETTERS);
     assert!(native_pages[1].content.trim().is_empty(), "page 2 is a scan");
@@ -334,7 +329,7 @@ fn a_retry_that_cannot_read_a_scan_the_whole_read_read_keeps_the_whole_read_and_
         backend.calls.load(Ordering::SeqCst) > 2,
         "the whole-document read took the first two calls, so the retry ran and was refused"
     );
-    let pages = automatic.pages.as_ref().unwrap();
+    let pages = &automatic.pages;
     assert_eq!(pages[1].content.trim(), ENGLISH);
     let warned: Vec<_> = automatic
         .processing_warnings
@@ -349,7 +344,7 @@ fn a_retry_that_cannot_read_a_scan_the_whole_read_read_keeps_the_whole_read_and_
 fn a_healthy_khmer_read_replaces_the_marked_page_beside_a_scan() {
     let backend = counting(KHMER, usize::MAX);
     let automatic = read_with(THEN_SCANNED, backend.clone(), false);
-    let pages = automatic.pages.as_ref().unwrap();
+    let pages = &automatic.pages;
     assert_eq!(pages.len(), 2);
     assert!(
         pages[0].content.contains("ប្រទេសកម្ពុជាមានប្រជាជនច្រើន"),
@@ -376,7 +371,7 @@ fn a_healthy_khmer_read_replaces_the_marked_page_beside_a_scan() {
 /// script rule alone would keep the page native. `backend` stands in for Tesseract.
 fn read_default_route(source: &[u8], backend: Arc<dyn OcrBackend>, disable_ocr: bool) -> ExtractedDocument {
     let _guard = Guard;
-    register_ocr_backend(backend).unwrap();
+    replace_ocr_backend(backend).unwrap();
     let config = ExtractionConfig {
         use_cache: false,
         output_format: OutputFormat::Plain,
@@ -399,30 +394,25 @@ fn read_default_route(source: &[u8], backend: Arc<dyn OcrBackend>, disable_ocr: 
 #[serial_test::serial]
 fn a_khmer_page_whose_text_was_echoed_from_character_codes_goes_to_ocr_not_to_the_script_rule() {
     let native = read_default_route(ECHOED, counting(ENGLISH, usize::MAX), true);
-    assert_eq!(
-        khmer_count(&native.content),
-        ECHOED_KHMER_LETTERS,
-        "{:?}",
-        native.content
-    );
-    // The script rule would qualify this layer as unreadable Khmer: see
-    // `the_echoed_khmer_fixture_text_is_judged_unreadable_khmer` in `unreadable_script.rs`.
-    // `ProcessingWarning` carries no code, so the kept-page warning is matched by its opening text.
-    let skipped = |document: &ExtractedDocument| {
-        document
+    // The font has no outline for these glyphs, so the page renders blank and #5241 no longer
+    // fabricates text from the character codes; the lost glyphs are reported instead. ~keep
+    assert_eq!(khmer_count(&native.content), 0, "{:?}", native.content);
+    assert!(native.content.trim().is_empty(), "{:?}", native.content);
+    assert!(
+        native
             .processing_warnings
             .iter()
-            .filter(|w| w.source == "ocr" && w.message.starts_with("OCR was skipped for page 1 (Khmer"))
-            .count()
-    };
+            .any(|w| w.source == "pdf" && w.message.contains("have no Unicode value")),
+        "{:?}",
+        native.processing_warnings
+    );
 
     let backend = counting(ENGLISH, usize::MAX);
     let automatic = read_default_route(ECHOED, backend.clone(), false);
     assert_eq!(
         backend.calls.load(Ordering::SeqCst),
         ECHOED_OCR_CALLS,
-        "the provenance flag is merged after the script rule, so OCR reads the page"
+        "the page has no native text, so OCR reads it"
     );
     assert_eq!(automatic.content.trim(), ENGLISH, "{:?}", automatic.content);
-    assert_eq!(skipped(&automatic), 0, "{:?}", automatic.processing_warnings);
 }

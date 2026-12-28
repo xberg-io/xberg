@@ -46,7 +46,7 @@ async fn assert_read_with_config(pdf: &[u8], config: &ExtractionConfig, expected
     let expected = SOURCE.split_whitespace().collect::<Vec<_>>();
     assert_eq!(expected.len(), 81);
     let actual = document.content.split_whitespace().collect::<Vec<_>>();
-    let [page] = document.pages.as_deref().expect("page output requested") else {
+    let [page] = document.pages.as_slice() else {
         panic!("one page");
     };
     assert_eq!(page.page_number, 1);
@@ -71,6 +71,28 @@ async fn ccitt_partial_hidden_layer_recovers_all_raster_words_in_order() {
         "6629d2d663fa7123042ce450d3be096133a80b43f74bc86cc62abb855501c8f9",
     );
     assert_read(CCITT_PARTIAL, false, true).await;
+}
+
+#[tokio::test]
+async fn ccitt_partial_hidden_layer_recovers_all_words_in_default_markdown_and_plain() {
+    assert_eq!(
+        ExtractionConfig::default().output_format,
+        xberg::OutputFormat::Markdown,
+        "Markdown is the default output format"
+    );
+    let default = read(CCITT_PARTIAL, &config(false)).await;
+    let expected = SOURCE.split_whitespace().collect::<Vec<_>>();
+    assert_eq!(default.content.split_whitespace().collect::<Vec<_>>(), expected);
+    assert_eq!(
+        default.pages[0].content.split_whitespace().collect::<Vec<_>>(),
+        expected
+    );
+    assert!(default.metadata.ocr_used);
+    assert!(default.tables.is_empty());
+
+    let mut plain = config(false);
+    plain.output_format = xberg::OutputFormat::Plain;
+    assert_read_with_config(CCITT_PARTIAL, &plain, true).await;
 }
 
 #[tokio::test]
@@ -151,10 +173,7 @@ async fn tight_ccitt_work_limit_keeps_the_partial_native_text() {
     assert_eq!(expected.len(), 29);
     assert!(!ccitt.metadata.ocr_used);
     assert_eq!(ccitt.content.split_whitespace().collect::<Vec<_>>(), expected);
-    assert_eq!(
-        ccitt.pages.unwrap()[0].content.split_whitespace().collect::<Vec<_>>(),
-        expected
-    );
+    assert_eq!(ccitt.pages[0].content.split_whitespace().collect::<Vec<_>>(), expected);
 
     let flate = read(FLATE_PARTIAL, &config).await;
     assert!(flate.metadata.ocr_used);

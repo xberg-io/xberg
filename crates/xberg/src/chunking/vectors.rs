@@ -37,10 +37,23 @@ use crate::types::Chunk;
 pub(crate) struct EmbeddingMemo {
     #[cfg(feature = "embeddings")]
     vectors: std::cell::RefCell<std::collections::HashMap<String, Vec<f32>>>,
+    /// What the hosted requests behind `vectors` were billed, until the document takes it.
+    #[cfg(feature = "embeddings")]
+    usages: std::cell::RefCell<Vec<crate::types::LlmUsage>>,
 }
 
 #[cfg(feature = "embeddings")]
 impl EmbeddingMemo {
+    /// Run an embedding call that records its provider usage here.
+    pub(crate) fn record_usage<T>(&self, call: impl FnOnce(&mut Vec<crate::types::LlmUsage>) -> T) -> T {
+        call(&mut self.usages.borrow_mut())
+    }
+
+    /// The usage recorded since the last take.
+    pub(crate) fn take_usage(&self) -> Vec<crate::types::LlmUsage> {
+        self.usages.take()
+    }
+
     /// One vector per text, in order. Only the unique texts without a stored vector reach
     /// `embed`, once each; duplicates in one call share the vector stored for that text.
     pub(crate) fn embed<T: AsRef<str>>(
@@ -183,7 +196,7 @@ pub(crate) fn generate_sparse_vectors_for_chunks(
     };
     let texts: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
     let Some(vectors) = embed_in_windows(&texts, window, true, stop, &mut |batch| {
-        crate::sparse_embeddings::embed_sparse(batch, config)
+        crate::sparse_embeddings::embed_sparse_ref(batch, config)
     })?
     else {
         return Ok(false);
@@ -228,8 +241,8 @@ pub(crate) fn apply_late_interaction_vectors(
     Ok(())
 }
 
-/// Generate ColBERT late-interaction embeddings for `chunks`' content (as documents,
-/// i.e. `is_query = false`) and attach them via [`apply_late_interaction_vectors`].
+/// Generate ColBERT late-interaction embeddings for `chunks`' content (as
+/// [`EmbedRole::Document`](crate::core::config::EmbedRole::Document)) and attach them via [`apply_late_interaction_vectors`].
 ///
 /// See [`generate_sparse_vectors_for_chunks`] and the module docs for the pipeline
 /// call-site wiring.
@@ -258,7 +271,7 @@ pub(crate) fn generate_late_interaction_vectors_for_chunks(
     };
     let texts: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
     let Some(vectors) = embed_in_windows(&texts, window, true, stop, &mut |batch| {
-        crate::late_interaction::embed_multi_vector(batch, config, false)
+        crate::late_interaction::embed_multi_vector_ref(batch, config, crate::core::config::EmbedRole::Document)
     })?
     else {
         return Ok(false);
@@ -379,6 +392,7 @@ mod tests {
         let mut chunks = [test_chunk("solar")];
 
         let finished = crate::embeddings::generate_embeddings_for_chunks(
+            crate::plugins::set::default_plugin_set(),
             &mut chunks,
             &crate::EmbeddingConfig {
                 model: crate::EmbeddingModelType::Preset { name: preset.name },

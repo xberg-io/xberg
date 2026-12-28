@@ -571,6 +571,46 @@ fn a_layer_yields_to_ocr_only_when_nearly_disjoint_from_it() {
 }
 
 #[test]
+fn a_long_layer_that_lacks_most_of_its_page_yields_to_ocr() {
+    use super::layer_judgement::ocr_supersedes_disjoint_layer as supersedes;
+
+    let words = |prefix: &str, range: std::ops::Range<usize>| range.map(|n| format!("{prefix}{n}")).collect::<Vec<_>>();
+    let layer = |right: usize, wrong: usize| [words("page", 0..right), words("junk", 0..wrong)].concat().join(" ");
+    let read = words("page", 0..1000).join(" ");
+    assert!(supersedes(&layer(250, 250), &read), "25% of the page, half of it wrong");
+    assert!(!supersedes(&layer(251, 250), &read), "more than 25% of the page");
+    assert!(
+        !supersedes(&layer(250, 125), &read),
+        "two thirds of the layer are right"
+    );
+    assert!(
+        !supersedes(&layer(250, 0), &read),
+        "a right layer of one part of the page stays"
+    );
+    assert!(!supersedes(&layer(80, 80), &read), "160 words are too few to judge");
+}
+
+#[test]
+fn the_size_of_a_layer_counts_its_letters_and_not_table_marks_or_glued_words() {
+    use super::layer_judgement::{layer_is_page_sized as sized, ocr_supersedes_disjoint_layer as supersedes};
+
+    let numbers = (1000..2200).map(|n| n.to_string()).collect::<Vec<_>>();
+    let table = numbers
+        .chunks(4)
+        .map(|row| format!("| {} |", row.join(" | ")))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let glued = numbers.chunks(5).map(|run| run.join(".")).collect::<Vec<_>>().join(" ");
+    assert!(sized(&glued, &table));
+    let label = numbers[..100].join(" ");
+    assert!(!sized(&label, &table), "a label of a twelfth of the page is no page");
+
+    let wide = vec!["|"; super::MAX_OPERATORS + 1].join(" ") + " " + &table;
+    let junk = (0..40).map(|n| format!("junk{n}")).collect::<Vec<_>>().join(" ");
+    assert!(supersedes(&junk, &wide), "table marks are no words");
+}
+
+#[test]
 fn disjointness_compares_normalized_words_of_a_layer_with_enough_words() {
     use super::layer_judgement::ocr_supersedes_disjoint_layer as supersedes;
 
@@ -590,6 +630,20 @@ fn disjointness_compares_normalized_words_of_a_layer_with_enough_words() {
         "a layer under 20 words is never judged junk"
     );
     assert!(!supersedes("- - - - -", "x"), "punctuation alone is not a word");
+}
+
+#[test]
+fn a_displaced_layer_is_page_sized_only_when_it_rivals_the_read_length() {
+    use super::layer_judgement::layer_is_page_sized as page_sized;
+
+    let read = (0..30).map(|n| format!("word{n}")).collect::<Vec<_>>().join(" ");
+    let layer = |count: usize| (0..count).map(|n| format!("{n}")).collect::<Vec<_>>().join(" ");
+    assert!(!page_sized(&layer(14), &read), "one word under half the read stays out");
+    assert!(page_sized(&layer(15), &read), "exactly half the read is comparable");
+    assert!(page_sized(&layer(30), &read), "a same-length junk layer is judged");
+    assert!(page_sized(&layer(40), &read), "a longer junk layer is judged");
+    assert!(!page_sized(&layer(40), ""), "an empty read proves nothing");
+    assert!(!page_sized("", &read), "an empty layer is not a page-sized transcript");
 }
 
 #[test]
@@ -1032,4 +1086,106 @@ fn typed_table_read_requires_complete_ordered_native_heading_and_exact_transcrip
             "{transcript}"
         );
     }
+}
+
+#[test]
+fn table_read_in_layout_order_keeps_a_layer_it_holds_word_for_word() {
+    use super::table_read_holds_native_words;
+    use crate::types::Table;
+
+    let tables = [Table {
+        cells: vec![
+            vec![
+                "Table Yearly B-2.".into(),
+                "Delivery Depot Basis Count".into(),
+                "Method".into(),
+            ],
+            vec!["North".into(), "214".into()],
+        ],
+        ..Default::default()
+    }];
+    let layer = "Table B-2. Delivery Count Method\nYearly Depot Basis";
+    let read = "| Table Yearly B-2. | Delivery Depot Basis Count | Method |\n| North | 214 | 381 |";
+    let noted = "Counts close at noon\n| Table Yearly B-2. | Delivery Depot Basis Count | Method |\n| North | 214 |";
+    let two_notes = "Counts close at noon\nDepot opens at six\n| Table Yearly B-2. | Delivery Depot Basis Count |";
+    for (native, text, typed, expected) in [
+        (layer, read, &tables[..], true),
+        (layer, read, &tables[..0], false),
+        ("Table B-2. Missing", read, &tables[..], false),
+        ("North North", read, &tables[..], false),
+        ("Counts Counts", "Counts once\n| North | 214 |", &tables[..], false),
+        (
+            "Counts Counts",
+            "Counts Counts again\n| North | 214 |",
+            &tables[..],
+            true,
+        ),
+        ("Counts close at noon\nTable B-2.", noted, &tables[..], true),
+        ("noon close at Counts\nTable B-2.", noted, &tables[..], false),
+        (
+            "Counts close at noon\nDepot opens at six\nTable B-2.",
+            two_notes,
+            &tables[..],
+            true,
+        ),
+        (
+            "Depot opens at six\nCounts close at noon\nTable B-2.",
+            two_notes,
+            &tables[..],
+            false,
+        ),
+        ("North Counts", noted, &tables[..], false),
+        ("Table B-2.", "| Table B-2. |", &tables[..], false),
+        ("", read, &tables[..], false),
+    ] {
+        assert_eq!(
+            table_read_holds_native_words(native, text, typed),
+            expected,
+            "{native:?} {text:?}"
+        );
+    }
+}
+
+#[test]
+fn the_table_rule_applies_only_under_a_tenth_of_the_read() {
+    use super::short_layer_table_read;
+    use crate::types::Table;
+
+    let tables = [Table {
+        cells: vec![vec!["Table B-2.".into()]],
+        ..Default::default()
+    }];
+    let layer = "Table B-2.";
+    for (figures, expected) in [(19, true), (18, false)] {
+        let read = format!("| Table B-2. |{}", " 214 |".repeat(figures));
+        assert_eq!(
+            short_layer_table_read(layer, &read, &tables),
+            expected,
+            "{figures} figures beside a layer of two words"
+        );
+    }
+}
+
+#[test]
+fn a_rotation_request_keeps_the_hidden_layer_probe() {
+    crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
+    for auto_rotate in [None, Some(false), Some(true)] {
+        let config = crate::ExtractionConfig {
+            ocr: Some(crate::OcrConfig {
+                auto_rotate,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(super::stock_backend(&config).is_some(), "{auto_rotate:?}");
+    }
+}
+
+#[test]
+fn a_default_config_uses_the_registered_stock_backend() {
+    crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
+    assert!(super::stock_backend(&crate::ExtractionConfig::default()).is_some());
+    let without_backends =
+        crate::ExtractionConfig::default().with_plugin_set(crate::plugins::set::PluginSet::without_ocr_backends());
+    assert!(super::stock_backend(&without_backends).is_none());
 }

@@ -168,7 +168,7 @@ async fn markdown_writes_mathml_as_delimited_latex() {
     let result = EpubExtractor.extract(input, &config).await.expect("extract chapter");
     let markdown = result.formatted_content.as_deref().unwrap_or(&result.content);
 
-    assert!(markdown.contains("$$x^{2}$$"), "got: {markdown}");
+    assert!(markdown.contains("$$\nx^{2}\n$$"), "got: {markdown}");
     assert!(markdown.contains(r"so $\frac{1}{2}$ is half."), "got: {markdown}");
 }
 
@@ -328,4 +328,29 @@ async fn unresolved_image_keeps_alt_text_and_caption_in_plain_and_markdown() {
             result.content
         );
     }
+}
+
+#[tokio::test]
+async fn markdown_equation_holding_an_html_tag_is_escaped() {
+    let chapter_xhtml = concat!(
+        r#"<html xmlns="http://www.w3.org/1999/xhtml"><body>"#,
+        r#"<p>See <math><semantics><mi>x</mi><annotation encoding="application/x-tex">"#,
+        r#"&lt;img src=x onerror=y&gt;</annotation></semantics></math> now, if "#,
+        r#"<math><semantics><mi>a</mi><annotation encoding="application/x-tex">a&lt;b</annotation>"#,
+        r#"</semantics></math>, then <code>&lt;img src=x onerror=alert(1)&gt;</code>.</p>"#,
+        r#"<p>and <math display="block"><semantics><mi>y</mi><annotation encoding="application/x-tex">"#,
+        r#"&lt;script&gt;alert(1)&lt;/script&gt;</annotation></semantics></math> too.</p></body></html>"#,
+    );
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        ..Default::default()
+    };
+    let input = ExtractInput::from_bytes(build_epub_bytes(chapter_xhtml), "application/epub+zip", None);
+    let result = EpubExtractor.extract(input, &config).await.expect("extract chapter");
+    let markdown = result.formatted_content.as_deref().unwrap_or(&result.content);
+
+    assert!(markdown.contains(r"$\<img src=x onerror=y>$"), "got: {markdown}");
+    assert!(markdown.contains(r"$a\<b$"), "got: {markdown}");
+    assert!(markdown.contains(r"$$\<script>alert(1)\</script>$$"), "got: {markdown}");
+    assert!(markdown.contains("`<img src=x onerror=alert(1)>`"), "got: {markdown}");
 }

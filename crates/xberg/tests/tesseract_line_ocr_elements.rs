@@ -40,9 +40,8 @@ fn tesseract_image_elements_at_the_default_level_are_lines() {
     )
     .expect("OCR of the image must succeed");
 
-    let elements = document
-        .ocr_elements
-        .expect("a caller who opts in at the default level must get elements");
+    let elements = document.ocr_elements;
+    assert!(!elements.is_empty());
     assert!(elements.iter().all(|element| element.level == OcrElementLevel::Line));
     assert!(
         elements
@@ -64,7 +63,7 @@ fn tesseract_image_word_elements_come_with_their_lines() {
     )
     .expect("OCR of the image must succeed");
 
-    let elements = document.ocr_elements.expect("word-level elements must be returned");
+    let elements = document.ocr_elements;
     let words = elements
         .iter()
         .filter(|element| element.level == OcrElementLevel::Word)
@@ -88,9 +87,8 @@ fn tesseract_pdf_elements_at_the_default_level_are_lines() {
     )
     .expect("forced OCR of the scanned PDF must succeed");
 
-    let elements = document
-        .ocr_elements
-        .expect("a caller who opts in at the default level must get elements");
+    let elements = document.ocr_elements;
+    assert!(!elements.is_empty());
     assert!(elements.iter().all(|element| element.level == OcrElementLevel::Line));
     assert!(elements.iter().all(|element| element.page_number == 1));
 }

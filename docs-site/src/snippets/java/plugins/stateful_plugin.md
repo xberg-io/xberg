@@ -23,27 +23,23 @@ class StatefulPlugin implements IPostProcessor {
     }
 
     @Override
-    public void process(ExtractedDocument result, ExtractionConfig config) {
+    public ExtractedDocument process(ExtractedDocument result, ExtractionConfig config) {
         // Increment counter atomically
         callCount.incrementAndGet();
 
         // Update cache (thread-safe)
         cache.put("last_mime", result.mimeType());
+        return result;
     }
 
     @Override
     public String processing_stage() {
-        return "stateful-plugin";
+        return "\"Middle\""; // a JSON string: "Early", "Middle" or "Late"
     }
 
     @Override
     public boolean should_process(ExtractedDocument result, ExtractionConfig config) {
         return true;
-    }
-
-    @Override
-    public long estimated_duration_ms(ExtractedDocument result) {
-        return 0;
     }
 
     @Override

@@ -2,13 +2,8 @@
 #![allow(clippy::type_complexity)]
 #![allow(clippy::too_many_arguments)]
 #![allow(clippy::needless_range_loop)]
-#![allow(clippy::enum_variant_names)]
-#![allow(clippy::wrong_self_convention)]
 #![allow(clippy::explicit_counter_loop)]
-#![allow(clippy::doc_overindented_list_items)]
-#![allow(clippy::should_implement_trait)]
 #![allow(clippy::redundant_guards)]
-#![allow(clippy::regex_creation_in_loops)]
 #![allow(clippy::manual_find)]
 #![allow(clippy::match_like_matches_macro)]
 #![allow(clippy::collapsible_match)]
@@ -24,6 +19,15 @@
 //! upstream project, its authors and its licence are named in the repository's
 //! `ATTRIBUTIONS.md`, which is the single place that record is kept.
 //!
+//! ## Support policy
+//!
+//! The supported API is the items re-exported at the crate root and the modules [`content`],
+//! [`diagnostics`], [`document`], [`elements`], [`error`], [`extractors`], [`fonts`],
+//! [`geometry`], [`layout`], [`limits`], [`object`], [`optional_content`], [`pipeline`],
+//! [`rendering`], [`structure`], [`text`] and [`xfa`]. Semantic versioning covers these.
+//! `#[doc(hidden)]` modules and items are public for `xberg`, tests and fuzz targets, and can change
+//! in any release.
+//!
 //! ## Core Features
 //!
 //! ### Reading & Extraction
@@ -32,7 +36,6 @@
 //! - **Complex Scripts**: RTL (Arabic/Hebrew), CJK (Japanese/Korean/Chinese), Devanagari, Thai
 //! - **Image Extraction**: Content streams, Form XObjects, inline images
 //! - **Forms & Annotations**: Read form fields, all annotation types, bookmarks
-//! - **Text Search**: Regex and case-insensitive search with page-level results
 //!
 //! ## Quick Start
 //!
@@ -114,88 +117,78 @@ mod memcmpeq_shim {
     );
 }
 
-pub mod error;
-
-// Public only for the xberg crate, which calls it between extraction phases. ~keep
+/// Hash of this crate's sources, which `xberg` mixes into its extraction cache keys.
 #[doc(hidden)]
-pub mod release_memory;
+pub const SOURCE_HASH: &str = env!("XBERG_SOURCE_HASH");
 
-pub(crate) mod cache;
-
-/// Third-party code vendored directly into this crate rather than pulled in
-/// as a Cargo dependency (see `ATTRIBUTIONS.md`). Implementation detail —
-/// never part of the public API.
-pub(crate) mod vendor;
-
-pub mod document;
-pub(crate) mod lexer;
-pub mod object;
-pub mod objstm;
-pub(crate) mod parser;
-/// Parser configuration options
-pub mod parser_config;
-pub mod xref;
-pub mod xref_reconstruction;
-
-pub mod decoders;
-
-// PDF function evaluators (Type 4 PostScript calculator) ~keep
-pub mod functions;
-
-pub mod color;
-
-// Pluggable cryptographic backend (FIPS / sovereign-jurisdiction
-// providers). Issue #236. ~keep
-pub mod crypto;
-
-pub mod encryption;
-
-pub mod geometry;
-pub mod layout;
-
+// `doc(hidden)` modules are public for xberg, tests and fuzz targets; semver does not cover them. ~keep
 pub mod content;
-pub mod extractors;
-pub mod fonts;
-pub mod optional_content;
-pub mod text;
-
-/// Core annotation types and enums per PDF spec
-pub mod annotation_types;
-pub mod annotations;
+pub mod diagnostics;
+pub mod document;
 /// Content elements for PDF generation
 pub mod elements;
-pub mod outline;
-/// True/destructive redaction + document sanitization (#231).
-pub mod redaction;
+pub mod error;
+pub mod extractors;
+pub mod fonts;
+pub mod geometry;
+pub mod layout;
+pub mod limits;
+pub mod object;
+pub mod optional_content;
+pub mod pipeline;
+pub mod rendering;
 /// PDF logical structure (Tagged PDFs)
 pub mod structure;
-
-/// Structured per-page extraction (`extract_structured`, #536)
-pub mod structured;
-
-pub mod converters;
-
-pub mod pipeline;
-
-pub mod fdf;
-
+pub mod text;
 pub mod xfa;
 
-pub mod search;
+#[doc(hidden)]
+pub mod annotations;
+#[doc(hidden)]
+pub mod color;
+#[doc(hidden)]
+pub mod converters;
+// Cryptographic primitives behind the PDF Standard Security handler. ~keep
+#[doc(hidden)]
+pub mod crypto;
+#[doc(hidden)]
+pub mod decoders;
+#[doc(hidden)]
+pub mod encryption;
+// PDF function evaluators (Type 4 PostScript calculator) ~keep
+#[doc(hidden)]
+pub mod functions;
+#[doc(hidden)]
+pub mod objstm;
+#[doc(hidden)]
+pub mod outline;
+// xberg calls it between extraction phases. ~keep
+#[doc(hidden)]
+pub mod release_memory;
+/// Structured per-page extraction (`extract_structured`, #536)
+#[doc(hidden)]
+pub mod structured;
+#[doc(hidden)]
+pub mod xref;
+#[doc(hidden)]
+pub mod xref_reconstruction;
 
-pub mod rendering;
-
-pub mod api;
+pub(crate) mod annotation_types;
+pub(crate) mod cache;
+pub(crate) mod config;
+pub(crate) mod lexer;
+mod nesting;
+pub(crate) mod parser;
+pub(crate) mod redaction;
 
 pub use pipeline::XYCutStrategy;
 
-pub mod config;
-
 pub use annotation_types::{
-    AnnotationBorderStyle, AnnotationColor, AnnotationFlags, AnnotationSubtype, BorderEffectStyle, BorderStyleType,
-    CaretSymbol, FileAttachmentIcon, FreeTextIntent, HighlightMode, LineEndingStyle, QuadPoint, ReplyType, StampType,
-    TextAlignment, TextAnnotationIcon, TextMarkupType, WidgetFieldType,
+    AnnotationBorderStyle, AnnotationColor, AnnotationFlags, AnnotationSubtype, BorderEffect, BorderEffectStyle,
+    BorderStyleType, CaretSymbol, FileAttachmentIcon, FreeTextIntent, HighlightMode, LineEndingStyle, QuadPoint,
+    ReplyType, StampType, TextAlignment, TextAnnotationIcon, TextMarkupType, WidgetFieldType, quad_points,
 };
+#[doc(inline)]
 pub use annotations::{Annotation, LinkAction, LinkDestination, MeasureDictionary, PageViewport, PolygonAnnotation};
 pub use config::{DocumentType, ExtractionProfile};
 pub use document::{ExtractedImageRef, ImageFormat, PageRotation, PdfDocument, ReadingOrder};
@@ -203,10 +196,10 @@ pub use error::{Error, Result};
 pub use extractors::images::{PdfFilter, PdfImageHandle, SoftMaskedImage};
 pub use fonts::unicode_decode::{LOST_SYMBOL_GLYPH_MARKER, is_lost_glyph_marker};
 pub use layout::PageText;
+pub use limits::ResourceLimits;
+#[doc(inline)]
 pub use outline::{Destination, OutlineItem};
-pub use redaction::{
-    FontInfoMetrics, OcgPolicy, RedactionOptions, RedactionRegion, RedactionReport, RegionSet, redact_content_stream,
-};
+#[doc(inline)]
 pub use structured::{ColumnMode, RegionRole, StructuredPage, StructuredRegion};
 
 pub use fonts::global_cache::{clear_global_font_cache, global_font_cache_stats, set_global_font_cache_capacity};
@@ -535,6 +528,7 @@ pub(crate) mod utils {
     /// from a fixed topmost anchor and sorted left-to-right. The tolerance is
     /// proportional to the largest text scale seen in that row, bounded so it
     /// absorbs baseline jitter without chaining adjacent lines together.
+    #[allow(dead_code)]
     pub fn sort_by_visual_rows<T>(
         items: &mut [T],
         get_y: impl Fn(&T) -> f32,
@@ -574,6 +568,55 @@ pub(crate) mod utils {
             }
 
             items[row_start..row_end].sort_by(|a, b| get_x(a).total_cmp(&get_x(b)));
+            row_start = row_end;
+        }
+    }
+
+    /// [`sort_by_visual_rows`] sorting each visual row in row reading order: a
+    /// vertical-writing-only row reads right-to-left, every other row left-to-right.
+    pub fn sort_by_visual_rows_oriented<T>(
+        items: &mut [T],
+        get_y: impl Fn(&T) -> f32,
+        get_scale: impl Fn(&T) -> f32,
+        get_x: impl Fn(&T) -> f32,
+        is_vertical: impl Fn(&T) -> bool,
+        has_horizontal_text: impl Fn(&T) -> bool,
+    ) {
+        const ROW_TOLERANCE_SCALE_FACTOR: f32 = 0.25;
+
+        let all_finite = items
+            .iter()
+            .all(|item| get_y(item).is_finite() && get_x(item).is_finite() && get_scale(item).is_finite());
+        if !all_finite {
+            items.sort_by(|a, b| safe_float_cmp(get_y(b), get_y(a)).then_with(|| safe_float_cmp(get_x(a), get_x(b))));
+            return;
+        }
+
+        items.sort_by(|a, b| get_y(b).total_cmp(&get_y(a)));
+
+        let mut row_start = 0;
+        while row_start < items.len() {
+            let anchor_y = get_y(&items[row_start]);
+            let mut row_scale = get_scale(&items[row_start]).abs();
+            let mut row_end = row_start + 1;
+            while row_end < items.len() {
+                let candidate_scale = get_scale(&items[row_end]).abs();
+                let tolerance =
+                    (row_scale.max(candidate_scale) * ROW_TOLERANCE_SCALE_FACTOR).min(ROW_BAND_TOLERANCE_PT);
+                if anchor_y - get_y(&items[row_end]) > tolerance {
+                    break;
+                }
+                row_scale = row_scale.max(candidate_scale);
+                row_end += 1;
+            }
+
+            crate::layout::column_tail::sort_row_reading_order(
+                &mut items[row_start..row_end],
+                &get_y,
+                &get_x,
+                &is_vertical,
+                &has_horizontal_text,
+            );
             row_start = row_end;
         }
     }

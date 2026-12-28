@@ -4,6 +4,8 @@
     any(feature = "auto-rotate", feature = "auto-rotate-tract")
 ))]
 
+mod helpers;
+
 use std::{env, fs, process::Command};
 
 use sha2::{Digest, Sha256};
@@ -17,17 +19,37 @@ const MODEL_CACHE_PATH: &str = concat!(
 );
 const MODEL_HASH: &str = "6b742aebce6f0f7f71f747931ac7becfc7c96c51641e14943b291eeb334e7947";
 
+/// Names the output format of a child run: `plain`, or `default` for the format of a caller that asks for none.
+const FORMAT: &str = "XBERG_TABLES_2497_FORMAT";
+
+fn output_format() -> xberg::OutputFormat {
+    match env::var(FORMAT).as_deref() {
+        Ok("plain") => xberg::OutputFormat::Plain,
+        _ => ExtractionConfig::default().output_format,
+    }
+}
+
+/// The words of the page text, without the marks that Markdown sets around headings and cells.
+fn page_words(document: &xberg::ExtractedDocument) -> Vec<&str> {
+    let markdown = output_format() != xberg::OutputFormat::Plain;
+    let mark = |word: &str| {
+        word == "|"
+            || word.chars().all(|sign| sign == '#')
+            || (word.contains("---") && word.chars().all(|sign| "|-:".contains(sign)))
+    };
+    let words = document.content.split_whitespace();
+    words.filter(|word| !(markdown && mark(word))).collect()
+}
+
 fn in_pinned_child(case: &str) -> bool {
     if env::var(CHILD).as_deref() == Ok(case) {
         return true;
     }
     let Some(model) = env::var_os("XBERG_ORIENTATION_TEST_MODEL") else {
-        assert_ne!(
-            env::var("XBERG_REQUIRE_MODELS").as_deref(),
-            Ok("1"),
-            "provide the pinned orientation model"
+        return helpers::require_or_skip(
+            "XBERG_REQUIRE_MODELS",
+            "the PP-LCNet document-orientation model (XBERG_ORIENTATION_TEST_MODEL)",
         );
-        return false;
     };
     let temp = tempfile::tempdir().unwrap();
     let hub = temp.path().join("hub");
@@ -44,22 +66,25 @@ fn in_pinned_child(case: &str) -> bool {
         "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
     );
     fs::write(tessdata.join("eng.traineddata"), english).unwrap();
-    let output = Command::new(env::current_exe().unwrap())
-        .args(["--exact", case, "--nocapture"])
-        .env(CHILD, case)
-        .env("HF_HOME", temp.path())
-        .env("HF_HUB_CACHE", hub)
-        .env("HF_HUB_OFFLINE", "1")
-        .env("TESSDATA_PREFIX", tessdata)
-        .env("XBERG_CACHE_DIR", temp.path().join("xberg"))
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored;"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr),
-    );
+    for format in ["plain", "default"] {
+        let output = Command::new(env::current_exe().unwrap())
+            .args(["--exact", case, "--include-ignored", "--nocapture"])
+            .env(FORMAT, format)
+            .env(CHILD, case)
+            .env("HF_HOME", temp.path())
+            .env("HF_HUB_CACHE", &hub)
+            .env("HF_HUB_OFFLINE", "1")
+            .env("TESSDATA_PREFIX", &tessdata)
+            .env("XBERG_CACHE_DIR", temp.path().join("xberg"))
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored;"),
+            "{format}: {stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
     false
 }
 
@@ -75,6 +100,7 @@ async fn extract_with_structure(
     let config = ExtractionConfig {
         ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
+        output_format: output_format(),
         include_document_structure,
         ocr,
         pages: Some(xberg::core::config::PageConfig {
@@ -92,10 +118,30 @@ async fn extract_with_structure(
     document
 }
 
+/// The printed cells of the two strict tables. A page that is `read_twice` has one number on which the
+/// two reads differ, and its cell holds both, the first read's number first (#4963). ~keep
+fn strict_cells(read_twice: bool) -> Vec<Vec<Vec<String>>> {
+    let mut tables: Vec<Vec<Vec<String>>> = serde_json::from_str(include_str!(
+        "fixtures/ocr/multitable_orientation_2497/strict-cells.json"
+    ))
+    .unwrap();
+    let mut disputed: Vec<_> = tables
+        .iter_mut()
+        .flatten()
+        .flatten()
+        .filter(|cell| *cell == "79,477")
+        .collect();
+    assert_eq!(disputed.len(), 1);
+    if read_twice {
+        disputed[0].push_str(" 19,477");
+    }
+    tables
+}
+
 #[track_caller]
 fn assert_tables(document: &ExtractedDocument, expected: &[Vec<Vec<String>>], frame: (f64, f64)) {
     assert_eq!(document.tables.len(), 2, "two independently owned tables");
-    let [page] = document.pages.as_deref().unwrap() else {
+    let [page] = document.pages.as_slice() else {
         panic!("one extracted page")
     };
     assert_eq!(page.tables.len(), document.tables.len());
@@ -115,10 +161,10 @@ fn assert_tables(document: &ExtractedDocument, expected: &[Vec<Vec<String>>], fr
         .flatten()
         .flat_map(|cell| cell.split_whitespace())
         .collect::<Vec<_>>();
-    assert_eq!(words.len(), 200);
-    assert_eq!(document.content.split_whitespace().collect::<Vec<_>>(), words);
+    assert!(matches!(words.len(), 200 | 201), "{} words", words.len());
+    assert_eq!(page_words(document), words);
     assert_eq!(page.content.trim(), document.content.trim());
-    assert!(document.ocr_elements.is_none());
+    assert!(document.ocr_elements.is_empty());
     assert!(
         document
             .processing_warnings
@@ -153,6 +199,7 @@ fn assert_detached_upright_structure(document: &ExtractedDocument) {
 }
 
 #[tokio::test]
+#[ignore = "needs the orientation model"]
 async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover_its_output() {
     if !in_pinned_child(CASE) {
         return;
@@ -168,9 +215,24 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
         assert_tables(&structured, &expected, (612.48, 792.));
         assert_detached_upright_structure(&structured);
     }
-    for rotated in [
-        include_bytes!("fixtures/ocr/multitable_orientation_2497/two-tables-90.pdf").as_slice(),
-        include_bytes!("fixtures/ocr/multitable_orientation_2497/two-tables-270.pdf").as_slice(),
+    // A half turn leaves the topmost table of the supplied page first in the recovered array. ~keep
+    let upside_down: Vec<Vec<Vec<String>>> = expected.iter().rev().cloned().collect();
+    for (rotated, frame, expected) in [
+        (
+            include_bytes!("fixtures/ocr/multitable_orientation_2497/two-tables-90.pdf").as_slice(),
+            (792., 612.48),
+            &expected,
+        ),
+        (
+            include_bytes!("fixtures/ocr/multitable_orientation_2497/two-tables-270.pdf").as_slice(),
+            (792., 612.48),
+            &expected,
+        ),
+        (
+            include_bytes!("fixtures/ocr/multitable_orientation_2497/two-tables-180.pdf").as_slice(),
+            (612.48, 792.),
+            &upside_down,
+        ),
     ] {
         let forced = extract(
             rotated,
@@ -180,7 +242,7 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
             }),
         )
         .await;
-        assert_tables(&forced, &expected, (792., 612.48));
+        assert_tables(&forced, expected, frame);
         let disabled = extract(
             rotated,
             Some(OcrConfig {
@@ -190,7 +252,7 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
         )
         .await;
         assert!(disabled.tables.is_empty(), "an explicit false rotation keeps its read");
-        assert!(disabled.ocr_elements.is_none());
+        assert!(disabled.ocr_elements.is_empty());
         assert_ne!(disabled.content, forced.content);
         assert!(
             disabled
@@ -199,19 +261,17 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
                 .any(|warning| warning.message.contains("recognition noise"))
         );
         let implicit = extract(rotated, None).await;
-        assert_tables(&implicit, &expected, (792., 612.48));
+        assert_tables(&implicit, expected, frame);
         for (actual, control) in implicit.tables.iter().zip(&forced.tables) {
             assert_eq!(actual.bounding_box, control.bounding_box);
         }
     }
 
-    let expected: Vec<Vec<Vec<String>>> = serde_json::from_str(include_str!(
-        "fixtures/ocr/multitable_orientation_2497/strict-cells.json"
-    ))
-    .unwrap();
+    let both_readings = strict_cells(true);
+    let expected = strict_cells(false);
     assert_eq!(expected.iter().map(Vec::len).collect::<Vec<_>>(), [20, 20]);
     let upright = include_bytes!("fixtures/ocr/multitable_orientation_2497/strict-two-tables-0.pdf");
-    assert_tables(&extract(upright, None).await, &expected, (612.48, 792.));
+    assert_tables(&extract(upright, None).await, &both_readings, (612.48, 792.));
     let rotated = include_bytes!("fixtures/ocr/multitable_orientation_2497/strict-two-tables-90.pdf");
     let forced = extract(
         rotated,
@@ -230,6 +290,7 @@ async fn implicit_rotation_recovers_two_tables_when_primary_iterator_words_cover
 }
 
 #[tokio::test]
+#[ignore = "needs the orientation model"]
 async fn implicit_sideways_heading_recovers_exact_source_and_table_bounds() {
     if !in_pinned_child("implicit_sideways_heading_recovers_exact_source_and_table_bounds") {
         return;
@@ -255,7 +316,7 @@ async fn implicit_sideways_heading_recovers_exact_source_and_table_bounds() {
     assert_heading_and_table(&forced, &expected);
     assert_heading_and_table(&implicit, &expected);
     assert_eq!(implicit.tables[0].bounding_box, forced.tables[0].bounding_box);
-    assert!(implicit.ocr_elements.is_none());
+    assert!(implicit.ocr_elements.is_empty());
 }
 
 #[track_caller]
@@ -266,7 +327,7 @@ fn assert_heading_and_table(document: &ExtractedDocument, expected: &[Vec<String
     };
     assert_eq!(table.cells.as_slice(), expected);
     assert_eq!(table.page_number, 1);
-    let [page] = document.pages.as_deref().unwrap() else {
+    let [page] = document.pages.as_slice() else {
         panic!("expected one extracted page");
     };
     let [page_table] = page.tables.as_slice() else {
@@ -280,7 +341,7 @@ fn assert_heading_and_table(document: &ExtractedDocument, expected: &[Vec<String
         .chain(expected.iter().flatten().flat_map(|cell| cell.split_whitespace()))
         .collect::<Vec<_>>();
     assert_eq!(words.len(), 470);
-    assert_eq!(document.content.split_whitespace().collect::<Vec<_>>(), words);
+    assert_eq!(page_words(document), words);
     let bbox = table.bounding_box.expect("table bounds in rotated PDF page points");
     let source_bounds = [53.76, 36.48, 689.28, 583.68];
     for (actual, expected) in [bbox.x0, bbox.y0, bbox.x1, bbox.y1].into_iter().zip(source_bounds) {
@@ -362,6 +423,7 @@ fn scrambled_page(source: &[u8]) -> Vec<u8> {
 }
 
 #[tokio::test]
+#[ignore = "needs the orientation model"]
 async fn implicit_rotation_keeps_a_noise_read_when_no_tables_are_recovered() {
     if !in_pinned_child(NOISE_CASE) {
         return;
@@ -380,7 +442,7 @@ async fn implicit_rotation_keeps_a_noise_read_when_no_tables_are_recovered() {
     .await;
     assert!(!implicit.content.trim().is_empty());
     assert!(implicit.tables.is_empty());
-    assert!(implicit.ocr_elements.is_none());
+    assert!(implicit.ocr_elements.is_empty());
     assert_eq!(implicit.content, disabled.content);
     assert!(
         implicit
@@ -388,4 +450,47 @@ async fn implicit_rotation_keeps_a_noise_read_when_no_tables_are_recovered() {
             .iter()
             .any(|warning| warning.message.contains("recognition noise"))
     );
+}
+
+/// Each page holds two tables and the number 482, which stands upright on the turned page: a turned read of
+/// the tables cannot read it, and the read of the page as it lies does.
+#[tokio::test]
+#[ignore = "needs the orientation model"]
+async fn a_number_that_only_the_sideways_read_finds_prints_beside_the_recovered_tables() {
+    if !in_pinned_child("a_number_that_only_the_sideways_read_finds_prints_beside_the_recovered_tables") {
+        return;
+    }
+    let expected: Vec<Vec<Vec<String>>> =
+        serde_json::from_str(include_str!("fixtures/ocr/turned_upright_number/cells.json")).unwrap();
+    for (name, pdf) in [
+        (
+            "between two columns, found by the second read",
+            include_bytes!("fixtures/ocr/turned_upright_number/gap-second-read-90.pdf").as_slice(),
+        ),
+        (
+            "near a cell, found by the second read",
+            include_bytes!("fixtures/ocr/turned_upright_number/near-second-read-90.pdf").as_slice(),
+        ),
+    ] {
+        let document = extract(pdf, None).await;
+        assert!(document.metadata.ocr_used);
+        let tables = document.tables.iter().map(|table| &table.cells).collect::<Vec<_>>();
+        assert_eq!(tables, expected.iter().collect::<Vec<_>>(), "a number {name}");
+        let lines = document.content.lines().filter(|line| line.trim() == "482");
+        assert_eq!(
+            lines.count(),
+            1,
+            "a number {name} is one line of its own: {}",
+            document.content
+        );
+        let mut printed = page_words(&document);
+        let numbers = printed.iter().filter(|word| **word == "482").count();
+        assert_eq!(numbers, 1, "a number {name} prints once: {}", document.content);
+        printed.retain(|word| *word != "482");
+        assert_eq!(printed, expected.concat().concat(), "a number {name}");
+        let [page] = document.pages.as_slice() else {
+            panic!("one page");
+        };
+        assert_eq!(page.content.trim(), document.content.trim());
+    }
 }

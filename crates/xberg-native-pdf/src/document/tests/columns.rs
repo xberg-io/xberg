@@ -1,3 +1,4 @@
+use super::super::columns::{MAX_ORDERED_BLOCKS, order_blocks};
 use super::super::*;
 use super::common::*;
 use super::pdf_fixtures::*;
@@ -1012,4 +1013,272 @@ fn straddle_counter_matches_a_rescan_on_several_layouts() {
         }
         assert!(probed > 1000);
     }
+}
+
+/// `reorder_column_major_with_bands` applies a permutation to the original spans, so a
+/// turned run's stored box keeps its own coordinates while the ordering sees its page-space
+/// box. Fixture mirroring #4864: two columns of six rows and a 90-degree line whose stored
+/// box reaches into the right column and into its rows, while its painted box sits in the
+/// gutter and below the columns.
+#[test]
+fn column_major_band_reorder_preserves_boxes_and_places_sideways_line_after_columns() {
+    let mut spans = Vec::new();
+    for i in 0..6 {
+        let y = 700.0 - 12.0 * i as f32;
+        spans.push(make_test_span(&format!("left column row {i}"), 50.0, y, 90.0, 9.0));
+        spans.push(make_test_span(&format!("right column row {i}"), 300.0, y, 90.0, 9.0));
+    }
+    let mut turned = make_test_span("ARCHIVE COPY 0007", 270.0, 660.0, 80.0, 8.0);
+    turned.rotation_degrees = -90.0;
+    spans.push(turned);
+    let stored: Vec<(String, crate::geometry::Rect, f32)> = spans
+        .iter()
+        .map(|span| (span.text.clone(), span.bbox, span.rotation_degrees))
+        .collect();
+
+    PdfDocument::reorder_column_major_with_bands(&mut spans, 220.0);
+
+    let texts: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+    let expected: Vec<String> = (0..6)
+        .map(|i| format!("left column row {i}"))
+        .chain((0..6).map(|i| format!("right column row {i}")))
+        .chain(["ARCHIVE COPY 0007".to_string()])
+        .collect();
+    let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
+    assert_eq!(
+        texts, expected,
+        "turned line belongs after both columns, not between right rows"
+    );
+    let after: Vec<(String, crate::geometry::Rect, f32)> = spans
+        .iter()
+        .map(|span| (span.text.clone(), span.bbox, span.rotation_degrees))
+        .collect();
+    let mut stored_sorted = stored;
+    let mut after_sorted = after;
+    stored_sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    after_sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        after_sorted, stored_sorted,
+        "reorder must not rewrite stored span coordinates or rotation"
+    );
+}
+
+/// Vertical-writing columns read right-to-left in column-major band order too.
+#[test]
+fn column_major_band_reorder_reads_vertical_columns_right_to_left() {
+    let mut spans = Vec::new();
+    for i in 0..2 {
+        let y = 700.0 - 20.0 * i as f32;
+        let mut left = make_test_span(&format!("left vertical {i}"), 50.0, y, 20.0, 12.0);
+        left.wmode = 1;
+        let mut right = make_test_span(&format!("right vertical {i}"), 300.0, y, 20.0, 12.0);
+        right.wmode = 1;
+        spans.push(left);
+        spans.push(right);
+    }
+    PdfDocument::reorder_column_major_with_bands(&mut spans, 200.0);
+    let texts: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "right vertical 0",
+            "right vertical 1",
+            "left vertical 0",
+            "left vertical 1"
+        ]
+    );
+}
+
+#[test]
+fn snapped_row_sort_reads_vertical_columns_right_to_left_and_mixed_rows_left_to_right() {
+    let mut left = make_test_span("left", 50.0, 700.0, 20.0, 12.0);
+    left.wmode = 1;
+    let mut right = make_test_span("right", 300.0, 700.0, 20.0, 12.0);
+    right.wmode = 1;
+    let horizontal = make_test_span("horizontal", 150.0, 700.0, 60.0, 12.0);
+
+    let mut vertical = vec![left.clone(), right.clone()];
+    PdfDocument::sort_spans_by_snapped_rows(&mut vertical);
+    let texts: Vec<&str> = vertical.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(texts, ["right", "left"]);
+
+    let mut mixed = vec![right, horizontal, left];
+    PdfDocument::sort_spans_by_snapped_rows(&mut mixed);
+    let texts: Vec<&str> = mixed.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(texts, ["left", "horizontal", "right"]);
+}
+
+/// A page whose spans are predominantly turned keeps the stored run-local frame for geometry:
+/// the layout view is not built when rotated spans outnumber upright ones, and
+/// `reorder_column_major_with_bands` leaves both order and stored boxes untouched.
+#[test]
+fn column_major_band_reorder_keeps_dominant_rotated_fixture_unchanged() {
+    let mut spans: Vec<TextSpan> = (0..8)
+        .map(|i| {
+            let mut span = make_test_span(&format!("turned row {i}"), 100.0, 700.0 - 20.0 * i as f32, 80.0, 10.0);
+            span.rotation_degrees = 90.0;
+            span
+        })
+        .collect();
+    let expected: Vec<(String, crate::geometry::Rect, f32)> = spans
+        .iter()
+        .map(|span| (span.text.clone(), span.bbox, span.rotation_degrees))
+        .collect();
+
+    PdfDocument::reorder_column_major_with_bands(&mut spans, 150.0);
+
+    let after: Vec<(String, crate::geometry::Rect, f32)> = spans
+        .iter()
+        .map(|span| (span.text.clone(), span.bbox, span.rotation_degrees))
+        .collect();
+    assert_eq!(
+        after, expected,
+        "dominant rotated spans must keep their stored boxes and order"
+    );
+}
+
+/// A sideways span whose stored box reaches into the central gutter must not move the gutter:
+/// `measure_single_central_gutter` reads its page-space box even when the caller passes the
+/// stored spans.
+#[test]
+fn measure_single_central_gutter_uses_sideways_page_boxes() {
+    let mut spans = Vec::new();
+    for i in 0..8 {
+        let y = 700.0 - 14.0 * i as f32;
+        spans.push(make_test_span(&format!("left column row {i}"), 50.0, y, 120.0, 10.0));
+        spans.push(make_test_span(&format!("right column row {i}"), 300.0, y, 150.0, 10.0));
+    }
+    let mut turned = make_test_span("ARCHIVE COPY 0007", 100.0, 660.0, 120.0, 8.0);
+    turned.rotation_degrees = -90.0;
+    let page_box = turned.page_bbox();
+    assert!((page_box.x - 100.0).abs() < 0.01, "page box x: {page_box:?}");
+    assert!((page_box.width - 8.0).abs() < 0.01, "page box width: {page_box:?}");
+    assert_eq!(turned.bbox.x + turned.bbox.width, 220.0);
+    spans.push(turned);
+
+    assert_eq!(
+        PdfDocument::measure_single_central_gutter(&spans),
+        Some(235.0),
+        "gutter must be read from the sideways line's page box, not its stored run box"
+    );
+}
+
+/// A sideways span whose stored box closes a tight gutter must not leave the columns fused:
+/// `topological_block_order` measures the single central gutter from the page-space boxes.
+/// Two sideways lines put two stored boxes in the corridor, above the density probe's 1%
+/// straddler tolerance, so falling back to the stored boxes loses the gutter and fuses the
+/// columns.
+#[test]
+fn topo_single_central_gutter_uses_sideways_page_boxes() {
+    let mut spans = Vec::new();
+    for k in 0..8 {
+        let y = 200.0 - k as f32 * 24.0;
+        spans.push(make_test_span(
+            &format!("left column body sentence number {k} here"),
+            0.0,
+            y,
+            90.0,
+            20.0,
+        ));
+        spans.push(make_test_span(
+            &format!("right column body sentence number {k} here"),
+            108.0,
+            y,
+            90.0,
+            20.0,
+        ));
+    }
+    for (text, y) in [("ARCHIVE COPY 0007", 100.0), ("ARCHIVE COPY 0008", 140.0)] {
+        let mut turned = make_test_span(text, 80.0, y, 40.0, 8.0);
+        turned.rotation_degrees = -90.0;
+        let page_box = turned.page_bbox();
+        assert!(page_box.right() < 90.0, "page box must stay inside the left column");
+        assert!(turned.bbox.right() > 90.0, "stored box must reach into the gutter");
+        spans.push(turned);
+    }
+
+    let out = PdfDocument::topological_block_order(&spans).expect("tight-gutter columns must stay separate");
+    let texts: Vec<&str> = out.iter().map(|s| s.text.as_str()).collect();
+    let mut expected: Vec<String> = (0..8)
+        .map(|k| format!("left column body sentence number {k} here"))
+        .collect();
+    expected.insert(4, "ARCHIVE COPY 0008".to_string());
+    expected.insert(7, "ARCHIVE COPY 0007".to_string());
+    expected.extend((0..8).map(|k| format!("right column body sentence number {k} here")));
+    assert_eq!(
+        texts,
+        expected.iter().map(String::as_str).collect::<Vec<_>>(),
+        "tight-gutter columns must emit left column, sideways lines, then right column"
+    );
+}
+
+/// Two sideways spans whose stored boxes straddle the central corridor must not hide it:
+/// `density_central_gutter` normalizes them to their page-space boxes before the straddle
+/// projection, leaving the corridor empty.
+#[test]
+fn density_central_gutter_uses_sideways_page_boxes() {
+    let mut spans = Vec::new();
+    for i in 0..8 {
+        let y = 700.0 - i as f32 * 14.0;
+        spans.push(corridor_span("left column body text here ok", 0.0, y, 90.0));
+        spans.push(corridor_span("right column body text here ok", 108.0, y, 90.0));
+    }
+    for (text, y) in [("ARCHIVE COPY 0007", 100.0), ("ARCHIVE COPY 0008", 140.0)] {
+        let mut turned = make_test_span(text, 80.0, y, 40.0, 8.0);
+        turned.rotation_degrees = -90.0;
+        let page_box = turned.page_bbox();
+        assert!(page_box.right() < 90.0, "page box must stay inside the left column");
+        assert!(turned.bbox.right() > 108.0, "stored box must reach across the corridor");
+        spans.push(turned);
+    }
+
+    assert_eq!(
+        PdfDocument::density_central_gutter(&spans),
+        Some(99.4),
+        "gutter must be read from the sideways lines' page boxes, not their stored boxes"
+    );
+}
+
+#[test]
+fn topo_declines_a_page_with_more_blocks_than_the_cap() {
+    let spans = two_dense_columns(true, true);
+
+    assert!(PdfDocument::topological_block_order_within(&spans, 1).is_none());
+    assert!(PdfDocument::topological_block_order_within(&spans, MAX_ORDERED_BLOCKS).is_some());
+}
+
+/// The blocks of two columns of `rows` rows: the left one at even indices, the right one at odd.
+fn two_column_block_keys(rows: usize) -> Vec<(f32, f32)> {
+    (0..rows)
+        .flat_map(|row| {
+            let y_hi = 100_000.0 - 20.0 * row as f32;
+            [(y_hi, 0.0), (y_hi, 300.0)]
+        })
+        .collect()
+}
+
+#[test]
+fn order_blocks_reads_thousands_of_blocks_row_by_row() {
+    let keys = two_column_block_keys(1500);
+
+    // A block precedes the block below it in its column, and its right-hand neighbour.
+    let order = order_blocks(&keys, |a, b| {
+        (keys[a].1 == keys[b].1 && keys[a].0 > keys[b].0) || (keys[a].0 == keys[b].0 && keys[a].1 < keys[b].1)
+    });
+
+    assert_eq!(order, (0..3000).collect::<Vec<_>>());
+}
+
+#[test]
+fn order_blocks_takes_the_last_pushed_of_equal_blocks_first() {
+    assert_eq!(order_blocks(&[(10.0, 0.0); 3], |_, _| false), vec![2, 1, 0]);
+    assert_eq!(
+        order_blocks(&[(20.0, 0.0), (10.0, 0.0), (10.0, 0.0)], |a, b| a == 0 && b == 1),
+        vec![0, 1, 2]
+    );
+}
+
+#[test]
+fn order_blocks_emits_every_block_of_a_cycle_in_reading_order() {
+    assert_eq!(order_blocks(&[(10.0, 0.0), (20.0, 0.0)], |_, _| true), vec![1, 0]);
 }

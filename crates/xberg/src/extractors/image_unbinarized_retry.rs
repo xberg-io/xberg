@@ -8,10 +8,11 @@
 
 use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::OcrConfig;
-use crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION;
+use crate::ocr_receipt::OcrReadReceipt;
 use crate::plugins::OcrBackend;
 use crate::types::{ExtractedDocument, ImagePreprocessingConfig, OcrBoundingGeometry, OcrElement, OcrElementLevel};
-use std::collections::HashMap;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// A candidate word must cover at least this share of the smaller box to count as re-reading an
@@ -28,35 +29,65 @@ const MIN_LINE_TOKEN_OVERLAP_DENOMINATOR: usize = 2;
 const MAX_LINE_VERTICAL_DISTANCE: f64 = 1.5;
 /// Weight of line-box proximity against shared-word share when pairing candidate and default lines.
 const LINE_POSITION_WEIGHT: f64 = 1.0;
+/// Shared leading characters that mark a longer retry word as completing a truncated default word.
+const MIN_FRAGMENT_PREFIX_CHARS: usize = 3;
+/// Longest a completing retry word may be relative to the fragment it completes.
+const MAX_FRAGMENT_LENGTH_MULTIPLE: usize = 2;
 /// Largest anchor sample used to estimate the coordinate frame shared by the two reads.
 const MAX_FIT_ANCHORS: usize = 512;
+/// Lowest recognition confidence at which a replacement candidate is trusted over an unsure
+/// first-read word.
+const MIN_REPLACEMENT_CONFIDENCE: f64 = 0.9;
+/// Highest recognition confidence of a first-read word that a confident retry reading may replace.
+const MAX_REPLACED_CONFIDENCE: f64 = 0.65;
+/// Confidence lead a retry replacement must have over the first read.
+const MIN_REPLACEMENT_CONFIDENCE_MARGIN: f64 = 0.3;
+/// Smallest confidence lead a retry needs over an already low-confidence first read, so a tiny
+/// edge over a near-threshold reading does not replace it.
+const MIN_LOW_CONFIDENCE_LEAD: f64 = 0.05;
+/// Occurrences of a first-read word key that corroborate that spelling elsewhere on the page.
+const MIN_CORROBORATED_OCCURRENCES: usize = 2;
+/// Recognition confidence below which a candidate word is treated as unsure when deciding whether
+/// a second read is dominated by OCR noise.
+const LOW_RECOGNITION_CONFIDENCE: f64 = 0.5;
+/// Shortest alphanumeric word length that is not a one- or two-character OCR fragment.
+const MIN_NON_FRAGMENT_WORD_CHARS: usize = 3;
+/// Fewest words a second read needs before its fragment and confidence mix can reject it as noise.
+const MIN_NOISE_DIAGNOSIS_WORDS: usize = 10;
+/// Short-word share at or above which a second read is treated as fragmented noise.
+const MIN_NOISE_FRAGMENT_SHARE: f64 = 0.5;
+/// Low-confidence share at or above which a fragmented second read is rejected as noise.
+const MIN_NOISE_LOW_CONFIDENCE_SHARE: f64 = 0.5;
+/// Share of single-word lines at or above which a much larger fragmented second read is rejected.
+const MIN_NOISE_SINGLE_WORD_LINE_SHARE: f64 = 0.75;
+/// How many times more words than the first read a fragmented second read must hold before its
+/// single-word lines alone mark it as noise.
+const MIN_NOISE_WORD_EXPANSION: usize = 3;
+/// Median neighbor difference, in grey levels, at or above which a raster carries film grain.
+const FILM_GRAIN_MEDIAN_NEIGHBOR_DIFF: f64 = 5.0;
+/// Smallest raster side that can be sampled for film grain.
+const MIN_GRAIN_SAMPLE_SIDE: u32 = 8;
+/// Target number of neighbour pairs sampled when measuring raster grain.
+const GRAIN_SAMPLE_PAIRS: usize = 80_000;
 
 /// Whether this page takes the additive unbinarized read.
 ///
 /// Only the default fast-model preprocessing of a PDF full-page scan is binarized and deskewed.
 /// The best model already reads the contrast-stretched grayscale page, an explicit caller policy
 /// must be respected as written, and a page that is not a known scan keeps its own read.
-pub(super) fn applies(config: &OcrConfig, primary: &ExtractedDocument) -> bool {
-    let known_scan = config
-        .backend_options
-        .as_ref()
-        .and_then(|options| options.get(KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION))
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
+pub(super) fn applies(
+    plugins: &crate::plugins::set::PluginSet,
+    config: &OcrConfig,
+    primary: &ExtractedDocument,
+) -> bool {
     let tesseract = config.tesseract_config.as_ref();
     let format = tesseract.map_or("markdown", |tesseract| tesseract.output_format.as_str());
-    known_scan
-        && config.backend == "tesseract"
+    config.call_context.known_full_page_scan
+        && crate::plugins::registry::uses_stock_tesseract_profile(plugins, &config.backend)
         && config.effective_tessdata_model() == crate::core::config::ocr::TessdataModel::Fast
-        && tesseract
-            .and_then(|tesseract| tesseract.preprocessing.as_ref())
-            .is_none()
-        && config.auto_rotate != Some(true)
+        && config.preprocessing.is_none()
         && matches!(format, "markdown" | "text")
-        && primary
-            .ocr_elements
-            .as_ref()
-            .is_some_and(|elements| has_word_elements(elements))
+        && has_word_elements(&primary.ocr_elements)
 }
 
 fn has_word_elements(elements: &[OcrElement]) -> bool {
@@ -69,7 +100,8 @@ fn has_word_elements(elements: &[OcrElement]) -> bool {
 /// replaced by no binarization and a contrast stretch. The caller's configuration is not mutated.
 fn unbinarized_config(effective: &OcrConfig) -> OcrConfig {
     let mut config = effective.clone();
-    config.tesseract_config.get_or_insert_default().preprocessing = Some(ImagePreprocessingConfig {
+    config.tesseract_config.get_or_insert_default();
+    config.preprocessing = Some(ImagePreprocessingConfig {
         binarization_method: "none".to_owned(),
         deskew: false,
         contrast_enhance: true,
@@ -78,32 +110,74 @@ fn unbinarized_config(effective: &OcrConfig) -> OcrConfig {
     let elements = config.element_config.get_or_insert_default();
     elements.include_elements = true;
     elements.min_level = OcrElementLevel::Word;
-    if let Some(object) = config
-        .backend_options
-        .as_mut()
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        object.remove(crate::core::config::ocr::AUTOMATIC_SEGMENTATION_RETRY_BACKEND_OPTION);
-    }
+    config.call_context.automatic_segmentation_retry = false;
     config
 }
 
 /// Read the page a second time with no binarization and a contrast stretch, merging any words
 /// only that read finds into `primary`. Every failure keeps the primary read whole.
 pub(super) async fn retry(
+    plugins: &crate::plugins::set::PluginSet,
     backend: &Arc<dyn OcrBackend>,
     page: impl Into<super::ocr_page::OcrPage>,
     effective: &OcrConfig,
     cancel: Option<&CancellationToken>,
     primary: ExtractedDocument,
 ) -> crate::Result<ExtractedDocument> {
-    let eligible = applies(effective, &primary);
-    let config = eligible.then(|| unbinarized_config(effective));
+    let eligible = applies(plugins, effective, &primary);
     let page = page.into();
+    let grainy = eligible && page_looks_like_film_grain(&page);
+    if grainy {
+        tracing::debug!("skipped unbinarized OCR re-read: the page raster carries strong film grain");
+    }
+    let config = (eligible && !grainy && effective.admit_optional_read()).then(|| unbinarized_config(effective));
     reread_if_eligible(cancel, config, primary, |config| async move {
         page.read(backend.as_ref(), &config).await
     })
     .await
+}
+
+/// Whether the page raster carries uniform high-frequency film grain that the unbinarized contrast
+/// read would take for thousands of letter fragments. Only an uncompressed raster is sampled.
+fn page_looks_like_film_grain(page: &super::ocr_page::OcrPage) -> bool {
+    let super::ocr_page::OcrPage::Raster(raster) = page else {
+        return false;
+    };
+    let (width, height) = (raster.width(), raster.height());
+    if width < MIN_GRAIN_SAMPLE_SIDE || height < MIN_GRAIN_SAMPLE_SIDE {
+        return false;
+    }
+    let rgb = raster.rgb();
+    let stride = width as usize * 3;
+    let luma = |x: u32, y: u32| -> i16 {
+        let offset = y as usize * stride + x as usize * 3;
+        let (red, green, blue) = (
+            i32::from(rgb[offset]),
+            i32::from(rgb[offset + 1]),
+            i32::from(rgb[offset + 2]),
+        );
+        ((red * 77 + green * 150 + blue * 29) >> 8) as i16
+    };
+    let pixels = (width - 1) as u64 * (height - 1) as u64;
+    let step = ((pixels / GRAIN_SAMPLE_PAIRS as u64).isqrt() as u32).max(1);
+    let mut diffs = Vec::new();
+    let mut y = 0;
+    while y < height - 1 {
+        let mut x = 0;
+        while x < width - 1 {
+            let center = luma(x, y);
+            diffs.push((center - luma(x + 1, y)).unsigned_abs());
+            diffs.push((center - luma(x, y + 1)).unsigned_abs());
+            x += step;
+        }
+        y += step;
+    }
+    if diffs.is_empty() {
+        return false;
+    }
+    let middle = diffs.len() / 2;
+    let (_, median, _) = diffs.select_nth_unstable(middle);
+    f64::from(*median) >= FILM_GRAIN_MEDIAN_NEIGHBOR_DIFF
 }
 
 async fn reread_if_eligible(
@@ -117,12 +191,17 @@ async fn reread_if_eligible(
         return Ok(primary);
     };
     check_cancelled(cancel)?;
+    let keep_first = keeps_first_read(&config);
     let result = read(config).await;
     check_cancelled(cancel)?;
     match result {
         Ok(candidate) => {
+            // Under `auto_rotate` each read detects the orientation itself, and boxes merge only in one frame. ~keep
+            if !super::image_split_line_retry::same_orientation(&primary, &candidate) {
+                return Ok(primary);
+            }
             let mut merged = primary;
-            if merge(&mut merged, &candidate) {
+            if merge(&mut merged, &candidate, keep_first) {
                 tracing::debug!("Added words read only without binarization to the scanned page");
                 for warning in candidate.processing_warnings {
                     crate::core::diagnostics::push_warning_deduped(&mut merged.processing_warnings, warning);
@@ -133,6 +212,8 @@ async fn reread_if_eligible(
         Err(error @ crate::XbergError::Cancelled) => Err(error),
         Err(error) => {
             tracing::warn!(%error, "Unbinarized OCR re-read failed; kept the default read");
+            let mut primary = primary;
+            super::optional_read_failed(&mut primary.processing_warnings, "unbinarized", &error);
             Ok(primary)
         }
     }
@@ -146,6 +227,23 @@ struct BoxBounds {
     bottom: f64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PageFrame {
+    width: f64,
+    height: f64,
+}
+
+/// The size of the raster that the element boxes of the read count pixels of.
+fn raster_size(read: &ExtractedDocument) -> Option<PageFrame> {
+    OcrReadReceipt::from_metadata(&read.metadata)
+        .processed_size
+        .filter(|&(width, height)| width > 0 && height > 0)
+        .map(|(width, height)| PageFrame {
+            width: f64::from(width),
+            height: f64::from(height),
+        })
+}
+
 impl BoxBounds {
     fn from_u32(rect: [u32; 4]) -> Self {
         Self {
@@ -153,6 +251,19 @@ impl BoxBounds {
             top: f64::from(rect[1]),
             right: f64::from(rect[2]),
             bottom: f64::from(rect[3]),
+        }
+    }
+
+    /// Express this box in another page's pixel frame, keeping pixel floors valid by mapping
+    /// into the target frame rather than into page fractions.
+    fn in_frame(self, own: PageFrame, target: PageFrame) -> Self {
+        let scale_x = target.width / own.width;
+        let scale_y = target.height / own.height;
+        Self {
+            left: self.left * scale_x,
+            top: self.top * scale_y,
+            right: self.right * scale_x,
+            bottom: self.bottom * scale_y,
         }
     }
 
@@ -195,6 +306,10 @@ impl BoxBounds {
         self.intersection_area(other) / self.area().min(other.area()).max(1.0)
     }
 
+    fn same_place_share(&self, other: &Self) -> f64 {
+        self.intersection_area(other) / self.area().max(other.area()).max(1.0)
+    }
+
     fn to_u32_geometry(self) -> OcrBoundingGeometry {
         let left = self.left.max(0.0).round() as u32;
         let top = self.top.max(0.0).round() as u32;
@@ -214,6 +329,10 @@ struct Word {
     key: String,
     text: String,
     bounds: BoxBounds,
+    confidence: f64,
+    /// The first read holds this retry word key at least twice elsewhere on the page, so the
+    /// retry spelling is corroborated when the first read misread one occurrence.
+    corroborated: bool,
     element_index: Option<usize>,
     original: Option<OcrElement>,
 }
@@ -223,6 +342,7 @@ struct TextLine {
     bounds: BoxBounds,
     words: Vec<Word>,
     line_element_index: Option<usize>,
+    page_number: Option<u32>,
     original_text: String,
 }
 
@@ -280,6 +400,8 @@ fn word_from_element(element: &OcrElement, index: usize, keep_original: bool) ->
         key: word_key(text),
         text: text.to_owned(),
         bounds,
+        confidence: element.confidence.recognition,
+        corroborated: false,
         element_index: Some(index),
         original: keep_original.then(|| element.clone()),
     })
@@ -296,6 +418,7 @@ fn build_lines(elements: &[OcrElement], keep_original: bool) -> Vec<TextLine> {
                 bounds,
                 words: Vec::new(),
                 line_element_index: Some(index),
+                page_number: (element.page_number > 0).then_some(element.page_number),
                 original_text: element.text.trim().to_owned(),
             })
         })
@@ -367,6 +490,7 @@ fn group_words_into_lines(mut words: Vec<Word>) -> Vec<TextLine> {
                 original_text: word.text.clone(),
                 words: vec![word],
                 line_element_index: None,
+                page_number: None,
             }),
         }
     }
@@ -405,6 +529,7 @@ fn line_match_score(
     candidate_line: &TextLine,
     primary_counts: &HashMap<&str, usize>,
     candidate_counts: &HashMap<&str, usize>,
+    frames: Option<(PageFrame, PageFrame)>,
 ) -> Option<f64> {
     let total: usize = candidate_counts.values().sum();
     if total == 0 {
@@ -414,18 +539,25 @@ fn line_match_score(
     if shared * MIN_LINE_TOKEN_OVERLAP_DENOMINATOR < total * MIN_LINE_TOKEN_OVERLAP_NUMERATOR {
         return None;
     }
-    let horizontal_overlap = primary_line.bounds.right.min(candidate_line.bounds.right)
-        - primary_line.bounds.left.max(candidate_line.bounds.left);
+    let (primary_bounds, candidate_bounds) = match frames {
+        Some((primary_frame, candidate_frame)) => (
+            primary_line.bounds,
+            candidate_line.bounds.in_frame(candidate_frame, primary_frame),
+        ),
+        None => (primary_line.bounds, candidate_line.bounds),
+    };
+    let horizontal_overlap =
+        primary_bounds.right.min(candidate_bounds.right) - primary_bounds.left.max(candidate_bounds.left);
     if horizontal_overlap <= 0.0 {
         return None;
     }
-    let line_height = primary_line.bounds.height().max(candidate_line.bounds.height());
-    let vertical_distance = (primary_line.bounds.center_y() - candidate_line.bounds.center_y()).abs();
+    let line_height = primary_bounds.height().max(candidate_bounds.height());
+    let vertical_distance = (primary_bounds.center_y() - candidate_bounds.center_y()).abs();
     if vertical_distance > line_height * MAX_LINE_VERTICAL_DISTANCE {
         return None;
     }
-    let line_width = primary_line.bounds.width().max(candidate_line.bounds.width()).max(1.0);
-    let horizontal_distance = (primary_line.bounds.center_x() - candidate_line.bounds.center_x()).abs();
+    let line_width = primary_bounds.width().max(candidate_bounds.width());
+    let horizontal_distance = (primary_bounds.center_x() - candidate_bounds.center_x()).abs();
     let vertical_fit = 1.0 - vertical_distance / (line_height * MAX_LINE_VERTICAL_DISTANCE);
     let horizontal_fit = 1.0 - (horizontal_distance / line_width).min(1.0);
     let text_fit = shared as f64 / total as f64;
@@ -434,7 +566,11 @@ fn line_match_score(
 
 /// Pair candidate lines with default-read lines one to one, in reading order, preferring pairs
 /// whose boxes sit together. Repeated lines therefore match their own occurrence, not the first.
-fn match_candidate_lines(primary: &[TextLine], candidate: &[TextLine]) -> Vec<Option<usize>> {
+fn match_candidate_lines(
+    primary: &[TextLine],
+    candidate: &[TextLine],
+    frames: Option<(PageFrame, PageFrame)>,
+) -> Vec<Option<usize>> {
     let primary_counts = line_key_counts(primary);
     let candidate_counts = line_key_counts(candidate);
     let primary_len = primary.len();
@@ -451,6 +587,7 @@ fn match_candidate_lines(primary: &[TextLine], candidate: &[TextLine]) -> Vec<Op
                 &candidate[candidate_index - 1],
                 &primary_counts[primary_index - 1],
                 &candidate_counts[candidate_index - 1],
+                frames,
             ) {
                 let paired = scores[candidate_index - 1][primary_index - 1] + score;
                 if paired > best {
@@ -470,6 +607,7 @@ fn match_candidate_lines(primary: &[TextLine], candidate: &[TextLine]) -> Vec<Op
             &candidate[candidate_index - 1],
             &primary_counts[primary_index - 1],
             &candidate_counts[candidate_index - 1],
+            frames,
         )
         .map(|score| scores[candidate_index - 1][primary_index - 1] + score);
         if paired.is_some_and(|paired| (paired - current).abs() <= 1e-9) {
@@ -517,14 +655,14 @@ impl WordFit {
         self.x.is_identity() && self.y.is_identity()
     }
 
-    fn map_word(self, word: &Word) -> BoxBounds {
+    fn map_bounds(self, bounds: BoxBounds) -> BoxBounds {
         if self.is_identity() {
-            return word.bounds;
+            return bounds;
         }
-        let left = self.x.map(word.bounds.left);
-        let right = self.x.map(word.bounds.right);
-        let top = self.y.map(word.bounds.top);
-        let bottom = self.y.map(word.bounds.bottom);
+        let left = self.x.map(bounds.left);
+        let right = self.x.map(bounds.right);
+        let top = self.y.map(bounds.top);
+        let bottom = self.y.map(bounds.bottom);
         BoxBounds {
             left: left.min(right),
             right: left.max(right).max(left.min(right) + 1.0),
@@ -532,9 +670,18 @@ impl WordFit {
             bottom: top.max(bottom).max(top.min(bottom) + 1.0),
         }
     }
+
+    fn map_word(self, word: &Word) -> BoxBounds {
+        self.map_bounds(word.bounds)
+    }
 }
 
-fn estimate_fit(primary: &[TextLine], candidate: &[TextLine], matches: &[Option<usize>]) -> WordFit {
+fn estimate_fit(
+    primary: &[TextLine],
+    candidate: &[TextLine],
+    matches: &[Option<usize>],
+    frames: Option<(PageFrame, PageFrame)>,
+) -> WordFit {
     let mut x_anchors = Vec::new();
     let mut y_anchors = Vec::new();
     for (candidate_line, matched) in candidate.iter().zip(matches) {
@@ -557,9 +704,25 @@ fn estimate_fit(primary: &[TextLine], candidate: &[TextLine], matches: &[Option<
             }
         }
     }
+    let fallback = frames.map_or(
+        WordFit {
+            x: AxisFit::IDENTITY,
+            y: AxisFit::IDENTITY,
+        },
+        |(primary_frame, candidate_frame)| WordFit {
+            x: AxisFit {
+                scale: primary_frame.width / candidate_frame.width,
+                offset: 0.0,
+            },
+            y: AxisFit {
+                scale: primary_frame.height / candidate_frame.height,
+                offset: 0.0,
+            },
+        },
+    );
     WordFit {
-        x: fit_axis(&x_anchors),
-        y: fit_axis(&y_anchors),
+        x: fit_axis(&x_anchors, fallback.x),
+        y: fit_axis(&y_anchors, fallback.y),
     }
 }
 
@@ -573,7 +736,7 @@ fn median(values: &mut [f64]) -> f64 {
     }
 }
 
-fn sample_anchors(anchors: &[(f64, f64)]) -> Vec<(f64, f64)> {
+fn sample_anchors<T: Copy>(anchors: &[T]) -> Vec<T> {
     if anchors.len() <= MAX_FIT_ANCHORS {
         return anchors.to_vec();
     }
@@ -663,14 +826,14 @@ fn robust_axis(anchors: &[(f64, f64)]) -> AxisFit {
     least_squares_axis(&inliers).unwrap_or(robust)
 }
 
-fn fit_axis(anchors: &[(f64, f64)]) -> AxisFit {
+fn fit_axis(anchors: &[(f64, f64)], fallback: AxisFit) -> AxisFit {
     match anchors.len() {
-        0 => AxisFit::IDENTITY,
+        0 => fallback,
         1 => AxisFit {
-            scale: 1.0,
-            offset: anchors[0].1 - anchors[0].0,
+            scale: fallback.scale,
+            offset: anchors[0].1 - fallback.scale * anchors[0].0,
         },
-        2 => least_squares_axis(anchors).unwrap_or(AxisFit::IDENTITY),
+        2 => least_squares_axis(anchors).unwrap_or(fallback),
         _ => robust_axis(anchors),
     }
 }
@@ -680,6 +843,7 @@ struct AddedWord {
     key: String,
     text: String,
     bounds: BoxBounds,
+    confidence: f64,
     original: OcrElement,
 }
 
@@ -694,12 +858,41 @@ impl AddedWord {
 }
 
 #[derive(Clone, Debug)]
+struct ReplacedWord {
+    /// Index of the replaced word in the primary line's words.
+    primary_word_index: usize,
+    /// OCR element index of the replaced primary word.
+    element_index: Option<usize>,
+    /// The retry word that takes the primary word's place.
+    word: Word,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct TableCellLocation {
+    table_index: usize,
+    table_id: Option<String>,
+    page_number: u32,
+    table_bounds: Option<BoxBounds>,
+    row: usize,
+    col: usize,
+}
+
+#[derive(Clone, Debug)]
+struct TableCellEntry {
+    text: String,
+    location: TableCellLocation,
+}
+
+#[derive(Clone, Debug)]
 struct LineChange {
     line_index: usize,
     old_text: String,
     new_text: String,
     bounds: BoxBounds,
     added_words: Vec<AddedWord>,
+    replaced_words: Vec<ReplacedWord>,
+    /// The table cell the primary line's text matched, if it was one.
+    table_cell: Option<TableCellLocation>,
     /// Every word of the changed line, in the order of `new_text`.
     words: Vec<Word>,
 }
@@ -714,122 +907,464 @@ struct NewLine {
     before_line: Option<usize>,
 }
 
-fn word_coincides(existing: &[Word], candidate: &Word, mapped: &BoxBounds) -> bool {
+struct NewLineMerge {
+    new_line: Option<NewLine>,
+    replacements: Vec<(usize, ReplacedWord)>,
+    second_readings: Vec<SecondReading>,
+}
+
+/// A number of the second read at the place of a word of `line_index` that reads another number.
+struct SecondReading {
+    line_index: usize,
+    candidate_index: usize,
+    word: AddedWord,
+}
+
+enum NewLineWordPlacement {
+    /// The word collides with a different retry reading of a primary word and is skipped.
+    Suppress,
+    /// The word repeats a primary word at the same place; it is kept only if the line also
+    /// carries words the primary read lacks, so a partial second reading is not truncated.
+    SuppressDuplicate,
+    Replacement(usize, Box<ReplacedWord>),
+    SecondReading(Box<SecondReading>),
+    Add,
+}
+
+fn table_bounds(table: &crate::types::Table) -> Option<BoxBounds> {
+    table.bounding_box.map(|bbox| BoxBounds {
+        left: bbox.x0,
+        top: bbox.y0,
+        right: bbox.x1,
+        bottom: bbox.y1,
+    })
+}
+
+fn table_cell_entries(tables: &[Arc<crate::types::Table>]) -> Vec<TableCellEntry> {
+    let mut entries = Vec::new();
+    for (table_index, table) in tables.iter().enumerate() {
+        let table_bounds = table_bounds(table);
+        for (row, cells) in table.cells.iter().enumerate() {
+            for (col, cell) in cells.iter().enumerate() {
+                let text = cell.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                entries.push(TableCellEntry {
+                    text: text.to_owned(),
+                    location: TableCellLocation {
+                        table_index,
+                        table_id: table.table_id.clone(),
+                        page_number: table.page_number,
+                        table_bounds,
+                        row,
+                        col,
+                    },
+                });
+            }
+        }
+    }
+    entries
+}
+
+fn page_numbers_compatible(line_page: Option<u32>, table_page: u32) -> bool {
+    match (line_page, (table_page > 0).then_some(table_page)) {
+        (Some(line), Some(table)) => line == table,
+        _ => true,
+    }
+}
+
+fn line_center_inside(bounds: BoxBounds, line: &BoxBounds) -> bool {
+    let center_x = line.center_x();
+    let center_y = line.center_y();
+    center_x >= bounds.left && center_x <= bounds.right && center_y >= bounds.top && center_y <= bounds.bottom
+}
+
+fn candidate_beats_table_cell(candidate: (bool, f64, bool), best: (bool, f64, bool)) -> bool {
+    if candidate.0 != best.0 {
+        return candidate.0;
+    }
+    if candidate.1 != best.1 {
+        return candidate.1 > best.1;
+    }
+    candidate.2 && !best.2
+}
+
+fn match_table_cell(
+    entries: &[TableCellEntry],
+    line: &TextLine,
+    claimed: &mut HashSet<(usize, usize, usize)>,
+) -> Option<TableCellLocation> {
+    let text = line.original_text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let mut best: Option<(bool, f64, bool, &TableCellLocation)> = None;
+    for entry in entries.iter().filter(|entry| entry.text == text) {
+        let location = &entry.location;
+        if !page_numbers_compatible(line.page_number, location.page_number) {
+            continue;
+        }
+        let (inside, overlap) = match location.table_bounds {
+            Some(bounds) => {
+                let inside = line_center_inside(bounds, &line.bounds);
+                let overlap = bounds.intersection_area(&line.bounds);
+                if !inside && overlap <= 0.0 {
+                    continue;
+                }
+                (inside, overlap)
+            }
+            None => (false, 0.0),
+        };
+        let unclaimed = !claimed.contains(&(location.table_index, location.row, location.col));
+        let beats = best.is_none_or(|(best_inside, best_overlap, best_unclaimed, _)| {
+            candidate_beats_table_cell(
+                (inside, overlap, unclaimed),
+                (best_inside, best_overlap, best_unclaimed),
+            )
+        });
+        if beats {
+            best = Some((inside, overlap, unclaimed, location));
+        }
+    }
+    best.map(|(_, _, _, location)| {
+        let location = location.clone();
+        claimed.insert((location.table_index, location.row, location.col));
+        location
+    })
+}
+
+fn table_cell_locations(tables: &[Arc<crate::types::Table>], lines: &[TextLine]) -> Vec<Option<TableCellLocation>> {
+    let entries = table_cell_entries(tables);
+    let mut claimed = HashSet::new();
+    lines
+        .iter()
+        .map(|line| match_table_cell(&entries, line, &mut claimed))
+        .collect()
+}
+
+/// Whether the two words read two different numbers. A wrong digit does not show in the confidence or
+/// in the shape of a number, so neither reading may take the place of the other.
+fn numbers_disagree(known: &Word, candidate: &Word) -> bool {
+    let is_number = |key: &str| key.chars().any(char::is_numeric) && !key.chars().any(char::is_alphabetic);
+    is_number(&known.key) && is_number(&candidate.key) && known.key != candidate.key
+}
+
+/// Whether the candidate is the start or the end of a number that `known` prints whole.
+///
+/// Read on its own, its box is as much narrower as it has fewer characters. A shorter number that fills the
+/// place of the longer one is another reading of it, unless it lost digits. That is so for an unsure reading
+/// of a number that the first read is sure of, and for the end of a number that the first read is surer of:
+/// the start is where a second read loses digits, and no right number of 960 pages was such an end (#4963).
+fn is_piece_of_number(known: &Word, candidate: &Word, mapped: &BoxBounds) -> bool {
+    let (whole, piece) = (word_chars(known) as f64, word_chars(candidate) as f64);
+    numbers_disagree(known, candidate)
+        && (known.key.starts_with(&candidate.key) || known.key.ends_with(&candidate.key))
+        && known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE
+        && (mapped.width() * whole <= known.bounds.width() * (piece + 0.5)
+            || piece < whole
+                && (known.confidence >= MIN_REPLACEMENT_CONFIDENCE && candidate.confidence < MAX_REPLACED_CONFIDENCE
+                    || known.key.ends_with(&candidate.key) && known.confidence > candidate.confidence))
+}
+
+/// Whether `known` already occupies the place `candidate` maps to, whatever either reads there.
+///
+/// Two reads of one printed word may disagree on its text; adding the second reading beside the
+/// first prints both. A shared place therefore keeps one word: the default read's word stays and
+/// the candidate word is skipped, while a candidate word at a place the default read left empty
+/// is still added. Same-text boxes shifted within a word height also coincide. A distinct word at
+/// a shared place is kept when the retry reads it more confidently or completes a fragment of the
+/// word the default read cut short, so a weak first reading does not hide the right word. Two
+/// different numbers at one place are always both kept.
+fn word_shares_place(known: &Word, candidate: &Word, mapped: &BoxBounds) -> bool {
     if candidate.key.is_empty() {
+        return known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE;
+    }
+    if is_piece_of_number(known, candidate, mapped) {
+        return true;
+    }
+    let same_word = known.key == candidate.key;
+    if known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE {
+        return same_word || !(numbers_disagree(known, candidate) || candidate_beats_primary(known, candidate));
+    }
+    if !same_word {
         return false;
+    }
+    if known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE {
+        return true;
     }
     let tolerance = (mapped.height() * SAME_WORD_TOLERANCE).max(12.0);
-    existing.iter().any(|known| {
-        known.key == candidate.key
-            && (known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE
-                || ((known.bounds.center_x() - mapped.center_x()).abs() <= tolerance
-                    && (known.bounds.center_y() - mapped.center_y()).abs() <= tolerance))
+    (known.bounds.center_x() - mapped.center_x()).abs() <= tolerance
+        && (known.bounds.center_y() - mapped.center_y()).abs() <= tolerance
+}
+
+/// Whether two readings have a shape that could be the same printed word: `candidate` contains
+/// `known`, or they share a leading run of at least [`MIN_FRAGMENT_PREFIX_CHARS`] covering half of
+/// `known`.
+fn has_misread_shape(known: &str, candidate: &str) -> bool {
+    if candidate.contains(known) {
+        return true;
+    }
+    let known_chars = known.chars().count();
+    let shared_prefix = known
+        .chars()
+        .zip(candidate.chars())
+        .take_while(|(known_char, candidate_char)| known_char == candidate_char)
+        .count();
+    shared_prefix >= MIN_FRAGMENT_PREFIX_CHARS && shared_prefix * 2 >= known_chars
+}
+
+/// Whether a retry word at a shared place is demonstrably a better reading of the primary word:
+/// a more confident reading of a low-confidence first read, a high-confidence replacement of a
+/// moderately unsure one, a spelling corroborated elsewhere in the first read, or a longer word
+/// that completes a fragment the first read cut short. A small confidence edge alone never
+/// replaces a moderately confident first-read word, and a corroborated spelling replaces only a
+/// similar shape whose first read is unsure or clearly behind the retry.
+fn candidate_beats_primary(known: &Word, candidate: &Word) -> bool {
+    let known_chars = known.key.chars().count();
+    let candidate_chars = candidate.key.chars().count();
+    if candidate.corroborated
+        && candidate_chars >= known_chars
+        && candidate.confidence > known.confidence
+        && has_misread_shape(&known.key, &candidate.key)
+        && (known.confidence <= MAX_REPLACED_CONFIDENCE
+            || candidate.confidence - known.confidence >= MIN_REPLACEMENT_CONFIDENCE_MARGIN)
+    {
+        return true;
+    }
+    if known.confidence <= LOW_RECOGNITION_CONFIDENCE
+        && candidate.confidence - known.confidence >= MIN_LOW_CONFIDENCE_LEAD
+    {
+        return true;
+    }
+    if known.confidence <= MAX_REPLACED_CONFIDENCE
+        && candidate.confidence >= MIN_REPLACEMENT_CONFIDENCE
+        && candidate.confidence - known.confidence >= MIN_REPLACEMENT_CONFIDENCE_MARGIN
+    {
+        return true;
+    }
+    if known_chars < 2 || candidate_chars <= known_chars || candidate_chars > known_chars * MAX_FRAGMENT_LENGTH_MULTIPLE
+    {
+        return false;
+    }
+    has_misread_shape(&known.key, &candidate.key)
+}
+
+/// Rank two retry candidates for the same primary word: a longer completion wins, otherwise the
+/// more confident reading.
+fn candidate_reads_better(known: &Word, candidate: &Word) -> bool {
+    let known_chars = known.key.chars().count();
+    let candidate_chars = candidate.key.chars().count();
+    let known_is_fragment = candidate_chars > known_chars
+        && candidate_chars <= known_chars * MAX_FRAGMENT_LENGTH_MULTIPLE
+        && (candidate.key.contains(known.key.as_str()) || {
+            let shared_prefix = known
+                .key
+                .chars()
+                .zip(candidate.key.chars())
+                .take_while(|(known_char, candidate_char)| known_char == candidate_char)
+                .count();
+            known_chars >= 2 && shared_prefix >= MIN_FRAGMENT_PREFIX_CHARS && shared_prefix * 2 >= known_chars
+        });
+    let candidate_is_fragment = known_chars > candidate_chars
+        && known_chars <= candidate_chars * MAX_FRAGMENT_LENGTH_MULTIPLE
+        && known.key.contains(candidate.key.as_str());
+    if known_is_fragment != candidate_is_fragment {
+        return known_is_fragment;
+    }
+    candidate.confidence > known.confidence
+}
+
+fn better_word_at_place<'a>(existing: &'a [Word], candidate: &Word, mapped: &BoxBounds) -> Option<(usize, &'a Word)> {
+    if candidate.key.is_empty() {
+        return None;
+    }
+    existing.iter().enumerate().find(|(_, known)| {
+        known.key != candidate.key
+            && known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE
+            && !numbers_disagree(known, candidate)
+            && candidate_beats_primary(known, candidate)
     })
 }
 
-fn coincides_anywhere(primary: &[TextLine], candidate: &Word, mapped: &BoxBounds) -> bool {
-    primary.iter().any(|line| {
+fn word_coincides(existing: &[Word], candidate: &Word, mapped: &BoxBounds) -> bool {
+    existing.iter().any(|known| word_shares_place(known, candidate, mapped))
+}
+
+/// Whether a line other than `own_line` holds the candidate word at its place. Word boxes taller than the
+/// text put words of two close rows into one candidate line. Only boxes that lie on each other count here:
+/// rows can be closer than the tolerance for shifted boxes, and equal numbers stand above each other.
+fn printed_on_another_line(lines: &[TextLine], own_line: usize, candidate: &Word, mapped: &BoxBounds) -> bool {
+    let holds = |line: &TextLine| {
         line.words.iter().any(|known| {
-            !candidate.key.is_empty()
-                && known.key == candidate.key
-                && known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE
+            (known.key == candidate.key && known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE)
+                || is_piece_of_number(known, candidate, mapped)
         })
+    };
+    !holds(&lines[own_line])
+        && lines
+            .iter()
+            .enumerate()
+            .any(|(index, line)| index != own_line && holds(line))
+}
+
+/// The candidate number as another reading of a number of `line`. It takes the box of the first
+/// reading, so that the two sort and print side by side, the first read's number first.
+fn second_reading(
+    line_index: usize,
+    line: &TextLine,
+    candidate_index: usize,
+    candidate_word: &Word,
+    mapped: BoxBounds,
+) -> Option<SecondReading> {
+    if word_coincides(&line.words, candidate_word, &mapped) {
+        return None;
+    }
+    let known = line.words.iter().find(|known| {
+        numbers_disagree(known, candidate_word) && known.bounds.same_place_share(&mapped) >= MIN_OVERLAP_SHARE
+    })?;
+    Some(SecondReading {
+        line_index,
+        candidate_index,
+        word: added_candidate(candidate_word, known.bounds)?,
     })
 }
 
-/// Merge the candidate's words that the primary read lacks into `primary`. Returns whether any
-/// word was added; when it returns false `primary` is unchanged.
-fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool {
-    let Some(primary_elements) = primary.ocr_elements.as_deref() else {
-        return false;
-    };
-    let Some(candidate_elements) = candidate.ocr_elements.as_deref() else {
-        return false;
-    };
-    let primary_lines = build_lines(primary_elements, false);
-    let candidate_lines = build_lines(candidate_elements, true);
-    if primary_lines.is_empty() || candidate_lines.is_empty() {
-        return false;
-    }
-    let matches = match_candidate_lines(&primary_lines, &candidate_lines);
-    let fit = estimate_fit(&primary_lines, &candidate_lines, &matches);
-    let mut changes = Vec::new();
-    let mut new_lines = Vec::new();
-    for (candidate_index, candidate_line) in candidate_lines.iter().enumerate() {
-        match matches[candidate_index] {
-            Some(primary_index) => {
-                if let Some(change) = merge_line(primary_index, &primary_lines[primary_index], candidate_line, fit) {
-                    changes.push(change);
-                }
-            }
-            None => {
-                if let Some(new_line) = merge_new_line(candidate_index, candidate_line, &primary_lines, fit) {
-                    new_lines.push(new_line);
-                }
-            }
-        }
-    }
-    if changes.is_empty() && new_lines.is_empty() {
-        return false;
-    }
-    annotate_new_line_anchors(&mut new_lines, &matches);
-    apply::apply_changes(primary, &primary_lines, &changes, &new_lines);
-    true
+/// The candidate number as another reading of a number that stands in a line other than `own_line`. A line
+/// of the second read can hold words of two close rows, and the number belongs beside the one it re-reads.
+fn second_reading_on_another_line(
+    (own_line, lines): (usize, &[TextLine]),
+    (candidate_index, candidate_word): (usize, &Word),
+    mapped: BoxBounds,
+) -> Option<SecondReading> {
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != own_line)
+        .find_map(|(index, line)| second_reading(index, line, candidate_index, candidate_word, mapped))
 }
 
-fn merge_line(
-    primary_index: usize,
-    primary_line: &TextLine,
-    candidate_line: &TextLine,
-    fit: WordFit,
-) -> Option<LineChange> {
-    let mut added = Vec::new();
-    for candidate_word in &candidate_line.words {
-        if candidate_word.key.is_empty() {
-            continue;
-        }
-        let mapped = fit.map_word(candidate_word);
-        let already_present = word_coincides(&primary_line.words, candidate_word, &mapped)
-            || added.iter().any(|word: &AddedWord| {
-                let word = Word {
-                    key: word.key.clone(),
-                    text: word.text.clone(),
-                    bounds: word.bounds,
-                    element_index: None,
-                    original: None,
-                };
-                word_coincides(&[word], candidate_word, &mapped)
-            });
-        if already_present {
-            continue;
-        }
-        let Some(original) = candidate_word.original.clone() else {
-            continue;
-        };
-        added.push(AddedWord {
+/// Whether `candidate_line` sits inside `primary_line`, in the default read's pixel frame.
+///
+/// A second read can return only part of a row (one half of a split row, one cell, or a
+/// misread label). Its line box is then much smaller than the first read's row, so the word
+/// boxes must still be compared with that row. A candidate line that extends beyond the
+/// primary line is its own line instead.
+fn line_sits_on(primary_line: &TextLine, candidate_line: &TextLine, fit: WordFit) -> bool {
+    let candidate_bounds = fit.map_bounds(candidate_line.bounds);
+    primary_line.bounds.intersection_area(&candidate_bounds) / candidate_bounds.area().max(1.0) >= MIN_OVERLAP_SHARE
+}
+
+/// Whether `candidate_line` covers the same row as `primary_line`, rather than only a fragment
+/// of it, in the default read's pixel frame.
+fn line_coincides_with(primary_line: &TextLine, candidate_line: &TextLine, fit: WordFit) -> bool {
+    primary_line
+        .bounds
+        .same_place_share(&fit.map_bounds(candidate_line.bounds))
+        >= MIN_OVERLAP_SHARE
+}
+
+fn replacement_candidate(primary_line: &TextLine, candidate_word: &Word, mapped: BoxBounds) -> Option<ReplacedWord> {
+    let (word_index, known) = better_word_at_place(&primary_line.words, candidate_word, &mapped)?;
+    let original = candidate_word.original.clone()?;
+    Some(ReplacedWord {
+        primary_word_index: word_index,
+        element_index: known.element_index,
+        word: Word {
             key: candidate_word.key.clone(),
             text: candidate_word.text.clone(),
             bounds: mapped,
-            original,
-        });
-    }
-    if added.is_empty() {
+            confidence: candidate_word.confidence,
+            corroborated: false,
+            element_index: None,
+            original: Some(original),
+        },
+    })
+}
+
+fn added_candidate(candidate_word: &Word, mapped: BoxBounds) -> Option<AddedWord> {
+    if word_chars(candidate_word) < MIN_NON_FRAGMENT_WORD_CHARS
+        && candidate_word.confidence < LOW_RECOGNITION_CONFIDENCE
+    {
         return None;
     }
-    let mut words = primary_line.words.clone();
-    words.extend(added.iter().map(|word| Word {
-        key: word.key.clone(),
-        text: word.text.clone(),
-        bounds: word.bounds,
+    let original = candidate_word.original.clone()?;
+    Some(AddedWord {
+        key: candidate_word.key.clone(),
+        text: candidate_word.text.clone(),
+        bounds: mapped,
+        confidence: candidate_word.confidence,
+        original,
+    })
+}
+
+fn coincides_with_added(added: &[AddedWord], candidate_word: &Word, mapped: &BoxBounds) -> bool {
+    added.iter().any(|added_word| {
+        let word = Word {
+            key: added_word.key.clone(),
+            text: added_word.text.clone(),
+            bounds: added_word.bounds,
+            confidence: added_word.confidence,
+            corroborated: false,
+            element_index: None,
+            original: None,
+        };
+        word_coincides(&[word], candidate_word, mapped)
+    })
+}
+
+fn added_as_word(added: &AddedWord) -> Word {
+    Word {
+        key: added.key.clone(),
+        text: added.text.clone(),
+        bounds: added.bounds,
+        confidence: added.confidence,
+        corroborated: false,
         element_index: None,
         original: None,
-    }));
+    }
+}
+
+fn sort_words(words: &mut [Word]) {
     words.sort_by(|left, right| {
         left.bounds
             .left
             .total_cmp(&right.bounds.left)
             .then(left.bounds.top.total_cmp(&right.bounds.top))
     });
+}
+
+fn assemble_line_words(
+    primary_line: &TextLine,
+    added: &[AddedWord],
+    replaced: &BTreeMap<usize, ReplacedWord>,
+) -> Vec<Word> {
+    let mut words: Vec<Word> = primary_line
+        .words
+        .iter()
+        .enumerate()
+        .map(|(index, word)| {
+            replaced
+                .get(&index)
+                .map_or_else(|| word.clone(), |replacement| replacement.word.clone())
+        })
+        .collect();
+    words.extend(added.iter().map(added_as_word));
+    sort_words(&mut words);
+    words
+}
+
+fn build_line_change(
+    line_index: usize,
+    primary_line: &TextLine,
+    added: Vec<AddedWord>,
+    replaced: BTreeMap<usize, ReplacedWord>,
+    table_cell: Option<TableCellLocation>,
+) -> Option<LineChange> {
+    let words = assemble_line_words(primary_line, &added, &replaced);
+    if words.is_empty() {
+        return None;
+    }
     let old_text = primary_line.original_text.clone();
     let new_text = join_words(&words);
     if old_text == new_text {
@@ -837,40 +1372,419 @@ fn merge_line(
     }
     let bounds = union_word_bounds(&words);
     Some(LineChange {
-        line_index: primary_index,
+        line_index,
         old_text,
         new_text,
         bounds,
         added_words: added,
+        replaced_words: replaced.into_values().collect(),
+        table_cell,
         words,
     })
 }
 
-fn merge_new_line(
-    candidate_index: usize,
-    candidate_line: &TextLine,
-    primary: &[TextLine],
+fn replacement_applies(primary_line: &TextLine, replacement: &ReplacedWord) -> bool {
+    primary_line
+        .words
+        .get(replacement.primary_word_index)
+        .is_some_and(|word| word.element_index == replacement.element_index)
+}
+
+fn insert_replacement(
+    collapsed: &mut BTreeMap<usize, ReplacedWord>,
+    primary_line: &TextLine,
+    replacement: ReplacedWord,
+) {
+    if !replacement_applies(primary_line, &replacement) {
+        return;
+    }
+    match collapsed.entry(replacement.primary_word_index) {
+        Entry::Vacant(entry) => {
+            entry.insert(replacement);
+        }
+        Entry::Occupied(mut entry) => {
+            if candidate_reads_better(&entry.get().word, &replacement.word) {
+                entry.insert(replacement);
+            }
+        }
+    }
+}
+
+fn word_chars(word: &Word) -> usize {
+    word.key.chars().count()
+}
+
+fn line_is_noise_fragment(line: &TextLine) -> bool {
+    !line.words.is_empty()
+        && line
+            .words
+            .iter()
+            .all(|word| word_chars(word) < MIN_NON_FRAGMENT_WORD_CHARS && word.confidence < LOW_RECOGNITION_CONFIDENCE)
+}
+
+fn candidate_read_is_noise_dominated(primary_lines: &[TextLine], candidate_lines: &[TextLine]) -> bool {
+    let candidate_words: Vec<&Word> = candidate_lines.iter().flat_map(|line| &line.words).collect();
+    let total = candidate_words.len();
+    if total < MIN_NOISE_DIAGNOSIS_WORDS {
+        return false;
+    }
+    let short_words = candidate_words
+        .iter()
+        .filter(|word| word_chars(word) < MIN_NON_FRAGMENT_WORD_CHARS)
+        .count();
+    if (short_words as f64) < total as f64 * MIN_NOISE_FRAGMENT_SHARE {
+        return false;
+    }
+    let low_confidence = candidate_words
+        .iter()
+        .filter(|word| word.confidence < LOW_RECOGNITION_CONFIDENCE)
+        .count();
+    if (low_confidence as f64) >= total as f64 * MIN_NOISE_LOW_CONFIDENCE_SHARE {
+        return true;
+    }
+    let primary_words: usize = primary_lines.iter().map(|line| line.words.len()).sum();
+    if total < primary_words.saturating_mul(MIN_NOISE_WORD_EXPANSION) {
+        return false;
+    }
+    let non_empty_lines = candidate_lines.iter().filter(|line| !line.words.is_empty()).count();
+    if non_empty_lines == 0 {
+        return false;
+    }
+    let single_word_lines = candidate_lines.iter().filter(|line| line.words.len() == 1).count();
+    (single_word_lines as f64) >= non_empty_lines as f64 * MIN_NOISE_SINGLE_WORD_LINE_SHARE
+}
+
+/// Mark candidate words whose spelling the first read already holds at least twice elsewhere on
+/// the page, so a confident retry reading can recover a misread occurrence.
+fn mark_corroborated_words(primary_lines: &[TextLine], candidate_lines: &mut [TextLine]) {
+    let mut primary_word_counts: HashMap<&str, usize> = HashMap::new();
+    for word in primary_lines.iter().flat_map(|line| &line.words) {
+        if !word.key.is_empty() {
+            *primary_word_counts.entry(word.key.as_str()).or_insert(0) += 1;
+        }
+    }
+    for word in candidate_lines.iter_mut().flat_map(|line| &mut line.words) {
+        word.corroborated = !word.key.is_empty()
+            && primary_word_counts
+                .get(word.key.as_str())
+                .is_some_and(|count| *count >= MIN_CORROBORATED_OCCURRENCES);
+    }
+}
+
+/// The second read's lines without its recognition noise: none when noise dominates the read.
+fn usable_candidate_lines(primary_lines: &[TextLine], mut candidate_lines: Vec<TextLine>) -> Vec<TextLine> {
+    mark_corroborated_words(primary_lines, &mut candidate_lines);
+    if candidate_read_is_noise_dominated(primary_lines, &candidate_lines) {
+        tracing::debug!(
+            primary_lines = primary_lines.len(),
+            candidate_lines = candidate_lines.len(),
+            "ignored unbinarized OCR re-read dominated by recognition noise"
+        );
+        return Vec::new();
+    }
+    candidate_lines.retain(|line| !line_is_noise_fragment(line));
+    candidate_lines
+}
+
+/// Whether a merged second read keeps the page as its first read left it.
+fn keeps_first_read(config: &OcrConfig) -> bool {
+    #[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
+    let keep = config.read_runtime.keep_first_read;
+    #[cfg(not(all(auto_rotate, feature = "pdf", feature = "ocr")))]
+    let keep = {
+        let _ = config;
+        false
+    };
+    keep
+}
+
+/// Whether the page was turned before it was read. There the second read of a number is wrong far more often
+/// than the first (19 of 20 on a scanned table turned by a quarter), so only its missing words count.
+fn was_turned(primary: &ExtractedDocument) -> bool {
+    primary
+        .metadata
+        .additional
+        .get(crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY)
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+}
+
+/// Merge the candidate's words that the primary read lacks into `primary`. Returns whether any
+/// word was added; when it returns false `primary` is unchanged. With `keep_first` a changed `primary`
+/// holds a copy of itself as it was.
+fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument, keep_first: bool) -> bool {
+    let primary_elements = primary.ocr_elements.as_slice();
+    let candidate_elements = candidate.ocr_elements.as_slice();
+    let primary_lines = build_lines(primary_elements, false);
+    let candidate_lines = build_lines(candidate_elements, true);
+    if primary_lines.is_empty() || candidate_lines.is_empty() {
+        return false;
+    }
+    let candidate_lines = usable_candidate_lines(&primary_lines, candidate_lines);
+    if candidate_lines.is_empty() {
+        return false;
+    }
+    let table_cells = table_cell_locations(&primary.tables, &primary_lines);
+    let frames = raster_size(primary).zip(raster_size(candidate));
+    let (candidate_lines, frames) = turn::align(&primary_lines, candidate_lines, frames);
+    let matches = match_candidate_lines(&primary_lines, &candidate_lines, frames);
+    let fit = estimate_fit(&primary_lines, &candidate_lines, &matches, frames);
+    let mut changes = Vec::new();
+    let mut new_lines = Vec::new();
+    let mut replacements: BTreeMap<(usize, usize), ReplacedWord> = BTreeMap::new();
+    let mut second_readings = Vec::new();
+    for (candidate_index, candidate_line) in candidate_lines.iter().enumerate() {
+        match matches[candidate_index] {
+            Some(primary_index) => {
+                if let Some(change) = merge_line(
+                    (primary_index, &primary_lines),
+                    (candidate_index, candidate_line),
+                    fit,
+                    table_cells[primary_index].clone(),
+                    &mut second_readings,
+                ) {
+                    changes.push(change);
+                }
+            }
+            None => {
+                let merged = merge_new_line(candidate_index, candidate_line, &primary_lines, fit, &table_cells);
+                if let Some(new_line) = merged.new_line {
+                    new_lines.push(new_line);
+                }
+                second_readings.extend(merged.second_readings);
+                for (primary_index, replacement) in merged.replacements {
+                    let key = (primary_index, replacement.primary_word_index);
+                    let replace = replacements
+                        .get(&key)
+                        .is_none_or(|existing| candidate_reads_better(&existing.word, &replacement.word));
+                    if replace {
+                        replacements.insert(key, replacement);
+                    }
+                }
+            }
+        }
+    }
+    merge_replacements(&primary_lines, &table_cells, &mut changes, replacements);
+    if was_turned(primary) {
+        second_readings.clear();
+    }
+    place_second_readings(
+        &primary_lines,
+        &table_cells,
+        &primary.tables,
+        &mut changes,
+        &mut new_lines,
+        second_readings,
+    );
+    merge_same_row_new_lines(&mut new_lines);
+    if changes.is_empty() && new_lines.is_empty() {
+        return false;
+    }
+    annotate_new_line_anchors(&mut new_lines, &matches);
+    if keep_first {
+        primary.ocr_first_read = Some(Box::new(primary.clone()));
+    }
+    apply::apply_changes(primary, &primary_lines, &changes, &new_lines);
+    true
+}
+
+fn merge_replacements(
+    primary_lines: &[TextLine],
+    table_cells: &[Option<TableCellLocation>],
+    changes: &mut Vec<LineChange>,
+    replacements: BTreeMap<(usize, usize), ReplacedWord>,
+) {
+    let mut by_line: BTreeMap<usize, Vec<ReplacedWord>> = BTreeMap::new();
+    for ((line_index, _), replacement) in replacements {
+        by_line.entry(line_index).or_default().push(replacement);
+    }
+    for (line_index, replacements) in by_line {
+        let primary_line = &primary_lines[line_index];
+        let existing_index = changes.iter().position(|change| change.line_index == line_index);
+        let mut collapsed: BTreeMap<usize, ReplacedWord> = BTreeMap::new();
+        if let Some(index) = existing_index {
+            for replacement in &changes[index].replaced_words {
+                insert_replacement(&mut collapsed, primary_line, replacement.clone());
+            }
+        }
+        for replacement in replacements {
+            insert_replacement(&mut collapsed, primary_line, replacement);
+        }
+        if collapsed.is_empty() && existing_index.is_none() {
+            continue;
+        }
+        let added: Vec<AddedWord> = existing_index
+            .map(|index| changes[index].added_words.clone())
+            .unwrap_or_default();
+        let words = assemble_line_words(primary_line, &added, &collapsed);
+        if words.is_empty() {
+            continue;
+        }
+        let old_text = existing_index
+            .map(|index| changes[index].old_text.clone())
+            .unwrap_or_else(|| primary_line.original_text.clone());
+        let new_text = join_words(&words);
+        if existing_index.is_none() && old_text == new_text {
+            continue;
+        }
+        let bounds = union_word_bounds(&words);
+        let replaced_words: Vec<ReplacedWord> = collapsed.into_values().collect();
+        if let Some(index) = existing_index {
+            changes[index].words = words;
+            changes[index].new_text = new_text;
+            changes[index].bounds = bounds;
+            changes[index].replaced_words = replaced_words;
+        } else {
+            changes.push(LineChange {
+                line_index,
+                old_text,
+                new_text,
+                bounds,
+                added_words: Vec::new(),
+                replaced_words,
+                table_cell: table_cells[line_index].clone(),
+                words,
+            });
+        }
+    }
+    changes.sort_by_key(|change| change.line_index);
+}
+
+/// Print each second reading behind the first one, in its line and table cell. A table takes the
+/// other lines inside it out of the text, so there the second reading is a line of its own.
+fn place_second_readings(
+    primary_lines: &[TextLine],
+    table_cells: &[Option<TableCellLocation>],
+    tables: &[Arc<crate::types::Table>],
+    changes: &mut Vec<LineChange>,
+    new_lines: &mut Vec<NewLine>,
+    readings: Vec<SecondReading>,
+) {
+    let mut by_line: BTreeMap<usize, Vec<AddedWord>> = BTreeMap::new();
+    for reading in readings {
+        let line_index = reading.line_index;
+        if table_cells[line_index].is_none() && apply::in_a_table(&reading.word.bounds, tables) {
+            new_lines.extend(new_line_from_words(reading.candidate_index, vec![reading.word]));
+            continue;
+        }
+        let words = by_line.entry(line_index).or_default();
+        if !coincides_with_added(words, &added_as_word(&reading.word), &reading.word.bounds) {
+            words.push(reading.word);
+        }
+    }
+    for (line_index, words) in by_line {
+        let existing = changes.iter().position(|change| change.line_index == line_index);
+        let (mut added, replaced) = existing.map_or_else(Default::default, |index| {
+            let change = changes.remove(index);
+            let replaced = change
+                .replaced_words
+                .into_iter()
+                .map(|replacement| (replacement.primary_word_index, replacement))
+                .collect();
+            (change.added_words, replaced)
+        });
+        added.extend(words);
+        let table_cell = table_cells[line_index].clone();
+        changes.extend(build_line_change(
+            line_index,
+            &primary_lines[line_index],
+            added,
+            replaced,
+            table_cell,
+        ));
+    }
+    changes.sort_by_key(|change| change.line_index);
+    new_lines.sort_by_key(|line| line.candidate_index);
+}
+
+fn merge_line(
+    (primary_index, primary_lines): (usize, &[TextLine]),
+    (candidate_index, candidate_line): (usize, &TextLine),
     fit: WordFit,
-) -> Option<NewLine> {
-    let mut words = Vec::new();
+    table_cell: Option<TableCellLocation>,
+    second_readings: &mut Vec<SecondReading>,
+) -> Option<LineChange> {
+    let primary_line = &primary_lines[primary_index];
+    let replaces_conflicts = table_cell.is_some();
+    let mut added = Vec::new();
+    let mut replaced: BTreeMap<usize, ReplacedWord> = BTreeMap::new();
     for candidate_word in &candidate_line.words {
         if candidate_word.key.is_empty() {
             continue;
         }
-        let Some(original) = candidate_word.original.clone() else {
-            continue;
-        };
         let mapped = fit.map_word(candidate_word);
-        if coincides_anywhere(primary, candidate_word, &mapped) {
+        if (replaces_conflicts || candidate_word.corroborated)
+            && let Some(replacement) = replacement_candidate(primary_line, candidate_word, mapped)
+            && !replaced.contains_key(&replacement.primary_word_index)
+        {
+            replaced.insert(replacement.primary_word_index, replacement);
             continue;
         }
-        words.push(AddedWord {
-            key: candidate_word.key.clone(),
-            text: candidate_word.text.clone(),
-            bounds: mapped,
-            original,
-        });
+        if printed_on_another_line(primary_lines, primary_index, candidate_word, &mapped) {
+            continue;
+        }
+        if let Some(reading) = second_reading(primary_index, primary_line, candidate_index, candidate_word, mapped) {
+            second_readings.push(reading);
+            continue;
+        }
+        let already_present = word_coincides(&primary_line.words, candidate_word, &mapped)
+            || coincides_with_added(&added, candidate_word, &mapped);
+        if already_present {
+            continue;
+        }
+        if let Some(reading) = second_reading_on_another_line(
+            (primary_index, primary_lines),
+            (candidate_index, candidate_word),
+            mapped,
+        ) {
+            second_readings.push(reading);
+            continue;
+        }
+        if let Some(word) = added_candidate(candidate_word, mapped) {
+            added.push(word);
+        }
     }
+    if added.is_empty() && replaced.is_empty() {
+        return None;
+    }
+    build_line_change(primary_index, primary_line, added, replaced, table_cell)
+}
+
+fn classify_new_line_word(
+    candidate_index: usize,
+    candidate_word: &Word,
+    mapped: BoxBounds,
+    holding: &[(usize, &TextLine)],
+    table_cells: &[Option<TableCellLocation>],
+    keeps_partial_duplicates: bool,
+) -> NewLineWordPlacement {
+    for (primary_index, line) in holding {
+        if (table_cells[*primary_index].is_some() || candidate_word.corroborated)
+            && let Some(replacement) = replacement_candidate(line, candidate_word, mapped)
+        {
+            return NewLineWordPlacement::Replacement(*primary_index, Box::new(replacement));
+        }
+        if let Some(reading) = second_reading(*primary_index, line, candidate_index, candidate_word, mapped) {
+            return NewLineWordPlacement::SecondReading(Box::new(reading));
+        }
+        if word_coincides(&line.words, candidate_word, &mapped) {
+            let repeats_primary_word = keeps_partial_duplicates
+                && holding.iter().any(|(_, other)| {
+                    other.words.iter().any(|known| {
+                        known.key == candidate_word.key && word_shares_place(known, candidate_word, &mapped)
+                    })
+                });
+            return if repeats_primary_word {
+                NewLineWordPlacement::SuppressDuplicate
+            } else {
+                NewLineWordPlacement::Suppress
+            };
+        }
+    }
+    NewLineWordPlacement::Add
+}
+
+fn new_line_from_words(candidate_index: usize, mut words: Vec<AddedWord>) -> Option<NewLine> {
     if words.is_empty() {
         return None;
     }
@@ -899,6 +1813,105 @@ fn merge_new_line(
     })
 }
 
+fn merge_new_line(
+    candidate_index: usize,
+    candidate_line: &TextLine,
+    primary: &[TextLine],
+    fit: WordFit,
+    table_cells: &[Option<TableCellLocation>],
+) -> NewLineMerge {
+    let holding = primary
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line_sits_on(line, candidate_line, fit))
+        .collect::<Vec<_>>();
+    let keeps_partial_duplicates = !holding
+        .iter()
+        .any(|(_, line)| line_coincides_with(line, candidate_line, fit));
+    let mut words = Vec::new();
+    let mut suppressed_duplicates = Vec::new();
+    let mut has_added = false;
+    let mut replacements = Vec::new();
+    let mut second_readings = Vec::new();
+    for candidate_word in &candidate_line.words {
+        if candidate_word.key.is_empty() {
+            continue;
+        }
+        let mapped = fit.map_word(candidate_word);
+        match classify_new_line_word(
+            candidate_index,
+            candidate_word,
+            mapped,
+            &holding,
+            table_cells,
+            keeps_partial_duplicates,
+        ) {
+            NewLineWordPlacement::Suppress => {}
+            NewLineWordPlacement::SuppressDuplicate => {
+                if let Some(word) = added_candidate(candidate_word, mapped) {
+                    suppressed_duplicates.push(word);
+                }
+            }
+            NewLineWordPlacement::Replacement(primary_index, replacement) => {
+                replacements.push((primary_index, *replacement));
+            }
+            NewLineWordPlacement::SecondReading(reading) => second_readings.push(*reading),
+            NewLineWordPlacement::Add => {
+                if let Some(word) = added_candidate(candidate_word, mapped) {
+                    has_added = true;
+                    words.push(word);
+                }
+            }
+        }
+    }
+    if has_added {
+        words.extend(suppressed_duplicates);
+    }
+    NewLineMerge {
+        new_line: new_line_from_words(candidate_index, words),
+        replacements,
+        second_readings,
+    }
+}
+
+/// Join adjacent lines only the second read has when they are disjoint horizontal fragments of
+/// one printed row, so the row keeps its word spacing instead of being emitted as two pieces.
+fn merge_same_row_new_lines(new_lines: &mut Vec<NewLine>) {
+    let mut index = 0;
+    while index + 1 < new_lines.len() {
+        let left_is_first = new_lines[index].bounds.left <= new_lines[index + 1].bounds.left;
+        let (left, right) = if left_is_first {
+            (&new_lines[index], &new_lines[index + 1])
+        } else {
+            (&new_lines[index + 1], &new_lines[index])
+        };
+        let min_height = left.bounds.height().min(right.bounds.height());
+        let vertical_overlap = left.bounds.bottom.min(right.bounds.bottom) - left.bounds.top.max(right.bounds.top);
+        let gap = right.bounds.left - left.bounds.right;
+        let max_height = left.bounds.height().max(right.bounds.height());
+        let same_row = min_height > 0.0
+            && vertical_overlap / min_height >= MIN_OVERLAP_SHARE
+            && gap >= 0.0
+            && gap <= max_height * 2.0;
+        if !same_row {
+            index += 1;
+            continue;
+        }
+        let (left_index, right_index) = if left_is_first {
+            (index, index + 1)
+        } else {
+            (index + 1, index)
+        };
+        let candidate_index = new_lines[left_index].candidate_index;
+        let mut words = new_lines[left_index].words.clone();
+        words.extend(new_lines[right_index].words.iter().cloned());
+        if let Some(merged) = new_line_from_words(candidate_index, words) {
+            new_lines[left_index] = merged;
+        }
+        new_lines.remove(right_index);
+    }
+}
+
 fn annotate_new_line_anchors(new_lines: &mut [NewLine], matches: &[Option<usize>]) {
     for new_line in new_lines {
         new_line.after_line = matches[..new_line.candidate_index]
@@ -913,6 +1926,8 @@ fn annotate_new_line_anchors(new_lines: &mut [NewLine], matches: &[Option<usize>
 
 #[path = "image_unbinarized_retry/apply.rs"]
 mod apply;
+#[path = "image_unbinarized_retry/turn.rs"]
+mod turn;
 
 #[cfg(test)]
 #[path = "image_unbinarized_retry/tests.rs"]

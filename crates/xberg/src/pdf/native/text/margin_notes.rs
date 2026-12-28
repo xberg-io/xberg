@@ -7,10 +7,15 @@
 //! lands line by line between the body lines. The dense repair's split cannot isolate the
 //! note: it models one gutter, and the table's gutter is the one with the votes.
 
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use super::{SpanLine, span_has_ink, spans_sorted_top_to_bottom};
+use index::{ByBaseline, NoteColumn, ReadingList, next_sharing_width};
 use xberg_native_pdf::layout::{RegionClass, TextSpan, classify_region};
+
+#[path = "margin_notes/index.rs"]
+mod index;
 
 /// Narrowest a body-size line may be, as a fraction of the page width, and still fix the
 /// body's measure. A page number or a running-head fragment set in the margin never
@@ -60,6 +65,11 @@ const MIN_PITCH_STEPS: usize = 3;
 /// page); a body span farther off is in another column.
 const MAX_NOTE_GUTTER_EM: f32 = 4.0;
 
+/// Most spans and baselines `note_columns` reads deciding which columns of one margin join,
+/// before it stops joining a column of markers to the note blocks beside it. Far above what a
+/// printed page holds.
+const MAX_COLUMN_JOIN_STEPS: usize = 4_000_000;
+
 /// Smallest vertical overlap, as a fraction of the shorter span's height, that puts two spans
 /// read one after the other on one line. A raised footnote marker overlaps its line wholly;
 /// spans of consecutive lines overlap little or not at all.
@@ -77,6 +87,88 @@ const MAX_CONTINUED_LINE_OUTDENT_EM: f32 = 3.0;
 /// Largest amount a paragraph's line may end short of the line below it, as a fraction of the
 /// lower line's width. Ragged-right lines vary less; a paragraph's last line ends shorter.
 const MAX_LINE_END_SHORTFALL_FRACTION: f32 = 0.2;
+
+#[cfg(test)]
+thread_local! {
+    /// Spans this pass's probes have looked at on this thread, for its operation-count test.
+    static SPANS_PROBED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count the spans a probe is about to look at.
+fn count_probed(_spans: usize) {
+    #[cfg(test)]
+    SPANS_PROBED.with(|probed| probed.set(probed.get() + _spans));
+}
+
+/// The spans `is_margin_column` probes around a block, indexed once for the page.
+struct ColumnProbes {
+    /// The inked spans reaching into the body's measure, by `size_key`.
+    in_measure: HashMap<i64, ByBaseline>,
+    /// The inked lettered spans lying wholly left of the measure.
+    left_text: ByBaseline,
+    /// The inked lettered spans lying wholly right of the measure.
+    right_text: ByBaseline,
+}
+
+impl ColumnProbes {
+    fn new(spans: &[TextSpan], (body_left, body_right): (f32, f32)) -> Self {
+        let inked: Vec<usize> = (0..spans.len()).filter(|&index| span_has_ink(&spans[index])).collect();
+        let mut by_size: HashMap<i64, Vec<usize>> = HashMap::new();
+        for &index in &inked {
+            if spans[index].bbox.right() >= body_left && spans[index].bbox.left() <= body_right {
+                by_size.entry(size_key(spans[index].font_size)).or_default().push(index);
+            }
+        }
+        let lettered: Vec<usize> = inked
+            .into_iter()
+            .filter(|&index| spans[index].text.chars().any(char::is_alphabetic))
+            .collect();
+        let left = lettered
+            .iter()
+            .copied()
+            .filter(|&index| spans[index].bbox.right() < body_left);
+        let right = lettered
+            .iter()
+            .copied()
+            .filter(|&index| spans[index].bbox.left() > body_right);
+        Self {
+            in_measure: by_size
+                .into_iter()
+                .map(|(size, indices)| {
+                    // How far below a block a line can start and still follow it
+                    // (`has_run_on_line`), as a multiple of its own height. ~keep
+                    let below_block = 1.0 + MAX_NOTE_LINE_GAP_FRACTION;
+                    (size, ByBaseline::reaching_by(spans, indices, below_block))
+                })
+                .collect(),
+            left_text: ByBaseline::new(spans, left),
+            right_text: ByBaseline::new(spans, right),
+        }
+    }
+}
+
+/// The paragraphs of a reading order, its margin text read past. Moving note blocks does not
+/// change them, so they are found once for the page.
+struct Paragraphs {
+    /// The order's spans that are not margin text.
+    sequence: Vec<usize>,
+    /// Each span's place in `sequence`.
+    place: Vec<Option<usize>>,
+    /// The paragraph each place of `sequence` belongs to.
+    of_place: Vec<usize>,
+    /// The places of `sequence` each paragraph holds.
+    ranges: Vec<Range<usize>>,
+    /// How many places of `sequence` the order reads before each span.
+    read_before: Vec<usize>,
+}
+
+/// What moving the note blocks of one page reads and changes.
+struct Placement {
+    paragraphs: Paragraphs,
+    reading: ReadingList,
+    /// Whether each paragraph already asked about reads as running prose without a tab stop.
+    prose: HashMap<usize, bool>,
+}
 
 /// Move each margin-note block that `order` interleaves with the body, or emits in one run inside
 /// a body paragraph, to just before the paragraph it sits beside. Blocks are placed from the top
@@ -130,16 +222,31 @@ pub(super) fn gather_interleaved_margin_notes(spans: &[TextSpan], page_width: f3
     };
     let is_margin_text: Vec<bool> = spans.iter().map(is_note).collect();
     let blocks = margin_columns(spans, &top_to_bottom, &is_margin_text, (body_left, body_right));
+    if blocks.is_empty() {
+        return;
+    }
+    let Some(reading) = ReadingList::new(spans.len(), order) else {
+        return;
+    };
+    let body = ByBaseline::new(spans, (0..spans.len()).filter(|&index| is_body[index]));
+    let inked = ByBaseline::new(spans, (0..spans.len()).filter(|&index| span_has_ink(&spans[index])));
     let page = Page {
         spans,
-        is_body: &is_body,
+        body: &body,
+        inked: &inked,
         is_margin_text: &is_margin_text,
         max_step: pitch * MAX_PARAGRAPH_STEP_PITCHES,
         max_gutter: body_size * MAX_NOTE_GUTTER_EM,
     };
+    let mut placement = Placement {
+        paragraphs: page.paragraphs(order),
+        reading,
+        prose: HashMap::new(),
+    };
     for (block, side_is_left) in &blocks {
-        page.move_block_before_its_paragraph(block, *side_is_left, order);
+        page.move_block_before_its_paragraph(block, *side_is_left, &mut placement);
     }
+    *order = placement.reading.order();
 }
 
 /// The note blocks on each side of the body's `measure` that read as margin columns
@@ -151,6 +258,7 @@ fn margin_columns(
     (body_left, body_right): (f32, f32),
 ) -> Vec<(Vec<usize>, bool)> {
     let mut blocks: Vec<(Vec<usize>, bool)> = Vec::new();
+    let probes = ColumnProbes::new(spans, (body_left, body_right));
     for side_is_left in [true, false] {
         let notes: Vec<usize> = top_to_bottom
             .iter()
@@ -161,7 +269,7 @@ fn margin_columns(
             blocks.extend(
                 note_blocks(spans, &column)
                     .into_iter()
-                    .filter(|block| is_margin_column(spans, block, (body_left, body_right)))
+                    .filter(|block| is_margin_column(spans, block, (body_left, body_right), &probes))
                     .map(|block| (block, side_is_left)),
             );
         }
@@ -179,6 +287,12 @@ fn margin_columns(
 /// note stays a column of its own, and so does a note set on the numbers' baselines, which
 /// carries the letters the numbers lack. Each column keeps the spans in `notes` order.
 fn note_columns(spans: &[TextSpan], notes: &[usize]) -> Vec<Vec<usize>> {
+    note_columns_within(spans, notes, MAX_COLUMN_JOIN_STEPS)
+}
+
+/// [`note_columns`], reading at most `max_join_steps` spans and baselines before it stops joining
+/// a column of markers to the note blocks beside it.
+fn note_columns_within(spans: &[TextSpan], notes: &[usize], max_join_steps: usize) -> Vec<Vec<usize>> {
     let mut left_to_right = notes.to_vec();
     left_to_right.sort_by(|&a, &b| spans[a].bbox.left().total_cmp(&spans[b].bbox.left()));
     let mut column_of = vec![0; spans.len()];
@@ -198,39 +312,51 @@ fn note_columns(spans: &[TextSpan], notes: &[usize]) -> Vec<Vec<usize>> {
     for &index in notes {
         split[column_of[index]].push(index);
     }
-    let on_a_line_of = |index: usize, lower_edges: &[f32]| {
-        lower_edges
-            .iter()
-            .any(|&y| (spans[index].bbox.y - y).abs() <= super::LINE_Y_TOLERANCE_PTS)
-    };
-    let joins = |column: &[usize], other: &[usize]| {
-        let other_lines: Vec<f32> = other.iter().map(|&index| spans[index].bbox.y).collect();
-        if !has_letter(spans, other) || !column.iter().all(|&index| on_a_line_of(index, &other_lines)) {
-            return false;
-        }
-        if has_letter(spans, column) || line_count(spans, column) <= 1 {
-            return true;
-        }
-        let first_lines: Vec<f32> = note_blocks(spans, other)
-            .iter()
-            .map(|block| spans[block[0]].bbox.y)
-            .collect();
-        column.iter().all(|&index| on_a_line_of(index, &first_lines))
-    };
     let mut rank = vec![0; spans.len()];
     for (slot, &index) in notes.iter().enumerate() {
         rank[index] = slot;
     }
-    let mut from = 1;
-    while let Some(at) =
-        (from..split.len()).find(|&at| joins(&split[at - 1], &split[at]) || joins(&split[at], &split[at - 1]))
-    {
-        let right = split.remove(at);
-        split[at - 1].extend(right);
-        split[at - 1].sort_by_key(|&index| rank[index]);
-        from = at.saturating_sub(1).max(1);
+    let mut steps = 0;
+    let mut joins = |column: &NoteColumn, other: &NoteColumn| {
+        if !other.lettered || !column.lies_on(other.baselines(), &mut steps) {
+            return false;
+        }
+        if column.lettered || column.is_one_line() {
+            return true;
+        }
+        // The note blocks of `other` are read from all of it, the one question whose cost the
+        // smaller column does not bound. ~keep
+        steps += other.members.len();
+        if steps > max_join_steps {
+            return false;
+        }
+        count_probed(other.members.len());
+        let mut members = other.members.clone();
+        members.sort_unstable_by_key(|&index| rank[index]);
+        let first_lines = note_blocks(spans, &members).iter().map(|block| block[0]).collect();
+        column.lies_on(NoteColumn::new(spans, first_lines).baselines(), &mut steps)
+    };
+    let mut joined: Vec<NoteColumn> = Vec::with_capacity(split.len());
+    for members in split {
+        joined.push(NoteColumn::new(spans, members));
+        while let [.., left, right] = joined.as_slice()
+            && (joins(left, right) || joins(right, left))
+        {
+            if let Some(right) = joined.pop()
+                && let Some(left) = joined.last_mut()
+            {
+                left.absorb(right);
+            }
+        }
     }
-    split
+    joined
+        .into_iter()
+        .map(|column| {
+            let mut members = column.members;
+            members.sort_unstable_by_key(|&index| rank[index]);
+            members
+        })
+        .collect()
 }
 
 /// Whether a span of `column` carries a letter.
@@ -238,17 +364,6 @@ fn has_letter(spans: &[TextSpan], column: &[usize]) -> bool {
     column
         .iter()
         .any(|&index| spans[index].text.chars().any(char::is_alphabetic))
-}
-
-/// How many lines the spans of `column` sit on, by lower edge (`LINE_Y_TOLERANCE_PTS`).
-fn line_count(spans: &[TextSpan], column: &[usize]) -> usize {
-    let mut lower: Vec<f32> = column.iter().map(|&index| spans[index].bbox.y).collect();
-    lower.sort_by(f32::total_cmp);
-    lower
-        .windows(2)
-        .filter(|pair| pair[1] - pair[0] > super::LINE_Y_TOLERANCE_PTS)
-        .count()
-        + usize::from(!lower.is_empty())
 }
 
 /// Whether a block of note lines reads as a margin column beside the body's `measure`: it carries
@@ -260,53 +375,57 @@ fn line_count(spans: &[TextSpan], column: &[usize]) -> usize {
 /// its lines share a baseline with other lettered text in the same margin. A block whose lines do is
 /// a column of a table set in the margin (GH#1742), its cells level with the cells beside them; a
 /// column of line numbers beside a note is not.
-fn is_margin_column(spans: &[TextSpan], block: &[usize], (body_left, body_right): (f32, f32)) -> bool {
+fn is_margin_column(
+    spans: &[TextSpan],
+    block: &[usize],
+    (body_left, body_right): (f32, f32),
+    probes: &ColumnProbes,
+) -> bool {
     let (block_left, block_right) = line_extent(spans, block);
     let side_is_left = block_right < body_left;
-    let mut in_block = vec![false; spans.len()];
-    for &index in block {
-        in_block[index] = true;
+    let narrow_and_lettered = block_right - block_left <= (body_right - body_left) * MAX_NOTE_BLOCK_WIDTH_FRACTION
+        && has_letter(spans, block);
+    if !narrow_and_lettered {
+        return false;
     }
+    let runs_into_measure = |note: &TextSpan| {
+        probes
+            .in_measure
+            .get(&size_key(note.font_size))
+            .is_some_and(|same_size| {
+                same_size.level_with(spans, note.bbox.y).iter().any(|&index| {
+                    let other = &spans[index];
+                    if side_is_left {
+                        !is_tab_stop(note, other)
+                    } else {
+                        !is_tab_stop(other, note)
+                    }
+                })
+            })
+    };
+    if block.iter().any(|&index| runs_into_measure(&spans[index])) {
+        return false;
+    }
+    let in_block: HashSet<usize> = block.iter().copied().collect();
     let lines = super::group_into_lines(spans, block);
+    if has_run_on_line(spans, &in_block, &lines, side_is_left, (body_left, body_right), probes) {
+        return false;
+    }
+    let margin_text = if side_is_left {
+        &probes.left_text
+    } else {
+        &probes.right_text
+    };
     let lines_level_with_margin_text = lines
         .iter()
         .filter(|line| {
-            let lower = line
+            margin_text
+                .level_with(spans, lower_edge(spans, line))
                 .iter()
-                .map(|&index| spans[index].bbox.y)
-                .fold(f32::INFINITY, f32::min);
-            spans.iter().enumerate().any(|(index, other)| {
-                !in_block[index]
-                    && span_has_ink(other)
-                    && other.text.chars().any(char::is_alphabetic)
-                    && (other.bbox.y - lower).abs() <= super::LINE_Y_TOLERANCE_PTS
-                    && if side_is_left {
-                        other.bbox.right() < body_left
-                    } else {
-                        other.bbox.left() > body_right
-                    }
-            })
+                .any(|index| !in_block.contains(index))
         })
         .count();
-    let runs_into_measure = |note: &TextSpan| {
-        spans.iter().any(|other| {
-            span_has_ink(other)
-                && size_key(other.font_size) == size_key(note.font_size)
-                && (other.bbox.y - note.bbox.y).abs() <= super::LINE_Y_TOLERANCE_PTS
-                && other.bbox.right() >= body_left
-                && other.bbox.left() <= body_right
-                && if side_is_left {
-                    !is_tab_stop(note, other)
-                } else {
-                    !is_tab_stop(other, note)
-                }
-        })
-    };
-    block_right - block_left <= (body_right - body_left) * MAX_NOTE_BLOCK_WIDTH_FRACTION
-        && has_letter(spans, block)
-        && !block.iter().any(|&index| runs_into_measure(&spans[index]))
-        && !has_run_on_line(spans, block, &lines, side_is_left, (body_left, body_right))
-        && lines_level_with_margin_text * 2 <= lines.len()
+    lines_level_with_margin_text * 2 <= lines.len()
 }
 
 /// Whether an inked span of the size of a span of `block`, set right above or below the block
@@ -317,25 +436,24 @@ fn is_margin_column(spans: &[TextSpan], block: &[usize], (body_left, body_right)
 /// across the whole measure, such as a full-width caption under a sidenote, is not the note's. `lines` are the block's lines, top to bottom.
 fn has_run_on_line(
     spans: &[TextSpan],
-    block: &[usize],
+    in_block: &HashSet<usize>,
     lines: &[SpanLine],
     side_is_left: bool,
     (body_left, body_right): (f32, f32),
+    probes: &ColumnProbes,
 ) -> bool {
     let (Some(top_line), Some(bottom_line)) = (lines.first(), lines.last()) else {
         return false;
     };
-    let (block_left, block_right) = line_extent(spans, block);
+    let block: Vec<usize> = lines.iter().flatten().copied().collect();
+    let (block_left, block_right) = line_extent(spans, &block);
     let top_line_lower = lower_edge(spans, top_line);
     let top_line_height = height(spans, top_line);
     let block_lower = lower_edge(spans, bottom_line);
-    let block_upper = top_edge(spans, block);
-    spans.iter().enumerate().any(|(index, other)| {
-        !block.contains(&index)
-            && span_has_ink(other)
-            && block
-                .iter()
-                .any(|&note| size_key(spans[note].font_size) == size_key(other.font_size))
+    let block_upper = top_edge(spans, &block);
+    let runs_on = |index: usize| {
+        let other = &spans[index];
+        !in_block.contains(&index)
             && if side_is_left {
                 (other.bbox.left() - block_left).abs() < MIN_TAB_STOP_GAP_EM * other.font_size
                     && other.bbox.right() >= body_left
@@ -349,7 +467,23 @@ fn has_run_on_line(
                 && follows_in_one_block(block_lower, upper_edge(other), other.bbox.height)
                 || other.bbox.y > top_line_lower + super::LINE_Y_TOLERANCE_PTS
                     && follows_in_one_block(other.bbox.y, block_upper, top_line_height))
-    })
+    };
+    let sizes: HashSet<i64> = block.iter().map(|&index| size_key(spans[index].font_size)).collect();
+    sizes
+        .iter()
+        .filter_map(|size| probes.in_measure.get(size))
+        .any(|same_size| {
+            let above = same_size.window(
+                spans,
+                |lower| lower <= top_line_lower + super::LINE_Y_TOLERANCE_PTS,
+                |lower| lower - block_upper <= top_line_height * MAX_NOTE_LINE_GAP_FRACTION,
+            );
+            // The extra point absorbs rounding. ~keep
+            let below = same_size.reaching(spans, block_lower - 1.0, |lower| {
+                lower < block_lower - super::LINE_Y_TOLERANCE_PTS
+            });
+            above.iter().copied().chain(below).any(runs_on)
+        })
 }
 
 /// The upper edge of the highest span of `block`.
@@ -363,8 +497,10 @@ fn top_edge(spans: &[TextSpan], block: &[usize]) -> f32 {
 /// What placing a note block needs to know about the page.
 struct Page<'a> {
     spans: &'a [TextSpan],
-    /// Whether each span belongs to a body line (`body_lines`).
-    is_body: &'a [bool],
+    /// The spans of the body lines (`body_lines`).
+    body: &'a ByBaseline,
+    /// The inked spans.
+    inked: &'a ByBaseline,
     /// Whether each span is set as a note in either margin, in a block or not. The paragraph walk
     /// and its classification read past them: margin text interleaved with the paragraph is not
     /// part of it.
@@ -429,22 +565,26 @@ fn size_key(font_size: f32) -> i64 {
 
 /// The page's body font size: the size that sets the most inked characters.
 fn body_font_size(spans: &[TextSpan]) -> Option<f32> {
-    let mut sizes: Vec<(i64, f32, usize)> = Vec::new();
+    let mut sizes: HashMap<i64, (f32, usize)> = HashMap::new();
+    let mut first_seen: Vec<i64> = Vec::new();
     for span in spans.iter().filter(|span| span_has_ink(span)) {
         if !span.font_size.is_finite() || span.font_size <= 0.0 {
             continue;
         }
         let chars = span.text.chars().filter(|c| !c.is_whitespace()).count();
         let key = size_key(span.font_size);
-        match sizes.iter_mut().find(|(size, _, _)| *size == key) {
-            Some((_, _, count)) => *count += chars,
-            None => sizes.push((key, span.font_size, chars)),
-        }
+        let (_, count) = sizes.entry(key).or_insert_with(|| {
+            first_seen.push(key);
+            (span.font_size, 0)
+        });
+        *count += chars;
     }
-    sizes
+    // Of sizes that set equally many characters, the last one seen wins. ~keep
+    first_seen
         .into_iter()
-        .max_by_key(|&(_, _, count)| count)
-        .map(|(_, size, _)| size)
+        .filter_map(|key| sizes.get(&key))
+        .max_by_key(|&&(_, count)| count)
+        .map(|&(size, _)| size)
 }
 
 /// The median step between the lower edge of each run of body text and that of the next run below
@@ -468,17 +608,11 @@ fn body_line_pitch(spans: &[TextSpan], body_lines: &[SpanLine], page_width: f32)
             right - left >= min_width
         })
         .collect();
+    let extents: Vec<(f32, f32)> = running.iter().map(|run| line_extent(spans, run)).collect();
     let mut steps: Vec<f32> = running
         .iter()
-        .enumerate()
-        .filter_map(|(at, line)| {
-            let (left, right) = line_extent(spans, line);
-            let below = running[at + 1..].iter().find(|below| {
-                let (below_left, below_right) = line_extent(spans, below);
-                below_left < right && below_right > left
-            })?;
-            Some(lower(line) - lower(below))
-        })
+        .zip(next_sharing_width(&extents))
+        .filter_map(|(line, below)| Some(lower(line) - lower(&running[below?])))
         .filter(|step| step.is_finite() && *step > 0.0)
         .collect();
     if steps.len() < MIN_PITCH_STEPS {
@@ -558,64 +692,62 @@ fn height(spans: &[TextSpan], line: &[usize]) -> f32 {
 }
 
 impl Page<'_> {
-    /// Take `block` out of `order` and put it back, top to bottom, before the first line of the
-    /// body paragraph beside the block's first line, when `order` does not already emit the
-    /// block in one run, a body span sits beside that first line, and the one nearest the block
-    /// is within `max_gutter` of it with no inked text between them, and its paragraph is prose.
-    fn move_block_before_its_paragraph(&self, block: &[usize], side_is_left: bool, order: &mut Vec<usize>) {
+    /// Take `block` out of the reading order and put it back, top to bottom, before the first
+    /// line of the body paragraph beside the block's first line, when the order does not already
+    /// emit the block in one run, a body span sits beside that first line, and the one nearest the
+    /// block is within `max_gutter` of it with no inked text between them, and its paragraph is
+    /// prose.
+    fn move_block_before_its_paragraph(&self, block: &[usize], side_is_left: bool, placement: &mut Placement) {
         let spans = self.spans;
-        let mut position = vec![None; spans.len()];
-        for (slot, &index) in order.iter().enumerate() {
-            position[index] = Some(slot);
+        let Placement {
+            paragraphs,
+            reading,
+            prose,
+        } = placement;
+        if block.iter().any(|&index| !reading.listed[index]) {
+            return;
         }
-        let Some(positions) = block
+        let Some(block_place) = block.iter().map(|&index| paragraphs.read_before[index]).min() else {
+            return;
+        };
+        let in_block: HashSet<usize> = block.iter().copied().collect();
+        let run_starts = block
             .iter()
-            .map(|&index| position[index])
-            .collect::<Option<Vec<usize>>>()
-        else {
-            return;
-        };
-        let (Some(&first), Some(&last)) = (positions.iter().min(), positions.iter().max()) else {
-            return;
-        };
-        let read_as_one_run = last - first + 1 == block.len();
-        let mut in_block = vec![false; spans.len()];
-        for &index in block {
-            in_block[index] = true;
-        }
+            .filter(|&&index| {
+                reading
+                    .span_before(index)
+                    .is_none_or(|before| !in_block.contains(&before))
+            })
+            .count();
         let Some(nearest) = self.anchor(block, &in_block, side_is_left) else {
             return;
         };
-        let rest: Vec<usize> = order.iter().copied().filter(|&index| !in_block[index]).collect();
-        let Some(anchor) = rest.iter().position(|&index| index == nearest) else {
+        let Some(anchor) = paragraphs.place[nearest] else {
             return;
         };
-        let Some(paragraph_range) = self.paragraph(&rest, anchor) else {
-            return;
-        };
-        let start = paragraph_range.start;
-        if read_as_one_run && (first <= start || first >= paragraph_range.end) {
-            return;
-        }
-        let paragraph: Vec<usize> = rest[paragraph_range]
-            .iter()
-            .copied()
-            .filter(|&index| !self.is_margin_text[index])
-            .collect();
-        if classify_region(spans, &paragraph) != RegionClass::Prose || has_tab_stop(spans, &paragraph) {
+        let paragraph = paragraphs.of_place[anchor];
+        let range = paragraphs.ranges[paragraph].clone();
+        // A block read in one run and not between the paragraph's first and last span stays.
+        if run_starts == 1 && !(range.start < block_place && block_place < range.end) {
             return;
         }
-        *order = rest[..start]
-            .iter()
-            .chain(block)
-            .chain(&rest[start..])
-            .copied()
-            .collect();
+        let is_prose = *prose.entry(paragraph).or_insert_with(|| {
+            let members = &paragraphs.sequence[range.clone()];
+            count_probed(members.len());
+            classify_region(spans, members) == RegionClass::Prose && !has_tab_stop(spans, members)
+        });
+        if !is_prose {
+            return;
+        }
+        let first_of_paragraph = paragraphs.sequence[range.start];
+        for &index in block {
+            reading.move_before(index, first_of_paragraph);
+        }
     }
 
     /// The body span beside the first line of `block` nearest to it, when it is within
     /// `max_gutter` of the block and no inked text lies between the two.
-    fn anchor(&self, block: &[usize], in_block: &[bool], side_is_left: bool) -> Option<usize> {
+    fn anchor(&self, block: &[usize], in_block: &HashSet<usize>, side_is_left: bool) -> Option<usize> {
         let spans = self.spans;
         let first_note = &spans[block[0]];
         let (block_left, block_right) = line_extent(spans, block);
@@ -632,40 +764,51 @@ impl Page<'_> {
         };
         let beside_first_note =
             |span: &TextSpan| span.bbox.y < upper_edge(first_note) && upper_edge(span) > first_note.bbox.y;
-        let nearest = (0..spans.len())
-            .filter(|&index| self.is_body[index] && beside_first_note(&spans[index]))
-            .min_by(|&a, &b| distance(&spans[a]).total_cmp(&distance(&spans[b])))?;
+        let around = |index: &ByBaseline| {
+            index
+                .reaching(spans, first_note.bbox.y, |lower| lower < upper_edge(first_note))
+                .into_iter()
+                .filter(|&index| beside_first_note(&spans[index]))
+                .collect::<Vec<usize>>()
+        };
+        let nearest = around(self.body)
+            .into_iter()
+            .min_by(|&a, &b| distance(&spans[a]).total_cmp(&distance(&spans[b])).then(a.cmp(&b)))?;
         let gutter = distance(&spans[nearest]);
         if !gutter.is_finite() || gutter > self.max_gutter {
             return None;
         }
         let (near, far) = gap(&spans[nearest]);
-        let text_between = spans.iter().enumerate().any(|(index, span)| {
-            !in_block[index]
+        let text_between = around(self.inked).into_iter().any(|index| {
+            !in_block.contains(&index)
                 && index != nearest
-                && span_has_ink(span)
-                && beside_first_note(span)
-                && span.bbox.right() > near
-                && span.bbox.left() < far
+                && spans[index].bbox.right() > near
+                && spans[index].bbox.left() < far
         });
         (!text_between).then_some(nearest)
     }
 
-    /// The positions in `order` of the paragraph that holds `order[anchor]`: the run of lines of
-    /// `order` (`OrderLine`) around the anchor's line in which each line continues the paragraph
-    /// from the one before it (`continues_paragraph`), reading past margin text
+    /// The paragraphs of `order`: the runs of its lines (`OrderLine`) in which each line continues
+    /// the paragraph from the one before it (`continues_paragraph`), reading past margin text
     /// (`is_margin_text`). A span a tab stop past the one before it on its line starts a line of
     /// its own when the two read as columns (`splits_columns`): the first line of a column read
     /// after the column beside it ends on the same baseline. Any other tabbed line stays one line,
     /// so `has_tab_stop` sees its gap.
-    fn paragraph(&self, order: &[usize], anchor: usize) -> Option<Range<usize>> {
+    fn paragraphs(&self, order: &[usize]) -> Paragraphs {
+        let mut sequence: Vec<usize> = Vec::new();
+        let mut place = vec![None; self.spans.len()];
+        let mut read_before = vec![0; self.spans.len()];
         let mut lines: Vec<OrderLine> = Vec::new();
         let mut after_tab: Vec<bool> = Vec::new();
         let mut previous: Option<&TextSpan> = None;
-        for (slot, &index) in order.iter().enumerate() {
+        for &index in order {
+            read_before[index] = sequence.len();
             if self.is_margin_text[index] {
                 continue;
             }
+            let slot = sequence.len();
+            place[index] = Some(slot);
+            sequence.push(index);
             let span = &self.spans[index];
             let on_line = previous.filter(|previous| same_line(previous, span));
             match lines.last_mut() {
@@ -687,17 +830,24 @@ impl Page<'_> {
                 _ => joined.push(line),
             }
         }
-        let lines = joined;
-        let at = lines.iter().position(|line| line.range.contains(&anchor))?;
-        let mut first = at;
-        while first > 0 && self.continues_paragraph(&lines[first - 1], &lines[first]) {
-            first -= 1;
+        let mut ranges: Vec<Range<usize>> = Vec::new();
+        for (at, line) in joined.iter().enumerate() {
+            match ranges.last_mut() {
+                Some(range) if self.continues_paragraph(&joined[at - 1], line) => range.end = line.range.end,
+                _ => ranges.push(line.range.clone()),
+            }
         }
-        let mut last = at;
-        while last + 1 < lines.len() && self.continues_paragraph(&lines[last], &lines[last + 1]) {
-            last += 1;
+        let mut of_place = vec![0; sequence.len()];
+        for (paragraph, range) in ranges.iter().enumerate() {
+            of_place[range.clone()].fill(paragraph);
         }
-        Some(lines[first].range.start..lines[last].range.end)
+        Paragraphs {
+            sequence,
+            place,
+            of_place,
+            ranges,
+            read_before,
+        }
     }
 
     /// Whether `lines[at]`, set a tab stop past `lines[at - 1]` on its baseline, and that line read

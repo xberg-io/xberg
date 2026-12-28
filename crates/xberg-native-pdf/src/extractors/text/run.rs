@@ -5,7 +5,9 @@
 //! A child module's `impl` is the same inherent impl and sees the parent's private
 //! items unchanged. ~keep
 
+use super::operators::{Walked, walk_operator};
 use super::*;
+use crate::content::walk::ContentWalk;
 
 impl<'doc> TextExtractor<'doc> {
     /// Extract text from a content stream.
@@ -114,6 +116,8 @@ impl<'doc> TextExtractor<'doc> {
         self.extract_spans = true;
         self.spans.clear();
         self.span_sequence_counter = 0;
+        self.word_spaced_spans.clear();
+        self.stretched_spans.clear();
         self.pen_seam = None;
         self.forget_drawn_end();
         self.pen_continuations.clear();
@@ -155,22 +159,19 @@ impl<'doc> TextExtractor<'doc> {
             );
         }
 
-        // Snap super/subscript glyph spans onto the baseline of an
-        // adjacent base span BEFORE row-aware sorting. PDFs raise
-        // or lower the text matrix via the `Ts` (text-rise) operator
-        // for super/subscripts (§9.3.7); the rendered glyphs end up
-        // at a Y offset of typically 0.3–0.5 × font_size from the
-        // baseline. Without the snap, sorting groups all raised
-        // glyphs into a separate Y-band above the body, producing
-        // output like `"1,2 ★ 3,4 5 / Chibueze, …"` instead of
-        // `"Chibueze,1,2★ Caleb,3,4† …"`. ~keep
-        self.sort_spans_preserving_script_geometry();
-
-        self.deduplicate_overlapping_spans();
-
-        self.stamp_span_styles();
-
-        self.merge_adjacent_spans();
+        // ~keep Unpainted layout text is left out later by its type. It is ordered, deduplicated and joined apart
+        // from all other text, so it can neither stand for a shown copy nor split a shown line.
+        let (unpainted, shown): (Vec<TextSpan>, Vec<TextSpan>) = std::mem::take(&mut self.spans)
+            .into_iter()
+            .partition(|span| span.artifact_type == Some(ArtifactType::UnpaintedLayout));
+        self.spans = shown;
+        self.order_and_join_spans();
+        if !unpainted.is_empty() {
+            let shown = std::mem::replace(&mut self.spans, unpainted);
+            self.order_and_join_spans();
+            let unpainted = std::mem::replace(&mut self.spans, shown);
+            self.spans.extend(unpainted);
+        }
 
         // Resolve each span's font resource alias (e.g. "F1") to the resolved
         // /BaseFont name (e.g. "Helvetica", "CIDFont+F1") so extract_spans /
@@ -193,6 +194,31 @@ impl<'doc> TextExtractor<'doc> {
         self.resolve_span_font_provenance();
 
         std::mem::take(&mut self.spans)
+    }
+
+    /// Order the spans, drop repeated copies and join the runs of one line.
+    fn order_and_join_spans(&mut self) {
+        // Snap super/subscript glyph spans onto the baseline of an
+        // adjacent base span BEFORE row-aware sorting. PDFs raise
+        // or lower the text matrix via the `Ts` (text-rise) operator
+        // for super/subscripts (§9.3.7); the rendered glyphs end up
+        // at a Y offset of typically 0.3–0.5 × font_size from the
+        // baseline. Without the snap, sorting groups all raised
+        // glyphs into a separate Y-band above the body, producing
+        // output like `"1,2 ★ 3,4 5 / Chibueze, …"` instead of
+        // `"Chibueze,1,2★ Caleb,3,4† …"`. ~keep
+        self.sort_spans_preserving_script_geometry();
+
+        self.deduplicate_overlapping_spans();
+
+        self.stamp_span_styles();
+
+        self.merge_adjacent_spans();
+        self.spans = span_gaps::split_spans_at_glyph_gaps(
+            std::mem::take(&mut self.spans),
+            &self.word_spaced_spans,
+            &self.stretched_spans,
+        );
     }
 
     /// Add each span's `/BaseFont` to its style runs when `read_styles` is set.
@@ -251,11 +277,11 @@ impl<'doc> TextExtractor<'doc> {
         !self.excluded_inks.is_empty() || !self.excluded_layers.is_empty()
     }
 
-    /// Feed a content stream's operators to `execute_operator`.
+    /// Feed a content stream's operators through one content walk.
     ///
     /// The single parser dispatch for every extraction mode (chars, spans,
     /// Form XObject recursion). The modes must differ only in how
-    /// `execute_operator` handles the show-text operators, never in which
+    /// `read_operator` handles the show-text operators, never in which
     /// operators reach it: char and span mode once used different parsers
     /// (`parse_content_stream_text_only` vs `parse_and_execute_text_only`),
     /// which reconstruct the graphics state around a text region by different
@@ -264,6 +290,9 @@ impl<'doc> TextExtractor<'doc> {
     /// a 90°-rotated chart axis: char mode returned 2322 glyphs, all at
     /// rotation 0, where span mode saw 2590 glyphs, 122 at 90°.
     pub(super) fn run_content_stream(&mut self, content_stream: &[u8]) -> Result<()> {
+        let interrupt = self.interrupt();
+        check_interrupt_at(interrupt, 0)?;
+        let mut executed = 0_usize;
         if !self.has_emission_filter() {
             let (document, resources) = (self.document, self.resources.clone());
             let mut gs_selects_font = |dict_name: &str| {
@@ -272,15 +301,24 @@ impl<'doc> TextExtractor<'doc> {
                         .is_some_and(|font| doc.get_or_load_font_for_rendering(&font.reference).is_ok())
                 })
             };
-            parse_and_execute_text_only_with_fonts(content_stream, &mut gs_selects_font, |op| self.execute_operator(op))
+            let max_operators = self.max_operators();
+            let mut walk = ContentWalk::new(Walked(self));
+            parse_and_execute_text_only_with_fonts(content_stream, max_operators, &mut gs_selects_font, |op| {
+                executed += 1;
+                check_interrupt_at(interrupt, executed)?;
+                walk_operator(&mut walk, op, None)
+            })
         } else {
             // Ink filtering needs the color operators (cs, rg, g, k) and layer
             // filtering needs BDC/EMC. The text-only parser does not guarantee
             // either — its >256KB prescan route parses only text regions — so
             // use the full parser. ~keep
-            let operators = parse_content_stream(content_stream)?;
+            let operators = parse_operators(content_stream, self.max_operators(), interrupt)?;
+            let mut walk = ContentWalk::new(Walked(self));
             for op in operators {
-                self.execute_operator(op)?;
+                executed += 1;
+                check_interrupt_at(interrupt, executed)?;
+                walk_operator(&mut walk, op, None)?;
             }
             Ok(())
         }

@@ -45,6 +45,7 @@ fn document(mut spans: Vec<TextSpan>) -> InternalDocument {
     let segments = rejoin_inline_scripts_inner(spans, ScriptGeometry::Preserve)
         .into_iter()
         .map(|span| SegmentData {
+            vertical_writing: false,
             text: span.text,
             x: span.bbox.x,
             y: span.bbox.y,

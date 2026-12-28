@@ -45,7 +45,7 @@ const IMAGE_COVERAGE_MIN: f32 = 0.15;
 const IMAGE_COVERAGE_FULL: f32 = 0.80;
 
 /// Fraction of glyphs in render mode 3 (invisible) that marks an OCR sidecar.
-const INVISIBLE_TEXT_MIN: f32 = 0.50;
+pub(crate) const INVISIBLE_TEXT_MIN: f32 = 0.50;
 
 /// Max fraction of the page a header/footer-style text layer may cover before it counts as
 /// substantive content rather than a scan's running header, footer, or stamp.
@@ -254,6 +254,13 @@ pub(crate) fn glyph_share_over_full_page_picture(doc: &PdfDocument, page_index: 
     let glyphs = doc.glyphs_over_covering_image(page_index, IMAGE_COVERAGE_FULL)?;
     (glyphs.visible > 0 && glyphs.over as f64 >= MIN_GLYPH_SHARE_OVER_PICTURE * glyphs.visible as f64)
         .then(|| glyphs.over as f64 / glyphs.visible as f64)
+}
+
+/// Whether all text lies under the last image that covers the page, painted or invisible. ~keep
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn text_under_full_page_picture(doc: &PdfDocument, page_index: usize) -> bool {
+    doc.glyphs_over_covering_image(page_index, IMAGE_COVERAGE_FULL)
+        .is_some_and(|glyphs| glyphs.shown > 0 && glyphs.shown_over == 0)
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]

@@ -10,21 +10,14 @@
 //! - Uses system fonts as fallback when embedded fonts aren't available
 //! - Renders text using harfrust for shaping and tiny-skia for drawing glyph paths
 
-// TODO(xberg-io/xberg#1567): 4 cyclomatic-complexity and 28 size/complexity findings
-// in this file, currently excluded via the quality-debt baseline in alef.toml. Splitting
-// these needs compiler-in-the-loop verification, not a mechanical pass. Delete this
-// note and the file's baseline entry together once it goes green. Help wanted.
-
+use super::page_renderer::FontSource;
 use super::{create_fill_paint, create_stroke_paint, guarded_fill_path, guarded_stroke_path};
 use crate::content::GraphicsState;
 use crate::content::operators::TextElement;
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
-use crate::fonts::unicode_decode::{
-    ByteMode, DecodePolicy, GlyphDropTally, TextCharIter, char_codes, char_codes_with_len, get_byte_mode,
-};
+use crate::fonts::unicode_decode::{DecodePolicy, GlyphDropTally, TextCharIter, char_codes_with_len};
 use crate::object::Object;
-use crate::vendor::fontdb;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -298,7 +291,7 @@ fn system_fontdb() -> std::sync::Arc<fontdb::Database> {
     SYSTEM_FONTDB
         .get_or_init(|| {
             let mut db = fontdb::Database::new();
-            db.load_system_fonts();
+            super::generic_font_families::load_system_fonts(&mut db);
             // Guarantee a CJK-covering face exists no matter which fonts the
             // host has installed. Registered under its real family name
             // ("Droid Sans Fallback"), so the existing fallback resolver only
@@ -309,7 +302,28 @@ fn system_fontdb() -> std::sync::Arc<fontdb::Database> {
             // processor shall support the Adobe predefined character
             // collections even when the PDF embeds no outlines for them. ~keep
             #[cfg(feature = "cjk-render-fallback")]
-            db.load_font_shared(bundled_cjk_bytes());
+            db.load_font_source(fontdb::Source::Binary(bundled_cjk_bytes()));
+            std::sync::Arc::new(db)
+        })
+        .clone()
+}
+
+/// Whether this process has read the installed fonts.
+#[doc(hidden)]
+pub fn system_fontdb_initialized() -> bool {
+    SYSTEM_FONTDB.get().is_some()
+}
+
+/// The database of [`FontSource::BundledOnly`]. The bundled Latin faces are not in
+/// it: they are reached when a lookup finds nothing.
+fn bundled_fontdb() -> std::sync::Arc<fontdb::Database> {
+    static BUNDLED_FONTDB: std::sync::OnceLock<std::sync::Arc<fontdb::Database>> = std::sync::OnceLock::new();
+    BUNDLED_FONTDB
+        .get_or_init(|| {
+            #[cfg_attr(not(feature = "cjk-render-fallback"), allow(unused_mut))]
+            let mut db = fontdb::Database::new();
+            #[cfg(feature = "cjk-render-fallback")]
+            db.load_font_source(fontdb::Source::Binary(bundled_cjk_bytes()));
             std::sync::Arc::new(db)
         })
         .clone()
@@ -349,8 +363,8 @@ const DEFAULT_FONT_FILE_CACHE_BYTES: usize = 128 * 1024 * 1024;
 ///
 /// Every face of a `.ttc` collection resolves to the same path, so the file is
 /// read and held once rather than once per face (20-70 MB for CJK
-/// collections). Embedded sources (`Source::Binary`) bypass the cache: the
-/// database already owns their bytes and the `Arc` is shared as is. When the
+/// collections). In-memory sources (`Source::Binary`) bypass the cache, see
+/// [`in_memory_font_bytes`]. When the
 /// total exceeds the budget the least recently used files are evicted, along
 /// with the parsed faces built over them; the entry just inserted always
 /// stays, so a single font larger than the budget is still served.
@@ -448,11 +462,26 @@ pub(crate) fn set_font_file_cache_budget(bytes: usize) {
     drop_faces_over(&evicted);
 }
 
+/// The bytes of an in-memory source. `fontdb` type-erases them, so the bundled
+/// CJK face hands back its own `Arc` instead of a copy. Every other in-memory
+/// source comes from a caller-supplied database and is copied.
+fn in_memory_font_bytes(data: &[u8]) -> Arc<Vec<u8>> {
+    #[cfg(feature = "cjk-render-fallback")]
+    {
+        let bundled = bundled_cjk_bytes();
+        if std::ptr::eq(data, bundled.as_slice()) {
+            return bundled;
+        }
+    }
+    Arc::new(data.to_vec())
+}
+
 fn cached_font_bytes(id: fontdb::ID, db: &fontdb::Database) -> Option<(Arc<Vec<u8>>, u32)> {
     let info = db.face(id)?;
     match &info.source {
-        fontdb::Source::Binary(data) => Some((Arc::clone(data), info.index)),
-        fontdb::Source::File(path) => {
+        fontdb::Source::Binary(data) => Some((in_memory_font_bytes(data.as_ref().as_ref()), info.index)),
+        // `SharedFile` exists because of fontdb's `memmap` feature; nothing here creates one. ~keep
+        fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => {
             if let Some(data) = font_file_cache().lock().unwrap_or_else(|e| e.into_inner()).get(path) {
                 return Some((data, info.index));
             }
@@ -466,6 +495,10 @@ fn cached_font_bytes(id: fontdb::ID, db: &fontdb::Database) -> Option<(Arc<Vec<u
         }
     }
 }
+
+/// Whether the face came from the bundled-only database, then its ID and index: fontdb
+/// IDs repeat across databases.
+type FaceKey = (bool, fontdb::ID, u32);
 
 /// Parsed font faces cached by fontdb ID.
 ///
@@ -521,22 +554,22 @@ impl CachedFace {
     }
 }
 
-static FACE_CACHE: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<(fontdb::ID, u32), Arc<CachedFace>>>,
-> = std::sync::OnceLock::new();
+static FACE_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<FaceKey, Arc<CachedFace>>>> =
+    std::sync::OnceLock::new();
 
-fn cached_face(id: fontdb::ID, data: Arc<Vec<u8>>, index: u32) -> Option<Arc<CachedFace>> {
+fn cached_face(key: FaceKey, data: Arc<Vec<u8>>) -> Option<Arc<CachedFace>> {
+    let index = key.2;
     let cache = FACE_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     {
         let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = guard.get(&(id, index)) {
+        if let Some(entry) = guard.get(&key) {
             return Some(entry.clone());
         }
     }
     let face = CachedFace::new(data, index)?;
     let arc = Arc::new(face);
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-    guard.insert((id, index), arc.clone());
+    guard.insert(key, arc.clone());
     Some(arc)
 }
 
@@ -547,7 +580,11 @@ fn cached_face(id: fontdb::ID, data: Arc<Vec<u8>>, index: u32) -> Option<Arc<Cac
 /// `load_cjk_fallback()`, which iterated 7+ fontdb queries and cloned a
 /// 10–20 MB Noto CJK binary. Now that work is done exactly once.
 #[cfg(not(test))]
-static CJK_FALLBACK: std::sync::OnceLock<Option<(fontdb::ID, Arc<Vec<u8>>, u32)>> = std::sync::OnceLock::new();
+type CjkFallbackCache = std::sync::OnceLock<Option<(fontdb::ID, Arc<Vec<u8>>, u32)>>;
+#[cfg(not(test))]
+static CJK_FALLBACK: CjkFallbackCache = std::sync::OnceLock::new();
+#[cfg(not(test))]
+static BUNDLED_CJK_FALLBACK: CjkFallbackCache = std::sync::OnceLock::new();
 
 fn find_cjk_fallback(db: &fontdb::Database) -> Option<(fontdb::ID, Arc<Vec<u8>>, u32)> {
     let prioritized_variants = [
@@ -594,14 +631,20 @@ fn find_cjk_fallback(db: &fontdb::Database) -> Option<(fontdb::ID, Arc<Vec<u8>>,
 
 /// Tests run in one process against differently populated databases, so the
 /// process-wide cache is bypassed there and each lookup sees its own database. ~keep
-fn get_cjk_fallback_cached(db: &fontdb::Database) -> Option<(fontdb::ID, Arc<Vec<u8>>, u32)> {
+fn get_cjk_fallback_cached(db: &fontdb::Database, bundled_only: bool) -> Option<(fontdb::ID, Arc<Vec<u8>>, u32)> {
     #[cfg(test)]
     {
+        let _ = bundled_only;
         find_cjk_fallback(db)
     }
     #[cfg(not(test))]
     {
-        CJK_FALLBACK
+        let cache = if bundled_only {
+            &BUNDLED_CJK_FALLBACK
+        } else {
+            &CJK_FALLBACK
+        };
+        cache
             .get_or_init(|| find_cjk_fallback(db))
             .as_ref()
             .map(|(id, arc, idx)| (*id, Arc::clone(arc), *idx))
@@ -636,8 +679,20 @@ fn drop_tally_is_expected(gs: &GraphicsState, base_font: &str) -> bool {
     gs.render_mode == 3 || gs.render_mode == 7 || base_font.to_uppercase().contains("GLYPHLESS")
 }
 
+/// What one decoded char of a Type0 run advances the cursor by.
+#[derive(Debug, Clone, Copy, Default)]
+struct CharAdvance {
+    cid: u16,
+    width: f32,
+    w1y: f32,
+    codes: usize,
+    word_spaces: usize,
+}
+
 /// Rasterizer for PDF text operations.
 pub struct TextRasterizer {
+    /// Keeps this rasterizer's entries apart in the process-wide face caches.
+    bundled_only: bool,
     /// Font database for system font fallback, resolved through `load_fontdb`
     /// on the first lookup ([`Self::font_db`]).
     ///
@@ -697,7 +752,7 @@ impl GlyphPaint {
                     _ => tiny_skia::LineJoin::Miter,
                 },
                 miter_limit: gs.miter_limit,
-                dash: tiny_skia::StrokeDash::new(gs.dash_pattern.0.clone(), gs.dash_pattern.1),
+                dash: crate::rendering::stroke_dash(&gs.dash_pattern),
             };
             (paint, stroke)
         });
@@ -779,12 +834,24 @@ impl TextRasterizer {
         Self::with_fontdb_loader(system_fontdb)
     }
 
+    /// Create a rasterizer whose font lookups are limited to `source`.
+    pub(crate) fn for_source(source: FontSource) -> Self {
+        match source {
+            FontSource::SystemThenBundled => Self::new(),
+            FontSource::BundledOnly => Self {
+                bundled_only: true,
+                ..Self::with_fontdb_loader(bundled_fontdb)
+            },
+        }
+    }
+
     /// Construct with a caller-supplied font database. Bypasses the
     /// process-wide cache — useful for tests or callers that need to
     /// pre-populate the database with non-system fonts.
     #[allow(dead_code)]
     pub fn with_fontdb(fontdb: std::sync::Arc<fontdb::Database>) -> Self {
         Self {
+            bundled_only: false,
             fontdb: std::sync::OnceLock::from(fontdb),
             load_fontdb: system_fontdb,
             warned_fonts: Default::default(),
@@ -797,6 +864,7 @@ impl TextRasterizer {
     /// font lookup.
     fn with_fontdb_loader(load_fontdb: fn() -> std::sync::Arc<fontdb::Database>) -> Self {
         Self {
+            bundled_only: false,
             fontdb: std::sync::OnceLock::new(),
             load_fontdb,
             warned_fonts: Default::default(),
@@ -881,7 +949,7 @@ impl TextRasterizer {
         if !self.first_report_for(font_name, reason) {
             return;
         }
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             target: "xberg_native_pdf::fonts",
             operation = "render_glyph",
             error_code = "glyph_dropped",
@@ -892,7 +960,7 @@ impl TextRasterizer {
     }
 
     fn warn_font_not_found(_pdf_font_name: &str) {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             target: "xberg_native_pdf::fonts",
             operation = "resolve_font",
             error_code = "font_not_found",
@@ -901,7 +969,7 @@ impl TextRasterizer {
     }
 
     fn warn_invalid_embedded_font(_pdf_font_name: &str) {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             target: "xberg_native_pdf::fonts",
             operation = "parse_embedded_font",
             error_code = "invalid_font_data",
@@ -911,7 +979,7 @@ impl TextRasterizer {
 
     #[cfg(any(feature = "cjk-render-fallback", test))]
     fn warn_cjk_fallback_unavailable(_pdf_font_name: &str) {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             target: "xberg_native_pdf::fonts",
             operation = "load_cjk_fallback",
             error_code = "font_unavailable",
@@ -1132,7 +1200,7 @@ impl TextRasterizer {
                 ) {
                     Ok(advance) => return Ok(advance),
                     Err(error) => {
-                        tracing::warn!(
+                        crate::diagnostics::diag_warn!(
                             error_code = error.telemetry_code(),
                             error_offset = ?error.telemetry_offset(),
                             "direct CID/CFF rendering failed; falling back to system font"
@@ -1211,6 +1279,54 @@ impl TextRasterizer {
         }
         let result = crate::fonts::unicode_decode::decode_text_to_unicode(bytes, font, policy, Some(&mut undecodable));
         (result, undecodable)
+    }
+
+    /// The advance each decoded char carries, so that a run paints the same length
+    /// [`Self::measure_text_bytes`] reports: a code that decodes to several chars splits its width
+    /// between them, and a code that decodes to none adds its advance to the char before it. The
+    /// first value is the advance of the codes before the first decoded char. ~keep
+    fn type0_char_advances(
+        &self,
+        bytes: &[u8],
+        codes: &[(u32, usize)],
+        font: &crate::fonts::FontInfo,
+    ) -> (CharAdvance, Vec<CharAdvance>) {
+        let mut rest = bytes;
+        let mut advances = Vec::with_capacity(codes.len());
+        let mut leading = CharAdvance::default();
+        for &(value, length) in codes {
+            let (code, tail) = rest.split_at(length.min(rest.len()));
+            rest = tail;
+            let cid = font.code_to_cid(value);
+            let width = font.get_glyph_width(cid);
+            let w1y = font.get_vertical_metrics(cid).w1y;
+            let takes_word_space = usize::from((value, length) == (32, 1));
+            let chars = self.decode_text_to_unicode(code, Some(font)).0.chars().count();
+            if chars == 0 {
+                // The gap follows the char before it, so the next char starts where its code does. ~keep
+                let pending = advances.last_mut().unwrap_or(&mut leading);
+                pending.width += width;
+                pending.w1y += w1y;
+                pending.codes += 1;
+                pending.word_spaces += takes_word_space;
+                continue;
+            }
+            let share = 1.0 / chars as f32;
+            let first = advances.len();
+            advances.resize(
+                first + chars,
+                CharAdvance {
+                    cid,
+                    width: width * share,
+                    w1y: w1y * share,
+                    ..CharAdvance::default()
+                },
+            );
+            let last = &mut advances[first + chars - 1];
+            last.codes += 1;
+            last.word_spaces += takes_word_space;
+        }
+        (leading, advances)
     }
 
     /// Measure-only: compute the horizontal advance of a Tj text string
@@ -1488,7 +1604,8 @@ impl TextRasterizer {
         // 1. Resolve faces — prefer process-wide cache to avoid re-parsing font tables
         //    on every text segment.  Embedded fonts (font_id == None) are not cached
         //    because they are unique per-PDF and typically only rendered once. ~keep
-        let cached_arc: Option<Arc<CachedFace>> = font_id.and_then(|id| cached_face(id, Arc::clone(&font_data), index));
+        let cached_arc: Option<Arc<CachedFace>> =
+            font_id.and_then(|id| cached_face((self.bundled_only, id, index), Arc::clone(&font_data)));
 
         // `FontRef` and the outline/charmap views are cheap table-directory
         // parses, so they are built here in both branches rather than stored.
@@ -1564,7 +1681,7 @@ impl TextRasterizer {
             &mut buffer,
             harfrust::ShapeOptions::new(),
         ) {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 target: "xberg_native_pdf::fonts",
                 operation = "shape_text",
                 error_code = "shape_rejected",
@@ -1609,36 +1726,29 @@ impl TextRasterizer {
         let mut unicode_dropped = GlyphDropTally::default();
         let mut last_fallback_cluster: Option<usize> = None;
         let wmode = gs.text_wmode;
-        // Per ISO 32000-1:2008 §9.3.3, Tw applies only to the single-byte
-        // character code 32 — never to the byte value 32 inside a
-        // multi-byte code (e.g. CID 32 under Identity-H/V, always 2 bytes).
-        // `font_info` is constant for the whole call, so resolve this once. ~keep
-        let word_space_eligible = get_byte_mode(font_info) != ByteMode::TwoByte;
-
         // Pre-resolve CIDs for Type0 fonts. Must use the decode's own
-        // segmentation (`char_codes`, variable-width for UTF-8 CMaps) —
+        // segmentation (`char_codes_with_len`, variable-width for UTF-8 CMaps) —
         // `TextCharIter` would segment UTF-8 codes differently and every
         // `char_idx` lookup below would read the wrong CID/width.
         //
         // GH #1631: a Type0 font maps character codes to CIDs through a
         // CMap, and CIDs to width/glyph metrics through /W + /DW — two
-        // distinct steps. `char_codes` yields raw character codes; each one
+        // distinct steps. `char_codes_with_len` yields raw character codes; each one
         // must go through `code_to_cid` before it is a CID. Skipping that
         // step (using the raw code directly) is exactly the defect this
         // fixes: it is only coincidentally correct for Identity-H/V, where
         // CID == code by definition. ~keep
-        let cids: Vec<u16> = if let Some(info) = font_info {
-            if info.subtype == "Type0" {
-                char_codes(bytes, info)
-                    .into_iter()
-                    .map(|code| info.code_to_cid(code))
-                    .collect()
-            } else {
-                Vec::new()
-            }
+        let type0 = font_info.filter(|info| info.subtype == "Type0");
+        let codes: Vec<(u32, usize)> = type0.map_or_else(Vec::new, |info| char_codes_with_len(bytes, info));
+        let (leading, type0_advances) =
+            type0.map_or_else(Default::default, |info| self.type0_char_advances(bytes, &codes, info));
+        // Codes before the first decoded char move the cursor before that char is painted. ~keep
+        let lead_spacing = gs.char_space * leading.codes as f32 + gs.word_space * leading.word_spaces as f32;
+        if wmode == 0 {
+            x_cursor = leading.width * font_size / 1000.0 + lead_spacing;
         } else {
-            Vec::new()
-        };
+            y_cursor = leading.w1y * font_size / 1000.0 + lead_spacing;
+        }
 
         // Build mapping from Unicode byte offset → character index for correct CID lookup.
         // Rustybuzz clusters are byte offsets into the Unicode string, but we need
@@ -1684,20 +1794,34 @@ impl TextRasterizer {
             //    from the font's horizontal metrics table). ~keep
             let pdf_width = if let Some(font_info_ref) = font_info {
                 let mut sum = 0.0_f32;
-                for k in 0..cluster_chars {
-                    let idx = char_idx + k;
-                    let char_code = if font_info_ref.subtype == "Type0" {
-                        *cids.get(idx).unwrap_or(&0)
+                for idx in char_idx..char_idx + cluster_chars {
+                    sum += if font_info_ref.subtype == "Type0" {
+                        type0_advances
+                            .get(idx)
+                            .map_or_else(|| font_info_ref.get_glyph_width(0), |advance| advance.width)
                     } else {
-                        *bytes.get(idx).unwrap_or(&0) as u16
+                        font_info_ref.get_glyph_width(*bytes.get(idx).unwrap_or(&0) as u16)
                     };
-                    sum += font_info_ref.get_glyph_width(char_code);
                 }
                 sum
             } else {
                 pos[i].x_advance as f32 / units_per_em * 1000.0
             };
 
+            // Tc follows every code, and Tw only the single-byte code 32 whatever it decodes to
+            // (ISO 32000-1:2008 §9.3.3). Simple fonts have one byte per char. ~keep
+            let spacing: f32 = if type0.is_some() {
+                type0_advances
+                    .iter()
+                    .skip(char_idx)
+                    .take(cluster_chars)
+                    .map(|a| gs.char_space * a.codes as f32 + gs.word_space * a.word_spaces as f32)
+                    .sum()
+            } else if char_at_pos == ' ' {
+                gs.char_space + gs.word_space
+            } else {
+                gs.char_space
+            };
             let x_advance = pdf_width * font_size / 1000.0;
             let x_offset = pos[i].x_offset as f32 / units_per_em * font_size;
             let y_offset = pos[i].y_offset as f32 / units_per_em * font_size;
@@ -1726,13 +1850,14 @@ impl TextRasterizer {
                     let mut head_v_y = 0.0_f32;
                     for k in 0..cluster_chars {
                         let idx = char_idx + k;
+                        let advance = type0_advances.get(idx);
                         let cid = if font_info_ref.subtype == "Type0" {
-                            *cids.get(idx).unwrap_or(&0)
+                            advance.map_or(0, |a| a.cid)
                         } else {
                             *bytes.get(idx).unwrap_or(&0) as u16
                         };
                         let m = font_info_ref.get_vertical_metrics(cid);
-                        w1y_sum += m.w1y;
+                        w1y_sum += advance.map_or(m.w1y, |a| a.w1y);
                         if k == 0 {
                             head_v_x = m.v_x;
                             head_v_y = m.v_y;
@@ -1787,15 +1912,9 @@ impl TextRasterizer {
                 // writing axis (x in horizontal mode, y in vertical mode). ~keep
                 if char_at_pos.is_whitespace() {
                     if wmode == 0 {
-                        x_cursor += x_advance + gs.char_space;
-                        if char_at_pos == ' ' && word_space_eligible {
-                            x_cursor += gs.word_space;
-                        }
+                        x_cursor += x_advance + spacing;
                     } else {
-                        y_cursor += y_step + gs.char_space;
-                        if char_at_pos == ' ' && word_space_eligible {
-                            y_cursor += gs.word_space;
-                        }
+                        y_cursor += y_step + spacing;
                     }
                     continue;
                 }
@@ -1817,8 +1936,8 @@ impl TextRasterizer {
                 // Try to find character in fallback CJK fonts.
                 // get_cjk_fallback_cached() hits a process-wide OnceLock after the
                 // first call — no fontdb queries or font clones on subsequent glyphs. ~keep
-                if let Some((cjk_id, cjk_arc, cjk_index)) = get_cjk_fallback_cached(self.font_db()) {
-                    if let Some(cjk_cached) = cached_face(cjk_id, cjk_arc, cjk_index) {
+                if let Some((cjk_id, cjk_arc, cjk_index)) = get_cjk_fallback_cached(self.font_db(), self.bundled_only) {
+                    if let Some(cjk_cached) = cached_face((self.bundled_only, cjk_id, cjk_index), cjk_arc) {
                         let cjk_face = cjk_cached.outline_face();
                         if let Some(cjk_glyph_id) = cjk_face.glyph_index(char_at_pos) {
                             let mut cjk_pb = PathBuilder::new();
@@ -1880,16 +1999,10 @@ impl TextRasterizer {
             // x_advance / y_step already include w0*Tfs / w1y*Tfs. ~keep
             if wmode == 0 {
                 x_cursor += x_advance_override.unwrap_or(x_advance);
-                x_cursor += gs.char_space;
-                if char_at_pos == ' ' && word_space_eligible {
-                    x_cursor += gs.word_space;
-                }
+                x_cursor += spacing;
             } else {
                 y_cursor += y_step;
-                y_cursor += gs.char_space;
-                if char_at_pos == ' ' && word_space_eligible {
-                    y_cursor += gs.word_space;
-                }
+                y_cursor += spacing;
             }
         }
 
@@ -2667,7 +2780,7 @@ mod tests {
         let mut collecting = false;
 
         for line in source.lines() {
-            if line.contains("tracing::") {
+            if line.contains("tracing::") || line.contains("diagnostics::diag_") {
                 invocation.clear();
                 collecting = true;
             }
@@ -2860,6 +2973,10 @@ mod tests {
         assert!(covered, "bundled CJK fallback must cover representative CJK glyphs");
     }
 
+    fn face_ids(db: &fontdb::Database) -> Vec<fontdb::ID> {
+        db.faces().map(|face| face.id).collect()
+    }
+
     /// Faces resolved from one font file (every face of a `.ttc`) must share a
     /// single in-memory copy of the file, not one copy per face.
     #[test]
@@ -2868,9 +2985,9 @@ mod tests {
         let path = dir.path().join("shared.ttf");
         std::fs::write(&path, crate::fonts::bundled::DEJAVU_SANS).expect("write font");
         let mut db = fontdb::Database::new();
-        db.load_font_file(&path);
-        db.load_font_file(&path);
-        let ids = db.face_ids();
+        db.load_font_file(&path).expect("load font file");
+        db.load_font_file(&path).expect("load font file");
+        let ids = face_ids(&db);
         assert_eq!(ids.len(), 2);
         let (first, _) = cached_font_bytes(ids[0], &db).expect("first face bytes");
         let (second, _) = cached_font_bytes(ids[1], &db).expect("second face bytes");
@@ -2917,11 +3034,11 @@ mod tests {
         let evicted_data = Arc::new(crate::fonts::bundled::DEJAVU_SANS.to_vec());
         let kept_data = Arc::new(crate::fonts::bundled::DEJAVU_SANS.to_vec());
         let mut db = fontdb::Database::new();
-        db.load_font_shared(Arc::clone(&evicted_data));
-        db.load_font_shared(Arc::clone(&kept_data));
-        let (evicted_id, kept_id) = (db.face_ids()[0], db.face_ids()[1]);
-        cached_face(evicted_id, Arc::clone(&evicted_data), 0).expect("face");
-        cached_face(kept_id, Arc::clone(&kept_data), 0).expect("face");
+        db.load_font_data(evicted_data.to_vec());
+        db.load_font_data(kept_data.to_vec());
+        let (evicted_id, kept_id) = (face_ids(&db)[0], face_ids(&db)[1]);
+        cached_face((false, evicted_id, 0), Arc::clone(&evicted_data)).expect("face");
+        cached_face((false, kept_id, 0), Arc::clone(&kept_data)).expect("face");
         drop_faces_over(&[Arc::clone(&evicted_data)]);
         let guard = FACE_CACHE.get().expect("face cache").lock().unwrap();
         assert!(guard.values().all(|face| !Arc::ptr_eq(&face.data, &evicted_data)));
@@ -2933,15 +3050,15 @@ mod tests {
         assert_eq!(cache.total_bytes, 0);
     }
 
-    /// Embedded sources already own their bytes, so the cache hands back the
-    /// database's own allocation instead of copying it.
+    /// The system database holds the bundled CJK face in memory, so a lookup
+    /// hands back that allocation instead of copying it.
+    #[cfg(feature = "cjk-render-fallback")]
     #[test]
-    fn embedded_face_bytes_are_shared_not_copied() {
-        let bytes = Arc::new(crate::fonts::bundled::DEJAVU_SANS.to_vec());
+    fn bundled_cjk_face_bytes_are_shared_not_copied() {
         let mut db = fontdb::Database::new();
-        db.load_font_shared(Arc::clone(&bytes));
-        let (got, _) = cached_font_bytes(db.face_ids()[0], &db).expect("face bytes");
-        assert!(Arc::ptr_eq(&bytes, &got));
+        db.load_font_source(fontdb::Source::Binary(bundled_cjk_bytes()));
+        let (got, _) = cached_font_bytes(face_ids(&db)[0], &db).expect("face bytes");
+        assert!(Arc::ptr_eq(&bundled_cjk_bytes(), &got));
     }
 
     /// The process-wide system font database must always expose a CJK-capable
@@ -3127,6 +3244,169 @@ mod tests {
             (95, 667.0),
         ]));
         font
+    }
+
+    /// Tw follows the source code, not the decoded space: a two-byte legacy code that maps to
+    /// U+0020 takes none (ISO 32000-1 §9.3.3).
+    #[test]
+    fn shaped_text_applies_word_spacing_only_to_the_single_byte_code_32() {
+        let mut font = make_vertical_test_font();
+        font.encoding = Encoding::Standard("GBK-EUC-H".to_string());
+        font.wmode = 0;
+        let rasterizer = TextRasterizer::with_fontdb(Arc::new(fontdb::Database::new()));
+        let gs = GraphicsState {
+            font_size: 24.0,
+            word_space: 10.0,
+            ..Default::default()
+        };
+        for (bytes, expected) in [(&[0x20_u8][..], 34.0_f32), (&[0xA1, 0xA1][..], 24.0)] {
+            let mut pixmap = Pixmap::new(96, 96).unwrap();
+            let mut target = GlyphTarget::Paint {
+                pixmap: &mut pixmap,
+                paint: &GlyphPaint::new(&gs, None),
+                clip: None,
+            };
+            let advance = rasterizer
+                .render_unicode_text(
+                    &mut target,
+                    " ",
+                    bytes,
+                    Some(&font),
+                    None,
+                    Arc::new(crate::fonts::bundled::DEJAVU_SANS.to_vec()),
+                    0,
+                    Transform::identity(),
+                    &gs,
+                    "synthetic",
+                    false,
+                    false,
+                )
+                .unwrap();
+            assert!((advance - expected).abs() < 0.01, "{bytes:02X?}: {advance}");
+        }
+    }
+
+    /// A ToUnicode mapping of one code to two chars must not shift the space behind it onto
+    /// another source code.
+    #[test]
+    fn shaped_text_keeps_word_spacing_after_a_one_to_many_mapping() {
+        let mut font = make_vertical_test_font();
+        font.encoding = Encoding::Standard("90ms-RKSJ-H".to_string());
+        font.wmode = 0;
+        font.to_unicode = Some(crate::fonts::cmap::LazyCMap::new(
+            b"1 begincodespacerange <00> <FF> endcodespacerange 2 beginbfchar <41> <00410042> <20> <0020> endbfchar"
+                .to_vec(),
+        ));
+        let rasterizer = TextRasterizer::with_fontdb(Arc::new(fontdb::Database::new()));
+        let gs = GraphicsState {
+            font_size: 24.0,
+            word_space: 10.0,
+            ..Default::default()
+        };
+        let mut pixmap = Pixmap::new(96, 96).unwrap();
+        let mut target = GlyphTarget::Paint {
+            pixmap: &mut pixmap,
+            paint: &GlyphPaint::new(&gs, None),
+            clip: None,
+        };
+        let advance = rasterizer
+            .render_unicode_text(
+                &mut target,
+                "AB ",
+                &[0x41, 0x20],
+                Some(&font),
+                None,
+                Arc::new(crate::fonts::bundled::DEJAVU_SANS.to_vec()),
+                0,
+                Transform::identity(),
+                &gs,
+                "synthetic",
+                false,
+                false,
+            )
+            .unwrap();
+        assert!((advance - 58.0).abs() < 0.01, "{advance}");
+    }
+
+    /// ISO 32000-1 9.3.3 applies Tw once per code 32, even when ToUnicode expands it to two spaces.
+    #[test]
+    fn shaped_text_applies_word_spacing_once_per_expanded_code_32() {
+        let mut font = make_vertical_test_font();
+        font.encoding = Encoding::Standard("90ms-RKSJ-H".to_string());
+        font.wmode = 0;
+        font.to_unicode = Some(crate::fonts::cmap::LazyCMap::new(
+            b"1 begincodespacerange <00> <FF> endcodespacerange 2 beginbfchar <41> <0041> <20> <00200020> endbfchar"
+                .to_vec(),
+        ));
+        let rasterizer = TextRasterizer::with_fontdb(Arc::new(fontdb::Database::new()));
+        let gs = GraphicsState {
+            font_size: 24.0,
+            word_space: 10.0,
+            ..Default::default()
+        };
+        let mut pixmap = Pixmap::new(96, 96).unwrap();
+        let mut target = GlyphTarget::Paint {
+            pixmap: &mut pixmap,
+            paint: &GlyphPaint::new(&gs, None),
+            clip: None,
+        };
+        let advance = rasterizer
+            .render_unicode_text(
+                &mut target,
+                "A  ",
+                &[0x41, 0x20],
+                Some(&font),
+                None,
+                Arc::new(crate::fonts::bundled::DEJAVU_SANS.to_vec()),
+                0,
+                Transform::identity(),
+                &gs,
+                "synthetic",
+                false,
+                false,
+            )
+            .unwrap();
+        assert!((advance - 58.0).abs() < 0.01, "{advance}");
+    }
+
+    /// Tw follows the single-byte code 32 even when ToUnicode maps it to a non-space.
+    #[test]
+    fn shaped_text_applies_word_spacing_to_a_code_32_that_decodes_to_a_letter() {
+        let mut font = make_vertical_test_font();
+        font.encoding = Encoding::Standard("90ms-RKSJ-H".to_string());
+        font.wmode = 0;
+        font.to_unicode = Some(crate::fonts::cmap::LazyCMap::new(
+            b"1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <20> <0041> endbfchar".to_vec(),
+        ));
+        let rasterizer = TextRasterizer::with_fontdb(Arc::new(fontdb::Database::new()));
+        let gs = GraphicsState {
+            font_size: 24.0,
+            word_space: 10.0,
+            ..Default::default()
+        };
+        let mut pixmap = Pixmap::new(96, 96).unwrap();
+        let mut target = GlyphTarget::Paint {
+            pixmap: &mut pixmap,
+            paint: &GlyphPaint::new(&gs, None),
+            clip: None,
+        };
+        let advance = rasterizer
+            .render_unicode_text(
+                &mut target,
+                "A",
+                &[0x20],
+                Some(&font),
+                None,
+                Arc::new(crate::fonts::bundled::DEJAVU_SANS.to_vec()),
+                0,
+                Transform::identity(),
+                &gs,
+                "synthetic",
+                false,
+                false,
+            )
+            .unwrap();
+        assert!((advance - 34.0).abs() < 0.01, "{advance}");
     }
 
     /// GH #1631 regression: the reported document's `UniCNS-UCS2-H` Type0

@@ -38,9 +38,9 @@ const MAX_REPEATS_PER_TEXT: usize = 64;
 /// right copy's and written before it. The offset must place the copies beside each other across
 /// a share of the content width, and in stream order the spans between the first left text and
 /// the last right text change side exactly once, so a stream that alternates between the halves
-/// row by row is left to the geometric order. Untyped pagination tags (`Pagination(Other)`) are
-/// ignored: a producer tags some header cells and not others, and the decision must not depend on
-/// which. Typed pagination, layout and other artifacts take no part in the analysis.
+/// row by row is left to the geometric order. Untyped pagination tags (`Pagination(Other)`) and
+/// layout tags are ignored: a producer tags some header cells and not others, and the decision must
+/// not depend on which. Layout decoration, typed pagination and other artifacts take no part.
 pub(super) fn order_by_repeated_halves(spans: &mut [TextSpan]) -> bool {
     let inked: Vec<&TextSpan> = spans.iter().filter(|span| is_inked_span(span)).collect();
     let distinct: HashSet<usize> = inked.iter().map(|span| span.sequence).collect();
@@ -141,14 +141,14 @@ fn side_changes(inked: &[&TextSpan], window: std::ops::RangeInclusive<usize>, gu
     sides.windows(2).filter(|pair| pair[0].1 != pair[1].1).count()
 }
 
-/// A span the page's text analysis may read: upright, finite and untagged, or tagged only as
-/// untyped pagination, which names no region (`resolve_untyped_pagination` places it by position).
+/// A span the page's text analysis may read: upright, finite and untagged, or tagged as untyped
+/// pagination or layout. Neither tag names a region, so the position of the span types it later. ~keep
 fn is_inked_span(span: &TextSpan) -> bool {
-    let untyped = matches!(
+    let typed_by_place = matches!(
         span.artifact_type,
-        Some(ArtifactType::Pagination(PaginationSubtype::Other))
+        Some(ArtifactType::Pagination(PaginationSubtype::Other) | ArtifactType::Layout)
     );
-    (span.artifact_type.is_none() || untyped) && is_flow_geometry(span)
+    (span.artifact_type.is_none() || typed_by_place) && !span.is_layout_decoration() && is_flow_geometry(span)
 }
 
 #[cfg(test)]
@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn two_copies_written_in_turn_read_in_stream_order_with_or_without_pagination_tags() {
-        for artifact_type in [None, untyped_pagination()] {
+        for artifact_type in [None, untyped_pagination(), Some(ArtifactType::Layout)] {
             let reading_order = two_copies(artifact_type.clone());
             let expected: Vec<String> = reading_order.iter().map(|span| span.text.clone()).collect();
             let mut spans = rows(written(reading_order));
@@ -245,6 +245,23 @@ mod tests {
 
             assert_eq!(texts(&spans), expected, "tag {artifact_type:?}");
         }
+    }
+
+    #[test]
+    fn layout_decoration_does_not_move_the_edges_of_the_content() {
+        let mut reading_order = two_copies(None);
+        let expected: Vec<String> = reading_order.iter().map(|span| span.text.clone()).collect();
+        // A leader far outside the table would widen the content until the copies no longer fit it. ~keep
+        reading_order.push(TextSpan {
+            artifact_type: Some(ArtifactType::Layout),
+            ..span("..........", 1200.0, 300.0, 60.0, 8.0)
+        });
+        let mut spans = rows(written(reading_order));
+
+        assert!(order_by_stream_columns(&mut spans));
+
+        let read: Vec<&str> = texts(&spans).into_iter().filter(|text| *text != "..........").collect();
+        assert_eq!(read, expected);
     }
 
     #[test]

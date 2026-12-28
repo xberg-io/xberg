@@ -73,10 +73,125 @@ fn stream_end(input: &[u8]) -> Option<&[u8]> {
     keyword_boundary(tail).then_some(tail)
 }
 
+/// The next `N G obj` header at or after `pos` that opens a line: the object number, where the
+/// header starts and where its `obj` keyword ends.
+fn next_object_header(content: &[u8], mut pos: usize) -> Option<(u32, usize, usize)> {
+    while pos < content.len() {
+        let valid_start = pos == 0 || content[pos - 1] == b'\n' || content[pos - 1] == b'\r';
+        if !valid_start || !content[pos].is_ascii_digit() {
+            pos += 1;
+            continue;
+        }
+
+        let start = pos;
+        while pos < content.len() && content[pos].is_ascii_digit() {
+            pos += 1;
+        }
+        if pos >= content.len() || content[pos] != b' ' {
+            continue;
+        }
+        let obj_num_str = std::str::from_utf8(&content[start..pos]).unwrap_or("");
+        let obj_num: u32 = match obj_num_str.parse() {
+            Ok(n) => n,
+            Err(_) => continue,
+        };
+
+        pos += 1;
+        while pos < content.len() && content[pos].is_ascii_digit() {
+            pos += 1;
+        }
+        if pos >= content.len() || content[pos] != b' ' {
+            continue;
+        }
+        pos += 1;
+
+        if pos + 3 <= content.len() && &content[pos..pos + 3] == b"obj" {
+            let after_obj = pos + 3;
+            let valid_end = after_obj >= content.len() || {
+                let c = content[after_obj];
+                c == b'\n' || c == b'\r' || c == b' ' || c == b'\t' || c == b'<'
+            };
+            if valid_end {
+                return Some((obj_num, start, after_obj));
+            }
+        }
+        // Reset pos to just after the start to avoid infinite loop ~keep
+        pos = start + 1;
+    }
+    None
+}
+
+/// The generation a header found by [`next_object_header`] names.
+fn header_generation(header: &[u8]) -> Option<u16> {
+    std::str::from_utf8(header).ok()?.split(' ').nth(1)?.parse().ok()
+}
+
+/// The value of an object whose whole body, `input` onwards, is one non-negative integer.
+fn integer_object_value(input: &[u8]) -> Option<usize> {
+    use crate::lexer::{Token, token};
+
+    let input = input.trim_ascii_start();
+    // Anything else is left unread: a string opened here could run to the end of the file. ~keep
+    if !input.first().is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
+    let (input, Token::Integer(value)) = token(input).ok()? else {
+        return None;
+    };
+    // Matched as bytes, so that no further token of any length is read. ~keep
+    if !input.trim_ascii_start().starts_with(b"endobj") {
+        return None;
+    }
+    usize::try_from(value).ok()
+}
+
+/// The first and last integer each object number is defined as, for resolving an indirect /Length.
+fn integer_objects(content: &[u8]) -> HashMap<u32, [usize; 2]> {
+    let mut integers = HashMap::new();
+    let mut pos = 0;
+    while let Some((obj_num, _, after_obj)) = next_object_header(content, pos) {
+        pos = after_obj;
+        if let Some(value) = integer_object_value(&content[after_obj..]) {
+            integers
+                .entry(obj_num)
+                .and_modify(|values: &mut [usize; 2]| values[1] = value)
+                .or_insert([value; 2]);
+        }
+    }
+    integers
+}
+
+/// Where the payload ends of the stream whose dictionary opens `input`, the text after an object
+/// header, when it declares a /Length, direct or one of those `lengths_of` gives, that lands on
+/// `endstream`.
+fn scanned_payload_end(input: &[u8], lengths_of: impl FnOnce(ObjectRef) -> Option<[usize; 2]>) -> Option<usize> {
+    // Stream dictionaries are short; the bound keeps a scan over broken ones linear. ~keep
+    const MAX_DICTIONARY_BYTES: usize = 4096;
+    let window = &input[..input.len().min(MAX_DICTIONARY_BYTES)];
+    let (payload, dict) = crate::parser::parse_stream_header(window)?;
+    let payload_start = window.len() - payload.len();
+    let lengths = match dict.get("Length")? {
+        Object::Reference(reference) => lengths_of(*reference)?,
+        _ => [stream_length(&dict)?; 2],
+    };
+    let length = lengths
+        .into_iter()
+        .rev()
+        .find(|&length| crate::parser::declared_stream_end_at(&input[payload_start..], length))?;
+    payload_start.checked_add(length)
+}
+
 /// Where the payload ends of the stream whose `stream` keyword closes `line`, a line ending at
-/// `line_end`, when the dictionary at `object_start` declares a direct /Length that lands on
-/// `endstream`. `None` for any other shape, which leaves the object to the line scan.
-fn declared_stream_payload_end(source: &[u8], object_start: usize, line: &[u8], line_end: usize) -> Option<usize> {
+/// `line_end`, when the dictionary at `object_start` declares a /Length, direct or resolved by
+/// `length_of`, that lands on `endstream`. `None` for any other shape, which leaves the object to
+/// the line scan.
+fn declared_stream_payload_end(
+    source: &[u8],
+    object_start: usize,
+    line: &[u8],
+    line_end: usize,
+    length_of: crate::parser::LengthOf<'_>,
+) -> Option<usize> {
     let keyword_line = line.trim_ascii_end();
     if !keyword_line.ends_with(b"stream") || keyword_line.ends_with(b"endstream") {
         return None;
@@ -86,7 +201,10 @@ fn declared_stream_payload_end(source: &[u8], object_start: usize, line: &[u8], 
     if payload_start != line_end {
         return None;
     }
-    let length = stream_length(&dict)?;
+    let length = match dict.get("Length")? {
+        Object::Reference(reference) => length_of(*reference)?,
+        _ => stream_length(&dict)?,
+    };
     let payload_end = payload_start.checked_add(length)?;
     (payload_end <= source.len() && crate::parser::declared_stream_end_at(payload, length)).then_some(payload_end)
 }
@@ -261,9 +379,10 @@ impl PdfDocument {
         {
             return None;
         }
-        // The ordinary loader reads whole lines through the first endobj marker. ~keep
+        // The ordinary loader reads whole lines through the endobj marker that ends the object. ~keep
         let body = &input[header_end + 1..];
-        let marker = find_substring(body, b"endobj")?;
+        let mut scanner = crate::parser::EndobjScanner::default();
+        let marker = scanner.scan(body, 0).or(scanner.skipped)?;
         let last_line = body[marker..].iter().position(|&byte| byte == b'\n')?;
         let extent = header_end + marker + last_line + 2;
         Some((offset, extent * PROOF_OBJECT_PARSE_FACTOR))
@@ -474,7 +593,7 @@ impl PdfDocument {
         depth: u32,
     ) -> Result<()> {
         if depth >= MAX_PAGE_TREE_DEPTH {
-            tracing::warn!(target: LOG_TARGET,
+            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                 object_id = node_ref.id,
                 max_depth = MAX_PAGE_TREE_DEPTH,
                 "page tree depth limit exceeded while collecting page references"
@@ -497,7 +616,7 @@ impl PdfDocument {
                 out.push(node_ref);
                 return Ok(());
             }
-            Some("Pages") => match dict.get("Kids").and_then(|k| k.as_array()) {
+            Some("Pages") => match self.unwalked_page_kids(dict, visited) {
                 Some(k) => k,
                 None => return Ok(()),
             },
@@ -510,14 +629,14 @@ impl PdfDocument {
         // brings this walker in line with the other four page-tree walkers, which all
         // skip a bad branch instead of failing the whole traversal. ~keep
         let first_leaf = out.len();
-        for kid in kids {
+        for kid in kids.iter() {
             if self.page_limit.is_some_and(|count| out.len() >= count) {
                 break;
             }
             if let Some(kid_ref) = kid.as_reference()
                 && let Err(error) = self.collect_page_refs(kid_ref, out, visited, generation, depth + 1)
             {
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     error_code = error.telemetry_code(),
                     error_offset = ?error.telemetry_offset(),
                     "error collecting page ref from tree; skipping branch"
@@ -540,62 +659,50 @@ impl PdfDocument {
         Some(&bytes[..len.min(bytes.len())])
     }
 
-    /// The offset of the first `N G obj` header for every object number in the file body.
+    /// The offset of the last `N G obj` header for every object number in the file body: a later
+    /// revision of an object is written after the one it replaces.
     fn scan_object_offsets(&self) -> HashMap<u32, u64> {
+        let mut offsets = HashMap::new();
+        self.visit_object_headers(|obj_num, start, _| {
+            offsets.insert(obj_num, start as u64);
+        });
+        offsets
+    }
+
+    /// The offset of the last header that names both the number and the generation of `obj_ref`.
+    fn scanned_generation_offset(&self, obj_ref: ObjectRef) -> Option<u64> {
+        let offsets = self.scanned_generation_offsets.get_or_init(|| {
+            let mut offsets = HashMap::new();
+            self.visit_object_headers(|obj_num, start, after_obj| {
+                if let Some(generation) = header_generation(&self.source_bytes[start..after_obj]) {
+                    offsets.insert(ObjectRef::new(obj_num, generation), start as u64);
+                }
+            });
+            offsets
+        });
+        offsets.get(&obj_ref).copied()
+    }
+
+    /// Calls `visit` for every `N G obj` header of the file body, in file order, with the object
+    /// number, where the header starts and where its `obj` keyword ends.
+    fn visit_object_headers(&self, mut visit: impl FnMut(u32, usize, usize)) {
         let content: &[u8] = &self.source_bytes;
 
-        let mut offsets = HashMap::new();
+        // Read once, and only for a file with an indirect stream length. ~keep
+        let mut integers = None;
 
         let mut pos = 0;
-        while pos < content.len() {
-            let valid_start = pos == 0 || content[pos - 1] == b'\n' || content[pos - 1] == b'\r';
-            if !valid_start || !content[pos].is_ascii_digit() {
-                pos += 1;
-                continue;
-            }
-
-            let start = pos;
-            while pos < content.len() && content[pos].is_ascii_digit() {
-                pos += 1;
-            }
-            if pos >= content.len() || content[pos] != b' ' {
-                continue;
-            }
-            let obj_num_str = std::str::from_utf8(&content[start..pos]).unwrap_or("");
-            let obj_num: u32 = match obj_num_str.parse() {
-                Ok(n) => n,
-                Err(_) => continue,
-            };
-
-            pos += 1;
-
-            let gen_start = pos;
-            while pos < content.len() && content[pos].is_ascii_digit() {
-                pos += 1;
-            }
-            if pos >= content.len() || content[pos] != b' ' {
-                continue;
-            }
-            let _gen_str = std::str::from_utf8(&content[gen_start..pos]).unwrap_or("");
-
-            pos += 1;
-
-            if pos + 3 <= content.len() && &content[pos..pos + 3] == b"obj" {
-                let after_obj = pos + 3;
-                let valid_end = after_obj >= content.len() || {
-                    let c = content[after_obj];
-                    c == b'\n' || c == b'\r' || c == b' ' || c == b'\t' || c == b'<'
-                };
-                if valid_end {
-                    offsets.entry(obj_num).or_insert(start as u64);
-                    pos = after_obj;
-                    continue;
-                }
-            }
-            // Reset pos to just after the start to avoid infinite loop ~keep
-            pos = start + 1;
+        while let Some((obj_num, start, after_obj)) = next_object_header(content, pos) {
+            visit(obj_num, start, after_obj);
+            let payload_end = scanned_payload_end(&content[after_obj..], |length| {
+                integers
+                    .get_or_insert_with(|| integer_objects(content))
+                    .get(&length.id)
+                    .copied()
+            });
+            // A header inside a stream payload does not define an object of this file. ~keep
+            pos = after_obj + payload_end.unwrap_or(0);
         }
-        offsets
     }
 
     /// The highest object number with a header in the file body, found by scanning when the xref
@@ -710,6 +817,9 @@ impl PdfDocument {
                 return;
             }
         }
+        let Some(_sweeping) = SweepGuard::enter() else {
+            return;
+        };
 
         tracing::debug!(target: LOG_TARGET, "Sweeping object streams to recover xref-flagged-free objects");
 
@@ -725,9 +835,12 @@ impl PdfDocument {
         // Only flip `objstm_recovery_done` after we finish the scan+parse
         // pass, so a later retry can still attempt recovery. ~keep
         let candidates = find_objstm_candidates(&self.source_bytes);
+        let generation = self.authentication_generation();
 
         let mut objstms_found = 0usize;
         let mut recovered = 0usize;
+        // What this sweep published, which a later object stream may replace. ~keep
+        let mut swept: HashSet<u32> = HashSet::new();
         for (stream_obj_num, offset) in &candidates {
             let stream_ref = ObjectRef::new(*stream_obj_num, 0);
             let stream_obj = match self.load_uncompressed_object(stream_ref, *offset) {
@@ -745,13 +858,19 @@ impl PdfDocument {
             }
             objstms_found += 1;
 
+            // A malformed stream must not load its parameter objects: that can inflate further streams. ~keep
+            let direct_parms = crate::objstm::object_stream_layout(&stream_obj)
+                .ok()
+                .and_then(|_| self.resolve_lzw_decode_parms(&stream_obj));
+            let stream_obj: &Object = direct_parms.as_ref().unwrap_or(&stream_obj);
+
             // Parse the stream body. ISO 32000-2:2020 §7.6.3 says ObjStm
             // shall NOT be individually encrypted, so skip decryption here
             // — mirrors the default branch in `load_compressed_object`. ~keep
-            let outcome = match parse_object_stream_in_budget(&stream_obj, None, 0, 0, &self.objstm_inflate_budget) {
+            let outcome = match parse_object_stream_in_budget(stream_obj, None, 0, 0, &self.objstm_inflate_budget) {
                 Ok(outcome) => outcome,
                 Err(error) => {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         target: crate::LOG_TARGET_ROOT,
                         operation = "recover_object_stream",
                         stream_object_id = stream_obj_num,
@@ -768,22 +887,39 @@ impl PdfDocument {
                 .lock_or_recover()
                 .insert(ObjectRef::new(*stream_obj_num, 0), Arc::clone(&objects_map));
 
+            // A header for the object after this stream is a later revision than the member. ~keep
+            let superseded: HashSet<u32> = objects_map
+                .iter()
+                .map(|(obj_num, _)| *obj_num)
+                .filter(|&obj_num| {
+                    self.scan_for_object(ObjectRef::new(obj_num, 0))
+                        .is_ok_and(|header| header > *offset)
+                })
+                .collect();
+
             let mut cache = self.object_cache.lock_or_recover();
+            if self.authentication_generation() != generation {
+                // `authenticate` ran: leave the sweep unfinished so a later read repeats it. ~keep
+                return;
+            }
             let mut published = false;
             for (obj_num, object) in objects_map.iter() {
+                if superseded.contains(obj_num) {
+                    continue;
+                }
                 let cache_ref = ObjectRef::new(*obj_num, 0);
                 // Only overwrite entries we'd otherwise have resolved to
-                // Null (the free-entry short-circuit caches Null). Never
-                // clobber a real object loaded through the normal path. ~keep
-                match cache.get(&cache_ref) {
-                    Some(Object::Null) | None => {
-                        cache.insert_shared(cache_ref, Arc::clone(object));
-                        published |= cache
-                            .get(&cache_ref)
-                            .is_some_and(|value| !matches!(value, Object::Null));
-                        recovered += 1;
-                    }
-                    _ => {}
+                // Null (the free-entry short-circuit caches Null), and members
+                // of earlier streams. Never clobber a real object loaded
+                // through the normal path. ~keep
+                let replaceable = swept.contains(obj_num) || matches!(cache.get(&cache_ref), Some(Object::Null) | None);
+                if replaceable {
+                    swept.insert(*obj_num);
+                    cache.insert_shared(cache_ref, Arc::clone(object));
+                    published |= cache
+                        .get(&cache_ref)
+                        .is_some_and(|value| !matches!(value, Object::Null));
+                    recovered += 1;
                 }
             }
             if published {
@@ -923,7 +1059,7 @@ impl PdfDocument {
         {
             let depth = RECURSION_DEPTH.with(|d| *d.borrow());
             if depth >= MAX_RECURSION_DEPTH {
-                tracing::error!(target: LOG_TARGET,
+                crate::diagnostics::diag_error!(target: LOG_TARGET,
                     "Recursion depth limit exceeded ({}) while loading object {} gen {}",
                     MAX_RECURSION_DEPTH,
                     obj_ref.id,
@@ -936,7 +1072,7 @@ impl PdfDocument {
         // Check for circular references (per-thread stack; concurrent threads
         // resolving the same object do NOT appear as a false cycle) ~keep
         if RESOLVING_STACK.with(|s| s.borrow().contains(&obj_ref)) {
-            tracing::error!(target: LOG_TARGET,
+            crate::diagnostics::diag_error!(target: LOG_TARGET,
                 "Circular reference detected for object {} gen {} (depth: {})",
                 obj_ref.id,
                 obj_ref.generation,
@@ -951,6 +1087,7 @@ impl PdfDocument {
             return Ok(LoadedObject::Cached(cached));
         }
 
+        let generation = self.authentication_generation();
         let entry = match self.xref.get(obj_ref.id) {
             Some(entry) => entry,
             None => {
@@ -1023,7 +1160,7 @@ impl PdfDocument {
                                  be missing as a result",
                                 obj_ref.id, obj_ref.generation
                             );
-                            tracing::warn!(target: LOG_TARGET, "{}", msg);
+                            crate::diagnostics::diag_warn!(target: LOG_TARGET, "{}", msg);
                             self.push_structured_warning(crate::extractors::warnings::Warning {
                                 category: crate::extractors::warnings::WarningCategory::XrefRecovery,
                                 page: None,
@@ -1031,7 +1168,7 @@ impl PdfDocument {
                                 spec_section: Some("7.3.10"),
                             });
                         }
-                        self.object_cache.lock_or_recover().insert(obj_ref, Object::Null);
+                        self.publish_object(generation, obj_ref, Arc::new(Object::Null));
                         return Ok(LoadedObject::Owned(Object::Null));
                     }
                 }
@@ -1067,7 +1204,7 @@ impl PdfDocument {
             // single O(filesize) pass no matter how many free-marked
             // objects we probe. ~keep
             if let Ok(scanned_offset) = self.scan_for_unresolved_object(obj_ref) {
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     "Object {} marked free in xref but found in file scan at offset {}; recovering",
                     obj_ref.id,
                     scanned_offset
@@ -1087,17 +1224,17 @@ impl PdfDocument {
             if let Some(obj) = recovered
                 && !matches!(*obj, Object::Null)
             {
-                tracing::warn!(target: LOG_TARGET, "Object {} recovered from object-stream sweep", obj_ref.id);
+                crate::diagnostics::diag_warn!(target: LOG_TARGET, "Object {} recovered from object-stream sweep", obj_ref.id);
                 return Ok(LoadedObject::Cached(obj));
             }
 
             // PDF Spec §7.3.10: free object treated as null ~keep
-            tracing::warn!(target: LOG_TARGET,
+            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                 "Free object {} gen {}, treating as Null per §7.3.10",
                 obj_ref.id,
                 obj_ref.generation
             );
-            self.object_cache.lock_or_recover().insert(obj_ref, Object::Null);
+            self.publish_object(generation, obj_ref, Arc::new(Object::Null));
             return Ok(LoadedObject::Owned(Object::Null));
         }
 
@@ -1124,11 +1261,11 @@ impl PdfDocument {
             XRefEntryType::Free => {
                 // Free object - shouldn't happen since we check in_use above
                 // PDF Spec §7.3.10: treat as null ~keep
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     "Object {} has type Free despite in_use=true, treating as Null",
                     obj_ref.id
                 );
-                self.object_cache.lock_or_recover().insert(obj_ref, Object::Null);
+                self.publish_object(generation, obj_ref, Arc::new(Object::Null));
                 Ok(LoadedObject::Owned(Object::Null))
             }
         }
@@ -1170,7 +1307,7 @@ impl PdfDocument {
             Object::Reference(obj_ref) => match self.load_object(*obj_ref) {
                 Ok(resolved) => self.resolve_references(&resolved, max_depth - 1),
                 Err(error) => {
-                    tracing::warn!(target: LOG_TARGET,
+                    crate::diagnostics::diag_warn!(target: LOG_TARGET,
                         operation = "resolve_reference",
                         object_id = obj_ref.id,
                         generation = obj_ref.generation,
@@ -1214,7 +1351,7 @@ impl PdfDocument {
             match self.load_object(obj_ref) {
                 Ok(resolved) => resolved,
                 Err(error) => {
-                    tracing::warn!(target: LOG_TARGET,
+                    crate::diagnostics::diag_warn!(target: LOG_TARGET,
                         operation = "resolve_indirect_reference",
                         object_id = obj_ref.id,
                         generation = obj_ref.generation,
@@ -1292,9 +1429,8 @@ impl PdfDocument {
     }
 
     /// Recursively decrypt every `Object::String` inside `obj` using the
-    /// per-object key derived from `obj_num`/`gen_num`. Streams are left
-    /// untouched — they are decrypted lazily at read time through
-    /// `decode_stream_with_encryption`. The `/Encrypt` dictionary itself
+    /// per-object key derived from `obj_num`/`gen_num`. Stream data is left
+    /// to [`Self::decrypt_loaded_stream`]. The `/Encrypt` dictionary itself
     /// must never be passed to this function; its strings are key material,
     /// not ciphertext.
     ///
@@ -1312,7 +1448,7 @@ impl PdfDocument {
         let mut failed = 0usize;
         Self::decrypt_strings_in_object_inner(handler, obj, obj_num, gen_num, &mut failed);
         if failed > 0 {
-            tracing::warn!(target: LOG_TARGET,
+            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                 object_id = obj_num,
                 generation = gen_num,
                 count = failed,
@@ -1407,8 +1543,24 @@ impl PdfDocument {
                 .read_until(b'\n', &mut header_bytes)?;
 
             if bytes_read == 0 {
+                // The offset is at or past the end of the file, so look for the header itself. ~keep
+                if !already_corrected
+                    && let Ok(scan_offset) = self.scan_for_object(obj_ref)
+                    && scan_offset != offset
+                {
+                    crate::diagnostics::diag_warn!(target: LOG_TARGET,
+                        operation = "load_uncompressed_object",
+                        error_code = "xref_offset_past_end",
+                        error_offset = offset,
+                        recovered_offset = scan_offset,
+                        object_id = obj_ref.id,
+                        generation = obj_ref.generation,
+                        "retrying PDF object load at scan-reported offset"
+                    );
+                    return self.read_uncompressed_object(obj_ref, scan_offset, true, cache);
+                }
                 let msg = format!("Unexpected EOF while reading object {} header", obj_ref.id);
-                tracing::warn!(target: LOG_TARGET, "{}", msg);
+                crate::diagnostics::diag_warn!(target: LOG_TARGET, "{}", msg);
                 // also push into structured sink so
                 // callers can retrieve as data via flatten_warnings. ~keep
                 self.push_structured_warning(crate::extractors::warnings::Warning {
@@ -1461,7 +1613,7 @@ impl PdfDocument {
                 if !already_corrected {
                     // xref offset might be incorrect (pointing to object body instead of header)
                     // Try searching backwards for the object header ~keep
-                    tracing::warn!(target: LOG_TARGET,
+                    crate::diagnostics::diag_warn!(target: LOG_TARGET,
                         "No object header at offset {}, searching backwards for object {} {} obj",
                         offset,
                         obj_ref.id,
@@ -1469,7 +1621,7 @@ impl PdfDocument {
                     );
 
                     if let Ok(corrected_offset) = self.find_object_header_backwards(obj_ref, offset) {
-                        tracing::warn!(target: LOG_TARGET,
+                        crate::diagnostics::diag_warn!(target: LOG_TARGET,
                             "Found object header at offset {} (xref said {})",
                             corrected_offset,
                             offset
@@ -1478,7 +1630,7 @@ impl PdfDocument {
                     }
                 }
 
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     operation = "load_uncompressed_object",
                     error_code = "malformed_object_header",
                     error_offset = offset,
@@ -1510,7 +1662,7 @@ impl PdfDocument {
             && let Ok(scan_offset) = self.scan_for_object(obj_ref)
             && scan_offset != offset
         {
-            tracing::warn!(target: LOG_TARGET,
+            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                 operation = "load_uncompressed_object",
                 error_code = "invalid_object_header_number",
                 error_offset = offset,
@@ -1535,16 +1687,25 @@ impl PdfDocument {
         // whole-file scan's offset for the requested object, then fail closed
         // if that header still disagrees. ~keep
         if obj_num != obj_ref.id || gen_num != obj_ref.generation {
-            if !already_corrected
-                && let Ok(scan_offset) = self.scan_for_object(obj_ref)
-                && scan_offset != offset
-            {
+            // The last header of a number may name another generation than the reference, also when
+            // a fallback for a broken offset is what led here. ~keep
+            let retry_offset = if already_corrected {
+                (obj_num == obj_ref.id)
+                    .then(|| self.scanned_generation_offset(obj_ref))
+                    .flatten()
+            } else {
+                self.scan_for_object(obj_ref)
+                    .ok()
+                    .map(|latest| self.scanned_generation_offset(obj_ref).unwrap_or(latest))
+            }
+            .filter(|&scan_offset| scan_offset != offset);
+            if let Some(scan_offset) = retry_offset {
                 self.recovery
                     .charge(&crate::extractors::recovery_tally::RecoverySnapshot {
                         file_scan_recoveries: 1,
                         ..Default::default()
                     });
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     operation = "load_uncompressed_object",
                     error_code = "object_reference_mismatch",
                     error_offset = offset,
@@ -1558,7 +1719,7 @@ impl PdfDocument {
                 return self.load_uncompressed_object_impl(obj_ref, scan_offset, true);
             }
 
-            tracing::warn!(target: LOG_TARGET,
+            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                 operation = "load_uncompressed_object",
                 error_code = "object_reference_mismatch",
                 error_offset = offset,
@@ -1631,6 +1792,18 @@ impl PdfDocument {
         let mut data_end = body_start;
         let mut line_start = body_start;
         let mut payload_skipped = false;
+        // A string or `stream` keyword opened on the header line carries into the body. ~keep
+        let mut scanner = crate::parser::EndobjScanner::default();
+        if let Some(keyword) = header_bytes.windows(3).position(|w| w == b"obj") {
+            scanner.scan(&header_bytes[keyword + 3..], 0);
+            scanner.skipped = None;
+        }
+        let length_of = |reference: ObjectRef| {
+            if reference == obj_ref {
+                return None;
+            }
+            usize::try_from(self.load_object_shared(reference).ok()?.as_integer()?).ok()
+        };
         loop {
             let line_end =
                 memchr::memchr(b'\n', &source[line_start..]).map_or(source.len(), |newline| line_start + newline + 1);
@@ -1638,7 +1811,8 @@ impl PdfDocument {
             let data_len = prefix.len() + (data_end - data_start);
 
             if data_len > MAX_BYTES {
-                tracing::warn!(target: LOG_TARGET,
+                data_end = scanner.skipped.unwrap_or(data_end);
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     "Object {} exceeded maximum byte limit ({} bytes), truncating",
                     obj_ref.id,
                     MAX_BYTES
@@ -1647,11 +1821,15 @@ impl PdfDocument {
             }
 
             if bytes_read == 0 {
+                if let Some(skipped) = scanner.skipped {
+                    data_end = skipped;
+                    break;
+                }
                 let msg = format!(
                     "Unexpected EOF while reading object {} (no endobj found after {} bytes)",
                     obj_ref.id, data_len
                 );
-                tracing::warn!(target: LOG_TARGET, "{}", msg);
+                crate::diagnostics::diag_warn!(target: LOG_TARGET, "{}", msg);
                 // structured-warnings sink. ~keep
                 self.push_structured_warning(crate::extractors::warnings::Warning {
                     category: crate::extractors::warnings::WarningCategory::EofPremature,
@@ -1664,20 +1842,20 @@ impl PdfDocument {
             }
 
             let chunk = &source[line_start..line_end];
-            if let Some(endobj_pos) = find_substring(chunk, b"endobj") {
-                data_end = line_start + endobj_pos;
+            if let Some(end) = scanner.scan(chunk, line_start) {
+                data_end = end;
                 break;
             }
 
             data_end = line_end;
             line_start = line_end;
 
-            // A stream whose direct /Length lands on `endstream` is stepped over rather than
+            // A stream whose /Length lands on `endstream` is stepped over rather than
             // scanned: scanning it pages in every payload byte, an image nothing decodes
             // included. The scan would stop early only on an `endobj` inside the payload. ~keep
             if !payload_skipped
                 && prefix.is_empty()
-                && let Some(payload_end) = declared_stream_payload_end(source, data_start, chunk, line_end)
+                && let Some(payload_end) = declared_stream_payload_end(source, data_start, chunk, line_end, &length_of)
                 && payload_end - data_start <= MAX_BYTES
             {
                 payload_skipped = true;
@@ -1701,7 +1879,7 @@ impl PdfDocument {
         );
 
         let _warnings = self.warning_scope();
-        let mut obj = match crate::parser::parse_object_shared(&data, &self.source_bytes) {
+        let mut obj = match crate::parser::parse_object_shared(&data, &self.source_bytes, &length_of) {
             Ok((_, parsed_obj)) => parsed_obj,
             Err(e) => {
                 let error_kind = match &e {
@@ -1713,7 +1891,7 @@ impl PdfDocument {
                         _ => "Parse error",
                     },
                 };
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     "Object {} at offset {} is corrupted ({}), using Null placeholder. \
                      This may result in missing content from the PDF.",
                     obj_ref.id,
@@ -1725,6 +1903,8 @@ impl PdfDocument {
             }
         };
 
+        // Read before the decision to decrypt, so bytes left encrypted are never published after it. ~keep
+        let generation = self.authentication_generation();
         let is_encrypt_dict = *self.encrypt_dict_ref.lock_or_recover() == Some(obj_ref);
         if !is_encrypt_dict {
             let handler_guard = self.encryption_handler.lock_or_recover();
@@ -1733,13 +1913,13 @@ impl PdfDocument {
             {
                 Self::decrypt_strings_in_object(handler, &mut obj, obj_ref.id, obj_ref.generation as u32);
             }
+            drop(handler_guard);
+            self.decrypt_loaded_stream(obj_ref, &mut obj);
         }
 
         if cache {
             let shared = Arc::new(obj);
-            self.object_cache
-                .lock_or_recover()
-                .insert_shared(obj_ref, Arc::clone(&shared));
+            self.publish_object(generation, obj_ref, Arc::clone(&shared));
             return Ok(LoadedObject::Fresh(shared));
         }
 
@@ -1768,16 +1948,17 @@ impl PdfDocument {
         if let Err(error) = self.ensure_encryption_initialized() {
             trace_recoverable_pdf_error("initialize_object_stream_encryption", &error);
         }
+        let generation = self.authentication_generation();
 
         let Some((objects_map, newly_parsed)) = self.load_object_stream_objects(stream_obj_num)? else {
-            self.object_cache.lock_or_recover().insert(obj_ref, Object::Null);
+            self.publish_object(generation, obj_ref, Arc::new(Object::Null));
             return Ok(LoadedObject::Owned(Object::Null));
         };
 
         let obj = match objects_map.get_shared(&obj_ref.id) {
             Some(shared) => LoadedObject::Fresh(Arc::clone(shared)),
             None => {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "load_compressed_object",
                     error_code = "missing_stream_object",
@@ -1790,7 +1971,7 @@ impl PdfDocument {
         };
 
         if newly_parsed {
-            self.cache_object_stream_entries(stream_obj_num, &objects_map);
+            self.cache_object_stream_entries(stream_obj_num, &objects_map, generation);
         }
         Ok(obj)
     }
@@ -1804,7 +1985,7 @@ impl PdfDocument {
         }
         let _warnings = self.warning_scope();
         let Some(stream_entry) = self.xref.get(stream_obj_num) else {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 target: crate::LOG_TARGET_ROOT,
                 operation = "load_object_stream",
                 error_code = "missing_xref_entry",
@@ -1820,15 +2001,21 @@ impl PdfDocument {
             )));
         }
         let stream_obj = self.load_uncompressed_object(stream_ref, stream_entry.offset)?;
+        // A malformed stream must not load its parameter objects: that can inflate further streams. Resolved
+        // before the handler is locked: loading objects may lock it. ~keep
+        let direct_parms = crate::objstm::object_stream_layout(&stream_obj)
+            .ok()
+            .and_then(|_| self.resolve_lzw_decode_parms(&stream_obj));
+        let stream_obj: &Object = direct_parms.as_ref().unwrap_or(&stream_obj);
         let handler_ref = self.encryption_handler.lock_or_recover();
         let outcome = if let Some(handler) = handler_ref.as_ref() {
-            match parse_object_stream_in_budget(&stream_obj, None, 0, 0, &self.objstm_inflate_budget) {
+            match parse_object_stream_in_budget(stream_obj, None, 0, 0, &self.objstm_inflate_budget) {
                 Ok(outcome) => outcome,
                 Err(_) => {
                     let decrypt_fn =
                         |data: &[u8]| -> Result<Vec<u8>> { handler.decrypt_stream(data, stream_obj_num, 0) };
                     parse_object_stream_in_budget(
-                        &stream_obj,
+                        stream_obj,
                         Some(&decrypt_fn),
                         stream_obj_num,
                         0,
@@ -1837,7 +2024,7 @@ impl PdfDocument {
                 }
             }
         } else {
-            parse_object_stream_in_budget(&stream_obj, None, 0, 0, &self.objstm_inflate_budget)?
+            parse_object_stream_in_budget(stream_obj, None, 0, 0, &self.objstm_inflate_budget)?
         };
         drop(handler_ref);
         self.trace_object_stream_recovery_once(stream_obj_num, &outcome);
@@ -1865,9 +2052,26 @@ impl PdfDocument {
         }
     }
 
-    fn cache_object_stream_entries(&self, stream_obj_num: u32, objects_map: &ObjectStreamMembers) {
+    /// The generation an object read that starts now may publish under; `authenticate` moves it on.
+    pub(super) fn authentication_generation(&self) -> u64 {
+        self.authentication_generation.load(Ordering::Acquire)
+    }
+
+    /// Caches `object` unless `authenticate` ran since `generation`: what was read before it may still be
+    /// encrypted, or be `Null` for what could not be decrypted.
+    pub(super) fn publish_object(&self, generation: u64, obj_ref: ObjectRef, object: Arc<Object>) {
+        let mut cache = self.object_cache.lock_or_recover();
+        if self.authentication_generation() == generation {
+            cache.insert_shared(obj_ref, object);
+        }
+    }
+
+    fn cache_object_stream_entries(&self, stream_obj_num: u32, objects_map: &ObjectStreamMembers, generation: u64) {
         let mut published = false;
         let mut cache = self.object_cache.lock_or_recover();
+        if self.authentication_generation() != generation {
+            return;
+        }
         for (obj_num, object) in objects_map.iter() {
             let cache_ref = ObjectRef::new(*obj_num, 0);
             let should_cache = if let Some(entry) = self.xref.get(*obj_num) {
@@ -1957,7 +2161,7 @@ impl PdfDocument {
 
         if let Some((pos, distance)) = best_match {
             let absolute_offset = search_start + pos as u64;
-            tracing::warn!(target: LOG_TARGET,
+            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                 "Found object header '{}' at offset {} ({:+} bytes from xref at {})",
                 expected_header,
                 absolute_offset,
@@ -1997,7 +2201,7 @@ impl PdfDocument {
 
             if let Some((pos, distance)) = best_match {
                 let absolute_offset = search_start + pos as u64;
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     "Found object header '{}' at offset {} ({:+} bytes, pattern match)",
                     expected_header,
                     absolute_offset,

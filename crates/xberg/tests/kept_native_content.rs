@@ -201,10 +201,7 @@ fn extract_pages(pdf: &[u8], config: &ExtractionConfig) -> Vec<PageContent> {
     register_ocr_backend(Arc::new(StubBackend)).expect("the stub backend registers");
     let result = extract_bytes_document_blocking(pdf, PDF_MIME_TYPE, config);
     unregister_ocr_backend(STUB_BACKEND).expect("the stub backend unregisters");
-    result
-        .expect("extraction succeeds")
-        .pages
-        .expect("extract_pages gives pages")
+    result.expect("extraction succeeds").pages
 }
 
 /// The text layer of each page of `pdf`, as page `content` with OCR disabled.
@@ -381,7 +378,7 @@ fn extraction_rejects_the_setting_without_extract_pages() {
         ..Default::default()
     };
     let document = extract_bytes_document_blocking(&pdf, PDF_MIME_TYPE, &valid).expect("a valid config extracts");
-    let pages = document.pages.expect("extract_pages gives pages");
+    let pages = document.pages;
     assert!(pages[0].content.contains(SHORT_LINE));
     assert_eq!(pages[0].native_content, None, "without OCR no content is replaced");
 }
@@ -421,11 +418,7 @@ fn a_per_input_override_is_rejected_without_extract_pages() {
         &base,
     )
     .expect("a valid override extracts");
-    assert!(
-        documents[0].pages.as_ref().expect("the override turns pages on")[0]
-            .content
-            .contains(SHORT_LINE)
-    );
+    assert!(documents[0].pages[0].content.contains(SHORT_LINE));
 }
 
 #[tokio::test]
@@ -461,11 +454,7 @@ async fn a_per_input_override_on_one_input_is_rejected_without_extract_pages() {
     let output = xberg::extract(accepted, &base)
         .await
         .expect("a valid override extracts");
-    assert!(
-        output.results[0].pages.as_ref().expect("the override turns pages on")[0]
-            .content
-            .contains(SHORT_LINE)
-    );
+    assert!(output.results[0].pages[0].content.contains(SHORT_LINE));
 }
 
 #[test]
@@ -488,7 +477,7 @@ fn a_config_file_and_a_json_override_are_rejected_without_extract_pages() {
     let base = ExtractionConfig::default();
     let error = xberg::core::config::merge::merge_config_json(&base, r#"{"pages": {"keep_native_content": true}}"#)
         .expect_err("the JSON override must be rejected");
-    assert_needs_extract_pages(&error);
+    assert_needs_extract_pages(&error.to_string());
 
     let merged = xberg::core::config::merge::merge_config_json(
         &base,

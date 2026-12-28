@@ -55,7 +55,7 @@ fn recovers_the_sideways_source_paragraph_case() {
     config.ocr.as_mut().unwrap().tesseract_config = None;
     let actual = extract("prose-source-language-only", &pdf, &config);
     assert!(actual.tables.is_empty());
-    assert!(actual.ocr_elements.is_none());
+    assert!(actual.ocr_elements.is_empty());
     assert!(!actual.metadata.additional.contains_key("auto_rotated"));
     // Correct behavior in every build: the language-only read recovers the source paragraph.
     assert_eq!(
@@ -151,7 +151,7 @@ fn explicit_language_block_abstains_on_extra_prose_regions() {
         let sparse = extract(&format!("prose-extra-{label}-psm11"), &source, &explicit);
         if protected {
             assert!(
-                sparse.ocr_elements.as_ref().unwrap().iter().any(|word| {
+                sparse.ocr_elements.iter().any(|word| {
                     word.level == xberg::types::OcrElementLevel::Word
                         && word.text == label
                         && word.confidence.recognition >= 0.75
@@ -209,7 +209,7 @@ fn mixed_document_reads_a_sideways_prose_scan_page_alike_in_every_build() {
     }
     let scan = prose_source();
     let (mixed, config) = extract_mixed_prose_page("mixed-prose-source", &scan);
-    let page = &mixed.pages.as_ref().unwrap()[1];
+    let page = &mixed.pages[1];
     #[cfg(auto_rotate)]
     assert_eq!(
         page.content.split_whitespace().collect::<Vec<_>>(),
@@ -253,7 +253,7 @@ fn mixed_document_abstains_on_extra_prose_regions_alike_in_every_build() {
                 .count(),
             2
         );
-        assert_sparse_scan(&mixed.pages.as_ref().unwrap()[1].content, &name, &scan, config);
+        assert_sparse_scan(&mixed.pages[1].content, &name, &scan, config);
     }
 }
 
@@ -274,7 +274,7 @@ fn mixed_document_withholds_prose_retry_from_a_scan_with_native_text() {
     let native = helpers::extract_bytes_document_blocking(&pdf, "application/pdf", &native_config).unwrap();
     const SIDECAR: &str = "! ! ! ! ! ! ! ! ! ! ! !";
     assert_eq!(
-        native.pages.as_ref().unwrap()[2].content.trim(),
+        native.pages[2].content.trim(),
         SIDECAR,
         "the hybrid scan has a native layer that fails the alphanumeric quality gate"
     );
@@ -285,11 +285,11 @@ fn mixed_document_withholds_prose_retry_from_a_scan_with_native_text() {
     let (control, ocr_pages) = read_with_ocr_progress(&pdf, &config);
     assert_eq!(ocr_pages, [2, 3], "both scans must enter the control OCR route");
     assert_eq!(automatic.extraction_method, Some(ExtractionMethod::Mixed));
-    let pages = automatic.pages.as_ref().unwrap();
+    let pages = &automatic.pages;
     assert_eq!(pages.len(), 3);
-    assert_eq!(pages[0].content, native.pages.as_ref().unwrap()[0].content);
+    assert_eq!(pages[0].content, native.pages[0].content);
     assert!(!pages[2].content.split_whitespace().eq(SOURCE_PROSE.split_whitespace()));
-    assert_eq!(pages[2].content, control.pages.as_ref().unwrap()[2].content);
+    assert_eq!(pages[2].content, control.pages[2].content);
     #[cfg(auto_rotate)]
     assert!(pages[1].content.split_whitespace().eq(SOURCE_PROSE.split_whitespace()));
 }
@@ -318,6 +318,7 @@ fn read_with_ocr_progress(pdf: &[u8], config: &ExtractionConfig) -> (ExtractedDo
         .block_on(engine.extract(
             xberg::ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None),
             config,
+            &Default::default(),
         ))
         .unwrap();
     assert!(result.errors.is_empty(), "{:?}", result.errors);
@@ -341,12 +342,7 @@ fn mixed_document_keeps_sparse_prose_without_osd() {
     let mut config = mixed_prose_config();
     config.ocr.as_mut().unwrap().tessdata_path = Some(models.path().into());
     let mixed = read_mixed_prose_page("mixed-prose-without-osd", &scan, &config);
-    assert_sparse_scan(
-        &mixed.pages.as_ref().unwrap()[1].content,
-        "mixed-prose-without-osd",
-        &scan,
-        config,
-    );
+    assert_sparse_scan(&mixed.pages[1].content, "mixed-prose-without-osd", &scan, config);
 }
 
 fn with_hybrid_scan(scan: &[u8]) -> Vec<u8> {
@@ -409,7 +405,7 @@ fn partial_ocr_selection_on_a_scanned_document_reads_alike_in_every_build() {
     let selected = helpers::extract_bytes_document_blocking(&two_scans, "application/pdf", &config)
         .expect("actual public partial-selection extraction");
     record_result("partial-selection", &selected);
-    let pages = selected.pages.as_ref().expect("requested pages");
+    let pages = &selected.pages;
     assert_eq!(pages.len(), 2);
     assert!(
         pages[1].content.trim().is_empty(),
@@ -482,7 +478,7 @@ fn read_mixed_prose_page(name: &str, scan: &[u8], config: &ExtractionConfig) -> 
     let mixed = helpers::extract_bytes_document_blocking(&with_native_first_page(scan), "application/pdf", config)
         .expect("actual public mixed PDF extraction");
     record_result(name, &mixed);
-    let pages = mixed.pages.as_ref().expect("requested pages");
+    let pages = &mixed.pages;
     assert_eq!(pages.len(), 2);
     assert_eq!(
         pages[0].content.split_whitespace().collect::<Vec<_>>(),

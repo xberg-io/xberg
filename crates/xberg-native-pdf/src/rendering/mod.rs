@@ -13,11 +13,11 @@
 //! ## Example
 //!
 //! ```ignore
-//! use xberg_native_pdf::api::Pdf;
-//! use xberg_native_pdf::rendering::{RenderOptions, ImageFormat};
+//! use xberg_native_pdf::PdfDocument;
+//! use xberg_native_pdf::rendering::{RenderOptions, render_page};
 //!
-//! let mut pdf = Pdf::open("document.pdf")?;
-//! let image = pdf.render_page(0, &RenderOptions::default())?;
+//! let doc = PdfDocument::open("document.pdf")?;
+//! let image = render_page(&doc, 0, &RenderOptions::default())?;
 //! image.save("page1.png")?;
 //! ```
 //!
@@ -32,11 +32,17 @@
 
 pub(crate) mod blend_nonsep;
 pub(crate) mod ext_gstate;
+mod generic_font_families;
 pub(crate) mod mesh_shading;
 pub(crate) mod page_renderer;
 mod path_rasterizer;
 pub(crate) mod resolution;
 pub(crate) mod separation_renderer;
+/// Form XObject invocations one page render may run, in transparency groups or not.
+const MAX_FORM_INVOCATIONS: usize = 100_000;
+/// Paint operators one page render may run inside Form XObjects and transparency groups.
+const MAX_PAINT_OPERATIONS: usize = 1_000_000;
+
 /// CMYK + spot-ink compositing sidecar used by the page renderer to
 /// hold the §11.4 transparency-composite state during a page render.
 ///
@@ -50,15 +56,28 @@ mod text_rasterizer;
 
 pub(crate) use text_rasterizer::{clear_font_file_cache, set_font_file_cache_budget};
 
+#[doc(hidden)]
+pub use text_rasterizer::system_fontdb_initialized;
+
 #[cfg(feature = "budget-probe")]
 #[doc(hidden)]
 pub use page_renderer::budget_probe;
-pub use page_renderer::{ImageFormat, PageRenderer, RenderOptions, RenderedImage};
+pub use page_renderer::{FontSource, ImageFormat, PageRenderer, RenderOptions, RenderedImage};
 pub use separation_renderer::{SeparationPlate, render_separation, render_separations};
 
 use crate::content::GraphicsState;
 use crate::error::Result;
 use tiny_skia::{Color, Paint};
+
+/// The dash of a `d` operator. ISO 32000-1 §8.4.3.6 repeats the array cyclically, so an odd-length
+/// array alternates dash and gap across two passes; tiny-skia accepts only even lengths.
+pub(crate) fn stroke_dash((array, phase): &(Vec<f32>, f32)) -> Option<tiny_skia::StrokeDash> {
+    let mut array = array.clone();
+    if array.len() % 2 != 0 {
+        array.extend_from_within(..);
+    }
+    tiny_skia::StrokeDash::new(array, *phase)
+}
 
 /// Create a Paint configured for fill operations from graphics state.
 pub(crate) fn create_fill_paint(gs: &GraphicsState, blend_mode: &str) -> Paint<'static> {
@@ -494,8 +513,8 @@ pub struct Rgb8Raster {
 /// Internal Core bridge: [`render_png_page_with_dpi_budget`] without the PNG encode. The page is
 /// admitted under the same budget, so it renders at the same DPI, and the pixels equal the RGB
 /// channels of that PNG decoded to RGB8.
-#[doc(hidden)]
-pub fn render_rgb8_page_with_dpi_budget(
+#[cfg(test)]
+pub(crate) fn render_rgb8_page_with_dpi_budget(
     doc: &crate::document::PdfDocument,
     page_num: usize,
     dpi: u32,
@@ -536,7 +555,7 @@ pub fn render_rgb8_page_with_budget_evidence(
     Ok((raster, dpi, type0_ink_loss))
 }
 
-/// Internal Core bridge: [`render_rgb8_page_with_dpi_budget`] that leaves a page JPEG whose
+/// Internal Core bridge: an RGB8 page render under a DPI budget that leaves a page JPEG whose
 /// working set would exceed the budget unpainted instead of refusing the page, and returns how many
 /// images it left out. The budget is the caller's own and every other refusal still fails the page.
 #[doc(hidden)]
@@ -821,6 +840,8 @@ mod rgb8_raster_tests;
 mod separation_image_tests;
 #[cfg(test)]
 mod text_ink_tests;
+#[cfg(test)]
+mod walk_tests;
 
 #[tracing::instrument(name = "pdf.render_page", skip_all, fields(page = page_num, dpi = options.dpi))]
 fn render_page_impl(
@@ -930,6 +951,7 @@ pub fn render_page_region(
         width: w,
         height: h,
         format: full.format,
+        diagnostics: full.diagnostics,
     })
 }
 

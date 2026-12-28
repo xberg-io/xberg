@@ -701,7 +701,11 @@ mod collected_reads {
             next: AtomicUsize::new(0),
         });
         let mut budget = crate::extractors::security::SecurityBudget::from_limits(&Default::default());
-        let mut context = super::super::pipeline::XObjectRecoveryContext::with_budget(&mut budget, None);
+        let mut context = super::super::pipeline::XObjectRecoveryContext::with_budget(
+            crate::plugins::set::default_plugin_set(),
+            &mut budget,
+            None,
+        );
         if let Some(warn_when_kept) = warn_when_kept {
             context.proven_read = Some(super::super::pipeline::ProvenReadPolicy {
                 thresholds: &thresholds,

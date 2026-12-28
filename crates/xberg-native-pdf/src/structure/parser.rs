@@ -222,7 +222,7 @@ fn parse_structure_tree_inner(document: &PdfDocument, deadline: ParseBudget) -> 
         Ok(tree) => Ok(tree),
         Err(ParseFailure::Pdf(error)) => Err(error),
         Err(ParseFailure::BudgetExceeded) => {
-            tracing::warn!("structure tree parse budget exceeded; falling back to content order");
+            crate::diagnostics::diag_warn!("structure tree parse budget exceeded; falling back to content order");
             Ok(None)
         }
     }
@@ -255,7 +255,7 @@ fn parse_structure_tree_checked(
     let struct_tree_dict = match struct_tree_root_obj.as_dict() {
         Some(d) => d,
         None => {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 resolved_type = struct_tree_root_obj.type_name(),
                 "StructTreeRoot did not resolve to a dictionary; treating as no structure tree"
             );
@@ -283,6 +283,7 @@ fn parse_structure_tree_checked(
 
     let mut element_count: usize = 0;
     let mut visited: HashSet<u32> = HashSet::new();
+    let role_ends = resolve_role_map(&struct_tree.role_map);
 
     if let Some(k_obj) = struct_tree_dict.get("K") {
         let k_obj = resolve_object(document, k_obj)?;
@@ -296,7 +297,7 @@ fn parse_structure_tree_checked(
                     if let Object::Reference(obj_ref) = elem_obj
                         && !visited.insert(obj_ref.id)
                     {
-                        tracing::warn!(
+                        crate::diagnostics::diag_warn!(
                             object_id = obj_ref.id,
                             "cycle in structure tree: root object already visited, skipping"
                         );
@@ -305,7 +306,7 @@ fn parse_structure_tree_checked(
                     if let Some(elem) = parse_struct_elem(
                         document,
                         elem_obj,
-                        &struct_tree.role_map,
+                        &role_ends,
                         &page_map,
                         deadline,
                         &mut element_count,
@@ -320,7 +321,7 @@ fn parse_structure_tree_checked(
                 if let Some(elem) = parse_struct_elem(
                     document,
                     k_obj,
-                    &struct_tree.role_map,
+                    &role_ends,
                     &page_map,
                     deadline,
                     &mut element_count,
@@ -383,7 +384,7 @@ fn parse_struct_elem(
 ) -> Result<Option<StructElem>, ParseFailure> {
     deadline.check(*element_count)?;
     if scope.depth > MAX_STRUCT_DEPTH {
-        tracing::warn!("structure tree deeper than {MAX_STRUCT_DEPTH} levels, truncating");
+        crate::diagnostics::diag_warn!("structure tree deeper than {MAX_STRUCT_DEPTH} levels, truncating");
         return Ok(None);
     }
     *element_count += 1;
@@ -406,7 +407,7 @@ fn parse_struct_elem(
                 && let Some(obj_ref) = obj_ref_obj.as_reference()
             {
                 if !visited.insert(obj_ref.id) {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         object_id = obj_ref.id,
                         "OBJR: cycle detected, object already visited, skipping"
                     );
@@ -430,7 +431,7 @@ fn parse_struct_elem(
                         );
                     }
                     Err(error) => {
-                        tracing::warn!(
+                        crate::diagnostics::diag_warn!(
                             object_id = obj_ref.id,
                             generation = obj_ref.generation,
                             error_code = error.telemetry_code(),
@@ -457,12 +458,11 @@ fn parse_struct_elem(
         None => return Ok(None),
     };
 
-    let mapped = role_map.get(s_name);
-    let struct_type_str = mapped.map(|s| s.as_str()).unwrap_or(s_name);
+    let struct_type_str = resolve_role(s_name, role_map);
     let struct_type = StructType::from_str(struct_type_str);
 
     let mut struct_elem = StructElem::new(struct_type);
-    if mapped.is_some() {
+    if struct_type_str != s_name {
         struct_elem.source_role = Some(s_name.to_string());
     }
 
@@ -474,7 +474,13 @@ fn parse_struct_elem(
         page: struct_elem.page.or(scope.page),
     };
 
-    // Skip /A (attributes) during text extraction — not needed for reading order.
+    // Of /A (attributes), only the spans of a table cell are read: the rest is not needed here.
+    if matches!(struct_elem.struct_type, StructType::TH | StructType::TD)
+        && let Some(attributes) = dict.get("A")
+    {
+        read_cell_spans(document, attributes, &mut struct_elem);
+    }
+
     // Skip /Alt (alternate description) — not needed for text extraction. ~keep
 
     // Get /ActualText (replacement text) - optional, per PDF spec Section 14.9.4
@@ -499,7 +505,7 @@ fn parse_struct_elem(
             let k_resolved = match document.load_object_shared(*r) {
                 Ok(obj) => obj,
                 Err(error) => {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         object_id = r.id,
                         error_code = error.telemetry_code(),
                         error_offset = ?error.telemetry_offset(),
@@ -509,7 +515,7 @@ fn parse_struct_elem(
                 }
             };
             if k_resolved.as_dict().is_some() && !visited.insert(r.id) {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     object_id = r.id,
                     "cycle in structure tree: /K object already visited, skipping children"
                 );
@@ -543,6 +549,37 @@ fn parse_struct_elem(
     }
 
     Ok(Some(struct_elem))
+}
+
+/// The most entries of an `/A` array that are read. An element needs one attribute object for each
+/// owner, and one array may be shared by many cells.
+const MAX_ATTRIBUTE_ENTRIES: usize = 64;
+
+/// Keeps the `/ColSpan` and `/RowSpan` of a table cell (ISO 32000-1:2008 §14.8.5.7). `/A` is one
+/// attribute object or an array of them, in which revision numbers may stand between the objects.
+/// An attribute object that does not load declares nothing, and the rest of the tree is kept.
+fn read_cell_spans(document: &PdfDocument, attributes: &Object, cell: &mut StructElem) {
+    let Ok(attributes) = resolve_object(document, attributes) else {
+        return;
+    };
+    let objects = match attributes.as_array() {
+        Some(array) => array.as_slice(),
+        None => std::slice::from_ref(&*attributes),
+    };
+    for object in objects.iter().take(MAX_ATTRIBUTE_ENTRIES) {
+        let Ok(object) = resolve_object(document, object) else {
+            continue;
+        };
+        let Some(dict) = object.as_dict() else { continue };
+        if dict.get("O").and_then(Object::as_name) != Some("Table") {
+            continue;
+        }
+        for name in ["ColSpan", "RowSpan"] {
+            if let Some(Ok(value)) = dict.get(name).map(|value| resolve_object(document, value)) {
+                cell.attributes.insert(name.to_string(), (*value).clone());
+            }
+        }
+    }
 }
 
 /// Parse the /K entry (children) of a structure element.
@@ -588,7 +625,7 @@ fn parse_k_children(
                 if let Object::Reference(obj_ref) = child_obj
                     && !visited.insert(obj_ref.id)
                 {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         object_id = obj_ref.id,
                         "cycle in structure tree: object already visited, skipping"
                     );
@@ -634,7 +671,7 @@ fn parse_k_children(
 
                     Object::Reference(obj_ref) => {
                         if !visited.insert(obj_ref.id) {
-                            tracing::warn!(
+                            crate::diagnostics::diag_warn!(
                                 object_id = obj_ref.id,
                                 "cycle in structure tree: object already visited, skipping"
                             );
@@ -665,7 +702,7 @@ fn parse_k_children(
                                 }
                             }
                             Err(error) => {
-                                tracing::warn!(
+                                crate::diagnostics::diag_warn!(
                                     object_id = obj_ref.id,
                                     generation = obj_ref.generation,
                                     error_code = error.telemetry_code(),
@@ -705,7 +742,7 @@ fn parse_k_children(
 
         Object::Reference(obj_ref) => {
             if !visited.insert(obj_ref.id) {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     object_id = obj_ref.id,
                     "cycle in structure tree: object already visited, skipping"
                 );
@@ -734,7 +771,7 @@ fn parse_k_children(
                     }
                 }
                 Err(error) => {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         object_id = obj_ref.id,
                         generation = obj_ref.generation,
                         error_code = error.telemetry_code(),
@@ -812,7 +849,7 @@ pub(crate) fn checked_mcid(raw: i64) -> Option<u32> {
     match u32::try_from(raw) {
         Ok(mcid) => Some(mcid),
         Err(_) => {
-            tracing::warn!(raw_mcid = raw, "marked-content id is out of range, skipping");
+            crate::diagnostics::diag_warn!(raw_mcid = raw, "marked-content id is out of range, skipping");
             None
         }
     }
@@ -844,7 +881,7 @@ fn resolve_mcr_scope(
     let stm_ref = match stm {
         Object::Reference(r) => *r,
         _ => {
-            tracing::warn!("MCR /Stm is not an indirect reference; defaulting to page scope");
+            crate::diagnostics::diag_warn!("MCR /Stm is not an indirect reference; defaulting to page scope");
             return McidScope::Page(page);
         }
     };
@@ -852,7 +889,7 @@ fn resolve_mcr_scope(
     let stm_obj = match document.load_object_shared(stm_ref) {
         Ok(o) => o,
         Err(error) => {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 object_id = stm_ref.id,
                 generation = stm_ref.generation,
                 error_code = error.telemetry_code(),
@@ -868,7 +905,7 @@ fn resolve_mcr_scope(
         Object::Stream { dict, .. } => dict,
         Object::Dictionary(d) => d,
         _ => {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 object_id = stm_ref.id,
                 generation = stm_ref.generation,
                 "MCR /Stm resolves to non-stream/non-dict; defaulting to page scope"
@@ -895,12 +932,67 @@ fn resolve_mcr_scope(
         return McidScope::Pattern(stm_ref);
     }
 
-    tracing::warn!(
+    crate::diagnostics::diag_warn!(
         object_id = stm_ref.id,
         generation = stm_ref.generation,
         "MCR /Stm has unknown subtype/pattern type; defaulting to page scope"
     );
     McidScope::Page(page)
+}
+
+fn is_custom_role(name: &str) -> bool {
+    matches!(StructType::from_str(name), StructType::Custom(_))
+}
+
+/// Where each `/RoleMap` name's chain ends: at the first standard type it reaches, or at the last
+/// name before one repeats (ISO 32000-1 §14.7.3). Each name is walked once, so a long chain
+/// shared by many elements costs its length and no more. ~keep
+fn resolve_role_map(role_map: &HashMap<String, String>) -> HashMap<String, String> {
+    let mut ends: HashMap<&str, &str> = HashMap::with_capacity(role_map.len());
+    for start in role_map.keys() {
+        let mut path: Vec<&str> = Vec::new();
+        let mut on_path: HashMap<&str, usize> = HashMap::new();
+        let mut current = start.as_str();
+        // `end` is the result shared by the path, and `cycle` where a loop begins on it. ~keep
+        let (end, cycle) = loop {
+            if let Some(&end) = ends.get(current) {
+                break (end, None);
+            }
+            let Some(next) = role_map.get(current).map(String::as_str) else {
+                break (current, None);
+            };
+            on_path.insert(current, path.len());
+            path.push(current);
+            // Before the loop check: a loop through a standard type would otherwise end wherever
+            // the hash order happened to start it. ~keep
+            if !is_custom_role(next) {
+                break (next, None);
+            }
+            if let Some(&entry) = on_path.get(next) {
+                break (current, Some(entry));
+            }
+            current = next;
+        };
+        for (index, &name) in path.iter().enumerate() {
+            let resolved = match cycle {
+                Some(entry) if index > entry => path[index - 1],
+                _ => end,
+            };
+            ends.insert(name, resolved);
+        }
+    }
+    ends.into_iter()
+        .map(|(name, end)| (name.to_string(), end.to_string()))
+        .collect()
+}
+
+/// The role `name` stands for, given the chain ends of [`resolve_role_map`]. A chain that leaves a
+/// standard type for names nothing resolves keeps that standard type. ~keep
+fn resolve_role<'a>(name: &'a str, ends: &'a HashMap<String, String>) -> &'a str {
+    match ends.get(name) {
+        Some(end) if is_custom_role(name) || !is_custom_role(end) => end,
+        _ => name,
+    }
 }
 
 #[cfg(test)]

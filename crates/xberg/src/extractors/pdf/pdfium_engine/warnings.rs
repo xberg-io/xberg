@@ -49,6 +49,14 @@ const GAPS: &[Gap] = &[
         message: "the pdfium backend cannot apply pdf_options.extract_images; no images were extracted",
     },
     Gap {
+        requested: |config| config.images.as_ref().is_some_and(|images| images.extract_images),
+        message: "the pdfium backend cannot apply images.extract_images; no images were extracted",
+    },
+    Gap {
+        requested: |config| config.layout.is_some(),
+        message: "the pdfium backend cannot apply layout; no layout detection was run",
+    },
+    Gap {
         requested: |config| config.pdf_options.as_ref().is_none_or(|pdf| pdf.extract_tables),
         message: "the pdfium backend cannot apply pdf_options.extract_tables; no tables were detected",
     },
@@ -175,6 +183,7 @@ mod tests {
     fn quiet_config() -> ExtractionConfig {
         ExtractionConfig {
             pdf_options: Some(quiet_pdf_options()),
+            output_format: OutputFormat::Plain,
             ..Default::default()
         }
     }
@@ -193,7 +202,10 @@ mod tests {
 
     #[test]
     fn should_warn_about_the_default_enabled_table_and_form_options_only() {
-        let warnings = messages(&ExtractionConfig::default());
+        let warnings = messages(&ExtractionConfig {
+            output_format: OutputFormat::Plain,
+            ..Default::default()
+        });
         assert_eq!(warnings.len(), 2, "{warnings:?}");
         assert!(warnings[0].contains("extract_tables"));
         assert!(warnings[1].contains("extract_form_fields"));
@@ -202,7 +214,7 @@ mod tests {
     #[test]
     fn should_warn_for_exactly_the_option_that_is_requested() {
         type Mutate = fn(&mut ExtractionConfig);
-        let cases: [(&str, Mutate); 15] = [
+        let cases: [(&str, Mutate); 17] = [
             ("force_ocr;", |c| c.ocr_mode = crate::OcrMode::Force),
             ("force_ocr_pages", |c| {
                 c.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] }
@@ -216,6 +228,10 @@ mod tests {
             ("extract_images", |c| {
                 c.pdf_options.as_mut().unwrap().extract_images = true
             }),
+            (" images.extract_images", |c| {
+                c.images.get_or_insert_with(Default::default).extract_images = true;
+            }),
+            ("cannot apply layout;", |c| c.layout = Some(Default::default())),
             ("extract_tables", |c| {
                 c.pdf_options.as_mut().unwrap().extract_tables = true
             }),

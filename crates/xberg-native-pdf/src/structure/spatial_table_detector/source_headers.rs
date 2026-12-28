@@ -197,8 +197,8 @@ fn single_line(text: &str) -> String {
         .join(" ")
 }
 
-/// A band `strip_form_numbering_artifacts` removes: every cell empty or one digit 1-9, with at
-/// least one such digit. ~keep
+/// A form-numbering band, never a header: every cell empty or one digit 1-9, with at least one
+/// such digit. ~keep
 fn form_numbering_band(row: &TableRow) -> bool {
     let lone_digit = |text: &str| {
         let text = text.trim();
@@ -342,8 +342,11 @@ fn visible_area_at_least(
 type RuleStyle = ([u32; 3], u32);
 
 /// Accept either visible group/leaf rules or a repeated schema with independent first-body shading.
-/// Regular decimal leaves under matching rules require a painted header background. ~keep
+/// Regular decimal leaves under matching rules require a painted header background. A leading run of
+/// form-numbering bands stays page text, so the header is looked for below it. ~keep
 pub(super) fn retain_grouped_leaf_header(rows: &mut [TableRow], paths: &[PathContent], columns: usize) {
+    let lead = rows.iter().take_while(|row| form_numbering_band(row)).count();
+    let rows = &mut rows[lead..];
     if !leaf_bands_are_headers(rows, paths, columns) {
         return;
     }

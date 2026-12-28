@@ -17,18 +17,18 @@ const MAX_CERTIFICATE_TEXT_BYTES: usize = 512 * 1024;
 /// A prose read is text only when its median word box is at least this fraction of the page's longer side.
 const PROSE_BOX_DIVISOR: u32 = 300;
 
-pub(super) fn eligible(config: &OcrConfig) -> bool {
+pub(super) fn eligible(plugins: &crate::plugins::set::PluginSet, config: &OcrConfig) -> bool {
     config.enabled
-        && config.backend == "tesseract"
+        && crate::plugins::registry::uses_stock_tesseract_profile(plugins, &config.backend)
         && config.auto_rotate.is_none()
         && !language_selects_vertical_psm(config)
         && config.pipeline.is_none()
         && !config.has_tuning_backend_options()
         && config.output_format.is_none()
+        && config.preprocessing.is_none()
         && config.tesseract_config.as_ref().is_none_or(|tess| {
             tess.psm.is_none()
-                && tess.preprocessing.is_none()
-                && tess.output_format == "markdown"
+                && tess.output_format == crate::types::TesseractOutputFormat::Markdown
                 && tess.enable_table_detection
         })
 }
@@ -36,7 +36,7 @@ pub(super) fn eligible(config: &OcrConfig) -> bool {
 fn language_selects_vertical_psm(config: &OcrConfig) -> bool {
     // A *_vert language selects PSM5 even when the caller leaves psm unset. ~keep
     config
-        .effective_tesseract_language()
+        .tesseract_languages()
         .iter()
         .flat_map(|language| language.split('+'))
         .any(|language| language.trim().to_ascii_lowercase().ends_with("_vert"))
@@ -53,7 +53,7 @@ pub(super) fn capture_words(config: &OcrConfig) -> OcrConfig {
 }
 
 pub(super) fn restore_elements(mut result: ExtractedDocument, requested: &OcrConfig) -> ExtractedDocument {
-    result.ocr_elements = requested.select_public_elements(result.ocr_elements.take());
+    result.ocr_elements = requested.select_public_elements(std::mem::take(&mut result.ocr_elements));
     result
 }
 
@@ -66,7 +66,7 @@ pub(super) fn existing_osd_directory(config: &OcrConfig) -> Option<String> {
 
 fn existing_osd_directory_in(config: &OcrConfig, environment: &TessdataEnv) -> Option<String> {
     let directory = existing_tessdata_dir_for(
-        &config.effective_tesseract_language(),
+        &config.tesseract_languages(),
         config.tessdata_path.as_deref(),
         environment,
     )?;
@@ -96,12 +96,11 @@ fn plain_primary_but_for_tables(result: &ExtractedDocument, tables_allowed: bool
     !result.content.trim().is_empty()
         && result.formulas.is_empty()
         && result.document.is_none()
-        && result.djot_content.is_none()
-        && result.elements.as_ref().is_none_or(Vec::is_empty)
-        && result.annotations.as_ref().is_none_or(Vec::is_empty)
-        && result.uris.as_ref().is_none_or(Vec::is_empty)
+        && result.elements.is_empty()
+        && result.annotations.is_empty()
+        && result.uris.is_empty()
         && result.form_fields.is_empty()
-        && result.images.as_ref().is_none_or(Vec::is_empty)
+        && result.images.is_empty()
         && result
             .ocr_internal_document
             .as_ref()
@@ -124,7 +123,7 @@ fn plain_internal_document(document: &InternalDocument, tables_allowed: bool) ->
         && document.children.as_ref().is_none_or(Vec::is_empty)
         && document.annotations.as_ref().is_none_or(Vec::is_empty)
         && document.revisions.as_ref().is_none_or(Vec::is_empty)
-        && document.pre_rendered_content.is_none()
+        && document.supplied_content.is_none()
         && document.elements.iter().all(plain_internal_element)
 }
 
@@ -246,9 +245,8 @@ fn checked_words_with(result: &ExtractedDocument, covering: bool) -> Option<Vec<
         return None;
     }
     let (width, height) = processed_ocr_layout_dimensions(&result.metadata)?;
-    let words = result
-        .ocr_elements
-        .as_deref()?
+    let words = Some(result.ocr_elements.as_slice())
+        .filter(|items| !items.is_empty())?
         .iter()
         .filter(|element| element.level == OcrElementLevel::Word)
         .take(MAX_CERTIFICATE_WORDS + 1)
@@ -439,7 +437,7 @@ fn mirror_half_turn(candidate: &mut ExtractedDocument, width: u32, height: u32) 
             y1: f64::from(height) - bbox.y0,
         };
     };
-    for element in candidate.ocr_elements.iter_mut().flatten() {
+    for element in &mut candidate.ocr_elements {
         element.geometry = geometry(&element.geometry)?;
     }
     for table in &mut candidate.tables {
@@ -503,7 +501,7 @@ fn half_turned_text(
     if !tabled_primary(original)
         || !candidate.formulas.is_empty()
         || candidate.document.is_some()
-        || candidate.elements.as_ref().is_some_and(|elements| !elements.is_empty())
+        || !candidate.elements.is_empty()
         || checked_words(candidate).is_none()
         || processed_ocr_layout_dimensions(&original.metadata) != processed_ocr_layout_dimensions(&candidate.metadata)
     {
@@ -590,7 +588,7 @@ fn candidate_table_proof(
     dimensions: (u32, u32),
 ) -> Option<(String, BoundingBox)> {
     let (table, bbox, _) = single_table(candidate)?;
-    let elements = candidate.ocr_elements.as_deref()?;
+    let elements = Some(candidate.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     let angle = matching_original_angle(&table.cells, elements, bbox, row_threshold, dimensions)?;
     if let Some(text) = complete_table_text(candidate, row_threshold, |cells, elements, bbox, threshold| {
         matches_original_at(cells, elements, bbox, threshold, dimensions, angle)
@@ -876,25 +874,23 @@ mod tests {
         let mut result = super::super::tests::table_candidate();
         result.tables.clear();
         result.content = tokens.join(" ");
-        let geometry = sideways_candidate().ocr_elements.unwrap();
+        let geometry = sideways_candidate().ocr_elements;
         let template = geometry[0].clone();
-        result.ocr_elements = Some(
-            tokens
-                .iter()
-                .map(|token| OcrElement {
-                    text: (*token).into(),
-                    confidence: crate::types::OcrConfidence {
-                        recognition: 0.99,
-                        detection: None,
-                    },
-                    ..geometry
-                        .iter()
-                        .find(|word| word.text == *token)
-                        .unwrap_or(&template)
-                        .clone()
-                })
-                .collect(),
-        );
+        result.ocr_elements = tokens
+            .iter()
+            .map(|token| OcrElement {
+                text: (*token).into(),
+                confidence: crate::types::OcrConfidence {
+                    recognition: 0.99,
+                    detection: None,
+                },
+                ..geometry
+                    .iter()
+                    .find(|word| word.text == *token)
+                    .unwrap_or(&template)
+                    .clone()
+            })
+            .collect();
         result
             .metadata
             .additional
@@ -983,7 +979,7 @@ mod tests {
             .metadata
             .additional
             .remove(crate::ocr_metadata_keys::OCR_ORIENTATION_DEGREES_METADATA_KEY);
-        for word in candidate.ocr_elements.as_mut().unwrap() {
+        for word in &mut candidate.ocr_elements {
             let (left, top, width, height) = word.geometry.to_aabb();
             word.geometry = crate::types::OcrBoundingGeometry::Rectangle {
                 left: top,
@@ -1028,7 +1024,7 @@ mod tests {
         let mut candidate = super::super::tests::table_candidate();
         let markdown = crate::table_to_markdown(&candidate.tables[0]);
         candidate.content = format!("Ledger Summary\n\n{markdown}");
-        let words = candidate.ocr_elements.as_mut().unwrap();
+        let words = &mut candidate.ocr_elements;
         words.push(iterator_word_element("Ledger", (30, 10, 30, 10), 0.95));
         words.push(iterator_word_element("Summary", (65, 10, 35, 10), 0.95));
         candidate.metadata.additional.insert("word_count".into(), 11.into());
@@ -1043,7 +1039,7 @@ mod tests {
             270 => (200 - top - height, left, height, width),
             _ => (left, top, width, height),
         };
-        for element in candidate.ocr_elements.iter_mut().flatten() {
+        for element in &mut candidate.ocr_elements {
             let (left, top, width, height) = element.geometry.to_aabb();
             let (left, top, width, height) = rotate_rect((left, top, width, height));
             element.geometry = crate::types::OcrBoundingGeometry::Rectangle {
@@ -1070,14 +1066,12 @@ mod tests {
         let mut original = primary(&[token]);
         let geometry = candidate
             .ocr_elements
-            .as_ref()
-            .unwrap()
             .iter()
             .find(|element| element.text == token)
             .expect("candidate retains the token")
             .geometry
             .clone();
-        original.ocr_elements.as_mut().unwrap()[0].geometry = geometry;
+        original.ocr_elements[0].geometry = geometry;
         original
     }
 
@@ -1157,7 +1151,7 @@ mod tests {
     fn a_page_turned_proof_still_keeps_the_confident_words_of_the_first_read() {
         let mut original = primary_with_second_read_word("UOISJOAUOD");
         original.content = "Caption + © UOISJOAUOD".into();
-        original.ocr_elements.as_mut().unwrap()[0].text = "Caption".into();
+        original.ocr_elements[0].text = "Caption".into();
         assert!(!accepted_with(&original, &sideways_candidate(), true));
     }
 
@@ -1235,7 +1229,7 @@ mod tests {
         });
         internal.elements.push(element);
         candidate.ocr_internal_document = Some(internal);
-        let upright = candidate.ocr_elements.clone().unwrap();
+        let upright = candidate.ocr_elements.clone();
         // The primary's confident "Caption" is absent from the table; an upright page would protect it.
         let original = primary(&["Cash", "Caption"]);
         assert!(!accepted(&original, &sideways_candidate()));
@@ -1255,7 +1249,7 @@ mod tests {
             internal.elements[0].ocr_geometry.as_ref().unwrap().to_aabb(),
             (150, 150, 30, 10)
         );
-        for (back, word) in selected.ocr_elements.unwrap().iter().zip(&upright) {
+        for (back, word) in selected.ocr_elements.iter().zip(&upright) {
             let (left, top, width, height) = word.geometry.to_aabb();
             assert_eq!(
                 back.geometry.to_aabb(),
@@ -1296,7 +1290,7 @@ mod tests {
     fn mirroring_refuses_geometry_outside_the_processed_frame_or_not_a_rectangle() {
         let mut candidate = super::super::tests::table_candidate();
         assert!(mirror_half_turn(&mut candidate.clone(), 10, 10).is_none());
-        candidate.ocr_elements.as_mut().unwrap()[0].geometry = crate::types::OcrBoundingGeometry::Quadrilateral {
+        candidate.ocr_elements[0].geometry = crate::types::OcrBoundingGeometry::Quadrilateral {
             points: vec![crate::types::OcrPoint { x: 0, y: 0 }; 4],
         };
         assert!(mirror_half_turn(&mut candidate, 200, 200).is_none());
@@ -1319,7 +1313,7 @@ mod tests {
         let mut original = super::super::tests::table_candidate();
         std::sync::Arc::make_mut(&mut original.tables[0]).cells[0][0] = "garbled".into();
         original.content = "garbled 100 31,290 Rent 107 77,078 Fuel 114 71,433".into();
-        original.ocr_elements.as_mut().unwrap()[0].text = "garbled".into();
+        original.ocr_elements[0].text = "garbled".into();
         assert!(accepted_with(&original, &sideways_candidate(), true));
     }
 
@@ -1401,7 +1395,7 @@ mod tests {
             let original = primary_in_raster(&candidate, "Ledger");
             let table_bbox = candidate.tables[0].bounding_box.unwrap();
             assert!(
-                !region_contains(&original.ocr_elements.as_ref().unwrap()[0], table_bbox),
+                !region_contains(&original.ocr_elements[0], table_bbox),
                 "{angle}-degree heading lies outside the table alone"
             );
             assert!(
@@ -1489,14 +1483,14 @@ mod tests {
         assert!(!accepted(&primary(&["Cash", "Cash"]), &sideways_candidate()));
         let mut original = primary(&["N", "+", "©"]);
         assert!(accepted(&original, &sideways_candidate()));
-        original.ocr_elements.as_mut().unwrap()[0].confidence.recognition = f64::NAN;
+        original.ocr_elements[0].confidence.recognition = f64::NAN;
         assert!(!accepted(&original, &sideways_candidate()));
     }
 
     #[test]
     fn missing_or_incomplete_primary_evidence_and_rich_payload_are_not_replaced() {
         let mut original = primary(&["Cash"]);
-        original.ocr_elements = None;
+        original.ocr_elements = Vec::new();
         assert!(!accepted(&original, &sideways_candidate()));
         let mut original = primary(&["Cash"]);
         original.metadata.additional.insert("word_count".into(), 2.into());
@@ -1507,7 +1501,7 @@ mod tests {
             .push(std::sync::Arc::new(crate::types::Table::default()));
         assert!(!accepted(&original, &sideways_candidate()));
         let mut original = primary(&["Cash"]);
-        original.ocr_elements.as_mut().unwrap()[0].geometry = crate::types::OcrBoundingGeometry::Rectangle {
+        original.ocr_elements[0].geometry = crate::types::OcrBoundingGeometry::Rectangle {
             left: 0,
             top: 0,
             width: 0,
@@ -1515,28 +1509,31 @@ mod tests {
         };
         assert!(!accepted(&original, &sideways_candidate()));
         let mut candidate = sideways_candidate();
-        candidate.ocr_elements.as_mut().unwrap()[0].backend_metadata.clear();
+        candidate.ocr_elements[0].backend_metadata.clear();
         assert!(!accepted(&primary(&["Cash"]), &candidate));
     }
 
     #[test]
     fn explicit_psm_preprocessing_payload_modes_and_disabled_ocr_are_preserved() {
-        assert!(eligible(&OcrConfig::default()));
+        assert!(eligible(
+            crate::plugins::set::default_plugin_set(),
+            &OcrConfig::default()
+        ));
         let mut config = OcrConfig::default();
         config.tesseract_config.get_or_insert_default().psm = Some(11);
-        assert!(!eligible(&config));
+        assert!(!eligible(crate::plugins::set::default_plugin_set(), &config));
         config.tesseract_config.as_mut().unwrap().psm = None;
-        config.tesseract_config.as_mut().unwrap().preprocessing = Some(Default::default());
-        assert!(!eligible(&config));
-        config.tesseract_config.as_mut().unwrap().preprocessing = None;
-        config.tesseract_config.as_mut().unwrap().output_format = "hocr".into();
-        assert!(!eligible(&config));
+        config.preprocessing = Some(Default::default());
+        assert!(!eligible(crate::plugins::set::default_plugin_set(), &config));
+        config.preprocessing = None;
+        config.tesseract_config.as_mut().unwrap().output_format = crate::types::TesseractOutputFormat::Hocr;
+        assert!(!eligible(crate::plugins::set::default_plugin_set(), &config));
         config.tesseract_config = None;
         config.enabled = false;
-        assert!(!eligible(&config));
+        assert!(!eligible(crate::plugins::set::default_plugin_set(), &config));
         config.enabled = true;
         config.auto_rotate = Some(true);
-        assert!(!eligible(&config));
+        assert!(!eligible(crate::plugins::set::default_plugin_set(), &config));
     }
 
     #[test]
@@ -1550,7 +1547,7 @@ mod tests {
         assert!(
             restore_elements(sideways_candidate(), &requested)
                 .ocr_elements
-                .is_none()
+                .is_empty()
         );
         requested.element_config = Some(OcrElementConfig {
             include_elements: true,
@@ -1560,16 +1557,10 @@ mod tests {
         assert!(
             restore_elements(sideways_candidate(), &requested)
                 .ocr_elements
-                .is_none()
+                .is_empty()
         );
         requested.element_config.as_mut().unwrap().min_level = OcrElementLevel::Word;
-        assert_eq!(
-            restore_elements(sideways_candidate(), &requested)
-                .ocr_elements
-                .unwrap()
-                .len(),
-            9
-        );
+        assert_eq!(restore_elements(sideways_candidate(), &requested).ocr_elements.len(), 9);
     }
     #[test]
     fn cold_osd_probe_does_not_download_or_switch_the_primary_model_directory() {
@@ -1653,7 +1644,7 @@ mod tests {
         let candidate = sideways_candidate();
         let mut original = primary(&["Cash"]);
         assert!(accepted(&original, &candidate));
-        original.ocr_elements.as_mut().unwrap()[0].geometry = crate::types::OcrBoundingGeometry::Rectangle {
+        original.ocr_elements[0].geometry = crate::types::OcrBoundingGeometry::Rectangle {
             left: 0,
             top: 0,
             width: 10,
@@ -1673,7 +1664,7 @@ mod tests {
             "different processed rasters cannot share literal geometry"
         );
         let mut original = primary(&["Cash"]);
-        original.ocr_elements.as_mut().unwrap()[0].geometry = crate::types::OcrBoundingGeometry::Rectangle {
+        original.ocr_elements[0].geometry = crate::types::OcrBoundingGeometry::Rectangle {
             left: 120,
             top: 25,
             width: 10,
@@ -1723,23 +1714,27 @@ mod tests {
                 ..Default::default()
             },
             OcrConfig {
-                tesseract_config: Some(crate::types::TesseractConfig {
-                    language: vec!["jpn_vert".into()],
-                    ..Default::default()
-                }),
+                tesseract_config: Some(crate::types::TesseractConfig::default()),
+                language: vec!["jpn_vert".into()],
                 ..Default::default()
             },
         ];
         for config in configurations {
             assert!(
-                !eligible(&config),
+                !eligible(crate::plugins::set::default_plugin_set(), &config),
                 "preserve the existing language-selected vertical PSM policy"
             );
         }
-        assert!(eligible(&OcrConfig {
-            language: vec!["eng".into(), "jpn".into()],
-            ..Default::default()
-        }));
-        assert!(eligible(&OcrConfig::default()));
+        assert!(eligible(
+            crate::plugins::set::default_plugin_set(),
+            &OcrConfig {
+                language: vec!["eng".into(), "jpn".into()],
+                ..Default::default()
+            }
+        ));
+        assert!(eligible(
+            crate::plugins::set::default_plugin_set(),
+            &OcrConfig::default()
+        ));
     }
 }

@@ -55,10 +55,13 @@ from __future__ import annotations
 
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HEADER = REPO_ROOT / "crates/xberg-ffi/include/xberg.h"
+CBINDGEN_CONFIG = REPO_ROOT / "crates/xberg-ffi/cbindgen.toml"
+FFI_SOURCE = REPO_ROOT / "crates/xberg-ffi/src/lib.rs"
 NATIVE_METHODS = REPO_ROOT / "packages/csharp/src/Xberg/NativeMethods.cs"
 RUNTIME_TEMPLATE = REPO_ROOT / "packages/csharp/Xberg/runtime.json.template"
 JAVA_NATIVE_LIB = REPO_ROOT / "packages/java/io/xberg/NativeLib.java"
@@ -113,6 +116,7 @@ KNOWN_BROKEN = {
         # The polygon writer returns int32_t; XbergRs.java:47 narrows it with `(int)(long)`
         # exactly as the entries above do. ~keep
         "xberg_append_polygon_annotation": _INT32_AS_LONG,
+        "xberg_append_polygon_annotations": _INT32_AS_LONG,
         **dict.fromkeys(_PLUGIN_REGISTRY_INT32, _INT32_AS_LONG),
         **dict.fromkeys(
             (
@@ -187,6 +191,51 @@ def split_params(raw: str) -> list[str]:
 
 
 _SCALAR_TYPEDEF = re.compile(r"typedef\s+(\w[\w ]*?)\s+(\w+)\s*;")
+
+
+_RUST_SCALARS = {
+    "u64": "uint64_t",
+    "i64": "int64_t",
+    "usize": "uintptr_t",
+    "isize": "intptr_t",
+    "f64": "double",
+    "u32": "uint32_t",
+    "i32": "int32_t",
+    "f32": "float",
+    "u8": "uint8_t",
+    "bool": "bool",
+}
+
+
+def _c_spelling(rust_type: str) -> str:
+    """The C spelling of a Rust type. An unknown name stays as it is and so fails as unreadable."""
+    text = " ".join(rust_type.split())
+    if text.startswith(("*mut ", "*const ")):
+        return f"{text.split(' ', 1)[1]} *"
+    return _RUST_SCALARS.get(text, text)
+
+
+def private_exports(cbindgen_source: str, rust_source: str) -> dict[str, tuple[str, list[str]]]:
+    """Signatures of the functions cbindgen keeps out of the header, read from the Rust source.
+
+    A binding may call an export that the public header omits on purpose. The header cannot confirm
+    such a symbol, so the Rust definition does. A name the source does not export stays out of the
+    result, and the coverage check then reports it. ~keep
+    """
+    excluded = tomllib.loads(cbindgen_source).get("export", {}).get("exclude", [])
+    signatures = {}
+    for name in excluded:
+        if not name.startswith("xberg_"):
+            continue
+        found = re.search(
+            rf'#\[unsafe\(no_mangle\)\]\s*pub (?:unsafe )?extern "C" fn {re.escape(name)}\(([^)]*)\)\s*(?:->\s*([^{{]+?)\s*)?\{{',
+            rust_source,
+        )
+        if found is None:
+            continue
+        parameters = [part.split(":", 1)[1] for part in found.group(1).split(",") if part.strip()]
+        signatures[name] = (_c_spelling(found.group(2) or "void"), [_c_spelling(part) for part in parameters])
+    return signatures
 
 
 def scalar_typedefs(header_source: str) -> dict[str, str]:
@@ -413,10 +462,14 @@ def check_surface(
             if name in waivers:
                 stale.append(name)
             continue
-        if name in waivers:
-            waived.extend(f"[{surface}] {problem}  [waived: {waivers[name]}]" for problem in problems)
-        else:
-            failures.extend(f"[{surface}] {problem}" for problem in problems)
+        # A waiver covers one defect only: a 32-bit header return declared JAVA_LONG. ~keep
+        header_return = header_functions[name][0]
+        widened_return = f"{name}: return -- header `{header_return}` vs {surface} `JAVA_LONG`"
+        for problem in problems:
+            if name in waivers and problem == widened_return and width_class(header_return, typedefs) == 32:
+                waived.append(f"[{surface}] {problem}  [waived: {waivers[name]}]")
+            else:
+                failures.append(f"[{surface}] {problem}")
 
     if stale:
         print(f"[{surface}] FATAL: waivers no longer reproduce and must be removed:")
@@ -427,7 +480,7 @@ def check_surface(
 
 
 def main() -> int:
-    for path in (HEADER, NATIVE_METHODS, RUNTIME_TEMPLATE, JAVA_NATIVE_LIB):
+    for path in (HEADER, CBINDGEN_CONFIG, FFI_SOURCE, NATIVE_METHODS, RUNTIME_TEMPLATE, JAVA_NATIVE_LIB):
         if not path.is_file():
             print(f"FATAL: {path} not found", file=sys.stderr)
             return 2
@@ -445,6 +498,9 @@ def main() -> int:
     typedefs = scalar_typedefs(header_source)
     header_functions = parse_header(header_source)
     print(f"header declarations parsed: {len(header_functions)}")
+    private_functions = private_exports(CBINDGEN_CONFIG.read_text(), FFI_SOURCE.read_text())
+    print(f"private exports parsed from the Rust source: {len(private_functions)}")
+    header_functions = private_functions | header_functions
 
     csharp_source = NATIVE_METHODS.read_text()
     java_source = JAVA_NATIVE_LIB.read_text()

@@ -6,7 +6,7 @@
 //! PDF Spec: ISO 32000-1:2008, Section 7.4.6 - CCITTFaxDecode Filter
 //! CCITT Spec: ITU-T Recommendation T.6 - Facsimile coding schemes and coding control functions
 
-use crate::decoders::CcittParams;
+use crate::decoders::{CcittParams, check_output_cap, default_max_decompressed_size};
 use crate::error::{Error, Result};
 
 /// Decompresses CCITT encoded data (Group 3 or Group 4).
@@ -38,6 +38,15 @@ pub fn decompress_ccitt(data: &[u8], params: &CcittParams) -> Result<Vec<u8>> {
 /// beyond `rows_valid` with a value that draws nothing under the mask's own
 /// `/Decode`.
 pub fn decompress_ccitt_reporting(data: &[u8], params: &CcittParams) -> Result<(Vec<u8>, usize)> {
+    decompress_ccitt_capped(data, params, default_max_decompressed_size())
+}
+
+/// [`decompress_ccitt_reporting`] with the output cap of a document's limits; `0` disables the cap.
+pub(crate) fn decompress_ccitt_capped(
+    data: &[u8],
+    params: &CcittParams,
+    max_output_bytes: usize,
+) -> Result<(Vec<u8>, usize)> {
     if params.columns == 0 {
         return Err(Error::Decode(
             "CCITT decompression requires /Columns parameter".to_string(),
@@ -48,9 +57,11 @@ pub fn decompress_ccitt_reporting(data: &[u8], params: &CcittParams) -> Result<(
     // the previous `as u16` narrowing silently truncated /Columns > 65535. ~keep
     let width = params.columns;
 
+    check_declared_size(params, max_output_bytes)?;
+
     log_ccitt_decompress_start(data, params);
 
-    let fax_result = decode_ccitt_with_fallback(data, width, params);
+    let fax_result = decode_ccitt_with_fallback(data, width, params, max_output_bytes);
 
     match fax_result {
         Ok((mut output, rows_valid)) => {
@@ -59,12 +70,13 @@ pub fn decompress_ccitt_reporting(data: &[u8], params: &CcittParams) -> Result<(
             }
             Ok((output, rows_valid))
         }
+        Err(error @ Error::LimitExceeded { .. }) => Err(error),
         Err(e) => {
             // Both decoders failed. Do NOT silently return an all-white page
             // (the old behavior that produced the blank-page bug) — warn loudly
             // and surface a controlled white fallback only as a last resort so
             // the failure is visible in logs rather than masked as success. ~keep
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 "CCITT decompression failed ({}x{}, {} bytes, K={}, EncodedByteAlign={}): {} — substituting blank image (DECODE FAILED, not a blank scan)",
                 params.columns,
                 params.rows.unwrap_or(0),
@@ -76,6 +88,16 @@ pub fn decompress_ccitt_reporting(data: &[u8], params: &CcittParams) -> Result<(
             build_blank_fallback(width, params).map(|fallback| (fallback, 0))
         }
     }
+}
+
+/// Refuses a declared raster over the output cap before any decoder or fallback allocates for it.
+fn check_declared_size(params: &CcittParams, max_output_bytes: usize) -> Result<()> {
+    let bytes_per_row = (params.columns as usize).div_ceil(8);
+    let rows = params.rows.unwrap_or(1).max(1) as usize;
+    let bytes = bytes_per_row
+        .checked_mul(rows)
+        .ok_or_else(|| Error::Decode("CCITT declared output size overflow".to_string()))?;
+    check_output_cap("CCITTFaxDecode", bytes, max_output_bytes)
 }
 
 /// Logs the CCITT decompression parameters at the start of a decode attempt. ~keep
@@ -99,18 +121,23 @@ fn log_ccitt_decompress_start(data: &[u8], params: &CcittParams) {
 /// Tries the in-house CCITT decoder first, falling back to the `fax` crate
 /// when it cannot make progress. Split out of [`decompress_ccitt`] to keep
 /// that function focused on the overall decode-then-fallback flow. ~keep
-fn decode_ccitt_with_fallback(data: &[u8], width: u32, params: &CcittParams) -> Result<(Vec<u8>, usize)> {
+fn decode_ccitt_with_fallback(
+    data: &[u8],
+    width: u32,
+    params: &CcittParams,
+    max_output_bytes: usize,
+) -> Result<(Vec<u8>, usize)> {
     let height_opt = params.rows;
 
     // Primary: the in-house decoder (Group 4 T.6, and Group 3 T.4 for K >= 0).
     // It honors /EncodedByteAlign (which the fax crate cannot — its bit reader
     // is private) and recovers partial content from truncated/damaged streams
     // instead of blanking the page. ~keep
-    let in_house = crate::decoders::ccitt::decode(data, params);
+    let in_house = crate::decoders::ccitt::decode_with_cap(data, params, max_output_bytes);
     match in_house {
         Ok(decoded) => {
             if decoded.recovered_partial {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     "CCITT: recovered {} rows then padded white (truncated/damaged stream, {}x{}, {} bytes)",
                     decoded.rows_decoded,
                     params.columns,
@@ -120,12 +147,13 @@ fn decode_ccitt_with_fallback(data: &[u8], width: u32, params: &CcittParams) -> 
             }
             Ok((decoded.data, decoded.rows_decoded))
         }
+        Err(error @ Error::LimitExceeded { .. }) => Err(error),
         Err(in_house_err) => {
             // A stream the in-house decoder couldn't make progress on: fall
             // back to the legacy fax crate before giving up. ~keep
             tracing::debug!("CCITT in-house decode declined ({in_house_err}); trying fax crate");
             // The fax crate reports no row count; it decodes the whole image or errors.
-            decompress_with_fax(data, width, height_opt, params).map(|out| (out, usize::MAX))
+            decompress_with_fax(data, width, height_opt, params, max_output_bytes).map(|out| (out, usize::MAX))
         }
     }
 }
@@ -154,7 +182,13 @@ fn build_blank_fallback(width: u32, params: &CcittParams) -> Result<Vec<u8>> {
 /// The fax crate is more lenient with malformed EOFB markers compared to ccitt-t4-t6,
 /// which makes it better suited for handling real-world PDF files that don't strictly
 /// comply with the CCITT specification.
-fn decompress_with_fax(data: &[u8], width: u32, height: Option<u32>, params: &CcittParams) -> Result<Vec<u8>> {
+fn decompress_with_fax(
+    data: &[u8],
+    width: u32,
+    height: Option<u32>,
+    params: &CcittParams,
+    cap: usize,
+) -> Result<Vec<u8>> {
     let width_usize = width as usize;
 
     tracing::debug!(
@@ -165,13 +199,14 @@ fn decompress_with_fax(data: &[u8], width: u32, height: Option<u32>, params: &Cc
         params.k
     );
 
-    match try_decode_with_fax(data, width_usize, height, params) {
+    match try_decode_with_fax(data, width_usize, height, params, cap) {
         Ok(output) if !output.is_empty() => {
             return Ok(output);
         }
         Ok(_empty) => {
             tracing::debug!("First attempt returned no data, trying with leading zeros stripped");
         }
+        Err(error @ Error::LimitExceeded { .. }) => return Err(error),
         Err(e) => {
             tracing::debug!("First attempt failed: {}, trying with leading zeros stripped", e);
         }
@@ -206,7 +241,7 @@ fn decompress_with_fax(data: &[u8], width: u32, height: Option<u32>, params: &Cc
                 .join(" ")
         );
 
-        match try_decode_with_fax(&trimmed_data, width_usize, height, params) {
+        match try_decode_with_fax(&trimmed_data, width_usize, height, params, cap) {
             Ok(output) if !output.is_empty() => {
                 tracing::trace!("Successfully decompressed after stripping leading zeros!");
                 return Ok(output);
@@ -214,6 +249,7 @@ fn decompress_with_fax(data: &[u8], width: u32, height: Option<u32>, params: &Cc
             Ok(_) => {
                 tracing::debug!("Strip attempt also returned no data");
             }
+            Err(error @ Error::LimitExceeded { .. }) => return Err(error),
             Err(e) => {
                 tracing::debug!("Strip attempt also failed: {}", e);
             }
@@ -225,7 +261,13 @@ fn decompress_with_fax(data: &[u8], width: u32, height: Option<u32>, params: &Cc
     ))
 }
 
-fn try_decode_with_fax(data: &[u8], width: usize, height: Option<u32>, params: &CcittParams) -> Result<Vec<u8>> {
+fn try_decode_with_fax(
+    data: &[u8],
+    width: usize,
+    height: Option<u32>,
+    params: &CcittParams,
+    max_output_bytes: usize,
+) -> Result<Vec<u8>> {
     use fax::decoder;
 
     let bytes_per_row = width.div_ceil(8);
@@ -248,7 +290,7 @@ fn try_decode_with_fax(data: &[u8], width: usize, height: Option<u32>, params: &
         let mut callback_error = None;
         let success = decoder::decode_g4(bytes_iter, width as u32, height, |transitions: &[u32]| {
             if callback_error.is_none() && max_rows.is_none_or(|rows| rows_decoded < rows) {
-                if let Err(error) = append_transition_row(&mut output, transitions, width) {
+                if let Err(error) = append_capped_row(&mut output, transitions, width, max_output_bytes) {
                     callback_error = Some(error);
                     return;
                 }
@@ -265,7 +307,7 @@ fn try_decode_with_fax(data: &[u8], width: usize, height: Option<u32>, params: &
         let mut callback_error = None;
         let success = decoder::decode_g3(bytes_iter, |transitions: &[u32]| {
             if callback_error.is_none() && max_rows.is_none_or(|rows| rows_decoded < rows) {
-                if let Err(error) = append_transition_row(&mut output, transitions, width) {
+                if let Err(error) = append_capped_row(&mut output, transitions, width, max_output_bytes) {
                     callback_error = Some(error);
                     return;
                 }
@@ -291,9 +333,20 @@ fn try_decode_with_fax(data: &[u8], width: usize, height: Option<u32>, params: &
         tracing::debug!("CCITT decoder returned success but no rows produced");
         Ok(Vec::new())
     } else {
-        tracing::warn!("CCITT fax decoder returned None");
+        crate::diagnostics::diag_warn!("CCITT fax decoder returned None");
         Err(Error::Decode("CCITT fax decoder failed".to_string()))
     }
+}
+
+/// [`append_transition_row`] that refuses a row taking `output` past `max_output_bytes`: with no
+/// `/Rows`, only this bounds what the data can expand to.
+fn append_capped_row(output: &mut Vec<u8>, transitions: &[u32], width: usize, max_output_bytes: usize) -> Result<()> {
+    check_output_cap(
+        "CCITTFaxDecode",
+        output.len().saturating_add(width.div_ceil(8)),
+        max_output_bytes,
+    )?;
+    append_transition_row(output, transitions, width)
 }
 
 /// Convert run-length transition positions to byte-packed pixels.
@@ -400,15 +453,15 @@ pub fn bilevel_to_grayscale(bilevel_data: &[u8], width: u32, height: u32) -> Vec
     // way the other image expanders in this crate do (see
     // MAX_UNPACKED_OUTPUT_BYTES / MAX_INDEXED_OUTPUT_BYTES in
     // extractors/images.rs). ~keep
-    const MAX_GRAYSCALE_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
+    const MAX_GRAYSCALE_OUTPUT_BYTES: usize = crate::limits::DEFAULT_MAX_BYTES;
     let Some(output_bytes) = width.checked_mul(height) else {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             "CCITT bilevel-to-grayscale size overflow: {width} x {height} exceeds usize; refusing to expand"
         );
         return Vec::new();
     };
     if output_bytes > MAX_GRAYSCALE_OUTPUT_BYTES {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             "Refusing to expand a {output_bytes}-byte CCITT grayscale buffer (cap {MAX_GRAYSCALE_OUTPUT_BYTES}); \
              width={width}, height={height}"
         );
@@ -479,6 +532,49 @@ mod tests {
         assert!(
             grayscale.is_empty(),
             "huge declared width x height must not be allocated"
+        );
+    }
+
+    #[test]
+    fn a_declared_size_over_the_cap_is_refused_without_a_blank_fallback() {
+        for (columns, rows) in [(1_000_000, 1_000_000), (60_000, 1_000_000)] {
+            let params = CcittParams {
+                columns,
+                rows: Some(rows),
+                k: -1,
+                ..Default::default()
+            };
+
+            let result = decompress_ccitt(&[], &params);
+
+            assert!(
+                matches!(result, Err(Error::LimitExceeded { .. })),
+                "{columns}x{rows}: {:?}",
+                result.map(|out| out.len())
+            );
+        }
+    }
+
+    #[test]
+    fn the_fax_fallback_stops_at_the_cap_when_rows_is_absent() {
+        // Eight all-white rows of 64 pixels (V0 each), then EOFB.
+        let data = [0xFF, 0x00, 0x10, 0x01];
+        let params = CcittParams {
+            columns: 64,
+            rows: None,
+            k: -1,
+            ..Default::default()
+        };
+
+        let capped = try_decode_with_fax(&data, 64, None, &params, 16);
+
+        assert!(
+            matches!(capped, Err(Error::LimitExceeded { value: 24, max: 16, .. })),
+            "{capped:?}"
+        );
+        assert_eq!(
+            try_decode_with_fax(&data, 64, None, &params, 64).unwrap(),
+            vec![0u8; 64]
         );
     }
 

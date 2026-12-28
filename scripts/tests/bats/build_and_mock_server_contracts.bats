@@ -9,29 +9,6 @@ setup() {
 	xberg_stub_trace cargo
 }
 
-@test "CLI build should forward an explicit target with all features" {
-	run bash "$REPOSITORY_ROOT/scripts/build_cli_binary.sh" aarch64-unknown-linux-gnu
-	xberg_assert_status 0
-	xberg_assert_trace 'cargo build --release --target aarch64-unknown-linux-gnu --package xberg-cli --features all'
-}
-
-@test "CLI build should honor the environment target and prefer an explicit argument" {
-	run env TARGET=x86_64-pc-windows-msvc bash "$REPOSITORY_ROOT/scripts/build_cli_binary.sh"
-	xberg_assert_status 0
-	xberg_assert_trace 'cargo build --release --target x86_64-pc-windows-msvc --package xberg-cli --features all'
-	: >"$XBERG_TRACE"
-	run env TARGET=x86_64-pc-windows-msvc bash "$REPOSITORY_ROOT/scripts/build_cli_binary.sh" aarch64-apple-darwin
-	xberg_assert_status 0
-	xberg_assert_trace 'cargo build --release --target aarch64-apple-darwin --package xberg-cli --features all'
-}
-
-@test "CLI build should reject a missing target before invoking the compiler" {
-	run bash "$REPOSITORY_ROOT/scripts/build_cli_binary.sh"
-	xberg_assert_status 1
-	xberg_assert_output_contains 'Usage:'
-	xberg_assert_trace_empty
-}
-
 @test "mock-server build should select exactly the requested manifests" {
 	run bash "$REPOSITORY_ROOT/scripts/e2e/build-mock-server.sh" all
 	xberg_assert_status 0

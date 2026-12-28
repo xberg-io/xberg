@@ -25,8 +25,7 @@ fn read_fixture(name: &str) -> Option<Vec<u8>> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../test_documents/pdf")
         .join(name);
-    if !path.exists() {
-        eprintln!("skipping: fixture {name} not present at {path:?}");
+    if helpers::skip_if_missing(&format!("pdf/{name}")) {
         return None;
     }
     Some(std::fs::read(&path).unwrap_or_else(|e| panic!("read {name}: {e}")))

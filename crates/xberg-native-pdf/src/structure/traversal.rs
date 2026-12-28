@@ -364,7 +364,11 @@ fn traverse_element_all_pages(
             }
 
             StructChild::ObjectRef(_obj_num, _gen) => {
-                tracing::warn!(object_id = _obj_num, generation = _gen, "skipping unresolved ObjectRef");
+                crate::diagnostics::diag_warn!(
+                    object_id = _obj_num,
+                    generation = _gen,
+                    "skipping unresolved ObjectRef"
+                );
             }
         }
     }
@@ -475,7 +479,11 @@ fn traverse_element(
             StructChild::ObjectRef(_obj_num, _gen) => {
                 // ObjectRef should be resolved at parse time (structure/parser.rs).
                 // If we encounter one here, it means the reference couldn't be resolved. ~keep
-                tracing::warn!(object_id = _obj_num, generation = _gen, "skipping unresolved ObjectRef");
+                crate::diagnostics::diag_warn!(
+                    object_id = _obj_num,
+                    generation = _gen,
+                    "skipping unresolved ObjectRef"
+                );
             }
         }
     }

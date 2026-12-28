@@ -595,14 +595,13 @@ fn test_tj_buffer_append() {
 }
 
 #[test]
-fn test_tj_buffer_append_truncates_long_string() {
+fn test_tj_buffer_append_keeps_a_long_string_whole() {
     let state = crate::content::graphics_state::GraphicsStateStack::new();
     let mut buffer = TjBuffer::new(state.current(), None, None);
     // Create a string larger than 32,767 bytes ~keep
     let long_bytes = vec![0x41u8; 40_000];
     buffer.append(&long_bytes).unwrap();
-    // Should be truncated to 32,767 chars ~keep
-    assert!(buffer.unicode.len() <= 32_767);
+    assert_eq!(buffer.unicode.len(), 40_000);
 }
 
 #[test]
@@ -673,6 +672,19 @@ fn test_should_insert_space_strong_geometric() {
     );
     assert!(decision.insert_space, "Large gap should insert space");
     assert_eq!(decision.source, SpaceSource::GeometricGap);
+}
+
+#[test]
+fn test_should_not_insert_space_after_opening_bracket() {
+    let config = SpanMergingConfig::default();
+    let fonts = HashMap::new();
+    for (before, after) in [("(", "Continued)"), ("[", "note]"), ("{", "value}")] {
+        let decision = should_insert_space(
+            before, after, 10.0, 12.0, "F1", &fonts, true, &config, None, None, 12.0, 12.0, false,
+        );
+        assert!(!decision.insert_space, "{before}{after}");
+        assert_eq!(decision.source, SpaceSource::NoSpace);
+    }
 }
 
 #[test]

@@ -9,7 +9,8 @@ mod helpers;
 #[cfg(feature = "pdf")]
 use helpers::extract_uri_documents_blocking;
 use helpers::{
-    BytesInput, UriBatchInput, extract_bytes_documents, extract_bytes_documents_blocking, extract_uri_documents,
+    BytesInput, UriBatchInput, batch_error, extract_bytes_documents, extract_bytes_documents_blocking,
+    extract_uri_documents,
 };
 
 use xberg::core::config::ExtractionConfig;
@@ -33,7 +34,6 @@ fn assert_text_content(actual: &str, expected: &str) {
 #[cfg(all(feature = "pdf", feature = "office", feature = "tokio-runtime"))]
 async fn test_batch_extract_file_multiple_formats() {
     if !test_documents_available() {
-        println!("Skipping test: test_documents/ directory not found");
         return;
     }
 
@@ -74,9 +74,9 @@ async fn test_batch_extract_file_multiple_formats() {
     assert!(!results[2].content.is_empty(), "TXT content should not be empty");
     assert_eq!(results[2].mime_type, "text/plain");
 
-    assert!(results[0].metadata.error.is_none());
-    assert!(results[1].metadata.error.is_none());
-    assert!(results[2].metadata.error.is_none());
+    assert!(batch_error(&results[0]).is_none());
+    assert!(batch_error(&results[1]).is_none());
+    assert!(batch_error(&results[2]).is_none());
 }
 
 /// Test synchronous batch extraction variant.
@@ -84,7 +84,6 @@ async fn test_batch_extract_file_multiple_formats() {
 #[cfg(feature = "pdf")]
 fn test_batch_extract_file_sync_variant() {
     if !test_documents_available() {
-        println!("Skipping test: test_documents/ directory not found");
         return;
     }
 
@@ -114,14 +113,11 @@ fn test_batch_extract_file_sync_variant() {
         results[0].mime_type, "application/pdf",
         "PDF MIME type should be correct"
     );
-    assert!(results[0].metadata.error.is_none(), "PDF should extract without errors");
+    assert!(batch_error(&results[0]).is_none(), "PDF should extract without errors");
 
     assert!(!results[1].content.is_empty(), "Text content should not be empty");
     assert_eq!(results[1].mime_type, "text/plain", "Text MIME type should be correct");
-    assert!(
-        results[1].metadata.error.is_none(),
-        "Text should extract without errors"
-    );
+    assert!(batch_error(&results[1]).is_none(), "Text should extract without errors");
 }
 
 /// Test batch extraction from bytes.
@@ -186,7 +182,6 @@ async fn test_batch_extract_empty_list() {
 #[tokio::test]
 async fn test_batch_extract_one_file_fails() {
     if !test_documents_available() {
-        println!("Skipping test: test_documents/ directory not found");
         return;
     }
 
@@ -213,13 +208,13 @@ async fn test_batch_extract_one_file_fails() {
     assert_eq!(results.len(), 3);
 
     assert!(!results[0].content.is_empty());
-    assert!(results[0].metadata.error.is_none());
+    assert!(batch_error(&results[0]).is_none());
 
-    assert!(results[1].metadata.error.is_some());
+    assert!(batch_error(&results[1]).is_some());
     assert!(results[1].content.contains("Error:"));
 
     assert!(!results[2].content.is_empty());
-    assert!(results[2].metadata.error.is_none());
+    assert!(batch_error(&results[2]).is_none());
 }
 
 /// Test batch extraction when all files fail.
@@ -244,9 +239,9 @@ async fn test_batch_extract_all_fail() {
 
     assert_eq!(results.len(), 3);
 
-    assert!(results[0].metadata.error.is_some());
-    assert!(results[1].metadata.error.is_some());
-    assert!(results[2].metadata.error.is_some());
+    assert!(batch_error(&results[0]).is_some());
+    assert!(batch_error(&results[1]).is_some());
+    assert!(batch_error(&results[2]).is_some());
 
     assert!(results[0].content.contains("Error:"));
     assert!(results[1].content.contains("Error:"));
@@ -257,7 +252,6 @@ async fn test_batch_extract_all_fail() {
 #[tokio::test]
 async fn test_batch_extract_concurrent() {
     if !test_documents_available() {
-        println!("Skipping test: test_documents/ directory not found");
         return;
     }
 
@@ -283,7 +277,7 @@ async fn test_batch_extract_concurrent() {
     assert_eq!(results.len(), 20);
 
     for result in &results {
-        assert!(result.metadata.error.is_none(), "Result should not have errors");
+        assert!(batch_error(result).is_none(), "Result should not have errors");
         assert!(!result.content.is_empty(), "Result content should not be empty");
         assert_eq!(result.mime_type, "text/plain", "MIME type should be text/plain");
     }
@@ -302,7 +296,6 @@ async fn test_batch_extract_concurrent() {
 #[tokio::test]
 async fn test_batch_extract_large_batch() {
     if !test_documents_available() {
-        println!("Skipping test: test_documents/ directory not found");
         return;
     }
 
@@ -328,7 +321,7 @@ async fn test_batch_extract_large_batch() {
     assert_eq!(results.len(), 50);
 
     for result in &results {
-        assert!(result.metadata.error.is_none());
+        assert!(batch_error(result).is_none());
         assert!(!result.content.is_empty());
         assert_eq!(result.mime_type, "text/plain");
     }

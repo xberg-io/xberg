@@ -98,16 +98,13 @@ async fn assert_body_content(frontmatter: &str, format: OutputFormat, mime_type:
 }
 
 fn element_texts(document: &ExtractedDocument) -> Vec<&str> {
-    let elements = document
-        .elements
-        .as_ref()
-        .expect("actual element extraction is enabled");
+    let elements = document.elements.as_slice();
     assert!(!elements.is_empty());
     elements.iter().map(|element| element.text.as_str()).collect()
 }
 
 fn chunk_texts(document: &ExtractedDocument) -> Vec<&str> {
-    let chunks = document.chunks.as_ref().expect("actual chunking is enabled");
+    let chunks = document.chunks.as_slice();
     assert!(!chunks.is_empty());
     chunks.iter().map(|chunk| chunk.content.as_str()).collect()
 }

@@ -526,7 +526,7 @@ fn parse_escape_sequence(token: &str) -> Option<String> {
 /// # Arguments
 ///
 /// * `value` - A 32-bit value where the high 16 bits are the high surrogate
-///            and the low 16 bits are the low surrogate
+///   and the low 16 bits are the low surrogate
 ///
 /// # Returns
 ///
@@ -667,14 +667,15 @@ pub fn parse_tounicode_cmap(data: &[u8]) -> Result<CMap> {
     // Parse bfchar and bfrange sections in document order so that later entries
     // overwrite earlier ones for the same code (ISO 32000-1:2008 §9.10.3).
     // pdf.js, MuPDF, and Poppler all use this last-wins, document-order semantics. ~keep
+    let mut range_budget = MAX_CMAP_CHAR_MAPPINGS;
     for (kind, section) in bf_sections_in_document_order(&content) {
         match kind {
             BfSectionKind::Char => apply_bfchar_section(&mut cmap, section),
-            BfSectionKind::Range => apply_bfrange_section(&mut cmap, section),
+            BfSectionKind::Range => apply_bfrange_section(&mut cmap, section, &mut range_budget),
         }
     }
 
-    apply_notdefrange_sections(&mut cmap, &content);
+    apply_notdefrange_sections(&mut cmap, &content, &mut range_budget);
 
     cmap.compress_sequential_ranges();
     Ok(cmap)
@@ -694,7 +695,7 @@ pub fn parse_tounicode_cmap(data: &[u8]) -> Result<CMap> {
 /// unchanged. ~keep
 fn apply_codespacerange_sections(cmap: &mut CMap, content: &str) {
     for section in extract_sections(content, "begincodespacerange", "endcodespacerange") {
-        for line in section.lines() {
+        for line in significant_lines(section) {
             let width = parse_codespacerange_line_width(line);
             if width > cmap.code_width {
                 cmap.code_width = width;
@@ -713,7 +714,7 @@ fn apply_bfchar_section(cmap: &mut CMap, section: &str) {
     let mut malformed = 0usize;
     for line in section.lines().map(bfchar_line_code) {
         if cmap.is_full() {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 "ToUnicode bfchar section exceeds {MAX_CMAP_CHAR_MAPPINGS} mappings; remaining lines ignored"
             );
             break;
@@ -740,7 +741,7 @@ fn apply_bfchar_section(cmap: &mut CMap, section: &str) {
 /// out of `parse_tounicode_cmap` purely to keep that function within the
 /// repository's line-length guideline; behavior and evaluation order are
 /// unchanged. ~keep
-fn apply_bfrange_section(cmap: &mut CMap, section: &str) {
+fn apply_bfrange_section(cmap: &mut CMap, section: &str, budget: &mut usize) {
     let mut attempted = 0usize;
     let mut malformed = 0usize;
     let mut capped = false;
@@ -750,17 +751,22 @@ fn apply_bfrange_section(cmap: &mut CMap, section: &str) {
             return;
         }
         attempted += 1;
-        let Some(mappings) = parse_bfrange_line(record) else {
+        let Some(mappings) = parse_bfrange_line(record, budget) else {
             malformed += 1;
             return;
         };
         tracing::trace!("ToUnicode bfrange: {} mappings parsed", mappings.len());
         for (src, dst) in mappings {
+            // `insert` still overwrites a full map, so later entries on the same line stop here too. ~keep
+            if cmap.is_full() {
+                capped = true;
+                break;
+            }
             cmap.insert(src, dst);
         }
     });
     if capped {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             "ToUnicode bfrange section exceeds {MAX_CMAP_CHAR_MAPPINGS} mappings; remaining records ignored"
         );
     }
@@ -771,9 +777,9 @@ fn apply_bfrange_section(cmap: &mut CMap, section: &str) {
 /// mappings to `cmap`. Split out of `parse_tounicode_cmap` purely to keep
 /// that function within the repository's line-length guideline; behavior
 /// and evaluation order are unchanged. ~keep
-fn apply_notdefrange_sections(cmap: &mut CMap, content: &str) {
+fn apply_notdefrange_sections(cmap: &mut CMap, content: &str, budget: &mut usize) {
     for section in extract_sections(content, "beginnotdefrange", "endnotdefrange") {
-        apply_notdefrange_section(cmap, section);
+        apply_notdefrange_section(cmap, section, budget);
     }
 }
 
@@ -781,7 +787,7 @@ fn apply_notdefrange_sections(cmap: &mut CMap, content: &str) {
 /// mappings to `cmap`. Split out of `apply_notdefrange_sections` purely to
 /// keep nesting within the repository's guideline; behavior and evaluation
 /// order are unchanged. ~keep
-fn apply_notdefrange_section(cmap: &mut CMap, section: &str) {
+fn apply_notdefrange_section(cmap: &mut CMap, section: &str, budget: &mut usize) {
     let mut attempted = 0usize;
     let mut malformed = 0usize;
     for line in significant_lines(section) {
@@ -789,7 +795,7 @@ fn apply_notdefrange_section(cmap: &mut CMap, section: &str) {
             break;
         }
         attempted += 1;
-        let Some(mappings) = parse_notdefrange_line(line) else {
+        let Some(mappings) = parse_notdefrange_line(line, budget) else {
             malformed += 1;
             continue;
         };
@@ -810,14 +816,13 @@ enum BfSectionKind {
     Range,
 }
 
-/// Lines of a `begin…end` section body worth attempting to parse: skips blank
-/// lines and lines that are entirely a PostScript comment (`%` to
-/// end-of-line), neither of which represent a malformation.
+/// Lines of a `begin…end` section body worth attempting to parse: split on CR or LF, with PostScript comments
+/// (`%` to end-of-line) removed, and blank results skipped. ~keep
 pub(crate) fn significant_lines(section: &str) -> impl Iterator<Item = &str> {
     section
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('%'))
+        .split(['\r', '\n'])
+        .map(|line| cmap_line_code(line).trim())
+        .filter(|line| !line.is_empty())
 }
 
 /// Emit one aggregated `tracing::warn!` for a `begin…end` block that had at
@@ -828,7 +833,7 @@ pub(crate) fn significant_lines(section: &str) -> impl Iterator<Item = &str> {
 /// dropped, parsing continues with everything else in the block). ~keep
 fn warn_on_malformed_lines(section_kind: &str, attempted: usize, malformed: usize) {
     if malformed > 0 {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             "ToUnicode CMap: {} of {} {} line(s) failed to parse (malformed hex or unmappable \
              code point); those entries are skipped",
             malformed,
@@ -856,13 +861,6 @@ fn bfchar_line_code(line: &str) -> std::borrow::Cow<'_, str> {
         code.push_str(cmap_line_code(fragment));
     }
     Cow::Owned(code)
-}
-
-fn cmap_code_lines(section: &str) -> impl Iterator<Item = &str> {
-    section
-        .split(['\r', '\n'])
-        .map(|line| cmap_line_code(line).trim())
-        .filter(|line| !line.is_empty())
 }
 
 fn find_bf_delimiter(content: &str, delimiter: &str) -> Option<usize> {
@@ -895,7 +893,7 @@ fn bf_sections_in_document_order(content: &str) -> impl Iterator<Item = (BfSecti
                 // rest of the stream. DEGRADED — drop this block and keep
                 // scanning; a single damaged block does not invalidate
                 // mappings found elsewhere in the CMap. ~keep
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     "ToUnicode CMap: `beginbfchar` has no matching `endbfchar`; dropping this \
                      truncated block"
                 );
@@ -904,7 +902,7 @@ fn bf_sections_in_document_order(content: &str) -> impl Iterator<Item = (BfSecti
                     remaining = &body[end + "endbfrange".len()..];
                     return Some((BfSectionKind::Range, &body[..end]));
                 }
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     "ToUnicode CMap: `beginbfrange` has no matching `endbfrange`; dropping this \
                      truncated block"
                 );
@@ -935,7 +933,7 @@ pub(crate) fn extract_sections<'a>(content: &'a str, begin: &str, end: &str) -> 
             // kind, so the rest of the stream is dropped for this
             // begin/end pair specifically (other keyword pairs, e.g. bfchar
             // sections, are scanned independently and are unaffected). ~keep
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 "ToUnicode CMap: `{}` has no matching `{}`; the rest of the stream is dropped \
                  for this section type",
                 begin,
@@ -989,7 +987,7 @@ fn parse_wmode_directive(content: &str) -> Option<u8> {
         // the caller fall back to the horizontal default — the spec
         // (§9.7.5.4) only defines values 0 and 1. ~keep
         other => {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 "Non-standard /WMode {} in CMap stream; falling back to horizontal (WMode 0)",
                 other
             );

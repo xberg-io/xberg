@@ -21,14 +21,25 @@ pub struct LzwDecoder;
 
 impl StreamDecoder for LzwDecoder {
     fn decode(&self, input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
-        match decode_lzw_weezl(input, max_output_bytes, None) {
+        // `/EarlyChange 1` is the default (ISO 32000-1 Table 8), and a late-change decoder can accept
+        // such a stream and return wrong bytes. The late-change attempt reads undeclared late-change
+        // streams only when the early-change one rejects them; some decode to wrong bytes instead. ~keep
+        // The expansion depends on the code-width mode, so data read in the wrong mode can cross the
+        // cap while the other mode stays inside it. A cap error stands only when both fail. ~keep
+        let cap_error = match decode_lzw_weezl(input, max_output_bytes, true, false) {
+            WeezlAttempt::Recovered(data) => return Ok(data),
+            WeezlAttempt::CapExceeded(err) => Some(err),
+            WeezlAttempt::Failed => None,
+        };
+        // After a cap error the late-change result must use the whole input: early-change data read
+        // this way tends to hit a spurious end-of-data code and would pass as a short stream. ~keep
+        match decode_lzw_weezl(input, max_output_bytes, false, cap_error.is_some()) {
             WeezlAttempt::Recovered(data) => Ok(data),
-            // A cap violation is not a "this decoder can't handle it" failure the custom
-            // fallback might succeed at differently — it is a real property of the stream's
-            // expansion, so re-decoding the same input through an independent implementation
-            // would only repeat the same bounded allocation for no benefit. ~keep
-            WeezlAttempt::CapExceeded(err) => Err(err),
-            WeezlAttempt::Failed => decode_lzw_custom(input, max_output_bytes),
+            WeezlAttempt::CapExceeded(err) => Err(cap_error.unwrap_or(err)),
+            WeezlAttempt::Failed => match cap_error {
+                Some(err) => Err(err),
+                None => decode_lzw_custom(input, max_output_bytes),
+            },
         }
     }
 
@@ -37,8 +48,17 @@ impl StreamDecoder for LzwDecoder {
     }
 }
 
+/// Decodes a stream that declares `/EarlyChange 0`.
+pub(super) fn decode_late_change(input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
+    match decode_lzw_weezl(input, max_output_bytes, false, false) {
+        WeezlAttempt::Recovered(data) => Ok(data),
+        WeezlAttempt::CapExceeded(error) => Err(error),
+        WeezlAttempt::Failed => LzwDecoder.decode(input, max_output_bytes),
+    }
+}
+
 pub(super) fn decode_complete(input: &[u8], limit: usize, early_change: bool) -> Result<Vec<u8>> {
-    match decode_lzw_weezl(input, limit, Some(early_change)) {
+    match decode_lzw_weezl(input, limit, early_change, true) {
         WeezlAttempt::Recovered(data) => Ok(data),
         WeezlAttempt::CapExceeded(error) => Err(error),
         WeezlAttempt::Failed => Err(Error::Decode("LZWDecode: incomplete code stream".into())),
@@ -64,12 +84,11 @@ enum WeezlAttempt {
 /// chunks via `decode_bytes` rather than `Decoder::decode`'s single unbounded call so a
 /// dense LZW stream aborts mid-decode instead of materialising its full expansion before
 /// anything checks it (GH#1764).
-fn decode_lzw_weezl(input: &[u8], max_output_bytes: usize, complete_early_change: Option<bool>) -> WeezlAttempt {
+fn decode_lzw_weezl(input: &[u8], max_output_bytes: usize, early_change: bool, complete: bool) -> WeezlAttempt {
     use weezl::{BitOrder, LzwStatus, decode::Decoder as WeezlDecoder};
 
     // PDF uses MSB bit order, 8-bit minimum code size ~keep
-    let complete = complete_early_change.is_some();
-    let mut decoder = if complete_early_change == Some(true) {
+    let mut decoder = if early_change {
         WeezlDecoder::with_tiff_size_switch(BitOrder::Msb, 8)
     } else {
         WeezlDecoder::new(BitOrder::Msb, 8)
@@ -100,14 +119,14 @@ fn decode_lzw_weezl(input: &[u8], max_output_bytes: usize, complete_early_change
             Ok(LzwStatus::Ok) => continue,
             Ok(LzwStatus::NoProgress) | Err(_) if complete => return WeezlAttempt::Failed,
             Ok(LzwStatus::NoProgress) => {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     filter = "LZWDecode",
                     "weezl decode stalled before an end-of-data marker, falling back to custom decoder"
                 );
                 return WeezlAttempt::Failed;
             }
             Err(e) => {
-                tracing::warn!(filter = "LZWDecode", error = ?e, "weezl decode failed, falling back to custom decoder");
+                crate::diagnostics::diag_warn!(filter = "LZWDecode", error = ?e, "weezl decode failed, falling back to custom decoder");
                 return WeezlAttempt::Failed;
             }
         }
@@ -304,6 +323,7 @@ impl<'a> BitReader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::object::Object;
     use weezl::{BitOrder, encode::Encoder as LzwEncoder};
 
     fn reference_table() -> std::collections::HashMap<u16, Vec<u8>> {
@@ -446,6 +466,58 @@ mod tests {
         assert!(result.is_err());
     }
 
+    /// Pseudo-random bytes whose `/EarlyChange 1` encoding the late-change decoder accepts, returning
+    /// a short result with no error.
+    fn early_change_sample() -> Vec<u8> {
+        let mut seed = 0x4993_41f0_a3a1_1fba_u64;
+        (0..1187)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed % 16) as u8
+            })
+            .collect()
+    }
+
+    #[test]
+    fn default_decoding_reads_early_change_data() {
+        let data = early_change_sample();
+        let encoded = LzwEncoder::with_tiff_size_switch(BitOrder::Msb, 8)
+            .encode(&data)
+            .unwrap();
+        assert_eq!(LzwDecoder.decode(&encoded, 0).unwrap(), data);
+    }
+
+    #[test]
+    fn early_change_data_over_the_cap_is_an_error_not_a_short_late_change_result() {
+        let data = early_change_sample();
+        let encoded = LzwEncoder::with_tiff_size_switch(BitOrder::Msb, 8)
+            .encode(&data)
+            .unwrap();
+        let cap = data.len() - 1;
+
+        let result = LzwDecoder.decode(&encoded, cap);
+
+        let message = result.expect_err("data over the cap must be refused").to_string();
+        assert!(message.contains("LZWDecode"), "{message}");
+    }
+
+    #[test]
+    fn a_stream_declaring_early_change_zero_is_decoded_with_late_change() {
+        let data = early_change_sample();
+        let encoded = LzwEncoder::new(BitOrder::Msb, 8).encode(&data).unwrap();
+        let params = std::collections::HashMap::from([("EarlyChange".to_string(), Object::Integer(0))]);
+        let stream = Object::Stream {
+            dict: std::collections::HashMap::from([
+                ("Filter".to_string(), Object::Name("LZWDecode".to_string())),
+                ("DecodeParms".to_string(), Object::Dictionary(params)),
+            ]),
+            data: encoded.into(),
+        };
+        assert_eq!(stream.decode_stream_data().unwrap(), data);
+    }
+
     #[test]
     fn test_lzw_decoder_name() {
         let decoder = LzwDecoder;
@@ -471,13 +543,18 @@ mod tests {
         let result = decoder.decode(&compressed, cap);
 
         let err = result.expect_err("decode must reject output exceeding the cap");
-        let message = err.to_string();
-        let reported_bytes: usize = message
-            .split("output size ")
-            .nth(1)
-            .and_then(|rest| rest.split(' ').next())
-            .and_then(|n| n.parse().ok())
-            .unwrap_or_else(|| panic!("error message did not report an observed size: {message}"));
+        let Error::LimitExceeded {
+            limit: "decoded_bytes",
+            value,
+            max,
+            filter: Some("LZWDecode"),
+        } = err
+        else {
+            panic!("expected the output cap error, got: {err:?}");
+        };
+        assert_eq!(max, cap as u64);
+        assert!(value > max, "reported {value} bytes, not past the {max} byte cap");
+        let reported_bytes = value as usize;
 
         assert!(
             reported_bytes < cap + WEEZL_CHUNK_BYTES,

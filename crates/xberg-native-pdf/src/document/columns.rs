@@ -4,11 +4,6 @@
 //! `document.rs` 1.2 MiB and tripped the 500 KiB file-safety limit. A child module's
 //! `impl` is the same inherent impl and sees the parent's private items unchanged. ~keep
 
-// TODO(xberg-io/xberg#1567): 6 cyclomatic-complexity and 19 size/complexity findings
-// in this file, currently excluded via the quality-debt baseline in alef.toml. Splitting
-// these needs compiler-in-the-loop verification, not a mechanical pass. Delete this
-// note and the file's baseline entry together once it goes green. Help wanted.
-
 use super::*;
 
 // Baselines this thread compared against a bare page-number candidate's line, so a test can prove the
@@ -16,6 +11,315 @@ use super::*;
 #[cfg(test)]
 thread_local! {
     pub(super) static PAGE_NUMBER_BASELINES_COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Most text blocks `topological_block_order` compares pair by pair. A page with more is left to
+/// the other readers. ~keep
+pub(super) const MAX_ORDERED_BLOCKS: usize = 4096;
+
+/// A block whose predecessors are all emitted. The greatest is the next to emit: the topmost, then
+/// the leftmost, then the last one pushed. ~keep
+struct ReadyBlock {
+    y_hi: f32,
+    x0: f32,
+    pushed: usize,
+    block: usize,
+}
+
+impl Ord for ReadyBlock {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use crate::utils::safe_float_cmp;
+        safe_float_cmp(self.y_hi, other.y_hi)
+            .then_with(|| safe_float_cmp(other.x0, self.x0))
+            .then(self.pushed.cmp(&other.pushed))
+    }
+}
+
+impl PartialOrd for ReadyBlock {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for ReadyBlock {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for ReadyBlock {}
+
+/// The blocks in topological order of `before`. `keys` holds the upper edge and the left edge of
+/// each block; among the blocks ready together the topmost, leftmost one comes first. ~keep
+pub(super) fn order_blocks(keys: &[(f32, f32)], before: impl Fn(usize, usize) -> bool) -> Vec<usize> {
+    use crate::utils::safe_float_cmp;
+    // Kahn's algorithm over the `before` relation. The previous
+    // iterative DFS re-pushed every unvisited predecessor each time a
+    // node was expanded (no on-stack marking), which is exponential in
+    // stack growth on block graphs with heavy fan-in — a dense
+    // equation page produced tens of gigabytes of stack and an OOM
+    // kill. Kahn's is O(V^2) for the edge scan and O((V+E) log V) after,
+    // visits each block exactly once, and terminates unconditionally. ~keep
+    let nb = keys.len();
+    let mut result_blocks: Vec<usize> = Vec::with_capacity(nb);
+    let mut successors: Vec<Vec<usize>> = vec![Vec::new(); nb];
+    let mut indegree: Vec<usize> = vec![0; nb];
+    for a in 0..nb {
+        for b in 0..nb {
+            if a != b && before(a, b) {
+                successors[a].push(b);
+                indegree[b] += 1;
+            }
+        }
+    }
+    let mut ready = std::collections::BinaryHeap::new();
+    let mut pushed = 0usize;
+    let mut push = |ready: &mut std::collections::BinaryHeap<ReadyBlock>, block: usize| {
+        let (y_hi, x0) = keys[block];
+        ready.push(ReadyBlock {
+            y_hi,
+            x0,
+            pushed,
+            block,
+        });
+        pushed += 1;
+    };
+    for block in (0..nb).filter(|&block| indegree[block] == 0) {
+        push(&mut ready, block);
+    }
+    let mut emitted = vec![false; nb];
+    while let Some(ReadyBlock { block, .. }) = ready.pop() {
+        if emitted[block] {
+            continue;
+        }
+        emitted[block] = true;
+        result_blocks.push(block);
+        for &successor in &successors[block] {
+            indegree[successor] -= 1;
+            if indegree[successor] == 0 {
+                push(&mut ready, successor);
+            }
+        }
+    }
+    // The `before` relation is acyclic by construction (edges strictly
+    // decrease y within a band or strictly increase x across columns),
+    // but guard against float pathologies leaving blocks unemitted:
+    // append any remainder in reading order rather than dropping text. ~keep
+    if result_blocks.len() < nb {
+        let mut rest: Vec<usize> = (0..nb).filter(|&i| !emitted[i]).collect();
+        rest.sort_by(|&a, &b| safe_float_cmp(keys[b].0, keys[a].0).then_with(|| safe_float_cmp(keys[a].1, keys[b].1)));
+        result_blocks.extend(rest);
+    }
+    result_blocks
+}
+
+/// Column-major band emission order, as a permutation of `spans`' indices. Geometry is read from
+/// `spans` directly (raw span boxes, preserving the run baseline); rotated runs are classified
+/// by their painted page-space box so a sideways line or stamp in the gutter/margin is held out
+/// of the columns and emitted around them, never sorted into a column's rows by its lower edge.
+fn column_major_order(spans: &[crate::layout::TextSpan], gutter_x: f32) -> Vec<usize> {
+    use crate::layout::column_tail::{page_vertical_anchor, upright_column_extents};
+    // A genuine full-width BAND (title/heading/footer that spans both
+    // columns) extends meaningfully on BOTH sides of the gutter. Require an
+    // 8pt overhang each side so a column item whose box merely *clips* the
+    // gutter by a few points — e.g. a hanging reference number ("42.") at the
+    // right column's left edge, or a wrapped line reaching just past the
+    // gutter — is NOT mistaken for a band and pulled out of its column. A
+    // sideways run is measured by its painted box so its flattened advance
+    // cannot make a label inside one column look like a band. ~keep
+    let crosses = |index: usize| {
+        let painted = spans[index].page_bbox();
+        painted.x < gutter_x - 8.0 && painted.right() > gutter_x + 8.0
+    };
+    let inked_upright = |index: usize| {
+        let span = &spans[index];
+        span.rotation_degrees.abs() <= f32::EPSILON && !span.text.trim().is_empty()
+    };
+    let column_extents = upright_column_extents(spans, gutter_x);
+    let separate: Vec<usize> = column_extents
+        .map(|(left_ext, right_ext)| {
+            (0..spans.len())
+                .filter(|&index| {
+                    let span = &spans[index];
+                    if span.rotation_degrees.abs() <= f32::EPSILON || span.text.trim().is_empty() {
+                        return false;
+                    }
+                    let painted = span.page_bbox();
+                    let overlaps = |(lo, hi): (f32, f32)| painted.x < hi && painted.right() > lo;
+                    overlaps(left_ext) == overlaps(right_ext)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let separate_set: std::collections::HashSet<usize> = separate.iter().copied().collect();
+    // Top→bottom, then left→right within a row. Quantize Y to the row band
+    // (`row_aware_span_cmp`) so sub-point baseline jitter between spans on
+    // the SAME visual line (font-metric rounding, a superscript citation's
+    // slightly different Y) cannot invert their X order: a 0.001pt Y
+    // difference under a raw `safe_float_cmp` would sort a mid-line span
+    // ahead of the line's left-edge span, scrambling the line
+    // (PMC8129076 "phase and amplitude of clock-controlled genes83. Thus,
+    // it is clear" — the "83" citation lifts ". Thus" onto a 0.001pt-higher
+    // baseline). The downstream row grouping already uses a 3pt tolerance; ~keep
+    // matching it here keeps the two consistent.
+    let mut src: Vec<usize> = (0..spans.len()).filter(|index| !separate_set.contains(index)).collect();
+    crate::layout::column_tail::sort_by_reading_order(
+        &mut src,
+        |&index| spans[index].reading_order_y(),
+        |&index| spans[index].bbox.x,
+        |&index| spans[index].wmode != 0,
+        |&index| !spans[index].text.trim().is_empty(),
+    );
+    let mut out: Vec<usize> = Vec::with_capacity(spans.len());
+    let mut col_buf: Vec<usize> = Vec::new();
+    let flush = |buf: &mut Vec<usize>, out: &mut Vec<usize>| {
+        if buf.is_empty() {
+            return;
+        }
+        // A full line-height, used to decide when a block sits clearly
+        // *below* the opposite column rather than beside it. ~keep
+        let mut heights: Vec<f32> = buf.iter().map(|&index| spans[index].reading_order_height()).collect();
+        heights.sort_by(|a, b| crate::utils::safe_float_cmp(*a, *b));
+        let line_h = heights.get(heights.len() / 2).copied().unwrap_or(10.0).max(1.0);
+        let (mut left, mut right): (Vec<usize>, Vec<usize>) = std::mem::take(buf).into_iter().partition(|&index| {
+            let painted = spans[index].page_bbox();
+            painted.x + painted.width * 0.5 < gutter_x
+        });
+        // Row-banded (Y quantized to ROW_BAND_TOLERANCE_PT) so sub-point
+        // baseline jitter on a single visual line cannot invert the X order
+        // within that line; see the pre-sort note above. ~keep
+        // Trailing-block peel: a block lying a full line-height BELOW the
+        // entire opposite column is a bottom-spanning block (e.g. a
+        // bottom-left References section), not a parallel column member, so
+        // it must read AFTER both columns at its own y — not within its
+        // column partition (which would print it before the whole opposite
+        // column). oxide bbox.y is top-up (higher y = higher on page), so
+        // "below" = smaller y. Only fires when the opposite column has real
+        // content (>=2 spans) and the block clears its bottom by a line, so ~keep
+        // balanced 2-col bodies (columns ending at ~equal y) are untouched.
+        let bottom_y = |v: &[usize]| {
+            v.iter()
+                .map(|&index| spans[index].reading_order_y())
+                .fold(f32::INFINITY, f32::min)
+        };
+        let right_bottom = bottom_y(&right);
+        let left_bottom = bottom_y(&left);
+        let mut trailing: Vec<usize> = Vec::new();
+        if right.len() >= 2 {
+            left.retain(|&index| {
+                let below = spans[index].reading_order_y() < right_bottom - line_h;
+                if below {
+                    trailing.push(index);
+                }
+                !below
+            });
+        }
+        if left.len() >= 2 {
+            right.retain(|&index| {
+                let below = spans[index].reading_order_y() < left_bottom - line_h;
+                if below {
+                    trailing.push(index);
+                }
+                !below
+            });
+        }
+        let sort_column = |column: &mut Vec<usize>| {
+            crate::layout::column_tail::sort_by_reading_order(
+                column,
+                |&index| spans[index].reading_order_y(),
+                |&index| spans[index].bbox.x,
+                |&index| spans[index].wmode != 0,
+                |&index| !spans[index].text.trim().is_empty(),
+            );
+        };
+        sort_column(&mut left);
+        sort_column(&mut right);
+        sort_column(&mut trailing);
+        // Vertical-writing columns read right-to-left, so the side at the larger x comes first;
+        // horizontal two-column prose keeps its left-to-right column order. ~keep
+        let vertical_columns = left.iter().chain(&right).any(|&index| spans[index].wmode != 0)
+            && left
+                .iter()
+                .chain(&right)
+                .all(|&index| spans[index].wmode != 0 || spans[index].text.trim().is_empty());
+        if vertical_columns {
+            out.append(&mut right);
+            out.append(&mut left);
+        } else {
+            out.append(&mut left);
+            out.append(&mut right);
+        }
+        out.append(&mut trailing);
+    };
+    let mut i = 0;
+    while i < src.len() {
+        let y0 = spans[src[i]].reading_order_y();
+        let mut row: Vec<usize> = Vec::new();
+        while i < src.len() && (spans[src[i]].reading_order_y() - y0).abs() <= 3.0 {
+            row.push(src[i]);
+            i += 1;
+        }
+        if row.iter().any(|&index| crosses(index)) {
+            flush(&mut col_buf, &mut out);
+            crate::layout::column_tail::sort_row_reading_order(
+                &mut row,
+                |&index| spans[index].reading_order_y(),
+                |&index| spans[index].bbox.x,
+                |&index| spans[index].wmode != 0,
+                |&index| !spans[index].text.trim().is_empty(),
+            );
+            out.append(&mut row);
+        } else {
+            col_buf.append(&mut row);
+        }
+    }
+    flush(&mut col_buf, &mut out);
+    if separate.is_empty() {
+        return out;
+    }
+    let (left_ext, right_ext) = column_extents.expect("held-out runs are classified only when both columns carry ink");
+    let mut ys: Vec<f32> = (0..spans.len())
+        .filter(|&index| inked_upright(index))
+        .map(|index| spans[index].reading_order_y())
+        .collect();
+    ys.sort_by(|a, b| crate::utils::safe_float_cmp(*a, *b));
+    let midpoint = if ys.is_empty() {
+        f32::NAN
+    } else {
+        (ys[0] + ys[ys.len() - 1]) * 0.5
+    };
+    let mut separate = separate;
+    separate.sort_by(|&a, &b| page_vertical_anchor(&spans[b]).total_cmp(&page_vertical_anchor(&spans[a])));
+    let mut start = 0;
+    while start < separate.len() {
+        let anchor = page_vertical_anchor(&spans[separate[start]]);
+        let mut end = start + 1;
+        while end < separate.len()
+            && page_vertical_anchor(&spans[separate[end]]).total_cmp(&anchor) == std::cmp::Ordering::Equal
+        {
+            end += 1;
+        }
+        crate::layout::column_tail::sort_row_reading_order(
+            &mut separate[start..end],
+            |&index| spans[index].reading_order_y(),
+            |&index| spans[index].bbox.x,
+            |&index| spans[index].wmode != 0,
+            |&index| !spans[index].text.trim().is_empty(),
+        );
+        start = end;
+    }
+    let (mut leading, mut trailing) = (Vec::new(), Vec::new());
+    for index in separate {
+        let painted = spans[index].page_bbox();
+        let in_gutter = painted.x >= left_ext.1 && painted.right() <= right_ext.0;
+        let anchor = page_vertical_anchor(&spans[index]);
+        if in_gutter && anchor.is_finite() && midpoint.is_finite() && anchor >= midpoint {
+            leading.push(index);
+        } else {
+            trailing.push(index);
+        }
+    }
+    leading.into_iter().chain(out).chain(trailing).collect()
 }
 
 impl PdfDocument {
@@ -172,6 +476,8 @@ impl PdfDocument {
     /// conservative 18 pt central-corridor probe.
     #[allow(dead_code)]
     pub(super) fn measure_single_central_gutter(spans: &[crate::layout::TextSpan]) -> Option<f32> {
+        let spans = crate::layout::column_layout_spans(spans, false);
+        let spans = spans.as_ref();
         const MIN_GUTTER_PT: f32 = 18.0;
         let body: Vec<&crate::layout::TextSpan> = spans
             .iter()
@@ -236,6 +542,8 @@ impl PdfDocument {
     /// cross-gutter union — never create one — keeping non-2-column pages
     /// byte-identical.
     pub(super) fn density_central_gutter(spans: &[crate::layout::TextSpan]) -> Option<f32> {
+        let spans = crate::layout::column_layout_spans(spans, false);
+        let spans = spans.as_ref();
         let finite = |s: &crate::layout::TextSpan| {
             !s.text.trim().is_empty() && s.bbox.width > 0.0 && s.bbox.x.is_finite() && s.bbox.width.is_finite()
         };
@@ -379,6 +687,8 @@ impl PdfDocument {
     /// and multi-word → fails the sparsity + numeric-shape gates). `None` keeps
     /// the caller byte-identical.
     pub(super) fn lift_marginalia_column(spans: &[crate::layout::TextSpan]) -> Option<Vec<usize>> {
+        let spans = crate::layout::column_layout_spans(spans, false);
+        let spans = spans.as_ref();
         use crate::utils::safe_float_cmp;
         let texties: Vec<usize> = (0..spans.len())
             .filter(|&i| {
@@ -524,6 +834,8 @@ impl PdfDocument {
     }
 
     pub(super) fn prose_two_column_gutter(spans: &[crate::layout::TextSpan]) -> Option<f32> {
+        let spans = crate::layout::column_layout_spans(spans, false);
+        let spans = spans.as_ref();
         let body: Vec<&crate::layout::TextSpan> = spans
             .iter()
             .filter(|s| {
@@ -710,6 +1022,8 @@ impl PdfDocument {
     /// corpus discriminator PDFs (see `examples/classify_probe.rs`). Returns the
     /// gutter X on accept, else `None` (caller keeps prior behaviour).
     pub(super) fn classifier_column_gutter(spans: &[crate::layout::TextSpan]) -> Option<f32> {
+        let spans = crate::layout::column_layout_spans(spans, false);
+        let spans = spans.as_ref();
         let finite = |s: &crate::layout::TextSpan| {
             !s.text.trim().is_empty()
                 && s.bbox.width > 0.0
@@ -868,102 +1182,13 @@ impl PdfDocument {
     /// around it. Column runs are flushed left-column-then-right-column. This is
     /// the §14.8.3 layout model: full-width BLSEs interleave with columns by
     /// block position, so a mid-body heading is NOT split across the gutter.
-    pub(super) fn reorder_column_major_with_bands(spans: &mut Vec<crate::layout::TextSpan>, gutter_x: f32) {
-        use crate::layout::TextSpan;
-        // A genuine full-width BAND (title/heading/footer that spans both
-        // columns) extends meaningfully on BOTH sides of the gutter. Require an
-        // 8pt overhang each side so a column item whose bbox merely *clips* the
-        // gutter by a few points — e.g. a hanging reference number ("42.") at the
-        // right column's left edge, or a wrapped line reaching just past the
-        // gutter — is NOT mistaken for a band and pulled out of its column. ~keep
-        let crosses = |s: &TextSpan| s.bbox.x < gutter_x - 8.0 && s.bbox.x + s.bbox.width > gutter_x + 8.0;
-        let mut src = std::mem::take(spans);
-        // Top→bottom, then left→right within a row. Quantize Y to the row band
-        // (`row_aware_span_cmp`) so sub-point baseline jitter between spans on
-        // the SAME visual line (font-metric rounding, a superscript citation's
-        // slightly different Y) cannot invert their X order: a 0.001pt Y
-        // difference under a raw `safe_float_cmp` would sort a mid-line span
-        // ahead of the line's left-edge span, scrambling the line
-        // (PMC8129076 "phase and amplitude of clock-controlled genes83. Thus,
-        // it is clear" — the "83" citation lifts ". Thus" onto a 0.001pt-higher
-        // baseline). The downstream row grouping already uses a 3pt tolerance; ~keep
-        // matching it here keeps the two consistent.
-        src.sort_by(|a, b| crate::utils::row_aware_span_cmp(a.bbox.y, a.bbox.x, b.bbox.y, b.bbox.x));
-        let mut out: Vec<TextSpan> = Vec::with_capacity(src.len());
-        let mut col_buf: Vec<TextSpan> = Vec::new();
-        let flush = |buf: &mut Vec<TextSpan>, out: &mut Vec<TextSpan>| {
-            if buf.is_empty() {
-                return;
-            }
-            // A full line-height, used to decide when a block sits clearly
-            // *below* the opposite column rather than beside it. ~keep
-            let mut heights: Vec<f32> = buf.iter().map(|s| s.bbox.height).collect();
-            heights.sort_by(|a, b| crate::utils::safe_float_cmp(*a, *b));
-            let line_h = heights.get(heights.len() / 2).copied().unwrap_or(10.0).max(1.0);
-            let (mut left, mut right): (Vec<TextSpan>, Vec<TextSpan>) = std::mem::take(buf)
-                .into_iter()
-                .partition(|s| s.bbox.x + s.bbox.width * 0.5 < gutter_x);
-            // Row-banded (Y quantized to ROW_BAND_TOLERANCE_PT) so sub-point
-            // baseline jitter on a single visual line cannot invert the X order
-            // within that line; see the pre-sort note above. ~keep
-            let by_yx =
-                |a: &TextSpan, b: &TextSpan| crate::utils::row_aware_span_cmp(a.bbox.y, a.bbox.x, b.bbox.y, b.bbox.x);
-            // Trailing-block peel: a block lying a full line-height BELOW the
-            // entire opposite column is a bottom-spanning block (e.g. a
-            // bottom-left References section), not a parallel column member, so
-            // it must read AFTER both columns at its own y — not within its
-            // column partition (which would print it before the whole opposite
-            // column). oxide bbox.y is top-up (higher y = higher on page), so
-            // "below" = smaller y. Only fires when the opposite column has real
-            // content (>=2 spans) and the block clears its bottom by a line, so ~keep
-            // balanced 2-col bodies (columns ending at ~equal y) are untouched.
-            let bottom_y = |v: &[TextSpan]| v.iter().map(|s| s.bbox.y).fold(f32::INFINITY, f32::min);
-            let right_bottom = bottom_y(&right);
-            let left_bottom = bottom_y(&left);
-            let mut trailing: Vec<TextSpan> = Vec::new();
-            if right.len() >= 2 {
-                left.retain(|s| {
-                    let below = s.bbox.y < right_bottom - line_h;
-                    if below {
-                        trailing.push(s.clone());
-                    }
-                    !below
-                });
-            }
-            if left.len() >= 2 {
-                right.retain(|s| {
-                    let below = s.bbox.y < left_bottom - line_h;
-                    if below {
-                        trailing.push(s.clone());
-                    }
-                    !below
-                });
-            }
-            left.sort_by(by_yx);
-            right.sort_by(by_yx);
-            trailing.sort_by(by_yx);
-            out.append(&mut left);
-            out.append(&mut right);
-            out.append(&mut trailing);
-        };
-        let mut i = 0;
-        while i < src.len() {
-            let y0 = src[i].bbox.y;
-            let mut row: Vec<TextSpan> = Vec::new();
-            while i < src.len() && (src[i].bbox.y - y0).abs() <= 3.0 {
-                row.push(src[i].clone());
-                i += 1;
-            }
-            if row.iter().any(crosses) {
-                flush(&mut col_buf, &mut out);
-                row.sort_by(|a, b| crate::utils::safe_float_cmp(a.bbox.x, b.bbox.x));
-                out.append(&mut row);
-            } else {
-                col_buf.append(&mut row);
-            }
+    pub(super) fn reorder_column_major_with_bands(spans: &mut [crate::layout::TextSpan], gutter_x: f32) {
+        let order = column_major_order(spans, gutter_x);
+        let mut taken: Vec<Option<crate::layout::TextSpan>> =
+            spans.iter_mut().map(|span| Some(std::mem::take(span))).collect();
+        for (slot, &index) in spans.iter_mut().zip(&order) {
+            *slot = taken[index].take().expect("each span index is used once");
         }
-        flush(&mut col_buf, &mut out);
-        *spans = out;
     }
 
     /// Does the content outside the detected tables start at exactly TWO column
@@ -982,6 +1207,8 @@ impl PdfDocument {
         spans: &[crate::layout::TextSpan],
         tables: &[crate::structure::table_extractor::Table],
     ) -> bool {
+        let spans = crate::layout::column_layout_spans(spans, false);
+        let spans = spans.as_ref();
         let in_table = |s: &crate::layout::TextSpan| -> bool {
             let cx = s.bbox.x + s.bbox.width * 0.5;
             let cy = s.bbox.y + s.bbox.height * 0.5;
@@ -1068,6 +1295,8 @@ impl PdfDocument {
         spans: &[crate::layout::TextSpan],
         tables: &[crate::structure::table_extractor::Table],
     ) -> bool {
+        let spans = crate::layout::column_layout_spans(spans, false);
+        let spans = spans.as_ref();
         // Expand each table bbox slightly upward to absorb header rows the
         // spatial extractor often leaves just above the captured cell grid. ~keep
         let in_table = |s: &crate::layout::TextSpan| -> bool {
@@ -1156,6 +1385,8 @@ impl PdfDocument {
     /// times per page from several call sites, and threading only one of them
     /// leaves the defect reachable through the others. ~keep
     pub(crate) fn detect_column_gutter(spans: &[crate::layout::TextSpan]) -> Option<f32> {
+        let spans = crate::layout::column_layout_spans(spans, false);
+        let spans = spans.as_ref();
         Self::prose_two_column_gutter(spans)
             .or_else(|| Self::density_central_gutter(spans))
             .or_else(|| Self::classifier_column_gutter(spans))
@@ -1178,6 +1409,8 @@ impl PdfDocument {
     /// page's own rows, below), and on a label/value form (its one corridor is wider
     /// than a gutter can be relative to the content it splits). ~keep
     pub(super) fn line_corridor_gutter(spans: &[crate::layout::TextSpan]) -> Option<f32> {
+        let spans = crate::layout::column_layout_spans(spans, false);
+        let spans = spans.as_ref();
         // Matches `prose_two_column_gutter`'s own 12pt corridor floor, and doubles as the
         // gap width the grid-row census counts: `pdf::native::text::line_has_grid_row_gaps`
         // resolves to 11.9pt at A4 width, so the two agree on every gap either would
@@ -1339,6 +1572,8 @@ impl PdfDocument {
     }
 
     pub(super) fn is_multi_column_page(spans: &[crate::layout::TextSpan]) -> bool {
+        let spans = crate::layout::column_layout_spans(spans, false);
+        let spans = spans.as_ref();
         // Clean-gutter detector (handles short pages the histogram gates below
         // reject for lack of spans). A genuine empty vertical channel that no
         // span crosses, with multi-line content of overlapping vertical extent
@@ -1721,8 +1956,10 @@ impl PdfDocument {
     /// right column + a full-width band near the top) so balanced two-column and
     /// single-column pages never reach it.
     pub(super) fn sidebar_body_reading_order(
-        spans: &[crate::layout::TextSpan],
+        raw_spans: &[crate::layout::TextSpan],
     ) -> Option<Vec<crate::layout::TextSpan>> {
+        let layout = crate::layout::column_layout_spans(raw_spans, false);
+        let spans = layout.as_ref();
         use crate::utils::safe_float_cmp;
         if spans.len() < 30 {
             return None;
@@ -1948,7 +2185,7 @@ impl PdfDocument {
         });
         let mut out: Vec<crate::layout::TextSpan> = Vec::with_capacity(spans.len());
         for i in main.into_iter().chain(sidebar) {
-            out.push(spans[i].clone());
+            out.push(raw_spans[i].clone());
         }
         Some(out)
     }
@@ -1963,7 +2200,19 @@ impl PdfDocument {
     ///
     /// Coordinate convention (see `row_aware_span_cmp`): larger Y = higher on the
     /// page, read first; `bottom()` is a span's UPPER edge, `top()` its LOWER edge.
-    pub(super) fn topological_block_order(spans: &[crate::layout::TextSpan]) -> Option<Vec<crate::layout::TextSpan>> {
+    pub(super) fn topological_block_order(
+        raw_spans: &[crate::layout::TextSpan],
+    ) -> Option<Vec<crate::layout::TextSpan>> {
+        Self::topological_block_order_within(raw_spans, MAX_ORDERED_BLOCKS)
+    }
+
+    /// [`Self::topological_block_order`], declining a page of more than `max_blocks` text blocks.
+    pub(super) fn topological_block_order_within(
+        raw_spans: &[crate::layout::TextSpan],
+        max_blocks: usize,
+    ) -> Option<Vec<crate::layout::TextSpan>> {
+        let layout = crate::layout::column_layout_spans(raw_spans, false);
+        let spans = layout.as_ref();
         use crate::utils::safe_float_cmp;
         if spans.len() < 8 {
             return None;
@@ -2091,6 +2340,14 @@ impl PdfDocument {
         if blocks.len() < 2 {
             return None;
         }
+        if blocks.len() > max_blocks {
+            tracing::debug!(
+                blocks = blocks.len(),
+                max = max_blocks,
+                "too many text blocks to order by topology, leaving the page to the other readers"
+            );
+            return None;
+        }
 
         // A STRUCTURED/TABULAR page (a chess-move table, a data grid, a TOC with a
         // page-number rail) shatters into many tiny fragment blocks the union-find
@@ -2214,10 +2471,8 @@ impl PdfDocument {
 
         // --- Topological order (two precede rules). A precedes B if they
         // overlap in X and A is above B (vertical stack), OR A is left of B and
-        // they overlap in Y (side-by-side columns: left first). DFS with a visited
-        // guard appends a block only after all its predecessors, and terminates on
-        // any rule cycle. --- ~keep
-        let nb = blocks.len();
+        // they overlap in Y (side-by-side columns: left first). A block is
+        // emitted after all its predecessors. --- ~keep
         let before = |a: &Block, b: &Block| -> bool {
             let x_ov = (a.x1.min(b.x1) - a.x0.max(b.x0)) > med_h * 0.3;
             if x_ov && a.y_hi > b.y_hi && a.y_lo > b.y_lo {
@@ -2228,63 +2483,8 @@ impl PdfDocument {
             }
             false
         };
-        // Kahn's algorithm over the `before` relation. The previous
-        // iterative DFS re-pushed every unvisited predecessor each time a
-        // node was expanded (no on-stack marking), which is exponential in
-        // stack growth on block graphs with heavy fan-in — a dense
-        // equation page produced tens of gigabytes of stack and an OOM
-        // kill. Kahn's is O(V^2) for the edge scan and O(V+E) after,
-        // visits each block exactly once, and terminates unconditionally;
-        // ready blocks are drained in reading order (top-left first) for
-        // a stable result, matching the old seed order. ~keep
-        let mut result_blocks: Vec<usize> = Vec::with_capacity(nb);
-        let mut preds: Vec<Vec<usize>> = vec![Vec::new(); nb];
-        let mut indegree: Vec<usize> = vec![0; nb];
-        for a in 0..nb {
-            for b in 0..nb {
-                if a != b && before(&blocks[a], &blocks[b]) {
-                    preds[a].push(b);
-                    indegree[b] += 1;
-                }
-            }
-        }
-        let seed_order = |a: usize, b: usize| {
-            safe_float_cmp(blocks[b].y_hi, blocks[a].y_hi).then_with(|| safe_float_cmp(blocks[a].x0, blocks[b].x0))
-        };
-        // Kept sorted in REVERSE reading order so pop() takes the
-        // top-left-most ready block. ~keep
-        let mut ready: Vec<usize> = (0..nb).filter(|&i| indegree[i] == 0).collect();
-        ready.sort_by(|&a, &b| seed_order(b, a));
-        let mut emitted = vec![false; nb];
-        while let Some(bi) = ready.pop() {
-            // `ready` is kept sorted with the NEXT block last (reverse
-            // reading order), so pop() takes the top-left-most. ~keep
-            if emitted[bi] {
-                continue;
-            }
-            emitted[bi] = true;
-            result_blocks.push(bi);
-            let mut newly_ready = false;
-            for &succ in &preds[bi] {
-                indegree[succ] -= 1;
-                if indegree[succ] == 0 {
-                    ready.push(succ);
-                    newly_ready = true;
-                }
-            }
-            if newly_ready {
-                ready.sort_by(|&a, &b| seed_order(b, a));
-            }
-        }
-        // The `before` relation is acyclic by construction (edges strictly
-        // decrease y within a band or strictly increase x across columns),
-        // but guard against float pathologies leaving blocks unemitted:
-        // append any remainder in reading order rather than dropping text. ~keep
-        if result_blocks.len() < nb {
-            let mut rest: Vec<usize> = (0..nb).filter(|&i| !emitted[i]).collect();
-            rest.sort_by(|&a, &b| seed_order(a, b));
-            result_blocks.extend(rest);
-        }
+        let keys: Vec<(f32, f32)> = blocks.iter().map(|b| (b.y_hi, b.x0)).collect();
+        let result_blocks = order_blocks(&keys, |a, b| before(&blocks[a], &blocks[b]));
 
         let mut out: Vec<crate::layout::TextSpan> = Vec::with_capacity(n);
         for &bi in &result_blocks {
@@ -2294,7 +2494,7 @@ impl PdfDocument {
                     .then_with(|| safe_float_cmp(spans[a].bbox.left(), spans[b].bbox.left()))
             });
             for i in members {
-                out.push(spans[i].clone());
+                out.push(raw_spans[i].clone());
             }
         }
         if out.len() == n { Some(out) } else { None }
@@ -2502,6 +2702,8 @@ impl PdfDocument {
     /// horizontal page (WMode 0) is never misclassified, and its
     /// running-header/footer detection is unchanged.
     pub(super) fn page_is_vertical(spans: &[crate::layout::TextSpan]) -> bool {
+        let spans = crate::layout::column_layout_spans(spans, false);
+        let spans = spans.as_ref();
         let mut vertical = 0usize;
         let mut total = 0usize;
         for s in spans {

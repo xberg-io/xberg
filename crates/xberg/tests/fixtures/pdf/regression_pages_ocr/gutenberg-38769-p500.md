@@ -2,9 +2,10 @@
 
 Example. Develop the theory of the binomial series
 
-|  | m | m |
+|  |  |  |
 | --- | --- | --- |
-| 1 + | x + | x2 + · · · = f (m, x) , |
+|  | m | m |
+| 1 + | x + | x<sup>2</sup> + · · · = f (m, x) , |
 |  | 1 | 2 |
 
 $$

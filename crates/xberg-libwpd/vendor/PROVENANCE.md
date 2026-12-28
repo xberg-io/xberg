@@ -7,40 +7,53 @@ archives against constants it carries), then compiles the result via the `cc`
 crate. `cargo build -p xberg-libwpd` never needs network access or a system
 boost install.
 
-## librevenge 0.0.6
+## librevenge 0.0.7
 
-- Archive: `vendor/librevenge-0.0.6.tar.gz`
-- Source: `https://downloads.sourceforge.net/project/libwpd/librevenge/librevenge-0.0.6/librevenge-0.0.6.tar.gz`
-  (mirror: `https://netcologne.dl.sourceforge.net/project/libwpd/librevenge/librevenge-0.0.6/librevenge-0.0.6.tar.gz`)
-- SHA-256: `686cc36be3196a0a808761cfd3951a46ff809cb0e028b0902c787261a1389d0f`
+- Archive: `vendor/librevenge-0.0.7.tar.gz`
+- Source: `https://downloads.sourceforge.net/project/libwpd/librevenge/librevenge-0.0.7/librevenge-0.0.7.tar.gz`
+  (mirror: `https://netcologne.dl.sourceforge.net/project/libwpd/librevenge/librevenge-0.0.7/librevenge-0.0.7.tar.gz`)
+- SHA-256: `0b1b6e777bf2de9a73043dd3aeaebc22223b29d42a975f748f94c5ced50a95ab`
 - Verified against this pin (encoded as a constant in `build.rs`) before
   extraction, both when this archive was vendored and again on every build.
 - Vendored under the MPL-2.0 arm of its dual MPL-2.0/LGPL-2.1 licensing.
   `COPYING.MPL` and `COPYING.LGPL` are both carried over unmodified from the
   tarball; the crate itself is built against MPL-2.0.
-- Pruned from the upstream tarball: autotools/build-system files (`configure`,
-  `Makefile.am`/`.in`, `aclocal.m4`, `m4/`, `ltmain.sh`, `config.guess`/`.sub`,
-  `install-sh`, `missing`, `compile`, `depcomp`, `ar-lib`, `test-driver`,
-  `autogen.sh`, `build/`), docs (`docs/`, `ChangeLog`, `HACKING`, `INSTALL`,
-  `NEWS`), the `src/test/` and `src/fuzz/` trees, and `.pc.in` pkg-config
-  templates. Kept in full: `inc/` (all public headers) and every file under
-  `src/lib/` (all 30 `.cpp` translation units + all headers), which is exactly
-  the set `build.rs` compiles/includes.
+- The archive is the upstream release tarball, byte for byte; `build.rs`
+  compiles `src/lib/` and includes `inc/`.
+- Cross-check: Arch Linux, Homebrew and Fedora pin the `.tar.xz` of the same
+  release (Arch Linux and Homebrew by SHA-256
+  `8ffaf60e29ba53a2becb662502987044d718cd5a79ee0dee173a8839b0f31360`, Fedora by
+  SHA-512; the SourceForge download matched), and that archive extracts to the
+  same tree as this `.tar.gz`.
 
-## libwpd 0.10.3
+## libwpd 0.10.3+git95274434
 
-- Archive: `vendor/libwpd-0.10.3.tar.gz`
-- Source: `https://downloads.sourceforge.net/project/libwpd/libwpd/libwpd-0.10.3/libwpd-0.10.3.tar.gz`
-  (mirror: `https://netcologne.dl.sourceforge.net/project/libwpd/libwpd/libwpd-0.10.3/libwpd-0.10.3.tar.gz`)
-- SHA-256: `ca3575282acff8c952c12160433ad7e73e803ff3f070b8442c7ffa1f3a19f9ae`
-- Verified against this pin (encoded as a constant in `build.rs`) before
-  extraction, both when this archive was vendored and again on every build.
+- Archive: `vendor/libwpd-0.10.3+git95274434.tar.gz`
+- Source: <https://sourceforge.net/p/libwpd/code/ci/9527443461576d59797249197fbb9f2b96888f1c/tree/>
+- SHA-256: `c3a57bdbf915bb8c7f8409316f61bf9370e7b8cb7cfa479bd17eb4749915dabc`
+- **Unreleased snapshot** of upstream `master` at commit
+  `9527443461576d59797249197fbb9f2b96888f1c` (2026-12-01). Its `NEWS` describes
+  0.10.4, but upstream has not tagged or published that release. Replace this
+  archive with the 0.10.4 release tarball once it exists.
+- Produced from a clone of `https://git.code.sf.net/p/libwpd/code`:
+
+  ```sh
+  git archive --format=tar --prefix=libwpd-0.10.3+git95274434/ \
+      9527443461576d59797249197fbb9f2b96888f1c | gzip -n -9 > libwpd-0.10.3+git95274434.tar.gz
+  ```
+
+  The compressed bytes depend on the gzip implementation; compare the
+  uncompressed tar when reproducing.
+- Verified against the SHA-256 pin (a constant in `build.rs`) on every build.
 - Vendored under the MPL-2.0 arm of its dual MPL-2.0/LGPL-2.1 licensing, same
   as librevenge. `COPYING.MPL` and `COPYING.LGPL` are carried over unmodified.
-- Pruned the same categories of build-system/doc cruft as librevenge, plus the
-  `src/conv/` command-line converter tree (not used by the shim) and
-  `src/fuzz/`. Kept in full: `inc/` and every file under `src/lib/` (all 170
-  `.cpp` files + all headers) — exactly what `build.rs` compiles/includes.
+
+`build.rs` patches the extracted copy of this snapshot, never the archive (see
+`build_wpd_patches.rs`): a `<cstddef>` include in `WPXTable.h`, an integer cast
+in `WP6GeneralTextPacket.cpp`, and the WP 4.2 and WP 1.x detection in
+`WP1Heuristics.cpp`, `WP42Heuristics.cpp` and `libwpd_internal.cpp`, which
+otherwise rejects documents that 0.10.3 read, and a limit of 64 nested
+sub-documents in `WPXContentListener.cpp` and `WP6StylesListener.cpp`.
 
 ## boost (header subset)
 

@@ -3,11 +3,37 @@
 //! line-count limit.
 
 use super::*;
+use crate::extraction::package::Package;
+#[cfg(feature = "office")]
+use crate::extraction::package::optional;
+use crate::utils::xml_utils::{is_xml_part, package_xml_to_utf8};
 use std::fs::File;
 use std::io::{BufReader, SeekFrom};
 
+/// The error for a workbook that is encrypted.
+fn encrypted_workbook(format: &str) -> XbergError {
+    XbergError::encrypted(
+        format,
+        format!("the {format} workbook is encrypted; encrypted workbooks are not supported"),
+    )
+}
+
+/// The error for a workbook calamine could not open: `Encrypted` when it reports a password,
+/// `Parsing` otherwise.
+fn workbook_open_error(is_password: bool, format: &str, message: String) -> XbergError {
+    if is_password {
+        encrypted_workbook(format)
+    } else {
+        XbergError::parsing(message)
+    }
+}
+
 #[cfg(any(feature = "excel", feature = "excel-wasm"))]
-fn validate_legacy_xls_container<R: Read + Seek>(mut reader: R, limits: &SecurityLimits) -> Result<SkippedSheets> {
+fn validate_legacy_xls_container<R: Read + Seek>(
+    mut reader: R,
+    format: &str,
+    limits: &SecurityLimits,
+) -> Result<SkippedSheets> {
     let container_size = reader.seek(std::io::SeekFrom::End(0))?;
     reader.seek(std::io::SeekFrom::Start(0))?;
     let mut compound = cfb::OpenOptions::new()
@@ -37,9 +63,39 @@ fn validate_legacy_xls_container<R: Read + Seek>(mut reader: R, limits: &Securit
     };
     if compound.is_stream(stream_name) {
         let mut workbook = compound.open_stream(stream_name)?;
+        // Checked first: the budget scan would fail on the ciphertext of the sheet records. ~keep
+        if biff_globals_have_file_pass(&mut workbook)? {
+            return Err(encrypted_workbook(format));
+        }
+        workbook.seek(std::io::SeekFrom::Start(0))?;
         return super::table_budget::validate_xls(&mut workbook, limits);
     }
     Ok(SkippedSheets::default())
+}
+
+/// Whether the workbook globals substream holds a FILEPASS record (MS-XLS 2.4.117). Record headers
+/// stay plaintext in an encrypted workbook. The record's presence is what counts: its first field
+/// is zero for BIFF8 XOR obfuscation.
+#[cfg(any(feature = "excel", feature = "excel-wasm"))]
+fn biff_globals_have_file_pass(reader: &mut (impl Read + Seek)) -> Result<bool> {
+    const BIFF_FILE_PASS: u16 = 0x002F;
+    const BIFF_EOF: u16 = 0x000A;
+
+    let mut header = [0u8; 4];
+    loop {
+        match reader.read_exact(&mut header) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(false),
+            Err(error) => return Err(error.into()),
+        }
+        match u16::from_le_bytes([header[0], header[1]]) {
+            BIFF_FILE_PASS => return Ok(true),
+            BIFF_EOF => return Ok(false),
+            _ => reader.seek(std::io::SeekFrom::Current(i64::from(u16::from_le_bytes([
+                header[2], header[3],
+            ]))))?,
+        };
+    }
 }
 
 #[cfg(any(feature = "excel", feature = "excel-wasm"))]
@@ -391,6 +447,101 @@ fn normalize_ods_row_whitespace(data: &[u8], limits: &SecurityLimits) -> Result<
     })
 }
 
+/// The workbook with its UTF-16 XML parts rewritten as UTF-8, `None` when it has none.
+///
+/// Calamine and the streaming checks that run before it read a part as UTF-8 only, so the package
+/// is converted once instead of in each reader. The converted package passes the same size limits
+/// as any other input when it is read.
+#[cfg(any(feature = "excel", feature = "excel-wasm"))]
+pub(crate) fn utf16_parts_to_utf8(data: &[u8], limits: &SecurityLimits) -> Result<Option<Vec<u8>>> {
+    if !needs_utf8_conversion(Cursor::new(data), limits)? {
+        return Ok(None);
+    }
+    if data.len() > limits.max_archive_size {
+        return Err(XbergError::validation(
+            "Spreadsheet file exceeds the configured archive size".to_string(),
+        ));
+    }
+    rewrite_utf16_parts(data, limits)
+}
+
+/// [`utf16_parts_to_utf8`] for a workbook that is read into memory only if it has to be converted.
+#[cfg(any(feature = "excel", feature = "excel-wasm"))]
+pub(crate) fn utf16_file_parts_to_utf8<R: Read + Seek>(
+    mut reader: R,
+    limits: &SecurityLimits,
+) -> Result<Option<Vec<u8>>> {
+    if !needs_utf8_conversion(&mut reader, limits)? {
+        return Ok(None);
+    }
+    reader.rewind()?;
+    rewrite_utf16_parts(&read_bounded_spreadsheet_bytes(reader, limits)?, limits)
+}
+
+/// Whether the input is a package with a UTF-16 XML part, validated before any part is inflated in
+/// full. A legacy OLE workbook is not a package, even when it embeds one.
+#[cfg(any(feature = "excel", feature = "excel-wasm"))]
+fn needs_utf8_conversion<R: Read + Seek>(mut reader: R, limits: &SecurityLimits) -> Result<bool> {
+    const ZIP_SIGNATURE: [u8; 4] = *b"PK\x03\x04";
+
+    let mut signature = [0u8; ZIP_SIGNATURE.len()];
+    if reader.read_exact(&mut signature).is_err() || signature != ZIP_SIGNATURE {
+        return Ok(false);
+    }
+    reader.rewind()?;
+    // An archive that cannot be opened or has too many entries is reported by the validation that follows.
+    let Ok(mut archive) = zip::ZipArchive::new(reader) else {
+        return Ok(false);
+    };
+    if archive.len() > limits.max_files_in_archive || !has_utf16_part(&mut archive) {
+        return Ok(false);
+    }
+    validate_spreadsheet_archive(&mut archive, "", limits, &mut false)?;
+    Ok(true)
+}
+
+#[cfg(any(feature = "excel", feature = "excel-wasm"))]
+fn rewrite_utf16_parts(data: &[u8], limits: &SecurityLimits) -> Result<Option<Vec<u8>>> {
+    rewrite_spreadsheet_zip(data, limits, |name, contents| {
+        Ok((is_xml_part(name) && starts_with_utf16_bom(contents)).then(|| package_xml_to_utf8(contents.to_vec())))
+    })
+}
+
+#[cfg(any(feature = "excel", feature = "excel-wasm"))]
+fn has_utf16_part<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -> bool {
+    (0..archive.len()).any(|index| {
+        let Ok(mut part) = archive.by_index(index) else {
+            return false;
+        };
+        let mut start = [0u8; 2];
+        part.name().is_ok_and(|name| is_xml_part(&name))
+            && part.read_exact(&mut start).is_ok()
+            && starts_with_utf16_bom(&start)
+    })
+}
+
+#[cfg(any(feature = "excel", feature = "excel-wasm"))]
+fn starts_with_utf16_bom(contents: &[u8]) -> bool {
+    contents.starts_with(&[0xFF, 0xFE]) || contents.starts_with(&[0xFE, 0xFF])
+}
+
+/// Read a workbook that [`utf16_file_parts_to_utf8`] converted, by the extension of the file it came from.
+pub(crate) fn read_converted_spreadsheet_file(
+    file_path: &str,
+    data: &[u8],
+    limits: &SecurityLimits,
+    options: SpreadsheetOptions,
+) -> Result<ExcelReadResult> {
+    let lower_path = file_path.to_lowercase();
+    match [".xlsx", ".xlsm", ".xltm", ".xlam", ".xlsb", ".ods"]
+        .into_iter()
+        .find(|extension| lower_path.ends_with(extension))
+    {
+        Some(extension) => read_excel_bytes_with_options(data, extension, limits, options),
+        None => read_detected_spreadsheet_bytes(data, limits, options),
+    }
+}
+
 /// Reject a ZIP-backed spreadsheet (XLSX/XLSM/XLTM/XLAM/XLSB/ODS) whose ZIP central
 /// directory declares more entries than the caller's configured
 /// `SecurityLimits::max_files_in_archive`, or whose declared aggregate uncompressed
@@ -404,7 +555,7 @@ fn normalize_ods_row_whitespace(data: &[u8], limits: &SecurityLimits) -> Result<
 /// This checks central-directory limits before validating local-header consistency
 /// and non-overlapping entries, ahead of the calamine open and without decompressing
 /// any payload. It errors out rather than truncating, matching the DOCX/PPTX top-level containers
-/// (`extraction::docx::parser::validate_archive_security`,
+/// (`extraction::package::Package`,
 /// `extraction::pptx::container::check_entry_count` +
 /// `extractors::security::ZipBombValidator`): a workbook depends on specific named
 /// parts (`xl/workbook.xml`, `xl/_rels/workbook.xml.rels`, per-sheet XML) that cannot
@@ -436,7 +587,7 @@ fn validate_zip_container<R: Read + Seek>(
 
     let extension = file_extension.to_ascii_lowercase();
     if matches!(extension.as_str(), ".xls" | ".xla") && has_ole_signature {
-        return validate_legacy_xls_container(reader, limits);
+        return validate_legacy_xls_container(reader, extension.trim_start_matches('.'), limits);
     }
 
     let mut archive = match zip::ZipArchive::new(reader) {
@@ -471,9 +622,32 @@ fn validate_spreadsheet_archive<R: Read + Seek>(
         *shared_strings_overstated = super::table_budget::validate_xlsx_string_parts(archive, limits)?;
     }
     if extension == ".ods" {
+        // The probe cuts an over-limit manifest short, so the limit is checked first. ~keep
+        check_ods_manifest_size(archive, limits.max_content_size)?;
+        // Checked first: the budget scan would fail on the ciphertext of `content.xml`. ~keep
+        if crate::core::mime::odf_content_is_encrypted(archive, limits.max_content_size as u64) {
+            return Err(encrypted_workbook("ods"));
+        }
         return super::table_budget::validate_ods(archive, limits);
     }
     Ok(SkippedSheets::default())
+}
+
+/// A limit error when `META-INF/manifest.xml` is over `max` bytes. A manifest that is absent or
+/// cannot be read is left to the reader of the workbook.
+fn check_ods_manifest_size<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, max: usize) -> Result<()> {
+    let Ok(manifest) = archive.by_name("META-INF/manifest.xml") else {
+        return Ok(());
+    };
+    let ceiling = (max as u64).saturating_add(1);
+    match std::io::copy(&mut manifest.take(ceiling), &mut std::io::sink()) {
+        Ok(size) if size > max as u64 => Err(crate::extractors::security::SecurityError::ContentTooLarge {
+            size: size as usize,
+            max,
+        }
+        .into()),
+        _ => Ok(()),
+    }
 }
 
 pub(crate) fn is_xlsx_family_path(path: &str) -> bool {
@@ -531,9 +705,9 @@ pub(crate) fn read_excel_file_with_options(
 
     #[cfg(feature = "office")]
     let office_metadata = if lower_path.ends_with(".xlam") {
-        extract_xlsx_office_metadata_from_file(file_path).ok()
+        optional(extract_xlsx_office_metadata_from_file(file_path, limits))?
     } else if lower_path.ends_with(".ods") {
-        extract_ods_office_metadata_from_file(file_path).ok()
+        optional(extract_ods_office_metadata_from_file(file_path, limits))?
     } else {
         None
     };
@@ -576,6 +750,10 @@ fn read_bounded_spreadsheet(reader: &mut BufReader<File>, limits: &SecurityLimit
             "Spreadsheet file exceeds the configured archive size".to_string(),
         ));
     }
+    read_bounded_spreadsheet_bytes(reader, limits)
+}
+
+fn read_bounded_spreadsheet_bytes(reader: impl Read, limits: &SecurityLimits) -> Result<Vec<u8>> {
     let mut data = Vec::new();
     reader
         .take((limits.max_archive_size as u64).saturating_add(1))
@@ -593,12 +771,19 @@ fn read_detected_spreadsheet_file(
     limits: &SecurityLimits,
     options: SpreadsheetOptions,
 ) -> Result<ExcelReadResult> {
-    let data = read_bounded_spreadsheet_file(file_path, limits)?;
+    read_detected_spreadsheet_bytes(&read_bounded_spreadsheet_file(file_path, limits)?, limits, options)
+}
+
+fn read_detected_spreadsheet_bytes(
+    data: &[u8],
+    limits: &SecurityLimits,
+    options: SpreadsheetOptions,
+) -> Result<ExcelReadResult> {
     const OLE_SIGNATURE: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
     let extension = if data.starts_with(OLE_SIGNATURE) {
         ".xls"
     } else {
-        let mut archive = zip::ZipArchive::new(Cursor::new(&data))
+        let mut archive = zip::ZipArchive::new(Cursor::new(data))
             .map_err(|error| XbergError::parsing(format!("Cannot detect spreadsheet format: {error}")))?;
         if archive.by_name("mimetype").is_ok() {
             ".ods"
@@ -608,7 +793,7 @@ fn read_detected_spreadsheet_file(
             ".xlsx"
         }
     };
-    read_excel_bytes_with_options(&data, extension, limits, options)
+    read_excel_bytes_with_options(data, extension, limits, options)
 }
 
 // Only the unix-gated spreadsheet_compatibility tests call it.
@@ -643,6 +828,7 @@ fn read_xlsx_family<R: Read + Seek>(
 ) -> Result<ExcelReadResult> {
     use super::package_metadata::{
         extract_xlsx_comments_from_archive, extract_xlsx_revisions_from_archive, has_xlsx_sidecars,
+        hidden_sheet_comment_parts,
     };
 
     let mut archive = zip::ZipArchive::new(&mut *reader)
@@ -652,7 +838,8 @@ fn read_xlsx_family<R: Read + Seek>(
     validate_spreadsheet_archive(&mut archive, ".xlsx", limits, &mut shared_strings_overstated)?;
 
     #[cfg(feature = "office")]
-    let office_metadata = super::package_metadata::extract_xlsx_office_metadata_from_archive(&mut archive).ok();
+    let (office_metadata, mut archive) =
+        super::package_metadata::extract_validated_xlsx_office_metadata(archive, limits)?;
     #[cfg(not(feature = "office"))]
     let office_metadata = None;
     let has_sidecars = has_xlsx_sidecars(&archive);
@@ -699,11 +886,34 @@ fn read_xlsx_family<R: Read + Seek>(
     // Read optional sidecars from the original input once the workbook has passed validation.
     if has_sidecars
         && reader.rewind().is_ok()
-        && let Ok(mut archive) = zip::ZipArchive::new(reader)
+        && let Ok(archive) = zip::ZipArchive::new(reader)
     {
-        result.revisions = extract_xlsx_revisions_from_archive(&mut archive);
-        if let Some(comments) = extract_xlsx_comments_from_archive(&mut archive) {
-            result.metadata.insert("comments".to_owned(), comments);
+        let mut package = Package::validated(archive, limits);
+        result.revisions = extract_xlsx_revisions_from_archive(&mut package)?;
+        if !options.skip_comments {
+            let excluded = if options.skip_hidden_sheets {
+                hidden_sheet_comment_parts(package.archive_mut(), limits.max_archive_size)
+            } else {
+                Some(Default::default())
+            };
+            match excluded {
+                Some(excluded) => {
+                    if let Some(comments) = extract_xlsx_comments_from_archive(&mut package, &excluded)? {
+                        result.metadata.insert("comments".to_owned(), comments);
+                    }
+                }
+                None => {
+                    if extract_xlsx_comments_from_archive(&mut package, &Default::default())?.is_some() {
+                        push_warning(
+                            &mut warnings,
+                            "excel",
+                            "Could not tell which cell comments belong to hidden sheets; no cell comments \
+                             were extracted"
+                                .to_owned(),
+                        );
+                    }
+                }
+            }
         }
     }
     Ok((result, warnings))
@@ -717,8 +927,10 @@ fn parse_xlsx_workbook<R: Read + Seek>(
     options: SpreadsheetOptions,
     visibility: Option<&XlsxVisibilityHints>,
 ) -> Result<ExcelWorkbook> {
-    let mut workbook =
-        calamine::Xlsx::new(reader).map_err(|e| XbergError::parsing(format!("Failed to parse XLSX: {e}")))?;
+    let mut workbook = calamine::Xlsx::new(reader).map_err(|e| {
+        let is_password = matches!(e, calamine::XlsxError::Password);
+        workbook_open_error(is_password, "xlsx", format!("Failed to parse XLSX: {e}"))
+    })?;
     let skipped = super::table_budget::validate_xlsx(&mut workbook, limits)?;
     process_xlsx_workbook(
         workbook,
@@ -756,6 +968,7 @@ fn read_xlam_file(
             )?;
             Ok((result, warnings))
         }
+        Err(calamine::XlsxError::Password) => Err(encrypted_workbook("xlam")),
         Err(e) => {
             push_warning(
                 &mut warnings,
@@ -808,6 +1021,7 @@ fn read_xla_file(
             )?;
             Ok((result, warnings))
         }
+        Err(calamine::XlsError::Password) => Err(encrypted_workbook("xla")),
         Err(e) => {
             push_warning(
                 &mut warnings,
@@ -835,8 +1049,10 @@ fn read_xlsb_file(
     options: SpreadsheetOptions,
 ) -> Result<ExcelReadResult> {
     let file = std::fs::File::open(file_path)?;
-    let mut workbook = calamine::Xlsb::new(std::io::BufReader::new(file))
-        .map_err(|e| XbergError::parsing(format!("Failed to parse XLSB: {}", e)))?;
+    let mut workbook = calamine::Xlsb::new(std::io::BufReader::new(file)).map_err(|e| {
+        let is_password = matches!(e, calamine::XlsbError::Password);
+        workbook_open_error(is_password, "xlsb", format!("Failed to parse XLSB: {e}"))
+    })?;
     let skipped = super::table_budget::validate_xlsb(&mut workbook, limits)?;
     let result = process_workbook(
         workbook,
@@ -880,8 +1096,8 @@ pub(crate) fn read_excel_bytes_with_options(
 
     #[cfg(feature = "office")]
     let office_metadata = match extension.as_str() {
-        ".xlam" => extract_xlsx_office_metadata_from_bytes(data).ok(),
-        ".ods" => extract_ods_office_metadata_from_bytes(data).ok(),
+        ".xlam" => optional(extract_xlsx_office_metadata_from_bytes(data, limits))?,
+        ".ods" => optional(extract_ods_office_metadata_from_bytes(data, limits))?,
         _ => None,
     };
 
@@ -928,6 +1144,7 @@ fn read_xlam_bytes(
             )?;
             Ok((result, warnings))
         }
+        Err(calamine::XlsxError::Password) => Err(encrypted_workbook("xlam")),
         Err(e) => {
             push_warning(
                 &mut warnings,
@@ -959,8 +1176,10 @@ fn read_xls_bytes(
     let effective = rewritten.as_deref().unwrap_or(data);
     let hints = read_xls_final_view_hints(effective, limits, options, &mut warnings);
     let cursor = Cursor::new(effective);
-    let workbook =
-        calamine::Xls::new(cursor).map_err(|e| XbergError::parsing(format!("Failed to parse XLS: {}", e)))?;
+    let workbook = calamine::Xls::new(cursor).map_err(|e| {
+        let is_password = matches!(e, calamine::XlsError::Password);
+        workbook_open_error(is_password, "xls", format!("Failed to parse XLS: {e}"))
+    })?;
     if let Some(error) = skipped.name_collision_error(&workbook.sheet_names()) {
         return Err(error);
     }
@@ -1027,6 +1246,7 @@ fn read_xla_bytes(
             )?;
             Ok((result, warnings))
         }
+        Err(calamine::XlsError::Password) => Err(encrypted_workbook("xla")),
         Err(e) => {
             push_warning(
                 &mut warnings,
@@ -1054,8 +1274,10 @@ fn read_xlsb_bytes(
     options: SpreadsheetOptions,
 ) -> Result<ExcelReadResult> {
     let cursor = Cursor::new(data);
-    let mut workbook =
-        calamine::Xlsb::new(cursor).map_err(|e| XbergError::parsing(format!("Failed to parse XLSB: {}", e)))?;
+    let mut workbook = calamine::Xlsb::new(cursor).map_err(|e| {
+        let is_password = matches!(e, calamine::XlsbError::Password);
+        workbook_open_error(is_password, "xlsb", format!("Failed to parse XLSB: {e}"))
+    })?;
     let skipped = super::table_budget::validate_xlsb(&mut workbook, limits)?;
     let result = process_workbook(
         workbook,
@@ -1093,6 +1315,7 @@ fn read_ods_bytes(
             )?;
             Ok((result, warnings))
         }
+        Err(calamine::OdsError::Password) => Err(encrypted_workbook("ods")),
         Err(original_error) => {
             let Some(normalized) = normalize_ods_row_whitespace(data, limits)? else {
                 return Err(XbergError::parsing(format!("Failed to parse ODS: {original_error}")));
@@ -1143,6 +1366,7 @@ fn read_ods_file(
             )?;
             Ok((result, warnings))
         }
+        Err(calamine::OdsError::Password) => Err(encrypted_workbook("ods")),
         Err(original_error) => {
             let bytes = read_bounded_spreadsheet_file(file_path, limits)?;
             let Some(normalized) = normalize_ods_row_whitespace(&bytes, limits)? else {
@@ -1466,5 +1690,117 @@ mod dimension_detection_tests {
         let mut text = String::new();
         std::io::Read::read_to_string(&mut sheet, &mut text).unwrap();
         assert!(!text.contains("dimension"), "{text}");
+    }
+}
+
+#[cfg(all(test, any(feature = "excel", feature = "excel-wasm")))]
+mod encrypted_workbook_tests {
+    use super::{read_excel_bytes, validate_spreadsheet_archive};
+    use crate::XbergError;
+    use crate::extractors::security::SecurityLimits;
+    use std::io::{Cursor, Write};
+
+    fn assert_encrypted(data: &[u8], extension: &str, expected: &str) {
+        let error = read_excel_bytes(data, extension, &SecurityLimits::default()).unwrap_err();
+
+        assert!(
+            matches!(&error, XbergError::Encrypted { format, .. } if format == expected),
+            "{extension}: {error:?}"
+        );
+    }
+
+    #[test]
+    fn a_biff_workbook_with_a_file_pass_record_is_encrypted() {
+        // BOF for BIFF8 workbook globals, FILEPASS with XOR/RC4 encryption, EOF. ~keep
+        let mut stream = vec![0x09, 0x08, 0x10, 0x00, 0x00, 0x06, 0x05, 0x00];
+        stream.extend_from_slice(&[0; 12]);
+        stream.extend_from_slice(&[0x2f, 0x00, 0x02, 0x00, 0x01, 0x00]);
+        stream.extend_from_slice(&[0x0a, 0x00, 0x00, 0x00]);
+        let mut compound = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        compound.create_stream("/Workbook").unwrap().write_all(&stream).unwrap();
+        compound.flush().unwrap();
+
+        assert_encrypted(&compound.into_inner().into_inner(), ".xls", "xls");
+    }
+
+    #[test]
+    fn a_biff_workbook_with_encrypted_sheet_records_is_encrypted() {
+        fn record(kind: u16, data: &[u8]) -> Vec<u8> {
+            let length = u16::try_from(data.len()).unwrap();
+            [&kind.to_le_bytes()[..], &length.to_le_bytes(), data].concat()
+        }
+        let bof = |substream: u8| record(0x0809, &[0, 6, substream, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+        // FILEPASS with encryption type 0 (XOR) and type 1 (RC4). ~keep
+        for encryption_type in [0u8, 1] {
+            let file_pass = record(0x002f, &[encryption_type, 0, 0x34, 0x12, 0x78, 0x56]);
+            // BOUNDSHEET: sheet offset, visibility, type, name "S". ~keep
+            let mut bound_sheet = record(0x0085, &[0, 0, 0, 0, 0, 0, 1, 0, b'S']);
+            let globals_end = record(0x000a, &[]);
+            let sheet_start = bof(0x05).len() + file_pass.len() + bound_sheet.len() + globals_end.len();
+            bound_sheet[4..8].copy_from_slice(&u32::try_from(sheet_start).unwrap().to_le_bytes());
+
+            // DIMENSIONS as ciphertext: first row 9, last row 2, columns 1 to 4. ~keep
+            let dimensions = record(0x0200, &[9, 0, 0, 0, 2, 0, 0, 0, 1, 0, 4, 0, 0, 0]);
+            let stream = [bof(0x05), file_pass, bound_sheet, globals_end, bof(0x10), dimensions].concat();
+            let mut compound = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+            compound.create_stream("/Workbook").unwrap().write_all(&stream).unwrap();
+            compound.flush().unwrap();
+            let data = compound.into_inner().into_inner();
+
+            assert_encrypted(&data, ".xls", "xls");
+            assert_encrypted(&data, ".xla", "xla");
+        }
+    }
+
+    #[test]
+    fn an_over_limit_ods_manifest_is_a_security_error() {
+        let manifest = format!(
+            r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"/>{}"#,
+            " ".repeat(64 * 1024)
+        );
+        let content = r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"/>"#;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, bytes) in [
+            ("mimetype", "application/vnd.oasis.opendocument.spreadsheet"),
+            ("META-INF/manifest.xml", manifest.as_str()),
+            ("content.xml", content),
+        ] {
+            let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            zip.start_file(name, stored).unwrap();
+            zip.write_all(bytes.as_bytes()).unwrap();
+        }
+        let data = zip.finish().unwrap().into_inner();
+        let validate = |max_content_size| {
+            let limits = SecurityLimits {
+                max_content_size,
+                ..Default::default()
+            };
+            let mut archive = zip::ZipArchive::new(Cursor::new(data.as_slice())).unwrap();
+            validate_spreadsheet_archive(&mut archive, ".ods", &limits, &mut false)
+        };
+
+        assert!(validate(128 * 1024).is_ok());
+        let error = validate(32 * 1024).expect_err("the manifest is over the limit");
+        assert!(matches!(error, XbergError::Security { .. }), "{error}");
+        assert!(error.to_string().contains("32768"), "{error}");
+    }
+
+    #[test]
+    fn a_spreadsheet_with_encrypted_content_is_encrypted() {
+        let manifest = r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">
+            <manifest:file-entry manifest:full-path="content.xml"><manifest:encryption-data/></manifest:file-entry>
+        </manifest:manifest>"#;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, bytes) in [
+            ("mimetype", &b"application/vnd.oasis.opendocument.spreadsheet"[..]),
+            ("META-INF/manifest.xml", manifest.as_bytes()),
+            ("content.xml", &[0x00, 0x9c, 0x3e][..]),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+
+        assert_encrypted(&zip.finish().unwrap().into_inner(), ".ods", "ods");
     }
 }

@@ -1,10 +1,14 @@
-use super::{AddedWord, BoxBounds, LineChange, NewLine, TextLine};
+use super::{
+    AddedWord, BoxBounds, LineChange, NewLine, ReplacedWord, TableCellLocation, TextLine, line_center_inside,
+    table_bounds,
+};
 use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
-use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OcrWordBox};
-use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
+use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel, Table};
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 pub(super) fn apply_changes(
     primary: &mut ExtractedDocument,
@@ -14,22 +18,158 @@ pub(super) fn apply_changes(
 ) {
     apply_element_changes(primary, primary_lines, changes, new_lines);
     apply_internal_changes(primary, primary_lines, changes, new_lines);
-    let raster = raster_size(primary);
+    apply_table_changes(primary, changes);
+    let raster = super::raster_size(primary);
+    let raster = raster.map(|frame| (frame.width, frame.height));
     for doc in [&mut primary.ocr_internal_document, &mut primary.internal_document]
         .into_iter()
         .flatten()
     {
         update_word_lines(&mut doc.ocr_word_lines, raster, primary_lines, changes, new_lines);
     }
+    let texts = changes.iter().map(|change| &change.new_text);
+    let texts: Vec<String> = texts.chain(new_lines.iter().map(|line| &line.text)).cloned().collect();
+    let documents = [&mut primary.ocr_internal_document, &mut primary.internal_document];
+    for table in documents.into_iter().flatten().flat_map(|doc| &mut doc.tables) {
+        keep_beside(table, &texts);
+    }
+    for table in &mut primary.tables {
+        keep_beside(Arc::make_mut(table), &texts);
+    }
 }
 
-/// The size of the raster that the element boxes of the read count pixels of.
-fn raster_size(read: &ExtractedDocument) -> Option<(f64, f64)> {
-    let side = |key: &str| {
-        let pixels = read.metadata.additional.get(key)?.as_u64()?;
-        u32::try_from(pixels).ok().filter(|pixels| *pixels > 0).map(f64::from)
+/// Note at `table` that the page prints `lines` beside it. The read that found the table does not have
+/// them, so the table is no proof that it prints them. ~keep
+fn keep_beside(table: &mut Table, lines: &[String]) {
+    if let Some(read) = table.ocr_read.0.as_mut() {
+        Arc::make_mut(read).outside.extend_from_slice(lines);
+    }
+}
+
+fn location_matches_table(location: &TableCellLocation, table: &crate::types::Table) -> bool {
+    location.table_id == table.table_id
+        && location.page_number == table.page_number
+        && location.table_bounds == table_bounds(table)
+}
+
+fn find_table_markdown(content: &str, from: usize, markdown: &str) -> Option<(usize, usize)> {
+    let block = markdown.trim_end_matches('\n');
+    if block.is_empty() {
+        return None;
+    }
+    let mut search = from;
+    while let Some(offset) = content.get(search..)?.find(block) {
+        let start = search + offset;
+        let end = start + block.len();
+        let at_line_start = start == 0 || content.as_bytes().get(start - 1) == Some(&b'\n');
+        let at_line_end = end == content.len() || content.as_bytes().get(end) == Some(&b'\n');
+        if at_line_start && at_line_end {
+            return Some((start, end));
+        }
+        search = start + content[start..].chars().next()?.len_utf8();
+    }
+    None
+}
+
+fn table_markdown_spans(tables: &[std::sync::Arc<crate::types::Table>], content: &str) -> Vec<Option<(usize, usize)>> {
+    let mut cursor = 0;
+    tables
+        .iter()
+        .map(|table| {
+            let markdown = crate::table_to_markdown(table);
+            let span = find_table_markdown(content, cursor, &markdown);
+            if let Some((_, end)) = span {
+                cursor = end;
+            }
+            span
+        })
+        .collect()
+}
+
+fn apply_table_cell_change(table: &mut crate::types::Table, location: &TableCellLocation, change: &LineChange) -> bool {
+    let old_text = change.old_text.trim();
+    let Some(cell) = table
+        .cells
+        .get_mut(location.row)
+        .and_then(|row| row.get_mut(location.col))
+    else {
+        return false;
     };
-    side(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY).zip(side(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY))
+    if cell.trim() != old_text || *cell == change.new_text {
+        return false;
+    }
+    *cell = change.new_text.clone();
+    if location.row == 0
+        && let Some(column) = table.columns.as_mut().and_then(|columns| columns.get_mut(location.col))
+        && column.trim() == old_text
+    {
+        *column = change.new_text.clone();
+    }
+    true
+}
+
+fn replace_content_spans(content: &mut String, updates: &[(usize, usize, String)]) {
+    if updates.is_empty() {
+        return;
+    }
+    let mut ordered: Vec<&(usize, usize, String)> = updates.iter().collect();
+    ordered.sort_by_key(|(start, _, _)| *start);
+    let original = std::mem::take(content);
+    let mut rebuilt = String::with_capacity(original.len());
+    let mut cursor = 0;
+    for (start, end, replacement) in ordered {
+        let (start, end) = (*start, *end);
+        if start < cursor
+            || end > original.len()
+            || !original.is_char_boundary(start)
+            || !original.is_char_boundary(end)
+        {
+            continue;
+        }
+        rebuilt.push_str(&original[cursor..start]);
+        rebuilt.push_str(replacement);
+        cursor = end;
+    }
+    rebuilt.push_str(&original[cursor..]);
+    *content = rebuilt;
+}
+
+fn apply_table_changes(primary: &mut ExtractedDocument, changes: &[LineChange]) {
+    if changes.is_empty() || primary.tables.is_empty() {
+        return;
+    }
+    let table_changes: Vec<&LineChange> = changes.iter().filter(|change| change.table_cell.is_some()).collect();
+    if table_changes.is_empty() {
+        return;
+    }
+    let markdown_spans = table_markdown_spans(&primary.tables, &primary.content);
+    let mut updates = Vec::new();
+    crate::types::tables::edit_tables(&mut primary.tables, |tables| {
+        for (table_index, table) in tables.iter_mut().enumerate() {
+            let old_markdown = crate::table_to_markdown(table);
+            let before = table.cells.clone();
+            let changed = table_changes.iter().fold(false, |changed, change| {
+                let Some(location) = change.table_cell.as_ref() else {
+                    return changed;
+                };
+                if location.table_index != table_index || !location_matches_table(location, table) {
+                    return changed;
+                }
+                apply_table_cell_change(table, location, change) || changed
+            });
+            if !changed {
+                continue;
+            }
+            table.drop_stale_cell_annotations(&before);
+            let new_markdown = crate::table_to_markdown(table);
+            if old_markdown != new_markdown
+                && let Some((start, end)) = markdown_spans.get(table_index).copied().flatten()
+            {
+                updates.push((start, end, new_markdown.trim_end_matches('\n').to_owned()));
+            }
+        }
+    });
+    replace_content_spans(&mut primary.content, &updates);
 }
 
 /// Keep the word boxes of the read in step with the rows it now prints: a changed row takes the place of the
@@ -95,9 +235,15 @@ fn apply_element_changes(
     new_lines: &[NewLine],
 ) {
     let mut line_updates: HashMap<usize, (String, BoxBounds)> = HashMap::new();
+    let mut word_updates: HashMap<usize, &ReplacedWord> = HashMap::new();
     for change in changes {
         if let Some(index) = primary_lines[change.line_index].line_element_index {
             line_updates.insert(index, (change.new_text.clone(), change.bounds));
+        }
+        for replacement in &change.replaced_words {
+            if let Some(index) = replacement.element_index {
+                word_updates.insert(index, replacement);
+            }
         }
     }
     let mut before: HashMap<usize, Vec<OcrElement>> = HashMap::new();
@@ -127,11 +273,16 @@ fn apply_element_changes(
         }
     }
     queue_new_line_elements(primary_lines, new_lines, &mut before, &mut after);
-    let elements = primary.ocr_elements.take().unwrap_or_default();
+    let elements = std::mem::take(&mut primary.ocr_elements);
     let mut rebuilt = Vec::with_capacity(elements.len() + changes.len());
     for (index, mut element) in elements.into_iter().enumerate() {
         if let Some(added) = before.remove(&index) {
             rebuilt.extend(added);
+        }
+        if let Some(replacement) = word_updates.get(&index) {
+            element.text = replacement.word.text.clone();
+            element.geometry = replacement.word.bounds.to_u32_geometry();
+            element.confidence.recognition = replacement.word.confidence;
         }
         if let Some((text, bounds)) = line_updates.remove(&index) {
             element.text = text;
@@ -145,7 +296,7 @@ fn apply_element_changes(
     for mut remaining in before.into_values().chain(after.into_values()) {
         rebuilt.append(&mut remaining);
     }
-    primary.ocr_elements = Some(rebuilt);
+    primary.ocr_elements = rebuilt;
 }
 
 fn queue_new_line_elements(
@@ -221,26 +372,27 @@ fn apply_internal_changes(
     new_lines: &[NewLine],
 ) {
     let original_content = primary.content.clone();
+    let tables = primary.tables.clone();
     let render_matches = primary
         .ocr_internal_document
         .as_ref()
         .is_some_and(|doc| crate::rendering::render_plain(doc) == original_content);
     if let Some(mut doc) = primary.ocr_internal_document.take() {
-        update_internal_document(&mut doc, primary_lines, changes, new_lines);
+        update_internal_document(&mut doc, primary_lines, changes, new_lines, &tables);
         if render_matches {
             primary.content = crate::rendering::render_plain(&doc);
         }
         primary.ocr_internal_document = Some(doc);
     }
     if let Some(mut doc) = primary.internal_document.take() {
-        update_internal_document(&mut doc, primary_lines, changes, new_lines);
+        update_internal_document(&mut doc, primary_lines, changes, new_lines, &tables);
         if render_matches {
             primary.content = crate::rendering::render_plain(&doc);
         }
         primary.internal_document = Some(doc);
     }
     if !render_matches {
-        update_content_text(&mut primary.content, primary_lines, changes, new_lines);
+        update_content_text(&mut primary.content, primary_lines, changes, new_lines, &tables);
     }
 }
 
@@ -249,6 +401,7 @@ fn update_internal_document(
     primary_lines: &[TextLine],
     changes: &[LineChange],
     new_lines: &[NewLine],
+    tables: &[Arc<Table>],
 ) {
     let mut remaining: Vec<usize> = (0..changes.len()).collect();
     for element in &mut doc.elements {
@@ -290,8 +443,10 @@ fn update_internal_document(
             element.text = lines.join("\n");
         }
     }
+    let mut unplaced = Vec::new();
     for index in remaining {
         let change = &changes[index];
+        let mut placed = false;
         for element in &mut doc.elements {
             if element
                 .text
@@ -310,11 +465,103 @@ fn update_internal_document(
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
+                placed = true;
                 break;
             }
         }
+        if !placed {
+            unplaced.push(change);
+        }
     }
-    insert_internal_new_lines(doc, primary_lines, changes, new_lines);
+    let text = doc.elements.iter().map(|element| element.text.as_str());
+    let text = text.collect::<Vec<_>>().join("\n");
+    let holds = |line| resolve_line_anchor(doc, primary_lines, changes, line).is_some();
+    let new_lines = with_missing_lines(new_lines, &text, &unplaced, primary_lines, tables, holds);
+    insert_internal_new_lines(doc, primary_lines, changes, &new_lines);
+}
+
+fn words_in(text: &str) -> Vec<String> {
+    text.split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn word_counts<'a>(texts: impl Iterator<Item = &'a str>) -> HashMap<String, usize> {
+    let mut counts = HashMap::new();
+    for word in texts.flat_map(words_in) {
+        *counts.entry(word).or_insert(0) += 1;
+    }
+    counts
+}
+
+/// Whether a table of the read holds the middle of `bounds`. The backend takes such a line out of the text
+/// and prints it in the table.
+pub(super) fn in_a_table(bounds: &BoxBounds, tables: &[Arc<Table>]) -> bool {
+    tables
+        .iter()
+        .filter_map(|table| table_bounds(table))
+        .any(|table| line_center_inside(table, bounds))
+}
+
+/// `new_lines`, and each changed line that the elements of the read hold and `text` does not, in page order.
+/// The noise filter takes a line out of the text only, so such a change has no line to replace. A line counts
+/// as missing when most of its words are and `text` does not hold its letters and digits in one run. In doubt
+/// it stays out: a line that `text` holds in another shape does not print two times. Rows of a table print in
+/// the table, so their words do not count. A line inside a table stays with its table, and so does a line
+/// matched to a cell of a table with no box.
+fn with_missing_lines<'a>(
+    new_lines: &'a [NewLine],
+    text: &str,
+    unplaced: &[&LineChange],
+    primary_lines: &[TextLine],
+    tables: &[Arc<Table>],
+    holds: impl Fn(usize) -> bool,
+) -> Cow<'a, [NewLine]> {
+    let shown = word_counts(std::iter::once(text));
+    let outside = primary_lines.iter().filter(|line| !in_a_table(&line.bounds, tables));
+    let mut short = word_counts(outside.map(|line| line.original_text.as_str()));
+    for (word, count) in &mut short {
+        *count = count.saturating_sub(shown.get(word).copied().unwrap_or(0));
+    }
+    let shown_run = words_in(text).concat();
+    let mut lines = Cow::Borrowed(new_lines);
+    for change in unplaced {
+        if change
+            .table_cell
+            .as_ref()
+            .is_some_and(|cell| cell.table_bounds.is_none())
+            || in_a_table(&change.bounds, tables)
+            || shown_run.contains(&words_in(&change.old_text).concat())
+        {
+            continue;
+        }
+        let words = words_in(&change.old_text);
+        let mut left = short.clone();
+        let mut missing = 0;
+        for word in &words {
+            if let Some(count) = left.get_mut(word).filter(|count| **count > 0) {
+                *count -= 1;
+                missing += 1;
+            }
+        }
+        if missing * 2 <= words.len() {
+            continue;
+        }
+        short = left;
+        lines.to_mut().push(NewLine {
+            candidate_index: 0,
+            text: change.new_text.clone(),
+            bounds: change.bounds,
+            words: change.added_words.clone(),
+            after_line: (0..change.line_index).rev().find(|line| holds(*line)),
+            before_line: (change.line_index + 1..primary_lines.len()).find(|line| holds(*line)),
+        });
+    }
+    if let Cow::Owned(all) = &mut lines {
+        all.sort_by(|left, right| left.bounds.top.total_cmp(&right.bounds.top));
+    }
+    lines
 }
 
 fn updated_line_text<'a>(line_index: usize, primary_lines: &'a [TextLine], changes: &'a [LineChange]) -> &'a str {
@@ -702,9 +949,11 @@ fn update_content_text(
     primary_lines: &[TextLine],
     changes: &[LineChange],
     new_lines: &[NewLine],
+    tables: &[Arc<Table>],
 ) {
     let mut lines: Vec<String> = content.split('\n').map(str::to_owned).collect();
     let positions = content_line_positions(&lines, primary_lines);
+    let mut unplaced = Vec::new();
     for change in changes {
         if let Some(index) = positions.get(change.line_index).copied().flatten() {
             lines[index] = change.new_text.clone();
@@ -713,10 +962,18 @@ fn update_content_text(
             .position(|line| line.trim_end() == change.old_text.trim_end())
         {
             lines[index] = change.new_text.clone();
+        } else {
+            unplaced.push(change);
         }
     }
+    let holds = |line: usize| {
+        let expected = updated_line_text(line, primary_lines, changes).trim_end();
+        positions.get(line).copied().flatten().is_some() || lines.iter().any(|kept| kept.trim_end() == expected)
+    };
+    let new_lines = with_missing_lines(new_lines, &lines.join("\n"), &unplaced, primary_lines, tables, holds);
+    let table_blocks = table_line_blocks(&lines, tables);
     let mut insertions: Vec<(usize, &NewLine)> = Vec::new();
-    for new_line in new_lines {
+    for new_line in new_lines.iter() {
         let after = new_line.after_line.and_then(|line_index| {
             positions
                 .get(line_index)
@@ -738,11 +995,44 @@ fn update_content_text(
             })
         });
         let position = after.or(before).unwrap_or(lines.len());
+        let position = table_blocks
+            .iter()
+            .find(|block| block.start < position && position < block.end)
+            .map_or(position, |block| block.end);
         insertions.push((position, new_line));
     }
-    for (offset, (position, new_line)) in insertions.into_iter().enumerate() {
-        let position = (position + offset).min(lines.len());
-        lines.insert(position, new_line.text.clone());
+    insertions.sort_by_key(|(position, _)| *position);
+    let mut insertions = insertions.into_iter().peekable();
+    let mut rebuilt = Vec::with_capacity(lines.len() + insertions.len());
+    for index in 0..=lines.len() {
+        if insertions.peek().is_some_and(|(position, _)| *position == index) {
+            if table_blocks.iter().any(|block| block.end == index) {
+                rebuilt.push(String::new());
+            }
+            while let Some((_, new_line)) = insertions.next_if(|(position, _)| *position == index) {
+                rebuilt.push(new_line.text.clone());
+            }
+            if table_blocks.iter().any(|block| block.start == index) {
+                rebuilt.push(String::new());
+            }
+        }
+        if let Some(line) = lines.get_mut(index) {
+            rebuilt.push(std::mem::take(line));
+        }
     }
-    *content = lines.join("\n");
+    *content = rebuilt.join("\n");
+}
+
+/// The line ranges that the tables take in the text. A pipe table runs to the next blank line, so a line that
+/// joins the text beside a table needs a blank line between them, or it reads as a row of the table. ~keep
+fn table_line_blocks(lines: &[String], tables: &[Arc<Table>]) -> Vec<std::ops::Range<usize>> {
+    let content = lines.join("\n");
+    table_markdown_spans(tables, &content)
+        .into_iter()
+        .flatten()
+        .map(|(start, end)| {
+            let first = content[..start].matches('\n').count();
+            first..first + content[start..end].matches('\n').count() + 1
+        })
+        .collect()
 }

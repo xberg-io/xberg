@@ -116,13 +116,7 @@ async fn should_render_structure_for_jsonl() {
 }
 
 /// Keys the extraction pipeline adds to every document, whatever its format.
-const PIPELINE_KEYS: [&str; 5] = [
-    "extraction_method",
-    "final_uri",
-    "source_index",
-    "source_kind",
-    "source_uri",
-];
+const PIPELINE_KEYS: [&str; 1] = ["extraction_method"];
 
 /// Structured formats keep every leaf value in `content` and copy none of it into
 /// `metadata.additional`: only the format and text-field count are reported.
@@ -138,6 +132,7 @@ async fn assert_values_in_content_only(input: &[u8], mime: &str, values: &[&str]
             extraction.content
         );
     }
+    assert!(extraction.metadata.source.is_some(), "{mime}: metadata.source is unset");
     let mut keys: Vec<&str> = extraction
         .metadata
         .additional

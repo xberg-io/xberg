@@ -116,6 +116,143 @@ fn fragmented_empty_bounds_keep_boxes_and_exact_bounds_update_every_table() {
     }
 }
 
+/// The line between the two tables stands in the first box of the second table, and not in its last one. ~keep
+#[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+#[test]
+fn the_record_of_a_table_describes_the_box_that_the_table_keeps() {
+    let (hocr, tsv, _, mut tables) = two_fragmented_hocr_tables();
+    let (hocr, mut document) = with_page_box(&hocr);
+    let first_boxes: Vec<_> = tables.iter().map(|table| table.bounding_box.unwrap().top).collect();
+    super::super::publish_hocr_table_rows(
+        &mut document,
+        &mut tables,
+        Some(&hocr),
+        Some(&tsv),
+        &[],
+        &Default::default(),
+        super::super::ImageOcrPolicy::Default,
+        &Default::default(),
+    );
+    let boxes: Vec<_> = tables.iter().map(|table| table.bounding_box.unwrap().top).collect();
+    assert_ne!(boxes, first_boxes, "the match gives the tables new boxes");
+    let side = |key: &str| (key.to_string(), 1000.into());
+    let reads = crate::ocr::table_reads::of(&crate::types::OcrExtractionResult {
+        tables,
+        internal_document: Some(document),
+        metadata: [
+            side(crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY),
+            side(crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY),
+        ]
+        .into(),
+        ..Default::default()
+    });
+    let read = reads[1].as_ref().expect("the second table has a record");
+    let between = "Between".to_string();
+    assert!(!read.inside.contains(&between), "{:?}", read.inside);
+    assert!(read.outside.contains(&between), "{:?}", read.outside);
+}
+
+/// The same page with a page box, which the word boxes of a read need.
+fn with_page_box(hocr: &str) -> (String, InternalDocument) {
+    let boxed = hocr.replacen("title=\"ppageno 0\"", "title=\"bbox 0 0 1000 1000; ppageno 0\"", 1);
+    assert_ne!(boxed, hocr, "the control: the page has a box now");
+    let document = crate::ocr::hocr_parser::parse_hocr_to_internal_document(&boxed);
+    assert!(
+        !document.ocr_word_lines.is_empty(),
+        "the control: the read has word boxes"
+    );
+    (boxed, document)
+}
+
+/// Publish the rows of `tables` and check that the page still has every line of its read, although
+/// the tables took text from it.
+fn assert_lines_outlive_claimed_rows(
+    hocr: &str,
+    tsv: Option<&str>,
+    mut tables: Vec<OcrTable>,
+    policy: super::super::ImageOcrPolicy,
+) {
+    let (hocr, mut document) = with_page_box(hocr);
+    let words = |document: &InternalDocument| {
+        let words = document
+            .elements
+            .iter()
+            .flat_map(|element| element.text.split_whitespace());
+        words.count()
+    };
+    let (read, printed) = (document.ocr_word_lines.clone(), words(&document));
+    super::super::publish_hocr_table_rows(
+        &mut document,
+        &mut tables,
+        Some(&hocr),
+        tsv,
+        &[],
+        &TesseractConfig::default(),
+        policy,
+        &SecurityLimits::default(),
+    );
+    assert!(words(&document) < printed, "the control: the tables took their rows");
+    assert_eq!(document.ocr_word_lines, read);
+}
+
+#[test]
+fn rows_that_two_tables_prove_stay_in_the_lines_of_the_read() {
+    let (hocr, tsv, _, tables) = two_fragmented_hocr_tables();
+    assert_lines_outlive_claimed_rows(&hocr, Some(&tsv), tables, super::super::ImageOcrPolicy::Default);
+}
+
+#[test]
+fn rows_that_a_table_with_dot_leaders_proves_stay_in_the_lines_of_the_read() {
+    let (hocr, tsv, _, table) = repeated_leader_publication_case(2, 65, [true; 3]);
+    let policy = super::super::ImageOcrPolicy::StandaloneAutoTableRows;
+    assert_lines_outlive_claimed_rows(&hocr, Some(&tsv), vec![table], policy);
+}
+
+/// One paragraph holds the rows of the table and a line that no cell holds. Without the word list
+/// only the exact rows can leave the text.
+#[test]
+fn rows_that_leave_a_grouped_paragraph_stay_in_the_lines_of_the_read() {
+    let line = |top: u32, words: &[(&str, u32)]| {
+        let words: String = words
+            .iter()
+            .map(|(text, left)| {
+                format!(
+                    r#"<span class="ocrx_word" title="bbox {left} {top} {} {}; x_wconf 90">{text}</span> "#,
+                    left + 40,
+                    top + 10
+                )
+            })
+            .collect();
+        format!(
+            r#"<span class="ocr_line" title="bbox 10 {top} 200 {}">{words}</span>"#,
+            top + 10
+        )
+    };
+    let hocr = format!(
+        r#"<div class="ocr_page" title="ppageno 0"><p class="ocr_par">{}{}{}</p></div>"#,
+        line(10, &[("Apples", 10), ("20", 100)]),
+        line(30, &[("Pears", 10), ("30", 100)]),
+        line(
+            50,
+            &[("Prices", 10), ("exclude", 60), ("delivery", 110), ("charges", 160)]
+        ),
+    );
+    let table = OcrTable {
+        cells: [["Apples", "20"], ["Pears", "30"]]
+            .map(|row| row.map(str::to_owned).to_vec())
+            .to_vec(),
+        markdown: String::new(),
+        page_number: 1,
+        bounding_box: Some(OcrTableBoundingBox {
+            left: 5,
+            top: 5,
+            right: 210,
+            bottom: 65,
+        }),
+    };
+    assert_lines_outlive_claimed_rows(&hocr, None, vec![table], super::super::ImageOcrPolicy::Default);
+}
+
 #[test]
 fn fragmented_source_rejects_malformed_bbox_tokens() {
     let valid = r#"span class="ocrx_word" title="bbox 10 20 30 40">Item</span>"#;
@@ -471,7 +608,8 @@ fn fragmented_tables_allow_an_already_complete_sibling_region() {
     assert!(table_retains_region_words(
         &document.elements,
         &ocr_table_bbox(&tables[1]).unwrap(),
-        &tables[1].cells
+        &tables[1].cells,
+        &[]
     ));
     let (reconciled, _) = reconcile_fragmented_hocr_table_rows(
         &hocr,
@@ -934,6 +1072,7 @@ fn psm3_publication_preserves_both_rows_when_dotted_and_exact_matches_compete() 
             &mut tables,
             Some(&hocr),
             Some(&tsv),
+            &[],
             &TesseractConfig::default(),
             super::super::ImageOcrPolicy::StandaloneAutoTableRows,
             &SecurityLimits::default(),

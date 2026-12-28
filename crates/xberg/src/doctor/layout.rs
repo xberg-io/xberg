@@ -318,7 +318,7 @@ fn run_inference(
 /// starts on CPU for every layout model, unless the execution provider is overridden by env.
 fn runtime_acceleration(layout: &crate::core::config::LayoutDetectionConfig) -> Option<AccelerationConfig> {
     #[cfg(feature = "layout-detection")]
-    if crate::ort_discovery::execution_provider_override().is_none() {
+    if crate::inference::discovery::execution_provider_override().is_none() {
         return crate::layout::models::rtdetr::effective_acceleration(layout.acceleration.as_ref());
     }
     layout.acceleration.clone()
@@ -327,7 +327,7 @@ fn runtime_acceleration(layout: &crate::core::config::LayoutDetectionConfig) -> 
 fn runtime_retries_on_cpu(layout: &crate::core::config::LayoutDetectionConfig) -> bool {
     #[cfg(feature = "layout-detection")]
     {
-        crate::ort_discovery::execution_provider_override().is_none()
+        crate::inference::discovery::execution_provider_override().is_none()
             && layout
                 .acceleration
                 .as_ref()

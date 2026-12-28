@@ -9,7 +9,7 @@
 //! Uses only permissive-licensed crates:
 //! - `zip` (MIT/Apache) - for reading EPUB container
 //! - `roxmltree` (MIT) - for parsing XML
-//! - `html-to-markdown-rs` (MIT) - for converting XHTML to Markdown/Djot when requested
+//! - `html-to-markdown-rs` (MIT) - for checking XHTML and reporting what a conversion would lose
 
 mod content;
 pub(crate) use content::expand_named_entities;
@@ -18,6 +18,7 @@ mod parsing;
 
 use crate::Result;
 use crate::core::config::{ExtractionConfig, OutputFormat};
+use crate::extraction::package::{Package, optional};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::Metadata;
 use crate::types::ProcessingWarning;
@@ -25,14 +26,25 @@ use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::{EpubMetadata, FormatMetadata};
 use crate::types::uri::{ExtractedUri, UriKind, classify_uri};
+#[cfg(feature = "office")]
+use crate::{
+    extraction::html::structure::{
+        InlineLine, THEMATIC_BREAK_FORMAT, TreeOptions, TreeWalk, build_document_structure_for_tree, resolve_address,
+    },
+    rendering::common::safe_image_url,
+    types::internal::{
+        HARD_LINE_BREAKS_ATTRIBUTE, IMAGE_TITLE_ATTRIBUTE, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE,
+        MARKDOWN_INLINE_IMAGES_ATTRIBUTE, MarkdownInlineImage, MarkdownInlineImages, TASK_STATE_ATTRIBUTE,
+    },
+    types::render_settings::RenderSettings,
+};
 use ahash::AHashMap;
 use async_trait::async_trait;
 use std::borrow::Cow;
-use std::io::{Cursor, Read};
-use zip::ZipArchive;
+use std::io::Cursor;
 
-use crate::extractors::security::{SecurityBudget, ZipBombValidator};
-use content::{extract_text_from_xhtml, extract_text_from_xhtml_budgeted};
+use crate::extractors::security::{SecurityBudget, SecurityError, SecurityLimits};
+use content::extract_text_from_xhtml_budgeted;
 use metadata::{build_additional_metadata, parse_opf};
 use parsing::{MAX_EPUB_MEMBER_SIZE, parse_container_xml, parse_encrypted_members, read_file_from_zip, resolve_path};
 
@@ -79,95 +91,34 @@ impl Default for EpubExtractor {
 }
 
 #[cfg(feature = "office")]
-struct RenderedSpineDocument {
-    content_fragment: String,
-    content_fully_converted: bool,
-    warnings: Vec<ProcessingWarning>,
-}
-
-#[cfg(feature = "office")]
-fn trim_trailing_newlines(mut s: String) -> String {
-    s.truncate(s.trim_end_matches(['\n', '\r']).len());
-    s
-}
-
-#[cfg(feature = "office")]
 impl EpubExtractor {
-    /// Render a spine document once.
-    fn render_spine_document(
-        document: &content::EpubSpineDocument,
+    /// The warnings of converting one spine document, such as for an inline image that cannot be
+    /// decoded or markup nested past the conversion's depth limit. The document is rendered from
+    /// the element tree, so the converted text is not kept.
+    fn check_spine_document(
+        file_path: &str,
         xhtml: &str,
-        config: &ExtractionConfig,
-    ) -> RenderedSpineDocument {
-        let wants_markup = matches!(
-            config.output_format,
-            OutputFormat::Markdown | OutputFormat::Djot | OutputFormat::DocTags
-        );
-        let mut warnings = Vec::new();
-
-        let (content_fragment, content_fully_converted) = if wants_markup {
-            let html_options = super::html::apply_content_filter_to_html_options(
-                config.html_options.clone(),
-                config.content_filter.as_ref(),
-            );
-            match Self::convert_chapter(xhtml, config, html_options) {
-                Ok((converted, conversion_warnings)) => {
-                    crate::extraction::html::push_conversion_warnings(
-                        &mut warnings,
-                        "epub",
-                        &format!("XHTML conversion of spine item '{}'", document.file_path),
-                        &conversion_warnings,
-                    );
-                    (trim_trailing_newlines(converted), true)
-                }
-                Err(err) => {
-                    warnings.push(ProcessingWarning {
-                        source: std::borrow::Cow::Borrowed("epub"),
-                        message: std::borrow::Cow::Owned(format!(
-                            "XHTML conversion failed for spine item '{}'; falling back to plain text: {}",
-                            document.file_path, err
-                        )),
-                    });
-                    (extract_text_from_xhtml(xhtml).trim_end().to_string(), false)
-                }
-            }
-        } else {
-            (extract_text_from_xhtml(xhtml).trim_end().to_string(), true)
-        };
-
-        RenderedSpineDocument {
-            content_fragment,
-            content_fully_converted,
-            warnings,
-        }
-    }
-
-    /// The chapter as Markdown, Djot or plain text, with MathML written as LaTeX in Markdown. The
-    /// LaTeX pass only improves the Markdown, so its failure falls back to the plain pass. The
-    /// pass that converts the chapter also validates its inline images, so their warnings do not
-    /// cost a second parse.
-    fn convert_chapter(
-        xhtml: &str,
-        config: &ExtractionConfig,
+        output_format: &OutputFormat,
         html_options: Option<html_to_markdown_rs::ConversionOptions>,
-    ) -> Result<(String, Vec<html_to_markdown_rs::ProcessingWarning>)> {
-        let latex = super::html::convert_html_to_markdown_with_latex_math(xhtml, config, html_options.as_ref(), true)
-            .unwrap_or_else(|err| {
-                tracing::debug!(error = %err, "MathML LaTeX pass failed; keeping the flattened equations");
-                None
-            });
-        if let Some(converted) = latex {
-            return Ok((converted.markdown, converted.warnings));
-        }
-        let (converted, _, warnings) = crate::extraction::html::convert_html_to_text_checking_images(
+    ) -> Vec<ProcessingWarning> {
+        let mut warnings = Vec::new();
+        match crate::extraction::html::convert_html_to_text_checking_images(
             xhtml,
             html_options,
-            Some(config.output_format.clone()),
-        )?;
-        // A serialized MathML comment in the chapter would reach the output as text. Only the plain
-        // pass is stripped here: run over written equations, the strip can unescape a tag.
-        let converted = super::html::MATHML_COMMENT_RE.replace_all(&converted, "").into_owned();
-        Ok((converted, warnings))
+            Some(output_format.clone()),
+        ) {
+            Ok((_, _, conversion_warnings)) => crate::extraction::html::push_conversion_warnings(
+                &mut warnings,
+                EPUB_WARNING_SOURCE,
+                &format!("XHTML conversion of spine item '{file_path}'"),
+                &conversion_warnings,
+            ),
+            Err(err) => warnings.push(ProcessingWarning {
+                source: Cow::Borrowed(EPUB_WARNING_SOURCE),
+                message: Cow::Owned(format!("XHTML conversion failed for spine item '{file_path}': {err}")),
+            }),
+        }
+        warnings
     }
 
     /// Build an `InternalDocument` from the EPUB spine.
@@ -179,12 +130,12 @@ impl EpubExtractor {
     /// If `cover_image_path` is provided, the cover image is extracted from the
     /// archive and emitted as the first Image element.
     fn build_internal_document(
-        archive: &mut ZipArchive<Cursor<&[u8]>>,
+        package: &mut Package<Cursor<&[u8]>>,
         spine_documents: &mut [content::EpubSpineDocument],
         cover_image_path: Option<&str>,
         budget: &mut SecurityBudget,
         config: &ExtractionConfig,
-    ) -> Option<InternalDocument> {
+    ) -> Result<InternalDocument> {
         use crate::types::internal::{ElementKind, InternalElement};
 
         let mut builder = InternalDocumentBuilder::new("epub");
@@ -194,22 +145,38 @@ impl EpubExtractor {
             config.output_format,
             OutputFormat::Markdown | OutputFormat::Djot | OutputFormat::DocTags
         );
-        let mut pre_rendered_fragments = Vec::new();
-        let mut all_converted_successfully = wants_markup;
+        // Markdown and Djot write what a conversion of the chapters would: its choice of content,
+        // and the constructs that only markup holds. Other outputs change only when the caller's
+        // options say so. ~keep
+        let writes_markup = matches!(config.output_format, OutputFormat::Markdown | OutputFormat::Djot);
+        let html_options = super::html::apply_content_filter_to_html_options(
+            config.html_options.clone(),
+            config.content_filter.as_ref(),
+        );
+        let selection = html_options.clone().or_else(|| {
+            writes_markup
+                .then(|| crate::extraction::html::resolve_conversion_options(None, config.output_format.clone()))
+        });
+        let mut inline_formulas = Vec::new();
         let mut warnings: Vec<ProcessingWarning> = Vec::new();
+        // The index in `doc.images` of the next picture pushed.
+        let mut image_count = 0u32;
 
         if let Some(cover_path) = cover_image_path
             && !Self::spine_references_asset(spine_documents, cover_path)
         {
             let mut buf = Vec::new();
-            if let Ok(entry) = archive.by_name(cover_path) {
-                if keep_image_bytes {
-                    let _ = entry.take(MAX_EPUB_MEMBER_SIZE).read_to_end(&mut buf);
-                } else if entry.size() > 0 {
-                    // Nothing reads the bytes: the image is recorded without them, as the other
-                    // container extractors do, and the archive member is not inflated.
-                    buf.push(0);
-                }
+            if keep_image_bytes {
+                let read = package.read_member_within(cover_path, MAX_EPUB_MEMBER_SIZE);
+                buf = optional(read)?.flatten().unwrap_or_default();
+            } else if package
+                .archive_mut()
+                .by_name(cover_path)
+                .is_ok_and(|entry| entry.size() > 0)
+            {
+                // Nothing reads the bytes: the image is recorded without them, as the other
+                // container extractors do, and the archive member is not inflated.
+                buf.push(0);
             }
             if !buf.is_empty() {
                 if !keep_image_bytes {
@@ -229,17 +196,6 @@ impl EpubExtractor {
                     })
                     .unwrap_or("png");
 
-                let (image_kind, kind_confidence) =
-                    crate::extraction::image_kind::classify(crate::extraction::image_kind::ImageClassifyInput {
-                        bytes: &buf,
-                        format: fmt,
-                        width: None,
-                        height: None,
-                        colorspace: None,
-                        bits_per_component: None,
-                        is_mask: false,
-                    });
-
                 let image = crate::types::ExtractedImage {
                     data: bytes::Bytes::from(buf),
                     format: Cow::Owned(fmt.to_string()),
@@ -254,16 +210,21 @@ impl EpubExtractor {
                     ocr_result: None,
                     bounding_box: None,
                     source_path: None,
-                    image_kind: Some(image_kind),
-                    kind_confidence: Some(kind_confidence),
+                    image_kind: None,
+                    kind_confidence: None,
                     cluster_id: None,
                     caption: None,
-                    qr_codes: None,
+                    qr_codes: Vec::new(),
                 };
                 builder.push_image(Some("Cover"), image, None, None);
+                image_count += 1;
             }
         }
 
+        let mut table_limit_reached = false;
+        let mut table_count = 0usize;
+        // Each table that column placement padded, by index, with its rows as written.
+        let mut padded_tables: Vec<PaddedTable> = Vec::new();
         let spine_count = spine_documents.len();
         for (index, spine_doc) in spine_documents.iter_mut().enumerate() {
             if budget.step().is_err() {
@@ -292,13 +253,12 @@ impl EpubExtractor {
             let sanitized: &str = &resolved_xhtml;
 
             if wants_markup {
-                let rendered = Self::render_spine_document(spine_doc, sanitized, config);
-                warnings.extend(rendered.warnings);
-                if rendered.content_fully_converted {
-                    pre_rendered_fragments.push(rendered.content_fragment);
-                } else {
-                    all_converted_successfully = false;
-                }
+                warnings.extend(Self::check_spine_document(
+                    file_path,
+                    sanitized,
+                    &config.output_format,
+                    html_options.clone(),
+                ));
             }
 
             let _ = budget.account_text(sanitized.len());
@@ -307,9 +267,39 @@ impl EpubExtractor {
                 continue;
             }
 
-            let chapter_structure = crate::extraction::html::structure::build_document_structure(sanitized);
+            let default_limits = SecurityLimits::default();
+            let TreeWalk {
+                structure: chapter_structure,
+                cell_marks,
+                inline_formulas: chapter_formulas,
+                excluded,
+                depth_limit,
+                base_url,
+                inline_lines,
+            } = build_document_structure_for_tree(
+                sanitized,
+                config.security_limits.as_ref().unwrap_or(&default_limits),
+                config.runtime.cancel_token.as_ref(),
+                &TreeOptions {
+                    selection: selection.as_ref(),
+                    markup: writes_markup,
+                    inline_math: config.output_format == OutputFormat::Markdown,
+                },
+            );
+            inline_formulas.extend(chapter_formulas);
+            // Markdown, Djot and DocTags take this warning from the conversion of the chapter.
+            if let Some(max_depth) = depth_limit.filter(|_| !wants_markup) {
+                warnings.push(ProcessingWarning {
+                    source: Cow::Borrowed(EPUB_WARNING_SOURCE),
+                    message: Cow::Owned(format!(
+                        "Spine item '{file_path}' nests past the depth limit of {max_depth}; only the text below it was kept"
+                    )),
+                });
+            }
 
-            if chapter_structure.nodes.is_empty() {
+            // The plain-text fallback reads the whole chapter, which would bring back what was
+            // left out on purpose. ~keep
+            if chapter_structure.nodes.is_empty() && !excluded {
                 let chapter_title =
                     extract_title_from_xhtml(sanitized).unwrap_or_else(|| format!("Chapter {}", index + 1));
                 builder.push_heading(1, &chapter_title, None, None);
@@ -331,26 +321,33 @@ impl EpubExtractor {
                 }
             } else {
                 let mut first_heading_idx: Option<u32> = None;
-                let mut in_list = false;
-                // Tracks the highest direct-child index of the most recently opened
-                // blockquote, so `push_quote_end()` can be emitted once that child has been
-                // processed. This is a one-level approximation (direct children only, not the
-                // full subtree) — correct for the common case of a blockquote with no nested
-                // blockquote inside it, which covers the overwhelming majority of EPUB content. ~keep
-                let mut quote_close_after: Option<u32> = None;
+                // `nodes` is flat and a child always follows its parent, so each node's subtree
+                // ends at the highest index among its descendants. One reverse pass finds them
+                // all, however deeply the quotes nest. ~keep
+                let mut subtree_end: Vec<usize> = (0..chapter_structure.nodes.len()).collect();
+                for (node_index, node) in chapter_structure.nodes.iter().enumerate().rev() {
+                    for child in &node.children {
+                        subtree_end[node_index] = subtree_end[node_index].max(subtree_end[child.0 as usize]);
+                    }
+                }
+                // Each line that holds pictures, with its element, and each picture as the line
+                // writes it, by its node.
+                let mut lines_by_node: AHashMap<usize, InlineLine> = inline_lines
+                    .into_iter()
+                    .map(|line| (line.node as usize, line))
+                    .collect();
+                let mut placed_lines: Vec<(u32, InlineLine)> = Vec::new();
+                let mut line_images: AHashMap<u32, Option<MarkdownInlineImage>> = AHashMap::new();
+                // Each open quote or list with the index its subtree ends at, the innermost last.
+                let mut open_containers: Vec<(usize, OpenContainer)> = Vec::new();
                 for (node_index, node) in chapter_structure.nodes.iter().enumerate() {
                     use crate::types::document_structure::NodeContent;
 
-                    if let Some(close_after) = quote_close_after
-                        && node_index as u32 > close_after
+                    while let Some(&(end, container)) = open_containers.last()
+                        && node_index > end
                     {
-                        builder.push_quote_end();
-                        quote_close_after = None;
-                    }
-
-                    if in_list && !matches!(&node.content, NodeContent::ListItem { .. }) {
-                        builder.end_list();
-                        in_list = false;
+                        container.close(&mut builder);
+                        open_containers.pop();
                     }
 
                     match &node.content {
@@ -359,43 +356,104 @@ impl EpubExtractor {
                         // quote markers just need to bracket them.
                         NodeContent::Quote => {
                             builder.push_quote_start();
-                            quote_close_after = node.children.iter().map(|c| c.0).max();
-                            if quote_close_after.is_none() {
-                                builder.push_quote_end();
-                            }
+                            open_containers.push((subtree_end[node_index], OpenContainer::Quote));
                         }
                         NodeContent::Heading { level, text } => {
                             let idx = builder.push_heading(*level, text, None, None);
+                            builder.set_annotations(idx, node.annotations.clone());
                             if first_heading_idx.is_none() {
                                 first_heading_idx = Some(idx);
                             }
                             collect_annotation_uris(&node.annotations, text, &mut builder);
                         }
                         NodeContent::Paragraph { text } => {
-                            builder.push_paragraph(text, node.annotations.clone(), None, None);
+                            let idx = builder.push_paragraph(text, node.annotations.clone(), None, None);
+                            if writes_markup && text.contains('\n') {
+                                builder.merge_attribute(idx, HARD_LINE_BREAKS_ATTRIBUTE, "true");
+                            }
                             collect_annotation_uris(&node.annotations, text, &mut builder);
+                            if let Some(line) = lines_by_node.remove(&node_index) {
+                                line_images.extend(line.images.iter().map(|(image, _)| (*image, None)));
+                                placed_lines.push((idx, line));
+                            }
+                        }
+                        // A list with no item holds nothing to bracket.
+                        NodeContent::List { ordered } if !node.children.is_empty() => {
+                            builder.push_list(*ordered);
+                            let list = OpenContainer::List { ordered: *ordered };
+                            open_containers.push((subtree_end[node_index], list));
                         }
                         NodeContent::ListItem { text } => {
-                            if !in_list {
-                                builder.push_list(false);
-                                in_list = true;
+                            let ordered = open_containers
+                                .iter()
+                                .rev()
+                                .find_map(|(_, container)| match container {
+                                    OpenContainer::List { ordered } => Some(*ordered),
+                                    OpenContainer::Quote => None,
+                                })
+                                .unwrap_or(false);
+                            let idx = builder.push_list_item(text, ordered, node.annotations.clone(), None, None);
+                            if writes_markup && text.contains('\n') {
+                                builder.merge_attribute(idx, HARD_LINE_BREAKS_ATTRIBUTE, "true");
                             }
-                            builder.push_list_item(text.as_str(), false, vec![], None, None);
+                            if let Some(state) = node_attribute(node, TASK_STATE_ATTRIBUTE) {
+                                builder.merge_attribute(idx, TASK_STATE_ATTRIBUTE, state);
+                            }
+                            collect_annotation_uris(&node.annotations, text, &mut builder);
+                            if let Some(line) = lines_by_node.remove(&node_index) {
+                                line_images.extend(line.images.iter().map(|(image, _)| (*image, None)));
+                                placed_lines.push((idx, line));
+                            }
                         }
                         NodeContent::Table { grid } => {
-                            let cells: Vec<Vec<String>> = (0..grid.rows)
-                                .map(|r| {
-                                    grid.cells
-                                        .iter()
-                                        .filter(|c| c.row == r)
-                                        .map(|c| c.content.clone())
-                                        .collect()
-                                })
-                                .collect();
+                            let placed = crate::extraction::grid_flatten::flatten_positioned_cells_with_roles(
+                                grid.rows as usize,
+                                grid.cells
+                                    .iter()
+                                    .map(|c| (c.row, c.row_span, c.col_span, c.is_header, c.content.clone())),
+                                budget,
+                            );
+                            let (cells, positions) = match placed {
+                                Ok((cells, placed)) => {
+                                    let positions: Vec<(u32, u32)> =
+                                        placed.cells.iter().map(|cell| (cell.row, cell.col)).collect();
+                                    (cells, positions)
+                                }
+                                Err(error @ SecurityError::TooManyCells { .. }) => {
+                                    if !table_limit_reached {
+                                        table_limit_reached = true;
+                                        warnings.push(ProcessingWarning {
+                                            source: Cow::Borrowed(EPUB_WARNING_SOURCE),
+                                            message: Cow::Owned(format!(
+                                                "{error}; the cells of this and later tables are not placed under their columns"
+                                            )),
+                                        });
+                                    }
+                                    (cells_as_written(grid), positions_as_written(grid))
+                                }
+                                Err(error) => return Err(error.into()),
+                            };
                             if !cells.is_empty() {
-                                let cell_count: usize = cells.iter().map(|row| row.len()).sum();
-                                let _ = budget.add_cells(cell_count);
-                                builder.push_table_from_cells(&cells, None, None);
+                                let marks = cell_marks.get(&(node_index as u32)).map_or(&[][..], Vec::as_slice);
+                                let records = |cells: &[Vec<String>], positions: &[(u32, u32)]| {
+                                    crate::rendering::table_math::validated_annotations(
+                                        cells,
+                                        crate::extraction::html::structure::cell_annotation_records(marks, positions),
+                                    )
+                                };
+                                let annotations = records(&cells, &positions);
+                                let as_written = cells_as_written(grid);
+                                if grid_size(&cells) > grid_size(&as_written) {
+                                    let written = records(&as_written, &positions_as_written(grid));
+                                    padded_tables.push((table_count, as_written, written));
+                                }
+                                table_count += 1;
+                                let has_header = grid.cells.iter().any(|cell| cell.row == 0 && cell.is_header);
+                                builder.push_table_from_cells_with_header(&cells, has_header, None, None, None);
+                                builder.set_last_table_cell_annotations(annotations);
+                                for (annotations, cell) in marks.iter().zip(&grid.cells) {
+                                    collect_annotation_uris(annotations, &cell.content, &mut builder);
+                                }
                             }
                         }
                         NodeContent::Code { text, language } => {
@@ -405,7 +463,10 @@ impl EpubExtractor {
                             builder.push_formula(text, None, None);
                         }
                         NodeContent::Image { description, src, .. } => {
-                            if let Some(img_src) = src
+                            // The archive is read by the address as written; markup names the
+                            // picture by the resolved one.
+                            let address = src.as_deref().map(|src| resolve_address(base_url.as_ref(), src));
+                            if let Some(img_src) = &address
                                 && !img_src.is_empty()
                             {
                                 builder.push_uri(ExtractedUri {
@@ -416,15 +477,22 @@ impl EpubExtractor {
                                 });
                             }
                             let xhtml_dir = file_path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-                            let image_data = src.as_ref().and_then(|img_src| {
-                                let resolved = resolve_path(xhtml_dir, img_src).ok()?;
-                                let mut buf = Vec::new();
-                                let mut member = archive.by_name(&resolved.path).ok()?;
-                                if keep_image_bytes {
-                                    (&mut member).take(MAX_EPUB_MEMBER_SIZE).read_to_end(&mut buf).ok()?;
-                                } else if member.size() > 0 {
-                                    buf.push(0);
+                            let resolved = src
+                                .as_ref()
+                                .and_then(|img_src| Some((img_src, resolve_path(xhtml_dir, img_src).ok()?)));
+                            let bytes = match &resolved {
+                                Some((_, resolved)) if keep_image_bytes => {
+                                    let read = package.read_member_within(&resolved.path, MAX_EPUB_MEMBER_SIZE);
+                                    optional(read)?.flatten()
                                 }
+                                Some((_, resolved)) => package
+                                    .archive_mut()
+                                    .by_name(&resolved.path)
+                                    .is_ok_and(|member| member.size() > 0)
+                                    .then(|| vec![0]),
+                                None => None,
+                            };
+                            let image_data = resolved.zip(bytes).and_then(|((img_src, _), mut buf)| {
                                 if buf.is_empty() {
                                     return None;
                                 }
@@ -447,19 +515,13 @@ impl EpubExtractor {
                                 Some((buf, fmt.to_string()))
                             });
 
-                            if let Some((data, format)) = image_data {
-                                let (image_kind, kind_confidence) = crate::extraction::image_kind::classify(
-                                    crate::extraction::image_kind::ImageClassifyInput {
-                                        bytes: &data,
-                                        format: &format,
-                                        width: None,
-                                        height: None,
-                                        colorspace: None,
-                                        bits_per_component: None,
-                                        is_mask: false,
-                                    },
-                                );
-
+                            let (element, url) = if let Some((data, format)) = image_data {
+                                // The name the renderers give the picture in markup.
+                                let url = match address.as_deref().and_then(safe_image_url) {
+                                    _ if !data.is_empty() => format!("image_{image_count}.{format}"),
+                                    Some(address) if writes_markup => address.to_string(),
+                                    _ => format!("image_{image_count}.bin"),
+                                };
                                 let image = crate::types::ExtractedImage {
                                     data: bytes::Bytes::from(data),
                                     format: Cow::Owned(format),
@@ -473,19 +535,36 @@ impl EpubExtractor {
                                     description: description.clone(),
                                     ocr_result: None,
                                     bounding_box: None,
-                                    source_path: None,
-                                    image_kind: Some(image_kind),
-                                    kind_confidence: Some(kind_confidence),
+                                    // Names the picture in markup when its bytes are not kept. ~keep
+                                    source_path: address.clone().filter(|_| writes_markup),
+                                    image_kind: None,
+                                    kind_confidence: None,
                                     cluster_id: None,
                                     caption: None,
-                                    qr_codes: None,
+                                    qr_codes: Vec::new(),
                                 };
-                                builder.push_image(description.as_deref(), image, None, None);
+                                let idx = builder.push_image(description.as_deref(), image, None, None);
+                                image_count += 1;
+                                if let Some(title) = node_attribute(node, "title") {
+                                    builder.merge_attribute(idx, IMAGE_TITLE_ATTRIBUTE, title);
+                                }
+                                (idx, url)
                             } else {
                                 let text_val = description.as_deref().unwrap_or("");
                                 let elem =
                                     InternalElement::text(ElementKind::Image { image_index: u32::MAX }, text_val, 0);
-                                builder.push_element(elem);
+                                let url = address.as_deref().and_then(safe_image_url).unwrap_or_default();
+                                (builder.push_element(elem), url.to_string())
+                            };
+                            if let Some(picture) = line_images.get_mut(&(node_index as u32)) {
+                                builder.merge_attribute(element, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE, "true");
+                                *picture = Some(MarkdownInlineImage {
+                                    alt: description.clone().unwrap_or_default(),
+                                    url,
+                                    picture: None,
+                                    title: node_attribute(node, "title").map(str::to_string),
+                                    link: None,
+                                });
                             }
                         }
                         NodeContent::Group {
@@ -495,7 +574,7 @@ impl EpubExtractor {
                         // be dropped entirely, even though the upstream HTML structure
                         // walker (`extraction::html::structure`) does produce them (e.g.
                         // `DefinitionItem` for `<dl>/<dt>/<dd>`). ~keep
-                        NodeContent::DefinitionList | NodeContent::List { .. } => {}
+                        NodeContent::DefinitionList => {}
                         NodeContent::DefinitionItem { term, definition } => {
                             builder.push_definition_term(term, None);
                             builder.push_definition_description(definition, None);
@@ -506,14 +585,14 @@ impl EpubExtractor {
                         NodeContent::Admonition { kind, title } => {
                             builder.push_admonition(kind, title.as_deref(), None);
                         }
-                        NodeContent::Footnote { text } => {
-                            builder.push_footnote_definition(text, "footnote", None);
-                        }
                         NodeContent::Title { text } => {
                             builder.push_heading(1, text, None, None);
                         }
                         NodeContent::PageBreak => {
                             builder.push_page_break();
+                        }
+                        NodeContent::RawBlock { format, .. } if format == THEMATIC_BREAK_FORMAT => {
+                            builder.push_thematic_break(None);
                         }
                         NodeContent::RawBlock { format, content } => {
                             builder.push_raw_block(format, content, None);
@@ -522,78 +601,157 @@ impl EpubExtractor {
                     }
                 }
 
-                if quote_close_after.is_some() {
-                    builder.push_quote_end();
+                for (_, container) in open_containers.into_iter().rev() {
+                    container.close(&mut builder);
                 }
-
-                if in_list {
-                    builder.end_list();
-                }
+                place_line_images(&mut builder, placed_lines, line_images);
 
                 let _ = first_heading_idx;
             }
         }
 
-        let mut doc = builder.build();
-        doc.processing_warnings.extend(warnings);
-
-        if all_converted_successfully && !pre_rendered_fragments.is_empty() {
-            let mut combined = join_fragments_trimming_line_ends(pre_rendered_fragments);
-            let trimmed_len = combined.trim_end().len();
-            if trimmed_len > 0 {
-                combined.truncate(trimmed_len);
-                combined.push('\n');
-            }
-
-            doc.pre_rendered_content = Some(combined);
-            // Deliberately not `OutputFormat::DocTags => "doctags"`: `combined` came from
-            // `convert_html_to_markdown_with_metadata` (`convert_html_to_markdown_text` for Markdown
-            // with MathML), which has no DocTags mode and falls back to Markdown-flavored text for it
-            // (`extraction::html::converter::map_output_format`).
-            // Tagging that text "doctags" would make `derive_extraction_result`'s DocTags arm
-            // take it verbatim instead of rendering the (correctly structured) element tree
-            // via `render_doctags`. Falling through to "plain" here is intentional: it makes
-            // the tag mismatch so the DocTags arm always renders from `doc.elements` instead. ~keep
-            let format_name = match config.output_format {
-                OutputFormat::Markdown => "markdown",
-                OutputFormat::Djot => "djot",
-                _ => "plain",
-            };
-            doc.metadata.output_format = Some(format_name.to_string());
+        // These equations stay in the text that holds them, so they are recorded as formulas
+        // without elements of their own.
+        for latex in inline_formulas {
+            builder.record_formula(&latex, None);
         }
 
-        Some(doc)
+        let mut doc = builder.build();
+        doc.processing_warnings.extend(warnings);
+        unpad_tables_over_limit(&mut doc, padded_tables, config);
+        doc.render_settings = RenderSettings::from_conversion_options(
+            &crate::extraction::html::resolve_conversion_options(html_options, config.output_format.clone()),
+        );
+        // The chapters are read without their heads, so no conversion of them writes front matter.
+        doc.render_settings.front_matter = false;
+        doc.render_settings.pad_tables = false;
+
+        Ok(doc)
     }
 }
 
-/// The fragments joined by blank lines with each line's trailing whitespace dropped, written once
-/// into one buffer while the fragments are freed as they are copied. Line ends are written as `\n`.
+/// Record on each paragraph or list item where the pictures of its line stand.
 #[cfg(feature = "office")]
-fn join_fragments_trimming_line_ends(fragments: Vec<String>) -> String {
-    let mut combined = String::with_capacity(fragments.iter().map(|fragment| fragment.len() + 2).sum());
-    // Whitespace seen since the last non-blank character of the line: written only if text follows.
-    let mut pending = String::new();
-    let mut write = |piece: &str, combined: &mut String| {
-        for ch in piece.chars() {
-            if ch == '\n' {
-                pending.clear();
-                combined.push('\n');
-            } else if ch.is_whitespace() {
-                pending.push(ch);
-            } else {
-                combined.push_str(&pending);
-                pending.clear();
-                combined.push(ch);
-            }
-        }
-    };
-    for (index, fragment) in fragments.into_iter().enumerate() {
-        if index > 0 {
-            write("\n\n", &mut combined);
-        }
-        write(&fragment, &mut combined);
+fn place_line_images(
+    builder: &mut InternalDocumentBuilder,
+    lines: Vec<(u32, InlineLine)>,
+    mut pictures: AHashMap<u32, Option<MarkdownInlineImage>>,
+) {
+    for (element, line) in lines {
+        let images = line
+            .images
+            .into_iter()
+            .filter_map(|(node, link)| {
+                let mut picture = pictures.remove(&node).flatten()?;
+                if let Some((url, _)) = &link {
+                    builder.push_uri(ExtractedUri {
+                        url: url.clone(),
+                        label: (!picture.alt.is_empty()).then(|| picture.alt.clone()),
+                        page: None,
+                        kind: classify_uri(url),
+                    });
+                }
+                picture.link = link;
+                Some(picture)
+            })
+            .collect();
+        let value = serde_json::to_string(&MarkdownInlineImages {
+            text: line.marked,
+            images,
+        })
+        .expect("marked text and pictures are always serialisable");
+        builder.merge_attribute(element, MARKDOWN_INLINE_IMAGES_ATTRIBUTE, value);
     }
-    combined
+}
+
+/// A container the element stream brackets with a start and an end marker.
+#[cfg(feature = "office")]
+#[derive(Clone, Copy)]
+enum OpenContainer {
+    Quote,
+    List { ordered: bool },
+}
+
+#[cfg(feature = "office")]
+impl OpenContainer {
+    fn close(self, builder: &mut InternalDocumentBuilder) {
+        match self {
+            Self::Quote => builder.push_quote_end(),
+            Self::List { .. } => builder.end_list(),
+        }
+    }
+}
+
+/// The cells a table counts for against `max_table_cells`.
+#[cfg(feature = "office")]
+fn grid_size(rows: &[Vec<String>]) -> usize {
+    rows.len() * rows.iter().map(Vec::len).max().unwrap_or(0)
+}
+
+/// A table padded by its spans: its index, and its rows and cell annotations as written.
+#[cfg(feature = "office")]
+type PaddedTable = (usize, Vec<Vec<String>>, Vec<crate::types::TableCellAnnotation>);
+
+/// Placing cells under their columns pads a table to the columns its spans cover, which can take the
+/// finished document past `max_table_cells`. Every padded table gets its rows back as written then,
+/// so a book whose written cells fit the limit still extracts.
+#[cfg(feature = "office")]
+fn unpad_tables_over_limit(doc: &mut InternalDocument, padded_tables: Vec<PaddedTable>, config: &ExtractionConfig) {
+    let default_limits = SecurityLimits::default();
+    let limits = config.security_limits.as_ref().unwrap_or(&default_limits);
+    let Err(error) = crate::extractors::security::enforce_table_cell_limit(doc, limits) else {
+        return;
+    };
+    if padded_tables.is_empty() {
+        return;
+    }
+    for (index, rows, cell_annotations) in padded_tables {
+        if let Some(table) = doc.tables.get_mut(index) {
+            table.cells = rows;
+            table.cell_annotations = cell_annotations;
+        }
+    }
+    doc.processing_warnings.push(ProcessingWarning {
+        source: Cow::Borrowed(EPUB_WARNING_SOURCE),
+        message: Cow::Owned(format!(
+            "{error}; the cells of tables with spans are not placed under their columns"
+        )),
+    });
+}
+
+/// Each row's cells in order, ignoring columns that spans cover.
+#[cfg(feature = "office")]
+fn cells_as_written(grid: &crate::types::document_structure::TableGrid) -> Vec<Vec<String>> {
+    let mut rows = vec![Vec::new(); grid.rows as usize];
+    for cell in &grid.cells {
+        if let Some(row) = rows.get_mut(cell.row as usize) {
+            row.push(cell.content.clone());
+        }
+    }
+    rows
+}
+
+/// Where [`cells_as_written`] puts each cell, in the order of the grid's cells.
+#[cfg(feature = "office")]
+fn positions_as_written(grid: &crate::types::document_structure::TableGrid) -> Vec<(u32, u32)> {
+    let mut widths = vec![0u32; grid.rows as usize];
+    grid.cells
+        .iter()
+        .map(|cell| match widths.get_mut(cell.row as usize) {
+            Some(width) => {
+                let position = (cell.row, *width);
+                *width += 1;
+                position
+            }
+            None => (cell.row, u32::MAX),
+        })
+        .collect()
+}
+
+/// The value of a structure node's attribute.
+#[cfg(feature = "office")]
+fn node_attribute<'a>(node: &'a crate::types::document_structure::DocumentNode, key: &str) -> Option<&'a str> {
+    node.attributes.as_ref()?.get(key).map(String::as_str)
 }
 
 /// `ProcessingWarning::source` for every warning this module emits.
@@ -601,14 +759,6 @@ fn join_fragments_trimming_line_ends(fragments: Vec<String>) -> String {
 const EPUB_WARNING_SOURCE: &str = "epub";
 
 /// Extract URIs from document structure annotations (link annotations).
-///
-/// `ann.start`/`ann.end` are byte offsets recorded by
-/// `extraction::html::structure` against the *raw* text buffer (see
-/// `structure.rs:749`), but `text` here has already gone through
-/// `normalize_whitespace` (`structure.rs:824`), which collapses whitespace runs
-/// and trims. That shifts every recorded offset left of where it was taken, so a
-/// mid-codepoint landing on a non-ASCII document is routine, not exotic -- the
-/// length guard below does not imply the offsets are trustworthy.
 #[cfg(feature = "office")]
 fn collect_annotation_uris(
     annotations: &[crate::types::document_structure::TextAnnotation],
@@ -621,34 +771,10 @@ fn collect_annotation_uris(
         if let AnnotationKind::Link { url, .. } = &ann.kind
             && !url.is_empty()
         {
-            let start = ann.start as usize;
-            let end = ann.end as usize;
-            let label = if ann.start < ann.end && end <= text.len() {
-                if text.is_char_boundary(start) && text.is_char_boundary(end) {
-                    let slice = &text[start..end];
-                    if slice.is_empty() {
-                        None
-                    } else {
-                        Some(slice.to_string())
-                    }
-                } else {
-                    // A non-ASCII chapter can have an annotation span whose byte
-                    // offsets land mid-codepoint (see the offset-drift note above);
-                    // slicing on that would panic. Degrade gracefully instead: drop
-                    // the label but keep the URI.
-                    builder.add_warning(crate::core::diagnostics::warning(
-                        EPUB_WARNING_SOURCE,
-                        format!(
-                            "A link annotation ({start}..{end}) did not align with a character \
-                             boundary in the source text; its label text was dropped, though the \
-                             link URL was preserved"
-                        ),
-                    ));
-                    None
-                }
-            } else {
-                None
-            };
+            let label = text
+                .get(ann.start as usize..ann.end as usize)
+                .filter(|label| !label.is_empty())
+                .map(str::to_string);
             builder.push_uri(ExtractedUri {
                 url: url.clone(),
                 label,
@@ -701,14 +827,6 @@ impl Plugin for EpubExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts content and metadata from EPUB documents (native Rust implementation with permissive licenses)"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg(feature = "office")]
@@ -717,17 +835,15 @@ fn extract_epub_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig)
     let mut budget = SecurityBudget::from_config(config);
     let cursor = Cursor::new(content);
 
-    let mut archive = ZipArchive::new(cursor).map_err(|e| crate::XbergError::Parsing {
+    let archive = zip::ZipArchive::new(cursor).map_err(|e| crate::XbergError::Parsing {
         message: format!("Failed to open EPUB as ZIP: {}", e),
         source: None,
     })?;
 
     let security_limits = config.security_limits.clone().unwrap_or_default();
-    ZipBombValidator::new(security_limits.clone())
-        .validate(&mut archive)
-        .map_err(|e| crate::XbergError::validation(e.to_string()))?;
+    let mut zip_package = Package::new(archive, &security_limits)?;
 
-    let container_xml = read_file_from_zip(&mut archive, "META-INF/container.xml")?;
+    let container_xml = read_file_from_zip(&mut zip_package, "META-INF/container.xml")?;
     let opf_path = parse_container_xml(&container_xml)?;
 
     let manifest_dir = if let Some(last_slash) = opf_path.rfind('/') {
@@ -736,7 +852,7 @@ fn extract_epub_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig)
         String::new()
     };
 
-    let opf_xml = read_file_from_zip(&mut archive, &opf_path)?;
+    let opf_xml = read_file_from_zip(&mut zip_package, &opf_path)?;
     let (package, mut processing_warnings) = parse_opf(&opf_xml, &manifest_dir, &mut budget)?;
     let additional_metadata = build_additional_metadata(&package.metadata);
     let epub_format_metadata = FormatMetadata::Epub(EpubMetadata {
@@ -749,9 +865,10 @@ fn extract_epub_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig)
     });
 
     let mut encrypted_members = std::collections::BTreeSet::new();
-    if archive.index_for_name("META-INF/encryption.xml").is_some() {
-        match read_file_from_zip(&mut archive, "META-INF/encryption.xml") {
+    if zip_package.contains("META-INF/encryption.xml") {
+        match read_file_from_zip(&mut zip_package, "META-INF/encryption.xml") {
             Ok(xml) => encrypted_members = parse_encrypted_members(&xml),
+            Err(error @ crate::XbergError::Security { .. }) => return Err(error),
             Err(error) => processing_warnings.push(ProcessingWarning {
                 source: Cow::Borrowed(EPUB_WARNING_SOURCE),
                 message: Cow::Owned(format!(
@@ -761,8 +878,13 @@ fn extract_epub_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig)
             }),
         }
     }
-    let (mut spine_documents, mut body_warnings) =
-        content::read_body_documents(&mut archive, &package, &encrypted_members, &security_limits)?;
+    let (mut spine_documents, mut body_warnings) = content::read_body_documents(
+        &mut zip_package,
+        &package,
+        &encrypted_members,
+        &security_limits,
+        config.runtime.cancel_token.as_ref(),
+    )?;
     processing_warnings.append(&mut body_warnings);
 
     let metadata_map: AHashMap<Cow<'static, str>, serde_json::Value> = additional_metadata
@@ -772,17 +894,15 @@ fn extract_epub_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig)
 
     let cover_image_path = package.metadata.cover_image_href.as_deref();
     let mut doc = EpubExtractor::build_internal_document(
-        &mut archive,
+        &mut zip_package,
         &mut spine_documents,
         cover_image_path,
         &mut budget,
         config,
-    )
-    .unwrap_or_else(|| InternalDocumentBuilder::new("epub").build());
+    )?;
     doc.mime_type = mime_type.to_string();
     doc.processing_warnings.extend(processing_warnings);
 
-    let output_format = doc.metadata.output_format.take();
     let creators = package.metadata.creators;
     let subjects = package.metadata.subjects;
     doc.metadata = Metadata {
@@ -790,16 +910,14 @@ fn extract_epub_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig)
         authors: (!creators.is_empty()).then_some(creators),
         keywords: (!subjects.is_empty()).then_some(subjects),
         language: package.metadata.language,
-        created_at: package.metadata.date,
         format: Some(epub_format_metadata),
         additional: metadata_map,
-        output_format,
         ..Default::default()
     };
-    if config.runs_ocr_on_embedded_images() && !doc.images.is_empty() {
-        doc.pre_rendered_content = None;
-        doc.metadata.output_format = None;
+    if let Some(date) = &package.metadata.date {
+        crate::extractors::frontmatter_utils::set_created_date(&mut doc.metadata, date);
     }
+    crate::extractors::markdown_utils::classify_images(&mut doc.images, config);
 
     tracing::debug!(
         element_count = doc.elements.len(),
@@ -817,8 +935,8 @@ impl InternalDocumentExtractor for EpubExtractor {
         tracing::instrument(
             skip(self, content, config),
             fields(
-                extractor.name = self.name(),
-                content.size_bytes = content.len(),
+                { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+                { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
             )
         )
     )]
@@ -851,11 +969,7 @@ impl InternalDocumentExtractor for EpubExtractor {
     }
 
     fn supported_mime_types(&self) -> &[&str] {
-        &[
-            "application/epub+zip",
-            "application/x-epub+zip",
-            "application/vnd.epub+zip",
-        ]
+        &["application/epub+zip"]
     }
 
     fn priority(&self) -> i32 {
@@ -865,3 +979,6 @@ impl InternalDocumentExtractor for EpubExtractor {
 
 #[cfg(all(test, feature = "office"))]
 mod tests;
+
+#[cfg(all(test, feature = "office"))]
+mod part_limit_tests;

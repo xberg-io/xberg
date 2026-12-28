@@ -6,7 +6,9 @@ Beneficiaries who file individual tax returns with modified adjusted gross incom
 
 # FULL PART B COVERAGE
 
-Beneficiaries who file joint tax returns with modified adjusted gross income: Income-related monthly adjustment amount Total monthly premium amount
+Beneficiaries who file joint tax returns with modified adjusted gross income:
+
+Income-related monthly adjustment amount Total monthly premium amount
 
 |  |  |  |  |
 | --- | --- | --- | --- |
@@ -21,7 +23,11 @@ For beneficiaries with heads of households, qualifying widows the entire taxable
 
 # PART B IMMUNOSUPPRESSIVE DRUG COVERAGE ONLY
 
-Beneficiaries who file individual tax returns with modified Beneficiaries who file joint tax returns with modified adjusted gross income: adjusted gross income: Income-related Total monthly monthly adjustment premium amount amount
+Beneficiaries who file individual tax returns with modified Beneficiaries who file joint tax returns with modified adjusted gross income: adjusted gross income:
+
+Income-related Total monthly monthly adjustment
+
+premium amount amount
 
 |  |  |  |  |
 | --- | --- | --- | --- |
@@ -40,7 +46,9 @@ Beneficiaries who are married and lived with their spouses at any time during th
 
 Less than or equal to $109,000 ................................................................................................................................................ Greater than $109,000 and less than $391,000 .......................................................................................................................
 
-Income-related Total monthly monthly adjustment premium amount amount $0.00 $202.90
+Income-related Total monthly monthly adjustment
+
+premium amount amount $0.00 $202.90
 
 446.30 649.20
 
@@ -70,7 +78,9 @@ Physician- Other Practitioner administered practitioner Lab<sup>2</sup> drugs se
 
 tax returns from their spouses, are as follows:
 
-Income-related Total monthly monthly adjustment premium amount amount $0.00 $121.60
+Income-related Total monthly monthly adjustment
+
+premium amount amount $0.00 $121.60
 
 445.90 567.50
 

@@ -23,7 +23,7 @@
 mod helpers;
 use helpers::{extract_uri_document, get_test_documents_dir};
 use std::path::Path;
-use xberg::core::config::{ConcurrencyConfig, ExtractionConfig, PageConfig};
+use xberg::core::config::{ExtractionConfig, PageConfig};
 use xberg::{ExtractedDocument, XbergError};
 
 /// Limits tried in turn. A loaded runner can read no page within the first one, which is
@@ -53,13 +53,14 @@ fn first_unread_page(message: &str) -> Option<usize> {
 }
 
 fn timed_config(secs: u64) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     ExtractionConfig {
         use_cache: false,
-        extraction_timeout_secs: Some(secs),
-        concurrency: Some(ConcurrencyConfig {
-            max_threads: Some(1),
-            ..Default::default()
-        }),
+        extraction_timeout_secs: secs,
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()
@@ -102,7 +103,7 @@ fn assert_cut_short(result: &ExtractedDocument, total: usize) {
     let first_unread = first_unread_page(&warning.message)
         .unwrap_or_else(|| panic!("the warning must name the first unread page: {}", warning.message));
 
-    let pages = result.pages.as_deref().expect("page contents were requested");
+    let pages = &result.pages;
     let pages_read = pages.iter().filter(|page| !page.content.trim().is_empty()).count();
     assert!(
         pages_read >= 1,

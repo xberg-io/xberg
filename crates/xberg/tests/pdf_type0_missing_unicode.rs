@@ -316,7 +316,9 @@ fn genuine_ocr_replacement_characters_survive_native_cleanup() {
         !result
             .processing_warnings
             .iter()
-            .any(|warning| warning.message.contains("no Unicode"))
+            .any(|warning| warning.message.contains("no Unicode value")),
+        "{:?}",
+        result.processing_warnings
     );
 }
 
@@ -362,7 +364,7 @@ fn mixed_pages_clean_native_page_but_keep_the_ocr_marker() {
     let result = result.unwrap();
     assert_eq!(calls, 1, "only the explicitly selected page reaches OCR");
     assert_eq!(result.content.matches('\u{FFFD}').count(), 1, "{result:?}");
-    let pages = result.pages.as_ref().unwrap();
+    let pages = &result.pages;
     assert_eq!(pages.len(), 2);
     assert!(
         !pages[0].content.contains(NATIVE),

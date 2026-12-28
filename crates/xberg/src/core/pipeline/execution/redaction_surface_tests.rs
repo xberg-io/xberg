@@ -2,11 +2,11 @@ use super::*;
 use crate::core::config::OutputFormat;
 use crate::core::config::redaction::{RedactionConfig, RedactionTerm};
 use crate::extraction::derive::surfaces::DerivedResult;
-use crate::plugins::{Plugin, PostProcessor};
+use crate::plugins::{FailurePolicy, Plugin, PostProcessor};
 use crate::types::builder::superscript;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use async_trait::async_trait;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Mutex, RecursiveRwLock as RwLock};
 
 #[derive(Clone, Copy)]
 enum Action {
@@ -49,7 +49,7 @@ impl PostProcessor for Probe {
                 Ok(())
             }
             Action::MiddleDropPage => {
-                assert_eq!(result.pages.as_mut().unwrap().pop().unwrap().page_number, 1);
+                assert_eq!(result.pages.pop().unwrap().page_number, 1);
                 Ok(())
             }
             Action::Record => Ok(()),
@@ -76,6 +76,12 @@ impl PostProcessor for Probe {
     }
     fn priority(&self) -> i32 {
         self.priority
+    }
+    fn failure_policy(&self) -> FailurePolicy {
+        match self.action {
+            Action::Fatal => FailurePolicy::Fatal,
+            _ => FailurePolicy::Warn,
+        }
     }
     fn should_process(&self, _result: &ExtractedDocument, _config: &ExtractionConfig) -> bool {
         self.enabled
@@ -149,7 +155,7 @@ async fn foreign_same_name_replacement_does_not_inherit_builtin_dispatch() {
     let log = Arc::new(Mutex::new(Vec::new()));
     registry
         .write()
-        .register(probe("redaction", builtin.priority(), true, Action::Foreign, &log))
+        .replace(probe("redaction", builtin.priority(), true, Action::Foreign, &log))
         .unwrap();
     assert!(registry.read().builtin_redaction().is_none());
     assert!(
@@ -251,7 +257,7 @@ async fn observed_formatted_edit_returns_redacted_current_literal_with_plain_fal
     assert_eq!(log.lock().as_slice(), [("rewrite".into(), "secret".into())]);
     assert_eq!(result.content, "unproved <u>[REDACTED]</u>");
     assert!(result.formatted_content.is_none());
-    assert_eq!(result.pages.as_ref().unwrap()[0].content, "<sup>[REDACTED]</sup>\n");
+    assert_eq!(result.pages[0].content, "<sup>[REDACTED]</sup>\n");
     assert_eq!(result.redaction_report.as_ref().unwrap().total_redacted, 2);
     assert!(
         result
@@ -330,7 +336,7 @@ async fn explicit_builtin_registration_replaces_foreign_and_binds_actual_handle(
     let log = Arc::new(Mutex::new(Vec::new()));
     registry
         .write()
-        .register(probe("redaction", 50, true, Action::Foreign, &log))
+        .replace(probe("redaction", 50, true, Action::Foreign, &log))
         .unwrap();
     assert!(registry.read().builtin_redaction().is_none());
     registry.write().register_redaction_processor().unwrap();
@@ -359,7 +365,7 @@ async fn processor_that_drops_a_page_gets_an_actionable_redaction_error() {
     let mut result = document();
     let error = execute(&registry, &mut result).await.unwrap_err();
     assert_eq!(log.lock().as_slice(), [("drop-page".into(), "secret".into())]);
-    assert_eq!(result.pages.as_ref().unwrap().len(), 0);
+    assert_eq!(result.pages.len(), 0);
     assert!(result.redaction_report.is_none());
     let XbergError::Plugin { plugin_name, message } = error else {
         panic!("expected redaction to reject the changed page shape: {error}");
@@ -396,11 +402,38 @@ async fn content_edit_after_formatted_edit_clears_the_kept_literal_before_redact
     outcome.unwrap();
     assert_eq!(result.content, "updated [REDACTED]");
     assert!(result.formatted_content.is_none());
-    assert_eq!(result.pages.as_ref().unwrap()[0].content, "<sup>[REDACTED]</sup>\n");
+    assert_eq!(result.pages[0].content, "<sup>[REDACTED]</sup>\n");
     assert_eq!(result.redaction_report.as_ref().unwrap().total_redacted, 2);
     let (document, format) = result.into_output(OutputFormat::Markdown);
     assert_eq!(format, OutputFormat::Plain);
     let output = super::super::apply_output_format(document, format);
     assert_eq!(output.metadata.output_format.as_deref(), Some("plain"));
     assert_eq!(output.content, "updated [REDACTED]");
+}
+
+#[tokio::test]
+async fn element_output_is_built_from_the_redacted_result() {
+    let mut builder = InternalDocumentBuilder::new("test");
+    builder.push_paragraph("Body text.", vec![], None, None);
+    let header = builder.push_paragraph("secret header", vec![], None, None);
+    builder.set_layer(header, crate::types::document_structure::ContentLayer::Header);
+    let state = Arc::new(crate::core::pipeline::initialization::ProcessorRegistryState::new_isolated());
+    state
+        .register(Arc::new(
+            crate::plugins::processor::builtin::redaction::RedactionProcessor,
+        ))
+        .unwrap();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        result_format: crate::types::ResultFormat::ElementBased,
+        ..config()
+    };
+
+    let result = crate::core::pipeline::run_pipeline_with_isolated_registry(builder.build(), &config, state)
+        .await
+        .unwrap();
+
+    assert!(!result.elements.is_empty());
+    let serialized = serde_json::to_string(&result).unwrap();
+    assert!(!serialized.contains("secret"), "{serialized}");
 }

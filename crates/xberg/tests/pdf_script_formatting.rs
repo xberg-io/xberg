@@ -386,6 +386,14 @@ fn should_use_the_source_gap_for_a_raised_isotope_like_prefix() {
 }
 
 fn regression_page_markdown(name: &str) -> Option<String> {
+    regression_page_content(name, OutputFormat::Markdown)
+}
+
+fn regression_page_plain(name: &str) -> Option<String> {
+    regression_page_content(name, OutputFormat::Plain)
+}
+
+fn regression_page_content(name: &str, output_format: OutputFormat) -> Option<String> {
     let skip = std::env::var_os("XBERG_REGRESSION_PAGES_SKIP").is_some_and(|value| value == "1");
     if skip {
         assert!(
@@ -403,7 +411,7 @@ fn regression_page_markdown(name: &str) -> Option<String> {
         ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
-        output_format: OutputFormat::Markdown,
+        output_format,
         ..Default::default()
     };
     let document = helpers::extract_uri_document_blocking(&path, Some("application/pdf"), &config)
@@ -487,6 +495,35 @@ fn gutenberg_page_106_keeps_all_source_verified_exponents() {
     assert_eq!(marker_only_paragraphs(&markdown), ["98"], "{markdown}");
     let expected = include_str!("fixtures/pdf/regression_pages/gutenberg-36670-p106.md");
     assert_eq!(markdown.trim_end(), expected.trim_end());
+}
+
+#[test]
+fn gutenberg_page_106_keeps_the_exercise_list_out_of_a_table() {
+    let Some(markdown) = regression_page_markdown("gutenberg-36670-p106") else {
+        return;
+    };
+    // The exercises are two columns of numbered formulas, not a data table; table detection
+    // must leave the region to the math pass (GH#4969).
+    assert!(!markdown.contains("| 1. ( x + y )"), "{markdown}");
+    for line in [
+        "$$1.\\ (x+y)^{2}-z^{2}.$$",
+        "$$10.\\ (2a+5c)^{2}-1.$$",
+        "$$19.\\ 16a^{2}-(2b+5c)^{2}.$$",
+    ] {
+        assert!(
+            markdown.lines().any(|candidate| candidate == line),
+            "missing {line:?} in\n{markdown}"
+        );
+    }
+}
+
+#[test]
+fn gutenberg_page_106_plain_keeps_the_exercise_list_out_of_a_table() {
+    let Some(plain) = regression_page_plain("gutenberg-36670-p106") else {
+        return;
+    };
+    let expected = include_str!("fixtures/pdf/regression_pages/gutenberg-36670-p106.plain.txt");
+    assert_eq!(plain.trim_end(), expected.trim_end());
 }
 
 #[test]

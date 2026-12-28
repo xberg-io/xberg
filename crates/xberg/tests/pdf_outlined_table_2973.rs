@@ -66,10 +66,8 @@ async fn read(pdf: &[u8], output_format: OutputFormat, force_ocr: bool, disable_
                 backend: "tesseract".into(),
                 language: vec!["eng".into()],
                 tessdata_path: Some(tessdata.path().to_owned()),
-                tesseract_config: Some(TesseractConfig {
-                    use_cache: false,
-                    ..Default::default()
-                }),
+                tesseract_config: Some(TesseractConfig::default()),
+                backend_options: Some(serde_json::json!({ "use_cache": false })),
                 ..Default::default()
             }),
             ..Default::default()
@@ -89,7 +87,7 @@ async fn auto_recovers_outlined_table_behind_native_heading() {
         let document = read(TABLE, format.clone(), false, false).await;
         assert_eq!(tokens(&document.content), tokens(&expected), "{format:?}");
         assert_eq!(document.extraction_method, Some(ExtractionMethod::Mixed), "{format:?}");
-        let [page] = document.pages.as_deref().expect("page output requested") else {
+        let [page] = document.pages.as_slice() else {
             panic!("expected one page");
         };
         assert_eq!(tokens(&page.content), tokens(&expected), "{format:?} page");
@@ -164,12 +162,14 @@ async fn outlined_table_controls_preserve_route_and_multiplicity() {
             actual.sort_unstable();
             expected.sort_unstable();
             assert_eq!(actual, expected, "{format:?} {label}");
-            let method = if label == "short heading" && format == OutputFormat::Markdown {
-                ExtractionMethod::Ocr
-            } else {
-                method
-            };
             assert_eq!(document.extraction_method, Some(method), "{format:?} {label}");
+            if label == "short heading" {
+                assert_eq!(
+                    tokens(&document.content),
+                    tokens(transcript),
+                    "{format:?} {label} order"
+                );
+            }
         }
     }
 }
@@ -179,7 +179,7 @@ async fn auto_reads_outlined_table_when_the_only_native_text_is_in_the_margins()
     let body = ROWS.join("\n");
     for format in [OutputFormat::Plain, OutputFormat::Markdown] {
         let document = read(MARGIN_RULES, format.clone(), false, false).await;
-        let [first, second] = document.pages.as_deref().expect("page output requested") else {
+        let [first, second] = document.pages.as_slice() else {
             panic!("expected two pages");
         };
         let (mut actual, mut expected) = (tokens(&first.content), tokens(PROSE_BODY));

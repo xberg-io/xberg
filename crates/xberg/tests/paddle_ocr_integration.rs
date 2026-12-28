@@ -45,6 +45,19 @@ fn test_cache_dir() -> PathBuf {
     std::env::temp_dir().join("xberg_paddle_test")
 }
 
+/// English OCR config that asks for `ocr_elements`, which are omitted unless requested.
+fn english_ocr_with_elements() -> OcrConfig {
+    OcrConfig {
+        backend: "paddle-ocr".to_string(),
+        language: vec!["en".to_string()],
+        element_config: Some(xberg::OcrElementConfig {
+            include_elements: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
 /// Test that model manager can download models from HuggingFace.
 ///
 /// This test downloads actual models and verifies they are cached correctly,
@@ -402,11 +415,7 @@ async fn test_paddle_ocr_elements_geometry() {
     let config = PaddleOcrConfig::new("en").with_cache_dir(test_cache_dir());
     let backend = PaddleOcrBackend::with_config(config).expect("Failed to create backend");
 
-    let ocr_config = OcrConfig {
-        backend: "paddle-ocr".to_string(),
-        language: vec!["en".to_string()],
-        ..Default::default()
-    };
+    let ocr_config = english_ocr_with_elements();
 
     let result: xberg::Result<ExtractedDocument> = backend.process_image(&image_bytes, &ocr_config).await;
     assert!(result.is_ok(), "OCR failed: {:?}", result.err());
@@ -414,11 +423,11 @@ async fn test_paddle_ocr_elements_geometry() {
     let extraction: ExtractedDocument = result.unwrap();
 
     assert!(
-        extraction.ocr_elements.is_some(),
+        !extraction.ocr_elements.is_empty(),
         "Expected ocr_elements to be populated"
     );
 
-    let elements = extraction.ocr_elements.as_ref().unwrap();
+    let elements = &extraction.ocr_elements;
     assert!(!elements.is_empty(), "Expected at least one OCR element");
 
     for element in elements {
@@ -455,11 +464,7 @@ async fn test_paddle_ocr_elements_confidence() {
     let config = PaddleOcrConfig::new("en").with_cache_dir(test_cache_dir());
     let backend = PaddleOcrBackend::with_config(config).expect("Failed to create backend");
 
-    let ocr_config = OcrConfig {
-        backend: "paddle-ocr".to_string(),
-        language: vec!["en".to_string()],
-        ..Default::default()
-    };
+    let ocr_config = english_ocr_with_elements();
 
     let result: xberg::Result<ExtractedDocument> = backend.process_image(&image_bytes, &ocr_config).await;
     assert!(result.is_ok(), "OCR failed: {:?}", result.err());
@@ -467,11 +472,11 @@ async fn test_paddle_ocr_elements_confidence() {
     let extraction: ExtractedDocument = result.unwrap();
 
     assert!(
-        extraction.ocr_elements.is_some(),
+        !extraction.ocr_elements.is_empty(),
         "Expected ocr_elements to be populated"
     );
 
-    let elements = extraction.ocr_elements.as_ref().unwrap();
+    let elements = &extraction.ocr_elements;
     assert!(!elements.is_empty(), "Expected at least one OCR element");
 
     for element in elements {
@@ -510,11 +515,7 @@ async fn test_paddle_ocr_rotation_detection() {
 
     let backend = PaddleOcrBackend::with_config(config).expect("Failed to create backend");
 
-    let ocr_config = OcrConfig {
-        backend: "paddle-ocr".to_string(),
-        language: vec!["en".to_string()],
-        ..Default::default()
-    };
+    let ocr_config = english_ocr_with_elements();
 
     let result: xberg::Result<ExtractedDocument> = backend.process_image(&image_bytes, &ocr_config).await;
     assert!(result.is_ok(), "OCR failed: {:?}", result.err());
@@ -522,11 +523,11 @@ async fn test_paddle_ocr_rotation_detection() {
     let extraction: ExtractedDocument = result.unwrap();
 
     assert!(
-        extraction.ocr_elements.is_some(),
+        !extraction.ocr_elements.is_empty(),
         "Expected ocr_elements to be populated"
     );
 
-    let elements = extraction.ocr_elements.as_ref().unwrap();
+    let elements = &extraction.ocr_elements;
 
     let elements_with_rotation = elements.iter().filter(|e| e.rotation.is_some()).count();
 
@@ -589,7 +590,8 @@ async fn test_paddle_ocr_table_reconstruction() {
         }
     }
 
-    if let Some(elements) = &extraction.ocr_elements {
+    if !extraction.ocr_elements.is_empty() {
+        let elements = &extraction.ocr_elements;
         println!("Found {} OCR elements", elements.len());
 
         let non_empty_elements = elements.iter().filter(|e| !e.text.is_empty()).count();
@@ -762,6 +764,10 @@ async fn test_paddle_ocr_mixed_route_keeps_embedded_image_retry_text_beside_its_
             ..Default::default()
         }),
         ocr_mode: xberg::OcrMode::ForcePages { pages: vec![1] },
+        pages: Some(xberg::core::config::PageConfig {
+            extract_pages: true,
+            ..Default::default()
+        }),
         output_format: OutputFormat::Markdown,
         use_cache: false,
         ..Default::default()
@@ -784,7 +790,7 @@ async fn test_paddle_ocr_mixed_route_keeps_embedded_image_retry_text_beside_its_
         "the retry's table must appear exactly once: {}",
         result.content
     );
-    let pages = result.pages.as_ref().expect("mixed PDF extraction must expose pages");
+    let pages = &result.pages;
     assert_eq!(pages.len(), 1);
     assert_eq!(
         pages[0].content.matches("CIMB NIAGA").count(),

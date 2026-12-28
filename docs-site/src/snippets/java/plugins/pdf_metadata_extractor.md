@@ -26,31 +26,26 @@ public class PdfMetadataExtractorExample implements IPostProcessor {
         return "1.0.0";
     }
 
-    // Post-processors observe the extracted document; ExtractedDocument and
-    // Metadata are immutable records, so this hook cannot inject new metadata
-    // fields the way older PostProcessor implementations could.
+    // ExtractedDocument and Metadata are immutable records; this processor only
+    // counts PDFs, so it returns the document unchanged.
     @Override
-    public void process(ExtractedDocument result, ExtractionConfig config) throws Exception {
+    public ExtractedDocument process(ExtractedDocument result, ExtractionConfig config) throws Exception {
         if (!result.mimeType().equals("application/pdf")) {
-            return;
+            return result;
         }
         processedCount.incrementAndGet();
         logger.info("Processed PDF: " + processedCount.get());
+        return result;
     }
 
     @Override
     public String processing_stage() throws Exception {
-        return "pdf-metadata-extractor";
+        return "\"Middle\""; // a JSON string: "Early", "Middle" or "Late"
     }
 
     @Override
     public boolean should_process(ExtractedDocument _result, ExtractionConfig _config) throws Exception {
         return true;
-    }
-
-    @Override
-    public long estimated_duration_ms(ExtractedDocument _result) throws Exception {
-        return 0;
     }
 
     @Override

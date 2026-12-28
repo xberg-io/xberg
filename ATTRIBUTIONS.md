@@ -151,9 +151,19 @@ Span-mode GLiNER preprocessing, prompt construction, tensor construction, and de
   - anno's `classifier` head is not ported; scope is trimmed to entity extraction
   - Validation caps on inputs and tensor sizes
 
+### GLiNER2 Python reference (ported behaviour)
+
+- **Source**: <https://github.com/fastino-ai/GLiNER2>
+- **License**: Apache-2.0 (its `LICENSE` is the unfilled template and it ships no NOTICE file)
+- **Ported**: entity schemas decode as exactly one instance without consulting the count head (`gliner2/inference/runtime.py`, commit `fcdf40dafb00711735637188790a143f91a148e1`), in `src/candle/pipeline.rs` and `src/candle/decode.rs`
+- **Ported**: the word splitter matches the original text and lowercases only the token value (`gliner2/processing/word_splitter.py`), in `src/v2/splitter.rs`
+- **Ported**: "." is appended to input that does not end in `.`, `!` or `?`, with offsets clamped to the caller's text (`SchemaTransformer._normalize_text` and `_split_text_lists` in `gliner2/processor.py`), in `src/v2/preprocess.rs`. Clamping to the text without trailing whitespace follows anno commit `ce510967` (Apache-2.0 option)
+- **Ported**: linear-time email detection from each `@` in place of the email alternative of the word pattern (`_find_email_candidates` and `WhitespaceTokenSplitter._iter_python`, commit `b6d42ef1452e11eaeb6b3a6b1a5c5994eb6f2d92`), in `src/v2/splitter.rs`
+- **Modifications**: rewritten in Rust; the Candle backend extracts entities only, so it no longer loads the count head
+
 ### GLiNER2 ONNX engine (`src/v2/`)
 
-The GLiNER2 ONNX engine (`src/v2/*`, originally `src/v2_*.rs`, added in commit `ea06025c6e` on 2026-07-17, the same commit that added the Candle backend ported from anno) builds the `fastino/gliner2` schema prompt (`[P]`, `[E]`, `[SEP_TEXT]` tokens). Comparison against anno `gliner2_fastino*` (commit `852df845e2`) and gliner2-rs (`7626d237d8`): no line-level derivation was found. For each `src/v2/*.rs` file the best single-file match is 4 of 77 (`decode.rs`), 3 of 84 (`preprocess.rs`), 3 of 27 (`splitter.rs`), 3 of 30 (`tensor.rs`) normalised lines, all of them one-line constants or the regex below. The structure differs: xberg has `encode_v2`/`build_schema_tokens` over a `PretokenizingTokenizer` trait, a dense `build_span_idx` with a size cap, and a single-task entity-only prompt, while anno and gliner2-rs use a multi-task `SchemaTransformer`/`SchemaTask`/`ProcessedRecord` with `[C]`/`[L]`/`[R]`/`[DESCRIPTION]` tokens. The one non-trivial shared element is the word-splitter pattern (URLs, emails, `@mentions`, `\w+(?:[-_]\w+)*`, `\S`), which appears identically in anno, in gliner2-rs and in the Python reference `gliner2/processing/word_splitter.py` (`WhitespaceTokenSplitter._PATTERN`) of <https://github.com/fastino-ai/GLiNER2> (Apache-2.0, HEAD `ed9963f2463609634e42116ba2b137d2bbfede04`; its `LICENSE` is the unfilled template). xberg's `V2Splitter` lowercases the text before matching, whereas the Python reference and gliner2-rs match the original text and lowercase only the token value (anno also matches the original text), so the splitter was not copied from any of them as written. Conclusion from the evidence: no line-level or structural derivation from anno or gliner2-rs was found; `src/v2/*` implements the public `fastino/gliner2` prompt format and reuses that reference's splitter pattern. UNRECORDED: because the files were written in the same commit as the anno port, derivation at the design level (prompt layout, token names, span-index layout) cannot be excluded by history alone, and whether the pattern and prompt layout, which are functional elements of the model format, need an Apache-2.0 attribution to fastino-ai/GLiNER2 is left for legal review.
+The GLiNER2 ONNX engine (`src/v2/*`, originally `src/v2_*.rs`, added in commit `ea06025c6e` on 2026-07-17, the same commit that added the Candle backend ported from anno) builds the `fastino/gliner2` schema prompt (`[P]`, `[E]`, `[SEP_TEXT]` tokens). Comparison against anno `gliner2_fastino*` (commit `852df845e2`) and gliner2-rs (`7626d237d8`): no line-level derivation was found. For each `src/v2/*.rs` file the best single-file match is 4 of 77 (`decode.rs`), 3 of 84 (`preprocess.rs`), 3 of 27 (`splitter.rs`), 3 of 30 (`tensor.rs`) normalised lines, all of them one-line constants or the regex below. The structure differs: xberg has `encode_v2`/`build_schema_tokens` over a `PretokenizingTokenizer` trait, a dense `build_span_idx` with a size cap, and a single-task entity-only prompt, while anno and gliner2-rs use a multi-task `SchemaTransformer`/`SchemaTask`/`ProcessedRecord` with `[C]`/`[L]`/`[R]`/`[DESCRIPTION]` tokens. The one non-trivial shared element is the word-splitter pattern (URLs, emails, `@mentions`, `\w+(?:[-_]\w+)*`, `\S`), which appears identically in anno, in gliner2-rs and in the Python reference `gliner2/processing/word_splitter.py` (`WhitespaceTokenSplitter._PATTERN`) of <https://github.com/fastino-ai/GLiNER2> (Apache-2.0, HEAD `ed9963f2463609634e42116ba2b137d2bbfede04`; its `LICENSE` is the unfilled template). xberg's `V2Splitter` originally lowercased the text before matching, whereas the Python reference and gliner2-rs match the original text and lowercase only the token value (anno also matches the original text), so the splitter was not copied from any of them as written; it now follows the Python reference in this (see "GLiNER2 Python reference"). Conclusion from the evidence: no line-level or structural derivation from anno or gliner2-rs was found; `src/v2/*` implements the public `fastino/gliner2` prompt format and reuses that reference's splitter pattern. UNRECORDED: because the files were written in the same commit as the anno port, derivation at the design level (prompt layout, token names, span-index layout) cannot be excluded by history alone, and whether the pattern and prompt layout, which are functional elements of the model format, need an Apache-2.0 attribution to fastino-ai/GLiNER2 is left for legal review.
 
 ## GLiNER Models
 
@@ -236,8 +246,8 @@ Text embedding inference pipeline vendored into `crates/xberg/src/embeddings/eng
 - **Author**: Anush008 and contributors
 - **Vendored Version**: not recorded in the file. Best evidence: `fastembed` 5.12.1 was the locked dependency (`Cargo.lock`, `fastembed = "5.12"`) in the commit immediately before `2c189df8ae` ("chore: vendor fastembed", 2026-03-15) removed it. The earlier "0.2.x" was wrong. The current `engine.rs` shares almost no lines with fastembed 5.12.1 `src/` (at most 16 of 256 normalised lines with any single upstream file), so it has been largely rewritten and the extent of derivation cannot be verified by diff
 - **Copyright**: the `LICENSE` of fastembed 5.12.1 is the unfilled Apache-2.0 template (`Copyright [yyyy] [name of copyright owner]`); upstream's current `LICENSE` (<https://github.com/Anush008/fastembed-rs> commit `1cde83b4426c1afe9ae4af22a02833e7ec723184`) reads `Copyright 2026 Anush008`. The crates.io `authors` list is Anush008, Josh Niemelä, GrisiaEvy, George MacKerron, Timon Vonk, Luya Wang, Tri, Denny Wong, Alex Rozgo
-- **Header status**: the vendored `engine.rs` does not retain an upstream copyright header. Its header names fastembed-rs and its copyright holder and carries the statement of changes, so both ship inside the published `xberg` crate (this file does not); the Apache-2.0 text is reproduced in `crates/xberg/LICENSE-THIRD-PARTY`. The headers of `reranking/engine.rs` and `onnx/mod.rs` carry the same notice and statement of changes for the code ported into them
-- **Location**: `crates/xberg/src/embeddings/engine.rs`; code ported from later releases is also in `crates/xberg/src/reranking/engine.rs` and `crates/xberg/src/onnx/mod.rs`
+- **Header status**: the vendored `engine.rs` does not retain an upstream copyright header. Its header names fastembed-rs and its copyright holder and carries the statement of changes, so both ship inside the published `xberg` crate (this file does not); the Apache-2.0 text is reproduced in `crates/xberg/LICENSE-THIRD-PARTY`. The headers of `reranking/engine.rs` and `inference/ort/onnx/mod.rs` carry the same notice and statement of changes for the code ported into them
+- **Location**: `crates/xberg/src/embeddings/engine.rs`; code ported from later releases is also in `crates/xberg/src/reranking/engine.rs` and `crates/xberg/src/inference/ort/onnx/mod.rs`
 - **Purpose**: ONNX-based text embedding inference with thread-safe concurrent embedding generation
 
 ### Modifications
@@ -249,11 +259,11 @@ The vendored code has been modified from the original fastembed-rs:
 - Integrated with Xberg's embedding configuration and model management
 - Reconciled with fastembed-rs fixes up to v7.7.1 (v7.8.0 adds none): dynamically quantized models run one text per batch (51686c3), the model output is selected by name with the upstream precedence instead of taking the first, `max_sequence_length` below the tokenizer's special-token count is rejected, the pad token is read from the object form and the pad id falls back to the vocabulary, special tokens the tokenizer already flags are not re-added, SPLADE pooling uses `ln_1p`, and CLS/last-token pooling reject a zero-token output instead of panicking. Added later, from the same v7.7.1 fixes: dense pooling rejects a mismatched attention mask and an output without one row per text, and names the output shape in its errors (d76d093)
 
-The same reconciliation ported fastembed-rs code into two further files: the cross-encoder score decoding (`logits_to_scores`, as `cross_encoder_scores` with its tests) into `reranking/engine.rs` (d76d093), and, into the tokenizer configuration in `onnx/mod.rs`, the text-pair special-token check (`check_pair_truncation`, beside `check_special_tokens`; d76d093) and the failure of a special token that cannot be registered (988b02a). It ported fix logic, without copying code, into Xberg-owned files: the reranker reads the `logits` output by name and keeps tied scores in input order (`reranking/`, d76d093); SPLADE logits are also read from a `last_hidden_state` output (`sparse_embeddings/engine.rs`); and the late-interaction engine rejects an output without a row per input token (d76d093)
+The same reconciliation ported fastembed-rs code into two further files: the cross-encoder score decoding (`logits_to_scores`, as `cross_encoder_scores` with its tests) into `reranking/engine.rs` (d76d093), and, into the tokenizer configuration in `inference/ort/onnx/mod.rs`, the text-pair special-token check (`check_pair_truncation`, beside `check_special_tokens`; d76d093) and the failure of a special token that cannot be registered (988b02a). It ported fix logic, without copying code, into Xberg-owned files: the reranker reads the `logits` output by name and keeps tied scores in input order (`reranking/`, d76d093); SPLADE logits are also read from a `last_hidden_state` output (`sparse_embeddings/engine.rs`); and the late-interaction engine rejects an output without a row per input token (d76d093)
 
 ### License Compatibility
 
-The upstream code is Apache-2.0. Redistribution in Xberg requires the Apache-2.0 text, upstream copyright and attribution notices and a statement of changes (above) to accompany the derived file. The engine header names the upstream project and states the changes, so the statement of changes travels with the published crate; the notice is also recorded in this entry and in `crates/xberg/LICENSE-THIRD-PARTY`. The derived file, and the code ported into `reranking/engine.rs` and `onnx/mod.rs`, stay Apache-2.0.
+The upstream code is Apache-2.0. Redistribution in Xberg requires the Apache-2.0 text, upstream copyright and attribution notices and a statement of changes (above) to accompany the derived file. The engine header names the upstream project and states the changes, so the statement of changes travels with the published crate; the notice is also recorded in this entry and in `crates/xberg/LICENSE-THIRD-PARTY`. The derived file, and the code ported into `reranking/engine.rs` and `inference/ort/onnx/mod.rs`, stay Apache-2.0.
 
 ---
 
@@ -311,6 +321,7 @@ The chunking submodule `crates/xberg/src/chunking/text_splitter/` is a trimmed i
 - Dropped the `tiktoken-rs` sizer — unused.
 - Rebuilt against `tokenizers 0.23`.
 - Reconciled with upstream fixes up to v0.33.5: probed chunks are cached at their starting offset (b961563), and the `tokenizers` sizer counts tokens by attention mask so content sharing the padding id is counted (e461f1a). Tokenizers loaded through `chunking::tokenizer_cache` have embedded truncation disabled, as upstream v0.31.0 advises.
+- Ported upstream's distant-section probe (da32637, upstream issue #1177; as in v0.33.6), which the reconciliation above had missed: level selection measures exponentially spaced prefixes of a long section on lower semantic boundaries instead of the whole section. It differs from upstream in keeping the `max_size_for_bytes` guard, keeping the mark-only retry filter, not probing the fallback levels, which only see a bounded window, and not letting a prefix decide when its size is a substitute (a tokenizer backend counting nothing in it).
 - Renamed feature gate `tokenizers` → `chunking-tokenizers`; the `markdown` splitter is always available because `pulldown-cmark` is already a non-optional xberg dependency.
 - Tightened visibility on internal types to `pub(crate)`.
 - Path rewiring: upstream `crate::*` paths inside the inlined module rewritten relative to the new submodule root.
@@ -367,7 +378,7 @@ Patched copy of `sysinfo` used through a Cargo path override:
 - **Source**: <https://github.com/GuillaumeGomez/sysinfo> v0.39.6, commit `1bc6ed4f7d0dd03606de572a1531a165438b63ec`
 - **License**: MIT, Copyright (c) 2015 Guillaume Gomez (`vendored/sysinfo/LICENSE`, byte-identical to `LICENSE` in the upstream repository; commit `1bc6ed4f7d0dd03606de572a1531a165438b63ec` is "Update crate version to `0.39.6`" dated 2026-07-09, tag `v0.39.6`, `Cargo.toml` version 0.39.6; verified via the GitHub API)
 - **Location**: `vendored/sysinfo/`
-- **Modifications**: iOS network backport and `try_update` for two atomic updates; details, patch checksum and removal condition in `vendored/sysinfo/XBERG-PATCH.md`
+- **Modifications**: iOS network backport, `try_update` for two atomic updates, and upstream cgroup memory limit fixes `ce09e951` and `515e40d8`; details, patch checksums and removal condition in `vendored/sysinfo/XBERG-PATCH.md`
 
 ---
 
@@ -390,7 +401,8 @@ Rust bindings and build scripts for Tesseract and Leptonica, forked as the `xber
 - **License**: MIT
 - **Author**: Cafer Can Gündoğdu
 - **Copyright**: Copyright (c) 2024 Cafer Can Gündoğdu (`LICENSE`, identical at tags `v0.1.20` and `v0.4.0`; HEAD `e56a268e17e1a499189d31c8e6af72420c5132fd`). The upstream text is preserved at `crates/xberg-tesseract/LICENSE-tesseract-rs`; the crate's own `LICENSE` carries only "Copyright (c) 2025-2026 Kreuzberg, Inc." and is not the upstream text
-- **Forked Version**: not recorded. Upstream releases on crates.io include 0.1.13 to 0.1.20 (2024-10 to 2025-07-27), 0.2.0 (2026-03-23), 0.3.0, 0.3.1 and 0.4.0 (2026-07); the fork's base tag cannot be determined from the crate's files
+- **Forked Version**: 0.1.20 (tag `v0.1.20`, commit `335fa3c0c088ebf0e9476205089f9ba0a9688e98`), determined by comparing `src/` of the first import (commit `e7e16d306c`, then `crates/kreuzberg-tesseract`) with upstream history
+- **Ported since the fork**: from 0.4.3, `TESSDATA_PREFIX` is no longer compiled into Tesseract (commit `1e7cb95`)
 - **Location**: `crates/xberg-tesseract/`
 - **Modifications**: as listed in `crates/xberg-tesseract/README.md` (C++17 for Tesseract 5.5.1, cross-compilation CXX detection, architecture validation of cached libraries, MSVC static linking, `OUT_DIR`-based build cache, MinGW support)
 - **Related**: the bundled Tesseract and Leptonica license texts are in `crates/xberg-tesseract/licenses/`
@@ -399,36 +411,12 @@ Rust bindings and build scripts for Tesseract and Leptonica, forked as the `xber
 
 ## pdfium-render
 
-High-level idiomatic Rust wrapper around Pdfium, forked and vendored for xberg:
+High-level Rust wrapper around Pdfium, used as the published crates.io dependency behind the `pdf-pdfium` feature:
 
 - **Source**: <https://github.com/ajrcarey/pdfium-render>
-- **License**: MIT OR Apache-2.0 upstream (`license` in `Cargo.toml`); the fork takes the MIT option and is redistributed under MIT.
-- **Author**: Alastair Carey (<alastair@alastaircarey.com>), per upstream `Cargo.toml` `authors`.
-- **Copyright**: no copyright line exists upstream. The repository's only license file is `LICENSE.md` (checked at HEAD `79164d0d2837a2d6edef8f5a3487cc1f8017b9cd` and in the 0.8.37 crates.io package; the repository has never had a `LICENSE-MIT` file), a pointer reading "Licensed under either of Apache License, Version 2.0 (LICENSE-APACHE ...) or MIT License (LICENSE-MIT ...) at your option"; the `LICENSE-APACHE` and `LICENSE-MIT` files it names are absent from the HEAD tree. There is therefore no upstream copyright notice or license text to reproduce. An earlier "Copyright (c) 2022-2026" line here had no source in upstream and was removed
-- **Forked Version**: upstream 0.9.0 development line at or after commit 0dbad90 (2025-12-13), with bindings generated against pdfium 7678 (`src/bindings/version.rs`,
-  `src/bindgen/pdfium_7678.rs`). The runtime binary staged by `scripts/download_pdfium_runtime.sh`, the
-  two system installers and the Docker images is the same 7678, because the bindings are the ABI
-  contract and only one binding set exists in the tree
-- **Location**: `crates/xberg-pdfium-render/`
-- **Purpose**: PDF structure-tree and content-mark access, text extraction and rendering via
-  Google's Pdfium library
-
-### Modifications
-
-- Updated to Rust 2024 edition and workspace conventions
-- Added musl static linking support in `build.rs`
-- Removed examples and test data (kept in the upstream repo)
-- **Added** struct-tree and content-mark wrappers (~1,036 lines across `struct_element.rs`,
-  `struct_tree.rs`, `content_mark.rs`, `content_marks.rs`) that upstream does not provide —
-  upstream's `PdfPageStructureTree` exposes no public constructor and has no `PdfStructElement`
-  type at all
-
-### License Compatibility
-
-The upstream MIT OR Apache-2.0 dual license permits redistribution under MIT alone. The upstream
-author is recorded in this file, which is distributed with the source. Because upstream ships no
-copyright line or MIT text, none can be reproduced; `crates/xberg-pdfium-render/LICENSE` carries only
-Xberg's copyright; the author attribution is recorded here.
+- **License**: MIT OR Apache-2.0
+- **Author**: Alastair Carey (<alastair@alastaircarey.com>)
+- **Purpose**: PDF text and metadata extraction through Google's Pdfium library
 
 ---
 
@@ -478,6 +466,7 @@ Pure-Rust PDF parsing, extraction and rendering — xberg's default PDF engine, 
   its `docs-site/src/content/docs/changelog.md` mirror) also name `pdf_oxide`/`xberg-pdf-oxide`;
   those describe releases from when the crate really was named that, and changelogs are an
   append-only historical record, so they are left as written rather than retroactively edited.
+
 - Stripped upstream's language bindings, CLI, MCP server, and its OCR, ML, digital-signature,
   WASM, barcode, HTML/CSS-to-PDF and PDF/A subsystems
 - Replaced `ttf-parser` with the fontations/`skrifa` stack
@@ -489,7 +478,7 @@ Pure-Rust PDF parsing, extraction and rendering — xberg's default PDF engine, 
 ### Vendored and bundled third-party code
 
 `crates/xberg-native-pdf/ATTRIBUTIONS.md` is the authoritative record and ships with the crate.
-It covers `src/vendor/fontdb/` (derived from fontdb 0.24.0, Yevhenii Reizner, MIT) and the fonts
+It covers the fonts
 embedded via `include_bytes!` under `src/fonts/assets/`: DejaVuSans and DejaVuSans-Bold
 (Bitstream Vera / DejaVu licence), DroidSansFallbackFull.ttf (Apache-2.0) and
 NotoEmoji-Regular.ttf (SIL OFL 1.1), the latter two behind the `cjk-form-fonts` feature. The
@@ -512,10 +501,11 @@ into the `xberg-libwpd` crate:
 - **Source**: <https://libwpd.sourceforge.net/>
 - **License**: MPL-2.0 OR LGPL-2.1+ (xberg builds under the MPL-2.0 arm)
 - **Authors**: Document Liberation Project (LibreOffice/AbiWord ecosystem) contributors
-- **Versions**: librevenge 0.0.6, libwpd 0.10.3
+- **Versions**: librevenge 0.0.7, libwpd 0.10.3+git95274434 (unreleased upstream snapshot, commit `95274434`)
+- **Bundled notice**: librevenge's OLE2 reader (`src/lib/RVNGOLEStream.{cpp,h}`) is derived from POLE, Copyright (C) 2002-2005 Ariya Hidayat, with later changes by Dmitry Fedorov and Michel Boudinot, under a BSD-3-Clause notice reproduced in `THIRD_PARTY_LICENSES.md`
 - **Location**: vendored as committed `.tar.gz` archives under `crates/xberg-libwpd/vendor/`, decompressed and compiled by `crates/xberg-libwpd/build.rs` (checksum-verified at extract time); consumed via `crates/xberg-libwpd/src/shim.cpp`
 - **Purpose**: WordPerfect (.wpd) document extraction
-- **Modifications**: none; both libraries are built from unmodified upstream source
+- **Modifications**: librevenge is unmodified. `build.rs` patches libwpd files in `OUT_DIR` before compiling (a `<cstddef>` include in `WPXTable.h`, an integer cast in `WP6GeneralTextPacket.cpp`, the WP 4.2 and WP 1.x detection in `WP1Heuristics.cpp`, `WP42Heuristics.cpp` and `libwpd_internal.cpp`, and a sub-document nesting limit in `WPXContentListener.cpp` and `WP6StylesListener.cpp`); the archives are unmodified.
 
 ### License Compatibility
 
@@ -550,22 +540,24 @@ Rust-native VLM-OCR backends vendored into `crates/xberg-candle-ocr/`:
 
 ### Vendored Files
 
-| File (under `crates/xberg-candle-ocr/src/`) | Upstream (jhqxxx/aha @ `e29ddc589d`) | Normalised-line overlap | Notes |
-| ---- | ------ | ---- | ----- |
-| `vendor/aha/image.rs` | `src/utils/img_utils.rs`, `src/utils/video_utils.rs`, `src/utils/interpolate.rs` (subset) | 31% with `img_utils.rs`, 25% with `interpolate.rs` | Image loading, patch-grid helpers, normalisation, smart-resize. HTTP/HTTPS image URLs are not supported |
-| `vendor/aha/modules.rs` | `src/models/common/modules.rs` | 62% | Attention/MLP primitives (`NaiveAttention`, `QKVCatAttention`, `GateUpDownMLP`, `TwoLinearMLP`, layer-norm/conv helpers) |
-| `vendor/aha/qwen2.rs` | `src/models/qwen2/mod.rs` | 69% | `forward_no_cache` prefill path for DeepSeek-OCR |
-| `vendor/aha/rope.rs` | `src/position_embed/rope.rs`, `src/utils/tensor_utils.rs` (`split_tensor`, inlined) | 56% | 1D, 2D and M-RoPE position embeddings |
-| `vendor/aha/mod.rs` | `src/models/common/mod.rs` (`InferenceModel` / `MultiModalData` surface) | 52% | Subset tailored to xberg; `forward_step_with_position_ids` is an xberg addition |
-| `models/deepseek_ocr/config.rs` | `src/models/deepseek_ocr/config.rs` | 95% | |
-| `models/deepseek_ocr/model.rs` | `src/models/deepseek_ocr/model.rs` | 72% | Header: "Vendored from jhqxxx/aha (Apache-2.0)" |
-| `models/deepseek_ocr/processor.rs` | `src/models/deepseek_ocr/processor.rs` | 56% (25 lines) | |
-| `models/deepseek_ocr/utils.rs` | no matching upstream file (best 3%) | 3% | Header says "Vendored from jhqxxx/aha (Apache-2.0)"; tensor helpers (interpolation, top-k, masked scatter) are not recognisable as copies of any aha file at line level |
-| `models/deepseek_ocr/{engine,mod}.rs` | none (aha uses `deepseek_ocr/generate.rs`; best 4%) | 4% | xberg generation-loop integration; not derived at line level |
-| `models/paddleocr_vl/config.rs` | `src/models/paddleocr_vl/config.rs` | 98% | Header: "Adapted from aha's paddleocr_vl module" |
-| `models/paddleocr_vl/model.rs` | `src/models/paddleocr_vl/model.rs` | 27% | Substantially rewritten (see Modifications) |
-| `models/paddleocr_vl/processor.rs` | `src/models/paddleocr_vl/processor.rs` | 30% | |
-| `models/paddleocr_vl/{engine,mod}.rs` | none (best 2%) | 2% | xberg generation loop (see Modifications); not derived at line level |
+| File (under `crates/xberg-candle-ocr/src/`) | Upstream (jhqxxx/aha @ `e29ddc589d`)                                                      | Normalised-line overlap                            | Notes                                                                                                                                                                   |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `vendor/aha/image.rs`                       | `src/utils/img_utils.rs`, `src/utils/video_utils.rs`, `src/utils/interpolate.rs` (subset) | 31% with `img_utils.rs`, 25% with `interpolate.rs` | Patch-grid helpers and normalisation (DeepSeek-OCR). Image loading and smart-resize are not carried                                                                     |
+| `vendor/aha/interpolate.rs`                 | `src/utils/interpolate.rs` (subset)                                                       | split from `image.rs`                              | Bilinear interpolation (PaddleOCR-VL)                                                                                                                                   |
+| `vendor/aha/modules.rs`                     | `src/models/common/modules.rs`                                                            | 62% (before the split)                             | KV cache and the eager attention kernel                                                                                                                                 |
+| `vendor/aha/blocks.rs`                      | `src/models/common/modules.rs`                                                            | split from `modules.rs`                            | Attention/MLP layers (`NaiveAttention`, `QKVCatAttention`, `GateUpDownMLP`, `TwoLinearMLP`, layer-norm/conv helpers)                                                    |
+| `vendor/aha/qwen2.rs`                       | `src/models/qwen2/mod.rs`                                                                 | 69%                                                | `forward_no_cache` prefill path for DeepSeek-OCR                                                                                                                        |
+| `vendor/aha/rope.rs`                        | `src/position_embed/rope.rs`, `src/utils/tensor_utils.rs` (`split_tensor`, inlined)       | 56%                                                | 1D, 2D and M-RoPE position embeddings                                                                                                                                   |
+| `vendor/aha/mod.rs`                         | `src/models/common/mod.rs` (`InferenceModel` / `MultiModalData` surface)                  | 52%                                                | Subset tailored to xberg                                                                                                                                                |
+| `models/deepseek_ocr/config.rs`             | `src/models/deepseek_ocr/config.rs`                                                       | 95%                                                |                                                                                                                                                                         |
+| `models/deepseek_ocr/model.rs`              | `src/models/deepseek_ocr/model.rs`                                                        | 72%                                                | Header: "Vendored from jhqxxx/aha (Apache-2.0)"                                                                                                                         |
+| `models/deepseek_ocr/processor.rs`          | `src/models/deepseek_ocr/processor.rs`                                                    | 56% (25 lines)                                     |                                                                                                                                                                         |
+| `models/deepseek_ocr/utils.rs`              | no matching upstream file (best 3%)                                                       | 3%                                                 | Header says "Vendored from jhqxxx/aha (Apache-2.0)"; tensor helpers (interpolation, top-k, masked scatter) are not recognisable as copies of any aha file at line level |
+| `models/deepseek_ocr/{engine,mod}.rs`       | none (aha uses `deepseek_ocr/generate.rs`; best 4%)                                       | 4%                                                 | xberg generation-loop integration; not derived at line level                                                                                                            |
+| `models/paddleocr_vl/config.rs`             | `src/models/paddleocr_vl/config.rs`                                                       | 98%                                                | Header: "Adapted from aha's paddleocr_vl module"                                                                                                                        |
+| `models/paddleocr_vl/model.rs`              | `src/models/paddleocr_vl/model.rs`                                                        | 27%                                                | Substantially rewritten (see Modifications)                                                                                                                             |
+| `models/paddleocr_vl/processor.rs`          | `src/models/paddleocr_vl/processor.rs`                                                    | 30%                                                |                                                                                                                                                                         |
+| `models/paddleocr_vl/{engine,mod}.rs`       | none (best 2%)                                                                            | 2%                                                 | xberg generation loop (see Modifications); not derived at line level                                                                                                    |
 
 The overlap column is the share of a local file's non-comment lines (longer than 12 characters, whitespace-normalised) that also appear verbatim in the named upstream file. It is a coarse lower bound: reformatting and the `anyhow` to `CandleOcrError` rewrite lower it, so a low figure does not prove independence and a file with a vendoring header should still be treated as derived. The mapping was produced by this comparison against the upstream tree at the vendored commit, not from a recorded diff.
 
@@ -574,9 +566,10 @@ The overlap column is the share of a local file's non-comment lines (longer than
 - `anyhow::Result<T>` → `Result<T, CandleOcrError>` throughout
 - `assert!`/`assert_eq!`/`panic!`/`unwrap()` on user-controlled values → typed `CandleOcrError` returns
 - Candle 0.9.2 → Candle 0.10 API migration
-- Generation loop routed through `xberg_candle_ocr::models::glm_ocr::mtp::generate_mrope` (with a new `forward_step_with_position_ids` trait extension per A3) — NOT aha's `common/generate.rs`
+- Generation loop routed through `xberg_candle_ocr::models::glm_ocr::mtp::generate_mrope` — NOT aha's `common/generate.rs`
 - rustdoc on every `pub` item
-- Dead code blocks dropped (specific examples: aha `modules.rs:214-230, 265-266`)
+- Dead code blocks dropped (specific examples: aha `modules.rs:214-230, 265-266`), and symbols no xberg backend calls (image loading, smart-resize, `Conv1d` builder, vision RoPE application, unused cached and repeat-interleave paths)
+- `modules.rs` is split into `modules.rs` and `blocks.rs`, and interpolation moved to `interpolate.rs`, so each model feature compiles only what it calls
 - `paddleocr_vl::model::get_rope_index`: vision-block position ids restored to aha's (t, h, w) mrope layout after the vendoring rewrite transposed the h index and dropped the t row (crashed on non-square grids); images always carry a single frame so the t row is constant
 - `paddleocr_vl::model::forward`: restored aha's seqlen_offset-based position continuation for cache_position-less decode steps (dropped during vendoring, failing every decode step with a dtype mismatch)
 - `paddleocr_vl::engine::generate`: rewritten from a full-sequence re-feed (which double-appended the KV cache each step and read the argmax at the wrong rank) to aha's prefill + cached single-token step loop
@@ -606,8 +599,9 @@ Rust port of the Docling reading-order predictor in `crates/xberg/src/extractors
 - **Source**: `BoundingBox::is_strictly_above` and `overlaps_horizontally` port `docling_core/types/doc/base.py` in <https://github.com/docling-project/docling-core> (formerly DS4SD/docling-core). `ReadingOrderPredictor._predict_page`, `_init_ud_maps`, `_has_sequence_interruption`, `_depth_first_search_upwards`/`_downwards`, `_do_horizontal_dilation` and `PageElement.__lt__` port `docling_ibm_models/reading_order/reading_order_rb.py` in <https://github.com/docling-project/docling-ibm-models> (formerly DS4SD/docling-ibm-models). Both confirmed by reading the upstream files. The predictor has since moved: ibm-models v3.15.0 removed the models, and the current predictor is `docling/models/postprocessing/reading_order_rb.py` in <https://github.com/docling-project/docling> (also MIT). The `docling` repository is not the source of the port, which used the ibm-models layout
 - **License**: MIT, both repositories
 - **Copyright**: `Copyright (c) 2024 International Business Machines` in both `LICENSE` files (docling-core tag `v2.108.0`, commit `5b767924cced614163e893d87612f4f674fc99d6`; docling-ibm-models tag `v3.13.3`, commit `c655e0c9f12c3bed85f3c2226932f5788d2abbf4`; identical to current HEAD). Neither file's source carries a per-file copyright header in the versions read. Both texts are reproduced in `crates/xberg/LICENSE-THIRD-PARTY`
+- **Later fixes ported** from `docling/models/postprocessing/reading_order_rb.py` in `docling`: the predecessor sort in `_sort_ud_maps` (commit `42de1e20`, #4276) and `_is_separated_above` for ordering heads (commit `ecdba675`, #4438). The overlap check of a dilated box (`55df9347`) and `_is_one_to_one_vertical_edge` are not ported: together they moved content into the middle of a list on a corpus page
 - **Version/commit**: not recorded. The port landed in commit `97c46e9815` (2026-07-13). At that date the latest docling-ibm-models tag was `v3.13.3` (2026-06-04), which contains `reading_order_rb.py` with all the ported functions; that is the best-evidence version, not a confirmed one
-- **Modifications**: PDF-point coordinates with bottom-left origin, `f32` geometry, iterative (explicit-stack) depth-first searches, horizontal dilation capped at 0.15 of page width, integration with xberg layout hints and span projection
+- **Modifications**: PDF-point coordinates with bottom-left origin, `f32` geometry, iterative (explicit-stack) depth-first searches, horizontal dilation capped at 0.15 of page width, an insertion sort where upstream calls `sorted`, a pass after the head sort that moves every head separated above another in front of it, integration with xberg layout hints and span projection
 
 ---
 
@@ -626,16 +620,16 @@ Dense sentence-embedding presets:
 - **Runtime artifact repository**: <https://huggingface.co/xberg-io/embedding-models>
 - **Usage**: ONNX weights, tokenizer files, and manifests for xberg's embeddings engine
 
-| Upstream model | License | Preset |
-| --- | --- | --- |
-| [sentence-transformers/all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) | Apache-2.0 | `fast` |
-| [BAAI/bge-base-en-v1.5](https://huggingface.co/BAAI/bge-base-en-v1.5) | MIT | `balanced` |
-| [BAAI/bge-large-en-v1.5](https://huggingface.co/BAAI/bge-large-en-v1.5) | MIT | `quality` |
-| [intfloat/multilingual-e5-base](https://huggingface.co/intfloat/multilingual-e5-base) | MIT | `multilingual` |
-| [Alibaba-NLP/gte-modernbert-base](https://huggingface.co/Alibaba-NLP/gte-modernbert-base) | Apache-2.0 | `gte-modernbert-base` (default) |
-| [minishlab/potion-base-8M](https://huggingface.co/minishlab/potion-base-8M) | MIT | `lightweight` (model2vec static) |
-| [Snowflake/snowflake-arctic-embed-m-v2.0](https://huggingface.co/Snowflake/snowflake-arctic-embed-m-v2.0) | Apache-2.0 | `arctic-embed-m-v2.0` |
-| [Qwen/Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) | Apache-2.0 | `qwen3-embedding-0.6b` |
+| Upstream model                                                                                            | License    | Preset                           |
+| --------------------------------------------------------------------------------------------------------- | ---------- | -------------------------------- |
+| [sentence-transformers/all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)   | Apache-2.0 | `fast`                           |
+| [BAAI/bge-base-en-v1.5](https://huggingface.co/BAAI/bge-base-en-v1.5)                                     | MIT        | `balanced`                       |
+| [BAAI/bge-large-en-v1.5](https://huggingface.co/BAAI/bge-large-en-v1.5)                                   | MIT        | `quality`                        |
+| [intfloat/multilingual-e5-base](https://huggingface.co/intfloat/multilingual-e5-base)                     | MIT        | `multilingual`                   |
+| [Alibaba-NLP/gte-modernbert-base](https://huggingface.co/Alibaba-NLP/gte-modernbert-base)                 | Apache-2.0 | `gte-modernbert-base` (default)  |
+| [minishlab/potion-base-8M](https://huggingface.co/minishlab/potion-base-8M)                               | MIT        | `lightweight` (model2vec static) |
+| [Snowflake/snowflake-arctic-embed-m-v2.0](https://huggingface.co/Snowflake/snowflake-arctic-embed-m-v2.0) | Apache-2.0 | `arctic-embed-m-v2.0`            |
+| [Qwen/Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)                             | Apache-2.0 | `qwen3-embedding-0.6b`           |
 
 ### xberg-io/reranker-models
 
@@ -644,12 +638,12 @@ Cross-encoder reranker presets:
 - **Runtime artifact repository**: <https://huggingface.co/xberg-io/reranker-models>
 - **Usage**: ONNX weights, tokenizer files, and manifests for xberg's reranking engine
 
-| Upstream model | License | Preset |
-| --- | --- | --- |
-| [BAAI/bge-reranker-base](https://huggingface.co/BAAI/bge-reranker-base) | MIT | — |
-| [BAAI/bge-reranker-v2-m3](https://huggingface.co/BAAI/bge-reranker-v2-m3) | Apache-2.0 | — |
-| [jinaai/jina-reranker-v1-turbo-en](https://huggingface.co/jinaai/jina-reranker-v1-turbo-en) | Apache-2.0 | — |
-| [Qwen/Qwen3-Reranker-0.6B](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B) | Apache-2.0 | — |
+| Upstream model                                                                                      | License    | Preset                     |
+| --------------------------------------------------------------------------------------------------- | ---------- | -------------------------- |
+| [BAAI/bge-reranker-base](https://huggingface.co/BAAI/bge-reranker-base)                             | MIT        | —                          |
+| [BAAI/bge-reranker-v2-m3](https://huggingface.co/BAAI/bge-reranker-v2-m3)                           | Apache-2.0 | —                          |
+| [jinaai/jina-reranker-v1-turbo-en](https://huggingface.co/jinaai/jina-reranker-v1-turbo-en)         | Apache-2.0 | —                          |
+| [Qwen/Qwen3-Reranker-0.6B](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B)                         | Apache-2.0 | —                          |
 | [cross-encoder/ettin-reranker-150m-v1](https://huggingface.co/cross-encoder/ettin-reranker-150m-v1) | Apache-2.0 | `balanced` (default alias) |
 
 ### xberg-io/sparse-embeddings
@@ -659,9 +653,9 @@ SPLADE-family sparse embedding presets:
 - **Runtime artifact repository**: <https://huggingface.co/xberg-io/sparse-embeddings>
 - **Usage**: ONNX weights, tokenizer files, and manifests for xberg's sparse embeddings engine
 
-| Upstream model | License | Preset |
-| --- | --- | --- |
-| [prithivida/Splade_PP_en_v1](https://huggingface.co/prithivida/Splade_PP_en_v1) | Apache-2.0 | `splade` |
+| Upstream model                                                                                                                                                    | License    | Preset                            |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | --------------------------------- |
+| [prithivida/Splade_PP_en_v1](https://huggingface.co/prithivida/Splade_PP_en_v1)                                                                                   | Apache-2.0 | `splade`                          |
 | [opensearch-project/opensearch-neural-sparse-encoding-doc-v3-distill](https://huggingface.co/opensearch-project/opensearch-neural-sparse-encoding-doc-v3-distill) | Apache-2.0 | `opensearch-v3-distill` (default) |
 
 ### xberg-io/late-interaction-models
@@ -671,10 +665,10 @@ ColBERT-family late-interaction presets:
 - **Runtime artifact repository**: <https://huggingface.co/xberg-io/late-interaction-models>
 - **Usage**: ONNX weights, tokenizer files, and manifests for xberg's late-interaction engine
 
-| Upstream model | License | Preset |
-| --- | --- | --- |
-| [answerdotai/answerai-colbert-small-v1](https://huggingface.co/answerdotai/answerai-colbert-small-v1) | Apache-2.0 | `colbert` |
-| [lightonai/GTE-ModernColBERT-v1](https://huggingface.co/lightonai/GTE-ModernColBERT-v1) | Apache-2.0 | `gte-moderncolbert` (default) |
+| Upstream model                                                                                        | License    | Preset                        |
+| ----------------------------------------------------------------------------------------------------- | ---------- | ----------------------------- |
+| [answerdotai/answerai-colbert-small-v1](https://huggingface.co/answerdotai/answerai-colbert-small-v1) | Apache-2.0 | `colbert`                     |
+| [lightonai/GTE-ModernColBERT-v1](https://huggingface.co/lightonai/GTE-ModernColBERT-v1)               | Apache-2.0 | `gte-moderncolbert` (default) |
 
 ### Policy
 

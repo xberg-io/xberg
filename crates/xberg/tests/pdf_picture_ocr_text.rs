@@ -255,8 +255,6 @@ impl Run {
     fn page_content(&self, page_number: u32) -> &str {
         self.document
             .pages
-            .as_ref()
-            .expect("page extraction is on, so the result has pages")
             .iter()
             .find(|page| page.page_number == page_number)
             .unwrap_or_else(|| panic!("the result has no page {page_number}"))
@@ -268,8 +266,6 @@ impl Run {
     fn hierarchy_block_texts(&self) -> Vec<Vec<&str>> {
         self.document
             .pages
-            .as_ref()
-            .expect("page extraction is on, so the result has pages")
             .iter()
             .map(|page| {
                 page.hierarchy
@@ -281,13 +277,7 @@ impl Run {
     }
 
     fn page_contents(&self) -> Vec<&str> {
-        self.document
-            .pages
-            .as_ref()
-            .expect("page extraction is on, so the result has pages")
-            .iter()
-            .map(|page| page.content.as_str())
-            .collect()
+        self.document.pages.iter().map(|page| page.content.as_str()).collect()
     }
 }
 
@@ -426,8 +416,8 @@ fn picture_words_reach_content_and_page_content_without_an_images_block() {
     );
     assert_eq!(words_in(run.page_content(1)), 1, "page 1: {:?}", run.page_content(1));
     assert_eq!(
-        run.document.images.as_ref().map(Vec::len),
-        None,
+        run.document.images.len(),
+        0,
         "no `images` block, so no images in the result"
     );
 }
@@ -453,7 +443,7 @@ fn picture_words_reach_page_content_with_an_images_block() {
         "page 1: {:?}",
         no_bytes.page_content(1)
     );
-    assert_eq!(no_bytes.document.images.as_ref().map(Vec::len), None);
+    assert_eq!(no_bytes.document.images.len(), 0);
 
     let with_bytes = extract(
         "picture-text-images-with-bytes",
@@ -469,7 +459,7 @@ fn picture_words_reach_page_content_with_an_images_block() {
         "page 1: {:?}",
         with_bytes.page_content(1)
     );
-    let images = with_bytes.document.images.as_ref().expect("the images are returned");
+    let images = &with_bytes.document.images;
     assert_eq!(images.len(), 1);
     assert_eq!(
         images[0].ocr_result.as_ref().map(|result| result.content.as_str()),
@@ -499,7 +489,7 @@ fn picture_words_reach_content_when_placeholders_are_off() {
         run.document.content
     );
     assert_eq!(words_in(run.page_content(1)), 1, "page 1: {:?}", run.page_content(1));
-    assert_eq!(run.document.images.as_ref().map(Vec::len), Some(1));
+    assert_eq!(run.document.images.len(), 1);
 }
 
 #[test]
@@ -577,7 +567,7 @@ fn markdown_with_an_images_block_has_the_words_after_the_placeholder() {
         assert!(placeholder < words, "{field}: {text:?}");
         assert_eq!(words_in(text), 1, "{field}: {text:?}");
     }
-    let images = run.document.images.as_ref().expect("the images are returned");
+    let images = &run.document.images;
     assert_eq!(
         images[0].ocr_result.as_ref().map(|result| result.content.as_str()),
         Some(PICTURE_WORDS)
@@ -606,7 +596,7 @@ fn markdown_has_the_placeholder_alone_when_append_ocr_text_is_off() {
         assert!(text.contains("!["), "{field}: {text:?}");
         assert_eq!(words_in(text), 0, "{field}: {text:?}");
     }
-    let images = run.document.images.as_ref().expect("the images are returned");
+    let images = &run.document.images;
     assert_eq!(
         images[0].ocr_result.as_ref().map(|result| result.content.as_str()),
         Some(PICTURE_WORDS)
@@ -658,7 +648,7 @@ fn no_picture_ocr_when_embedded_image_ocr_is_off() {
     assert_eq!(words_in(off.page_content(1)), 0);
     assert_eq!(off.document.content, no_ocr_block.document.content);
     assert_eq!(off.page_contents(), no_ocr_block.page_contents());
-    assert_eq!(off.document.images.as_ref().map(Vec::len), None);
+    assert_eq!(off.document.images.len(), 0);
 }
 
 #[test]

@@ -36,17 +36,14 @@ fn build_batch_input_preserves_backend_and_canonicalizes_language() {
 }
 
 #[test]
-fn build_batch_input_updates_nested_tesseract_language_and_disables_cache() {
+fn build_batch_input_keeps_an_existing_tesseract_config() {
     let mut base = base_config(true, Some("tesseract"));
     base.ocr.as_mut().unwrap().tesseract_config = Some(xberg::TesseractConfig::default());
 
     let input = build_batch_input(Path::new("/a.pdf"), false, Some("deu+eng"), &base);
     let ocr = input.config.expect("file config").ocr.expect("ocr override");
-    let tesseract = ocr.tesseract_config.expect("nested Tesseract config");
-
     assert_eq!(ocr.language, vec!["deu".to_string(), "eng".to_string()]);
-    assert_eq!(tesseract.language, ocr.language);
-    assert!(!tesseract.use_cache);
+    assert!(ocr.tesseract_config.is_some());
 }
 
 #[test]
@@ -64,17 +61,15 @@ fn extraction_config_for_sets_tesseract_language_without_materializing_nested_co
 }
 
 #[test]
-fn extraction_config_for_refreshes_an_existing_tesseract_config() {
+fn extraction_config_for_sets_the_language_beside_an_existing_tesseract_config() {
     let mut base = base_config(true, Some("tesseract"));
     base.ocr.as_mut().unwrap().tesseract_config = Some(xberg::TesseractConfig::default());
     let adapter = NativeAdapter::with_config(base);
 
     let config = adapter.extraction_config_for(false, Some("deu+eng"));
     let ocr = config.ocr.expect("OCR config");
-    let tesseract = ocr.tesseract_config.expect("nested Tesseract config");
-
-    assert_eq!(tesseract.language, ocr.language);
-    assert!(!tesseract.use_cache);
+    assert_eq!(ocr.language, vec!["deu".to_string(), "eng".to_string()]);
+    assert!(ocr.tesseract_config.is_some());
 }
 
 #[test]

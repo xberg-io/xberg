@@ -484,14 +484,6 @@ impl Plugin for WebVttExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts cue text and timings from WebVTT subtitle tracks"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -538,13 +530,15 @@ impl InternalDocumentExtractor for WebVttExtractor {
         // `cue_count` counts real (timed) cues only — untimed blocks are recovered text, not
         // cues, and counting them would change what this metadata field has always meant.
         let timed_cue_count = parsed.cues.iter().filter(|cue| cue.start_millis.is_some()).count();
-        metadata
-            .additional
-            .insert(Cow::Borrowed("cue_count"), serde_json::json!(timed_cue_count));
+        metadata.additional.insert(
+            Cow::Borrowed(crate::types::metadata_keys::CUE_COUNT),
+            serde_json::json!(timed_cue_count),
+        );
         if let Some(last) = parsed.cues.iter().filter_map(|cue| cue.end_millis).max() {
-            metadata
-                .additional
-                .insert(Cow::Borrowed("duration"), serde_json::json!(format_timestamp(last)));
+            metadata.additional.insert(
+                Cow::Borrowed(crate::types::metadata_keys::DURATION),
+                serde_json::json!(format_timestamp(last)),
+            );
         }
         metadata.format = Some(crate::types::FormatMetadata::Text(crate::types::TextMetadata {
             line_count: body.lines().count() as u32,
@@ -570,6 +564,10 @@ impl InternalDocumentExtractor for WebVttExtractor {
             );
         }
         Ok(document)
+    }
+
+    fn is_cpu_bound(&self) -> bool {
+        true
     }
 
     fn supported_mime_types(&self) -> &[&str] {

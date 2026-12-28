@@ -256,8 +256,8 @@ mod tests {
 
         let result =
             crate::extraction::derive::derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
-        assert_eq!(result.ocr_page_coordinate_frames, Some(vec![ocr]));
-        assert_eq!(result.pdf_page_coordinate_frames, Some(vec![pdf]));
+        assert_eq!(result.ocr_page_coordinate_frames, vec![ocr]);
+        assert_eq!(result.pdf_page_coordinate_frames, vec![pdf]);
         assert_eq!(
             result.metadata.additional.get(OCR_PAGE_COORDINATE_FRAMES_METADATA_KEY),
             Some(&serde_json::json!([ocr]))
@@ -302,8 +302,8 @@ mod tests {
         });
         let document: super::super::ExtractedDocument =
             serde_json::from_value(legacy).expect("a 1.x result without typed frame fields must deserialize");
-        assert!(document.pdf_page_coordinate_frames.is_none());
-        assert!(document.ocr_page_coordinate_frames.is_none());
+        assert!(document.pdf_page_coordinate_frames.is_empty());
+        assert!(document.ocr_page_coordinate_frames.is_empty());
         assert!(
             document
                 .metadata

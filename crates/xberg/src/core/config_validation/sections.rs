@@ -4,7 +4,27 @@
 //! and their specific parameters. Each function validates a specific aspect of
 //! the configuration and returns detailed error messages when validation fails.
 
+use std::sync::Arc;
+
+use crate::plugins::registry::{
+    CANDLE_DEEPSEEK_OCR, CANDLE_GLM_OCR, CANDLE_PADDLEOCR_VL, CANDLE_TROCR, PADDLE_OCR, PADDLE_OCR_ALIAS, SCEPTRE,
+    TESSERACT, VLM, backend_is,
+};
+use crate::plugins::set::{PluginSet, default_plugin_set};
 use crate::{Result, XbergError};
+
+/// Longest configurable time limit: seven days.
+pub(crate) const MAX_TIMEOUT_SECS: u64 = 604_800;
+
+/// Reject a time limit above [`MAX_TIMEOUT_SECS`]. `0` means no limit and passes.
+pub(crate) fn validate_timeout_secs(field: &str, value: u64) -> Result<()> {
+    if value > MAX_TIMEOUT_SECS {
+        return Err(XbergError::validation(format!(
+            "{field} must be at most {MAX_TIMEOUT_SECS} seconds (0 disables the limit), got {value}"
+        )));
+    }
+    Ok(())
+}
 
 /// Valid binarization methods for image preprocessing.
 const VALID_BINARIZATION_METHODS: &[&str] = &["none", "off", "otsu", "adaptive", "sauvola"];
@@ -20,213 +40,15 @@ const VALID_TOKEN_REDUCTION_LEVELS: &[&str] = &["off", "light", "moderate", "agg
 /// name that is valid-but-not-compiled-in is reported by backend resolution with a message about
 /// the missing feature, which is more useful than "invalid OCR backend".
 const VALID_OCR_BACKENDS: &[&str] = &[
-    "tesseract",
-    "paddleocr",
-    "paddle-ocr",
-    "sceptre",
-    "vlm",
-    "candle-trocr",
-    "candle-paddleocr-vl",
-    "candle-glm-ocr",
-    "candle-deepseek-ocr",
-];
-
-/// Common ISO 639-1 language codes (extended list).
-/// Covers most major languages and variants used in document processing.
-const VALID_LANGUAGE_CODES: &[&str] = &[
-    "en",
-    "de",
-    "fr",
-    "es",
-    "it",
-    "pt",
-    "nl",
-    "pl",
-    "ru",
-    "zh",
-    "ja",
-    "ko",
-    "bg",
-    "cs",
-    "da",
-    "el",
-    "et",
-    "fi",
-    "hu",
-    "lt",
-    "lv",
-    "ro",
-    "sk",
-    "sl",
-    "sv",
-    "uk",
-    "ar",
-    "hi",
-    "th",
-    "tr",
-    "vi",
-    "eng",
-    "deu",
-    "fra",
-    "spa",
-    "ita",
-    "por",
-    "nld",
-    "pol",
-    "rus",
-    "zho",
-    "jpn",
-    "jpn_vert",
-    "kor",
-    "ces",
-    "dan",
-    "ell",
-    "est",
-    "fin",
-    "hun",
-    "lit",
-    "lav",
-    "ron",
-    "slk",
-    "slv",
-    "swe",
-    "tur",
-    "ch",
-    "chinese_cht",
-    "latin",
-    "cyrillic",
-    "english",
-    "japanese",
-    "korean",
-    "telugu",
-    "kannada",
-    "chinese-simplified",
-    "simplified-chinese",
-    "devanagari",
-    "arabic",
-    // ISO codes and established aliases accepted by the Sceptre backend that are
-    // not already covered above. Keep this feature-independent for config parsing. ~keep
-    "af",
-    "afr",
-    "az",
-    "aze",
-    "bel",
-    "be",
-    "bul",
-    "bs",
-    "bos",
-    "ca",
-    "cat",
-    "cy",
-    "cym",
-    "cze",
-    "wel",
-    "ger",
-    "fre",
-    "ga",
-    "fil",
-    "gle",
-    "hr",
-    "hrv",
-    "id",
-    "ind",
-    "is",
-    "isl",
-    "ice",
-    "kk",
-    "kaz",
-    "ky",
-    "kir",
-    "mk",
-    "mkd",
-    "mac",
-    "mn",
-    "mon",
-    "mi",
-    "mri",
-    "mao",
-    "ms",
-    "msa",
-    "may",
-    "mt",
-    "mlt",
-    "dut",
-    "no",
-    "nor",
-    "rum",
-    "slo",
-    "sq",
-    "sqi",
-    "alb",
-    "sr",
-    "srp",
-    "sw",
-    "swa",
-    "tl",
-    "tg",
-    "tgk",
-    "ukr",
-    "uz",
-    "uzb",
-    "vie",
-    "ku",
-    "kur",
-    "la",
-    "lat",
-    "oc",
-    "oci",
-    "pi",
-    "pli",
-    "te",
-    "tel",
-    "kn",
-    "kan",
-    "abq",
-    "ady",
-    "kbd",
-    "ava",
-    "dar",
-    "inh",
-    "che",
-    "lbe",
-    "lez",
-    "tab",
-    "tjk",
-    "ch_sim",
-    "ch-sim",
-    "rs_latin",
-    "rs-latin",
-    "rs_cyrillic",
-    "rs-cyrillic",
-    "jpn-vert",
-    "sr-latn",
-    "srp-latn",
-    "sr-cyrl",
-    "srp-cyrl",
-    "zh-cn",
-    "zh-hans",
-    "chi",
-    "chs",
-];
-
-/// Canonical set of Tesseract-supported ISO 639-3 traineddata language codes.
-///
-/// This is the single source of truth for which codes Tesseract can OCR with. It lives here,
-/// feature-independent, rather than in `ocr::validation` (which is gated behind `feature = "ocr"`
-/// and would otherwise not exist for a build that compiles `OcrConfig` without the `ocr` feature).
-/// `ocr::validation::TESSERACT_SUPPORTED_LANGUAGE_CODES` builds its lookup set from this exact
-/// array instead of maintaining a second hardcoded copy — two independently maintained allowlists
-/// silently drifted apart before (GH#1621: `fao` was Tesseract-supported but missing here), and a
-/// single array that both call sites read from makes that drift impossible. ~keep
-pub(crate) const TESSERACT_LANGUAGE_CODES: &[&str] = &[
-    "afr", "amh", "ara", "asm", "aze", "aze_cyrl", "bel", "ben", "bod", "bos", "bre", "bul", "cat", "ceb", "ces",
-    "chi_sim", "chi_tra", "chr", "cos", "cym", "dan", "deu", "div", "dzo", "ell", "eng", "enm", "epo", "equ", "est",
-    "eus", "fao", "fas", "fil", "fin", "fra", "frk", "frm", "fry", "gla", "gle", "glg", "grc", "guj", "hat", "heb",
-    "hin", "hrv", "hun", "hye", "iku", "ind", "isl", "ita", "ita_old", "jav", "jpn", "kan", "kat", "kat_old", "kaz",
-    "khm", "kir", "kmr", "kor", "lao", "lat", "lav", "lit", "ltz", "mal", "mar", "mkd", "mlt", "mon", "mri", "msa",
-    "mya", "nep", "nld", "nor", "oci", "ori", "osd", "pan", "pol", "por", "pus", "que", "ron", "rus", "san", "sin",
-    "slk", "slv", "snd", "spa", "spa_old", "sqi", "srp", "srp_latn", "sun", "swa", "swe", "syr", "tam", "tat", "tel",
-    "tgk", "tha", "tir", "ton", "tur", "uig", "ukr", "urd", "uzb", "uzb_cyrl", "vie", "yid", "yor",
+    TESSERACT,
+    PADDLE_OCR_ALIAS,
+    PADDLE_OCR,
+    SCEPTRE,
+    VLM,
+    CANDLE_TROCR,
+    CANDLE_PADDLEOCR_VL,
+    CANDLE_GLM_OCR,
+    CANDLE_DEEPSEEK_OCR,
 ];
 
 /// Valid tesseract PSM (Page Segmentation Mode) values.
@@ -354,8 +176,13 @@ pub(crate) fn validate_token_reduction_level(level: &str) -> Result<()> {
 /// assert!(validate_ocr_backend("invalid").is_err());
 /// ```
 pub(crate) fn validate_ocr_backend(backend: &str) -> Result<()> {
+    validate_ocr_backend_in(backend, default_plugin_set())
+}
+
+/// [`validate_ocr_backend`] against the backends registered in `plugins`.
+pub(crate) fn validate_ocr_backend_in(backend: &str, plugins: &Arc<PluginSet>) -> Result<()> {
     let normalized = backend.to_lowercase();
-    if VALID_OCR_BACKENDS.contains(&normalized.as_str()) || is_registered_ocr_backend(backend) {
+    if VALID_OCR_BACKENDS.contains(&normalized.as_str()) || is_registered_ocr_backend(backend, plugins) {
         Ok(())
     } else {
         Err(XbergError::Validation {
@@ -377,15 +204,16 @@ pub(crate) fn validate_ocr_backend(backend: &str) -> Result<()> {
 /// `extract`/`extract_batch`, which made the plugin OCR backend feature unusable: a registered
 /// custom backend was refused before extraction ever started. Matched case-insensitively so a
 /// registered name behaves like the built-in list. ~keep
-fn is_registered_ocr_backend(backend: &str) -> bool {
-    crate::plugins::registry::get_ocr_backend_registry()
+fn is_registered_ocr_backend(backend: &str, plugins: &Arc<PluginSet>) -> bool {
+    plugins
+        .ocr()
         .read()
         .list()
         .iter()
         .any(|name| name.eq_ignore_ascii_case(backend))
 }
 
-/// Validate a language code (ISO 639-1 or 639-3 format).
+/// Validate a language code: any name in the OCR language table, or a wildcard.
 ///
 /// Accepts both 2-letter ISO 639-1 codes (e.g., "en", "de") and
 /// 3-letter ISO 639-3 codes (e.g., "eng", "deu") for broader compatibility.
@@ -411,18 +239,7 @@ fn is_registered_ocr_backend(backend: &str) -> bool {
 /// ```
 #[cfg_attr(alef, alef(skip))]
 pub(crate) fn validate_language_code(code: &str) -> Result<()> {
-    let code_lower = code.to_lowercase();
-    let code_normalized = code_lower.replace('_', "-");
-
-    if code_lower == "all" || code_lower == "*" {
-        return Ok(());
-    }
-
-    if VALID_LANGUAGE_CODES.contains(&code_lower.as_str())
-        || VALID_LANGUAGE_CODES.contains(&code_normalized.as_str())
-        || TESSERACT_LANGUAGE_CODES.contains(&code_lower.as_str())
-        || TESSERACT_LANGUAGE_CODES.contains(&code_normalized.as_str())
-    {
+    if code == "*" || code.eq_ignore_ascii_case("all") || crate::ocr_language::lookup(code).is_some() {
         return Ok(());
     }
 
@@ -858,7 +675,7 @@ pub(crate) fn validate_vlm_backend_config(
     backend: &str,
     vlm_config: Option<&crate::core::config::LlmConfig>,
 ) -> Result<()> {
-    if backend.to_lowercase() == "vlm" {
+    if backend_is(backend, VLM) {
         match vlm_config {
             None => {
                 return Err(XbergError::Validation {

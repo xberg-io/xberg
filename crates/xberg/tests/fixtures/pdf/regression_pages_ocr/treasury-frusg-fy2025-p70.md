@@ -6,8 +6,9 @@
 
 **2025 2024**
 
-| Net operating cost |  | (2,093.2) | (2,385.2) |
+|  |  |  |  |
 | --- | --- | --- | --- |
+| Net operating cost |  | (2,093.2) | (2,385.2) |
 | Components of net operating cost not part of the budget deficit: |  |  |  |
 | Excess of accrual-basis expenses over budget outlays: |  |  |  |
 | * Federal employee and veteran benefits payable: |  |  |  |
@@ -47,7 +48,7 @@
 | Allocations of special drawing rights |  | (1.7) | (4.8) |
 | All other reconciling items |  | (36.0) | 23.8 |
 |  | Total other | (37.7) | 19.0 |
-| Budget deficit 1 |  | (1,775.4) | (1,816.8) |
+| Budget deficit<sup>1</sup> |  | (1,775.4) | (1,816.8) |
 
 1
 

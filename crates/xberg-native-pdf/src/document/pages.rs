@@ -6,6 +6,23 @@
 
 use super::*;
 
+/// A `/Kids` array, shared with the object cache when it is indirect so no walk copies it.
+pub(super) enum PageKids<'a> {
+    Direct(&'a [Object]),
+    Indirect(std::sync::Arc<Object>),
+}
+
+impl std::ops::Deref for PageKids<'_> {
+    type Target = [Object];
+
+    fn deref(&self) -> &[Object] {
+        match self {
+            Self::Direct(kids) => kids,
+            Self::Indirect(object) => object.as_array().map_or(&[], Vec::as_slice),
+        }
+    }
+}
+
 impl PdfDocument {
     fn inheritable_value_is_resolvable(&self, value: &Object) -> bool {
         let Some(reference) = value.as_reference() else {
@@ -74,7 +91,7 @@ impl PdfDocument {
     fn count_visible_pages(&self) -> Result<usize> {
         let primary: Result<usize> = match self.get_page_count_standard() {
             Ok(count) if let Some(pages) = self.page_count_disagreeing_with(count) => {
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     "Page tree /Count {} disagrees with the pages the tree holds; counted {} pages", count, pages
                 );
                 Ok(pages)
@@ -94,11 +111,11 @@ impl PdfDocument {
                 trace_recoverable_pdf_error("count_pages_from_tree", &e);
                 match self.get_page_count_by_scanning() {
                     Ok(count) => {
-                        tracing::warn!(target: LOG_TARGET, "Page count from scanning: {}", count);
+                        crate::diagnostics::diag_warn!(target: LOG_TARGET, "Page count from scanning: {}", count);
                         Ok(count)
                     }
                     Err(scan_err) => {
-                        tracing::error!(target: LOG_TARGET,
+                        crate::diagnostics::diag_error!(target: LOG_TARGET,
                             operation = "count_pages",
                             primary_error_code = e.telemetry_code(),
                             primary_error_offset = ?e.telemetry_offset(),
@@ -140,7 +157,7 @@ impl PdfDocument {
                 n += 1;
             }
             if n > 0 {
-                tracing::warn!(target: LOG_TARGET, "Page /Count was 0; enumerated {} pages via get_page", n);
+                crate::diagnostics::diag_warn!(target: LOG_TARGET, "Page /Count was 0; enumerated {} pages via get_page", n);
                 return Ok(n);
             }
         }
@@ -329,7 +346,7 @@ impl PdfDocument {
                 if matches!(*pages_obj, crate::object::Object::Null) && self.is_encrypted() {
                     return Err(Error::EncryptedPdf);
                 }
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     "Page tree root is {} (expected Dictionary), treating as 0 pages",
                     pages_obj.type_name()
                 );
@@ -346,7 +363,7 @@ impl PdfDocument {
         // Validate /Count against PDF spec limits (Annex C.2: max 8,388,607 indirect objects) ~keep
         const MAX_PAGES: i64 = 8_388_607;
         if !(0..=MAX_PAGES).contains(&count) {
-            tracing::warn!(target: LOG_TARGET,
+            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                 "/Count value {} is unreasonable (max {}), falling back to tree scan",
                 count,
                 MAX_PAGES
@@ -356,7 +373,7 @@ impl PdfDocument {
 
         let max_objects = self.xref.len();
         if (count as usize) > max_objects {
-            tracing::warn!(target: LOG_TARGET,
+            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                 "/Count {} exceeds total objects {}, falling back to tree scan",
                 count,
                 max_objects
@@ -365,6 +382,35 @@ impl PdfDocument {
         }
 
         Ok(count as usize)
+    }
+
+    /// The `/Kids` of a page tree node. Like any object it may be an indirect reference (ISO 32000-1
+    /// §7.3.10), which every page walk must follow or pages come out in the object scan's order.
+    pub(super) fn page_kids<'a>(&self, node: &'a std::collections::HashMap<String, Object>) -> Option<PageKids<'a>> {
+        match node.get("Kids")? {
+            Object::Array(kids) => Some(PageKids::Direct(kids)),
+            Object::Reference(reference) => {
+                let target = self.load_object_shared(*reference).ok()?;
+                target.as_array().is_some().then_some(PageKids::Indirect(target))
+            }
+            _ => None,
+        }
+    }
+
+    /// [`Self::page_kids`] for a walk over the whole tree. Each node has its own `/Kids`, so an
+    /// indirect array that a second node names is refused: walking it again for every such node
+    /// costs nodes times entries. ~keep
+    pub(super) fn unwalked_page_kids<'a>(
+        &self,
+        node: &'a std::collections::HashMap<String, Object>,
+        visited: &mut HashSet<ObjectRef>,
+    ) -> Option<PageKids<'a>> {
+        if let Some(Object::Reference(reference)) = node.get("Kids")
+            && !visited.insert(*reference)
+        {
+            return None;
+        }
+        self.page_kids(node)
     }
 
     /// The page count when the root's `declared` `/Count` disagrees with the leaves the tree holds
@@ -379,11 +425,8 @@ impl PdfDocument {
             .ok()
             .and_then(|catalog| catalog.as_dict()?.get("Pages")?.as_reference())
             .and_then(|pages_ref| self.load_object_shared(pages_ref).ok())?;
-        let kids = root
-            .as_dict()
-            .and_then(|root| root.get("Kids"))
-            .and_then(Object::as_array)?;
-        if kids.len() == declared && self.first_kid_is_a_page(kids) {
+        let kids = self.page_kids(root.as_dict()?)?;
+        if kids.len() == declared && self.first_kid_is_a_page(&kids) {
             return None;
         }
         let leaves = self.tree_page_refs().0.len();
@@ -426,7 +469,7 @@ impl PdfDocument {
         visited: &mut HashSet<ObjectRef>,
     ) -> Result<usize> {
         if depth >= MAX_PAGE_TREE_DEPTH {
-            tracing::warn!(target: LOG_TARGET,
+            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                 object_id = node_ref.id,
                 max_depth = MAX_PAGE_TREE_DEPTH,
                 "page tree depth limit exceeded while counting pages"
@@ -440,7 +483,7 @@ impl PdfDocument {
         let node = match self.load_object(node_ref) {
             Ok(n) => n,
             Err(error) => {
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     object_id = node_ref.id,
                     generation = node_ref.generation,
                     error_code = error.telemetry_code(),
@@ -454,7 +497,7 @@ impl PdfDocument {
         let node_dict = match node.as_dict() {
             Some(d) => d,
             None => {
-                tracing::warn!(target: LOG_TARGET, "Page tree node {} is not a dictionary", node_ref);
+                crate::diagnostics::diag_warn!(target: LOG_TARGET, "Page tree node {} is not a dictionary", node_ref);
                 return Ok(0);
             }
         };
@@ -464,21 +507,21 @@ impl PdfDocument {
         match node_type {
             Some("Page") => Ok(1),
             Some("Pages") => {
-                let kids = match node_dict.get("Kids").and_then(|obj| obj.as_array()) {
+                let kids = match self.unwalked_page_kids(node_dict, visited) {
                     Some(k) => k,
                     None => {
-                        tracing::warn!(target: LOG_TARGET, "Pages node {} missing /Kids array", node_ref);
+                        crate::diagnostics::diag_warn!(target: LOG_TARGET, "Pages node {} missing /Kids array", node_ref);
                         return Ok(0);
                     }
                 };
 
                 let mut count = 0;
-                for kid in kids {
+                for kid in kids.iter() {
                     if let Some(kid_ref) = kid.as_reference() {
                         match self.count_pages_recursive(kid_ref, depth + 1, visited) {
                             Ok(page_count) => count += page_count,
                             Err(Error::CircularReference(obj_ref)) => {
-                                tracing::warn!(target: LOG_TARGET, "Circular reference in page tree at object {}, skipping", obj_ref);
+                                crate::diagnostics::diag_warn!(target: LOG_TARGET, "Circular reference in page tree at object {}, skipping", obj_ref);
                                 continue;
                             }
                             // GH#1755: RecursionLimitExceeded used to get its own arm here,
@@ -486,7 +529,7 @@ impl PdfDocument {
                             // already reports "recursion_limit_exceeded" through the
                             // general arm below, so the split was dead. ~keep
                             Err(error) => {
-                                tracing::warn!(target: LOG_TARGET,
+                                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                                     error_code = error.telemetry_code(),
                                     error_offset = ?error.telemetry_offset(),
                                     "error counting pages in branch; skipping"
@@ -499,7 +542,7 @@ impl PdfDocument {
                 Ok(count)
             }
             _ => {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "traverse_page_tree",
                     error_code = "unknown_node_type",
@@ -592,6 +635,14 @@ impl PdfDocument {
         // past the threshold that costs as much as the bulk walk, which then serves every page. ~keep
         if let Some(cached) = self.bulk_walk_if_due(generation, page_index, |_| page_index >= LAZY_THRESHOLD) {
             return Ok(cached);
+        }
+
+        if let Some(damage) = self.walked_past_the_end(page_index) {
+            let error = Self::page_tree_recovery_reason(Ok(()), damage, page_index)?;
+            self.trace_page_tree_fallback(&error);
+            let page = Arc::new(self.get_page_by_recovery(page_index)?);
+            self.cache_page(page_index, Arc::clone(&page), generation);
+            return Ok(page);
         }
 
         let mut inherited = HashMap::new();
@@ -727,7 +778,7 @@ impl PdfDocument {
         depth: u32,
     ) -> Result<()> {
         if depth >= MAX_PAGE_TREE_DEPTH {
-            tracing::warn!(target: LOG_TARGET,
+            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                 object_id = node_ref.id,
                 max_depth = MAX_PAGE_TREE_DEPTH,
                 "page tree depth limit exceeded while collecting pages"
@@ -796,15 +847,15 @@ impl PdfDocument {
                 }
 
                 let first_leaf = walk.page_index;
-                if let Some(kids) = node_dict.get("Kids").and_then(|obj| obj.as_array()) {
-                    for kid in kids {
+                if let Some(kids) = self.unwalked_page_kids(node_dict, &mut walk.visited) {
+                    for kid in kids.iter() {
                         if self.page_limit.is_some_and(|count| walk.page_index >= count) {
                             break;
                         }
                         if let Some(kid_ref) = kid.as_reference()
                             && let Err(error) = self.collect_all_pages(kid_ref, inherited, walk, depth + 1)
                         {
-                            tracing::warn!(target: LOG_TARGET,
+                            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                                 error_code = error.telemetry_code(),
                                 error_offset = ?error.telemetry_offset(),
                                 "error collecting page from tree; skipping branch"
@@ -947,6 +998,8 @@ impl PdfDocument {
     }
 
     fn tree_page_refs_up_to(&self, leaf_limit: usize) -> (Vec<ObjectRef>, bool) {
+        #[cfg(test)]
+        LEAF_REF_WALKS.set(LEAF_REF_WALKS.get() + 1);
         let generation = self.page_cache_generation();
         let mut pages = Vec::new();
         let mut damaged = true;
@@ -990,12 +1043,12 @@ impl PdfDocument {
         match page_tree_node_type(node_dict) {
             Some("Page") => pages.push(node_ref),
             Some("Pages") => {
-                let Some(kids) = node_dict.get("Kids").and_then(Object::as_array) else {
+                let Some(kids) = self.unwalked_page_kids(node_dict, &mut walk.visited) else {
                     walk.damaged = true;
                     return;
                 };
                 let first_leaf = pages.len();
-                for kid in kids {
+                for kid in kids.iter() {
                     if pages.len() >= walk.leaf_limit {
                         return;
                     }
@@ -1094,9 +1147,9 @@ impl PdfDocument {
             && let Some(pages_ref) = catalog_dict.get("Pages").and_then(|p| p.as_reference())
             && let Ok(pages_obj) = self.load_object_shared(pages_ref)
             && let Some(pages_dict) = pages_obj.as_dict()
-            && let Some(kids) = pages_dict.get("Kids").and_then(|k| k.as_array())
+            && let Some(kids) = self.page_kids(pages_dict)
         {
-            for kid in kids {
+            for kid in kids.iter() {
                 if let Some(kid_ref) = kid.as_reference() {
                     // Skip self-referencing kids (cycle detection) ~keep
                     if kid_ref == pages_ref {
@@ -1260,10 +1313,14 @@ impl PdfDocument {
             return Ok(Arc::clone(kids));
         }
         let untrusted = || CountsRefused::Untrusted;
+        // As in `unwalked_page_kids`: a second node naming one indirect array is left to the walks. ~keep
+        if !self.claim_kids_array(node_ref, node) {
+            return Err(untrusted());
+        }
         let mut kids = Vec::new();
         let mut seen = HashSet::new();
         let mut sum = 0usize;
-        for kid in node.get("Kids").and_then(Object::as_array).ok_or_else(untrusted)? {
+        for kid in self.page_kids(node).ok_or_else(untrusted)?.iter() {
             let kid_ref = kid.as_reference().ok_or_else(untrusted)?;
             // The leaf walks skip a repeated kid, so counting it twice would renumber. ~keep
             if !seen.insert(kid_ref) || kid_ref == node_ref {
@@ -1273,7 +1330,8 @@ impl PdfDocument {
             let kid_dict = kid_object.as_dict().ok_or_else(untrusted)?;
             let (count, is_page) = match page_tree_node_type(kid_dict) {
                 Some("Page") => (1, true),
-                Some("Pages") => (declared_count(kid_dict)?, false),
+                // Claimed before a count skips this kid, so a later sibling cannot take its array. ~keep
+                Some("Pages") if self.claim_kids_array(kid_ref, kid_dict) => (declared_count(kid_dict)?, false),
                 _ => return Err(untrusted()),
             };
             sum = sum.checked_add(count).ok_or_else(untrusted)?;
@@ -1288,6 +1346,16 @@ impl PdfDocument {
             cache.checked_kids.insert(node_ref, Arc::clone(&kids));
         }
         Ok(kids)
+    }
+
+    /// Records `node_ref` as the node naming its indirect `/Kids` array: `false` when another
+    /// node already does.
+    fn claim_kids_array(&self, node_ref: ObjectRef, node: &HashMap<String, Object>) -> bool {
+        let Some(Object::Reference(array)) = node.get("Kids") else {
+            return true;
+        };
+        let mut cache = self.page_cache.lock_or_recover();
+        *cache.checked_kid_arrays.entry(*array).or_insert(node_ref) == node_ref
     }
 
     /// Distrusts the `/Count`s when a walk that finished a `Pages` node's subtree found a number of
@@ -1367,7 +1435,7 @@ impl PdfDocument {
             return reports.insert(report);
         }
         if reports.insert(PAGE_TREE_REPORTS_SUPPRESSED.to_string()) {
-            tracing::warn!(target: LOG_TARGET,
+            crate::diagnostics::diag_warn!(target: LOG_TARGET,
                 cap = PAGE_TREE_REPORT_CAP,
                 "further page-tree warnings for this document are suppressed"
             );
@@ -1377,7 +1445,7 @@ impl PdfDocument {
 
     fn warn_page_tree_once(&self, message: String) {
         if self.first_page_tree_report(message.clone()) {
-            tracing::warn!(target: LOG_TARGET, "{message}");
+            crate::diagnostics::diag_warn!(target: LOG_TARGET, "{message}");
         }
     }
 
@@ -1411,11 +1479,36 @@ impl PdfDocument {
             visited: HashSet::new(),
             damage: WalkDamage::default(),
             generation,
+            recovery_epoch: self.object_recovery_epoch(),
         };
         let page = self.get_page_from_tree_inner(node_ref, target_index, inherited, &mut walk, 0);
         walk.distrust_counts_if_damaged(self, page.is_err());
+        if matches!(page, Ok(None)) {
+            self.remember_walked_leaves(&walk);
+        }
         *damage = walk.damage;
         page
+    }
+
+    /// Keeps what a walk that reached the end of the tree found, so no later lookup past its last
+    /// leaf walks the tree again: each such walk passes every entry of every `/Kids`, which a
+    /// damaged tree can make far more numerous than its pages. ~keep
+    fn remember_walked_leaves(&self, walk: &TreeWalk) {
+        let mut cache = self.page_cache.lock_or_recover();
+        if self.page_cache_generation() == walk.generation && self.object_recovery_epoch() == walk.recovery_epoch {
+            cache.walked_leaves = Some((walk.current_index, walk.damage, walk.recovery_epoch));
+        }
+    }
+
+    /// The damage the remembered walk found, when `page_index` is past its last leaf.
+    fn walked_past_the_end(&self, page_index: usize) -> Option<WalkDamage> {
+        let (leaves, damage, recovery_epoch) = self.page_cache.lock_or_recover().walked_leaves?;
+        (recovery_epoch == self.object_recovery_epoch() && page_index >= leaves).then_some(damage)
+    }
+
+    /// Moves on when object-stream recovery replaces missing objects, which can change the tree.
+    fn object_recovery_epoch(&self) -> usize {
+        self.object_recovery_epoch.load(Ordering::Acquire)
     }
 
     /// `Ok(None)` means "the target page is not under this node" — an ordinary
@@ -1437,7 +1530,7 @@ impl PdfDocument {
     ) -> Result<Option<Object>> {
         if depth >= MAX_PAGE_TREE_DEPTH {
             if self.first_page_tree_report(format!("depth limit {}", node_ref.id)) {
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     object_id = node_ref.id,
                     max_depth = MAX_PAGE_TREE_DEPTH,
                     "page tree depth limit exceeded while resolving a page"
@@ -1507,7 +1600,7 @@ impl PdfDocument {
                 }
             }
             "Pages" => {
-                let kids = match node_dict.get("Kids").and_then(|obj| obj.as_array()) {
+                let kids = match self.unwalked_page_kids(node_dict, &mut walk.visited) {
                     Some(k) => k,
                     None => {
                         self.warn_page_tree_once("Malformed PDF: Pages node missing /Kids array".to_string());
@@ -1534,7 +1627,7 @@ impl PdfDocument {
                 }
 
                 let first_leaf = walk.current_index;
-                for kid in kids {
+                for kid in kids.iter() {
                     let Some(kid_ref) = kid.as_reference() else {
                         walk.damage.skipped_branch = true;
                         self.warn_page_tree_once("Kid in /Kids array is not a reference, skipping".to_string());
@@ -1567,7 +1660,7 @@ impl PdfDocument {
                                 error.telemetry_code(),
                                 error.telemetry_offset()
                             )) {
-                                tracing::warn!(target: LOG_TARGET,
+                                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                                     error_code = error.telemetry_code(),
                                     error_offset = ?error.telemetry_offset(),
                                     "error walking to page in tree; skipping branch"
@@ -1618,20 +1711,30 @@ impl PdfDocument {
         // The same fallback `get_page_shared` takes, so a page it reads from a broken tree also has
         // a reference to render and annotate (#3923), including a page under a skipped missing or
         // looping kid (#3948). ~keep
-        let mut walk = TreeWalk {
-            current_index: 0,
-            visited: HashSet::new(),
-            damage: WalkDamage::default(),
-            generation,
+        let (outcome, damage) = match self.walked_past_the_end(page_index) {
+            Some(damage) => (Ok(()), damage),
+            None => {
+                let mut walk = TreeWalk {
+                    current_index: 0,
+                    visited: HashSet::new(),
+                    damage: WalkDamage::default(),
+                    generation,
+                    recovery_epoch: self.object_recovery_epoch(),
+                };
+                let found = self.get_page_ref_recursive(pages_ref, page_index, &mut walk, 0);
+                walk.distrust_counts_if_damaged(self, found.is_err());
+                let outcome = match found {
+                    Ok(Some(page_ref)) => return Ok(page_ref),
+                    Ok(None) => {
+                        self.remember_walked_leaves(&walk);
+                        Ok(())
+                    }
+                    Err(error) => Err(error),
+                };
+                (outcome, walk.damage)
+            }
         };
-        let found = self.get_page_ref_recursive(pages_ref, page_index, &mut walk, 0);
-        walk.distrust_counts_if_damaged(self, found.is_err());
-        let outcome = match found {
-            Ok(Some(page_ref)) => return Ok(page_ref),
-            Ok(None) => Ok(()),
-            Err(error) => Err(error),
-        };
-        let error = Self::page_tree_recovery_reason(outcome, walk.damage, page_index)?;
+        let error = Self::page_tree_recovery_reason(outcome, damage, page_index)?;
         self.trace_page_tree_fallback(&error);
         self.page_ref_by_recovery(page_index)
     }
@@ -1650,7 +1753,7 @@ impl PdfDocument {
     ) -> Result<Option<ObjectRef>> {
         if depth >= MAX_PAGE_TREE_DEPTH {
             if self.first_page_tree_report(format!("depth limit {}", node_ref.id)) {
-                tracing::warn!(target: LOG_TARGET,
+                crate::diagnostics::diag_warn!(target: LOG_TARGET,
                     object_id = node_ref.id,
                     max_depth = MAX_PAGE_TREE_DEPTH,
                     "page tree depth limit exceeded while resolving a page reference"
@@ -1690,13 +1793,12 @@ impl PdfDocument {
                 }
             }
             "Pages" => {
-                let kids = node_dict
-                    .get("Kids")
-                    .and_then(|k| k.as_array())
+                let kids = self
+                    .unwalked_page_kids(node_dict, &mut walk.visited)
                     .ok_or_else(|| Error::InvalidPdf("Pages node missing Kids".to_string()))?;
 
                 let first_leaf = walk.current_index;
-                for kid_obj in kids {
+                for kid_obj in kids.iter() {
                     let Some(kid_ref) = kid_obj.as_reference() else {
                         walk.damage.skipped_branch = true;
                         continue;
@@ -1735,6 +1837,34 @@ impl PdfDocument {
         indices
     }
 
+    /// The leaf positions of one walk of the tree, shared by every reference lookup until
+    /// `authenticate` replaces the page cache or object recovery publishes a missing object.
+    fn leaf_index(&self) -> Arc<LeafIndex> {
+        let epoch = self.object_recovery_epoch();
+        if let Some(index) = &self.page_cache.lock_or_recover().leaf_index
+            && index.epoch == epoch
+        {
+            return Arc::clone(index);
+        }
+        // The walk takes the page cache lock itself, so it runs unlocked. ~keep
+        let generation = self.page_cache_generation();
+        let (tree, damaged) = self.tree_page_refs();
+        let mut positions = HashMap::with_capacity(tree.len());
+        for (position, leaf) in tree.into_iter().enumerate() {
+            positions.entry(leaf).or_insert(position);
+        }
+        let index = Arc::new(LeafIndex {
+            positions,
+            damaged,
+            epoch,
+        });
+        let mut cache = self.page_cache.lock_or_recover();
+        if self.page_cache_generation() == generation {
+            cache.leaf_index = Some(Arc::clone(&index));
+        }
+        index
+    }
+
     /// 0-based page-tree position of a page object: the inverse of [`Self::get_page_ref`].
     ///
     /// Numbers the leaves the tree reaches as the per-page walks do, and on a damaged tree
@@ -1744,10 +1874,10 @@ impl PdfDocument {
     /// destination. A recovered page at or past [`Self::page_count`], such as an orphan beyond an
     /// overstated `/Count`, has no index either; a leaf the tree holds keeps its leaf number.
     pub(crate) fn page_index_of_ref(&self, page_ref: ObjectRef) -> Result<usize> {
-        let (tree, damaged) = self.tree_page_refs();
-        let index = match tree.iter().position(|candidate| *candidate == page_ref) {
-            Some(index) => Some(index),
-            None if damaged => self
+        let leaves = self.leaf_index();
+        let index = match leaves.positions.get(&page_ref) {
+            Some(index) => Some(*index),
+            None if leaves.damaged => self
                 .recovered_page_refs()
                 .iter()
                 .position(|candidate| *candidate == page_ref)
@@ -1774,6 +1904,21 @@ pub(super) struct PageCache {
     counted: HashSet<usize>,
     /// `Pages` nodes whose kids' counts were checked against the node's `/Count`.
     checked_kids: HashMap<ObjectRef, CheckedKids>,
+    /// The node that each indirect `/Kids` array was checked under.
+    checked_kid_arrays: HashMap<ObjectRef, ObjectRef>,
+    /// The leaves a page walk that reached the end of the tree passed, what it found wrong, and
+    /// the object-recovery epoch it walked under.
+    walked_leaves: Option<(usize, WalkDamage, usize)>,
+    /// The reverse of the leaf walk, kept so reference lookups do not each walk the tree.
+    leaf_index: Option<Arc<LeafIndex>>,
+}
+
+/// Each leaf the tree reaches mapped to its position, whether a branch was skipped, and the
+/// object-recovery epoch the walk started under.
+struct LeafIndex {
+    positions: HashMap<ObjectRef, usize>,
+    damaged: bool,
+    epoch: usize,
 }
 
 /// Each kid of a `Pages` node, the pages it holds, and whether it is itself a page.
@@ -1834,6 +1979,7 @@ const INHERITABLE_PAGE_ATTRIBUTES: [&str; 4] = ["Resources", "MediaBox", "CropBo
 thread_local! {
     pub(super) static PAGE_OBJECT_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static BULK_PAGE_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static LEAF_REF_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The state the bulk walk that fills the page cache carries down the tree.
@@ -1863,6 +2009,8 @@ struct TreeWalk {
     damage: WalkDamage,
     /// The page-cache generation the walk started under.
     generation: u64,
+    /// The object-recovery epoch the walk started under.
+    recovery_epoch: usize,
 }
 
 /// What a page walk found wrong with the tree on its way, so a page may be missing from it.

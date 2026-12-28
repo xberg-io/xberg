@@ -115,9 +115,44 @@ fn resolve_retained_grid(attributes: &mut ahash::AHashMap<String, String>) {
     }
 }
 
+/// Resolve the markers in `table`'s cells, moving each marked cell's existing annotations with
+/// its text and recording the ones the markers produced.
+fn resolve_table_cells(table: &mut crate::types::Table) {
+    let mut records = Vec::new();
+    let mut cell_annotations: ahash::AHashMap<(usize, usize), Vec<TextAnnotation>> = ahash::AHashMap::new();
+    for record in std::mem::take(&mut table.cell_annotations) {
+        cell_annotations
+            .entry((record.row as usize, record.col as usize))
+            .or_default()
+            .push(record.annotation);
+    }
+    for (row, cells) in table.cells.iter_mut().enumerate() {
+        for (col, cell) in cells.iter_mut().enumerate() {
+            let existing = cell_annotations.remove(&(row, col)).unwrap_or_default();
+            let annotations = if cell.contains(MARKERS) {
+                let (text, annotations) = resolve_text(cell, &existing);
+                *cell = text;
+                annotations
+            } else {
+                existing
+            };
+            records.extend(
+                annotations
+                    .into_iter()
+                    .map(|annotation| crate::types::TableCellAnnotation {
+                        row: row as u32,
+                        col: col as u32,
+                        annotation,
+                    }),
+            );
+        }
+    }
+    table.cell_annotations = records;
+}
+
 /// Resolve the markers [`lift_inline_html`] and the HTML table parse left in element texts and
 /// table cells. An element or table that holds a line break is marked so the renderers keep it,
-/// and a cell's scripts go to the private attribute the renderers read cell annotations from.
+/// and a cell's scripts go to the table's cell annotations.
 /// Returns whether any marker was found.
 pub(super) fn resolve_markers(document: &mut InternalDocument) -> bool {
     let mut found = false;
@@ -145,28 +180,7 @@ pub(super) fn resolve_markers(document: &mut InternalDocument) -> bool {
             continue;
         }
         found = true;
-        let mut records = Vec::new();
-        for (row, cells) in table.cells.iter_mut().enumerate() {
-            for (col, cell) in cells.iter_mut().enumerate().filter(|(_, cell)| cell.contains(MARKERS)) {
-                let (text, annotations) = resolve_text(cell, &[]);
-                *cell = text;
-                records.extend(
-                    annotations
-                        .into_iter()
-                        .map(|annotation| CellScriptAnnotation { row, col, annotation }),
-                );
-            }
-        }
-        if !records.is_empty() {
-            table.cell_annotations = records
-                .iter()
-                .map(|record| crate::types::TableCellAnnotation {
-                    row: record.row as u32,
-                    col: record.col as u32,
-                    annotation: record.annotation.clone(),
-                })
-                .collect();
-        }
+        resolve_table_cells(table);
         let line_breaks = table.cells.iter().flatten().any(|cell| cell.contains('\n'));
         let Some(element) = document.elements.iter_mut().find(|element| {
             element.kind
@@ -180,11 +194,6 @@ pub(super) fn resolve_markers(document: &mut InternalDocument) -> bool {
         resolve_retained_grid(attributes);
         if line_breaks {
             attributes.insert(HARD_LINE_BREAKS_ATTRIBUTE.into(), String::new());
-        }
-        if !records.is_empty()
-            && let Ok(encoded) = serde_json::to_string(&records)
-        {
-            attributes.insert(TABLE_CELL_SCRIPTS_ATTRIBUTE.into(), encoded);
         }
     }
     found

@@ -1,3 +1,4 @@
+use crate::text::token_reduction::core::run_closes_a_word;
 use crate::text::utf8_validation;
 use memchr::{memchr, memchr3};
 
@@ -39,14 +40,15 @@ impl SimdTextProcessor {
             }
 
             let sequence_end = self.find_complex_punctuation_sequence_end(bytes, i);
-            let byte = bytes[i];
 
-            result.push(match byte {
-                b'!' | b'?' => byte,
-                b'.' => b'.',
-                b',' => b',',
-                _ => byte,
-            });
+            let run = &bytes[i..sequence_end];
+            // A mix such as `.,` after an abbreviation is two marks, not a repeat.
+            let repeats = run.iter().all(|&b| b == run[0]) || run.iter().all(|&b| matches!(b, b'!' | b'?'));
+            if repeats && run_closes_a_word(text, i, sequence_end) {
+                result.push(run[0]);
+            } else {
+                result.extend_from_slice(run);
+            }
 
             i = sequence_end;
         }
@@ -84,40 +86,10 @@ impl SimdTextProcessor {
     }
 }
 
-pub(crate) fn chunk_text_for_parallel(text: &str, target_chunks: usize) -> Vec<&str> {
-    if text.len() < 1000 || target_chunks <= 1 {
-        return vec![text];
-    }
-
-    let approximate_chunk_size = text.len() / target_chunks;
-    let mut chunks = Vec::with_capacity(target_chunks);
-    let mut start = 0;
-
-    while start < text.len() {
-        let mut end = (start + approximate_chunk_size).min(text.len());
-
-        if end < text.len() {
-            let search_start = end.saturating_sub(200).max(start);
-            let search_end = (end + 200).min(text.len());
-
-            if let Some(boundary_pos) = memchr3(b'.', b'!', b'?', &text.as_bytes()[search_start..search_end]) {
-                let actual_pos = search_start + boundary_pos + 1;
-                if actual_pos > start && actual_pos < text.len() {
-                    end = actual_pos;
-                }
-            }
-        }
-
-        chunks.push(&text[start..end]);
-        start = end;
-    }
-
-    chunks
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text::token_reduction::core::PunctuationCleaner;
 
     #[test]
     fn test_clean_punctuation() {
@@ -125,6 +97,15 @@ mod tests {
         let input = "What???!!! Really... Yes,,,";
         let result = processor.clean_punctuation(input);
         assert_eq!(result, "What? Really. Yes,");
+    }
+
+    #[test]
+    fn should_keep_punctuation_runs_that_do_not_end_a_word() {
+        let processor = SimdTextProcessor::new();
+        let input = "pages 1..10, see ../../a.md and cd .. or a ?? b, x,,y, etc., then";
+
+        assert_eq!(processor.clean_punctuation(input), input);
+        assert_eq!(PunctuationCleaner::clean_punctuation_optimized(input), input);
     }
 
     #[test]
@@ -136,13 +117,5 @@ mod tests {
 
         let result = processor.clean_punctuation(&input);
         assert_eq!(result, expected);
-    }
-
-    #[test]
-    fn test_chunk_text() {
-        let text = "This is a test. Another sentence! And one more? Final statement.";
-        let chunks = chunk_text_for_parallel(text, 2);
-        assert!(chunks.len() <= 2);
-        assert_eq!(chunks.join(""), text);
     }
 }

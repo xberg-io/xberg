@@ -32,8 +32,7 @@ use candle_core::{Device, IndexOp, Tensor};
 use candle_nn::rnn::{GRU, GRUConfig, GRUState, RNN, gru};
 use candle_nn::{Embedding, Linear, Module, VarBuilder, embedding, linear};
 
-/// Maximum supported count value (matches `pos_embedding.weight.shape[0]`
-/// and the `count_pred` output dimension).
+/// Maximum supported count value (matches `pos_embedding.weight.shape[0]`).
 pub const MAX_COUNT: usize = 20;
 
 /// Hidden / input size for the GRU and the field/pos embeddings.

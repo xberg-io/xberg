@@ -16,7 +16,7 @@ Let *p′* represent the sample proportion, *x/n*, where *x* represents the numb
 
 Sometimes researchers know in advance that they want to estimate a population mean within a specific margin of error for a given level of confidence. In that case, solve the relevant confidence interval formula for *n* to discover the size of the sample that is needed to achieve this goal:
 
-*Z*<sub>*α*</sub> <sup>2</sup> *σ*<sup>2</sup> *n* =
+*Z*<sub>*α*</sub><sup>2</sup> *σ*<sup>2</sup> *n* =
 
 ⎛- ⎞2
 
@@ -26,7 +26,7 @@ Sometimes researchers know in advance that they want to estimate a population me
 
 with a specific tolerance level is given by
 
-*Z*<sub>*α*</sub> <sup>2</sup>pq *n* =
+*Z*<sub>*α*</sub><sup>2</sup>pq *n* =
 
 *e*<sup>2</sup>
 
@@ -48,4 +48,6 @@ The general form for a confidence interval for a single mean, population standar
 
 ### 8.3 A Confidence Interval for A Population Proportion
 
-*x p′=* where *x* represents the number of successes in a *n* sample and *n* represents the sample size. The variable *p*′ is the sample proportion and serves as the point estimate for the true population proportion. *q*′ = 1 – *p*′
+*x p′=* where *x* represents the number of successes in a *n* sample and *n* represents the sample size. The variable *p*′ is the sample proportion and serves as the point estimate for the true population proportion.
+
+*q*′ = 1 – *p*′

@@ -28,21 +28,42 @@ const MIN_GUTTER_JUMPS: usize = 12;
 const RETRY_STOP_POLL: Duration = Duration::from_millis(25);
 
 pub(super) async fn retry(
+    plugins: &crate::plugins::set::PluginSet,
     baseline: ExtractedDocument,
     backend: &Arc<dyn crate::plugins::OcrBackend>,
     raster: crate::extractors::image::OcrPage,
     config: &OcrConfig,
     cancel: Option<&CancellationToken>,
 ) -> crate::Result<(ExtractedDocument, Option<LineOrder>)> {
-    retry_order_read(baseline, backend.name(), cancel, || async {
-        let mut config = config.clone();
-        config.tesseract_config.get_or_insert_default().psm = Some(3);
+    // Asked only for a page whose columns would be read again. ~keep
+    if eligible_frame(plugins, &baseline, backend.name()).is_some() && !config.admit_optional_read() {
+        return Ok((baseline, None));
+    }
+    let config = automatic_read_config(config, &baseline);
+    retry_order_read(plugins, baseline, backend.name(), cancel, || async {
         raster.read(backend.as_ref(), &config).await
     })
     .await
 }
 
+/// The automatic-segmentation read of `baseline`'s page. A baseline that was turned upright was
+/// read from the same unturned raster, so this read has to turn it too.
+fn automatic_read_config(config: &OcrConfig, baseline: &ExtractedDocument) -> OcrConfig {
+    let mut config = config.clone();
+    config.tesseract_config.get_or_insert_default().psm = Some(3);
+    if correction(baseline) != 0 {
+        config.auto_rotate = Some(true);
+    }
+    config
+}
+
+/// The turn the backend applied to the raster before reading it, which its boxes are still in.
+fn correction(read: &ExtractedDocument) -> u16 {
+    document::resolved_ocr_correction_degrees(&read.metadata).unwrap_or(0)
+}
+
 async fn retry_order_read(
+    plugins: &crate::plugins::set::PluginSet,
     mut baseline: ExtractedDocument,
     backend: &str,
     cancel: Option<&CancellationToken>,
@@ -51,7 +72,7 @@ async fn retry_order_read(
     if explicitly_cancelled(cancel) {
         return Err(crate::XbergError::Cancelled);
     }
-    let frame = eligible_frame(&baseline, backend);
+    let frame = eligible_frame(plugins, &baseline, backend);
     if explicitly_cancelled(cancel) {
         return Err(crate::XbergError::Cancelled);
     }
@@ -64,14 +85,16 @@ async fn retry_order_read(
     }
     match read {
         Some(Ok(candidate)) if !stop_retry(cancel) => {
-            if regroup::regroup(&mut baseline, &candidate, backend, frame) {
+            if regroup::regroup(plugins, &mut baseline, &candidate, backend, frame) {
                 return Ok((baseline, None));
             }
-            if let Some(order) = ordering::plan(&baseline, &candidate, backend, frame, cancel) {
+            if let Some(order) = ordering::plan(plugins, &baseline, &candidate, backend, frame, cancel) {
                 return Ok((baseline, Some(order)));
             }
         }
-        Some(Err(_)) => crate::core::extractor::cacheability::invalidate_current(),
+        Some(Err(error)) => {
+            crate::extractors::image::optional_read_failed(&mut baseline.processing_warnings, "column", &error)
+        }
         _ => {}
     }
     note_deadline(&mut baseline.processing_warnings, cancel);
@@ -80,6 +103,7 @@ async fn retry_order_read(
 
 #[cfg(test)]
 async fn retry_read(
+    plugins: &crate::plugins::set::PluginSet,
     mut baseline: ExtractedDocument,
     backend: &str,
     cancel: Option<&CancellationToken>,
@@ -88,7 +112,7 @@ async fn retry_read(
     if explicitly_cancelled(cancel) {
         return Err(crate::XbergError::Cancelled);
     }
-    let frame = eligible_frame(&baseline, backend);
+    let frame = eligible_frame(plugins, &baseline, backend);
     if explicitly_cancelled(cancel) {
         return Err(crate::XbergError::Cancelled);
     }
@@ -98,7 +122,7 @@ async fn retry_read(
     let selection = retry_until_stop(cancel, async {
         read()
             .await
-            .map(|candidate| adopt(&baseline, candidate, backend, frame, || stop_retry(cancel)))
+            .map(|candidate| adopt(plugins, &baseline, candidate, backend, frame, || stop_retry(cancel)))
     })
     .await;
     if explicitly_cancelled(cancel) || matches!(selection, Some(Err(crate::XbergError::Cancelled))) {
@@ -127,11 +151,12 @@ fn explicitly_cancelled(cancel: Option<&CancellationToken>) -> bool {
     cancel.is_some_and(CancellationToken::is_cancelled)
 }
 
-fn eligible_frame(baseline: &ExtractedDocument, backend: &str) -> Option<(u32, u32)> {
-    if pipeline::effective_tesseract_psm(&baseline.metadata, backend) != Some(11)
-        || !supported(baseline)
-        || document::resolved_ocr_correction_degrees(&baseline.metadata).is_some_and(|angle| angle != 0)
-    {
+fn eligible_frame(
+    plugins: &crate::plugins::set::PluginSet,
+    baseline: &ExtractedDocument,
+    backend: &str,
+) -> Option<(u32, u32)> {
+    if pipeline::effective_tesseract_psm(plugins, &baseline.metadata, backend) != Some(11) || !supported(baseline) {
         return None;
     }
     let frame = document::processed_ocr_layout_dimensions(&baseline.metadata)?;
@@ -141,6 +166,7 @@ fn eligible_frame(baseline: &ExtractedDocument, backend: &str) -> Option<(u32, u
 
 #[cfg(test)]
 fn adopt(
+    plugins: &crate::plugins::set::PluginSet,
     baseline: &ExtractedDocument,
     mut candidate: ExtractedDocument,
     backend: &str,
@@ -149,7 +175,7 @@ fn adopt(
 ) -> Option<ExtractedDocument> {
     if stopped()
         || !supported(&candidate)
-        || pipeline::effective_tesseract_psm(&candidate.metadata, backend) != Some(3)
+        || pipeline::effective_tesseract_psm(plugins, &candidate.metadata, backend) != Some(3)
         || document::processed_ocr_layout_dimensions(&candidate.metadata) != Some(frame)
         || document::resolved_ocr_correction_degrees(&candidate.metadata).is_some_and(|angle| angle != 0)
         || serde_json::to_value(&baseline.metadata.image_preprocessing).ok()?
@@ -209,14 +235,14 @@ fn adopt(
 pub(super) fn request_admits_retry(config: &crate::core::config::ExtractionConfig, ocr: &OcrConfig) -> bool {
     !config.requests_scanned_pages()
         && config.requested_ocr_pages().is_none()
-        && ocr.auto_rotate.is_none()
+        && ocr.auto_rotate != Some(false)
         && ocr.pipeline.is_none()
         && ocr
             .tesseract_config
             .as_ref()
             .and_then(|tesseract| tesseract.psm)
             .is_none()
-        && ocr.effective_tesseract_language().as_slice() == ["eng"]
+        && ocr.tesseract_languages().as_slice() == ["eng"]
 }
 
 fn stop_retry(cancel: Option<&CancellationToken>) -> bool {
@@ -349,7 +375,11 @@ fn inventory(read: &ExtractedDocument) -> Option<Inventory<'_>> {
     #[cfg(test)]
     let mut indexes = Vec::new();
     let mut words = Vec::new();
-    for (_index, element) in read.ocr_elements.as_deref()?.iter().enumerate() {
+    for (_index, element) in Some(read.ocr_elements.as_slice())
+        .filter(|items| !items.is_empty())?
+        .iter()
+        .enumerate()
+    {
         if element.level != OcrElementLevel::Word {
             continue;
         }
@@ -527,7 +557,7 @@ fn document_slots(read: &ExtractedDocument, words: &[Word<'_>]) -> Option<Vec<Op
 }
 
 fn line_slots(read: &ExtractedDocument, words: &[Word<'_>]) -> Option<Vec<Option<Slot>>> {
-    let public = read.ocr_elements.as_ref()?;
+    let public = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     Some(slots(
         public.iter().enumerate().filter_map(|(i, e)| {
             (e.level == OcrElementLevel::Line)
@@ -569,7 +599,7 @@ impl Edits {
         for (slot, value) in self.blocks {
             doc.elements[slot.element].text.replace_range(slot.range, &value);
         }
-        let elements = read.ocr_elements.as_mut().expect("OCR source boxes");
+        let elements = &mut read.ocr_elements;
         self.lines
             .sort_unstable_by_key(|(slot, _)| (slot.element, std::cmp::Reverse(slot.range.start)));
         for (slot, value) in self.lines {
@@ -603,7 +633,7 @@ fn plan_structured(candidate: &ExtractedDocument, old: &Inventory<'_>, new: &Inv
     let new_doc = candidate.ocr_internal_document.as_ref()?;
     let source_lines = whole_source_lines(&old.words);
     let plan = column_selection::plan(&old.words, &new.words, &source_lines);
-    let public = candidate.ocr_elements.as_ref()?;
+    let public = Some(candidate.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     if public
         .iter()
         .any(|e| !matches!(e.level, OcrElementLevel::Word | OcrElementLevel::Line))
@@ -675,7 +705,7 @@ impl LineMove {
         lines: &[Option<Slot>],
     ) -> Option<Self> {
         let doc = candidate.ocr_internal_document.as_ref()?;
-        let public = candidate.ocr_elements.as_ref()?;
+        let public = Some(candidate.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
         let block_head = blocks[head.end - 1].as_ref()?.element;
         let block_tail = blocks[tail.start].as_ref()?.element;
         if [block_head, block_tail]

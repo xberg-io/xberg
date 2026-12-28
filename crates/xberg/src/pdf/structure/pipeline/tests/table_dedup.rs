@@ -677,6 +677,44 @@ fn should_keep_a_turned_heading_whose_number_the_table_holds_only_as_a_time() {
     }
 }
 
+/// A line below a table whose words occur in a row cell but leave out a word of that cell is
+/// not the table's copy: `TOTAL GooDS` is not `TOTAL NON GOODS`.
+#[test]
+fn a_line_that_takes_part_of_a_row_cell_is_not_carried() {
+    let table = table_coverage(&cell_table(
+        1,
+        (0.0, 0.0, 400.0, 200.0),
+        &[&["TOTAL NON GOODS", "(1,200)"], &["TOTAL PRODUCE", "88,885"]],
+    ))
+    .expect("box");
+    let filtered = filter_segments_by_table_bboxes(
+        vec![
+            printed_at("TOTAL GooDS", 10.0, 10.0),
+            printed_at("TOTAL NON GOODS", 10.0, 30.0),
+        ],
+        std::slice::from_ref(&table),
+    );
+    let kept: Vec<&str> = filtered.iter().map(|segment| segment.text.as_str()).collect();
+    assert_eq!(kept, ["TOTAL GooDS"]);
+}
+
+/// A line the grid splits across cells that carry other words around their slices is still the
+/// row's copy and prints once.
+#[test]
+fn a_line_split_across_two_cells_with_extra_words_is_carried() {
+    let table = table_coverage(&cell_table(
+        1,
+        (0.0, 0.0, 400.0, 200.0),
+        &[&["for the byte xy (in", "y", "hexadecimal format)"]],
+    ))
+    .expect("box");
+    let filtered = filter_segments_by_table_bboxes(
+        vec![printed_at("(in hexadecimal format)", 10.0, 10.0)],
+        std::slice::from_ref(&table),
+    );
+    assert!(filtered.is_empty(), "the split line must be carried by the row");
+}
+
 /// A turned heading whose words are only the digits of a cell inside the table box is kept, while
 /// a copy of the cell's printed time is still dropped.
 #[test]
@@ -1574,4 +1612,37 @@ fn promote_title_shifts_tagged_heading_levels_down() {
     assert_eq!(level_of(18.0), Some(2), "tagged H1 must demote to h2");
     assert_eq!(level_of(16.0), Some(3), "tagged H2 must demote to h3");
     assert_eq!(level_of(12.0), None, "body must stay body");
+}
+
+/// Two charts over one grid of y-axis ticks: every cell copy of `2` is printed upright in its row,
+/// so the turned x-axis tick `2` below is no cell's print and stays. The turned `9` still is one.
+#[test]
+fn should_keep_a_turned_tick_whose_cells_are_all_printed_upright() {
+    let table = table_coverage(&cell_table(
+        1,
+        (0.0, 0.0, 100.0, 100.0),
+        &[&["4", "30", "2", "30"], &["2", "", "1", ""], &["9", "", "", ""]],
+    ))
+    .expect("box");
+    let upright = |text: &str, x: f32, y: f32| {
+        let mut segment = printed_at(text, x, y);
+        segment.baseline_y = y;
+        segment
+    };
+    let segments = vec![
+        upright("4", 10.0, 60.0),
+        upright("30", 20.0, 60.0),
+        upright("2", 30.0, 60.0),
+        upright("30", 40.0, 60.0),
+        upright("2", 10.0, 40.0),
+        upright("1", 30.0, 40.0),
+        rotated_seg("2", 60.0, 10.0, 5.0, 90.0),
+        rotated_seg("9", 80.0, 10.0, 5.0, 90.0),
+    ];
+    let filtered = filter_segments_by_table_bboxes(segments, std::slice::from_ref(&table));
+    let kept: Vec<(&str, f32)> = filtered
+        .iter()
+        .map(|segment| (segment.text.as_str(), segment.rotation_degrees))
+        .collect();
+    assert_eq!(kept, [("2", 90.0)]);
 }

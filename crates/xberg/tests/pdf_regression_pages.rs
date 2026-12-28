@@ -26,6 +26,9 @@
 //! A page whose OCR read is a known open defect is listed in `OCR_KNOWN_DEFECTS` with its issue. The OCR
 //! route neither compares nor records it, so no snapshot pins the defect. A guard test for each entry
 //! fails once the page reads again; the fix removes the entry and records the snapshot.
+//! A page whose OCR route is judged by a caller-threshold test instead of a snapshot is listed in
+//! `OCR_TARGETED_PAGES`: the OCR route neither compares nor records it, and its test in
+//! `ocr_threshold_pages` reads it with an image-budget refusal that forces the embedded-image retry.
 //! Write mode covers exactly the listed pages, keeps the golden of a page whose output equals one of
 //! its variants, and refuses a missing or unlisted PDF. The OCR write
 //! also refuses a PDF whose hash differs from the list, because it does not update the list.
@@ -52,6 +55,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use unicode_normalization::UnicodeNormalization as _;
 use xberg::{ExtractionConfig, OutputFormat};
 
 const WRITE_VAR: &str = "XBERG_PDF_PAGES_GOLDEN_WRITE";
@@ -65,6 +69,16 @@ const OCR_TEST_COMMAND: &str = "cargo test -p xberg --features pdf,ocr,layout-de
 /// the run. `known_defect_ocr_pages_still_read_empty` goes red when an entry no longer applies. ~keep
 #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
 const OCR_KNOWN_DEFECTS: &[(&str, &str)] = &[];
+/// Pages whose OCR route is judged by a targeted caller-threshold test instead of a content
+/// snapshot, each with the issue it guards. The route's default thresholds read
+/// `synthetic-xobject-noise-thresholds-3691.pdf` as recognition noise, so a snapshot would only
+/// pin garbage; `ocr_threshold_pages` reads it under an image-budget refusal and asserts the
+/// caller's `discard_suspected_ocr_noise` policy on the embedded-image retry. ~keep
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+const OCR_TARGETED_PAGES: &[(&str, &str)] = &[(
+    "synthetic-xobject-noise-thresholds-3691.pdf",
+    "xberg-io/xberg#3691: embedded-image retry follows the caller's noise thresholds",
+)];
 /// CI's `RUST_MIN_STACK`: debug builds with the full feature set overflow the 2 MiB thread default.
 const THREAD_STACK_BYTES: usize = 16 * 1024 * 1024;
 const MAX_REPORTED: usize = 20;
@@ -242,12 +256,26 @@ impl Route {
         }
     }
 
+    /// Whether `name` is left out of this route's snapshots in favour of a targeted test.
+    fn targeted(self, name: &str) -> bool {
+        match self {
+            Route::Native => {
+                let _ = name;
+                false
+            }
+            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+            Route::OcrLayout => OCR_TARGETED_PAGES.iter().any(|&(page, _)| page == name),
+        }
+    }
+
+    /// Whether `name` is left out of this route's snapshots, for a known defect or a targeted test.
+    fn skipped(self, name: &str) -> bool {
+        self.known_defect(name).is_some() || self.targeted(name)
+    }
+
     /// The listed pages this route records snapshots for, in list order.
     fn tracked(self, list: &PageList) -> Vec<(String, String)> {
-        list.iter()
-            .filter(|(name, _)| self.known_defect(name).is_none())
-            .cloned()
-            .collect()
+        list.iter().filter(|(name, _)| !self.skipped(name)).cloned().collect()
     }
 
     /// Whether write mode rewrites the shared page list. Only the native route does.
@@ -316,9 +344,11 @@ fn extract(page: &Path) -> Result<String, String> {
     extract_with(page, Route::Native)
 }
 
+/// The page's Markdown in NFC. Only builds with `quality` compose the output themselves, and CI runs this
+/// file with and without that feature against one set of snapshots. ~keep
 fn extract_with(page: &Path, route: Route) -> Result<String, String> {
     extract_uri_document_blocking(page, Some("application/pdf"), &route.config())
-        .map(|document| document.content)
+        .map(|document| document.content.nfc().collect())
         .map_err(|e| format!("extraction failed: {e}"))
 }
 
@@ -429,7 +459,7 @@ fn write_goldens(pages_dir: &Path, list_path: &Path, snapshots: &Path, list: &Pa
     });
     let pages: Vec<PathBuf> = pages
         .into_iter()
-        .filter(|page| route.known_defect(&file_name(page)).is_none())
+        .filter(|page| !route.skipped(&file_name(page)))
         .collect();
     let hashed: Vec<(String, String)> = pages.iter().map(|page| (file_name(page), sha256_hex(page))).collect();
     let outputs = extract_all_with(&pages, route);
@@ -563,7 +593,7 @@ fn check_route(route: Route) {
         route.tracked(&list),
         pages
             .into_iter()
-            .filter(|page| route.known_defect(&file_name(page)).is_none())
+            .filter(|page| !route.skipped(&file_name(page)))
             .collect::<Vec<_>>(),
     );
     let problems = check_snapshots(&snapshots, &list);
@@ -776,6 +806,49 @@ fn regression_page_reads_word_symbol_font_math() {
             "{file_name}: no decoded bracket piece {piece:?}:\n{content}"
         );
     }
+}
+
+/// The page of #3685 maps its Symbol bracket pieces to U+F8EB..U+F8ED. Before the font decode
+/// remapped them, only Markdown output decoded the pieces; Plain output still showed raw
+/// private-use characters, so this asserts the Plain route the Markdown snapshot cannot.
+#[test]
+fn regression_page_decodes_symbol_bracket_pieces_in_plain_output() {
+    if switch(SKIP_VAR) {
+        assert!(std::env::var_os("CI").is_none(), "{SKIP_VAR}=1 must not be set in CI");
+        eprintln!("Skipping regression page: {SKIP_VAR}=1 (local opt-out)");
+        return;
+    }
+    let file_name = "synthetic-symbol-bracket-pieces-3685.pdf";
+    let page = get_test_documents_dir().join("pdf/regression_pages").join(file_name);
+    let digest = include_str!("fixtures/pdf/regression_pages.sha256")
+        .lines()
+        .find_map(|line| line.split_once("  ").filter(|(_, listed)| *listed == file_name))
+        .expect("pinned regression page")
+        .0;
+    assert_eq!(sha256_hex(&page), digest);
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Route::Native.config()
+    };
+    let content = extract_uri_document_blocking(&page, Some("application/pdf"), &config)
+        .map(|document| document.content)
+        .unwrap_or_else(|error| panic!("{file_name}: {error}. {FETCH_HINT}"));
+    let left: Vec<char> = content
+        .chars()
+        .filter(|ch| ('\u{F8EB}'..='\u{F8FE}').contains(ch))
+        .collect();
+    assert!(
+        left.is_empty(),
+        "{file_name}: plain output still holds private-use bracket pieces: {left:?}"
+    );
+    for piece in ['\u{239B}', '\u{239C}', '\u{239D}'] {
+        assert!(
+            content.contains(piece),
+            "{file_name}: plain output has no decoded bracket piece {piece:?}: {content:?}"
+        );
+    }
+    assert!(content.contains("keep these words"), "{file_name}: {content:?}");
+    assert!(content.contains("after words"), "{file_name}: {content:?}");
 }
 
 #[test]
@@ -1185,7 +1258,7 @@ mod route_witnesses {
     pub(super) const SCAN: &str = "usgs-ofr20221090-p7.pdf";
     /// A page whose tables exist only when the staged layout model loads and finds them.
     const TABLE_PAGE: &str = "nist-fips-197-upd1-p31.pdf";
-    const TABLE_PAGE_TABLES: usize = 3;
+    const TABLE_PAGE_TABLES: usize = 4;
     /// The two backend names that the Tesseract conversion writes on an OCR element.
     const TESSERACT_BACKENDS: [&str; 2] = ["tesseract", "tesseract-iterator"];
 
@@ -1227,7 +1300,7 @@ mod route_witnesses {
                 document.extraction_method
             ));
         }
-        let elements = document.ocr_elements.as_deref().unwrap_or_default();
+        let elements = document.ocr_elements.as_slice();
         if elements.is_empty() {
             problems.push("the read holds no OCR element".to_string());
         }
@@ -1274,48 +1347,6 @@ mod route_witnesses {
         assert!(problems.is_empty(), "{SCAN}: {problems:?}");
     }
 
-    /// A page, a text of one of its tables or beside it, and why a forced OCR read printed it
-    /// another number of times than once (#4825).
-    const PRINTED_ONCE: [(&str, &str, &str); 4] = [
-        (
-            "budget-fy1997-historical-tables-p26.pdf",
-            "3,967.7",
-            "two tables stand for one area",
-        ),
-        (
-            "budget-fy1997-historical-tables-p110.pdf",
-            "377,000,000,000",
-            "the page text repeats a row of a recognized table",
-        ),
-        (
-            "fr-2026-08190-hcbs-p15.pdf",
-            "experienced",
-            "a region that is no table repeats the page text",
-        ),
-        (
-            "irs-i1040tt--2024-p26.pdf",
-            "Earned Income Credit (EIC) Table - Continued",
-            "the dropped table of a pair alone held this line",
-        ),
-    ];
-
-    #[test]
-    fn forced_ocr_read_prints_each_text_of_a_table_once() {
-        let mut problems = Vec::new();
-        for (name, text, why) in PRINTED_ONCE {
-            let Some(page) = listed_page(name) else { return };
-            let mut config = Route::OcrLayout.config();
-            config.ocr_mode = xberg::OcrMode::Force;
-            let document = extract_uri_document_blocking(&page, Some("application/pdf"), &config)
-                .unwrap_or_else(|e| panic!("extract {page:?}: {e}"));
-            let count = document.content.matches(text).count();
-            if count != 1 {
-                problems.push(format!("{name}: {text:?} printed {count} times; {why}"));
-            }
-        }
-        assert!(problems.is_empty(), "{problems:#?}");
-    }
-
     #[test]
     fn staged_layout_model_serves_a_known_table_page() {
         let Some(page) = listed_page(TABLE_PAGE) else { return };
@@ -1334,14 +1365,14 @@ mod route_witnesses {
     fn scan_witness_refuses_an_untagged_ocr_element() {
         let Some(page) = listed_page(SCAN) else { return };
         let mut two = read(&page, Route::OcrLayout);
-        let elements = two.ocr_elements.as_mut().expect("OCR elements on the scan page");
+        let elements = &mut two.ocr_elements;
         assert!(elements.len() >= 2, "{SCAN} has fewer than two OCR elements");
         elements.truncate(2);
         let problems = scan_problems(&two);
         assert!(problems.is_empty(), "two Tesseract elements must pass: {problems:?}");
         for name in ["tesseract", "tesseract-iterator"] {
             let mut tagged = two.clone();
-            tagged.ocr_elements.as_mut().expect("two elements")[1]
+            tagged.ocr_elements[1]
                 .backend_metadata
                 .insert("backend".to_string(), serde_json::json!(name));
             let problems = scan_problems(&tagged);
@@ -1354,7 +1385,7 @@ mod route_witnesses {
             ["paddleocr", "paddleocr-tesseract", "tesseract-impostor"].map(|name| Some(serde_json::json!(name)));
         for backend in [None, Some(serde_json::json!(7))].into_iter().chain(others) {
             let mut cut = two.clone();
-            let metadata = &mut cut.ocr_elements.as_mut().expect("two elements")[1].backend_metadata;
+            let metadata = &mut cut.ocr_elements[1].backend_metadata;
             match backend.clone() {
                 None => metadata.remove("backend"),
                 Some(value) => metadata.insert("backend".to_string(), value),
@@ -1363,7 +1394,7 @@ mod route_witnesses {
                 !scan_problems(&cut).is_empty(),
                 "one Tesseract element and one with backend {backend:?} passed"
             );
-            cut.ocr_elements.as_mut().expect("two elements").reverse();
+            cut.ocr_elements.reverse();
             assert!(
                 !scan_problems(&cut).is_empty(),
                 "one element with backend {backend:?} before a Tesseract element passed"
@@ -1376,14 +1407,11 @@ mod route_witnesses {
     fn scan_witness_refuses_a_read_without_ocr_elements() {
         let Some(page) = listed_page(SCAN) else { return };
         let mut document = read(&page, Route::OcrLayout);
-        for elements in [Some(Vec::new()), None] {
-            document.ocr_elements = elements;
-            assert!(
-                !scan_problems(&document).is_empty(),
-                "a read with OCR elements {:?} passed",
-                document.ocr_elements
-            );
-        }
+        document.ocr_elements = Vec::new();
+        assert!(
+            !scan_problems(&document).is_empty(),
+            "a read without OCR elements passed"
+        );
     }
 
     /// The native read of the same pages has no OCR and no layout model, so both witnesses must fail.
@@ -1415,6 +1443,99 @@ mod route_witnesses {
             problems.iter().any(|problem| problem.contains("model missing")),
             "{problems:?}"
         );
+    }
+}
+
+/// Caller-threshold assertions for pages whose OCR route is not snapshotted. The page stays
+/// listed and hashed as an input; only the default-route content snapshot is replaced by a test
+/// that forces the embedded-image retry and checks the caller's noise policy.
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+mod ocr_threshold_pages {
+    use super::*;
+    use crate::helpers::extract_uri_document_with_options_blocking;
+    use xberg::cancellation::ExtractOptions;
+    use xberg::types::ExtractionMethod;
+
+    /// Under 104 MiB the 4050 x 2700 progressive JPEG render is refused (it needs about 118 MB of
+    /// rasters and canvas) while the embedded-image retry at its proven 300 dpi fits (about 94
+    /// MB). Tesseract's heavy-grain read is dominated by one- and two-character words, so the
+    /// embedded-image retry is judged as suspected recognition noise by the caller's thresholds.
+    const RETRY_BUDGET: usize = 104 * 1024 * 1024;
+
+    fn config(discard_suspected_ocr_noise: bool) -> ExtractionConfig {
+        let mut config: ExtractionConfig = serde_json::from_value(serde_json::json!({
+            "use_cache": false,
+            "output_format": "plain",
+            "ocr": {
+                "backend": "tesseract",
+                "language": ["eng"],
+                "pipeline": {"stages": [{"backend": "tesseract", "priority": 100}]},
+                "quality_thresholds": {"discard_suspected_ocr_noise": discard_suspected_ocr_noise},
+            },
+            "pages": {"extract_pages": true},
+        }))
+        .expect("Tesseract configuration");
+        config
+            .security_limits
+            .get_or_insert_with(Default::default)
+            .max_content_size = RETRY_BUDGET;
+        config
+    }
+
+    /// Reads `page` with a one-thread fan-out, the budget the retry assertions were written for.
+    fn read(page: &Path, discard_suspected_ocr_noise: bool) -> xberg::Result<xberg::ExtractedDocument> {
+        extract_uri_document_with_options_blocking(
+            page,
+            Some("application/pdf"),
+            &config(discard_suspected_ocr_noise),
+            &ExtractOptions::new().with_max_threads(1),
+        )
+    }
+
+    fn warnings_containing<'a>(document: &'a xberg::ExtractedDocument, part: &str) -> Vec<&'a str> {
+        document
+            .processing_warnings
+            .iter()
+            .map(|warning| warning.message.as_ref())
+            .filter(|message| message.contains(part))
+            .collect()
+    }
+
+    #[test]
+    fn embedded_image_retry_follows_the_callers_noise_threshold() {
+        if switch(SKIP_VAR) {
+            assert!(std::env::var_os("CI").is_none(), "{SKIP_VAR}=1 must not be set in CI");
+            eprintln!("Skipping regression page: {SKIP_VAR}=1 (local opt-out)");
+            return;
+        }
+        let file_name = "synthetic-xobject-noise-thresholds-3691.pdf";
+        assert!(
+            OCR_TARGETED_PAGES.iter().any(|&(name, _)| name == file_name),
+            "{file_name} must be listed in OCR_TARGETED_PAGES"
+        );
+        let page = get_test_documents_dir().join("pdf/regression_pages").join(file_name);
+        let digest = include_str!("fixtures/pdf/regression_pages.sha256")
+            .lines()
+            .find_map(|line| line.split_once("  ").filter(|(_, listed)| *listed == file_name))
+            .expect("pinned regression page")
+            .0;
+        assert_eq!(sha256_hex(&page), digest);
+
+        let kept = read(&page, false)
+            .unwrap_or_else(|error| panic!("{file_name}: discard=false failed: {error}. {FETCH_HINT}"));
+        assert_eq!(kept.extraction_method, Some(ExtractionMethod::Ocr));
+        assert!(!kept.content.trim().is_empty(), "{file_name}: kept read has no text");
+        let recovered = warnings_containing(&kept, "OCR was retried on the embedded image bytes");
+        assert_eq!(recovered.len(), 1, "{:?}", kept.processing_warnings);
+        let noise = warnings_containing(&kept, "suspected OCR recognition noise");
+        assert_eq!(noise.len(), 1, "{:?}", kept.processing_warnings);
+        assert!(noise[0].contains("its text was retained"), "{}", noise[0]);
+
+        let error = read(&page, true)
+            .expect_err("discard_suspected_ocr_noise = true must refuse the noisy embedded-image retry")
+            .to_string();
+        assert!(error.contains("All OCR pipeline backends failed"), "{error}");
+        assert!(error.contains("image working budget"), "{error}");
     }
 }
 

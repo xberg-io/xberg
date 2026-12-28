@@ -2,9 +2,7 @@ use crate::cancellation::check_cancelled;
 use crate::core::config::{ExtractionConfig, OcrConfig, OutputFormat, VlmFallbackPolicy};
 use crate::extractors::security::SecurityLimits;
 use crate::plugins::OcrBackend;
-use crate::types::{
-    ExtractedImage, ImageDpiConfig, ImagePreprocessingConfig, OcrElementConfig, OcrElementLevel, TesseractConfig,
-};
+use crate::types::{ExtractedImage, ImageDpiConfig, ImagePreprocessingConfig, TesseractConfig};
 use std::cell::RefCell;
 use std::future::Future;
 use xberg_tesseract::TessPageSegMode;
@@ -30,6 +28,8 @@ pub(crate) struct Published {
     /// The resolution that the placement of each picture gives it, by `image_index`. A picture with
     /// no entry has no known placement.
     pub(crate) dpis: std::collections::HashMap<u32, f64>,
+    /// The words of the text layer under each picture, by `image_index`.
+    pub(crate) layer_words: std::collections::HashMap<u32, super::layer_words::LayerWords>,
 }
 
 const MAX_NATIVE_TEXT_BYTES: usize = 64 * 1024;
@@ -171,7 +171,10 @@ pub(crate) fn eligible(config: &ExtractionConfig) -> bool {
         return false;
     }
     config.redaction.is_none()
-        && config.output_format == OutputFormat::Plain
+        && matches!(
+            config.output_format,
+            OutputFormat::Plain | OutputFormat::Markdown | OutputFormat::Html | OutputFormat::Djot
+        )
         && !config.requests_scanned_pages()
         && !config.ocr_mode.forces_all()
         && config.requested_ocr_pages().is_none()
@@ -189,25 +192,24 @@ pub(crate) fn eligible(config: &ExtractionConfig) -> bool {
                 && pdf.hierarchy.is_none()
                 && !pdf.has_nonzero_raw_margins()
         })
-        && config.ocr.as_ref().is_some_and(eligible_tesseract)
+        && config
+            .ocr
+            .as_ref()
+            .is_some_and(|ocr| eligible_tesseract(config.plugins(), ocr))
 }
 
-fn eligible_tesseract(ocr: &OcrConfig) -> bool {
-    ocr.backend == "tesseract"
-        && ocr.effective_tesseract_language() == ["eng"]
+fn eligible_tesseract(plugins: &crate::plugins::set::PluginSet, ocr: &OcrConfig) -> bool {
+    crate::plugins::registry::uses_stock_tesseract_profile(plugins, &ocr.backend)
+        && ocr.tesseract_languages() == ["eng"]
         && ocr.element_config.is_none()
         && certified_psm(ocr.tesseract_config.as_ref()).is_some()
-        && ocr
-            .tesseract_config
-            .as_ref()
-            .is_none_or(|config| config.preprocessing.is_none())
+        && ocr.preprocessing.is_none()
         && !ocr.has_tuning_backend_options()
         && ocr.pipeline.is_none()
         && ocr.quality_thresholds.is_none()
         && ocr.tessdata_bytes.is_none()
         && ocr.tessdata_path.is_none()
         && ocr.output_format.is_none()
-        && ocr.auto_rotate != Some(true)
         && !ocr.numeric_repair
         && ocr.vlm_fallback == VlmFallbackPolicy::Disabled
 }
@@ -222,7 +224,7 @@ fn certified_psm(config: Option<&TesseractConfig>) -> Option<i32> {
 
 /// The config's backend, resolved once, when it is the built-in Tesseract backend.
 pub(crate) fn stock_backend(config: &ExtractionConfig) -> Option<super::ResolvedOcrBackend> {
-    let backend = super::resolve_ocr_backend(config.ocr.as_ref()?);
+    let backend = super::resolve_ocr_backend(config.plugins(), config.ocr.as_ref()?);
     backend.is_builtin_tesseract().then_some(backend)
 }
 
@@ -232,15 +234,17 @@ pub(crate) async fn process(
     backend: super::ResolvedOcrBackend,
     config: &ExtractionConfig,
     native: &str,
+    word_boxes: &mut super::WordBoxes,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> crate::Result<(ExtractedImage, Option<String>)> {
-    check_cancelled(config.cancel_token.as_ref())?;
+    check_cancelled(config.runtime.cancel_token.as_ref())?;
     let ocr = config.ocr.as_ref().expect("eligible explicit OCR configuration");
     let mut images = [image];
     let task =
         super::build_pending_ocr_tasks(&images, &std::collections::HashMap::new(), ocr, config, &backend).pop_front();
     let Some(super::PendingOcrTask {
         indices: index,
+        page,
         data: bytes,
         config: mut primary_config,
         second_read: _,
@@ -251,32 +255,66 @@ pub(crate) async fn process(
         return Ok((image, None));
     };
     let backend = backend.backend()?;
-    primary_config.element_config = Some(OcrElementConfig {
-        include_elements: true,
-        min_level: OcrElementLevel::Word,
-        ..Default::default()
-    });
+    super::backgrounds::ask_for_words(&mut primary_config);
     let limits = primary_config.security_limits.clone().unwrap_or_default();
-    let bytes = crate::extraction::image_decode::flatten_alpha_for_ocr(&bytes, &limits);
-    let primary = backend.process_image(&bytes, &primary_config).await;
-    check_cancelled(config.cancel_token.as_ref())?;
+    let reads = super::backgrounds::PictureReads::new(&bytes, &limits);
+    let read = |bytes: bytes::Bytes| {
+        let (backend, primary_config) = (backend.as_ref(), &primary_config);
+        async move { backend.process_image(&bytes, primary_config).await }
+    };
+    let mut primary = reads.first(page, read).await;
+    check_cancelled(config.runtime.cancel_token.as_ref())?;
     let addition = if let Ok(primary) = &primary {
         Box::pin(retry(
             &placement,
             backend.as_ref(),
-            primary_config,
+            primary_config.clone(),
             primary,
             native,
             config,
+            warnings,
         ))
         .await?
     } else {
         crate::core::extractor::cacheability::invalidate_current();
         None
     };
-    super::apply_ocr_result(&mut images, &index, primary, ocr, warnings);
+    reads.add_others(&mut primary, read).await;
+    super::apply_ocr_result(&mut images, &index, primary, ocr, word_boxes, warnings);
     let [image] = images;
     Ok((image, addition))
+}
+
+/// Recover the proven missing prose line against an OCR result the caller already read for the
+/// placed picture (the structured-output path keeps its placed-DPI, second-read and row-assembly
+/// work), returning the rewritten picture text when the retry proves a new line.
+pub(crate) async fn recover_addition(
+    primary: &crate::types::ExtractedDocument,
+    placement: &Placement,
+    backend: &super::ResolvedOcrBackend,
+    config: &ExtractionConfig,
+    native: &str,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
+) -> crate::Result<Option<String>> {
+    check_cancelled(config.runtime.cancel_token.as_ref())?;
+    let ocr = config.ocr.as_ref().expect("eligible explicit OCR configuration");
+    let mut retry_config = ocr.clone();
+    if let Some(limits) = config.security_limits.clone() {
+        retry_config.security_limits = Some(limits);
+    }
+    retry_config.inherit_output_format(&config.output_format);
+    retry_config.element_config = Some(super::word_elements());
+    let backend = backend.backend()?;
+    retry(
+        placement,
+        backend.as_ref(),
+        retry_config,
+        primary,
+        native,
+        config,
+        warnings,
+    )
+    .await
 }
 
 async fn retry(
@@ -286,23 +324,31 @@ async fn retry(
     primary: &crate::types::ExtractedDocument,
     native: &str,
     extraction: &ExtractionConfig,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> crate::Result<Option<String>> {
     let Some(psm) = certified_psm(config.tesseract_config.as_ref()) else {
         return Ok(None);
     };
-    if !occurrences::has_primary(primary, placement.dimensions, psm) {
+    // The line is placed from the unturned picture, which a turned read no longer matches. ~keep
+    let turned = primary
+        .metadata
+        .additional
+        .get(crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY)
+        .and_then(serde_json::Value::as_bool)
+        == Some(true);
+    if turned || !occurrences::has_primary(primary, placement.dimensions, psm) {
         return Ok(None);
     }
+    config.auto_rotate = Some(false);
     config.backend_options = Some(serde_json::json!({"source_dpi": placement.dpi, "use_cache": false}));
+    config.call_context = Default::default();
     // The panel's faint line survives at a size Tesseract can lay out only with a local
     // threshold: at the 300 DPI default the exact words read at 0.839 line confidence, and
     // with no binarization the grey ink reads as "Relsy" at 0.758. Contrast enhancement
     // (background normalization and sharpening) plus Otsu at the recovery density reads the
     // line exactly at 0.938. ~keep
-    config
-        .tesseract_config
-        .get_or_insert_with(TesseractConfig::default)
-        .preprocessing = Some(ImagePreprocessingConfig {
+    config.tesseract_config.get_or_insert_with(TesseractConfig::default);
+    config.preprocessing = Some(ImagePreprocessingConfig {
         target_dpi: RECOVERY_DPI,
         deskew: false,
         contrast_enhance: true,
@@ -311,12 +357,16 @@ async fn retry(
     let limits = config.security_limits.clone().unwrap_or_default();
     let bytes = crate::extraction::image_decode::flatten_alpha_for_ocr(&placement.bytes, &limits);
     let result = backend.process_image(&bytes, &config).await;
-    check_cancelled(extraction.cancel_token.as_ref())?;
+    check_cancelled(extraction.runtime.cancel_token.as_ref())?;
     match result {
         Ok(result) => Ok(occurrences::insert(primary, &result, placement, native, psm)),
-        Err(error) => {
+        Err(crate::XbergError::Cancelled) => {
             crate::core::extractor::cacheability::invalidate_current();
+            Ok(None)
+        }
+        Err(error) => {
             tracing::debug!(%error, "optional embedded image line OCR failed");
+            crate::extractors::image::optional_read_failed(warnings, "embedded line", &error);
             Ok(None)
         }
     }
@@ -363,7 +413,7 @@ mod tests {
                 scaled: (2, 2),
                 dpi: 72.0,
             }),
-            dpis: std::collections::HashMap::new(),
+            ..Default::default()
         }
     }
 
@@ -412,9 +462,38 @@ mod tests {
     }
 
     #[test]
+    fn addition_path_output_formats_are_eligible_for_pdf_gap() {
+        for output_format in [
+            OutputFormat::Plain,
+            OutputFormat::Markdown,
+            OutputFormat::Html,
+            OutputFormat::Djot,
+        ] {
+            let config = ExtractionConfig {
+                output_format: output_format.clone(),
+                ocr: Some(OcrConfig::default()),
+                ..Default::default()
+            };
+            assert!(eligible(&config), "{output_format:?} must run the faint-line recovery");
+        }
+        for output_format in [
+            OutputFormat::Json,
+            OutputFormat::DocTags,
+            OutputFormat::Custom("renderer".to_string()),
+        ] {
+            let config = ExtractionConfig {
+                output_format: output_format.clone(),
+                ocr: Some(OcrConfig::default()),
+                ..Default::default()
+            };
+            assert!(!eligible(&config), "{output_format:?} has no addition path");
+        }
+    }
+
+    #[test]
     fn omitted_and_explicit_zero_margins_are_eligible_for_pdf_gap() {
         let mut config = ExtractionConfig {
-            output_format: OutputFormat::Plain,
+            output_format: crate::core::config::OutputFormat::Plain,
             ocr: Some(OcrConfig::default()),
             ..Default::default()
         };
@@ -441,13 +520,13 @@ mod tests {
     fn forced_page_and_document_ocr_are_ineligible() {
         let mut config = ExtractionConfig {
             use_cache: false,
-            output_format: OutputFormat::Plain,
+            output_format: crate::core::config::OutputFormat::Plain,
             ocr: Some(OcrConfig {
                 tesseract_config: Some(crate::types::TesseractConfig {
                     psm: Some(6),
-                    use_cache: false,
                     ..Default::default()
                 }),
+                backend_options: Some(serde_json::json!({ "use_cache": false })),
                 ..Default::default()
             }),
             ..Default::default()
@@ -462,7 +541,7 @@ mod tests {
 
     use crate::extraction::image_ocr::test_support::{PixelsBackend, SHAPED_PIXELS_FLATTENED, shaped_png};
     use crate::types::{
-        ExtractedDocument, FormatMetadata, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrMetadata,
+        ExtractedDocument, FormatMetadata, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel, OcrMetadata,
     };
 
     fn flattened_pixels() -> Vec<u8> {
@@ -497,12 +576,12 @@ mod tests {
     fn two_line_primary() -> ExtractedDocument {
         let mut doc = ExtractedDocument {
             content: "a\nb\n".to_string(),
-            ocr_elements: Some(vec![
+            ocr_elements: vec![
                 tesseract_element("a", OcrElementLevel::Line, rectangle(0, 0, 10, 2)),
                 tesseract_element("a", OcrElementLevel::Word, rectangle(0, 0, 4, 2)),
                 tesseract_element("b", OcrElementLevel::Line, rectangle(0, 5, 10, 2)),
                 tesseract_element("b", OcrElementLevel::Word, rectangle(0, 5, 4, 2)),
-            ]),
+            ],
             ..Default::default()
         };
         doc.metadata.format = Some(FormatMetadata::Ocr(OcrMetadata {
@@ -533,6 +612,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_auto_rotate_request_keeps_the_faint_line_recovery() {
+        let config = ExtractionConfig {
+            ocr: Some(OcrConfig {
+                auto_rotate: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(eligible(&config));
+    }
+
+    #[tokio::test]
+    async fn a_turned_primary_read_is_not_read_again() {
+        let backend = PixelsBackend::default();
+        let mut primary = two_line_primary();
+        primary.metadata.additional.insert(
+            crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY.into(),
+            true.into(),
+        );
+
+        let addition = retry(
+            &shaped_placement(),
+            &backend,
+            OcrConfig::default(),
+            &primary,
+            "",
+            &ExtractionConfig::default(),
+            &mut Vec::new(),
+        )
+        .await
+        .expect("a turned read is skipped");
+
+        assert_eq!(addition, None);
+        assert!(backend.seen.lock().unwrap().is_empty());
+    }
+
     /// The primary gap-recovery read hands the backend the transparent image composited onto a
     /// background, not the raw RGBA a backend reads without its alpha.
     #[tokio::test]
@@ -553,9 +669,17 @@ mod tests {
             ..Default::default()
         };
 
-        let (image, _) = process(image, shaped_placement(), resolved, &config, "", &mut Vec::new())
-            .await
-            .expect("primary read");
+        let (image, _) = process(
+            image,
+            shaped_placement(),
+            resolved,
+            &config,
+            "",
+            &mut Default::default(),
+            &mut Vec::new(),
+        )
+        .await
+        .expect("primary read");
 
         assert_eq!(*backend.seen.lock().unwrap(), [flattened_pixels()]);
         assert_eq!(image.ocr_result.expect("ocr result").content, SHAPED_PIXELS_FLATTENED);
@@ -579,10 +703,73 @@ mod tests {
             &primary,
             "",
             &ExtractionConfig::default(),
+            &mut Vec::new(),
         )
         .await
         .expect("retry read");
 
         assert_eq!(*backend.seen.lock().unwrap(), [flattened_pixels()]);
+    }
+
+    struct FailingLineBackend;
+
+    impl crate::plugins::Plugin for FailingLineBackend {
+        fn name(&self) -> &str {
+            "failing-line-test-backend"
+        }
+
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OcrBackend for FailingLineBackend {
+        async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            Err(crate::XbergError::Ocr {
+                message: "line read failed".to_string(),
+                source: None,
+            })
+        }
+
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+
+        fn backend_type(&self) -> crate::plugins::OcrBackendType {
+            crate::plugins::OcrBackendType::Custom
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_optional_retry_of_an_embedded_line_is_warned_about() {
+        let mut warnings = Vec::new();
+
+        let addition = retry(
+            &shaped_placement(),
+            &FailingLineBackend,
+            OcrConfig::default(),
+            &two_line_primary(),
+            "",
+            &ExtractionConfig::default(),
+            &mut warnings,
+        )
+        .await
+        .expect("a failed line read keeps the first read");
+
+        assert_eq!(addition, None);
+        let messages: Vec<&str> = warnings.iter().map(|warning| warning.message.as_ref()).collect();
+        assert_eq!(
+            messages,
+            ["Optional OCR retry (embedded line) failed (ocr); kept the first read."]
+        );
     }
 }

@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Whole-document word check of every test document. Standard library; `run` also needs pdftotext of poppler and the
-charset-normalizer package (scripts/ci/corpus-baseline/python-requirements.txt).
+"""Whole-document word check of every test document. Standard library; `run` also needs pdftotext of poppler, Tesseract
+and the charset-normalizer package (scripts/ci/corpus-baseline/python-requirements.txt).
 
   corpus-baseline.py run --exe E --root TD --out DIR [--reference DIR [--require-reference]] [--shard I/N] [--only F]
                          [--ledger F] [--jobs N] [--timeout S] [--retry-timeout S] [--retry-budget S] [--time-limit S]
+                         [--readings DIR] [--scan-limit S] [--ocr-language L]
+  corpus-baseline.py readings --root TD --out DIR [--only F] [--jobs N] [--ocr-language L]
   corpus-baseline.py merge --out DIR --commit SHA PART...
+  corpus-baseline.py since --reference DIR --out DIR --commit SHA PART...
   corpus-baseline.py report --repo O/N --commit SHA --run-url URL [--limit N] [--pause S] [--expect N]
                             [--build-outcome O] [--read-outcome O] [--test-outcome O] DIR...
 
@@ -45,12 +48,27 @@ close of an issue. A lost word counts only where an independent reading of the d
 of it than the document now has, and the document does not hold it in the other reading of a hyphen. A document that
 has no such reading counts all its lost words when no build read it through OCR, and none when one did: `run` prints
 `UNCONFIRMED` for it and neither fails nor files.
+
+Three newer rules see what a count of words does not. Tesseract alone is the reading of an image or a PDF that OCR read
+and that has no other reading. A number is compared as it is printed, with its sign and its separators (`numbers/`). A
+document that prints much of its text twice fails (`REPEATED`), and so does one that grew as much and has no reading
+(`GREW`). A reference from before these rules has no lists for
+them: `run` then grades the words as before and prints `NOTGRADED`. `since` adds the lists of a red run to such a
+reference, so the rules grade from the next run on, and no difference from before them becomes an issue.
+
+Tesseract is slow, so `run` keeps each reading that it made in `readings/` of `--out`, one file for each scan, saved
+after each page. `--readings` names such a folder of an earlier run: `run` copies the readings of its documents at its
+start, takes a complete one as it is and goes on with one that stops in the middle. `--scan-limit` (default none) is the time for all scans of the run: at the
+limit the run keeps every other finding. A scan that changed and that nothing confirms, because the time ended or a page
+failed, fails with `UNREAD-SCAN`, so the lists of the run never become the reference. `readings` reads every scan that
+has no other reading.
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
+import bisect
 import codecs
 import concurrent.futures as cf
 import fnmatch
@@ -59,6 +77,7 @@ import hashlib
 import html
 import importlib.util
 import json
+import lzma
 import os
 import re
 import shutil
@@ -75,7 +94,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import unquote
 from xml.parsers import expat
 
@@ -116,7 +135,8 @@ NO_MIME = "-"
 MANIFEST_WIDTHS = (6, 7)
 # The findings that fail a whole run, named by the first word of their line. ~keep
 RUN_KINDS = ("UNREAD", "EMPTY", "THIN", "SHRUNK", "MISSING", "INCOMPLETE", "FORMAT")
-# The lost words that a row of findings.json lists for one document. ~keep
+# The lost words that a row of findings.json, and so the issue, prints for one document. The counts that mean each
+# word is back (`back_at`) have no such limit: `fitted` alone decides which of them an issue can store. ~keep
 WORDS_PER_ROW = 50
 
 # The floor, in percent, for the documents that read ok and hold a word, when there is no reference to compare with
@@ -167,10 +187,47 @@ def other_readings(text: str) -> Counter[str]:
     return found
 
 
+# A number as it is printed: its sign and its digits with their separators. A dash or a plus is a sign when no letter,
+# digit, dash, plus or closing bracket stands before it, so a range, a code and a date have none. One space may follow the
+# sign, except at the start of a line, where the dash is a bullet. ~keep
+SIGN = "-+\u2212\u2013"
+NUMBER = re.compile(
+    rf"(?<![\w.,])(?P<sign>(?<![-+\u2010-\u2015\u2212)\]])[{SIGN}]"
+    rf"|(?<=[^\w\s)\]}}.,\-\u2010-\u2015\u2212][ ])[{SIGN}][ ]|(?<=[(\[=:;<>])[{SIGN}][ ])?"
+    r"[$\u20ac\u00a3\u00a5]?(?P<body>\d+(?:[.,'\u2019]\d+)*)(?!\w)"
+)
+# Stands before a number that has no sign and no separator, because the bare digits are a word already. ~keep
+UNSIGNED = "unsigned "
+# Stands before a number that is listed a second time, because a dash or a plus stands before it and is no sign, as in
+# `8.5-1.5` and `4c - 1`. A build that puts the missing space back prints that sign (`missing_numbers`). ~keep
+OPEN = "open "
+OPEN_SIGN = re.compile(r"[-+\u2010-\u2015\u2212]\s{0,2}[$\u20ac\u00a3\u00a5]?\Z")
+PRINTED_NUMBER = re.compile(rf"(?:[-+]|{UNSIGNED})?\d+(?:[.,']\d+)*")
+DIGITS = re.compile(r"\d+")
+
+
+def numbers_of(text: str) -> Counter[str]:
+    """The numbers of a text as they are printed, which `words_of` cannot tell apart. No word is one."""
+    found: Counter[str] = Counter()
+    text = unicodedata.normalize("NFC", text)
+    for m in NUMBER.finditer(text):
+        sign = "" if not m["sign"] else "+" if "+" in m["sign"] else "-"
+        token = sign + m["body"].replace("\u2019", "'")
+        found[UNSIGNED + token if token.isdigit() else token] += 1
+        if not sign and OPEN_SIGN.search(text, max(0, m.start("body") - 4), m.start("body")):
+            found[OPEN + token] += 1
+    return found
+
+
+def is_number(token: str) -> bool:
+    return token.isdigit() or PRINTED_NUMBER.fullmatch(token) is not None
+
+
 # The independent reading of a document, in this order: the ground-truth file of the document (`ground_truth_of`), the
 # text layer of a PDF that holds at least this many words, the source text of a text format (for a notebook, its cell
-# sources and the text form of each output that the extractor prints), the text of the XHTML members of an epub. No
-# earlier build is ever the reading. ~keep
+# sources and the text form of each output that the extractor prints), the text of the XHTML members of an epub. An
+# image or a PDF that OCR read and that has none of these is read by Tesseract alone (`Readings`). No earlier build is
+# ever the reading. ~keep
 GROUND_TRUTH = "ground_truth"
 MIN_LAYER_WORDS = 10
 LAYER_TIMEOUT = 120
@@ -184,6 +241,58 @@ WORDS_HEADER = "# words: NFC, \\w+, no case folding; noise 1 = stable core"
 FORMAT_LINE = re.compile(r"# words-format (\d+)")
 # The other readings of a hyphen (`other_readings`) of each document, beside its word list, in the same form. ~keep
 OTHER_DIR = "other"
+# The numbers (`numbers_of`) of each document, in the same form. A reference names the rules that its lists serve in a
+# `# grading N` line: from 2 on it serves the numbers, the scans that only Tesseract reads and the repeats. Lists from
+# before the line serve none of them. ~keep
+NUMBERS_DIR = "numbers"
+GRADING = 2
+GRADING_LINE = re.compile(r"# grading (\d+)")
+# The folder of a reference that holds the lists of a later run, for the rules that the reference does not serve. ~keep
+SINCE_DIR = "since"
+# A word that Tesseract reads is a witness from this confidence on, on a page where at least half of the words reach it.
+# Over the public scans, a lower floor let misread words count. ~keep
+TESSERACT = "tesseract"
+SURE = 90
+SCAN_TIMEOUT = 300
+COUNT_TIMEOUT = 30
+# A stored reading of a scan. It serves only the file with the same bytes. Raise SCAN_RULES when a page gives another
+# text than before: the resolution, the page mode, `SURE` or the rule for a page that is mostly guessed. ~keep
+READINGS_DIR = "readings"
+READING_SCHEMA = 1
+SCAN_RULES = 1
+# A page that fails in this many runs has no text until the version of Tesseract changes. Else one page that always
+# times out uses up the limit of every run. A run makes one try, so one overloaded runner does not settle a page. ~keep
+PAGE_TRIES = 2
+OCR_LANGUAGE = "eng"
+# `readings` runs before any extraction, so it knows a scan by its extension: each one that `run` can take for a scan,
+# also those that Tesseract cannot open. The reading then says so. ~keep
+SCAN_EXT = frozenset(
+    "pdf png jpg jpeg jpe tif tiff bmp gif webp jp2 jpg2 jpx jpm j2k j2c jpc mj2 "
+    "jb2 jbig2 pnm pbm pgm ppm heic heics heif heifs hif avif avcs".split()
+)
+# A Word, PowerPoint or OpenDocument file with pictures: OCR reads the pictures, and `ocr_used` can be false. ~keep
+OFFICE = "office"
+OFFICE_EXT = frozenset("docx docm dotx dotm pptx pptm ppsx ppsm potx potm odt ott odp otp".split())
+OFFICE_PICTURE = re.compile(r"(?:(?:word|ppt)/media/|Pictures/)[^/]+\.(?:png|jpe?g|tiff?|bmp|gif|webp)", re.IGNORECASE)
+OFFICE_TEXT = re.compile(r"(?:(?:word|ppt)/.+|(?:.+?/)?content|styles)\.xml", re.IGNORECASE)
+# the elements that end a word, however its runs are split ~keep
+OFFICE_BREAKS = frozenset({"p", "h", "tab", "ptab", "br", "cr", "line-break"})
+# Stands for a comment mark, which the config can turn off. XML cannot hold this character. ~keep
+OFFICE_COMMENT = "\0"
+OFFICE_SIGNS = {"noBreakHyphen": "-", "commentReference": OFFICE_COMMENT}
+# Text inside a note or an annotation is read apart, never as part of the word it sits in or next to. ~keep
+OFFICE_NOTES = frozenset({"note", "annotation"})
+# MathML atoms are separate formula words. ~keep
+OFFICE_FORMULA_ATOMS = frozenset({"mi", "mn", "mo", "mtext", "ms", "mspace"})
+OFFICE_LIMIT = 256 * 2**20  # bytes, unpacked: of all text parts, and of one picture
+# What the zipfile module raises for a file that it cannot read; RuntimeError holds NotImplementedError, and a damaged
+# name of a member is a UnicodeError. ~keep
+ZIP_ERRORS = (OSError, zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, RuntimeError, UnicodeError)
+# The extra copies in a document, as a share of its text, above which it prints its text twice. Between two builds of the
+# public corpus the true repeats are above 0.34, and every other document is under 0.25. ~keep
+REPEAT_LIMIT = 0.3
+# A shorter text is not graded for growth: there, one to three more words can be over the limit. ~keep
+MIN_GROWN_WORDS = 10
 FINDINGS = "findings.json"
 # The reference and the run read the content at one output format: the config file names it, and the manifest of a
 # reference records it. Without it the default of the extractor moves the comparison. ~keep
@@ -192,6 +301,7 @@ NO_READING = "none"
 PDFTOTEXT_HELP = (
     "pdftotext is missing. Install poppler: sudo apt-get install poppler-utils (macOS: brew install poppler)"
 )
+TESSERACT_HELP = "tesseract is missing. Install it: sudo apt-get install tesseract-ocr (macOS: brew install tesseract)"
 DETECTOR_HELP = (
     "charset-normalizer is missing. Install it: pip install -r scripts/ci/corpus-baseline/python-requirements.txt"
 )
@@ -434,6 +544,417 @@ def layer_text(pdf: Path) -> str:
     return done.stdout.decode("utf-8", "replace") if done.returncode == 0 else ""
 
 
+def scan_page(image: Path, language: str = OCR_LANGUAGE) -> str | None:
+    """The words of one page that Tesseract is sure of, line by line; no text when it mostly guesses, none when it fails.
+
+    A dot stands for a word that it is not sure of, so the words round it do not join. A sign can be a word of its own
+    (`-` and `5.40`), so a word with no letter and no digit stays in its line for `numbers_of`, and is not counted here.
+    The output is asked for with a variable, because the `tsv` config file is not in the pinned data folder and
+    Tesseract then prints plain text.
+    """
+    try:
+        done = subprocess.run(
+            ["tesseract", str(image), "-", "-l", language, "--psm", "1", "-c", "tessedit_create_tsv=1"],
+            capture_output=True,
+            check=False,
+            timeout=SCAN_TIMEOUT,
+            env=dict(os.environ, OMP_THREAD_LIMIT="1"),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode:
+        return None
+    lines: dict[tuple[str, ...], list[str]] = {}
+    sure = every = 0
+    for row in done.stdout.decode("utf-8", "replace").split("\n"):
+        cells = row.split("\t")
+        if len(cells) == 12 and cells[0] == "5" and cells[11].strip():  # level 5 is a word
+            held = float(cells[10]) >= SURE
+            if words_of(cells[11]):
+                sure, every = sure + held, every + 1
+            lines.setdefault(tuple(cells[1:5]), []).append(cells[11] if held else ".")
+    return "\n".join(" ".join(line) for line in lines.values()) if sure * 2 >= every else ""
+
+
+def is_office(path: Path) -> bool:
+    return path.suffix.lower().removeprefix(".") in OFFICE_EXT
+
+
+def office_pictures(path: Path) -> list[str]:
+    """The pictures of a Word, PowerPoint or OpenDocument file that Tesseract can read, sorted by name.
+
+    A file has none here when it embeds another document or when its media folder holds any other file: the product
+    can read text from those (it reads an EMF without OCR) and no reading holds it, so each lost word of the file counts.
+    """
+    if not is_office(path):
+        return []
+    try:
+        with zipfile.ZipFile(path) as book:
+            names = sorted(set(book.namelist()))
+    except ZIP_ERRORS:
+        return []
+    if any("/embeddings/" in f"/{name.lower()}" for name in names):
+        return []
+    odf = path.suffix.lower().removeprefix(".") in {"odt", "ott", "odp", "otp"}
+    if odf:
+        media = [name for name in names if name.lower().startswith("pictures/") and not name.endswith("/")]
+    else:
+        media = [name for name in names if "/media/" in f"/{name.lower()}" and not name.endswith("/")]
+    return media if all(OFFICE_PICTURE.fullmatch(name) for name in media) else []
+
+
+def read_picture(path: Path, number: int, language: str) -> str | None:
+    """What Tesseract reads on one picture of an Office file; none when the file or the tool fails."""
+    name = office_pictures(path)[number - 1]
+    with tempfile.TemporaryDirectory(prefix="corpus-picture-") as folder:
+        image = Path(folder) / f"picture-{number}{Path(name).suffix.lower()}"
+        try:
+            with zipfile.ZipFile(path) as book:
+                if book.getinfo(name).file_size > OFFICE_LIMIT:
+                    return None
+                image.write_bytes(book.read(name))
+        except ZIP_ERRORS:
+            return None
+        return scan_page(image, language)
+
+
+def xml_part(raw: bytes) -> bytes | str:
+    """An XML part for expat, which knows no encoding with more than one byte for a letter except UTF-8 and UTF-16.
+
+    A part that names its encoding is decoded here, and expat then ignores the name. An encoding that Python does not
+    know, and bytes that are not in the named one, are an error: a guess could lose a word, and its loss with it.
+    """
+    named = xml_encoding(raw[:DECLARATION_BYTES].decode("latin-1"))
+    return raw.decode(named) if named else raw
+
+
+def office_symbol(attrs: dict[str, str]) -> str:
+    """The character a `w:sym` element names in its `w:char` attribute, or U+FFFD, as the product prints it."""
+    raw = next((value for key, value in attrs.items() if key.rpartition(":")[2] == "char"), None)
+    if raw is None:
+        return "\ufffd"
+    digits = raw.strip().removeprefix("0x").removeprefix("0X")
+    try:
+        code = int(digits, 16)
+    except ValueError:
+        return "\ufffd"
+    if not 0 <= code <= 0x10FFFF or 0xD800 <= code <= 0xDFFF:
+        return "\ufffd"
+    return chr(code)
+
+
+def office_words(path: Path) -> Counter[str] | None:
+    """The words of every XML part of a Word, PowerPoint or OpenDocument file and of the text describing a picture.
+
+    Three readings, one for each way in which the product prints a word, and the largest count of each word. Two join
+    the runs of a word, which a change of format splits: `joined` is the body, where a page break does not end a word,
+    and `bare` is a text box, where a page break does and no hyphen, symbol or comment mark is printed. `apart` ends a
+    word at every element, as in a formula. The body counts in two forms, because a config can turn comments off: a
+    comment mark ends a word, or it is not there. A fourth, `noted`, holds the notes and comments of an OpenDocument
+    file, apart from the word they sit in. They hold more than the document shows (deleted text, a second form of a text
+    box), so they can only confirm a loss.
+    None when a part cannot be read, because the words of that part would look like words of a picture.
+    """
+    joined: list[str] = []
+    bare: list[str] = []
+    apart: list[str] = []
+    noted: list[str] = []
+    note_depth = 0
+
+    def start(name: str, attrs: dict[str, str]) -> None:
+        nonlocal note_depth
+        local = name.rpartition(":")[2]
+        apart.append(" ")
+        if local in OFFICE_NOTES:
+            if note_depth == 0:
+                noted.append("\n")
+            note_depth += 1
+            return
+        if note_depth and local == "note-body":
+            return
+        ends = local in OFFICE_BREAKS or local in OFFICE_FORMULA_ATOMS
+        page = any(key.rpartition(":")[2] == "type" and value == "page" for key, value in attrs.items())
+        body = noted if note_depth else joined
+        body.append("\n" if ends and not page else OFFICE_SIGNS.get(local, ""))
+        if not note_depth:
+            bare.append("\n" if ends else "")
+        if local == "sym":
+            body.append(office_symbol(attrs))
+        targets = (noted,) if note_depth else (joined, bare)
+        if local == "s":
+            count = next((value for key, value in attrs.items() if key.rpartition(":")[2] == "c"), "1")
+            spaces = " " * min(int(count), 1024) if count.isdigit() and int(count) > 0 else " "
+            for reading in (*targets, apart):
+                reading.append(spaces)
+        for reading in targets:
+            reading.extend(f"\n{attrs[key]}\n" for key in ("descr", "title") if key in attrs)
+
+    def end(name: str) -> None:
+        nonlocal note_depth
+        local = name.rpartition(":")[2]
+        apart.append(" ")
+        if local in OFFICE_NOTES:
+            note_depth -= 1
+            if note_depth == 0:
+                noted.append("\n")
+            return
+        if note_depth and local == "note-body":
+            return
+        if local in ("p", "h") or local in OFFICE_FORMULA_ATOMS:
+            for reading in (noted,) if note_depth else (joined, bare):
+                reading.append("\n")
+
+    def characters(text: str) -> None:
+        for reading in (noted, apart) if note_depth else (joined, bare, apart):
+            reading.append(text)
+
+    try:
+        with zipfile.ZipFile(path) as book:
+            texts = [part for part in book.infolist() if OFFICE_TEXT.fullmatch(part.filename)]
+            if sum(part.file_size for part in texts) > OFFICE_LIMIT:
+                return None
+            for part in texts:
+                parser = expat.ParserCreate()
+                parser.StartElementHandler, parser.EndElementHandler = start, end
+                parser.CharacterDataHandler = characters
+                parser.Parse(xml_part(book.read(part)), True)
+                joined.append("\n")
+                bare.append("\n")
+    except (*ZIP_ERRORS, expat.ExpatError, LookupError, ValueError):
+        return None
+    body = "".join(joined)
+    texts = [body.replace(OFFICE_COMMENT, mark) for mark in ("\n", "")]
+    texts += ["".join(reading) for reading in (bare, apart, noted)]
+    return functools.reduce(Counter.__or__, map(words_of, texts))
+
+
+def page_count(path: Path) -> int:
+    """The pages of a scan: one for an image, none for a PDF that poppler cannot open, the pictures of an Office file."""
+    if is_office(path):
+        return len(office_pictures(path))
+    if path.suffix.lower() != ".pdf":
+        return 1
+    try:
+        done = subprocess.run(["pdfinfo", str(path)], capture_output=True, check=False, timeout=COUNT_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+    found = re.search(rb"^Pages:\s+(\d+)", done.stdout, re.MULTILINE)
+    return int(found[1]) if found else 0
+
+
+def read_page(path: Path, page: int, language: str) -> str | None:
+    """What Tesseract alone reads on an image, on one page of a PDF or on one picture of an Office file; none when a
+    tool fails.
+    """
+    if is_office(path):
+        return read_picture(path, page, language)
+    if path.suffix.lower() != ".pdf":
+        return scan_page(path, language)
+    with tempfile.TemporaryDirectory(prefix="corpus-page-") as folder:
+        only = ["-f", str(page), "-l", str(page)]
+        try:
+            cmd = ["pdftoppm", "-r", "300", "-gray", *only, str(path), f"{folder}/page"]
+            subprocess.run(cmd, capture_output=True, check=False, timeout=SCAN_TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        image = next(Path(folder).iterdir(), None)
+        return scan_page(image, language) if image else None
+
+
+@functools.cache
+def tesseract_version() -> str:
+    try:
+        done = subprocess.run(["tesseract", "--version"], capture_output=True, check=False, timeout=COUNT_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    said = (done.stdout or done.stderr).decode("utf-8", "replace").split("\n")[0]
+    return said.removeprefix("tesseract ").strip() or "unknown"
+
+
+def page_settled(reading: Record, page: int) -> bool:
+    """Whether the page has a text, or failed often enough with this version of Tesseract."""
+    if str(page) in reading["texts"]:
+        return True
+    return reading["failed"].get(str(page), 0) >= PAGE_TRIES and reading["failed_version"] == tesseract_version()
+
+
+def is_whole(reading: Record) -> bool:
+    """Whether no page is left to read. The tries to count the pages of a PDF stand under the page 0."""
+    return all(page_settled(reading, page) for page in range(min(1, reading["pages"]), reading["pages"] + 1))
+
+
+def stored_reading(file: Path, scan: Path) -> Record | None:
+    """The reading in `file` when it is one of these bytes under these rules, else none. A damaged file is none."""
+    try:
+        reading = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    kinds = {"pages": int, "texts": dict, "failed": dict, "version": str, "failed_version": str, "language": str}
+    if not isinstance(reading, dict) or any(not isinstance(reading.get(k), kind) for k, kind in kinds.items()):
+        return None
+    if (reading.get("schema"), reading.get("rules")) != (READING_SCHEMA, SCAN_RULES) or reading["pages"] < 0:
+        return None
+    values = ((reading["texts"], str), (reading["failed"], int))
+    if any(not isinstance(value, kind) for held, kind in values for value in held.values()):
+        return None
+    return reading if reading.get("sha256") == file_digest(scan) else None
+
+
+class ScanReading(NamedTuple):
+    """What Tesseract read on a scan. `text` is none when the time ended before the last page. `missing` says why a part
+    of the scan is not read, and is empty when Tesseract read every page.
+    """
+
+    text: str | None
+    missing: str = ""
+
+
+def failed_pages(reading: Record, unit: str = "page") -> str:
+    """Which pages of a scan, or pictures of an Office file, have no reading, for a finding; empty when there is none."""
+    count = reading["pages"]
+    if not count:
+        return "poppler finds no page in the PDF"
+    failed = [str(page) for page in range(1, count + 1) if str(page) not in reading["texts"]]
+    if not failed:
+        return ""
+    if count == 1:
+        return f"the reading failed or timed out on its only {unit}"
+    listed = failed[0] if len(failed) == 1 else f"{', '.join(failed[:-1])} and {failed[-1]}"
+    return f"the reading failed or timed out on {unit if len(failed) == 1 else f'{unit}s'} {listed} of {count}"
+
+
+class Readings:
+    """What Tesseract alone reads on the scans of a run: from the files of `held`, else read now within `limit`.
+
+    Each reading made now goes to `out`, also one that stops in the middle, so the next run goes on with it. `keep` puts
+    the held ones there. A page under way at the limit is read to its end, and a scan that was started gets one page at
+    least, so runs with any limit above zero finish every scan in the end. A limit of zero starts no Tesseract.
+    """
+
+    def __init__(
+        self, root: Path, held: Path | None, out: Path, *, limit: float | None = None, language: str = OCR_LANGUAGE
+    ) -> None:
+        self.root, self.held, self.out = root, held, out
+        self.limit, self.language = limit, language
+        self.spent = 0.0
+        self.read_now: list[str] = []
+
+    def keep(self, files: list[str]) -> None:
+        """Copy the held reading of each of `files` to `out`, so that a run that does not need it hands it on.
+
+        Only the documents of this run: a shard that copied the reading of another one would write an old copy over the
+        pages that the other shard reads now. The copy is built in a staging folder and takes its final name only after
+        every file is copied, so a step cancelled during the copy uploads no partial folder over the earlier readings.
+        """
+        if not self.held or not files:
+            return
+        parent = self.out.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=f".{self.out.name}.", dir=parent))
+        try:
+            for rel in files:
+                if reading := stored_reading(self.held / f"{rel}.json", self.root / rel):
+                    file = staging / f"{rel}.json"
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text(json.dumps(reading, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+            if not self.out.exists():
+                staging.replace(self.out)
+                return
+            for file in staging.rglob("*.json"):
+                target = self.out / file.relative_to(staging)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                file.replace(target)
+            shutil.rmtree(staging)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+
+    def text(self, rel: str, *, renew: bool = False) -> ScanReading:
+        """The text of a scan, and why a part of it is missing.
+
+        A page that has a text serves whatever version of Tesseract read it, unless `renew` asks for a reading of this
+        version and language. A second call reads nothing more, so a run makes one try at a page.
+        """
+        unit = "picture" if is_office(self.root / rel) else "page"
+        again = rel in self.read_now
+        folder = self.out if again else self.held
+        reading = stored_reading(folder / f"{rel}.json", self.root / rel) if folder else None
+        if reading and renew and (reading["version"], reading["language"]) != (tesseract_version(), self.language):
+            reading = None
+        # the limit comes first: `is_whole` can start Tesseract to ask for its version ~keep
+        if not again and (self.limit is None or self.spent < self.limit) and not (reading and is_whole(reading)):
+            reading = self.read_on(rel, reading)
+        if reading is None or not (reading["pages"] or "0" in reading["failed"]):
+            return ScanReading(None, f"the time for scans ended before its first {unit}")
+        numbers = range(1, reading["pages"] + 1)
+        tried = {*reading["texts"], *reading["failed"]}
+        if untried := next((page for page in numbers if str(page) not in tried), None):
+            return ScanReading(None, f"the time for scans ended before {unit} {untried} of {reading['pages']}")
+        return ScanReading(
+            "\n".join(reading["texts"].get(str(page), "") for page in numbers), failed_pages(reading, unit)
+        )
+
+    def read_on(self, rel: str, reading: Record | None) -> Record:
+        """Try each page that is not settled once, up to the limit.
+
+        A reading of another language starts again. One of another version keeps its texts, and its failed pages get
+        new tries.
+        """
+        begun, before, path = time.monotonic(), self.spent, self.root / rel
+        self.read_now.append(rel)
+        if reading is None or reading["language"] != self.language:
+            reading = {
+                "schema": READING_SCHEMA,
+                "rules": SCAN_RULES,
+                "sha256": file_digest(path),
+                "source": TESSERACT,
+                "version": tesseract_version(),
+                "failed_version": tesseract_version(),
+                "language": self.language,
+                "pages": 0,
+                "texts": {},
+                "failed": {},
+            }
+            self.save(rel, reading)
+        if reading["failed_version"] != tesseract_version():
+            reading |= {"failed_version": tesseract_version(), "failed": dict.fromkeys(reading["failed"], 0)}
+        if not reading["pages"]:
+            reading["pages"] = page_count(path)
+            if reading["pages"]:
+                reading["failed"].pop("0", None)
+            else:
+                reading["failed"]["0"] = reading["failed"].get("0", 0) + 1
+                self.save(rel, reading)
+        for page in range(1, reading["pages"] + 1):  # no list: a damaged file can claim any number of pages
+            if page_settled(reading, page):
+                continue
+            text = read_page(path, page, self.language)
+            if text is None:
+                reading["failed"][str(page)] = reading["failed"].get(str(page), 0) + 1
+            else:
+                reading["texts"][str(page)] = text
+                reading["failed"].pop(str(page), None)
+            self.save(rel, reading)
+            self.spent = before + time.monotonic() - begun
+            if self.limit is not None and self.spent >= self.limit:
+                return reading
+        self.spent = before + time.monotonic() - begun
+        return reading
+
+    def save(self, rel: str, reading: Record) -> None:
+        """Write the file in one step, so a run that is stopped leaves the last page or this one, never half a file."""
+        file = self.out / f"{rel}.json"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        part = file.with_name(f"{file.name}.part")
+        part.write_text(json.dumps(reading, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+        part.replace(file)
+
+
+def scan_words(text: str) -> Counter[str]:
+    """The words of a Tesseract reading, without the single letters: a bullet or a rule reads as one."""
+    return Counter({w: n for w, n in words_of(text).items() if len(w) > 1 or w.isdigit()})
+
+
 CIPHER_URI = re.compile(r"""<(?:\w+:)?CipherReference\b[^>]*\bURI\s*=\s*["']([^"']*)["']""")
 EPUB_ENCRYPTION = "META-INF/encryption.xml"
 
@@ -460,7 +981,7 @@ def epub_text(epub: Path) -> str:
                     if name in sealed:
                         return ""
                     parts.append(html_text(decode_text(book.read(name), page_encoding), EPUB_VALUES))
-    except (OSError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError):  # RuntimeError holds NotImplementedError
+    except ZIP_ERRORS:
         return ""
     return "\n".join(parts)
 
@@ -576,10 +1097,775 @@ def json_text(raw: str) -> str:
         return raw
 
 
+# RST markup that the extractor does not print. A directive argument is text unless the directive names or points to
+# something else. Options are metadata unless their value is shown as text. ~keep
+RST_HIDDEN_ARGUMENT_DIRECTIVES = frozenset(
+    {
+        "class",
+        "code",
+        "code-block",
+        "codeauthor",
+        "container",
+        "cssclass",
+        "currentmodule",
+        "default-domain",
+        "default-role",
+        "digraph",
+        "doctest",
+        "graph",
+        "graphviz",
+        "highlight",
+        "highlightlang",
+        "include",
+        "index",
+        "inheritance-diagram",
+        "ipython",
+        "literalinclude",
+        "meta",
+        "module",
+        "moduleauthor",
+        "only",
+        "plot",
+        "program",
+        "productionlist",
+        "py:currentmodule",
+        "py:module",
+        "raw",
+        "role",
+        "rst-class",
+        "sectionauthor",
+        "sourcecode",
+        "tabularcolumns",
+        "testcleanup",
+        "testcode",
+        "testoutput",
+        "testsetup",
+        "title",
+        "toctree",
+    }
+)
+RST_CODE_OPTIONS = frozenset(
+    {
+        "caption",
+        "class",
+        "dedent",
+        "emphasize-lines",
+        "force",
+        "lineno-start",
+        "linenos",
+        "name",
+        "number-lines",
+    }
+)
+RST_DOCTEST_OPTIONS = frozenset(
+    {"hide", "no-trim-doctest-flags", "options", "pyversion", "skipif", "trim-doctest-flags"}
+)
+RST_DIRECTIVE_OPTIONS: dict[str, frozenset[str]] = {
+    "admonition": frozenset({"class", "collapsible", "name"}),
+    "attention": frozenset({"class", "collapsible", "name"}),
+    "caution": frozenset({"class", "collapsible", "name"}),
+    "danger": frozenset({"class", "collapsible", "name"}),
+    "error": frozenset({"class", "collapsible", "name"}),
+    "hint": frozenset({"class", "collapsible", "name"}),
+    "important": frozenset({"class", "collapsible", "name"}),
+    "note": frozenset({"class", "collapsible", "name"}),
+    "seealso": frozenset({"class", "collapsible", "name"}),
+    "tip": frozenset({"class", "collapsible", "name"}),
+    "todo": frozenset({"class", "collapsible", "name"}),
+    "warning": frozenset({"class", "collapsible", "name"}),
+    "compound": frozenset({"class", "name"}),
+    "line-block": frozenset({"class", "name"}),
+    "parsed-literal": frozenset({"class", "name"}),
+    "topic": frozenset({"class", "name"}),
+    "rubric": frozenset({"class", "heading-level", "name"}),
+    "sidebar": frozenset({"class", "name", "subtitle"}),
+    "hlist": frozenset({"columns"}),
+    "glossary": frozenset({"sorted"}),
+    "table": frozenset({"align", "class", "name", "width", "widths"}),
+    "csv-table": frozenset(
+        {
+            "align",
+            "class",
+            "delim",
+            "encoding",
+            "escape",
+            "file",
+            "header",
+            "header-rows",
+            "keepspace",
+            "name",
+            "quote",
+            "stub-columns",
+            "url",
+            "width",
+            "widths",
+        }
+    ),
+    "list-table": frozenset({"align", "class", "header-rows", "name", "stub-columns", "width", "widths"}),
+    "contents": frozenset({"backlinks", "class", "depth", "local"}),
+    "autosummary": frozenset({"caption", "class", "nosignatures", "recursive", "signatures", "template", "toctree"}),
+    "code": RST_CODE_OPTIONS,
+    "code-block": RST_CODE_OPTIONS,
+    "sourcecode": RST_CODE_OPTIONS,
+    "literalinclude": frozenset(
+        {
+            "append",
+            "caption",
+            "class",
+            "dedent",
+            "diff",
+            "emphasize-lines",
+            "encoding",
+            "end-at",
+            "end-before",
+            "force",
+            "language",
+            "lineno-match",
+            "lineno-start",
+            "linenos",
+            "lines",
+            "name",
+            "prepend",
+            "pyobject",
+            "start-after",
+            "start-at",
+            "tab-width",
+        }
+    ),
+    "toctree": frozenset(
+        {
+            "caption",
+            "class",
+            "glob",
+            "hidden",
+            "includehidden",
+            "maxdepth",
+            "name",
+            "numbered",
+            "reversed",
+            "titlesonly",
+        }
+    ),
+    "digraph": frozenset({"align", "alt", "caption", "class", "graphviz_dot", "layout", "name"}),
+    "graph": frozenset({"align", "alt", "caption", "class", "graphviz_dot", "layout", "name"}),
+    "graphviz": frozenset({"align", "alt", "caption", "class", "graphviz_dot", "layout", "name"}),
+    "inheritance-diagram": frozenset({"caption", "include-subclasses", "parts", "private-bases", "top-classes"}),
+    "plot": frozenset(
+        {
+            "align",
+            "alt",
+            "caption",
+            "class",
+            "code-caption",
+            "context",
+            "filename-prefix",
+            "format",
+            "height",
+            "include-source",
+            "nofigs",
+            "scale",
+            "show-source-link",
+            "width",
+        }
+    ),
+    "ipython": frozenset({"doctest", "okexcept", "okwarning", "python", "suppress", "verbatim"}),
+    "doctest": RST_DOCTEST_OPTIONS,
+    "testcleanup": RST_DOCTEST_OPTIONS,
+    "testcode": RST_DOCTEST_OPTIONS,
+    "testoutput": RST_DOCTEST_OPTIONS,
+    "testsetup": RST_DOCTEST_OPTIONS,
+    "container": frozenset({"name"}),
+    "index": frozenset({"name"}),
+    "raw": frozenset({"class", "encoding", "file", "url"}),
+    "module": frozenset(
+        {
+            "deprecated",
+            "no-contents-entry",
+            "no-index",
+            "no-index-entry",
+            "no-typesetting",
+            "nocontentsentry",
+            "noindex",
+            "platform",
+            "synopsis",
+        }
+    ),
+    "py:module": frozenset(
+        {
+            "deprecated",
+            "no-contents-entry",
+            "no-index",
+            "no-index-entry",
+            "no-typesetting",
+            "nocontentsentry",
+            "noindex",
+            "platform",
+            "synopsis",
+        }
+    ),
+    "class": frozenset(),
+    "codeauthor": frozenset(),
+    "cssclass": frozenset(),
+    "currentmodule": frozenset(),
+    "default-domain": frozenset(),
+    "default-role": frozenset(),
+    "highlightlang": frozenset(),
+    "meta": frozenset(),
+    "moduleauthor": frozenset(),
+    "only": frozenset(),
+    "productionlist": frozenset(),
+    "program": frozenset(),
+    "py:currentmodule": frozenset(),
+    "role": frozenset(),
+    "rst-class": frozenset(),
+    "sectionauthor": frozenset(),
+    "tabularcolumns": frozenset(),
+    "title": frozenset(),
+    "image": frozenset({"align", "alt", "class", "height", "name", "scale", "target", "width"}),
+    "figure": frozenset(
+        {"align", "alt", "class", "figclass", "figwidth", "height", "name", "scale", "target", "width"}
+    ),
+    "math": frozenset({"label", "nowrap"}),
+    "include": frozenset(),
+    "highlight": frozenset(),
+}
+RST_VERBATIM_DIRECTIVES = frozenset(
+    {
+        "code",
+        "code-block",
+        "doctest",
+        "line-block",
+        "literalinclude",
+        "math",
+        "parsed-literal",
+        "raw",
+        "sourcecode",
+        "testcleanup",
+        "testcode",
+        "testoutput",
+        "testsetup",
+    }
+)
+RST_BODY_ON_DIRECTIVE_LINE = frozenset(
+    {
+        "attention",
+        "caution",
+        "compound",
+        "danger",
+        "epigraph",
+        "error",
+        "footer",
+        "header",
+        "highlights",
+        "hint",
+        "important",
+        "line-block",
+        "note",
+        "pull-quote",
+        "seealso",
+        "tip",
+        "todo",
+        "warning",
+    }
+)
+RST_ADMONITIONS = frozenset({"caution", "hint", "important", "note", "tip", "warning"})
+RST_ADORNMENT = frozenset("=-~`'\"^_*+#<>:.\t ")
+RST_OPTION = re.compile(r"^\s+:([A-Za-z0-9_-]+):(?:\s+(.*))?$")
+RST_DIRECTIVE = re.compile(r"^\.\.\s+([A-Za-z0-9][A-Za-z0-9_:+-]*)\s*::(?:\s*(.*))?$")
+RST_TARGET = re.compile(r"^\.\.\s+_(?:`([^`]+)`|([^:\s][^:]*?))\s*:")
+RST_SUBSTITUTION = re.compile(r"^\.\.\s+\|([^|]+)\|\s+replace::\s*(.*)$")
+RST_LABEL = re.compile(r"^\.\.\s+\[([^\]]+)\](.*)$")
+RST_LIST_MARKER = re.compile(
+    r"^(?:[*+\-\u2022\u2023\u2043]|\d+[.)]|#\.|[A-Za-z][.)]|\(\d+\)|\([A-Za-z]\)|\([ivxlcdmIVXLCD]+\)|\(#\))\s+"
+)
+RST_SIMPLE_REFERENCE = re.compile(r"(?<![\w])([A-Za-z0-9](?:[A-Za-z0-9]|[._:+-](?=[A-Za-z0-9]))*)_(?![\w])")
+
+
+def rst_column(line: str) -> int:
+    """The column of the first character of `line` that is not white space, with tabs of eight columns."""
+    column = 0
+    for char in line:
+        if char == " ":
+            column += 1
+        elif char == "\t":
+            column = (column // 8 + 1) * 8
+        else:
+            break
+    return column
+
+
+def rst_punctuation_line(line: str) -> bool:
+    """A line of punctuation, such as a section underline, a transition or a table border; no word of a reading."""
+    return all(char in RST_ADORNMENT for char in line) and not any(char.isalnum() for char in line)
+
+
+def rst_block_end(lines: list[str], index: int, indent: int) -> int:
+    """The first line after an explicit markup block that has text and is not indented deeper."""
+    for next_index in range(index + 1, len(lines)):
+        if lines[next_index].strip() and rst_column(lines[next_index]) <= indent:
+            return next_index
+    return len(lines)
+
+
+def rst_item_content(line: str) -> tuple[str, bool]:
+    """The text of a list item without its markers, and whether a marker was removed."""
+    text = line.strip()
+    found = False
+    while match := RST_LIST_MARKER.match(text):
+        found = True
+        text = text[match.end() :].lstrip()
+    return text, found
+
+
+def rst_definitions(lines: list[str]) -> tuple[set[str], dict[str, str]]:
+    """The link target names and the `replace::` substitution texts of an RST source."""
+    targets: set[str] = set()
+    substitutions: dict[str, str] = {}
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped.startswith(".. "):
+            continue
+        target = RST_TARGET.match(stripped)
+        if target:
+            name = target.group(1) or target.group(2) or ""
+            if name.strip():
+                targets.add(rst_normalize(name))
+            continue
+        substitution = RST_SUBSTITUTION.match(stripped)
+        if not substitution:
+            continue
+        name = rst_normalize(substitution.group(1))
+        parts = [substitution.group(2).strip()] if substitution.group(2).strip() else []
+        indent = rst_column(line)
+        for next_line in lines[index + 1 :]:
+            if not next_line.strip() or rst_column(next_line) <= indent:
+                break
+            parts.append(next_line.strip())
+        substitutions[name] = " ".join(parts)
+    return targets, substitutions
+
+
+def rst_normalize(name: str) -> str:
+    """A reference name as docutils compares it: white space collapsed and case folded."""
+    return " ".join(name.split()).lower()
+
+
+def rst_role_text(match: re.Match[str]) -> str:
+    """The text a role prints: its content without an explicit `<target>` title."""
+    role, content = match.group(1).lower(), match.group(2)
+    if role != "math":
+        content = re.sub(r"\s*<[^<>]*>\s*$", "", content)
+    return content
+
+
+def rst_inline(text: str, targets: set[str], substitutions: dict[str, str]) -> str:
+    """The text of an RST paragraph with its inline markup removed, keeping the words a reader sees."""
+    # A role name is markup; its content is text (an equation for `:math:`), without a trailing target title.
+    text = re.sub(r":([A-Za-z][A-Za-z0-9_+:.-]*):`([^`]*)`", rst_role_text, text)
+    # An explicit link shows its text, not the address in angle brackets.
+    text = re.sub(r"`([^`<]*?)\s*<[^<>]*>`_{0,2}", r"\1", text)
+    # A named link or interpreted text shows only its content.
+    text = re.sub(r"``([^`]*)``", r"\1", text)
+    text = re.sub(r"`([^`]*)`_{0,2}", r"\1", text)
+    if substitutions:
+
+        def replace(match: re.Match[str]) -> str:
+            name = rst_normalize(match.group(1))
+            replacement = substitutions.get(name)
+            return rst_inline(replacement, targets, {}) if replacement is not None else match.group(0)
+
+        text = re.sub(r"\|([^|]+)\|_{0,2}", replace, text)
+    # Plain output keeps every footnote or citation label and drops the trailing underscore.
+    text = re.sub(r"\[([^\]]+)\]_+", r"[\1]", text)
+    if targets:
+
+        def replace_reference(match: re.Match[str]) -> str:
+            name = match.group(1)
+            return name if rst_normalize(name) in targets else match.group(0)
+
+        text = RST_SIMPLE_REFERENCE.sub(replace_reference, text)
+    return text
+
+
+def rst_table_separator(line: str) -> bool:
+    """Whether `line` is a simple-table separator line, as the extractor detects one."""
+    trimmed = line.strip()
+    return len(trimmed) >= 3 and "=" in trimmed and all(char in "= " for char in trimmed)
+
+
+def rst_table_columns(separator: str) -> list[tuple[int, int]]:
+    """The display-column start and end of each run of `=` in a table border."""
+    columns: list[tuple[int, int]] = []
+    index = 0
+    while index < len(separator):
+        if separator[index] != "=":
+            index += 1
+            continue
+        start = index
+        while index < len(separator) and separator[index] == "=":
+            index += 1
+        columns.append((start, index))
+    return columns
+
+
+def rst_char_width(char: str) -> int:
+    """The display columns that `char` takes, as the extractor measures a table row."""
+    if unicodedata.category(char) in ("Mn", "Me", "Cf"):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in "WF" else 1
+
+
+def rst_fits_columns(line: str, columns: list[tuple[int, int]]) -> bool:
+    """Whether `line` has only white space outside the table columns; the last column is unbounded."""
+    at = 0
+    for char in line:
+        if not char.isspace() and at < columns[-1][0] and not any(start <= at < end for start, end in columns):
+            return False
+        at += rst_char_width(char)
+    return True
+
+
+def rst_is_comment(trimmed: str) -> bool:
+    """Whether `trimmed` starts a comment: `..` with no directive, target, substitution or label."""
+    if not trimmed.startswith(".."):
+        return False
+    rest = trimmed[2:]
+    if not rest:
+        return True
+    if not rest.startswith(" "):
+        return False
+    return not any(pattern.match(trimmed) for pattern in (RST_DIRECTIVE, RST_TARGET, RST_SUBSTITUTION, RST_LABEL))
+
+
+def rst_is_dotted_row(lines: list[str], row: int, gap: range) -> bool:
+    """Whether `lines[row]` is a table row whose first cell is two dots, not a comment."""
+    if lines[row].strip() == "..":
+        next_line = lines[row + 1] if row + 1 < len(lines) else ""
+        return bool(next_line.strip()) and rst_column(next_line) >= gap.stop
+    cells = lines[row][gap.start : gap.stop]
+    return all(char.isspace() for char in cells) and any(not char.isspace() for char in lines[row][gap.start :])
+
+
+def rst_is_list_item(trimmed: str) -> bool:
+    """Whether `trimmed` starts a list item marker, as the extractor reads one."""
+    text = trimmed.lstrip()
+    if text.startswith(("* ", "+ ", "- ", "*\t", "+\t", "-\t", "#. ", "#.\t", "(#) ", "(#)\t")):
+        return True
+    if text.startswith("(") and 1 < (close := text.find(")")) < 6:
+        inner, after = text[1:close], text[close + 1 :]
+        if after[:1] in {" ", "\t"} and (inner == "#" or inner.isalnum()):
+            return True
+    spaces = [pos for pos in (text.find(" "), text.find("\t")) if pos >= 0]
+    space = min(spaces) if spaces else -1
+    if 0 < space < 6:
+        prefix = text[:space]
+        if prefix.endswith((".", ")")):
+            body = prefix[:-1]
+            if all(char in "0123456789" for char in body):
+                return True
+            if body.isascii() and body.isalpha() and len(body) <= 3:
+                return True
+    return False
+
+
+def rst_opens_literal_block(trimmed: str) -> bool:
+    """Whether `trimmed` ends in `::` and opens a literal block."""
+    if not trimmed.endswith("::") or trimmed.startswith(".."):
+        return False
+    content = trimmed
+    if rst_is_list_item(trimmed):
+        for marker in ("* ", "*\t", "+ ", "+\t", "- ", "-\t", "#. ", "#.\t", "(#) ", "(#)\t"):
+            if trimmed.startswith(marker):
+                content = trimmed[len(marker) :].lstrip()
+                break
+        else:
+            spaces = [pos for pos in (trimmed.find(" "), trimmed.find("\t")) if pos >= 0]
+            content = trimmed[(min(spaces) if spaces else 0) + 1 :].lstrip()
+    elif trimmed.startswith(":") and ":" in trimmed[1:]:
+        name, value = trimmed[1:].split(":", 1)
+        if name:
+            content = value.lstrip()
+    if content.startswith(".. "):
+        directive = RST_DIRECTIVE.match(content)
+        if not directive:
+            return False
+        argument = (directive.group(2) or "").strip()
+        return directive.group(1).lower() in RST_BODY_ON_DIRECTIVE_LINE and bool(argument) and argument.endswith("::")
+    return True
+
+
+def rst_section_underline(trimmed: str) -> bool:
+    """Whether `trimmed` is an RST section underline rather than a table row."""
+    if len(trimmed) < 3:
+        return False
+    first = trimmed[0]
+    is_adornment = first in '=-~+^"`#*' or (first == ":" and len(trimmed) >= 4)
+    return is_adornment and all(char == first for char in trimmed)
+
+
+def rst_closes_below_blank_lines(lines: list[str], top: int, blank: int, closer: int) -> bool:
+    """Whether `lines[closer]` closes the simple table at `lines[top]` across the blank line `blank`."""
+    if (
+        lines[closer].rstrip() != lines[top].rstrip()
+        or rst_column(lines[closer]) != rst_column(lines[top])
+        or (closer + 1 < len(lines) and bool(lines[closer + 1].strip()))
+    ):
+        return False
+    columns = rst_table_columns(lines[top].rstrip())
+    gap = range(columns[0][1], columns[1][0])
+    for row in range(blank, closer):
+        trimmed = lines[row].strip()
+        if (
+            (rst_is_comment(trimmed) and not rst_is_dotted_row(lines, row, gap))
+            or not rst_fits_columns(lines[row], columns)
+            or rst_is_list_item(trimmed)
+            or rst_opens_literal_block(trimmed)
+            or trimmed.startswith("::")
+            or rst_section_underline(trimmed)
+        ):
+            return False
+    return True
+
+
+def rst_table_rows(lines: list[str]) -> set[int]:
+    """The row indices of simple RST tables, through internal header borders to the closing border."""
+    rows: set[int] = set()
+    index = 0
+    while index < len(lines):
+        top = lines[index].strip()
+        groups = top.split()
+        is_border = len(groups) > 1 and all(group and set(group) == {"="} for group in groups)
+        if not is_border:
+            index += 1
+            continue
+        indent = rst_column(lines[index])
+        cursor = index + 1
+        while cursor < len(lines):
+            if not lines[cursor].strip():
+                closer = next(
+                    (at for at in range(cursor + 1, len(lines)) if rst_table_separator(lines[at])),
+                    None,
+                )
+                if closer is not None and rst_closes_below_blank_lines(lines, index, cursor, closer):
+                    rows.update(at for at in range(cursor, closer + 1) if lines[at].strip())
+                    cursor = closer + 1
+                break
+            rows.add(cursor)
+            if rst_column(lines[cursor]) == indent and lines[cursor].strip() == top:
+                next_line = lines[cursor + 1] if cursor + 1 < len(lines) else ""
+                if not next_line.strip():
+                    cursor += 1
+                    break
+            cursor += 1
+        index = cursor
+    return rows
+
+
+# The extractor branches that read every leading option line of a directive and drop its value unless the branch
+# prints it: image/figure/list-table/csv-table use `parse_image_options`, and math reads its option block itself. ~keep
+RST_ALL_OPTION_DIRECTIVES = frozenset({"image", "figure", "list-table", "csv-table", "math"})
+
+
+def rst_directive_options(
+    body: list[str], name: str, targets: set[str], substitutions: dict[str, str]
+) -> tuple[list[str], int, bool]:
+    """The values of the options that show text, the first line that is no option, and whether `:alt:` is present."""
+    accepted = RST_DIRECTIVE_OPTIONS.get(name)
+    consumes_all = name in RST_ALL_OPTION_DIRECTIVES
+    out: list[str] = []
+    alt_present = False
+    index = 0
+    while index < len(body) and body[index].strip():
+        line = body[index]
+        option = RST_OPTION.match(line)
+        if option is None:
+            break
+        option_name = option.group(1).lower()
+        if not consumes_all and (accepted is None or option_name not in accepted):
+            break
+        if name in {"image", "figure"} and option_name == "alt":
+            alt_present = True
+        value = option.group(2) or ""
+        values = [value.strip()] if value.strip() else []
+        option_indent = rst_column(line)
+        index += 1
+        while (
+            index < len(body)
+            and body[index].strip()
+            and rst_column(body[index]) > option_indent
+            and not RST_OPTION.match(body[index])
+        ):
+            values.append(body[index].strip())
+            index += 1
+        if name in {"image", "figure"}:
+            shows_text = option_name == "alt"
+        elif name == "csv-table":
+            shows_text = option_name == "header"
+        elif name in {"list-table", "math"}:
+            shows_text = False
+        else:
+            shows_text = option_name in {"caption", "subtitle"}
+        if shows_text and values:
+            out.append(rst_inline(" ".join(values), targets, substitutions))
+    return out, index, alt_present
+
+
+def rst_directive(
+    lines: list[str],
+    index: int,
+    *,
+    indent: int,
+    content: str,
+    targets: set[str],
+    substitutions: dict[str, str],
+) -> tuple[int, list[str]]:
+    """Read the explicit markup at `index`: a directive, comment, target, substitution or label definition."""
+    directive = RST_DIRECTIVE.match(content)
+    if directive:
+        name = directive.group(1).lower()
+        argument = (directive.group(2) or "").strip()
+        end = rst_block_end(lines, index, indent)
+        body = lines[index + 1 : end]
+        option_lines, body_index, alt_present = rst_directive_options(body, name, targets, substitutions)
+        out: list[str] = [name] if name in RST_ADMONITIONS else []
+        if (
+            name not in RST_HIDDEN_ARGUMENT_DIRECTIVES
+            and argument
+            and not (name in {"image", "figure"} and alt_present)
+        ):
+            visible = rst_inline(argument, targets, substitutions)
+            if visible.strip():
+                out.append(visible)
+        out.extend(option_lines)
+        remainder = body[body_index:]
+        if remainder:
+            literal_body = name in RST_VERBATIM_DIRECTIVES or (
+                name in RST_BODY_ON_DIRECTIVE_LINE and argument.endswith("::")
+            )
+            if literal_body:
+                out.extend(line for line in remainder if line.strip())
+            else:
+                out.extend(rst_lines(remainder, targets, substitutions))
+        return end, out
+    if content == "..":
+        next_is_blank = index + 1 >= len(lines) or not lines[index + 1].strip()
+        return (index + 1 if next_is_blank else rst_block_end(lines, index, indent)), []
+    target = RST_TARGET.match(content)
+    if target:
+        cursor = index + 1
+        while cursor < len(lines) and lines[cursor].strip() and rst_column(lines[cursor]) > indent:
+            cursor += 1
+        # Plain output shows a target with an address as its source line; a target without one stays hidden.
+        shown = [content] if content[target.end() :].strip() else []
+        return cursor, shown
+    if RST_SUBSTITUTION.match(content):
+        return rst_block_end(lines, index, indent), []
+    label = RST_LABEL.match(content)
+    if label:
+        name = label.group(1)
+        prefix = "" if name.startswith(("#", "*")) else f"[{name}] "
+        shown = rst_inline(f"{prefix}{label.group(2).strip()}".strip(), targets, substitutions)
+        return index + 1, [shown]
+    return rst_block_end(lines, index, indent), []
+
+
+def rst_paragraph(
+    lines: list[str],
+    index: int,
+    *,
+    table_rows: set[int],
+    content: str,
+    trimmed: str,
+    indent: int,
+    is_item: bool,
+    targets: set[str],
+    substitutions: dict[str, str],
+) -> tuple[int, list[str], int | None]:
+    """Read a paragraph, table row or literal introduction, joining its lines so inline markup crosses line ends."""
+    if index in table_rows or content.endswith("::"):
+        raw_content = content
+        stripped = rst_inline(content, targets, substitutions)
+        literal_indent = None
+        if raw_content.endswith("::") and not raw_content.startswith(".. "):
+            literal_indent = indent if not is_item else indent + len(trimmed) - len(raw_content)
+        return index + 1, ([stripped] if stripped.strip() else []), literal_indent
+    block = [content]
+    cursor = index + 1
+    while cursor < len(lines) and cursor not in table_rows:
+        next_trimmed = lines[cursor].strip()
+        if not next_trimmed or next_trimmed.startswith(".. ") or next_trimmed == "..":
+            break
+        if rst_punctuation_line(next_trimmed):
+            break
+        _, next_is_item = rst_item_content(next_trimmed)
+        if next_is_item:
+            break
+        block.append(next_trimmed)
+        cursor += 1
+    stripped = rst_inline("\n".join(block), targets, substitutions)
+    return cursor, ([stripped] if stripped.strip() else []), None
+
+
+def rst_lines(lines: list[str], targets: set[str], substitutions: dict[str, str]) -> list[str]:
+    """The printed lines of an RST source, without its markup, comments or directive options."""
+    out: list[str] = []
+    table_rows = rst_table_rows(lines)
+    literal_indent: int | None = None
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        trimmed = line.strip()
+        indent = rst_column(line)
+        if literal_indent is not None:
+            if not trimmed:
+                index += 1
+                continue
+            if indent > literal_indent:
+                out.append(line)
+                index += 1
+                continue
+            literal_indent = None
+        if not trimmed:
+            index += 1
+            continue
+        content, is_item = rst_item_content(trimmed)
+        if index not in table_rows and (content == ".." or content.startswith(".. ")):
+            index, explicit = rst_directive(
+                lines, index, indent=indent, content=content, targets=targets, substitutions=substitutions
+            )
+            out.extend(explicit)
+            continue
+        if rst_punctuation_line(content):
+            index += 1
+            continue
+        index, added, literal = rst_paragraph(
+            lines,
+            index,
+            table_rows=table_rows,
+            content=content,
+            trimmed=trimmed,
+            indent=indent,
+            is_item=is_item,
+            targets=targets,
+            substitutions=substitutions,
+        )
+        out.extend(added)
+        if literal is not None:
+            literal_indent = literal
+    return out
+
+
+def rst_text(source: str) -> str:
+    """The text of an RST source, with its markup parsed and the words that its extractor prints kept."""
+    lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    targets, substitutions = rst_definitions(lines)
+    return "\n".join(rst_lines(lines, targets, substitutions))
+
+
 # A text format that writes a character as an escape is read through its decoder, so the reading holds the character
 # that an extractor prints. Markup is read through a parser, so the reading holds what the extractor prints of it and no
 # other word of a tag. A format with no decoder is read as it is. ~keep
-SOURCE_DECODERS = {"html": html_text, "htm": html_text, "xml": xml_text, "json": json_text}
+SOURCE_DECODERS = {"html": html_text, "htm": html_text, "rst": rst_text, "xml": xml_text, "json": json_text}
 SOURCE_ENCODINGS = {"html": page_encoding, "htm": page_encoding, "xml": xml_encoding}
 
 
@@ -588,34 +1874,29 @@ def source_text(path: Path, ext: str) -> str:
     return SOURCE_DECODERS.get(ext, str)(decode_text(path.read_bytes(), SOURCE_ENCODINGS.get(ext)))
 
 
-def oracle_of(root: Path, rel: str, twins: Twins, *, plain: bool) -> tuple[str, Counter[str]]:
-    """(source, words) of the independent reading of one document, else (`none`, no words).
+def oracle_of(root: Path, rel: str, twins: Twins, *, plain: bool) -> tuple[str, str]:
+    """(source, text) of the independent reading of one document, else (`none`, no text).
 
     `plain` is true when the run writes the content at the plain output format; it decides which form of a notebook
     output is the reading.
     """
     truth = ground_truth_of(root, rel, twins)
     if truth is not None:
-        words = words_of(decode_text(truth.read_bytes()))
-        if words:
-            return "ground-truth", words
+        text = decode_text(truth.read_bytes())
+        if words_of(text):
+            return "ground-truth", text
     ext = rel.rsplit(".", 1)[-1].lower()
     if ext == "pdf":
-        words = words_of(layer_text(root / rel))
-        if sum(words.values()) >= MIN_LAYER_WORDS:
-            return "text-layer", words
+        text = layer_text(root / rel)
+        return ("text-layer", text) if words_of(text).total() >= MIN_LAYER_WORDS else (NO_READING, "")
+    text = ""
     if ext == "epub":
-        words = words_of(epub_text(root / rel))
-        if words:
-            return "source", words
-    if ext == "ipynb":
-        words = words_of(notebook_text(root / rel, plain))
-        return ("source", words) if words else (NO_READING, Counter())
-    if ext in SOURCE_EXT:
-        words = words_of(source_text(root / rel, ext))
-        if words:
-            return "source", words
-    return NO_READING, Counter()
+        text = epub_text(root / rel)
+    elif ext == "ipynb":
+        text = notebook_text(root / rel, plain)
+    elif ext in SOURCE_EXT:
+        text = source_text(root / rel, ext)
+    return ("source", text) if words_of(text) else (NO_READING, "")
 
 
 def counted_loss(
@@ -629,6 +1910,55 @@ def counted_loss(
     if source != NO_READING:
         return {w: min(n, reading[w] - core[w]) for w, n in lost.items() if reading[w] > core[w]}
     return {} if ocr else dict(lost)
+
+
+def beyond_target_lines(
+    lost: dict[str, int], want: Counter[str], core: Counter[str], reading: Counter[str]
+) -> dict[str, int]:
+    """The lost words of an RST document without the names that a target source line now holds.
+
+    Plain output prints a link target as its source line, `.. _name: address`, so the first word of the name reads as
+    `_name`. A copy of `_name` that the reference did not hold, up to the copies in the reading, is that word.
+    """
+    left = {w: n - min(max(core[f"_{w}"] - want[f"_{w}"], 0), reading[f"_{w}"]) for w, n in lost.items()}
+    return {w: n for w, n in left.items() if n > 0}
+
+
+class Office(NamedTuple):
+    """The two readings of an Office or OpenDocument file with pictures: its text parts, and its pictures by Tesseract."""
+
+    typed: Callable[[], Counter[str] | None]
+    pictures: Callable[[], ScanReading]
+
+
+class OfficeLoss(NamedTuple):
+    counted: dict[str, int]
+    unsure: int = 0
+    missing: str = ""
+
+
+def office_of(path: Path, pictures: Callable[[], ScanReading]) -> Office | None:
+    return Office(functools.partial(office_words, path), pictures) if office_pictures(path) else None
+
+
+def office_loss(lost: dict[str, int], core: Counter[str], office: Office) -> OfficeLoss:
+    """The lost words of an Office file that count, and how many are open because a picture is not read.
+
+    Every lost copy of a word counts when a text part holds the word: a copy beyond those of the text stood on a
+    picture, and a word of the document is seldom a misread one. Another word counts when Tesseract is sure of it on a
+    picture. The rest can be misread, because the product reads the pictures by OCR. A word with a digit always counts:
+    a wrong number costs more than a red run. The pictures are read only for a word that is not proven without them.
+    """
+    typed = office.typed()
+    if typed is None:
+        return OfficeLoss(dict(lost))
+    counted = {w: n for w, n in lost.items() if w in typed or any(c.isdigit() for c in w)}
+    if counted == lost:
+        return OfficeLoss(counted)
+    seen, missing = office.pictures()
+    sure = scan_words(seen or "")
+    counted |= {w: min(n, sure[w] - core[w]) for w, n in lost.items() if w not in counted and sure[w] > core[w]}
+    return OfficeLoss(counted, sum(lost.values()) - sum(counted.values()) if missing else 0, missing)
 
 
 def tsv_of(counts: Counter[str]) -> str:
@@ -688,7 +2018,7 @@ def extract_once(a: argparse.Namespace, rel: str, timeout: float) -> Record:
         sys.exit("no private cache folder for the extractor")
     env = dict(os.environ, RUST_BACKTRACE="0", OMP_THREAD_LIMIT="1", XBERG_CACHE_DIR=a.cache)
     cmd = [a.exe, "extract", str(a.root / rel), "--config", str(a.config), "--format", "json"]
-    cmd += ["--no-cache", "true", "--ocr-no-cache", "true"]
+    cmd += ["--no-cache", "--ocr-no-cache"]
     t0 = time.time()
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True)
     try:
@@ -701,6 +2031,7 @@ def extract_once(a: argparse.Namespace, rel: str, timeout: float) -> Record:
         status, detail = "timeout", f"timeout after {timeout:g}s"
     rec: Record = {"path": rel, "status": status, "cost": round(time.time() - t0), "ocr": 0, "words": Counter()}
     rec["other"] = Counter()
+    rec["numbers"] = Counter()
     rec["mime"] = NO_MIME
     if status == "ok":
         try:
@@ -710,6 +2041,7 @@ def extract_once(a: argparse.Namespace, rel: str, timeout: float) -> Record:
                 rec["ocr"] = int(bool(result.get("metadata", {}).get("ocr_used")))
                 rec["words"] = words_of(text)
                 rec["other"] = other_readings(text)
+                rec["numbers"] = numbers_of(text)
                 rec["mime"] = str(result.get("mime_type") or NO_MIME)
             else:
                 rec["status"], detail = "error", "no text content in the output"
@@ -827,12 +2159,40 @@ def load_reference(folder: Path | None) -> dict[str, Record] | None:
     return load_manifest(folder)
 
 
-def words_format(folder: Path) -> int:
-    """The format of the word lists of a reference: the number its manifest names, else 1."""
+def header_number(folder: Path, line_form: re.Pattern[str]) -> int:
+    """The number that a header line of a manifest names, else 1: a manifest from before the line existed."""
     for line in (folder / "manifest.tsv").read_text(encoding="utf-8").split("\n"):
-        if m := FORMAT_LINE.fullmatch(line):
+        if m := line_form.fullmatch(line):
             return int(m[1])
     return 1
+
+
+def words_format(folder: Path) -> int:
+    """The format of the word lists of a reference: the number its manifest names, else 1."""
+    return header_number(folder, FORMAT_LINE)
+
+
+def newer_base(reference: Path | None) -> Path | None:
+    """The lists that the newer rules (`GRADING`) compare with: those of the reference when they serve the rules, else
+    the ones of a later run that `since` put beside them, else none.
+    """
+    for folder in (reference, reference / SINCE_DIR) if reference else ():
+        if (folder / "manifest.tsv").is_file() and header_number(folder, GRADING_LINE) >= GRADING:
+            return folder
+    return None
+
+
+def missing_tool(reference: Path, scan_limit: float | None = None) -> str | None:
+    """The install command of a tool that this run needs and lacks. A missing reader would hide every loss that only it
+    can confirm, so the run stops before it reads. Only the newer rules need Tesseract, and a run
+    that reads no scan itself (a limit of zero) does not.
+    """
+    if shutil.which("pdftotext") is None:
+        return PDFTOTEXT_HELP
+    if importlib.util.find_spec("charset_normalizer") is None:
+        return DETECTOR_HELP
+    reads_scans = scan_limit != 0 and newer_base(reference) is not None
+    return TESSERACT_HELP if reads_scans and shutil.which("tesseract") is None else None
 
 
 def run_output_format(config: Path) -> str:
@@ -860,8 +2220,32 @@ def reference_words(folder: Path, rel: str) -> Counter[str]:
 
 def reference_other(folder: Path, rel: str) -> Counter[str]:
     """The other readings of a hyphen (`other_readings`) that the reference holds; a document with none has no file."""
-    path = folder / OTHER_DIR / (rel + ".tsv")
+    return side_list(folder, OTHER_DIR, rel)
+
+
+def reference_numbers(folder: Path, rel: str) -> Counter[str]:
+    """The numbers (`numbers_of`) that the reference holds; a document with none has no file."""
+    return side_list(folder, NUMBERS_DIR, rel)
+
+
+def side_list(folder: Path, name: str, rel: str) -> Counter[str]:
+    path = folder / name / (rel + ".tsv")
     return parse_tsv(path.read_text(encoding="utf-8")) if path.is_file() else Counter()
+
+
+class Lists(NamedTuple):
+    """What one build read in a document: its words, the other readings of its hyphens and its numbers."""
+
+    words: Counter[str]
+    other: Counter[str]
+    numbers: Counter[str]
+
+
+def lists_in(folder: Path | None, rel: str) -> Lists | None:
+    """The lists of one document in a reference folder; none when the build of the folder did not read it."""
+    if folder is None or not (folder / "words" / (rel + ".tsv")).is_file():
+        return None
+    return Lists(reference_words(folder, rel), reference_other(folder, rel), reference_numbers(folder, rel))
 
 
 def shard_of(cost: dict[str, int], files: list[str], spec: str) -> list[str]:
@@ -900,11 +2284,11 @@ def stable_core(runs: list[dict[str, Record]], f: str) -> tuple[Record, Counter[
     return first, Counter({w: min(r[f]["words"][w] for r in runs) for w in shared}), False
 
 
-def stable_other(runs: list[dict[str, Record]], f: str) -> Counter[str]:
-    """The other readings of a hyphen (`other_readings`) that every pass holds, at their lowest count."""
-    common = Counter(runs[0][f].get("other", Counter()))
+def stable_counts(runs: list[dict[str, Record]], f: str, key: str) -> Counter[str]:
+    """What every pass holds in its `other` readings of a hyphen or in its `numbers`, at the lowest count."""
+    common = Counter(runs[0][f].get(key, Counter()))
     for r in runs[1:]:
-        common &= r[f].get("other", Counter())
+        common &= r[f].get(key, Counter())
     return common
 
 
@@ -917,7 +2301,7 @@ def write_lists(
     """
     (out / "words").mkdir(parents=True, exist_ok=True)
     rows = [f"# tokenizer {TOKENIZER_VERSION}", f"# test_documents {pin}", WORDS_HEADER]
-    rows += [f"# words-format {WORDS_FORMAT}"]
+    rows += [f"# words-format {WORDS_FORMAT}", f"# grading {GRADING}"]
     rows += [f"# output-format {output_format}", f"# documents {len(files)}", f"# universe {universe_size}"]
     noisy = 0
     for f in files:
@@ -927,12 +2311,13 @@ def write_lists(
             dst = out / "words" / (f + ".tsv")
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_text(tsv_of(core), encoding="utf-8")
-            held = out / OTHER_DIR / (f + ".tsv")
-            if other := stable_other(runs, f):
-                held.parent.mkdir(parents=True, exist_ok=True)
-                held.write_text(tsv_of(other), encoding="utf-8")
-            else:
-                held.unlink(missing_ok=True)  # an earlier write to the same folder may have left one
+            for name, key in ((OTHER_DIR, "other"), (NUMBERS_DIR, "numbers")):
+                held = out / name / (f + ".tsv")
+                if counts := stable_counts(runs, f, key):
+                    held.parent.mkdir(parents=True, exist_ok=True)
+                    held.write_text(tsv_of(counts), encoding="utf-8")
+                else:
+                    held.unlink(missing_ok=True)  # an earlier write to the same folder may have left one
         cells = [f, first["status"], str(sum(core.values())), str(first["ocr"]), str(int(not same)), str(first["cost"])]
         rows.append("\t".join([*cells, first["mime"]]))
     (out / "manifest.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
@@ -945,7 +2330,8 @@ Ledger = set[tuple[str, str, int, int]]
 def read_ledger(path: str | Path | None) -> Ledger:
     """`path<TAB>word<TAB>count in the reference<TAB>count now<TAB>reason` lines; no file is an empty ledger.
 
-    The word `*` stands for a whole document that left the corpus: its counts are the word total of the reference and 0.
+    The word `*` stands for a whole document: its counts are the word total of the reference and the one now, which is 0
+    for a document that left the corpus.
     """
     entries: Ledger = set()
     if path and Path(path).exists():
@@ -975,18 +2361,20 @@ def regression_row(
     """One document that regressed. The MIME type is the one of this run, else the one of the reference, else none.
 
     `lost` holds the words that count, as `counted_loss` grades them. A word that the reading does not hold is no part
-    of any row. `back_at` (`copies_back`) gives, for each listed word, the copies that mean the loss is back, so a
-    later run can grade the loss against any reference.
+    of any row. `back_at` (`copies_back`) gives, for every lost word, the copies that mean the loss is back, so a
+    later run can grade the loss against any reference. It can hold numbers that `lost` names by their digits alone.
     """
+    also = sorted(set(back_at or {}) - set(lost))
     mime = next((m for m in (now and now["mime"], ref[f]["mime"]) if m and m != NO_MIME), None)
-    top = sorted(lost.items(), key=lambda kv: (-kv[1], kv[0]))[:WORDS_PER_ROW]
+    ordered = sorted(lost.items(), key=lambda kv: (-kv[1], kv[0]))
+    top = ordered[:WORDS_PER_ROW]
     return {
-        "back_at": [[w, *back_at[w]] for w, _ in top] if back_at else [],
+        "back_at": [[w, *back_at[w]] for w in (*dict(ordered), *also)] if back_at else [],
         "path": f,
         "mime": mime,
         "kind": kind,
         "lost_real": sum(lost.values()),
-        "lost_numbers": sum(n for w, n in lost.items() if w.isdigit()),
+        "lost_numbers": sum(n for w, n in lost.items() if is_number(w)),
         "real_words": [list(w) for w in top],
         "real_distinct": len(lost),
         "lost_total": sum(lost.values()) if kind == "lost" else ref[f]["words"],
@@ -1083,6 +2471,201 @@ def lost_words(
     return lost
 
 
+def missing_numbers(want: Counter[str], now: Counter[str]) -> Counter[str]:
+    """The numbers that the document now prints fewer times, by how many copies.
+
+    A number with no sign and no separator is missing only when its digits now stand there with a sign. Any other
+    loss of it is a lost word. A number with an open dash (`OPEN`) that now has a sign is not missing.
+    """
+    lost, new = want - now, now - want
+    missing: Counter[str] = Counter()
+    for number, n in lost.items():
+        if number.startswith(OPEN):
+            continue
+        body = number.removeprefix(UNSIGNED)
+        signed = new[f"-{body}"] + new[f"+{body}"]
+        missing[number] = (n if body == number else min(n, signed)) - min(lost[OPEN + body], signed)
+    return +missing
+
+
+def beyond_digits(missing: dict[str, int], told: Counter[str]) -> Counter[str]:
+    """The missing numbers, less the copies whose digits are all findings of this run (`told`, the lost words).
+
+    Such a copy left the document with its digits, so it is not named a second time. Each lost copy of the digits stands
+    for one number. An accepted word is no finding, so a ledger line never excuses another number.
+    """
+    left, told = Counter(missing), Counter(told)
+    for number in sorted(left):
+        if number.startswith(UNSIGNED):
+            continue  # its digits are still there, with a sign
+        digits = Counter(DIGITS.findall(number))
+        copies = min(left[number], *(told[d] // n for d, n in digits.items()))
+        left[number] -= copies
+        told.subtract({d: n * copies for d, n in digits.items()})
+    return +left
+
+
+def lost_numbers(
+    f: str, missing: Counter[str], want: Counter[str], now: Counter[str], ledger: Ledger, accepted: list[str]
+) -> dict[str, int]:
+    """The missing numbers that no ledger line accepts; a line accepts a number as it accepts a word."""
+    lost = {}
+    for number, n in sorted(missing.items()):
+        if (f, number, want[number], now[number]) in ledger:
+            accepted.append(f"ACCEPTED {f} {number} {want[number]}->{now[number]} (ledger line)")
+        else:
+            lost[number] = n
+    return lost
+
+
+def repeated_share(want: Counter[str], core: Counter[str], reading: Counter[str], *, partial: bool = False) -> float:
+    """The share of a document that is a second copy of its text.
+
+    A copy is extra when neither the reference nor the reading holds it. When the reading is partial, every word of
+    the document counts, less one copy of each new word that neither side has, so a second copy on a page that the
+    reading did not reach is seen. With a whole reading only words of the reading count, less the new words that
+    neither side has: a document that now reads text that it did not read before has many of those, and a document
+    that prints its text twice has more.
+    """
+    if partial:
+        copies = sum(max(0, n - max(want[w], reading[w])) for w, n in core.items())
+        fresh = sum(1 for w in core if w not in want and w not in reading)
+    else:
+        copies = sum(max(0, core[w] - max(want[w], n)) for w, n in reading.items())
+        fresh = sum(n for w, n in core.items() if w not in want and w not in reading)
+    return (copies - fresh) / max(want.total(), reading.total(), 1)
+
+
+class Grade(NamedTuple):
+    """What the grading of one document gives: its findings, its notes, its accepted losses and its row, if any."""
+
+    found: list[str]
+    notes: list[str]
+    accepted: list[str]
+    row: Record | None
+    unread: bool = False  # a scan that changed, with a part that no reading confirms
+
+
+def unread_scan(f: str, tokens: int, missing: str) -> str:
+    """The finding of a scan that changed and that nothing confirms: a person can decide by this line alone."""
+    return f"UNREAD-SCAN {f} {plural(tokens, 'lost token') if tokens else 'new text'} not confirmed: {missing}"
+
+
+def grade_document(
+    f: str,
+    ref: dict[str, Record],
+    first: Record,
+    now: Lists,
+    *,
+    old: Lists,
+    base: Lists | None,
+    ledger: Ledger,
+    read: Callable[[], tuple[str, str]],
+    scan: Callable[[], ScanReading] | None,
+    office: Office | None,
+) -> Grade:
+    """Grade one document that reads ok against the reference (`old`) and the lists of the newer rules (`base`).
+
+    Growth that no reading can judge fails (`GREW`), because the text can stand there twice: a person compares it. In a
+    scan with an unread page, growth that the other pages do not hold fails too (`UNREAD-SCAN`).
+
+    `read` makes the independent reading and `scan` the one of Tesseract, for a scan that has no other. Both cost time,
+    so a document that lost nothing and did not grow is not read. A loss that only Tesseract can confirm is a newer
+    rule, so it is a loss against `base`, which can hold words that `old` lacks. A scan that Tesseract did not read to
+    its end fails while a lost word is not confirmed: a green run would take that loss into the reference. `office`
+    holds the readings of an Office file with pictures, which `office_loss` compares.
+    """
+    accepted: list[str] = []
+    lost = lost_words(f, old.words, now.words, (old.other, now.other), ledger, accepted)
+    absent = missing_numbers(base.numbers, now.numbers) if base else Counter()
+    gone = lost_numbers(f, absent, base.numbers, now.numbers, ledger, accepted) if base else {}
+    again: list[str] = []
+    newly = lost_words(f, base.words, now.words, (base.other, now.other), ledger, again) if base and scan else {}
+    # no document that grew by less can hold more extra copies than the limit
+    grown = base is not None and (now.words - base.words).total() > REPEAT_LIMIT * base.words.total()
+    if not (lost or gone or grown or newly):
+        return Grade([], [], accepted, None)
+    tokens = sum(lost.values()) or sum(gone.values())
+    want = old
+    source, text = read()
+    reading = words_of(text)
+    missing = ""
+    if source == NO_READING and base and scan:
+        tokens = tokens or sum(newly.values())
+        if newly or gone or grown:
+            seen_text, missing = scan()
+            if seen_text is None:
+                return Grade([unread_scan(f, tokens, missing)], [], accepted, None, unread=True)
+            text = seen_text
+            if seen := scan_words(text):
+                source, reading, lost, want = TESSERACT, seen, newly, base
+                accepted += [line for line in again if line not in accepted]
+    witness = source
+    ocr = bool(first["ocr"] or ref[f]["ocr"]) and not is_office(
+        Path(f)
+    )  # a lost number of an Office file always counts
+    if source == NO_READING and office:
+        witness = OFFICE
+        counted, unsure, missing = office_loss(lost, now.words, office)
+    else:
+        named = beyond_target_lines(lost, want.words, now.words, reading) if f.lower().endswith(".rst") else lost
+        counted = counted_loss(named, now.words, reading, source, ocr)
+        unsure = sum(max(0, n - counted.get(w, 0)) for w, n in newly.items()) if missing else 0
+    copies: dict[str, int] = {}  # each lost copy of a number, also one that is gone with its digits and no finding
+    if base:
+        told = +Counter({w: min(n, base.words[w] - now.words[w]) for w, n in counted.items()})
+        changed = dict(beyond_digits(gone, told))
+        counted |= counted_loss(changed, now.numbers, numbers_of(text), source, ocr)
+        copies = counted_loss(gone, now.numbers, numbers_of(text), source, ocr)
+        unsure = unsure or (sum(max(0, n - counted.get(w, 0)) for w, n in changed.items()) if missing else 0)
+    found = [f"LOST {f} {w} x{n}" for w, n in sorted(counted.items())]
+    if unsure:
+        found.append(unread_scan(f, unsure, missing))
+    notes, row = [], None
+    if counted:
+        held = want.words + base.numbers if base else want.words
+        less = {**lost, **(base.numbers - now.numbers)} if base else lost
+        back_at = copies_back(held, want.other, less, {**counted, **copies})
+        row = regression_row(f, ref, first, "lost", counted, back_at)
+        # a number that is gone with its digits is no finding of its own, and only a page can prove its sign ~keep
+        if unsure or (missing and any(n > copies.get(w, 0) for w, n in gone.items())):
+            row["partial"] = True  # it names only the losses that the pages that were read prove
+    elif tokens and not unsure:
+        notes.append(f"UNCONFIRMED {f} reading={witness}: {tokens} lost tokens, none counted")
+    repeat_open = bool(grown and missing)  # a page that is not read can hold the text that stands there twice
+    if base and grown and source != NO_READING:
+        share = repeated_share(base.words, now.words, reading, partial=bool(missing))
+        was, is_now = base.words.total(), now.words.total()
+        read_new = sum(max(0, min(n, reading[w]) - base.words[w]) for w, n in now.words.items())
+        if share > REPEAT_LIMIT and (f, "*", was, is_now) in ledger:
+            accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
+        elif share > REPEAT_LIMIT and missing:  # the page that is not read can hold the second copy itself
+            twice = f"the other pages show {share:.0%} of the text twice, {was} words before, {is_now} now"
+            way_out = "a ledger line for * accepts it, and a new version of Tesseract tries the page again"
+            found += [] if unsure else [unread_scan(f, 0, f"{missing}; {twice}; {way_out}")]
+        elif share > REPEAT_LIMIT:
+            found.append(f"REPEATED {f} prints {share:.0%} of its text twice: {was} words before, {is_now} now")
+            row = {**row, "twice": True} if row else regression_row(f, ref, first, "repeated", {})
+        # The rule of `GREW` below, less the new words that the pages that were read hold. ~keep
+        elif missing and is_now >= MIN_GROWN_WORDS and is_now - was - read_new > REPEAT_LIMIT * was:
+            if (f, "*", was, is_now) in ledger:
+                accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
+            else:
+                short = "the pages that were read do not hold all of the new text"
+                grew = f"{was} words before, {is_now} now, and {short}"
+                found += [] if unsure else [unread_scan(f, 0, f"{missing}; {grew}")]
+    # No reading can judge this text. `grown` is not enough: a text of the same length with other words has it too. ~keep
+    elif base and now.words.total() - base.words.total() > REPEAT_LIMIT * base.words.total():
+        was, is_now = base.words.total(), now.words.total()
+        if (f, "*", was, is_now) in ledger:
+            accepted.append(f"ACCEPTED {f} * {was}->{is_now} (ledger line)")
+        elif is_now >= MIN_GROWN_WORDS:
+            found.append(f"GREW {f} no independent reading of the new text: {was} words before, {is_now} now")
+    if repeat_open and row:
+        row = {**row, "repeat_open": True}
+    return Grade(found, notes, accepted, row, unread=bool(unsure) or repeat_open)
+
+
 def word_comparability(a: argparse.Namespace) -> tuple[bool, list[str], list[str]]:
     """Whether the words of the reference and of this run compare, with the finding or note that says why not.
 
@@ -1115,12 +2698,15 @@ def judge(
     files: list[str],
     everyone: list[str],
     runs: list[dict[str, Record]],
+    readings: Readings,
+    unread: set[str],
     scope: set[str] | None = None,
     rows: list[Record] | None = None,
 ) -> tuple[list[str], list[str], list[str]]:
     """The findings of a run against its reference: (failures, accepted losses, notes that pass).
 
-    `rows`, when given, receives one record for each document that regressed, for `findings.json`.
+    `rows`, when given, receives one record for each document that regressed, for `findings.json`. `unread` receives
+    each scan that changed and that nothing confirms.
 
     With a `scope` (the documents of `--only`) a reference document outside it is not read, so it is not stale either.
 
@@ -1130,9 +2716,16 @@ def judge(
     fails, and so does one that left the corpus (it needs a `*` line); no ledger line accepts a changed status. A
     document that did not read in the reference and reads now, a gained word and a new document are notes. A reference
     whose word lists are of an older format (`words_format`) cannot be compared word by word: the run notes
-    `NOTCOMPARED` once and grades no word, and every other finding stays. ~keep
+    `NOTCOMPARED` once and grades no word, and every other finding stays. The newer rules (`grade_document`) compare with
+    the lists of `newer_base`; with none, the run notes `NOTGRADED` once and grades by the words alone. ~keep
     """
     comparable, found, notes = word_comparability(a)
+    newer = newer_base(a.reference)
+    if comparable and newer is None:
+        notes.append(
+            "NOTGRADED the reference is from before the check compared numbers, repeated text and the scans that only "
+            "Tesseract reads: this run compares the words alone, and its lists serve the next run"
+        )
     twins = twins_of(everyone)
     plain = run_output_format(a.config) == PLAIN_FORMAT
     accepted: list[str] = []
@@ -1162,17 +2755,26 @@ def judge(
             continue
         if not comparable:
             continue
-        readings = (reference_other(a.reference, f), stable_other(runs, f))
-        lost = lost_words(f, want, core, readings, ledger, accepted)
-        if lost:
-            source, reading = oracle_of(a.root, f, twins, plain=plain)
-            counted = counted_loss(lost, core, reading, source, bool(first["ocr"] or ref[f]["ocr"]))
-            found += [f"LOST {f} {w} x{n}" for w, n in sorted(counted.items())]
-            if counted and rows is not None:
-                back_at = copies_back(want, readings[0], lost, counted)
-                rows.append(regression_row(f, ref, first, "lost", counted, back_at))
-            elif not counted:
-                notes.append(f"UNCONFIRMED {f} reading={source}: {sum(lost.values())} lost tokens, none counted")
+        scanned = (first["ocr"] or ref[f]["ocr"]) and (first["mime"].startswith("image/") or f.lower().endswith(".pdf"))
+        grade = grade_document(
+            f,
+            ref,
+            first,
+            Lists(core, stable_counts(runs, f, "other"), stable_counts(runs, f, "numbers")),
+            old=Lists(want, reference_other(a.reference, f), Counter()),
+            base=lists_in(newer, f),
+            ledger=ledger,
+            read=functools.partial(oracle_of, a.root, f, twins, plain=plain),
+            scan=functools.partial(readings.text, f) if scanned else None,
+            office=office_of(a.root / f, functools.partial(readings.text, f)),
+        )
+        found += grade.found
+        notes += grade.notes
+        accepted += grade.accepted
+        if grade.unread:
+            unread.add(f)
+        if grade.row and rows is not None:
+            rows.append(grade.row)
         if same and not ref[f]["noise"]:
             notes += [f"GAINED {f} {w} x{core[w] - want[w]}" for w in sorted(core) if core[w] > want[w]]
     for f in sorted(f for f in set(ref) - set(everyone) if scope is None or f in scope):
@@ -1257,10 +2859,8 @@ def cmd_run(a: argparse.Namespace) -> int:
     ref = load_reference(a.reference)
     if ref is None and a.require_reference:
         sys.exit(f"no reference lists in {a.reference}; run the write task first, or restore the folder")
-    if ref is not None and shutil.which("pdftotext") is None:
-        sys.exit(PDFTOTEXT_HELP)  # a missing reader would hide every PDF loss, so the run stops before it reads
-    if ref is not None and importlib.util.find_spec("charset_normalizer") is None:
-        sys.exit(DETECTOR_HELP)  # the same for every text file that is not UTF-8
+    if ref is not None and (needed := missing_tool(a.reference, a.scan_limit)):
+        sys.exit(needed)
     everyone = universe(a.root, tooling_rules(a.tooling))
     scope = {ln for ln in a.only.read_text(encoding="utf-8").split("\n") if ln} if a.only else None
     costs = {f: r["cost"] for f, r in (ref or {}).items()}
@@ -1274,6 +2874,8 @@ def cmd_run(a: argparse.Namespace) -> int:
     mine = [f for f in mine if f not in gone]
     if a.retry_timeout is None:
         a.retry_timeout = 2 * a.timeout
+    readings = Readings(a.root, a.readings, a.out / READINGS_DIR, limit=a.scan_limit, language=a.ocr_language)
+    readings.keep(mine)  # before the documents are read, so that a run that is stopped hands them on too ~keep
     passes = max(1, a.noise_passes)
     begun = time.monotonic()
     runs = [run_all(a, mine, ref, begun, passes - n - 1) for n in range(passes)]
@@ -1295,21 +2897,67 @@ def cmd_run(a: argparse.Namespace) -> int:
     found += thin_output(ref, mine, runs)
     if ref is not None:
         found += shrunk_shard(ref, slot, mine)
+    unread: set[str] = set()
     if ref is None:
         print("NOREFERENCE no reference existed: the lists were written, nothing was compared")
     else:
         judged, accepted, notes = judge(
-            ref, a, ledger, files=mine, everyone=everyone, runs=runs, scope=scope, rows=rows
+            ref,
+            a,
+            ledger,
+            files=mine,
+            everyone=everyone,
+            runs=runs,
+            readings=readings,
+            unread=unread,
+            scope=scope,
+            rows=rows,
         )
         found += judged
         for line in (*notes, *accepted):
             print(line)
     if found:
         print("\n".join(found))
-    ok = sorted(f for f in mine if stable_core(runs, f)[0]["status"] == "ok")
+    # `report` takes a document that is in `ok` and has no row for a recovered one, and an unread scan is not that ~keep
+    ok = sorted(f for f in mine if stable_core(runs, f)[0]["status"] == "ok" and f not in unread)
     write_findings(a, rows, found, ok, words_graded=ref is not None and word_comparability(a)[0])
     print(f"CHECKED {len(mine)} documents, {noisy} noisy, {len(found)} findings, lists in {a.out}")
     return 1 if found else 0
+
+
+def cmd_readings(a: argparse.Namespace) -> int:
+    """Read every scan, and the pictures of every Office file, that have no other reading. Keep what `--out` holds.
+
+    A second call goes on where the first stopped. It reads a scan again when its bytes, the rules, the language or the
+    version of Tesseract changed.
+    """
+    for tool, needed in (("pdftotext", PDFTOTEXT_HELP), ("tesseract", TESSERACT_HELP)):
+        if shutil.which(tool) is None:
+            sys.exit(needed)
+    if importlib.util.find_spec("charset_normalizer") is None:
+        sys.exit(DETECTOR_HELP)
+    everyone = universe(a.root, tooling_rules(a.tooling))
+    chosen = set(everyone)
+    if a.only:
+        chosen = {ln for ln in a.only.read_text(encoding="utf-8").split("\n") if ln}
+        if unknown := sorted(chosen - set(everyone)):
+            sys.exit(f"the corpus does not hold {len(unknown)} documents of the --only file, first {unknown[0]}")
+    files = [f for f in everyone if f in chosen and f.rsplit(".", 1)[-1].lower() in SCAN_EXT | OFFICE_EXT]
+    if gone := missing_files(a.root, files):
+        sys.exit(f"{len(gone)} scans are not on the disk, first {sorted(gone)[0]}")
+    files = [f for f in files if not is_office(a.root / f) or office_pictures(a.root / f)]
+    twins = twins_of(everyone)
+    readings = Readings(a.root, a.out, a.out, language=a.ocr_language)
+
+    def read(rel: str) -> str | None:
+        source, _ = oracle_of(a.root, rel, twins, plain=True)
+        return readings.text(rel, renew=True).text if source == NO_READING else None
+
+    with cf.ThreadPoolExecutor(max_workers=a.jobs) as pool:
+        texts = [text for text in pool.map(read, files) if text is not None]
+    empty = sum(not scan_words(text) for text in texts)
+    print(f"READINGS {len(texts)} scans, {len(readings.read_now)} read now, {empty} with no text, in {a.out}")
+    return 0
 
 
 def cmd_merge(a: argparse.Namespace) -> int:
@@ -1347,7 +2995,7 @@ def cmd_merge(a: argparse.Namespace) -> int:
     total = sizes.pop()
     if not rows or len(rows) * 100 < total * MIN_PERCENT:
         sys.exit(f"the parts hold {len(rows)} of the {total} documents of the corpus; at least {MIN_PERCENT}% must")
-    for lists in ("words", OTHER_DIR):
+    for lists in ("words", OTHER_DIR, NUMBERS_DIR):
         for part in a.parts:
             if (part / lists).is_dir():
                 shutil.copytree(part / lists, a.out / lists, dirs_exist_ok=True)
@@ -1355,17 +3003,44 @@ def cmd_merge(a: argparse.Namespace) -> int:
             if not any((part / lists / held.relative_to(a.out / lists)).is_file() for part in a.parts):
                 held.unlink()
     a.out.mkdir(parents=True, exist_ok=True)
+    grading = min(header_number(part, GRADING_LINE) for part in a.parts)
     head = [
         f"# commit {a.commit}",
         f"# tokenizer {TOKENIZER_VERSION}",
         f"# test_documents {pin}",
         WORDS_HEADER,
         f"# words-format {WORDS_FORMAT}",
+        *([f"# grading {grading}"] if grading > 1 else []),
         *([f"# output-format {fmt}"] if (fmt := formats.pop()) else []),
     ]
     (a.out / "manifest.tsv").write_text("\n".join([*head, *sorted(rows)]) + "\n", encoding="utf-8")
     (a.out / "commit.txt").write_text(a.commit + "\n")
     print(f"MERGED {len(rows)} documents from {len(a.parts)} parts, commit {a.commit}")
+    return 0
+
+
+def cmd_since(a: argparse.Namespace) -> int:
+    """Write the reference again, unchanged, with the lists of a red run beside it for the newer rules (`GRADING`).
+
+    A red run publishes no reference, because the next run would then compare with the text that lost words. So a
+    reference from before the newer rules would never get their lists while a loss is open. This keeps its words and its
+    commit for the word rule, and puts the lists of the run in `since/`. It writes nothing when the reference has such
+    lists, and nothing for a run that failed as a whole, lacks a shard, or compared with another reference.
+    """
+    if newer_base(a.reference):
+        print(f"SKIP {a.reference} holds the lists of every rule")
+        return 0
+    data = [json.loads(f.read_text(encoding="utf-8")) for f in part_files(a.parts, FINDINGS)]
+    shards = {d["shard"] for d in data}
+    want = max([1, *(int(s.split("/")[1]) for s in shards if s)])
+    commit = (a.reference / "commit.txt").read_text(encoding="utf-8").strip()
+    whole = len(shards) == want and all(d["words_graded"] and not d["run"] for d in data)
+    if not whole or {d["reference"]["commit"] for d in data} != {commit}:
+        print(f"SKIP the run is not whole, or it compared with another reference than {commit}")
+        return 0
+    cmd_merge(argparse.Namespace(out=a.out / SINCE_DIR, commit=a.commit, parts=a.parts))
+    shutil.copytree(a.reference, a.out, dirs_exist_ok=True)
+    print(f"KEPT the reference of {commit}, with the lists of {a.commit} in {SINCE_DIR}/")
     return 0
 
 
@@ -1378,6 +3053,7 @@ KIND_PHRASE = {
     "fails": ("now fails to read", "now fail to read"),
     "timeout": ("times out", "time out"),
     "removed": ("was removed", "were removed"),
+    "repeated": ("prints text twice", "print text twice"),
 }
 EPIC_TITLE = "bug(ci): word regressions on main"
 # The labels of each issue kind, sent in the create call: the type and a severity (P1 wrong or degraded output,
@@ -1472,8 +3148,8 @@ def group_title(mime: str, docs: dict[str, str]) -> str:
 
 
 def row_digest(r: Record) -> str:
-    """The digest of what a row says about a document: only the counted words move it."""
-    flat = [r["path"], r["kind"], r["lost_real"], r["real_words"]]
+    """The digest of what a row says about a document: only the counted words and a repeat move it."""
+    flat = [r["path"], r["kind"], r["lost_real"], r["real_words"], *(["twice"] if r.get("twice") else [])]
     return hashlib.sha256(json.dumps(flat).encode()).hexdigest()[:16]
 
 
@@ -1485,13 +3161,25 @@ NAMES_LISTED = 10
 
 def back_of(rows: list[Record]) -> dict[str, list[list[Any]]]:
     """For each lost document, its words and the counts of each that mean the loss is back (`copies_back`). A document
-    with more lost words than its row lists has none: a later run could not see every lost word come back.
+    whose row does not give the counts of every lost word has none: a later run could not see each one come back.
     """
     return {
-        r["path"]: r["back_at"]
-        for r in rows
-        if r["kind"] == "lost" and "back_at" in r and r["real_distinct"] <= len(r["back_at"])
+        r["path"]: r["back_at"] for r in rows if r["kind"] == "lost" and r["real_distinct"] <= len(r.get("back_at", []))
     }
+
+
+def joined_targets(held: list[list[Any]] | None, new: list[list[Any]] | None) -> list[list[Any]] | None:
+    """The targets (`back_of`) of a document that a run read in part: each one that the issue holds, and what the
+    run adds. Of two targets for one word, the one that asks for more copies stays. None when one side has none:
+    the rest alone would let the issue close too early.
+    """
+    if held is None or new is None:
+        return None
+    targets = {t[0]: t for t in held}
+    for t in new:
+        if t[0] not in targets or t[1] > targets[t[0]][1]:
+            targets[t[0]] = t
+    return list(targets.values())
 
 
 def row_counts(r: Record) -> list[Any]:
@@ -1505,9 +3193,9 @@ def row_counts(r: Record) -> list[Any]:
 def example_words(words: list[list[Any]]) -> list[str]:
     """The example words of a document, by count: words of 4 letters or more first, then shorter words, then numbers."""
     names = [w for w, _ in words]
-    long = [w for w in names if not w.isdigit() and len(w) >= 4]
-    short = [w for w in names if not w.isdigit() and len(w) < 4]
-    return (long + short + [w for w in names if w.isdigit()])[:EXAMPLE_WORDS]
+    long = [w for w in names if not is_number(w) and len(w) >= 4]
+    short = [w for w in names if not is_number(w) and len(w) < 4]
+    return (long + short + [w for w in names if is_number(w)])[:EXAMPLE_WORDS]
 
 
 def plural(n: int, one: str, many: str | None = None) -> str:
@@ -1526,7 +3214,8 @@ def doc_line(r: Record) -> str:
     """The line of a document in the collapsed list of the body."""
     if r["kind"] != "lost":
         return f"- `{r['path']}`: {r['kind']}"
-    return f"- `{r['path']}`: real: {word_list(r['real_words'], r['real_distinct'])}"
+    twice = "; prints its text twice" if r.get("twice") else ""
+    return f"- `{r['path']}`: real: {word_list(r['real_words'], r['real_distinct'])}{twice}"
 
 
 def short_path(path: str, width: int = 44) -> str:
@@ -1547,6 +3236,225 @@ def names(paths: list[str]) -> str:
     return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
 
 
+def code_span(text: str, *, cell: bool = False) -> str:
+    """`text` as inline code that a backtick in it does not end; in a table `cell`, a `|` does not end the cell."""
+    text = " ".join(text.splitlines())
+    fence = "`"
+    while fence in text:
+        fence += "`"
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    span = f"{fence}{pad}{text}{pad}{fence}"
+    return span.replace("|", "\\|") if cell else span
+
+
+def short_labels(paths: list[str]) -> dict[str, str]:
+    """A short name for each path, no two alike: the file name, or the path when two files share a name, cut in the
+    middle unless the cut would make two alike.
+    """
+    bases = Counter(p.rsplit("/", 1)[-1] for p in paths)
+    named = {p: p.rsplit("/", 1)[-1] if bases[p.rsplit("/", 1)[-1]] == 1 else p for p in paths}
+    shorts = Counter(short_path(n) for n in named.values())
+    return {p: short_path(n) if shorts[short_path(n)] == 1 else n for p, n in named.items()}
+
+
+def note_section(heading: str, items: list[tuple[Any, ...]], *, table: bool) -> list[str]:
+    """One kind of change of a comment: its heading, and a table or a list of its documents, in the order of the first
+    value of each item. An item is that value and then the cells of the table, or the line of the list. No document
+    means no heading.
+    """
+    if not items:
+        return []
+    ordered = [item[2:] for item in sorted(items, key=lambda item: item[:2])]
+    more = len(ordered) - NAMES_LISTED
+    if table:
+        rows = ["| Document | Before | Now |", "|---|---|---|"]
+        rows += ["| " + " | ".join(cells) + " |" for cells in ordered[:NAMES_LISTED]]
+        rows += [f"| … {more} more | | |"] if more > 0 else []
+    else:
+        rows = [f"- {line}" for (line,) in ordered[:NAMES_LISTED]]
+        rows += [f"- … and {more} more"] if more > 0 else []
+    return [f"### {heading}: {plural(len(items), 'document')}", "\n".join(rows)]
+
+
+# the kinds of a document that the run did not read; a document of any other kind (`lost`, `repeated`) was read ~keep
+UNREAD_NOW = {"fails": "fails to read", "timeout": "times out", "removed": "was removed"}
+# What a run that read a document found on it. A later read that fails does not replace it. ~keep
+GRADED_KINDS = ("lost", "repeated")
+
+
+def verdict_of(
+    lost_was: set[str],
+    lost_now: set[str],
+    more: int,
+    *,
+    gone: int,
+    failed: int,
+    compared: bool,
+    alike: bool,
+) -> str:
+    """What the first line of the comment of a change says the run finds. `more` is the change of the words lost, and
+    `alike` says that both runs read the same documents, so their numbers compare.
+    """
+    unread_phrase = f"{plural(failed, 'document')} that it could not read"
+    if compared:
+        verdict = f"{'more' if more > 0 else 'fewer' if more < 0 else 'the same number of'} lost words"
+        if alike:
+            if lost_was == lost_now:
+                where = "the same document" if len(lost_now) == 1 else f"the same {len(lost_now)} documents"
+            else:
+                step = len(lost_now) - len(lost_was)
+                where = f"{'more' if step > 0 else 'fewer' if step < 0 else 'as many'} documents"
+            verdict += f" in {where}"
+        if failed:
+            verdict += f", and {unread_phrase}"
+    else:
+        parts = [f"{plural(gone, 'document')} with no lost word left"] if gone else []
+        parts += [unread_phrase] if failed else []
+        verdict = " and ".join(parts) or "a change"
+    return verdict
+
+
+def totals_table(
+    columns: list[str], documents: tuple[int, int], words: tuple[int, int | str], *, compared: bool
+) -> str:
+    """The documents that lose words and the words lost, before and now; only now when nothing is compared."""
+    rows = ["| | " + " | ".join(columns) + " |", "|---" * (len(columns) + 1) + "|"]
+    for title, (before, after) in (("Documents that lose words", documents), ("Real words lost", words)):
+        cells = [*([str(before)] if compared else []), f"**{after}**"]
+        rows.append(f"| {title} | " + " | ".join(cells) + " |")
+    return "\n".join(rows)
+
+
+def twice_of(state: Record) -> set[str]:
+    """The documents of a group that lose words and also print their text twice. One that only prints it twice has the
+    kind `repeated`.
+    """
+    return set(state.get("twice", []))
+
+
+def repeats_of(state: Record) -> set[str]:
+    """Every document of a group that prints its text twice, with lost words or without."""
+    return twice_of(state) | {p for p, kind in state["docs"].items() if kind == "repeated"}
+
+
+def held_count(state: Record, path: str) -> int | None:
+    """The real words that a document of a group lost, as its state records them; none when it records none."""
+    held = state.get("counts", {}).get(path)
+    return held[0] if held else None
+
+
+def counts_key(state: Record) -> str:
+    """A digest of the lost words that a state records for each document."""
+    lost = {p: c[0] for p, c in state.get("counts", {}).items() if c}
+    return hashlib.sha256(json.dumps(lost, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def counting_run(state: Record) -> str | None:
+    """The run that counted the words of a state. An older reporter keeps the record and writes its own counts, so
+    the record names a run only while the counts are the ones that it was written with.
+    """
+    commit, key = state.get("at") or (None, None)
+    return commit if key == counts_key(state) else None
+
+
+def comparison(old: Record, new: Record, *, graded: bool, read: set[str]) -> tuple[bool, set[str], set[str], set[str]]:
+    """Whether the comment of a change compares the two runs, and the documents of its totals: those left out of
+    both columns, those that lost words before and those that lose words now.
+
+    The runs compare only when a document has a counted number in them: `graded` says that this run and the issue
+    can hold one. A comparison leaves out a document that only one of the two runs read, and one that lost words and
+    is not in `read`, the documents of this run. With no comparison, nothing is left out and there is no earlier
+    column.
+    """
+    was, now = shown_kinds(old), shown_kinds(new)
+    lost_now = {p for p, kind in now.items() if kind == "lost"}
+    if not graded:
+        return False, set(), set(), lost_now
+    excluded = {p for p in was if (was[p] in UNREAD_NOW) != (now.get(p, "lost") in UNREAD_NOW)}
+    lost_was = {p for p, kind in was.items() if kind == "lost"}
+    excluded |= (lost_was | lost_now) - read
+    uncounted = {p for p in lost_now if held_count(new, p) is None} | {
+        p for p in lost_was if held_count(old, p) is None
+    }
+    if not (lost_was | lost_now) - excluded - uncounted:
+        return False, set(), set(), lost_now
+    return True, excluded, lost_was - excluded, lost_now - excluded
+
+
+def counted_at(old: Record, new: Record, mine: list[Record], kept: list[str], commit: str) -> str | None:
+    """The run that counted the words of a group that `commit` writes again; none when its counts are from two runs.
+
+    A count that the run carries over, for a document that it did not read, is from an earlier run. The earlier name
+    then stays only while the counts that the run did read are the same as before and no document left the group.
+    A count that a failed read hides is carried over too: a later run can show it again.
+    """
+    was = shown_kinds(old)
+    if not any(new["docs"][p] == "lost" and held_count(new, p) is not None for p in kept):
+        return commit
+    same = was.keys() <= new["docs"].keys() and all(
+        was[r["path"]] == "lost" and held_count(old, r["path"]) == r["lost_real"] for r in mine if r["kind"] == "lost"
+    )
+    return counting_run(old) if same else None
+
+
+def note_changes(
+    old: Record,
+    new: Record,
+    gone: list[str],
+    touched: set[str],
+    *,
+    read: set[str],
+    label: dict[str, str],
+    compared: bool,
+) -> list[str]:
+    """The sections of the comment of a change, one for each kind of change that has a document."""
+    was, now = shown_kinds(old), shown_kinds(new)
+    worse, better, same, again, unread, unknown, found, twice, once = [], [], [], [], [], [], [], [], []
+    for p in gone:
+        before = held_count(old, p) if was[p] == "lost" else None
+        note = f" ({before} before)" if compared and before is not None else ""
+        if compared and was[p] in UNREAD_NOW:
+            note = " (could not be read before)"
+        elif was[p] == "repeated":
+            note = " (printed its text twice before)"
+        found.append((-(before or 0), p, code_span(label[p]) + note))
+    for p in touched - set(gone):
+        before, after = held_count(old, p) if was[p] not in UNREAD_NOW else None, held_count(new, p)
+        name = code_span(label[p], cell=True)
+        ended = now[p] == "lost" and p in repeats_of(old) - repeats_of(new)
+        if ended:
+            once.append((-(after or 0), p, code_span(label[p]) + (f" ({after})" if after else "")))
+        if now[p] == "repeated":
+            twice.append((0, p, code_span(label[p]) + (f" ({before} lost words before)" if before else "")))
+        elif now[p] != "lost":
+            earlier = UNREAD_NOW.get(was[p]) or ("not recorded" if before is None else str(before))
+            unread.append((0, p, name, earlier, UNREAD_NOW[now[p]]))
+        elif p in twice_of(new) - twice_of(old):
+            twice.append((0, p, code_span(label[p]) + f" (and loses {plural(after or 0, 'word')})"))
+        elif was[p] in UNREAD_NOW:
+            value = f"**{after}**" if p in read and after is not None else "not compared"
+            again.append((-(after or 0), p, name, UNREAD_NOW[was[p]], value))
+        elif not compared or before is None or after is None:
+            unknown.append((-(after or 0), p, code_span(label[p]) + f" ({after} now)"))
+        elif after > before:
+            worse.append((-after, p, name, str(before), f"**{after}**"))
+        elif after < before:
+            better.append((-before, p, name, str(before), f"**{after}**"))
+        elif not ended:
+            same.append((-after, p, f"{code_span(label[p])} ({after})"))
+    return [
+        *note_section("Worse", worse, table=True),
+        *note_section("Prints its text twice", twice, table=False),
+        *note_section("Could not be read", unread, table=True),
+        *note_section("Read again, and words are lost", again, table=True),
+        *note_section("Better, but words are still lost", better, table=True),
+        *note_section("No lost word left", found, table=False),
+        *note_section("Same count, other words", same, table=False),
+        *note_section("No longer prints its text twice", once, table=False),
+        *note_section("Changed, with no earlier count", unknown, table=False),
+    ]
+
+
 def examples_cell(counts: list[Any] | None, kind: str) -> str:
     if counts is None:
         return "not read in this run"
@@ -1555,7 +3463,7 @@ def examples_cell(counts: list[Any] | None, kind: str) -> str:
     words = counts[1]
     if not words:
         return "none"
-    return ("numbers " if all(w.isdigit() for w in words) else "") + ", ".join(words)
+    return ("numbers " if all(is_number(w) for w in words) else "") + ", ".join(words)
 
 
 def trend_sentence(trend: Record | None) -> str:
@@ -1586,8 +3494,8 @@ def listed_lines(body: str, paths: list[str]) -> dict[str, str]:
 
 
 def shown_kinds(state: Record) -> dict[str, str]:
-    """The kind that an issue shows for each document. `docs` keeps `lost` for a document that lost words until a run
-    grades them; `unread` holds the failure of a later read beside it.
+    """The kind that an issue shows for each document. `docs` keeps `lost` or `repeated` for a document until a run
+    grades it again; `unread` holds the failure of a later read beside it.
     """
     return {**state["docs"], **state.get("unread", {})}
 
@@ -1611,8 +3519,12 @@ def group_summary(a: argparse.Namespace, mime: str, state: Record) -> str:
     if lost:
         figures = f" ({plural(numbers, 'number')})" if numbers else ""
         text += f" {plural(real, 'real word')}{figures} {'is' if real == 1 else 'are'} lost."
-    if len(lost) < len(docs):
-        text += f" {plural(len(docs) - len(lost), 'document')} no longer read."
+    only = sum(k == "repeated" for k in docs.values())
+    twice = only + len(twice_of(state).intersection(lost))
+    if twice and only < len(docs):
+        text += f" {plural(twice, 'document')} {KIND_PHRASE['repeated'][twice != 1]}."
+    if len(lost) + only < len(docs):
+        text += f" {plural(len(docs) - len(lost) - only, 'document')} no longer read."
     return text + trend_sentence(state.get("trend"))
 
 
@@ -1645,20 +3557,34 @@ def group_table(state: Record) -> str:
 def fitted(state: Record) -> Record:
     """The state with the lost-word lists (`back`) of the largest documents left out until it takes at most half the
     budget of a body. A document left out cannot close its group after a rebaseline; a person closes it. The state names
-    the documents that it leaves out (`cut`), so a later run does not write the same body again to add them back.
+    the documents that it leaves out (`cut`), so a later run does not write the same body again to add them back. A
+    group too large for its counts keeps the example words of its top table rows and names the run artifacts for all.
     """
     if "back" not in state:
         return state
     full = state["back"]
-    back = dict(full)
+    order = sorted(sorted(full, reverse=True), key=lambda p: len(full[p]))  # the largest last
 
-    def trimmed() -> Record:
+    def trim_examples(candidate: Record) -> Record:
+        counts = candidate.get("counts")
+        if not counts:
+            return candidate
+        totals = sorted(counts, key=lambda p: (-((counts[p] or [0])[0]), p))
+        shown = set(totals[:TABLE_ROWS])
+        return {
+            **candidate,
+            "counts": {p: (c if p in shown or not c or len(c) < 2 else [c[0], [], *c[2:]]) for p, c in counts.items()},
+        }
+
+    def with_first(n: int) -> Record:
+        back = {p: full[p] for p in order[:n]}
         cut = sorted(({*state.get("cut", []), *full} & state["docs"].keys()) - back.keys())
-        return {**state, "back": back, "cut": cut}
+        return trim_examples({**state, "back": back, "cut": cut})
 
-    while back and len(encode_state(trimmed())) > BODY_BUDGET // 2:
-        del back[max(sorted(back), key=lambda p: len(back[p]))]
-    return trimmed()
+    # a search by halves: one try for each list took a minute for 300 lists of 1,000 words ~keep
+    sizes = range(len(order) + 1)
+    over = bisect.bisect_right(sizes, BODY_BUDGET // 2, key=lambda n: len(encode_state(with_first(n))))
+    return with_first(max(0, over - 1))
 
 
 def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: Record) -> str:
@@ -1685,10 +3611,16 @@ def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: R
     tail = f"\n<!-- corpus-regression: {mime} {red} -->\n<!-- corpus-regression-state: {encode_state(state)} -->\n"
     for limit in range(len(listed), -1, -25):
         shown = listed[:limit]
-        if docs > limit:
+        cut_list = docs > limit
+        if cut_list:
             shown.append(f"- and {docs - limit} more documents")
         details = f"{DETAILS_OPEN}{chr(10).join(shown)}{DETAILS_CLOSE}\n\n" if shown else ""
-        body = f"{start}{details}{repro}"
+        artifacts = (
+            f"The full document list and word lists are in the run's `corpus-findings-part-*` artifacts: {a.run_url}.\n\n"
+            if cut_list
+            else ""
+        )
+        body = f"{start}{details}{artifacts}{repro}"
         if len(body) + len(tail) < BODY_BUDGET:
             return body + tail
     sys.exit("a group does not fit one issue body")
@@ -1952,28 +3884,45 @@ class Reporter:
         recovered. A run that graded no word says nothing about a lost word, so it recovers only a document that did
         not read before. A failed read grades no word either: it goes into `unread`, and the lost words, their counts
         and their targets stay as the last graded read left them. The report before the grading wrote the failure over
-        the lost words, so without the mark such a run recovers no document.
+        the lost words, so without the mark such a run recovers no document. A `partial` row names only the losses
+        that the pages that were read prove. It takes no recorded target away, and it replaces the recorded words
+        only when it names at least as many.
         """
         by_path = {r["path"]: r for r in self.rows}
         mine = [by_path[p] for p in by_path if owner.get(p) == issue["number"]]
-        failed = {r["path"]: r["kind"] for r in mine if r["kind"] != "lost" and state["docs"][r["path"]] == "lost"}
+        failed = {
+            r["path"]: r["kind"] for r in mine if r["kind"] in UNREAD_NOW and state["docs"][r["path"]] in GRADED_KINDS
+        }
         mine = [r for r in mine if r["path"] not in failed]
+        # a run that could not read every page does not say that a repeat is gone ~keep
+        still = {r["path"] for r in mine if r.get("repeat_open")} & repeats_of(state)
+        mine = [{**r, "twice": True} if r["path"] in still else r for r in mine]
         legacy = "oracle" not in state
+        held, cut = state.get("back", {}), state.get("cut", [])
+        back = back_of(mine)
+        partial = {r["path"] for r in mine if r.get("partial") and state["docs"][r["path"]] == "lost"}
+        for p in partial:
+            targets = joined_targets(held.get(p), back.pop(p, None))
+            back |= {p: targets} if targets is not None else {}
+        fewer = {
+            r["path"] for r in mine if r["path"] in partial and r["lost_real"] < (held_count(state, r["path"]) or 0)
+        }
+        mine = [r for r in mine if r["path"] not in fewer]
         graded = {
             p
             for p, kind in state["docs"].items()
-            if p in self.ok and (self.words_graded or (kind != "lost" and not legacy))
+            if p in self.ok and (self.words_graded or (kind in UNREAD_NOW and not legacy))
         }
         gone = sorted(graded - by_path.keys())
-        kept = sorted(p for p in state["docs"] if p not in gone and (p in failed or p not in by_path))
+        kept = sorted(p for p in state["docs"] if p not in gone and (p in failed or p in fewer or p not in by_path))
         was_unread = state.get("unread", {})
-        unread = {p: kind for p, kind in was_unread.items() if p in kept and p not in self.ok} | failed
+        unread = {p: kind for p, kind in was_unread.items() if p in kept and p not in self.ok and p not in fewer}
+        unread |= failed
         before = {} if legacy else state["counts"]
         changed = [] if legacy else [r for r in mine if row_digest(r) != state["rows"].get(r["path"])]
         moved = set() if legacy else {p for p, _ in was_unread.items() ^ unread.items()} - set(gone)
         again = legacy and self.words_graded
-        held, cut = state.get("back", {}), state.get("cut", [])
-        retarget = any(held.get(p) != targets for p, targets in back_of(mine).items() if p not in cut)
+        retarget = any(held.get(p) != targets for p, targets in back.items() if p not in cut)
         short = self.a.commit[:7]
         if not mine and not kept:
             low = prev or state["red"]
@@ -1983,18 +3932,15 @@ class Reporter:
         elif gone or changed or moved or again or retarget:
             docs = {**{p: state["docs"][p] for p in kept}, **{r["path"]: r["kind"] for r in mine}}
             counts = {p: before.get(p) for p in kept} | {r["path"]: row_counts(r) for r in mine}
-            worse, better, other = [], [], []
+            worse, better = [], []
             for r in changed:
                 old = before.get(r["path"])
                 now = row_counts(r)
-                if not old or old[0] == now[0]:
-                    other.append(r["path"])
-                elif now[0] > old[0]:
+                if old and now[0] > old[0]:
                     worse.append(r["path"])
-                else:
+                elif old and now[0] < old[0]:
                     better.append(r["path"])
-            for p in sorted(moved - {r["path"] for r in changed}):
-                (worse if p in unread and p not in was_unread else other).append(p)
+            worse += [p for p in moved - {r["path"] for r in changed} if p in unread and p not in was_unread]
             trend = None
             if gone or changed or moved:
                 trend = {
@@ -2006,14 +3952,19 @@ class Reporter:
                 }
             new = {**state, "docs": docs, "counts": counts, "trend": trend or state.get("trend"), "oracle": 1}
             new["unread"] = unread
+            new["twice"] = sorted(twice_of(state).intersection(kept) | {r["path"] for r in mine if r.get("twice")})
             new["rows"] = {p: state["rows"][p] for p in kept if p in state["rows"]}
             new["rows"] |= {r["path"]: row_digest(r) for r in mine}
-            new["back"] = {p: v for p, v in held.items() if p in kept} | back_of(mine)
+            new["back"] = {p: v for p, v in held.items() if p in kept} | back
+            counted = counted_at(state, new, mine, kept, self.a.commit)
+            new["at"] = [counted, counts_key(new)] if counted else None
             listed = {**listed_lines(issue["body"], kept), **{r["path"]: doc_line(r) for r in mine}}
             title = group_title(state["mime"], shown_kinds(new))
             # The comment comes first: a body that holds the change stops the next comment about it. ~keep
             if gone or changed or moved:
-                self.comment(issue, self.change_note(new, gone, worse, better, other, compared=not legacy))
+                touched = {r["path"] for r in changed} | moved
+                read = {r["path"] for r in mine} | failed.keys()
+                self.comment(issue, self.change_note(state, new, gone, touched, read, legacy=legacy))
             self.call(
                 "PATCH",
                 f"issues/{issue['number']}",
@@ -2021,28 +3972,97 @@ class Reporter:
             )
 
     def change_note(
-        self, state: Record, gone: list[str], worse: list[str], better: list[str], other: list[str], *, compared: bool
+        self,
+        old: Record,
+        new: Record,
+        gone: list[str],
+        touched: set[str],
+        read: set[str],
+        *,
+        legacy: bool,
     ) -> str:
-        """The comment of a change: what recovered and what got worse, and where the group stands now.
+        """The comment of a change: the totals before and now, and the documents of each kind of change.
 
-        A group of the old form has no earlier counts, so `compared` is false and the note does not say that none
-        got worse.
+        `touched` are the documents that changed and `read` the ones that this run compared or failed to read. A group
+        of the old form has no earlier counts, and a run that graded no word compared none: the comment then has no
+        column of the earlier run and says nothing about more or fewer. The run that counted the earlier words (`at`)
+        names that column and the link. When the issue records none, or it still lists a failed read, the column that
+        it shows is not the one of a single run: it says `Before` and there is no link.
         """
-        parts = []
-        if gone:
-            verb = "has no lost word left" if len(gone) == 1 else "have no lost word left"
-            parts.append(f"{plural(len(gone), 'document')} {verb}: {names(gone)}.")
-        if worse:
-            parts.append(f"{plural(len(worse), 'document')} got worse: {names(worse)}.")
-        elif gone and compared:
-            parts.append("None got worse.")
-        if better:
-            parts.append(f"{plural(len(better), 'document')} lost fewer words: {names(better)}.")
-        if other:
-            parts.append(f"{plural(len(other), 'document')} changed: {names(other)}.")
-        real = sum(c[0] for c in shown_counts(state))
-        now = f"Now {plural(len(state['docs']), 'document')}, {plural(real, 'real word')}."
-        return f"At {self.a.commit[:7]} ({day_month(self.day)}): {' '.join(parts)} {now}"
+        counted = counting_run(old)
+        compared, excluded, lost_was, lost_now = comparison(
+            old, new, graded=not legacy and self.words_graded, read=read | set(gone)
+        )
+        commit = self.a.commit
+        low = counted if counted != commit and not old.get("unread") else None
+        was, now = shown_kinds(old), shown_kinds(new)
+        label = short_labels(sorted(was.keys() | now.keys()))
+        newly_unread = [p for p in touched if was[p] in GRADED_KINDS and now.get(p, "lost") in UNREAD_NOW]
+        uncounted = {p for p in lost_now if held_count(new, p) is None} | {
+            p for p in lost_was if held_count(old, p) is None
+        }
+        words_now = sum(held_count(new, p) or 0 for p in lost_now - uncounted)
+        words_was = sum(held_count(old, p) or 0 for p in lost_was - uncounted)
+
+        finding = verdict_of(
+            lost_was,
+            lost_now,
+            words_now - words_was,
+            gone=len(gone),
+            failed=len(newly_unread),
+            compared=compared,
+            alike=not excluded,
+        )
+        day = day_month(self.day)
+        head = [f"{commit_link(self.a.repo, low) if low else 'Before'}"] if compared else []
+        columns = [*head, f"{commit[:7]} ({day})"]
+        documents = (len(lost_was), len(lost_now))
+        unknown = not compared and lost_now <= uncounted
+        totals = totals_table(columns, documents, (words_was, "unknown" if unknown else words_now), compared=compared)
+        out = [f"**The nightly check of {commit_link(self.a.repo, commit)} ({day}) finds {finding}.**"]
+        # with nothing compared and no document that loses words, a table would state zeros that no run counted ~keep
+        out += [totals] if compared or lost_now else []
+        # with nothing compared, the one column keeps the documents that this run did not read ~keep
+        stale = 0 if compared else len(lost_now - read - set(self.ok))
+        if stale:
+            out.append(
+                f"{plural(stale, 'document')} in the column {'was' if stale == 1 else 'were'} not read in this run "
+                f"and {'keeps' if stale == 1 else 'keep'} what an earlier run found."
+            )
+        if compared and counted is None:
+            out.append("The earlier counts can come from different runs.")
+        if excluded:
+            n = len(excluded)
+            out.append(
+                f"{plural(n, 'document')} {'was' if n == 1 else 'were'} not read in one of the two runs, so "
+                f"{'it is' if n == 1 else 'they are'} in neither column."
+            )
+        if uncounted:
+            n = len(uncounted)
+            out.append(
+                f"{plural(n, 'document')} {'has' if n == 1 else 'have'} no recorded count, so the word totals leave "
+                f"{'it' if n == 1 else 'them'} out."
+            )
+        if low and compared:
+            out.append(f"[Commits between the two runs](https://github.com/{self.a.repo}/compare/{low}...{commit})")
+        out += note_changes(old, new, gone, touched, read=read, label=label, compared=compared)
+        end = []
+        if compared:
+            rest = now.keys() - touched
+            unchanged, skipped = len(rest & read), len(rest - read)
+            if unchanged:
+                end.append(f"The other {plural(unchanged, 'document')} did not change.")
+            if skipped:
+                were = "was" if skipped == 1 else "were"
+                end.append(f"{plural(skipped, 'document')} {were} not compared in this run.")
+        elif legacy:
+            end.append("The earlier counts of this issue were not recorded, so this comment compares none.")
+        elif not self.words_graded:
+            end.append("This run compared no words.")
+        else:
+            end.append("No document has a count from both runs, so this comment compares none.")
+        end.append("The issue text has the full word lists.")
+        return "\n\n".join([*out, " ".join(end)])
 
     def open_groups(self, fresh: dict[str, list[Record]], ref: str) -> list[str]:
         """File one issue for each MIME type with a new regression, largest group first; return the types left over."""
@@ -2060,9 +4080,11 @@ class Reporter:
                 "rows": {r["path"]: row_digest(r) for r in group},
                 "counts": {r["path"]: row_counts(r) for r in group},
                 "back": back_of(group),
+                "twice": sorted(r["path"] for r in group if r.get("twice")),
                 "trend": None,
                 "oracle": 1,
             }
+            state["at"] = [self.a.commit, counts_key(state)]
             title = group_title(mime, state["docs"])
             listed = {r["path"]: doc_line(r) for r in group}
             self.opened.append(self.file(title, group_body(self.a, mime, listed, state)))
@@ -2132,23 +4154,26 @@ class Reporter:
         return self.newer_cache[sha]
 
     def run_words(self, path: str) -> tuple[Counter[str], Counter[str]] | None:
-        """The words that this run read for a document and their other readings, from the word lists beside the
-        findings; none when the run did not read it, or graded no word because its words do not compare.
+        """The words and numbers that this run read for a document, and the other readings of its hyphens, from the
+        lists beside the findings; none when the run did not read it, or graded no word because its words do not compare.
         """
         held = [folder for folder in self.lists if (folder / "words" / (path + ".tsv")).is_file()]
         if path not in self.ok or not held or not self.words_graded:
             return None
-        return reference_words(held[0], path), reference_other(held[0], path)
+        return reference_words(held[0], path) + reference_numbers(held[0], path), reference_other(held[0], path)
 
     def grade_back(self, state: Record) -> tuple[list[str], list[str], list[str]]:
         """The documents of a group whose lost words are all back in this run, those that still lose one, and those
         that this run cannot grade: not read, or a group that recorded no lost word list for the document. In a group
         filed before the grading, a failed read may have replaced the lost words, so a read alone brings nothing back.
+        A document that printed its text twice cannot be graded either: the new reference can hold the text twice too.
         """
         back, still, unknown = [], [], []
         for path, kind in sorted(state["docs"].items()):
             targets = state.get("back", {}).get(path)
-            if kind != "lost" and path not in self.ok:
+            if kind == "repeated" or path in twice_of(state):
+                unknown.append(path)
+            elif kind != "lost" and path not in self.ok:
                 still.append(path)
             elif kind != "lost":
                 (back if "oracle" in state else unknown).append(path)
@@ -2199,6 +4224,37 @@ class Reporter:
         self.comment(issue, " ".join(parts))
         self.call("PATCH", f"issues/{issue['number']}", {"body": body})
 
+    def closed_since(self, ref: str) -> dict[tuple[str, str], int]:
+        """The documents of each group that closed after the checked commit was made: path and row digest to the issue.
+
+        A run can take hours. A fix that merges in that time closes the issue, and this run still finds the loss,
+        because its commit is older than the fix. GitHub closes the issue a few seconds after it makes the merge commit,
+        so the time alone does not say that the commit lacks the fix. When main had no newer commit than the checked one
+        at the closing, this run holds everything that could have closed the issue, and the loss is filed.
+        """
+        try:
+            made = self.call("GET", f"commits/{self.a.commit}")["commit"]["committer"]["date"]
+        except GhError as err:
+            print(f"WARN the date of {self.a.commit[:7]} is unknown, so the report files each loss: {err}")
+            return {}
+        found: dict[tuple[str, str], int] = {}
+        for issue in self.open_issues("bug,testing", f"closed&since={made}"):
+            # GitHub lists by the last update, so an issue that closed before the commit can be in the list ~keep
+            if "<!-- corpus-regression: " not in issue["body"] or issue["closed_at"] <= made:
+                continue
+            state = decode_state(issue["body"])
+            if state.get("ref") != ref:
+                continue
+            try:
+                newest = self.call("GET", f"commits?sha=main&until={issue['closed_at']}&per_page=1")[0]["sha"]
+            except GhError as err:
+                at = f"the commit at the closing of #{issue['number']}"
+                print(f"WARN {at} is unknown, so the report files its losses: {err}")
+                continue
+            if newest != self.a.commit:
+                found |= dict.fromkeys(state.get("rows", {}).items(), issue["number"])
+        return found
+
     def sync(self, failures: list[str], ref: str) -> None:
         listing = self.open_issues("bug,testing")
         groups = [i for i in listing if "<!-- corpus-regression: " in i["body"]]
@@ -2240,8 +4296,12 @@ class Reporter:
             self.update_group(issue, state, owner, applied)
         taken = owner.keys() | {p for s in held for p in s["docs"]}
         fresh: dict[str, list[Record]] = {}
-        for r in self.rows:
-            if r["path"] not in taken:
+        new = [r for r in self.rows if r["path"] not in taken]
+        closed = self.closed_since(ref) if new else {}
+        for r in new:
+            if number := closed.get((r["path"], row_digest(r))):
+                print(f"SKIP {r['path']}: #{number} held the same loss and closed after {self.a.commit[:7]} was made")
+            else:
                 fresh.setdefault(r["mime"] or NO_MIME, []).append(r)
         self.refresh_epic(fresh, self.open_groups(fresh, ref), applied if self.partial else self.a.commit)
         self.refresh_nights()
@@ -2347,13 +4407,28 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--retry-timeout", type=float, help="timeout of the second read; default 2 x --timeout")
     s.add_argument("--retry-budget", type=float, default=1800, help="seconds for the second reads of one pass")
     s.add_argument("--time-limit", type=float, help="seconds for all passes; the second reads keep the passes to come")
+    s.add_argument("--readings", type=Path, help="the readings of scans that an earlier run or `readings` wrote")
+    s.add_argument("--scan-limit", type=float, help="seconds for all scans that Tesseract reads; 0 reads none")
+    s.add_argument("--ocr-language", default=OCR_LANGUAGE, help="the languages of Tesseract, for example eng+deu")
     s.add_argument("--shard", help="I/N: this process reads shard I of N")
     s.add_argument("--noise-passes", type=int, default=2)
     s.add_argument("--only", type=Path, help="a file with one document path on each line: read and compare only these")
+    t = sub.add_parser("readings")
+    t.add_argument("--root", required=True, type=Path, help="the test_documents folder")
+    t.add_argument("--out", required=True, type=Path, help="the folder that keeps the readings")
+    t.add_argument("--only", type=Path, help="a file with one document path on each line: read only these")
+    t.add_argument("--tooling", type=Path, default=HERE / "corpus-baseline" / "tooling.json")
+    t.add_argument("--jobs", type=int, default=4)
+    t.add_argument("--ocr-language", default=OCR_LANGUAGE, help="the languages of Tesseract, for example eng+deu")
     m = sub.add_parser("merge")
     m.add_argument("--out", required=True, type=Path)
     m.add_argument("--commit", required=True)
     m.add_argument("parts", nargs="+", type=Path)
+    n = sub.add_parser("since")
+    n.add_argument("--reference", required=True, type=Path, help="the reference that the run compared with")
+    n.add_argument("--out", required=True, type=Path, help="the folder that receives the reference and the new lists")
+    n.add_argument("--commit", required=True, help="the commit of the run")
+    n.add_argument("parts", nargs="+", type=Path, help="the folders that hold the lists and findings of the shards")
     r = sub.add_parser("report")
     r.add_argument("--repo", required=True, help="OWNER/NAME of the repository that receives the issues")
     r.add_argument("--commit", required=True, help="the commit of this run")
@@ -2371,7 +4446,8 @@ def parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     a = parser().parse_args()
-    sys.exit({"run": cmd_run, "merge": cmd_merge, "report": cmd_report}[a.cmd](a))
+    commands = {"run": cmd_run, "readings": cmd_readings, "merge": cmd_merge, "since": cmd_since, "report": cmd_report}
+    sys.exit(commands[a.cmd](a))
 
 
 if __name__ == "__main__":

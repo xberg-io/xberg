@@ -160,8 +160,8 @@ impl LayoutEngine {
     /// sessions own their threads; on the shared ONNX Runtime pool an engine is reusable at any budget.
     pub(crate) fn matches_config(&self, config: &LayoutEngineConfig, thread_budget: usize) -> bool {
         self.config == *config
-            && crate::ort_discovery::session_threads_key(self.thread_budget)
-                == crate::ort_discovery::session_threads_key(thread_budget)
+            && crate::inference::discovery::session_threads_key(self.thread_budget)
+                == crate::inference::discovery::session_threads_key(thread_budget)
     }
 
     /// Display name of the loaded detection model, for diagnostics and tests.
@@ -203,7 +203,7 @@ impl LayoutEngine {
     ) -> Result<Self, LayoutError> {
         let thread_budget = validate_thread_budget(thread_budget)?;
         #[cfg(feature = "layout-detection")]
-        crate::ort_discovery::ensure_ort_available();
+        crate::inference::discovery::ensure_ort_available();
 
         let model: Box<dyn LayoutModel> = match &config.backend {
             ModelBackend::YoloDocLayNet => {
@@ -633,14 +633,14 @@ impl LayoutEngine {
                 }
         );
         use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
-        let provider = crate::ort_discovery::execution_provider_override().unwrap_or_else(|| {
+        let provider = crate::inference::discovery::execution_provider_override().unwrap_or_else(|| {
             crate::layout::models::rtdetr::effective_acceleration(self.config.acceleration.as_ref()).map_or(
                 ExecutionProviderType::Auto,
                 |AccelerationConfig { provider, .. }| provider,
             )
         });
         let on_cpu = provider == ExecutionProviderType::Cpu
-            || (provider == ExecutionProviderType::Auto && !crate::ort_discovery::auto_may_register_gpu());
+            || (provider == ExecutionProviderType::Auto && !crate::inference::discovery::auto_may_register_gpu());
         if is_rtdetr && on_cpu {
             LAYOUT_INFERENCE_MAX_BATCH
         } else {

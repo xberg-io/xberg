@@ -3,8 +3,10 @@
 //! A long sheet keeps its leading rows when it does not fit, so charging sheets in workbook order
 //! can spend the whole `max_table_cells` budget before short later sheets are seen. Measure every
 //! sheet first, keep whole sheets smallest first while they fit, and give the remaining cells to the
-//! leading rows of the sheets that did not fit, in workbook order.
+//! leading rows of the sheets that did not fit, in workbook order. A workbook that fits is not read a
+//! second time.
 
+use super::preflight_budget;
 use std::io::{Read, Seek};
 
 use crate::Result;
@@ -18,15 +20,17 @@ pub(super) fn validate_xlsx_fair<R: Read + Seek>(
     workbook: &mut calamine::Xlsx<R>,
     names: &[String],
     limits: &SecurityLimits,
-) -> Result<Option<SkippedSheets>> {
-    let mut budget = SecurityBudget::from_limits(limits);
-    let Some(measured) = measure_sheets(workbook, names, limits, &mut budget)? else {
-        return Ok(None);
-    };
+) -> Result<SkippedSheets> {
+    let mut budget = preflight_budget(limits);
+    let measured = measure_sheets(workbook, names, limits, &mut budget)?;
+    let mut skipped = SkippedSheets::new(limits);
+    if measured.keeps_every_sheet(limits) {
+        return Ok(skipped);
+    }
+    let measured = measured.cells;
     // Measurement and the fair preflight share the same monotonic iteration count.
     budget.reset_sheet_charges();
     let whole = plan_whole_sheets(&measured, limits.max_table_cells);
-    let mut skipped = SkippedSheets::new(limits);
     let mut formula_text = FormulaText {
         used: 0,
         max: limits.max_content_size,
@@ -55,25 +59,57 @@ pub(super) fn validate_xlsx_fair<R: Read + Seek>(
         budget.table.set_max_cells(previous_ceiling);
         result?;
     }
-    Ok(Some(skipped))
+    Ok(skipped)
 }
 
 /// Slack cells that let a workbook with a few capped sheets and small sheets be measured whole.
 const MEASURE_WORK_SLACK_CELLS: usize = 16;
 
+/// What measuring every sheet found.
+struct Measured {
+    /// Cell charge of each sheet, `max_table_cells + 1` for one over its ceiling.
+    cells: Vec<usize>,
+    /// Text bytes of all sheets together.
+    text: usize,
+    /// Whether any sheet's formula text was left out.
+    suppressed: bool,
+}
+
+impl Measured {
+    /// Whether the preflight would charge every sheet as measured and skip nothing.
+    ///
+    /// A workbook with formula text left out is not covered: the preflight's first read of such a
+    /// sheet runs under its smaller measured cell cap, and can stop before it reaches that text.
+    fn keeps_every_sheet(&self, limits: &SecurityLimits) -> bool {
+        let cells = self
+            .cells
+            .iter()
+            .fold(0usize, |total, cells| total.saturating_add(*cells));
+        !self.suppressed && self.text <= limits.max_content_size && cells <= limits.max_table_cells
+    }
+}
+
+/// The charges of one measured sheet.
+struct SheetMeasure {
+    cells: usize,
+    text: usize,
+    suppressed: bool,
+}
+
 /// Measured cell charges of every sheet, capped once one sheet exceeds `max_table_cells`.
 ///
 /// Measurement shares the caller's content ceilings and iteration budget, and resets only the
-/// per-sheet table/text charges between sheets. It stops reading a sheet as soon as it crosses the
-/// table-cell limit, recording `max_table_cells + 1`, and abandons the whole fair plan if the total
-/// measured cells across sheets pass a small multiple of the table-cell budget, so parser work
-/// stays proportional to `max_table_cells` rather than `max_iterations`.
+/// per-sheet table/text charges between sheets. It stops reading a sheet as soon as it crosses its
+/// ceiling, recording `max_table_cells + 1`, which the plan never keeps whole. The ceiling is the
+/// table-cell limit until the total measured cells pass a small multiple of it, then an equal share
+/// of the limit for each sheet. So parser work stays proportional to `max_table_cells`, and every
+/// sheet no larger than its share is still measured and kept whole.
 fn measure_sheets<R: Read + Seek>(
     workbook: &mut calamine::Xlsx<R>,
     names: &[String],
     limits: &SecurityLimits,
     budget: &mut SecurityBudget,
-) -> Result<Option<Vec<usize>>> {
+) -> Result<Measured> {
     let mut formula_text = FormulaText {
         used: 0,
         max: limits.max_content_size,
@@ -82,17 +118,27 @@ fn measure_sheets<R: Read + Seek>(
         .max_table_cells
         .saturating_mul(3)
         .saturating_add(MEASURE_WORK_SLACK_CELLS);
-    let mut measured = Vec::with_capacity(names.len());
+    let share = limits.max_table_cells / names.len().max(1);
+    let mut measured = Measured {
+        cells: Vec::with_capacity(names.len()),
+        text: 0,
+        suppressed: false,
+    };
     let mut total = 0usize;
     for name in names {
-        let cells = measure_sheet(workbook, name, limits, budget, &mut formula_text)?;
-        total = total.saturating_add(cells);
-        measured.push(cells);
-        if total > max_work {
-            return Ok(None);
-        }
+        let ceiling = if total > max_work {
+            share
+        } else {
+            limits.max_table_cells
+        };
+        budget.table.set_max_cells(ceiling);
+        let sheet = measure_sheet(workbook, name, limits, budget, &mut formula_text)?;
+        total = total.saturating_add(sheet.cells);
+        measured.cells.push(sheet.cells);
+        measured.text = measured.text.saturating_add(sheet.text);
+        measured.suppressed |= sheet.suppressed;
     }
-    Ok(Some(measured))
+    Ok(measured)
 }
 
 fn measure_sheet<R: Read + Seek>(
@@ -101,7 +147,7 @@ fn measure_sheet<R: Read + Seek>(
     limits: &SecurityLimits,
     budget: &mut SecurityBudget,
     formula_text: &mut FormulaText,
-) -> Result<usize> {
+) -> Result<SheetMeasure> {
     budget.reset_sheet_charges();
     let text_before = formula_text.used;
     let mut progress = RowProgress::default();
@@ -116,18 +162,26 @@ fn measure_sheet<R: Read + Seek>(
         &mut unavailable,
     );
     match result {
-        Ok(()) if unavailable.suppressed => {
+        Ok(_) if unavailable.suppressed => {
             formula_text.used = text_before;
             measure_suppressed_sheet(workbook, name, limits, budget, formula_text)
         }
-        Ok(()) => Ok(budget.table.current_cells()),
+        Ok(text) => Ok(SheetMeasure {
+            cells: budget.table.current_cells(),
+            text,
+            suppressed: false,
+        }),
         Err(error) if is_cell_limit(&error) && unavailable.suppressed => {
             formula_text.used = text_before;
             measure_suppressed_sheet(workbook, name, limits, budget, formula_text)
         }
         Err(error) if is_cell_limit(&error) => {
             formula_text.used = text_before;
-            Ok(limits.max_table_cells.saturating_add(1))
+            Ok(SheetMeasure {
+                cells: limits.max_table_cells.saturating_add(1),
+                text: 0,
+                suppressed: false,
+            })
         }
         Err(error) => Err(error),
     }
@@ -142,7 +196,7 @@ fn measure_suppressed_sheet<R: Read + Seek>(
     limits: &SecurityLimits,
     budget: &mut SecurityBudget,
     formula_text: &mut FormulaText,
-) -> Result<usize> {
+) -> Result<SheetMeasure> {
     budget.reset_sheet_charges();
     let mut progress = RowProgress::default();
     let mut unavailable = UnavailableFormulas {
@@ -158,8 +212,16 @@ fn measure_suppressed_sheet<R: Read + Seek>(
         formula_text,
         &mut unavailable,
     ) {
-        Ok(()) => Ok(budget.table.current_cells()),
-        Err(error) if is_cell_limit(&error) => Ok(limits.max_table_cells.saturating_add(1)),
+        Ok(text) => Ok(SheetMeasure {
+            cells: budget.table.current_cells(),
+            text,
+            suppressed: true,
+        }),
+        Err(error) if is_cell_limit(&error) => Ok(SheetMeasure {
+            cells: limits.max_table_cells.saturating_add(1),
+            text: 0,
+            suppressed: true,
+        }),
         Err(error) => Err(error),
     }
 }

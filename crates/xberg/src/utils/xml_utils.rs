@@ -38,6 +38,71 @@ pub(crate) fn decode_xml_to_utf8(content: &[u8]) -> (String, bool) {
     )
 }
 
+/// Convert an XML part of an office package to UTF-8 without a byte order mark.
+///
+/// ECMA-376 Part 2 allows a part to be UTF-8 or UTF-16. The byte order mark is dropped because
+/// `quick_xml` skips it without counting it, which makes `buffer_position()` unusable as an offset
+/// into the part. A transcoded part gets `UTF-8` as the encoding of its XML declaration. Bytes that
+/// are not valid UTF-16 are returned unchanged, so the caller's UTF-8 check reports the part instead
+/// of reading replacement characters as text.
+#[cfg(any(feature = "office", feature = "excel", feature = "excel-wasm"))]
+pub(crate) fn package_xml_to_utf8(mut bytes: Vec<u8>) -> Vec<u8> {
+    let Some((encoding, bom_len)) = encoding_rs::Encoding::for_bom(&bytes) else {
+        return bytes;
+    };
+    if encoding == encoding_rs::UTF_8 {
+        bytes.drain(..bom_len);
+        return bytes;
+    }
+    match encoding.decode_without_bom_handling_and_without_replacement(&bytes[bom_len..]) {
+        Some(text) => declare_utf8(text.into_owned()).into_bytes(),
+        None => bytes,
+    }
+}
+
+/// Replace the encoding named by the XML declaration of `xml`, if it has both, with `UTF-8`.
+#[cfg(any(feature = "office", feature = "excel", feature = "excel-wasm"))]
+fn declare_utf8(mut xml: String) -> String {
+    if let Some(value) = declared_encoding_range(&xml) {
+        xml.replace_range(value, "UTF-8");
+    }
+    xml
+}
+
+#[cfg(any(feature = "office", feature = "excel", feature = "excel-wasm"))]
+fn declared_encoding_range(xml: &str) -> Option<std::ops::Range<usize>> {
+    if !xml
+        .strip_prefix("<?xml")?
+        .starts_with(|c: char| c.is_ascii_whitespace())
+    {
+        return None;
+    }
+    let declaration = &xml[..xml.find("?>")?];
+    let name_end = declaration.find("encoding")? + "encoding".len();
+    let open = name_end + declaration[name_end..].find(['"', '\''])?;
+    let quote = char::from(declaration.as_bytes()[open]);
+    let start = open + 1;
+    Some(start..start + declaration[start..].find(quote)?)
+}
+
+/// Whether an office package member is an XML part or a relationships part.
+#[cfg(any(feature = "office", feature = "excel", feature = "excel-wasm"))]
+pub(crate) fn is_xml_part(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("xml") || extension.eq_ignore_ascii_case("rels"))
+}
+
+/// Read an XML part of an office package to a string, see [`package_xml_to_utf8`].
+///
+/// The caller bounds `part`; UTF-16 text grows by at most half when it becomes UTF-8.
+#[cfg(feature = "office")]
+pub(crate) fn read_package_xml(mut part: impl std::io::Read) -> std::io::Result<String> {
+    let mut bytes = Vec::new();
+    part.read_to_end(&mut bytes)?;
+    String::from_utf8(package_xml_to_utf8(bytes))
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
+
 /// Borrows an XML tag name as a string.
 ///
 /// quick-xml decodes names to `&str` at parse time, so this no longer decodes
@@ -161,6 +226,40 @@ mod tests {
 
     fn resolve(name: &str) -> String {
         resolve_general_ref(&BytesRef::new(name))
+    }
+
+    #[cfg(feature = "office")]
+    fn utf16le(xml: &str) -> Vec<u8> {
+        format!("\u{FEFF}{xml}")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect()
+    }
+
+    #[cfg(feature = "office")]
+    #[test]
+    fn test_package_xml_to_utf8_declares_utf8_after_transcoding_utf16() {
+        let part = utf16le(r#"<?xml version="1.0" encoding="UTF-16" standalone="yes"?><a b="UTF-16">é</a>"#);
+        assert_eq!(
+            package_xml_to_utf8(part),
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><a b="UTF-16">é</a>"#.as_bytes()
+        );
+        assert_eq!(
+            package_xml_to_utf8(utf16le("<?xml version='1.0' encoding = 'utf-16le'?><a/>")),
+            b"<?xml version='1.0' encoding = 'UTF-8'?><a/>"
+        );
+    }
+
+    #[cfg(feature = "office")]
+    #[test]
+    fn test_package_xml_to_utf8_keeps_text_without_a_declared_encoding() {
+        for xml in [
+            r#"<a encoding="UTF-16"/>"#,
+            r#"<?xml version="1.0"?><a encoding="UTF-16"/>"#,
+            r#"<?xml-stylesheet encoding="UTF-16"?><a/>"#,
+        ] {
+            assert_eq!(package_xml_to_utf8(utf16le(xml)), xml.as_bytes());
+        }
     }
 
     #[test]

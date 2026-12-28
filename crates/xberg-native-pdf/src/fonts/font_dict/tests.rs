@@ -539,3 +539,9 @@ fn the_unicode_memo_stops_growing_at_its_cap() {
     assert_eq!(font.type0_unicode_memo.read().unwrap().len(), MAX_UNICODE_MEMO_ENTRIES);
     assert_eq!(font.char_to_unicode(65), font.char_to_unicode(65));
 }
+
+#[test]
+fn a_decimal_glyph_name_spells_no_control_character() {
+    assert_eq!(decimal_glyph_name_to_unicode("10"), None);
+    assert_eq!(decimal_glyph_name_to_unicode("72"), Some('H'));
+}

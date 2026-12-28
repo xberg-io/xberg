@@ -60,7 +60,7 @@ Outro paragraph.
         result.content
     );
 
-    let uris = result.uris.as_deref().unwrap_or(&[]);
+    let uris = result.uris.as_slice();
     assert!(
         uris.iter().any(|u| u.url.contains("chart.png")),
         "expected the figure image URI chart.png to be recorded, uris: {:?}",

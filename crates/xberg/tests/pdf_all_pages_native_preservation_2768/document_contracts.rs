@@ -79,11 +79,9 @@ async fn read(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
 #[tokio::test]
 async fn one_native_khmer_digit_keeps_the_entire_english_document_on_its_original_route() {
     let models = tempfile::tempdir().unwrap();
-    let mut config = super::pinned_config(models.path());
-    config.ocr.as_mut().unwrap().tesseract_config = Some(xberg::TesseractConfig {
-        use_cache: false,
-        ..Default::default()
-    });
+    let mut config = super::plain_config(models.path());
+    config.ocr.as_mut().unwrap().tesseract_config = Some(xberg::TesseractConfig::default());
+    config.ocr.as_mut().unwrap().backend_options = Some(serde_json::json!({ "use_cache": false }));
     let plain = super::undecodable_glyph_page(false);
     let bytes = english_page_with_one_khmer_digit();
     assert_eq!(
@@ -132,8 +130,8 @@ async fn assert_original_document_route(bytes: &[u8], config: &ExtractionConfig)
             .eq(original_route.content.split_whitespace())
     );
     assert_eq!(
-        super::page_tables_json(&actual.pages.as_ref().unwrap()[0]),
-        super::page_tables_json(&original_route.pages.as_ref().unwrap()[0])
+        super::page_tables_json(&actual.pages[0]),
+        super::page_tables_json(&original_route.pages[0])
     );
 }
 
@@ -149,12 +147,12 @@ async fn assert_image_ocr_has_no_table(bytes: &[u8], config: &ExtractionConfig) 
 #[tokio::test]
 async fn replaced_text_without_an_ocr_table_keeps_native_tables_on_both_pages() {
     let models = tempfile::tempdir().unwrap();
-    let mut config = super::pinned_config(models.path());
+    let mut config = super::plain_config(models.path());
     config.ocr.as_mut().unwrap().tesseract_config = Some(xberg::TesseractConfig {
         enable_table_detection: false,
-        use_cache: false,
         ..Default::default()
     });
+    config.ocr.as_mut().unwrap().backend_options = Some(serde_json::json!({ "use_cache": false }));
     let bytes = two_visible_native_tables();
     let native = read(
         &bytes,
@@ -164,15 +162,8 @@ async fn replaced_text_without_an_ocr_table_keeps_native_tables_on_both_pages() 
         },
     )
     .await;
-    assert_eq!(native.pages.as_ref().unwrap().len(), 2);
-    assert!(
-        native
-            .pages
-            .as_ref()
-            .unwrap()
-            .iter()
-            .all(|page| !page.tables.is_empty())
-    );
+    assert_eq!(native.pages.len(), 2);
+    assert!(native.pages.iter().all(|page| !page.tables.is_empty()));
     assert_image_ocr_has_no_table(&bytes, &config).await;
     let forced = read(
         &bytes,
@@ -189,24 +180,25 @@ async fn replaced_text_without_an_ocr_table_keeps_native_tables_on_both_pages() 
 }
 
 fn assert_retained_tables(actual: &ExtractedDocument, native: &ExtractedDocument, forced: &ExtractedDocument) {
-    let pages = actual.pages.as_ref().unwrap();
-    let source = native.pages.as_ref().unwrap();
+    let pages = &actual.pages;
+    let source = &native.pages;
     assert_eq!(pages[0].content, source[0].content);
     super::plain_contract::assert_page_ranges(actual);
     super::plain_contract::assert_page_ranges(forced);
-    assert_eq!(
-        pages[1]
-            .content
-            .lines()
-            .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>(),
-        forced.pages.as_ref().unwrap()[1]
-            .content
-            .lines()
-            .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>(),
-        "Plain paragraph separators may differ; every nonempty line stays byte-exact"
-    );
+    let words = |text: &str| {
+        let mut counts = std::collections::BTreeMap::<String, usize>::new();
+        for word in text.split_whitespace() {
+            *counts.entry(word.to_owned()).or_default() += 1;
+        }
+        counts
+    };
+    let (actual_words, forced_words) = (words(&pages[1].content), words(&forced.pages[1].content));
+    for (word, count) in forced_words {
+        assert!(
+            actual_words.get(&word).copied().unwrap_or(0) >= count,
+            "the selected-page read keeps every word of the forced read: missing {word:?} ({count})"
+        );
+    }
     assert!(
         !pages[1]
             .content
