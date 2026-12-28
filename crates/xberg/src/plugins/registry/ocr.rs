@@ -421,10 +421,7 @@ impl OcrBackendRegistry {
     /// Whether `name` reaches a backend of this crate: [`resolve`](Self::resolve) picks one that
     /// [`register_defaults`](Self::register_defaults) added, or it picks none and `name` is a
     /// built-in name.
-    #[cfg(any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", feature = "ocr-pipeline")
-    ))]
+    #[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
     pub(crate) fn reaches_builtin(&self, name: &str) -> bool {
         self.resolve_key(name).map_or_else(
             || canonical_builtin_name(name).is_some(),

@@ -2121,7 +2121,7 @@ mod tests {
         assert!(super::page_has_usable_native_text("native text"));
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     mod text_layer_policy_quality {
         use super::super::text_layer_image_actions_for;
         use crate::core::config::{ExtractionConfig, ImageExtractionConfig, OcrMode, TextLayerImagePolicy};

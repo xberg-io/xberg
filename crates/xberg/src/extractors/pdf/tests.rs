@@ -9748,14 +9748,14 @@ fn test_all_pages_failing_routes_to_run_fallback_not_mixed() {
 
 /// Mock backend that records the OcrConfig it receives so tests can assert
 /// that fields like output_format are forwarded correctly.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 struct ConfigCapturingBackend {
     name: &'static str,
     sentinel: &'static str,
     received_config: std::sync::Arc<std::sync::Mutex<Option<crate::core::config::OcrConfig>>>,
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 impl crate::plugins::Plugin for ConfigCapturingBackend {
     fn name(&self) -> &str {
         self.name
@@ -9771,7 +9771,7 @@ impl crate::plugins::Plugin for ConfigCapturingBackend {
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[async_trait::async_trait]
 impl crate::plugins::OcrBackend for ConfigCapturingBackend {
     fn backend_type(&self) -> crate::plugins::OcrBackendType {
@@ -9799,7 +9799,7 @@ impl crate::plugins::OcrBackend for ConfigCapturingBackend {
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn a_pdf_read_is_not_leveled_by_the_shared_preprocessing_block() {
     use crate::core::config::{OcrConfig, PdfConfig};
@@ -9895,7 +9895,7 @@ async fn a_pdf_embedded_picture_read_is_not_leveled_by_the_shared_preprocessing_
     assert!(!crate::core::config::ocr::deskew_request::requested(&received));
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn test_ocr_inline_images_respects_global_disable() {
     use crate::core::config::{OcrConfig, PdfConfig};
@@ -11556,7 +11556,7 @@ mod native_text_stop_tests {
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 mod unread_page_blank_flag_tests {
     use super::*;
     use crate::types::{OcrPageFailure, PageContent, PageInfo, PageStructure, PageUnitType};

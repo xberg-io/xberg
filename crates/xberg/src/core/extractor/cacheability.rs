@@ -135,7 +135,7 @@ impl Cacheability {
         !self.0.invalidated.load(Ordering::Acquire)
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     pub(crate) fn invalidate(&self) {
         self.0.invalidated.store(true, Ordering::Release);
     }
@@ -182,7 +182,7 @@ pub(crate) fn is_cacheable() -> bool {
     current().is_none_or(|context| context.is_cacheable())
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) fn invalidate_current() {
     if let Some(context) = current() {
         context.invalidate();
@@ -352,18 +352,18 @@ async fn scope_with<F: Future>(context: Cacheability, future: F) -> F::Output {
     }
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) fn inherit<F: Future>(future: F) -> impl Future<Output = F::Output> {
     run_in(current(), future)
 }
 
 /// [`inherit`] for one item of a batch, which gets its own [`StageFailure`].
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) fn inherit_batch_item<F: Future>(future: F) -> impl Future<Output = F::Output> {
     run_in(current().map(Cacheability::for_batch_item), future)
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn run_in<F: Future>(context: Option<Cacheability>, future: F) -> impl Future<Output = F::Output> {
     use tracing::instrument::WithSubscriber;
 

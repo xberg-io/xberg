@@ -520,7 +520,7 @@ impl ExcelExtractor {
     }
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) async fn run_excel_read<T: Send + 'static>(
     runtime: &tokio::runtime::Handle,
     cancel: Option<&crate::cancellation::CancellationToken>,
@@ -597,7 +597,7 @@ impl ExcelExtractor {
             Ok::<_, crate::XbergError>((result, table_headers, hidden_objects))
         };
         let ((workbook, read_warnings), table_headers, hidden_objects) = {
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             if let Some(runtime) = crate::core::runtime::current_global_runtime() {
                 let content = crate::core::io::owned_or_copy(owned, content);
                 run_excel_read(&runtime, cancel, move || read(&content)).await?
@@ -737,7 +737,7 @@ impl InternalDocumentExtractor for ExcelExtractor {
             Ok::<_, crate::XbergError>((result, table_headers.unwrap_or_default(), reader, hidden_objects))
         };
         let ((workbook, read_warnings), table_headers, reader, hidden_objects) = {
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             if let Some(runtime) = crate::core::runtime::current_global_runtime() {
                 run_excel_read(&runtime, cancel, read).await?
             } else {

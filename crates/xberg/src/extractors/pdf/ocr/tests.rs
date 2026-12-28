@@ -14,7 +14,7 @@ pub(super) mod tests {
     use crate::core::config::OcrQualityThresholds;
     use std::borrow::Cow;
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     mod retry_timeout_stop_tests;
 
     #[cfg(all(
@@ -133,18 +133,18 @@ pub(super) mod tests {
     /// A minimal N-page PDF (no content stream, just a MediaBox per page), built the
     /// same way `crate::pdf::render::build_minimal_pdf_with_mediabox` builds a one-page
     /// version: a hand-written Catalog/Pages/Page object graph with its own xref table.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn build_minimal_multi_page_pdf(page_count: usize) -> Vec<u8> {
         // 200pt squares: small, fast, and enough for the render-dispatch guard below.
         build_minimal_multi_page_pdf_with_media_box(page_count, 200, 200)
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn build_minimal_multi_page_pdf_with_media_box(page_count: usize, width_pt: u32, height_pt: u32) -> Vec<u8> {
         build_minimal_pdf_with_media_boxes(&vec![(width_pt, height_pt); page_count])
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn build_minimal_pdf_with_media_boxes(media_boxes: &[(u32, u32)]) -> Vec<u8> {
         let page_count = media_boxes.len();
         let mut buf = Vec::<u8>::new();
@@ -216,7 +216,7 @@ pub(super) mod tests {
     /// genuinely parallel pass records a single thread. `pool.broadcast` blocks until
     /// every worker has run it, warming the pool before the measured dispatch -- the same
     /// two fixes `pdf::native::images::parallel_tests` applies for #1732. ~keep
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     const RENDER_POOL_PREFIX: &str = "xberg-render-guard";
 
     /// Pins the free-memory figure the OCR route sizes its batch from, and restores the real
@@ -225,10 +225,10 @@ pub(super) mod tests {
     ///
     /// The override is process-wide, so every test that takes one is `#[serial]`. Dropping it
     /// restores the reading even if the test panics.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     struct PinnedAvailableMemory;
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     impl PinnedAvailableMemory {
         fn set(bytes: usize) -> Self {
             assert_ne!(bytes, 0, "zero means 'not pinned', so it cannot be pinned");
@@ -237,7 +237,7 @@ pub(super) mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     impl Drop for PinnedAvailableMemory {
         fn drop(&mut self) {
             TEST_AVAILABLE_MEMORY.store(0, std::sync::atomic::Ordering::SeqCst);
@@ -346,7 +346,7 @@ pub(super) mod tests {
     /// Root of the shared `test_documents` fixture corpus, resolved relative to this
     /// crate's manifest dir (mirrors the identically named helper in
     /// `crate::pdf::native::images` test module).
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn test_documents_dir() -> std::path::PathBuf {
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
@@ -360,12 +360,12 @@ pub(super) mod tests {
     /// tests that need `extract_mixed_ocr_native` to target a specific *later* page.
     /// Mirrors `crate::pdf::render::build_minimal_pdf_with_mediabox`, which already
     /// renders successfully with no content stream.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn build_minimal_two_page_pdf(w: f32, h: f32) -> Vec<u8> {
         build_minimal_two_page_pdf_with_sizes((w, h), (w, h))
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     pub(crate) fn build_minimal_two_page_pdf_with_sizes(first: (f32, f32), second: (f32, f32)) -> Vec<u8> {
         let mut buf = Vec::<u8>::new();
         buf.extend_from_slice(b"%PDF-1.4\n");
@@ -943,10 +943,10 @@ Name: ___
     }
 
     /// Text an OCR backend returns when handed the recovered image XObject bytes.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     const XOBJECT_RECOVERED_TEXT: &str = "RECOVERED FROM EMBEDDED IMAGE XOBJECT";
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn xobject_test_payload(content: &str) -> crate::types::ExtractedDocument {
         use crate::types::{Formula, ImagePreprocessingMetadata, LlmUsage, Metadata, Table};
 
@@ -992,20 +992,20 @@ Name: ___
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn fallback_test_images(count: usize) -> Vec<crate::pdf::native::images::PageFallbackImage> {
         (0..count)
             .map(crate::pdf::native::images::PageFallbackImage::placeholder_jpeg)
             .collect()
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     struct XObjectPayloadBackend {
         result: crate::types::ExtractedDocument,
         calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     impl crate::plugins::Plugin for XObjectPayloadBackend {
         fn name(&self) -> &str {
             "xobject-payload-test-backend"
@@ -1024,7 +1024,7 @@ Name: ___
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[async_trait::async_trait]
     impl crate::plugins::OcrBackend for XObjectPayloadBackend {
         fn backend_type(&self) -> crate::plugins::OcrBackendType {
@@ -1045,7 +1045,7 @@ Name: ___
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     async fn assert_xobject_result_exceeds_content_budget(result: crate::types::ExtractedDocument) {
         let backend: std::sync::Arc<dyn crate::plugins::OcrBackend> = std::sync::Arc::new(XObjectPayloadBackend {
             result,
@@ -1072,13 +1072,13 @@ Name: ___
     }
 
     /// The reporter's error in #1444, verbatim.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     const VLM_NO_CONTENT_ERROR: &str = "VLM OCR returned no content";
 
     /// Single page carrying exactly one embedded DCT/JPEG image XObject; already relied on
     /// by `test_page_ocr_fallback_image_bytes_recovers_real_image` in
     /// `crate::pdf::native::images`.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn single_xobject_fixture_bytes() -> Vec<u8> {
         let pdf_path = test_documents_dir().join("pdf/embedded_images_tables.pdf");
         assert!(pdf_path.exists(), "missing fixture: {}", pdf_path.display());
@@ -1088,7 +1088,7 @@ Name: ___
     /// One 72x72 page painted edge to edge by a single stored JPEG and nothing else: the only
     /// page shape whose original JPEG stands for the whole page, so the pipeline-level
     /// recovery may substitute it for the page.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn full_page_jpeg_fixture_bytes() -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
 
@@ -1126,7 +1126,7 @@ Name: ___
 
     /// Whether these bytes are the recovered image XObject (an embedded JPEG) rather than
     /// the whole-page raster, which this module always encodes as PNG.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn is_embedded_jpeg(data: &[u8]) -> bool {
         data.starts_with(&[0xFF, 0xD8])
     }
@@ -1136,7 +1136,7 @@ Name: ___
     /// page with no image XObjects. Built by renumbering both source documents' objects
     /// into one, the same technique lopdf's own merge example uses, so each page keeps its
     /// own valid object graph (content stream, resources, XObjects) under one Pages tree.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn two_page_pdf_one_page_has_embedded_image() -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
         use std::collections::BTreeMap;

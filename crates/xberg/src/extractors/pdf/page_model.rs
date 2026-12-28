@@ -74,7 +74,7 @@ pub(crate) struct WholePageOcr {
 }
 
 /// The native text of a document with the OCR reads of its selected pages applied.
-#[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
+#[cfg(pdf_ocr)]
 #[cfg_attr(test, derive(Debug))]
 pub(crate) struct MixedOcrPages {
     pub(crate) text: String,

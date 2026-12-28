@@ -254,7 +254,7 @@ async fn read_symbol_layer_pages(
         return Ok((native_text, ExtractionMethod::Native));
     };
     let config = route.config;
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     if let Some(token) = config.runtime.cancel_token.as_ref() {
         token.pace_page_reads();
     }
@@ -269,7 +269,7 @@ async fn read_symbol_layer_pages(
         (&[], &[]),
     );
     // The page loop paces itself. This bound is for a read that does not come back. ~keep
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     let run = match config
         .runtime
         .cancel_token
@@ -299,7 +299,7 @@ async fn read_symbol_layer_pages(
         }
         None => run.await,
     };
-    #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    #[cfg(not(async_native))]
     let run = run.await;
     match run {
         Ok(mixed_run) => Ok(adopt_mixed_run(routing, mixed_run)),

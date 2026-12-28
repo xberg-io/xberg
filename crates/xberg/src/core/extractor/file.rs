@@ -141,9 +141,9 @@ pub(crate) async fn extract_file_deferring_write(
     // is always left untouched. Gated identically to the timeout block below: on
     // wasm32 / without `tokio-runtime` there is no timeout to enforce, so no token
     // is ever needed.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     let owned_config_with_cancel_token = super::time_limit::for_entry_point(config);
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     let config: &ExtractionConfig = owned_config_with_cancel_token.as_deref().unwrap_or(config);
 
     let ungated = extract_file_ungated(path, mime_type, config, cache, unpublished);
@@ -258,7 +258,7 @@ async fn extract_file_and_stage(
 }
 
 /// Run blocking cache I/O off the async runtime's workers.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn run_cache_io<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
     tokio::task::spawn_blocking(work).await.map_err(|error| {
         tracing::error!(%error, "extraction cache I/O task failed");
@@ -1209,14 +1209,14 @@ mod tests {
     }
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn borrowed_csv_offloads(content: &[u8], mime_type: &str) -> bool {
     super::lenient::is_csv_mime(mime_type)
         && crate::extractors::csv::offloads_borrowed(content.len())
         && crate::core::runtime::current_global_runtime().is_some()
 }
 
-#[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+#[cfg(not(async_native))]
 fn borrowed_csv_offloads(_content: &[u8], _mime_type: &str) -> bool {
     false
 }

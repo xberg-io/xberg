@@ -1282,7 +1282,7 @@ async fn should_leave_a_self_correcting_backends_raster_byte_for_byte_unchanged(
 /// through `run_ocr_pipeline` to the stage's OCR call, the `RequiresUpright` backend
 /// receives the raw landscape MediaBox raster (width > height, per the #530 invariant) and
 /// no `page_rotation_degrees` in `backend_options`, so both assertions below fail.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn mixed_ocr_pipeline_route_threads_page_rotation_to_a_requires_upright_backend() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};
@@ -1442,7 +1442,7 @@ async fn mixed_ocr_pipeline_route_threads_page_rotation_to_a_requires_upright_ba
     );
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn selected_page_pipeline_keeps_whole_document_scan_hints() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};

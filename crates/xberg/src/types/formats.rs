@@ -320,7 +320,7 @@ pub(crate) struct RetainedHocrOccurrence {
     pub(crate) bounds: [u32; 4],
 }
 
-#[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", pdf_ocr))]
 impl RetainedHocrRead {
     pub(crate) fn matches(
         &self,
