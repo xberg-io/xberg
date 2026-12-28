@@ -37,6 +37,11 @@ mod test_spans;
 pub(crate) use reading_order_memo::ReadingOrderMemoScope;
 
 const COLUMN_BRIDGE_FRACTION: f32 = 0.6;
+/// When the page holds no clear vertical corridor, a midpoint split is trusted only if few body spans cross it.
+/// A single-column page whose justified lines are split into fragments beside a wide gap otherwise looks like
+/// two columns: fragments on both sides carry enough prose on their own, while the fragments crossing the middle
+/// leave no empty corridor for `detect_gutter_x` to find. ~keep
+const MAX_GUTTER_FALLBACK_CROSSING_FRACTION: f32 = 0.2;
 const MIN_COLUMN_GUTTER_PTS: f32 = 8.0;
 const MIN_COLUMN_SIDE_SPANS: usize = 2;
 const MIN_TWO_COLUMN_CONTENT_WIDTH_PTS: f32 = 144.0;
@@ -360,7 +365,20 @@ fn select_reading_order(
         .into_iter()
         .filter(|span| span.bbox.width <= content_width * COLUMN_BRIDGE_FRACTION)
         .collect();
-    let gutter_x = detect_gutter_x(&body).unwrap_or((content_min + content_max) * 0.5);
+    let gutter_x = match detect_gutter_x(&body) {
+        Some(gutter_x) => gutter_x,
+        None => {
+            let midpoint = (content_min + content_max) * 0.5;
+            let crossing = body
+                .iter()
+                .filter(|span| span.bbox.x < midpoint && span.bbox.x + span.bbox.width > midpoint)
+                .count();
+            if crossing as f32 > body.len() as f32 * MAX_GUTTER_FALLBACK_CROSSING_FRACTION {
+                return ReadingOrder::TopToBottom;
+            }
+            midpoint
+        }
+    };
     let left = side_support(
         body.iter()
             .copied()
@@ -3278,6 +3296,53 @@ mod tests {
         assert_eq!(
             super::select_reading_order(&spans, 612.0, 0.0),
             ReadingOrder::TopToBottom
+        );
+    }
+
+    fn justified_line_fragments_and_crossing_spans(crossing_count: usize) -> Vec<TextSpan> {
+        let mut spans = Vec::new();
+        for index in 0..4 {
+            spans.push(text_span(
+                "The left column line carries prose",
+                95.0,
+                620.0 - index as f32 * 20.0,
+                200.0,
+            ));
+            spans.push(text_span(
+                "The right column line carries prose",
+                305.0,
+                625.0 - index as f32 * 20.0,
+                200.0,
+            ));
+        }
+        for index in 0..crossing_count {
+            spans.push(text_span(
+                "A fragment crossing the middle of the line",
+                200.0,
+                510.0 - index as f32 * 20.0,
+                200.0,
+            ));
+        }
+        spans
+    }
+
+    #[test]
+    fn crossing_fragments_do_not_make_a_midpoint_split_gh5110() {
+        let spans = justified_line_fragments_and_crossing_spans(3);
+        assert_eq!(
+            super::select_reading_order(&spans, 612.0, 792.0),
+            ReadingOrder::TopToBottom,
+            "fragments on both sides of a midpoint split do not form two columns when many cross it"
+        );
+    }
+
+    #[test]
+    fn a_centered_crossing_title_keeps_balanced_columns_recognized() {
+        let spans = justified_line_fragments_and_crossing_spans(1);
+        assert_eq!(
+            super::select_reading_order(&spans, 612.0, 792.0),
+            ReadingOrder::ColumnAware,
+            "one crossing title must not reject two columns whose bodies stand apart"
         );
     }
 

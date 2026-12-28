@@ -146,10 +146,13 @@ fn a_right_number_stays_beside_a_table_that_misreads_it() {
 
 #[test]
 fn a_replaced_page_keeps_its_table_rows_beside_a_page_that_keeps_its_text() {
-    let alone = table_lines(PAGE_40, OcrMode::Auto);
+    let (_, auto_ocr_used) = markdown(PAGE_40, OcrMode::Auto);
+    assert!(!auto_ocr_used, "the automatic gate keeps the text layer of page 40");
+
+    let alone = table_lines(PAGE_40, OcrMode::ForcePages { pages: vec![1] });
     assert!(alone > 0, "the table of the page is printed");
-    for document in [TEXT_THEN_PAGE_40, PAGE_40_THEN_TEXT] {
-        let (content, ocr_used) = markdown(document, OcrMode::Auto);
+    for (document, page) in [(TEXT_THEN_PAGE_40, 2), (PAGE_40_THEN_TEXT, 1)] {
+        let (content, ocr_used) = markdown(document, OcrMode::ForcePages { pages: vec![page] });
         assert!(ocr_used, "OCR reads the scanned page");
         assert!(content.contains("ordinary running text that keeps its own words"));
         assert_eq!(rows(&content).len(), alone);
@@ -197,7 +200,7 @@ fn an_automatic_read_prints_no_table_of_a_junk_text_layer() {
     let holds_a_value = |row: &&str| row.chars().any(char::is_alphanumeric);
     let (layer, _) = markdown(PAGE_25, OcrMode::Disabled);
     let layer_rows: Vec<&str> = rows(&layer).into_iter().filter(holds_a_value).collect();
-    assert!(!layer_rows.is_empty(), "the layer of the page reads as a table");
+    assert!(layer_rows.is_empty(), "the junk text layer gives no table row");
 
     let (content, ocr_used) = markdown(PAGE_25, OcrMode::Auto);
 

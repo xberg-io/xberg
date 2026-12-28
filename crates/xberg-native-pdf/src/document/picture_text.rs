@@ -16,6 +16,8 @@ pub struct GlyphsOverPicture {
     pub visible: usize,
     /// Glyph bytes shown anywhere on the page, invisible ones (render mode 3 or 7) included.
     pub shown: usize,
+    /// Glyph bytes shown after the last image that covers the page, invisible ones included.
+    pub shown_over: usize,
 }
 
 /// Most operators one page walk reads, its own and those of every form it paints. A form painted
@@ -27,6 +29,7 @@ struct PictureTextWalk {
     page: (f32, f32, f32, f32),
     min_coverage: f32,
     shown: usize,
+    shown_over: usize,
     visible: usize,
     over: usize,
     covered: bool,
@@ -51,6 +54,7 @@ impl PdfDocument {
             page: (x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)),
             min_coverage,
             shown: 0,
+            shown_over: 0,
             visible: 0,
             over: 0,
             covered: false,
@@ -62,6 +66,7 @@ impl PdfDocument {
             over: walk.over,
             visible: walk.visible,
             shown: walk.shown,
+            shown_over: walk.shown_over,
         })
     }
 
@@ -189,6 +194,7 @@ impl ContentVisitor for PictureTextStream<'_> {
             _ => 0,
         };
         self.walk.shown += shown;
+        self.walk.shown_over += shown;
         if !matches!(*render, 3 | 7) {
             self.walk.visible += shown;
             self.walk.over += shown;
@@ -202,7 +208,7 @@ impl PictureTextWalk {
     /// shown so far is under it.
     fn paint_image(&mut self, ctm: &Matrix) {
         if self.covers_page(ctm) {
-            (self.covered, self.over) = (true, 0);
+            (self.covered, self.over, self.shown_over) = (true, 0, 0);
         }
     }
 

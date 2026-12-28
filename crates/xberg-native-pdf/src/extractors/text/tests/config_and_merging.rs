@@ -1003,6 +1003,23 @@ fn a_marked_pen_continuation_merges_with_the_raw_gap_and_an_unmarked_span_takes_
 }
 
 #[test]
+fn should_merge_a_kerned_continuation_across_same_base_font_aliases() {
+    let mut extractor = TextExtractor::new();
+    extractor.add_font("F2".to_string(), create_test_font());
+    extractor.add_font("F3".to_string(), create_test_font());
+    let mut first = snap_span("nothing could be f", 72.024, 232.0, 224.134, 11.04, 0);
+    first.font_name = "F3".into();
+    first.mcid = Some(4);
+    let mut second = snap_span("arther from the truth", 294.17, 232.0, 120.0, 11.04, 1);
+    second.font_name = "F2".into();
+    second.mcid = Some(4);
+    extractor.spans = vec![first, second];
+    extractor.merge_adjacent_spans();
+    assert_eq!(extractor.spans.len(), 1);
+    assert_eq!(extractor.spans[0].text, "nothing could be farther from the truth");
+}
+
+#[test]
 fn the_script_snap_carries_the_pen_mark_to_the_snapped_span() {
     let mut extractor = TextExtractor::new();
     let raised = snap_span("2", 130.0, 704.0, 4.0, 6.0, 1);

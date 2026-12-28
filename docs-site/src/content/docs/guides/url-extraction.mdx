@@ -7,7 +7,7 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 Fetch HTTP(S) URLs, extract their content, and optionally crawl from a seed URL — with a headless-browser fallback for JavaScript-rendered pages. URL ingestion reuses the same `extract` / `extract_batch` entry points as local files; a separate `map_url` function discovers the URL inventory of a site without extracting content.
 
 :::note[Feature gate]
-URL ingestion requires the `url-ingestion` Cargo feature (included in `full`). The headless-browser fallback additionally requires `url-ingestion-browser`. The pure-Rust `url-config-types` feature exposes the config types alone (no runtime). URL ingestion is not available on WASM.
+URL ingestion requires the `url-ingestion` Cargo feature (included in `full`). The headless-browser fallback additionally requires `url-ingestion-browser`, which the [Core and Full Docker images](/guides/docker/#render-javascript-pages-with-an-external-browser) enable and the other published packages do not. The pure-Rust `url-config-types` feature exposes the config types alone (no runtime). URL ingestion is not available on WASM.
 :::
 
 ## When to Use
@@ -161,10 +161,12 @@ Static HTTP fetches miss content that only appears after JavaScript runs. `Crawl
 
 | Mode      | Behaviour                                                                       |
 | --------- | ------------------------------------------------------------------------------- |
-| `Auto`    | Detect when JS rendering is needed and fall back to the browser (default).      |
+| `Auto`    | Fetch over HTTP and use the browser only when the site answers 403 or a bot-protection block (default). |
 | `Always`  | Route every request through the browser tier.                                   |
 | `Never`   | Never use the browser fallback — static fetch only.                             |
 | `Stealth` | Like `Always`, plus JS stealth patches, TLS fingerprint spoofing, and viewport override. |
+
+`Auto` does not re-fetch a page because it looks empty without JavaScript. Use `Always` for pages that need JavaScript to produce their text.
 
 <Tabs syncKey="lang">
 <TabItem label="Python">
@@ -242,6 +244,46 @@ println!("{}", output.results[0].content);
 </Tabs>
 
 `BrowserConfig` also exposes `backend` (`Chromiumoxide` or `Native`), `wait` (`NetworkIdle`, `Selector`, `Fixed`), `timeout`, `extra_wait`, `block_url_patterns`, and `eval_script`. See the [BrowserConfig reference](/reference/configuration/#browserconfig).
+
+### Connect to an external browser
+
+Set `browser.endpoint` to the CDP WebSocket URL of a browser that runs elsewhere, for example in its own container. Xberg then starts no browser of its own.
+
+```toml title="xberg.toml"
+[url.crawl.browser]
+mode = "always"
+endpoint = "ws://browser:3000/?token=change-me"
+
+# Required with an endpoint. Read "SSRF protection" below first.
+[url.crawl.ssrf]
+deny_private = false
+```
+
+**Endpoint.** Only `ws://` and `wss://` URLs are accepted, and only with the `Chromiumoxide` backend. Xberg connects to the URL as given and does not look up a browser through an `http://` DevTools address. Chrome's own URL ends in an ID that changes on every start (`/devtools/browser/<id>`), so a long-running server needs a browser service with a fixed URL.
+
+**Compatible browsers.** The browser must accept request interception (CDP `Fetch.enable`) on the browser-level connection, before a page exists, because Xberg checks every request through it. Chrome and Chromium do. Obscura 0.2.9 accepts it only for a page, so every fetch through it fails with `failed to enable request interception`.
+
+**Authentication.** Put the token in the URL, in the form the browser service expects, usually a query parameter. There is no setting for connection headers, so a service that takes its token only from an `Authorization` header cannot be used directly. Whoever has the URL controls the browser: keep it out of version control, and use `wss://` when the connection leaves a trusted network. Connection errors name only the scheme, host and port. API and MCP callers cannot set `endpoint`; it comes from the server's configuration.
+
+**Isolation.** Each page opens in a new browser context that is discarded afterwards, so cookies and storage set by one page do not reach the next. The context starts with a copy of the cookies in the browser's default profile. Every caller's pages get those cookies, so connect to a browser with an empty profile that nobody signs in to.
+
+**SSRF protection.** Xberg cannot control which addresses an external browser connects to. It therefore refuses every browser fetch through an endpoint while `ssrf.deny_private` is `true` (the default) or `ssrf.denylist` has entries. With `deny_private = false`:
+
+| Check | Navigation, redirects and subresources in the browser |
+| ----- | ----- |
+| Private, loopback and cloud-metadata addresses | **Not blocked** |
+| `ssrf.allowlist` | Not used; it only makes exceptions to `deny_private` |
+| `ssrf.scheme_allowlist` (`http` and `https`) | Applied to each request |
+| URLs that contain credentials | Refused |
+| `max_redirects` | Applied to navigation |
+
+`deny_private = false` also applies to the URLs Xberg fetches itself without the browser.
+
+:::danger[Restrict the network yourself]
+With an external browser, anyone who can submit a URL can reach whatever the Xberg and browser containers can reach. Block private ranges and the metadata address (`169.254.169.254`) for both containers with firewall rules or a Kubernetes `NetworkPolicy`, except for the connection between them.
+:::
+
+**Builds without the feature.** `browser.endpoint` in a build without `url-ingestion-browser` is a validation error, so `serve` and `mcp` exit at startup.
 
 ## Configuration Knobs
 

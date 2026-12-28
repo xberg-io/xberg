@@ -313,6 +313,7 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<BandPage<'_>
     }
     let rows: Vec<&str> = layer_source_rows(layer).collect();
     let keys: Vec<String> = rows.iter().map(|row| line_key(row)).collect();
+    let markers = list_marker_tokens(&rows);
     let structured = band.is_some_and(|band| band.structured);
     let table_shaped = |at: usize| {
         let row = raw[lines[at]].trim();
@@ -361,6 +362,18 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<BandPage<'_>
         RowPairing::Equal,
         |row| patterns[row].is_some(),
         |row, at| patterns[row].as_ref().is_some_and(|pattern| pattern.is_match(&ocr[at])),
+    );
+    pair_free_rows(
+        &mut pairs,
+        &mut used,
+        RowPairing::Equal,
+        |row| {
+            band.is_none()
+                && keys[row]
+                    .split_once(' ')
+                    .is_some_and(|(leading, _)| markers.contains_key(leading))
+        },
+        |row, at| list_marker_covers(&keys[row], &ocr[at], &markers),
     );
     if let Some(band) = band {
         let structured = band.structured;
@@ -615,6 +628,11 @@ impl<'k> MisreadCandidates<'k> {
     fn misreads(&self, native: &NativeRow, at: usize) -> bool {
         native.misread_score(self.keys[at], &self.shapes[at]).is_some()
     }
+    /// Take OCR row `at` out of `pool` after another pass claimed it. ~keep
+    fn release(&self, pool: &mut MisreadPool, at: usize) {
+        pool.by_length.remove(&(self.shapes[at].length, at));
+        pool.by_place.remove(&at);
+    }
     /// The OCR rows that `used` leaves free, for the native rows that look for their misread. ~keep
     fn pool(&self, used: &[bool]) -> MisreadPool {
         let by_place: std::collections::BTreeSet<usize> = (0..self.shapes.len())
@@ -813,6 +831,20 @@ fn glued_symbol_row_pattern(key: &str, whole: bool) -> Option<regex::Regex> {
         .then(|| marked_row_pattern_reading(key, whole, true))
         .flatten()
 }
+/// A literal of a marked row pattern whose `1`, `i` and `l` match the OCR confusions a read makes
+/// between a digit one and a letter. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn ocr_confusable_literal(literal: &str) -> String {
+    let mut out = String::new();
+    for ch in literal.chars() {
+        match ch {
+            '1' | 'i' | 'l' => out.push_str("[1il]"),
+            _ => out.push_str(&regex::escape(&ch.to_string())),
+        }
+    }
+    out
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn marked_row_pattern_reading(key: &str, whole: bool, symbols_glue: bool) -> Option<regex::Regex> {
     const UNKNOWN_RUN: &str = " ?[^ ]* ?";
@@ -829,7 +861,7 @@ fn marked_row_pattern_reading(key: &str, whole: bool, symbols_glue: bool) -> Opt
             .map_or(rest.len(), |run| start + run);
         let (before, run, after) = (&rest[..start], &rest[start..end], &rest[end..]);
         let at_word_edge = before.is_empty() || before.ends_with(' ') || after.is_empty() || after.starts_with(' ');
-        pattern.push_str(&regex::escape(before.trim()));
+        pattern.push_str(&ocr_confusable_literal(before.trim()));
         let token = if before.trim().is_empty() {
             "(?:[^ ]+ )?"
         } else if after.trim().is_empty() {
@@ -845,7 +877,7 @@ fn marked_row_pattern_reading(key: &str, whole: bool, symbols_glue: bool) -> Opt
         });
         rest = after;
     }
-    pattern.push_str(&regex::escape(rest.trim()));
+    pattern.push_str(&ocr_confusable_literal(rest.trim()));
     pattern.push_str(if whole { "$" } else { "(?: |$)" });
     regex::Regex::new(&pattern).ok()
 }
@@ -1688,6 +1720,137 @@ pub(super) fn line_key(line: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+/// How a leading token was recognized as a list marker. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LeadingMarkerKind {
+    /// A bullet glyph, which OCR may omit or misread.
+    Glyph,
+    /// A repeated lowercase letter that stands for a symbol-font bullet, which must keep an OCR
+    /// leading token so an omitted real letter stays content. ~keep
+    RepeatedLetter,
+}
+/// Whether a single character is a bullet glyph a source row may open with. A value sign or a
+/// currency sign before a number is content, not a list marker. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn is_bullet_marker_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '•' | '·'
+            | '◦'
+            | '▪'
+            | '▫'
+            | '‣'
+            | '⁃'
+            | '∙'
+            | '●'
+            | '○'
+            | '■'
+            | '□'
+            | '►'
+            | '▶'
+            | '▸'
+            | '▹'
+            | '➤'
+            | '➢'
+            | '❖'
+            | '◆'
+            | '◇'
+            | '-'
+            | '–'
+            | '—'
+            | '*'
+    )
+}
+/// The first character of the row before line-key case folding strips its case. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn raw_leading_char(row: &str) -> Option<char> {
+    row.replace("\\|", " ")
+        .split(|c: char| c.is_whitespace() || c == '|')
+        .find(|word| !word.is_empty())
+        .and_then(|word| word.chars().next())
+}
+/// Whether a dash-like leading token is followed by a number, which makes the dash a minus sign
+/// rather than a list bullet. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn dash_precedes_number(ch: char, rest: &str) -> bool {
+    matches!(ch, '-' | '–' | '—')
+        && rest
+            .chars()
+            .next()
+            .is_some_and(|next| next.is_numeric() || matches!(next, '+' | '-' | '$' | '€' | '£' | '¥'))
+}
+/// Leading tokens that open source rows as list markers: a lone bullet glyph, or a lowercase
+/// single character repeated before consecutive rows whose text opens capitalized (a bullet glyph
+/// mapped to a letter, such as `r` in a symbol font). A repeated ordinary word, an uppercase
+/// letter and a minus sign before a number are no marker. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn list_marker_tokens(rows: &[&str]) -> ahash::AHashMap<String, LeadingMarkerKind> {
+    const MIN_REPEATED_MARKER_ROWS: usize = 3;
+    let mut markers = ahash::AHashMap::new();
+    let mut repeated: Option<(String, usize)> = None;
+    for row in rows {
+        let key = line_key(row);
+        let Some((leading, rest)) = key.split_once(' ') else {
+            repeated = None;
+            continue;
+        };
+        let single = leading.chars().next().filter(|_| leading.chars().count() == 1);
+        let Some(ch) = single else {
+            repeated = None;
+            continue;
+        };
+        if is_bullet_marker_char(ch) && !dash_precedes_number(ch, rest) {
+            markers.insert(leading.to_string(), LeadingMarkerKind::Glyph);
+            repeated = None;
+        } else if ch.is_ascii_lowercase()
+            && raw_leading_char(row).is_some_and(|raw| raw.is_ascii_lowercase())
+            && rest_opens_capitalized(row)
+        {
+            match &mut repeated {
+                Some((previous, count)) if previous == leading => {
+                    *count += 1;
+                    if *count >= MIN_REPEATED_MARKER_ROWS {
+                        markers.insert(leading.to_string(), LeadingMarkerKind::RepeatedLetter);
+                    }
+                }
+                _ => repeated = Some((leading.to_string(), 1)),
+            }
+        } else {
+            repeated = None;
+        }
+    }
+    markers
+}
+/// Whether the row's text after its leading token opens with a capital letter. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn rest_opens_capitalized(row: &str) -> bool {
+    row.split_whitespace()
+        .nth(1)
+        .and_then(|word| word.chars().next())
+        .is_some_and(char::is_uppercase)
+}
+/// Whether the OCR row holds the source row after a list marker as one whole row, allowing only an
+/// optional leading OCR token in place of the marker. A repeated lowercase letter keeps a leading
+/// OCR token when it is a marker; when OCR omits that letter, the native row is content. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn list_marker_covers(source: &str, read: &str, markers: &ahash::AHashMap<String, LeadingMarkerKind>) -> bool {
+    let Some((leading, rest)) = source.split_once(' ') else {
+        return false;
+    };
+    let Some(kind) = markers.get(leading).copied() else {
+        return false;
+    };
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let read: Vec<&str> = read.split_whitespace().collect();
+    if words.is_empty() {
+        return false;
+    }
+    match kind {
+        LeadingMarkerKind::Glyph => read == words || (read.len() == words.len() + 1 && read[1..] == words),
+        LeadingMarkerKind::RepeatedLetter => read.len() == words.len() + 1 && read[1..] == words,
+    }
+}
 /// The box of one line on its page. Both sides of a merge give their boxes in one coordinate
 /// space, with `top` below `bottom` on the axis of reading order; the unit does not matter. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -1924,6 +2087,8 @@ fn layer_lines_missing_and_owned<'a>(
         key: boxes.ocr[at].key.clone(),
         native_key,
     };
+    let layer_rows: Vec<&str> = layer_source_rows(layer).collect();
+    let markers = list_marker_tokens(&layer_rows);
     let mut layer_boxes: ahash::AHashMap<&str, std::collections::VecDeque<usize>> = ahash::AHashMap::new();
     for (at, line) in boxes.layer.iter().enumerate() {
         layer_boxes.entry(line.key.as_str()).or_default().push_back(at);
@@ -1933,7 +2098,7 @@ fn layer_lines_missing_and_owned<'a>(
     let mut missing = Vec::new();
     let mut misread = Vec::new();
     let mut unplaced = Vec::new();
-    for (row, line) in layer_source_rows(layer).enumerate() {
+    for (row, line) in layer_rows.iter().copied().enumerate() {
         let key = line_key(line);
         // The native boxes are keyed on their readable text (see `segments_line_at`). ~keep
         let box_key = line_key(&super::super::unmapped_glyphs::readable_text(line));
@@ -1952,8 +2117,15 @@ fn layer_lines_missing_and_owned<'a>(
         match owned {
             Some(at) => {
                 ocr_used[at] = true;
-                if owned_row_covers_source(&key, &boxes.ocr[at].key) {
-                    read.spend(at, &key);
+                let covers = owned_row_covers_source(&key, &boxes.ocr[at].key);
+                let marker_covers = list_marker_covers(&key, &boxes.ocr[at].key, &markers);
+                if covers || marker_covers {
+                    let spend = if covers {
+                        key.as_str()
+                    } else {
+                        key.split_once(' ').map_or(key.as_str(), |(_, rest)| rest)
+                    };
+                    read.spend(at, spend);
                 } else {
                     missing.push((row, line));
                     if candidates.misreads(&NativeRow::new(&key, false), at) {
@@ -1968,17 +2140,32 @@ fn layer_lines_missing_and_owned<'a>(
     // its box owns) comes from OCR when one OCR row holds it whole, in words no other row took.
     // Rows without markers take their words first, so a marked row never takes the read of an
     // equal one. ~keep
-    let (marked, unmarked): (Vec<_>, Vec<_>) = unplaced
-        .into_iter()
-        .partition(|(_, line)| line.contains(super::super::unmapped_glyphs::is_lost_glyph));
+    let (marked, unmarked): (Vec<_>, Vec<_>) = unplaced.into_iter().partition(|(_, line)| {
+        let key = line_key(line);
+        line.contains(super::super::unmapped_glyphs::is_lost_glyph)
+            || key
+                .split_once(' ')
+                .is_some_and(|(leading, _)| markers.contains_key(leading))
+    });
     let mut pool = candidates.pool(&ocr_used);
     for (row, line) in unmarked.into_iter().chain(marked) {
         let key = line_key(line);
-        if read.take_whole(&key) {
+        if let Some(at) = read.take_whole(&key) {
+            candidates.release(&mut pool, at);
+            continue;
+        }
+        let marker_at = key.split_once(' ').and_then(|(leading, rest)| {
+            let kind = *markers.get(leading)?;
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            read.take_marker_row(&words, kind)
+        });
+        if let Some(at) = marker_at {
+            candidates.release(&mut pool, at);
             continue;
         }
         missing.push((row, line));
         if let Some(at) = candidates.take_best(&mut pool, &NativeRow::new(&key, false), row) {
+            read.take_row(at);
             misread.push(misread_at(at, key));
         }
     }
@@ -2000,6 +2187,31 @@ impl<'a> OcrRowSpans<'a> {
         let rows: Vec<Vec<&str>> = ocr.iter().map(|line| line.key.split_whitespace().collect()).collect();
         let taken = rows.iter().map(|row| vec![false; row.len()]).collect();
         Self { rows, taken }
+    }
+    /// Take a whole unused OCR row that holds `words` after a marker: a glyph marker may be omitted
+    /// by OCR, while a repeated-letter marker needs its own leading OCR token. ~keep
+    fn take_marker_row(&mut self, words: &[&str], kind: LeadingMarkerKind) -> Option<usize> {
+        if words.is_empty() {
+            return None;
+        }
+        let at = (0..self.rows.len()).find(|&at| {
+            if !self.taken[at].iter().all(|taken| !taken) {
+                return false;
+            }
+            let row: &[&str] = &self.rows[at];
+            match kind {
+                LeadingMarkerKind::Glyph => row == words || (row.len() == words.len() + 1 && row[1..] == *words),
+                LeadingMarkerKind::RepeatedLetter => row.len() == words.len() + 1 && row[1..] == *words,
+            }
+        })?;
+        self.taken[at].fill(true);
+        Some(at)
+    }
+    /// Mark every word span of OCR row `at` taken, so no other row claims its content. ~keep
+    fn take_row(&mut self, at: usize) {
+        if let Some(taken) = self.taken.get_mut(at) {
+            taken.fill(true);
+        }
     }
     /// The first untaken run of the words of `key` in OCR row `at`, marked taken. A row with
     /// lost-glyph markers takes the untaken words its pattern matches. ~keep
@@ -2051,12 +2263,12 @@ impl<'a> OcrRowSpans<'a> {
     }
     /// Whether one OCR row holds `key` whole in untaken words, read marker-aware. The pattern of a
     /// marked key and the words of a plain key are read once for all rows. ~keep
-    fn take_whole(&mut self, key: &str) -> bool {
+    fn take_whole(&mut self, key: &str) -> Option<usize> {
         if let Some(pattern) = marked_row_pattern(key, false) {
-            return (0..self.rows.len()).any(|at| self.take_marked(at, &pattern));
+            return (0..self.rows.len()).find(|&at| self.take_marked(at, &pattern));
         }
         let words: Vec<&str> = key.split_whitespace().collect();
-        (0..self.rows.len()).any(|at| self.take_words(at, &words))
+        (0..self.rows.len()).find(|&at| self.take_words(at, &words))
     }
 }
 /// Restore unproved native rows after the OCR stage has been chosen. Without geometry, only
@@ -3977,13 +4189,35 @@ pub(crate) fn valid_page_boundary(native_text: &str, boundary: &crate::types::Pa
 /// page on its readable text: only a page the run may keep native (automatic mode, no configured
 /// pipeline, no hidden-layer probe) and whose native text the same page's ink corroborates. A
 /// page it refuses is judged as before the markers were kept. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 pub(super) fn accepted_ocr_page_replacements(
     native_text: &str,
     boundaries: &[crate::types::PageBoundary],
     ocr_results: &ahash::AHashMap<u32, String>,
     thresholds: &OcrQualityThresholds,
     judge_marked_page: impl Fn(u32) -> bool,
+) -> ahash::AHashMap<u32, String> {
+    accepted_ocr_page_replacements_with_covered(
+        native_text,
+        boundaries,
+        ocr_results,
+        thresholds,
+        judge_marked_page,
+        |_| false,
+    )
+}
+
+/// The accepted OCR page replacements, with `covered_native_page` naming pages whose painted
+/// native text is mostly hidden by later paint: the visible OCR read replaces such a layer
+/// regardless of how much covered text it would drop. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(super) fn accepted_ocr_page_replacements_with_covered(
+    native_text: &str,
+    boundaries: &[crate::types::PageBoundary],
+    ocr_results: &ahash::AHashMap<u32, String>,
+    thresholds: &OcrQualityThresholds,
+    judge_marked_page: impl Fn(u32) -> bool,
+    mut covered_native_page: impl FnMut(u32) -> bool,
 ) -> ahash::AHashMap<u32, String> {
     let mut page_counts = std::collections::HashMap::new();
     for boundary in boundaries {
@@ -4050,6 +4284,15 @@ pub(super) fn accepted_ocr_page_replacements(
             let native_page = &native_text[byte_start..byte_end];
             let loss = destructive_ocr_information_loss(native_page, text, thresholds, judge_marked_page(**page));
             if let Some((native_alnum, ocr_alnum)) = loss {
+                if covered_native_page(**page) {
+                    tracing::debug!(
+                        page = **page,
+                        native_alnum,
+                        ocr_alnum,
+                        "replacing a covered native text layer with the visible OCR read"
+                    );
+                    return true;
+                }
                 tracing::warn!(
                     page = **page,
                     native_alnum,
@@ -5981,6 +6224,7 @@ pub(super) fn recognized_table_to_public_table(
         cell_styles: Vec::new(),
         has_header: true,
         cell_annotations: Vec::new(),
+        ocr_read: Default::default(),
     }
 }
 

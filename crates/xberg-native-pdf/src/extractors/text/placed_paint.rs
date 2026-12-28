@@ -826,9 +826,14 @@ impl<'doc> TextExtractor<'doc> {
         if !self.judges_placed_text() {
             return;
         }
+        // The glyph widths are recorded for one box: record them again for the trimmed one. ~keep
+        let (ink, glyphs) = (span.ink_x_range(), span.glyph_widths().map(<[f32]>::to_vec));
         span.bbox.width = (span.bbox.width - advance).max(0.0);
         if let Some(last) = span.char_widths.last_mut() {
             *last = (*last - width).max(0.0);
+        }
+        if let Some(glyphs) = glyphs {
+            span.set_ink_and_glyph_widths(ink, glyphs);
         }
     }
 }

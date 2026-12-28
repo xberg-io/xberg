@@ -88,6 +88,7 @@ impl<'doc> TextExtractor<'doc> {
         // consumer already tolerates. ~keep
         if reordered {
             buffer.char_widths.clear();
+            buffer.glyph_widths.clear();
             inferred_space_offsets.clear();
         }
         let style = self
@@ -100,6 +101,12 @@ impl<'doc> TextExtractor<'doc> {
 
         let offset = buffer.offset_after_last_glyph();
         let (offset_in_box, offset_in_widths) = (offset * buffer.user_h_scale, offset * buffer.advance_scale());
+        let advance_scale = buffer.advance_scale();
+        let mut char_widths = std::mem::take(&mut buffer.char_widths);
+        let mut glyph_widths = std::mem::take(&mut buffer.glyph_widths);
+        for width in char_widths.iter_mut().chain(glyph_widths.iter_mut()) {
+            *width *= advance_scale;
+        }
         let mut span = TextSpan {
             provenance: None,
             text,
@@ -125,14 +132,7 @@ impl<'doc> TextExtractor<'doc> {
             is_monospace: buffer.is_monospace,
             primary_detected: false,
             artifact_type: self.current_artifact_type(),
-            char_widths: {
-                let mut cw = std::mem::take(&mut buffer.char_widths);
-                let h = buffer.advance_scale();
-                for w in &mut cw {
-                    *w *= h;
-                }
-                cw
-            },
+            char_widths,
             char_x_offsets: Vec::new(),
             heading_level: None,
             rotation_degrees: buffer.rotation_degrees,
@@ -147,7 +147,7 @@ impl<'doc> TextExtractor<'doc> {
             ink_extent: None,
             style,
         };
-        span.set_ink_x_range(buffer.user_ink_range());
+        span.set_ink_and_glyph_widths(buffer.user_ink_range(), glyph_widths);
         self.capture_cmsy_witness(&span, &buffer, resource.as_deref());
         self.span_sequence_counter += 1;
 
@@ -596,6 +596,7 @@ impl<'doc> TextExtractor<'doc> {
                 let width = self.tj_offset_advance(gap);
                 *last -= width;
                 buffer.char_widths.push(width);
+                buffer.glyph_widths.push(0.0);
                 buffer.push_inferred_space();
             }
             return Ok((buffer, false));
@@ -607,6 +608,7 @@ impl<'doc> TextExtractor<'doc> {
         let word_gap = match verdict {
             Some(PrimaryGap::LeadsWord) => {
                 self.advance_position_for_offset(offset)?;
+                buffer.clear_glyph_tracking();
                 return Ok((buffer, false));
             }
             Some(gap) => gap == PrimaryGap::Word,
@@ -665,6 +667,7 @@ impl<'doc> TextExtractor<'doc> {
         // post-space offsets accumulate into a multi-point undershoot. Folding keeps
         // `sum(char_widths) == accumulated_width == matrix advance` by construction. ~keep
         self.fold_offset_into_buffer(buffer, offset);
+        buffer.clear_glyph_tracking();
         Ok(())
     }
 

@@ -895,14 +895,14 @@ fn test_definitive_failure_all_zeros() {
 
 #[cfg(feature = "ocr")]
 #[test]
-fn test_garbage_at_threshold_in_readable_text_keeps_native_text() {
+fn test_garbage_below_threshold_in_readable_text_keeps_native_text() {
     let thresholds = t();
-    let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars);
+    let garbage = "\u{FFFD}".repeat(thresholds.min_garbage_chars.saturating_sub(1));
     let text = format!("Some normal text with garbage {garbage} embedded here");
     let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
     assert!(
         !decision.fallback,
-        "a few unreadable characters in readable text must not replace the page"
+        "fewer than the minimum unreadable characters in readable text must not replace the page"
     );
 }
 
@@ -917,6 +917,22 @@ fn test_mostly_unreadable_text_still_triggers_fallback() {
     assert!(
         decision.fallback,
         "unreadable characters that dominate the page must trigger fallback"
+    );
+}
+
+#[cfg(feature = "ocr")]
+#[test]
+fn test_unreadable_quarter_of_a_page_triggers_fallback() {
+    let thresholds = t();
+    let prose = "The committee reviewed the measured values and the method in plain words. ".repeat(4);
+    let readable = prose.chars().filter(|c| !c.is_whitespace()).count();
+    let garbage = "\u{FFFD}".repeat(readable / 3);
+    let text = format!("{prose}{garbage}");
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(decision.stats.garbage_char_count >= thresholds.min_garbage_chars);
+    assert!(
+        decision.fallback,
+        "unreadable table rows that are a quarter of the page must reach OCR"
     );
 }
 

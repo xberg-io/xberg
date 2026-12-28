@@ -1286,3 +1286,26 @@ fn a_visible_copy_of_hidden_placed_text_is_added() {
         assert_eq!(counts, [1, 1, 0], "{hide}: hidden first, hidden second, hidden alone");
     }
 }
+
+/// A form box cuts by each glyph's own width, without the character spacing, also in placed text with a `TJ`
+/// offset after its last glyph. ~keep
+#[test]
+fn a_form_box_cuts_spaced_placed_text_by_glyph() {
+    let cut = |show: &str, edge: u32| {
+        let form = placed(&format!("BT /F2 10 Tf 100 50 Td 3 Tc {show} ET\n"));
+        let pdf = build_pages_pdf(
+            &[("[0 0 600 800]", "q 1 0 0 1 0 400 cm /Fm0 Do Q")],
+            &[("Fm0", &format!("[90 40 {edge} 65]"), &form)],
+            "",
+            "",
+        );
+        text_of(pdf).trim().to_string()
+    };
+    // No offset follows the last glyph, so nothing is trimmed.
+    assert_eq!(cut("(01) Tj", 112), "01");
+    assert_eq!(cut("(01) Tj", 107), "0");
+    // The offset after the last glyph is trimmed off the box. It is below a word gap: a wider one splits
+    // the run, and then nothing is left to trim.
+    assert_eq!(cut("[(01) -150] TJ", 112), "01");
+    assert_eq!(cut("[(01) -150] TJ", 107), "0");
+}
