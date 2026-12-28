@@ -209,13 +209,26 @@ pub(crate) fn is_cacheable() -> bool {
     current().is_none_or(|context| context.is_cacheable())
 }
 
-#[cfg(all(
-    not(target_arch = "wasm32"),
-    any(feature = "tokio-runtime", feature = "ocr-pipeline")
-))]
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) fn invalidate_current() {
     if let Some(context) = current() {
         context.invalidate();
+    }
+}
+
+/// A failed optional reread affects this input, even when the native batch runs sequentially.
+#[cfg(all(
+    feature = "ocr-pipeline",
+    not(feature = "tokio-runtime"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) fn invalidate_after_optional_ocr_failure() {
+    if let Some(context) = current() {
+        if context.1.batch.is_some() {
+            context.1.record();
+        } else {
+            context.invalidate();
+        }
     }
 }
 
