@@ -1602,6 +1602,21 @@ impl XYCutStrategy {
                 return result;
             }
         }
+        // The start-cluster midpoint can lie inside the left column. Keep
+        // ownership on the measured corridor, including separately styled
+        // continuations, through the whole column partition. In particular,
+        // do not peel the terminal line and re-detect the remaining body:
+        // that loses the physical evidence and can send continuations right.
+        if let Some((_, Some((left_end, right_start)))) = recovered {
+            let gutter_x = left_end + (right_start - left_end) * 0.5;
+            let (left, right): (Vec<usize>, Vec<usize>) = indices
+                .iter()
+                .copied()
+                .partition(|&i| all_spans[i].bbox.left() < gutter_x);
+            if !left.is_empty() && !right.is_empty() {
+                return self.partition_prose_columns(all_spans, indices, left, right, depth, in_header);
+            }
+        }
         let prose_gutter = original_prose;
         let mut narrow_gutter: Option<Option<f32>> = None;
         let column_gutter = prose_gutter.or_else(|| {

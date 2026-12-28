@@ -5199,12 +5199,43 @@ fn terminal_label_does_not_peel_a_left_column_tail_as_full_width() {
         let last_left = order.iter().rposition(|&i| spans[i].bbox.x == 72.0 && Some(i) != bands.map(|b| b.0) && Some(i) != bands.map(|b| b.1)).unwrap();
         let first_right = order.iter().position(|&i| spans[i].bbox.x == 315.0).unwrap();
         assert!(last_left < first_right, "left tail separated from its column: {order:?}");
-        assert!(order.iter().position(|&i| i == label).unwrap() > first_right);
+        let last_right = order.iter().rposition(|&i| spans[i].bbox.x == 315.0).unwrap();
+        assert!(order.iter().position(|&i| i == label).unwrap() > last_right);
         if let Some((header, footer)) = bands {
             assert_eq!(order.first(), Some(&header));
             assert_eq!(order.last(), Some(&footer));
         }
     }
+}
+
+#[test]
+fn terminal_label_preserves_styled_left_column_continuation() {
+    let strategy = XYCutStrategy::new();
+    let mut spans = Vec::new();
+    let mut continuation = None;
+    for row in 0..20 {
+        let y = 700.0 - 12.0 * row as f32;
+        if row == 5 {
+            spans.push(make_span_text(72.0, y, 148.0, 10.0, "left prose line five", 10.0));
+            continuation = Some(spans.len());
+            spans.push(make_span_text(220.0, y, 77.0, 10.0, "styled continuation", 10.0));
+        } else {
+            spans.push(make_span_text(
+                72.0, y, 225.0, 10.0, &format!("left prose line {row:02} contains several words"), 10.0,
+            ));
+        }
+        spans.push(make_span_text(
+            315.0, y - 6.0, 225.0, 10.0, &format!("right prose line {row:02} contains several words"), 10.0,
+        ));
+    }
+    let label = spans.len();
+    spans.push(make_span_text(400.0, 420.0, 20.0, 10.0, "finis", 10.0));
+    let indices: Vec<_> = (0..spans.len()).collect();
+    let order: Vec<_> = strategy.partition_indexed(&spans, &indices).into_iter().flatten().collect();
+    let first_right = order.iter().position(|&i| spans[i].bbox.x == 315.0).unwrap();
+    let last_right = order.iter().rposition(|&i| spans[i].bbox.x == 315.0).unwrap();
+    assert!(order.iter().position(|&i| Some(i) == continuation).unwrap() < first_right, "{order:?}");
+    assert!(order.iter().position(|&i| i == label).unwrap() > last_right, "{order:?}");
 }
 
 #[test]
