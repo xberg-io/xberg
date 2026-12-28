@@ -583,7 +583,7 @@ fn rot(text: &str) -> String {
         .collect()
 }
 
-fn junk_layer_scan(raster: &Stream, rows: &[usize], render_mode: u8) -> Vec<u8> {
+fn junk_layer_operators(rows: &[usize], render_mode: u8) -> String {
     let mut operators = "q 612 0 0 792 0 0 cm /Scan Do Q\n".to_owned();
     add_text(&mut operators, rows, 1.0, 0.0, render_mode, None);
     for &index in rows {
@@ -591,7 +591,11 @@ fn junk_layer_scan(raster: &Stream, rows: &[usize], render_mode: u8) -> Vec<u8> 
         assert_eq!(operators.matches(&format!("({text})")).count(), 1);
         operators = operators.replace(&format!("({text})"), &format!("({})", rot(text)));
     }
-    page_pdf(operators, Some(raster.clone()))
+    operators
+}
+
+fn junk_layer_scan(raster: &Stream, rows: &[usize], render_mode: u8) -> Vec<u8> {
+    page_pdf(junk_layer_operators(rows, render_mode), Some(raster.clone()))
 }
 
 fn junk_words(rows: &[usize]) -> Vec<String> {
@@ -906,6 +910,34 @@ async fn a_default_config_reads_a_scanned_page_whose_hidden_layer_holds_only_sym
 
     assert!(automatic.metadata.ocr_used);
     assert_eq!(words(&automatic), expected(COMPLETE));
+}
+
+#[tokio::test]
+async fn a_default_config_replaces_a_hidden_junk_layer_that_covers_a_whole_scanned_page() {
+    let raster = make_raster();
+    let pdf = junk_layer_scan(&raster, COMPLETE, 3);
+    let automatic = extract(&pdf, &default_config_with_pages()).await;
+    assert_eq!(words(&automatic), expected(COMPLETE));
+}
+
+#[tokio::test]
+async fn a_default_config_reads_a_long_hidden_layer_beside_a_native_page() {
+    let mut native_operators = String::new();
+    add_text(&mut native_operators, COMPLETE, 1.0, 0.0, 0, None);
+    let pdf = pages_pdf(vec![
+        (native_operators, None),
+        (junk_layer_operators(COMPLETE, 3), Some(make_raster())),
+    ]);
+
+    let automatic = extract(&pdf, &default_config_with_pages()).await;
+
+    for page in 0..2 {
+        assert_page_words(&automatic, page, &expected(COMPLETE));
+    }
+    assert!(
+        automatic.pages[0].ocr_confidence.is_none(),
+        "the native page was read by OCR"
+    );
 }
 
 #[tokio::test]

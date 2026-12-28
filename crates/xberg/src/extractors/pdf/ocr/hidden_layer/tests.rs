@@ -1180,3 +1180,12 @@ fn a_rotation_request_keeps_the_hidden_layer_probe() {
         assert!(super::stock_backend(&config).is_some(), "{auto_rotate:?}");
     }
 }
+
+#[test]
+fn a_default_config_uses_the_registered_stock_backend() {
+    crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
+    assert!(super::stock_backend(&crate::ExtractionConfig::default()).is_some());
+    let without_backends =
+        crate::ExtractionConfig::default().with_plugin_set(crate::plugins::set::PluginSet::without_ocr_backends());
+    assert!(super::stock_backend(&without_backends).is_none());
+}

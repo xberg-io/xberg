@@ -773,6 +773,10 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### PDF
 
+- **pdf:** a line that a Form XObject's `/BBox` cuts keeps only the letters inside the box; its text, glyph widths and positions, inferred spaces, styles and box stay in step for upright, turned, mirrored and vertical runs, and plain, Markdown and the character layer agree (#5356).
+- **pdf:** a line inside a Form XObject whose `/BBox` cuts it no longer stops extraction when a trailing `TJ` offset moves the pen back; the clip measures every glyph by its own width without character spacing or a trailing offset, so cut and full lines keep the right letters (#5396).
+- **pdf:** a vertical line inside a turned Form XObject keeps the letters its `/BBox` shows, because the clip places each glyph along the page-space writing direction of the turned form (#5401).
+- **pdf:** the character layer keeps the letters of a form line whose box holds it when the font size is negative or the line is written vertically, by locating each glyph from its origin and text matrix instead of the normalized box (#5402).
 - **ocr:** table cells rebuilt from an OCR read keep the section sign before a number, nil dashes and dot leaders, and em dashes in text that numeric-column cleanup used to clear or turn into hyphens (#5191).
 - **pdf:** a line that a table splits across cells prints once again: each cell contributes the contiguous words of the line, and a whole cell equal to the line is carried even when another cell repeats one of its words. A line that takes only part of a cell (`TOTAL GooDS` against `TOTAL NON GOODS`) still stays (#5217).
 - **pdf:** a table read from OCR is left out of Plain output only when the remaining text holds every one of its values; a line in the table's place with an unaccounted word no longer hides the rest of the table (#5198).
@@ -1598,6 +1602,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **ocr:** text that a table already holds is not printed again beside it when one of its words was read off a ruled line, or when a minus sign was read as `~`.
 - **pdf:** Markdown writes the raised and the lowered mark of one base without a space between them.
 - **pdf:** text whose letter spacing is as wide as its word gaps keeps its words apart, and a word drawn as several runs at kerned letter pairs (`T` + `o`) stays whole in text and in table cells (#4623).
+- **pdf:** a word gap that a producer draws with wider character spacing between letter-spaced glyphs now splits the two words instead of running them together (#4004).
 - **pdf:** two columns below a full-width table are read by their own gutter instead of the gaps of the table, so the lines of the columns no longer mix, and a heading centred above them stays whole (#5009).
 - **pdf:** a single-column page whose justified lines are split into fragments is no longer reordered as two columns, so the text stays in reading order and line-end compounds stay whole (#5110).
 - **pdf,ocr:** a page whose lost glyphs are mostly isolated single replacements still sends to OCR when they are a small share of the readable text, while long runs of markers over a readable page keep the native text (#5329).
@@ -1605,10 +1610,17 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf,ocr:** isolated lost glyphs mark a broken layer only when they stand inside a word; standalone unreadable bullets or ticks keep the native text instead of sending a readable page to OCR (#5340).
 - **pdf,ocr:** a lost single-digit count at a table row edge still routes to OCR when other rows hold a value there, contents dot leaders stay native, and whole lost words need a 5% share (#5354, #5355).
 - **pdf,ocr:** a bullet or degree sign that touches a word or number is decoration, not a damaged word, so a readable page keeps its native text (#5361).
+- **pdf,ocr:** a lost letter at the edge of a lowercase word still counts as a damaged word and routes to OCR, a loss run at the exact configured minimum still routes to OCR, and only a touching bullet before a capitalized word or a degree sign after a number is decoration (#5107, #5361).
+- **pdf,ocr:** a table column of lost short names still routes to OCR instead of being treated as a contents dot leader (#5366).
+- **pdf,ocr:** a minus sign before a number and repeated single letters before capitalized words stay content instead of being treated as list markers (#5371).
+- **pdf,ocr:** a lost digit at the end of a table amount, a lost leading digit or minus sign, and a column of single lost digits route to OCR and print the values the page shows in plain and Markdown output, whatever the column header is called. OCR digit/letter misreads such as `Bll` for `B11` no longer restore the damaged native row, and the native table cells take the values from the OCR read (#5407).
+- **pdf:** tracked header digits drawn in one string at a column gap stay apart instead of joining the last digit of the next column, because the inferred space no longer shifts the glyph-width columns the span gap splitter reads (#5410).
+- **pdf:** text hidden under later opaque paint is no longer printed in place of the visible page: covered native glyphs with no visible ink route the page to OCR, its visible read replaces the hidden layer, and visible outlined or stroked prose is printed even alongside a covered layer (#5415).
 - **pdf:** removing a running header or footer no longer leaves its page number printed alone when the numbering restarts or an outline names the running title (#5343).
 - **pdf:** splitting a page number off a running line now keeps only the split lines and their marks for undo instead of copying every page, so peak memory on a long PDF returns near its level before #5144 (#5346).
 - **pdf,ocr:** a page with lost glyphs inside a noticeable share of its words routes to OCR even when the letters are not isolated or the whole word is gone (#5344).
 - **pdf,ocr:** a bullet row that OCR reads with another bullet glyph stays in the OCR read instead of being restored again from the text layer, so a page keeps its list once below the repaired prose (#5341).
+- **pdf:** a scanned page whose invisible junk text layer is longer than the 200-character thin-layer limit is now read from its picture under the default config when the layer paints nothing and the picture shows rows of prose, so the junk layer is replaced by the picture words (#4720).
 - **pdf:** a hyphen at the end of a line no longer joins that line to the other column of the page.
 - **chunking:** the mark or number of a list item stays in the chunk of its text, so a chunk no longer ends in a bare `-` and takes the page of the next item (#5122).
 
