@@ -457,6 +457,7 @@ impl InternalDocumentExtractor for TranscriptionExtractor {
             "video/mp4",
             "video/x-matroska",
             "video/mpeg",
+            "video/quicktime",
         ]
     }
 

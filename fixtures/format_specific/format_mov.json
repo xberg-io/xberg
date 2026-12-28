@@ -1,0 +1,54 @@
+{
+  "id": "format_mov",
+  "category": "format_specific",
+  "description": "Decode synthetic QuickTime audio before enforcing the transcription duration limit",
+  "docs": {
+    "topic": "format_specific",
+    "title": "QuickTime transcription duration limit",
+    "description": "The transcription extractor decodes the audio track from branded QuickTime and stops at the configured duration limit before loading a model.",
+    "side_effects": "safe"
+  },
+  "tags": [
+    "format_specific",
+    "mov",
+    "transcription"
+  ],
+  "call": "extract",
+  "skip": {
+    "languages": [
+      "c",
+      "python",
+      "node",
+      "go",
+      "ruby",
+      "elixir",
+      "wasm",
+      "java",
+      "csharp",
+      "php",
+      "dart",
+      "kotlin_android",
+      "swift",
+      "zig",
+      "homebrew"
+    ],
+    "reason": "The fixture uses the Rust suite local checkout and explicit transcription feature"
+  },
+  "input": {
+    "kind": "uri",
+    "uri": "../../crates/xberg/tests/fixtures/audio/silence-100ms.mov"
+  },
+  "config": {
+    "transcription": {
+      "enabled": true,
+      "allow_network": false,
+      "max_duration_ms": 50
+    }
+  },
+  "assertions": [
+    {
+      "type": "error",
+      "value": "Decoded audio duration exceeds transcription.max_duration_ms limit of 50"
+    }
+  ]
+}
