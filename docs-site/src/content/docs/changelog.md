@@ -747,6 +747,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **sqlite:** `STORED` generated columns are extracted like ordinary columns instead of being left out silently, and a warning reports the `VIRTUAL` generated columns that are left out because they are not evaluated.
 - **ci:** the word check copies held scan readings into a staging folder before they take their final name and merges every live reading set of both shards oldest first, so a cancelled copy or a scan that moved to another shard keeps its stored reading (#5237).
 - **ci:** the nightly word check counts second copies on a page that Tesseract could not read, so a scan that prints its text twice fails while the page is unread and reports `REPEATED` once it reads, while new words of a read page stay in the reference (#5236).
 - **pdf:** two text spans of one face that overlap under a kerning pair stay one word, so a word such as `farther` written across two subset-font resources is no longer split (#5097).
