@@ -20,6 +20,7 @@ Enable the `transcription` Cargo feature and set a `TranscriptionConfig` block i
 | `audio/flac` | `.flac`                          | Native FLAC                                                        |
 | `audio/ogg`  | `.ogg`, `.oga`, `.opus`          | Ogg with Vorbis or Opus                                            |
 | `audio/webm` | `.webm`                          | WebM with Vorbis or Opus                                           |
+| `video/x-matroska` | `.mkv`                      | Matroska (audio track only)                                        |
 | `video/mp4`  | `.mp4`, `.mpg4`, `.mp4v`, `.m4v` | MP4 video (audio track only)                                       |
 | `video/mpeg` | `.mpeg`, `.mpg`, `.mpe`          | MPEG-1 or MPEG-2 program stream with MPEG audio (audio track only) |
 | `video/webm` | `.webm`                          | WebM video (audio track only)                                      |
