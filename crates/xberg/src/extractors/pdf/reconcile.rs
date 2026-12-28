@@ -40,6 +40,8 @@ mod representation;
 pub(super) mod span_edit;
 mod table_continuation;
 #[cfg(feature = "ocr-pipeline")]
+mod table_read_repair;
+#[cfg(feature = "ocr-pipeline")]
 mod table_replacement;
 
 use representation::inject_unrepresented_form_field_elements;
@@ -463,6 +465,12 @@ fn strip_lost_glyphs_and_select_tables(
     )]
     config: &ExtractionConfig,
 ) {
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    if let Some(document) = state.native_document.as_mut() {
+        table_read_repair::repair_tables_from_reads(&mut state.tables, &mut document.tables, &state.routing);
+    } else {
+        table_read_repair::repair_tables_from_reads(&mut state.tables, &mut [], &state.routing);
+    }
     native_finalize::strip_native_lost_glyphs(&mut state.page_contents, &mut state.tables, &mut state.native_document);
 
     #[cfg(all(
