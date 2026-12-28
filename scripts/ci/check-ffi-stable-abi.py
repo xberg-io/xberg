@@ -112,8 +112,11 @@ def rust_source_masks(source: str) -> tuple[str, str]:
 
 
 def rust_at_root(code: str, offset: int) -> bool:
-    """Whether an offset is outside all brace scopes in masked Rust code."""
-    return code.count("{", 0, offset) == code.count("}", 0, offset)
+    """Whether an offset is outside every delimited Rust scope or token tree."""
+    return all(
+        code.count(opener, 0, offset) == code.count(closer, 0, offset)
+        for opener, closer in ("{}", "()", "[]")
+    )
 
 
 Signature = tuple[str, tuple[str, ...]]
@@ -130,6 +133,7 @@ class StableABI:
     handle: str
     error_layout: str
     error_values: dict[str, int]
+    error_guards: tuple[tuple[str, ...], ...]
     vtables: dict[str, tuple[Field, ...]]
 
 
@@ -299,7 +303,9 @@ def guarded_declarations(header: str, pattern=HEADER_FUNCTION):
         raise ValueError("unterminated preprocessor conditional")
 
 
-def error_codes(header: str) -> tuple[str, dict[str, int]]:
+def error_codes(
+    header: str,
+) -> tuple[str, dict[str, int], tuple[tuple[str, ...], ...]]:
     enum = one_match(
         r"^enum\s+XbergErrorCode([^;{]*)\{([^{}]*)\}\s*;", header, "XbergErrorCode"
     )
@@ -314,7 +320,12 @@ def error_codes(header: str) -> tuple[str, dict[str, int]]:
                 f"unrecognized or duplicate XbergErrorCode member: {member.strip()}"
             )
         values[match[1]] = int(match[2])
-    return tokens(enum[1] + aliases[0]), values
+    pattern = re.compile(
+        rf"^enum\s+XbergErrorCode[^;{{}}]*\{{[^{{}}]*\}}\s*;|\b{ENUM_ALIAS}",
+        re.MULTILINE,
+    )
+    guards = tuple(guard for _, guard in guarded_declarations(header, pattern))
+    return tokens(enum[1] + aliases[0]), values, guards
 
 
 def vtable_fields(header: str, name: str) -> tuple[tuple[Field, ...], tuple[str, ...]]:
@@ -406,10 +417,12 @@ def read_abi(
         raise ValueError(f"missing stable declarations: {', '.join(missing)}")
     if functions.get("xberg_abi_version") != ("uint32_t", ()):
         raise ValueError("expected stable uint32_t xberg_abi_version(void)")
-    handle = one_match(
-        r"^typedef\s+([^;{}\n]+)\s+XbergHandle\s*;", header, "XbergHandle"
-    )[1]
-    error_layout, values = error_codes(header)
+    handle_pattern = re.compile(r"^typedef\s+([^;{}\n]+)\s+XbergHandle\s*;", re.MULTILINE)
+    handles = list(guarded_declarations(header, handle_pattern))
+    if len(handles) != 1:
+        raise ValueError(f"expected exactly one declaration for XbergHandle, found {len(handles)}")
+    handle, guards["XbergHandle"] = handles[0]
+    error_layout, values, error_guards = error_codes(header)
     # A stable plugin registration names its vtable in the C parameter type.
     names = {
         name
@@ -428,9 +441,10 @@ def read_abi(
         if cbindgen is not None and rust_source is not None
         else {},
         guards,
-        c_type(handle),
+        c_type(handle[1]),
         error_layout,
         values,
+        error_guards,
         vtables,
     )
 
@@ -460,6 +474,10 @@ def incompatible_changes(baseline: StableABI, current: StableABI) -> list[str]:
     )
     if current.handle != baseline.handle:
         changes.append("XbergHandle type changed")
+    if current.guards["XbergHandle"] != baseline.guards["XbergHandle"]:
+        changes.append("XbergHandle availability changed")
+    if current.error_guards != baseline.error_guards:
+        changes.append("XbergErrorCode availability changed")
     if current.error_layout != baseline.error_layout:
         changes.append("XbergErrorCode type or conditional layout changed")
     changes.extend(

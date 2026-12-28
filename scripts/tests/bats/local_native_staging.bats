@@ -51,6 +51,44 @@ assert_staging() {
 	[ ! -L "$XBERG_WORK/packages/go/.lib/linux-x86_64/libxberg_ffi.so.1" ]
 }
 
+@test "local Go staging preserves the installed library and alias when the candidate SONAME is wrong" {
+	local dir="$XBERG_WORK/packages/go/.lib/linux-x86_64"
+	mkdir -p "$dir"
+	printf 'prior library\n' >"$dir/libxberg_ffi.so"
+	ln -s libxberg_ffi.so "$dir/libxberg_ffi.so.1"
+	printf 'candidate\n' >"$XBERG_WORK/target/release/libxberg_ffi.so"
+	export STAGING_SONAME=libxberg_ffi.so.2
+
+	run bash "$XBERG_WORK/scripts/stage_go_native_local.sh"
+	xberg_assert_status 1
+	xberg_assert_output_contains 'Expected FFI SONAME libxberg_ffi.so.1, found libxberg_ffi.so.2'
+	xberg_assert_file "$dir/libxberg_ffi.so" "prior library"
+	[ "$(readlink "$dir/libxberg_ffi.so.1")" = libxberg_ffi.so ]
+	xberg_assert_file "$dir/libxberg_ffi.so.1" "prior library"
+}
+
+@test "local Go staging preserves the installation when an individual publication rename fails" {
+	local dir="$XBERG_WORK/packages/go/.lib/linux-x86_64"
+	mkdir -p "$dir"
+	printf 'prior library\n' >"$dir/libxberg_ffi.so"
+	printf 'prior runtime\n' >"$dir/old-runtime.so"
+	ln -s old-runtime.so "$dir/libxberg_ffi.so.1"
+	printf 'candidate\n' >"$XBERG_WORK/target/release/libxberg_ffi.so"
+	xberg_stub mv \
+		'if [[ "$STAGING_FAIL_RENAME" == library && "$3" == */libxberg_ffi.so ]] || [[ "$STAGING_FAIL_RENAME" == alias && "$3" == */libxberg_ffi.so.1 ]]; then exit 9; fi' \
+		'exec /bin/mv "$@"'
+
+	for STAGING_FAIL_RENAME in alias library; do
+		export STAGING_FAIL_RENAME
+		run bash "$XBERG_WORK/scripts/stage_go_native_local.sh"
+		xberg_assert_status 9
+		[[ "$output" != *Staged* ]]
+		xberg_assert_file "$dir/libxberg_ffi.so" "prior library"
+		[ "$(readlink "$dir/libxberg_ffi.so.1")" = old-runtime.so ]
+		xberg_assert_file "$dir/libxberg_ffi.so.1" "prior runtime"
+	done
+}
+
 @test "Zig package tests use the shared library directory reported by Cargo" {
 	mkdir -p "$XBERG_WORK/scripts/e2e" "$XBERG_WORK/packages/zig" "$XBERG_WORK/build products/custom"
 	cp "$REPOSITORY_ROOT/scripts/e2e/run-zig-tests.sh" "$XBERG_WORK/scripts/e2e/"

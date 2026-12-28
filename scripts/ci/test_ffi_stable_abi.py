@@ -253,6 +253,8 @@ pub unsafe extern "C" fn xberg_hidden(data: *const u8, len: usize) -> *mut u8 {
         self.assertIn("xberg_hidden", baseline.excluded_functions)
         for module in (
             f"mod nested {{\n{source}\n}}",
+            f"ignore_export!(\n{source}\n);",
+            f"ignore_export![\n{source}\n];",
             f'#[cfg(feature = "pdf")]\nmod nested {{\n{source}\n}}',
             f'#[cfg_attr(feature = "pdf", cfg(feature = "ocr"))]\nmod nested {{\n{source}\n}}',
         ):
@@ -425,6 +427,23 @@ pub extern "C" fn xberg_hidden() -> u32 { 0 }
                 "XbergErrorCode member removed or value changed: XbergErrorInvalid",
             ],
         )
+
+    def test_should_compare_scalar_availability(self):
+        handle = "typedef uint64_t XbergHandle;"
+        hidden_handle = HEADER.replace(handle, f"#if 0\n{handle}\n#endif")
+        self.assertEqual(self.compare(hidden_handle), ["XbergHandle availability changed"])
+
+        hidden_error = HEADER.replace(
+            "enum XbergErrorCode\n", "#if 0\nenum XbergErrorCode\n", 1
+        ).replace(handle, f"#endif\n{handle}")
+        self.assertEqual(self.compare(hidden_error), ["XbergErrorCode availability changed"])
+
+        alias_condition = "#if __STDC_VERSION__ >= 202311L\ntypedef enum XbergErrorCode"
+        changed_alias_guard = HEADER.replace(
+            alias_condition,
+            "#if __STDC_VERSION__ >= 202311L && ENABLE_ENUM_ALIAS\ntypedef enum XbergErrorCode",
+        )
+        self.assertIn("XbergErrorCode availability changed", self.compare(changed_alias_guard))
 
     def test_should_reject_vtable_field_insertion_and_callback_type_changes(self):
         for changed in (

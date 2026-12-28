@@ -739,7 +739,7 @@ Swift Package Manager from `swift-tools-version: 6.2` upward. `Package.swift` de
 
 ### Zig
 
-Requires Zig 0.17.0 or higher (declared via `minimum_zig_version` in `build.zig.zon`). The Zig binding consumes the C FFI surface from `xberg-ffi` via `linkSystemLibrary`; the build expects the consumer to provide a search path to the prebuilt `libxberg_ffi` and the C header `xberg.h`. The `zig fetch` command above pins the source archive in `build.zig.zon`; wire it into `build.zig` via `b.dependency("xberg", ...)`. For a source-built Linux library, stage its runtime name using the [C / C++ instructions](#c-c).
+Requires Zig 0.17.0 or higher (declared via `minimum_zig_version` in `build.zig.zon`). The Zig binding consumes the C FFI surface from `xberg-ffi` via `linkSystemLibrary`; the build expects the consumer to provide a search path to the prebuilt `libxberg_ffi` and the C header `xberg.h`. The `zig fetch` command above pins the source archive in `build.zig.zon`; wire it into `build.zig` via `b.dependency("xberg", ...)`. For a source-built Linux library, stage its runtime name using the [C / C++ instructions](#c--c).
 
 ---
 
