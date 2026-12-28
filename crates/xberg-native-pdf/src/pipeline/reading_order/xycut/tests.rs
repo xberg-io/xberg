@@ -5131,3 +5131,36 @@ fn masks_of_a_region_follow_the_region_and_not_the_page() {
     assert!(entries > 0, "no mask was built");
     assert!(entries <= 2 * region.len(), "{entries} mask entries");
 }
+
+/// Existing narrow-gutter layouts must keep their direct cut even when a
+/// shared paragraph gap and a terminal label could tempt the primary path
+/// to peel a horizontal band first.
+#[test]
+fn narrow_gutter_with_terminal_label_keeps_columns_across_paragraph_gap() {
+    let strategy = XYCutStrategy::new();
+    for paragraph_gap in [0.0, 30.0] {
+        let mut spans = Vec::new();
+        for row in 0..20 {
+            let y = 700.0 - 12.0 * row as f32 - if row >= 10 { paragraph_gap } else { 0.0 };
+            spans.push(make_span_text(
+                72.0, y, 225.0, 10.0, &format!("left prose line {row:02} contains several words"), 10.0,
+            ));
+            spans.push(make_span_text(
+                315.0, y, 225.0, 10.0, &format!("right prose line {row:02} contains several words"), 10.0,
+            ));
+        }
+        spans.push(make_span_text(400.0, 420.0, 20.0, 10.0, "finis", 10.0));
+        let indices: Vec<_> = (0..spans.len()).collect();
+        let kind = strategy.classify_region_kind(&spans, &indices);
+        assert!(strategy.detect_two_column_prose(&spans, &indices, kind).is_none());
+        assert!(strategy.detect_narrow_gutter_prose(&spans, &indices, kind).is_some());
+        let order: Vec<_> = strategy.partition_indexed(&spans, &indices).into_iter().flatten().collect();
+        let left: Vec<_> = order.iter().copied().filter(|&i| spans[i].bbox.x == 72.0).collect();
+        let right: Vec<_> = order.iter().copied().filter(|&i| spans[i].bbox.x == 315.0).collect();
+        assert_eq!(left.len(), 20);
+        assert_eq!(right.len(), 20);
+        let last_left = order.iter().rposition(|&i| spans[i].bbox.x == 72.0).unwrap();
+        let first_right = order.iter().position(|&i| spans[i].bbox.x == 315.0).unwrap();
+        assert!(last_left < first_right, "columns interleaved at gap {paragraph_gap}: {order:?}");
+    }
+}

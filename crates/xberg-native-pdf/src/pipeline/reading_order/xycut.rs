@@ -1543,10 +1543,35 @@ impl XYCutStrategy {
         // Classify once and pass to both prose detectors below; each gated on
         // `classify_region_kind == Prose` and re-ran the same line clustering. ~keep
         let region_kind = self.classify_region_kind(all_spans, indices);
-        let prose_gutter = self.detect_two_column_prose(all_spans, indices, region_kind);
+        let original_prose = self.detect_two_column_prose(all_spans, indices, region_kind);
+        let recovered = original_prose
+            .is_none()
+            .then(|| self.detect_columns_with_terminal_label(all_spans, indices, region_kind))
+            .flatten();
+        // A genuine full-width heading/footer can still be peeled before
+        // the recovered cut. Never peel a shared paragraph gap: both sides
+        // contain ordinary column lines there.
+        if let Some(gutter_x) = recovered
+            && let Some((above, below)) = self.find_vertical_split_indexed(all_spans, indices)
+        {
+            let full_width_band = |band: &[usize]| {
+                band.iter().all(|&i| {
+                    let bbox = all_spans[i].bbox;
+                    bbox.left() < gutter_x && bbox.right() > gutter_x
+                })
+            };
+            if full_width_band(&above) || full_width_band(&below) {
+                let mut result = self.partition_indexed_in(all_spans, &above, depth + 1, in_header);
+                result.extend(self.partition_indexed_in(all_spans, &below, depth + 1, in_header));
+                return result;
+            }
+        }
+        let prose_gutter = original_prose;
         let mut narrow_gutter: Option<Option<f32>> = None;
-        let column_gutter = prose_gutter
-            .or_else(|| *narrow_gutter.insert(self.detect_narrow_gutter_prose(all_spans, indices, region_kind)));
+        let column_gutter = prose_gutter.or_else(|| {
+            let gutter = self.detect_narrow_gutter_prose(all_spans, indices, region_kind).or(recovered);
+            *narrow_gutter.insert(gutter)
+        });
         // A line set below both columns is read after both, as the dense two-column repair reads it:
         // a column cut would read it with the column it stands under, between the two halves. ~keep
         if let Some((above, tail)) =
@@ -2127,62 +2152,6 @@ impl XYCutStrategy {
             return None;
         }
 
-        // A short final label inside the right column is not a third column
-        // start. Exclude it from the start-cluster vote only when the two
-        // columns independently have several long lines, and the label sits
-        // below the right column's long lines within its horizontal extent.
-        // The label remains in the original spans for ordering and output.
-        let midpoint = (x_min + x_max) * 0.5;
-        let short_terminal_y = {
-            let candidates: Vec<usize> = indices
-                .iter()
-                .copied()
-                .filter(|&i| {
-                    let span = &all_spans[i];
-                    let text = span.text.trim();
-                    span.bbox.left() >= midpoint
-                        && !text.is_empty()
-                        && text.chars().count() <= 8
-                        && text.chars().all(char::is_alphabetic)
-                })
-                .collect();
-            if let [candidate] = candidates.as_slice() {
-                let label = &all_spans[*candidate];
-                let key = label.bbox.top().round() as i32;
-                let alone = indices.iter().filter(|&&i| all_spans[i].bbox.top().round() as i32 == key).count() == 1;
-                let long_line = |i: usize| {
-                    let span = &all_spans[i];
-                    span.bbox.width >= region_width * 0.25 && span.text.split_whitespace().count() >= 3
-                };
-                let right: Vec<&TextSpan> = indices
-                    .iter()
-                    .copied()
-                    .filter(|&i| long_line(i) && all_spans[i].bbox.left() >= midpoint)
-                    .map(|i| &all_spans[i])
-                    .collect();
-                let right_start = right.iter().map(|s| s.bbox.left()).fold(f32::INFINITY, f32::min);
-                let right_end = right.iter().map(|s| s.bbox.right()).fold(f32::NEG_INFINITY, f32::max);
-                let aligned: Vec<&TextSpan> = right
-                    .into_iter()
-                    .filter(|s| (s.bbox.left() - right_start).abs() <= 30.0)
-                    .collect();
-                let left_count = indices
-                    .iter()
-                    .copied()
-                    .filter(|&i| long_line(i) && all_spans[i].bbox.right() <= midpoint)
-                    .count();
-                (alone
-                    && left_count >= 4
-                    && aligned.len() >= 4
-                    && label.bbox.left() > right_start + 30.0
-                    && label.bbox.right() <= right_end
-                    && aligned.iter().all(|s| s.bbox.top() > label.bbox.top()))
-                .then_some(key)
-            } else {
-                None
-            }
-        };
-
         // Cluster spans into lines by rounded Y. Keep PER-SPAN
         // (left, right) data so we can detect within-line gaps —
         // the canonical multi-column interleave puts
@@ -2194,9 +2163,6 @@ impl XYCutStrategy {
         for &i in indices {
             let s = &all_spans[i];
             let y_key = s.bbox.top().round() as i32;
-            if Some(y_key) == short_terminal_y {
-                continue;
-            }
             lines_spans
                 .entry(y_key)
                 .or_default()
@@ -2308,6 +2274,87 @@ impl XYCutStrategy {
         // span so individual spans land cleanly on either side. ~keep
         let gutter_x = (c1_x + c2_x) * 0.5;
         Some(gutter_x)
+    }
+
+    /// Recover a two-column body masked by a short terminal label. This is
+    /// called only after both existing detectors decline, and its result is
+    /// used as a direct column cut, like the narrow-gutter fallback. Peeling
+    /// a horizontal band here could bisect both columns at a paragraph gap.
+    fn detect_columns_with_terminal_label(
+        &self,
+        all_spans: &[TextSpan],
+        indices: &[usize],
+        region_kind: RegionKind,
+    ) -> Option<f32> {
+        if region_kind != RegionKind::Prose || indices.len() < 9 {
+            return None;
+        }
+        let x_min = indices.iter().map(|&i| all_spans[i].bbox.left()).fold(f32::INFINITY, f32::min);
+        let x_max = indices.iter().map(|&i| all_spans[i].bbox.right()).fold(f32::NEG_INFINITY, f32::max);
+        let region_width = x_max - x_min;
+        if region_width < 200.0 {
+            return None;
+        }
+
+        // A short final label inside the right column is not a third column
+        // start. Exclude it from the start-cluster vote only when the two
+        // columns independently have several long lines, and the label sits
+        // below the right column's long lines within its horizontal extent.
+        // The label remains in the original spans for ordering and output.
+        let midpoint = (x_min + x_max) * 0.5;
+        let candidate = {
+            let candidates: Vec<usize> = indices
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    let span = &all_spans[i];
+                    let text = span.text.trim();
+                    span.bbox.left() >= midpoint
+                        && !text.is_empty()
+                        && text.chars().count() <= 8
+                        && text.chars().all(char::is_alphabetic)
+                })
+                .collect();
+            if let [candidate] = candidates.as_slice() {
+                let label = &all_spans[*candidate];
+                let key = label.bbox.top().round() as i32;
+                let alone = indices.iter().filter(|&&i| all_spans[i].bbox.top().round() as i32 == key).count() == 1;
+                let long_line = |i: usize| {
+                    let span = &all_spans[i];
+                    span.bbox.width >= region_width * 0.25 && span.text.split_whitespace().count() >= 3
+                };
+                let right: Vec<&TextSpan> = indices
+                    .iter()
+                    .copied()
+                    .filter(|&i| long_line(i) && all_spans[i].bbox.left() >= midpoint)
+                    .map(|i| &all_spans[i])
+                    .collect();
+                let right_start = right.iter().map(|s| s.bbox.left()).fold(f32::INFINITY, f32::min);
+                let right_end = right.iter().map(|s| s.bbox.right()).fold(f32::NEG_INFINITY, f32::max);
+                let aligned: Vec<&TextSpan> = right
+                    .into_iter()
+                    .filter(|s| (s.bbox.left() - right_start).abs() <= 30.0)
+                    .collect();
+                let left_count = indices
+                    .iter()
+                    .copied()
+                    .filter(|&i| long_line(i) && all_spans[i].bbox.right() <= midpoint)
+                    .count();
+                (alone
+                    && left_count >= 4
+                    && aligned.len() >= 4
+                    && label.bbox.left() > right_start + 30.0
+                    && label.bbox.right() <= right_end
+                    && aligned.iter().all(|s| s.bbox.top() > label.bbox.top()))
+                .then_some(*candidate)
+            } else {
+                None
+            }
+        };
+
+        let candidate = candidate?;
+        let body: Vec<_> = indices.iter().copied().filter(|&i| i != candidate).collect();
+        self.detect_two_column_prose(all_spans, &body, region_kind)
     }
 
     /// Second-pass 2-column-prose detector for the narrow-gutter case
