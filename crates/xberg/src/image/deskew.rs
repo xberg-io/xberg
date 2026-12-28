@@ -5,6 +5,7 @@
 //! rotation about the center.
 
 use image::{GrayImage, RgbImage};
+#[cfg(any(test, all(sceptre_ocr, not(target_arch = "wasm32"))))]
 use std::borrow::Borrow;
 
 /// Largest skew searched for, in degrees. A best angle at this bound is not trusted.
@@ -23,6 +24,7 @@ const MIN_INK_PIXELS: usize = 200;
 
 /// The rotation in degrees that levels the text rows, positive counter-clockwise on screen,
 /// or `None` when the raster shows no skew worth correcting.
+#[cfg(any(test, all(sceptre_ocr, not(target_arch = "wasm32"))))]
 pub(crate) fn correction_angle(image: &RgbImage) -> Option<f32> {
     correction_angle_of_ink(&ink_pixels(image))
 }
@@ -50,6 +52,7 @@ fn is_trusted(degrees: f32, sharpness: f64, level_sharpness: f64) -> bool {
 }
 
 /// [`deskew`] when `enabled`, otherwise `image` unchanged.
+#[cfg(any(test, all(sceptre_ocr, not(target_arch = "wasm32"))))]
 pub(crate) fn deskew_if<T>(enabled: bool, image: T) -> T
 where
     T: Borrow<RgbImage> + From<RgbImage>,
@@ -129,6 +132,7 @@ fn deskew_scratch_bytes(width: u32, height: u32) -> Option<u64> {
 
 /// Level `image`, keeping its dimensions so that coordinates stay in the page frame. Returns
 /// the input unchanged, and no angle, when it shows no skew.
+#[cfg(any(test, all(sceptre_ocr, not(target_arch = "wasm32"))))]
 pub(crate) fn deskew<T>(image: T) -> (T, Option<f32>)
 where
     T: Borrow<RgbImage> + From<RgbImage>,
@@ -182,6 +186,7 @@ fn dark_pixels(gray: &GrayImage, threshold: f64) -> impl Iterator<Item = (f32, f
         .map(|(x, y, _)| (x as f32, y as f32))
 }
 
+#[cfg(any(test, all(sceptre_ocr, not(target_arch = "wasm32"))))]
 fn ink_pixels(image: &RgbImage) -> Vec<(f32, f32)> {
     let gray = sample_gray(image);
     let Some(threshold) = ink_threshold(&gray) else {
