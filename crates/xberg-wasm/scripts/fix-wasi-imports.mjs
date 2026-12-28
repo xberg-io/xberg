@@ -76,7 +76,7 @@ const __env_stubs__ = new Proxy({
 });
 
 // WASI preview1 stubs. Functions with output pointers write real values into
-// WASM memory; everything filesystem-shaped reports absence (EBADF/ENOSYS)
+// WASM memory; everything filesystem-shaped reports absence (EBADF/EPERM/ENOSYS)
 // since this embedding never preopens a directory.
 const __wasi_stubs__ = {
     fd_close: () => 0,
@@ -133,9 +133,10 @@ const __wasi_stubs__ = {
         }
         return 0;
     },
-    path_create_directory: (fd, path_ptr, path_len) => 63, // ENOSYS
+    path_create_directory: (fd, path_ptr, path_len) => 63, // EPERM
     path_filestat_get: (fd, flags, path_ptr, path_len, filestat_ptr) => 63,
     path_open: (dirfd, dirflags, path_ptr, path_len, oflags, fs_rights_base_lo, fs_rights_base_hi, fs_rights_inheriting_lo, fs_rights_inheriting_hi, fdflags, fd_ptr) => 63,
+    path_readlink: () => 52, // ENOSYS - no filesystem symlinks
     path_remove_directory: (fd, path_ptr, path_len) => 63,
     path_unlink_file: (fd, path_ptr, path_len) => 63,
     proc_exit: (code) => { throw new Error(\`WASM proc_exit called with code \${code}\`); },
