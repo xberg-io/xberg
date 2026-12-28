@@ -148,6 +148,7 @@ macro_rules! on_route {
             path: None,
             layout_pages: None,
             pdf_metadata: &metadata,
+            tables: &[],
             boundaries: Some(&boundaries),
             page_contents: None,
             has_pre_rendered_doc: false,
@@ -332,6 +333,171 @@ async fn the_prose_picture_scope_takes_the_detectors_page_and_no_page_of_the_qua
         prose.native_script_pages
     );
     assert!(prose.probe_reads.is_none());
+}
+
+/// Two pages of words: the check for unread text adds page 1, and a table of page 2 lost a digit.
+const TWO_PAGES: &str = "Quarterly Review 2025\nFootnote words of the page\nItem Shelf Amount\nvalves Harbour 30";
+
+fn two_page_boundaries() -> [crate::types::PageBoundary; 2] {
+    [
+        crate::types::PageBoundary {
+            byte_start: 0,
+            byte_end: BAND.len(),
+            page_number: 1,
+        },
+        crate::types::PageBoundary {
+            byte_start: BAND.len(),
+            byte_end: TWO_PAGES.len(),
+            page_number: 2,
+        },
+    ]
+}
+
+fn table_with_a_lost_digit() -> [crate::types::Table; 1] {
+    [crate::types::Table {
+        cells: vec![vec!["valves".to_owned(), "30.7\u{FFFD}".to_owned()]],
+        page_number: 2,
+        ..Default::default()
+    }]
+}
+
+/// The document is read page by page when every page is read and one of them is an added page: a read of the
+/// whole could not leave that page out.
+#[tokio::test]
+async fn an_added_page_and_a_table_with_a_lost_digit_do_not_make_a_read_of_the_whole_document() {
+    let (pages, tables) = (two_page_boundaries(), table_with_a_lost_digit());
+    let mut two_pages = metadata();
+    two_pages.pdf_specific.page_count = Some(2);
+    for added in [true, false] {
+        let (outcome, failing) = on_route!(&[] as &[u32], |route| {
+            route.pdf_metadata = &two_pages;
+            route.boundaries = Some(&pages[..]);
+            route.tables = &tables;
+            route.outlined_ocr_pages.sparse_body = vec![1];
+            if added {
+                route.outlined_ocr_pages.uncovered = vec![1];
+            }
+            let mut routing = OcrRoutingState::default();
+            let scope = GateScope::ProsePictures;
+            let independent = independent_gate_decision(&route, TWO_PAGES, scope);
+            let (outcome, gate) = evaluate_auto_gate(&mut route, &mut routing, TWO_PAGES, scope, independent, &[])
+                .await
+                .expect("the gate evaluates");
+            (outcome, gate.failing_pages)
+        });
+        assert_eq!(failing, vec![1, 2], "added: {added}");
+        assert_eq!(
+            matches!(outcome, ocr::OcrGateOutcome::RunFallback),
+            !added,
+            "added: {added}: {outcome:?}"
+        );
+    }
+}
+
+/// Under a default config a page whose table lost a digit is read only beside a page that another check sends.
+/// A page that only the check for unread text adds does not start that read.
+#[tokio::test]
+async fn an_added_page_does_not_start_the_read_of_a_table_page() {
+    let (pages, tables) = (two_page_boundaries(), table_with_a_lost_digit());
+    let mut two_pages = metadata();
+    two_pages.pdf_specific.page_count = Some(2);
+    let document = bytes::Bytes::from(super::super::tests::two_page_native_text_pdf());
+    for (added, images) in [(true, 1), (false, 2)] {
+        let (default_config, reads) = default_config_with_stand_in();
+        on_route!(&[] as &[u32], |route| {
+            route.content = &document;
+            route.config = &default_config;
+            route.pdf_metadata = &two_pages;
+            route.boundaries = Some(&pages[..]);
+            route.tables = &tables;
+            route.outlined_ocr_pages.margin_only = vec![1];
+            if added {
+                route.outlined_ocr_pages.uncovered = vec![1];
+            }
+            let mut routing = OcrRoutingState::default();
+            super::super::native_routing::route_native_text(&mut route, &mut routing, TWO_PAGES.to_owned())
+                .await
+                .expect("the route reads the flagged page");
+        });
+        assert_eq!(reads.load(Ordering::SeqCst), images, "added: {added}");
+    }
+}
+
+/// A page that a check of main sends still starts the read of a table page when an added page stands beside it.
+#[tokio::test]
+async fn an_added_page_leaves_the_read_of_a_table_page_that_another_page_starts() {
+    let text = format!("{TWO_PAGES}\nThe council approved the minutes of the last meeting");
+    let [first, second] = two_page_boundaries();
+    let third = crate::types::PageBoundary {
+        byte_start: second.byte_end,
+        byte_end: text.len(),
+        page_number: 3,
+    };
+    let (pages, tables) = ([first, second, third], table_with_a_lost_digit());
+    let mut three_pages = metadata();
+    three_pages.pdf_specific.page_count = Some(3);
+    let document = bytes::Bytes::from(super::super::tests::native_text_pdf_with_optional_annotation(true));
+    for (tables, images) in [(&tables[..], 3), (&[], 2)] {
+        let (default_config, reads) = default_config_with_stand_in();
+        on_route!(&[] as &[u32], |route| {
+            route.content = &document;
+            route.config = &default_config;
+            route.pdf_metadata = &three_pages;
+            route.boundaries = Some(&pages[..]);
+            route.tables = tables;
+            route.outlined_ocr_pages.margin_only = vec![1, 3];
+            route.outlined_ocr_pages.uncovered = vec![1];
+            let mut routing = OcrRoutingState::default();
+            super::super::native_routing::route_native_text(&mut route, &mut routing, text.clone())
+                .await
+                .expect("the route reads the flagged pages");
+        });
+        assert_eq!(reads.load(Ordering::SeqCst), images, "tables: {}", tables.len());
+    }
+}
+
+/// A page whose layer later paint covers starts the read of a table page too, alone or beside an added page.
+#[tokio::test]
+async fn a_covered_page_starts_the_read_of_a_table_page() {
+    let text = format!("{TWO_PAGES}\nThe council approved the minutes of the last meeting");
+    let [first, second] = two_page_boundaries();
+    let third = crate::types::PageBoundary {
+        byte_start: second.byte_end,
+        byte_end: text.len(),
+        page_number: 3,
+    };
+    let (pages, tables) = ([first, second, third], table_with_a_lost_digit());
+    let mut three_pages = metadata();
+    three_pages.pdf_specific.page_count = Some(3);
+    let document = bytes::Bytes::from(super::super::tests::native_text_pdf_with_optional_annotation(true));
+    for (added, tables, images) in [
+        (&[][..], &tables[..], 2),
+        (&[], &[], 1),
+        (&[1], &tables, 3),
+        (&[1], &[], 2),
+    ] {
+        let (default_config, reads) = default_config_with_stand_in();
+        on_route!(&[] as &[u32], |route| {
+            route.content = &document;
+            route.config = &default_config;
+            route.pdf_metadata = &three_pages;
+            route.boundaries = Some(&pages[..]);
+            route.tables = tables;
+            route.outlined_ocr_pages.covered_layer = vec![3];
+            route.outlined_ocr_pages.margin_only = added.to_vec();
+            route.outlined_ocr_pages.uncovered = added.to_vec();
+            let mut routing = OcrRoutingState::default();
+            super::super::native_routing::route_native_text(&mut route, &mut routing, text.clone())
+                .await
+                .expect("the route reads the flagged pages");
+        });
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            images,
+            "added: {added:?}, tables: {}",
+            tables.len()
+        );
+    }
 }
 
 /// A default config has no OCR block, and the text layer holds words, so only the flagged page is read. The

@@ -118,6 +118,12 @@ def drawn(number, size):
     )
 
 
+def covered(number):
+    """Typed lines under a white box, and the drawn letters on the box."""
+    lines = [(72, 640 - 20 * row, 11, f"Withdrawn notice {number}, line {row} of the old page") for row in range(4)]
+    return g.typed(lines) + "1 1 1 rg 0 0 612 792 re f 0 0 0 rg\n" + drawn(number, 30)
+
+
 def drawn_with_hidden_line(number, hidden, size=12):
     """Five lines of large drawn letters over the small drawn line `hidden`, which the invisible text layer holds too."""
     lines = [" ".join(WORDS[(number * 6 + 3 * row + k) % 20] for k in range(3)) for row in range(5)]
@@ -142,6 +148,9 @@ if __name__ == "__main__":
     document("table.pdf", 12, table_on=3)
     document("small_letters.pdf", 12, table_on=3, sizes=(30,))
     document("both_checks.pdf", 12, table_on=3, sizes=(30, 34))
+    write("covered_beside_added.pdf", [page(1, 12), covered(2), drawn(3, 34)])
+    around = [page(1, 12) + table(), drawn(2, 34), page(3, 12), page(4, 12) + table()]
+    write("tables_around.pdf", around)
     write("repeated_hidden_line_3.pdf", [drawn_with_hidden_line(number, REPEATED) for number in range(3)])
     write("repeated_hidden_line_6.pdf", [drawn_with_hidden_line(number, REPEATED) for number in range(6)])
     write("repeated_long_hidden_line.pdf", [drawn_with_hidden_line(number, LONG, 9) for number in range(3)])

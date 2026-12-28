@@ -390,6 +390,53 @@ fn should_not_inject_the_native_table_of_a_rejected_text_layer() {
 fn should_not_print_the_native_table_of_a_page_whose_text_layer_was_rejected() {
     let mut doc = InternalDocument::new("pdf");
     doc.push_element(InternalElement::text(ElementKind::Paragraph, "native words", 0).with_page(1));
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "read words", 0).with_page(2));
+    doc.elements[0].source = Some(ElementSource::Native);
+    doc.elements[1].source = Some(ElementSource::Ocr);
+    doc.push_table(crate::types::Table {
+        cells: vec![WORDS.split(' ').map(str::to_string).collect()],
+        page_number: 2,
+        ..Default::default()
+    });
+    let mut selected = SelectedDocument {
+        doc,
+        is_structured: true,
+        origin: PdfDocumentOrigin::Mixed,
+        backend_metadata: Default::default(),
+    };
+    let routing = OcrRoutingState {
+        results_map: Some(ahash::AHashMap::from([(2, "read words".to_string())])),
+        ..Default::default()
+    };
+
+    attach_unrepresented_content(
+        &mut selected,
+        Vec::new(),
+        Vec::new(),
+        &Default::default(),
+        &ExtractionConfig::default(),
+        &OcrTables {
+            every_table: false,
+            pages: Default::default(),
+            source: ElementSource::Ocr,
+        },
+        &routing,
+        &ahash::AHashSet::from([2]),
+    );
+
+    assert!(
+        selected
+            .doc
+            .elements
+            .iter()
+            .all(|element| !matches!(element.kind, ElementKind::Table { .. }))
+    );
+}
+
+#[test]
+fn should_print_the_native_table_of_a_rejected_text_layer_that_ocr_corroborates() {
+    let mut doc = InternalDocument::new("pdf");
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "native words", 0).with_page(1));
     doc.push_element(InternalElement::text(ElementKind::Paragraph, WORDS, 0).with_page(2));
     doc.elements[0].source = Some(ElementSource::Native);
     doc.elements[1].source = Some(ElementSource::Ocr);
@@ -424,13 +471,82 @@ fn should_not_print_the_native_table_of_a_page_whose_text_layer_was_rejected() {
         &ahash::AHashSet::from([2]),
     );
 
+    assert_eq!(
+        sourced_text(&selected.doc),
+        [("native words", Some(ElementSource::Native))],
+        "the corroborated table element replaces the read paragraph"
+    );
     assert!(
         selected
             .doc
             .elements
             .iter()
-            .all(|element| !matches!(element.kind, ElementKind::Table { .. }))
+            .any(|element| matches!(element.kind, ElementKind::Table { table_index: 0 })),
+        "the corroborated table keeps its structure"
     );
+}
+
+/// The text is printed in place of a structure that lacks it, so a table of a typed page prints when the text
+/// lacks its cells.
+#[test]
+fn should_print_a_table_that_the_text_in_place_of_the_structure_lacks() {
+    let mut state = state(ExtractionMethod::Mixed);
+    state.text = "typed words\n\nread words".to_string();
+    state.selector_boundaries = Some(vec![
+        crate::types::PageBoundary {
+            byte_start: 0,
+            byte_end: 11,
+            page_number: 1,
+        },
+        crate::types::PageBoundary {
+            byte_start: 13,
+            byte_end: 23,
+            page_number: 2,
+        },
+    ]);
+    state.native_document = Some(native_first_page());
+    state.routing.results_map = Some(ahash::AHashMap::from([(2, "read words".to_string())]));
+    state.routing.structure_omits_native_text = true;
+    let config = ExtractionConfig {
+        output_format: crate::core::config::OutputFormat::Markdown,
+        ..Default::default()
+    };
+    let mut selected = select_document(&mut state, "application/pdf", &config, &[]);
+    assert_eq!(
+        sourced_text(&selected.doc),
+        [
+            ("typed words", Some(ElementSource::Native)),
+            ("read words", Some(ElementSource::Ocr)),
+        ]
+    );
+
+    attach_unrepresented_content(
+        &mut selected,
+        vec![crate::types::Table {
+            cells: vec![WORDS.split(' ').map(str::to_string).collect()],
+            page_number: 1,
+            ..Default::default()
+        }],
+        Vec::new(),
+        &Default::default(),
+        &config,
+        &OcrTables {
+            every_table: false,
+            pages: Default::default(),
+            source: ElementSource::Ocr,
+        },
+        &state.routing,
+        &Default::default(),
+    );
+
+    let printed: Vec<_> = selected
+        .doc
+        .elements
+        .iter()
+        .filter(|element| matches!(element.kind, ElementKind::Table { .. }))
+        .map(|element| element.kind)
+        .collect();
+    assert_eq!(printed, [ElementKind::Table { table_index: 0 }]);
 }
 
 /// The sources of the elements that hold text, with the text.

@@ -558,6 +558,62 @@ fn outlined_page() -> String {
     text_at(600, BODY_LINE) + &outlined_rows_ops()
 }
 
+fn candidates_with_table(content: &str, tables: &[Table]) -> OutlinedPages {
+    let boundaries = [PageBoundary {
+        byte_start: 0,
+        byte_end: BODY_LINE.len(),
+        page_number: 1,
+    }];
+    candidates(
+        &page_with_content(content),
+        &ocr_config(),
+        BODY_LINE,
+        &boundaries,
+        tables,
+    )
+}
+
+/// A typed table keeps a page out of the pages that only the measure of uncovered marks adds. A page that another
+/// check sends goes to OCR with its table.
+#[test]
+fn a_typed_table_keeps_only_an_added_page_unread() {
+    let table = [Table {
+        page_number: 1,
+        ..Default::default()
+    }];
+    let added = text_at(600, BODY_LINE) + &short_rows();
+    assert_eq!(candidates_with_table(&added, &[]).uncovered, vec![1]);
+    assert!(listed(&candidates_with_table(&added, &table)).is_empty());
+    let stroked = text_at(600, BODY_LINE) + &stroked_letters(3);
+    for content in [outlined_page(), stroked] {
+        let pages = candidates_with_table(&content, &table);
+        assert_eq!((listed(&pages), pages.uncovered), (vec![1], vec![]), "{content}");
+    }
+}
+
+/// A page whose typed lines later paint covers is on the list of covered pages alone, also when the drawn letters
+/// stand where the covered lines are, and when the page holds a typed table.
+#[test]
+fn a_page_with_a_covered_layer_goes_to_no_other_list() {
+    let above: String = [640, 620, 600].map(|y| text_at(y, BODY_LINE)).concat();
+    let under_the_letters: String = [400, 370, 340]
+        .map(|y| text_at(y, "Covered line of the old notice"))
+        .concat();
+    let table = [Table {
+        page_number: 1,
+        ..Default::default()
+    }];
+    for typed in [above, under_the_letters] {
+        let content = typed + "1 1 1 rg 0 0 612 792 re f 0 0 0 rg\n" + &outlined_rows_ops();
+        for tables in [&[][..], &table] {
+            let pages = candidates_with_table(&content, tables);
+            assert_eq!(pages.covered_layer, vec![1], "{content}");
+            assert!(listed(&pages).is_empty(), "{content}");
+            assert!(pages.uncovered.is_empty() && pages.textless.is_empty(), "{content}");
+        }
+    }
+}
+
 #[test]
 fn every_outlined_page_of_a_long_document_is_sent() {
     let pages = candidates_of_pages(&vec![outlined_page(); 40], &ocr_config());

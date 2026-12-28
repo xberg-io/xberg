@@ -164,6 +164,74 @@ fn should_keep_a_long_readable_page_with_unreadable_picture_words() {
     assert!(!decision.fallback, "picture labels over long prose keep native text");
 }
 
+/// Lost whole words inside prose route to OCR even when they are a small share of a long page. ~keep
+#[test]
+fn should_send_a_long_readable_page_with_lost_words_inside_prose_to_ocr() {
+    let thresholds = OcrQualityThresholds::default();
+    let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(20);
+    let mut text = String::new();
+    for _ in 0..6 {
+        text.push_str(&format!(
+            "The {} team checks the valves near the gate before the meeting.\n",
+            "\u{FFFD}".repeat(7)
+        ));
+    }
+    text.push_str(&prose);
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.whole_word_garbage_char_count, 42);
+    assert_eq!(stats.prose_whole_word_garbage_char_count, 42);
+    assert!(
+        stats.garbage_char_count * 100 < stats.non_whitespace * 5,
+        "under five percent"
+    );
+    assert!(
+        stats.garbage_char_count * 100 >= stats.non_whitespace,
+        "at least one percent"
+    );
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(decision.fallback, "lost prose words must reach OCR");
+}
+
+/// A marker-only line that holds several lost words is a lost prose line, not a picture label. ~keep
+#[test]
+fn should_send_a_long_readable_page_with_a_lost_sentence_line_to_ocr() {
+    let thresholds = OcrQualityThresholds::default();
+    let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(20);
+    let lost = vec!["\u{FFFD}".repeat(5); 6].join(" ");
+    let text = format!("{prose}\n{lost}");
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.prose_whole_word_garbage_char_count, 30);
+    assert!(
+        stats.garbage_char_count * 100 < stats.non_whitespace * 5,
+        "under five percent"
+    );
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(decision.fallback, "a lost sentence line must reach OCR");
+}
+
+/// Standalone and line-edge picture labels in the one-to-five percent band stay native. ~keep
+#[test]
+fn should_keep_a_long_readable_page_with_picture_labels_native() {
+    let thresholds = OcrQualityThresholds::default();
+    let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(20);
+    let label = "\u{FFFD}".repeat(12);
+    let edge = format!("The committee reviewed the plan for the new library and the budget. {label}");
+    let text = format!("{prose}\n{label}\n{label}\n{edge}");
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.whole_word_garbage_char_count, 36);
+    assert_eq!(stats.prose_whole_word_garbage_char_count, 0);
+    assert!(
+        stats.garbage_char_count * 100 < stats.non_whitespace * 5,
+        "under five percent"
+    );
+    assert!(
+        stats.garbage_char_count * 100 >= stats.non_whitespace,
+        "at least one percent"
+    );
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(!decision.fallback, "picture labels in the band keep native text");
+}
+
 /// Six standalone unreadable bullets on a readable page are markers, not a broken text layer. ~keep
 #[test]
 fn should_keep_a_readable_page_with_six_unreadable_bullets_native() {
@@ -538,5 +606,42 @@ fn should_keep_the_native_text_for_lost_symbol_glyphs_outside_the_page_boundarie
         assert!(!decision.fallback, "{garbage:?}");
         assert!(!decision.whole_doc_failure, "{garbage:?}");
         assert!(decision.failing_pages.is_empty(), "{garbage:?}");
+    }
+}
+
+/// A lost trailing digit of an amount in a table column routes to OCR whatever the column title is
+/// called and whether it is capitalized: the header makes the rows a table, so the marker after the
+/// decimal digits is content, not a degree sign. ~keep
+#[test]
+fn should_route_lost_amount_tail_digits_under_any_header() {
+    let thresholds = OcrQualityThresholds::default();
+    for title in ["Amount", "amount", "Pieces", "Stock", "Rating", "Anzahl"] {
+        let mut text = format!("Item Shelf Team {title}\n");
+        for row in 0..24 {
+            text.push_str(&format!("valves B{} Harbour 30.7\u{FFFD}\n", 10 + row));
+        }
+        let stats = NativeTextStats::compute(&text, &thresholds);
+        assert_eq!(stats.isolated_garbage_char_count, 24, "{title}");
+        assert!(stats.broken_word_count >= 2, "{title}");
+        let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+        assert!(decision.fallback, "lost amount tail digits must reach OCR ({title})");
+    }
+}
+
+/// A column of single lost digits routes to OCR under a lowercase or non-English header too, since
+/// a table header row identifies the column without matching a list of English words. ~keep
+#[test]
+fn should_route_lost_single_digit_column_under_any_header() {
+    let thresholds = OcrQualityThresholds::default();
+    for title in ["Count", "count", "Pieces", "Stock", "Rating", "Anzahl"] {
+        let mut text = format!("Item Shelf Team {title}\n");
+        for row in 0..24 {
+            text.push_str(&format!("valves B{} Harbour \u{FFFD}\n", 10 + row));
+        }
+        let stats = NativeTextStats::compute(&text, &thresholds);
+        assert_eq!(stats.isolated_garbage_char_count, 24, "{title}");
+        assert_eq!(stats.whole_word_garbage_char_count, 0, "{title}");
+        let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+        assert!(decision.fallback, "lost single digit column must reach OCR ({title})");
     }
 }

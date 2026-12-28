@@ -467,10 +467,11 @@ pub struct InternalDocument {
     pub ocr_text_claimed_by_tables: bool,
 
     /// The words of each line of the hOCR read this document comes from, with their boxes. All lines are of
-    /// one page: a read of more pages holds those of its first page. The second read of a scan without
-    /// binarization writes the lines it changes or adds here too. A reader keys a line by its words, so a
-    /// line that any other edit changed matches no read. Empty for every other document. Never crosses the
-    /// plugin-bridge JSON wire format.
+    /// one page: a read of more pages holds those of its first page. A line whose words a table took stays
+    /// here, and a page merged from two reads holds the lines it takes from either. The second read of a
+    /// scan without binarization writes the lines it changes or adds here too. A reader keys a line by its
+    /// words, so a line that any other edit changed matches no read. Empty for every other document. Never
+    /// crosses the plugin-bridge JSON wire format.
     #[serde(skip)]
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     pub ocr_word_lines: Vec<Vec<OcrWordBox>>,
@@ -788,6 +789,38 @@ pub(crate) struct OcrGapInsertion {
     pub(crate) text: String,
 }
 
+/// An element of an OCR page without the lines that a table of the page prints.
+///
+/// The page assembly decides which lines a table prints, and the derivation of the result takes them
+/// out. Between the two the element keeps its lines. The swap happens only when the element still
+/// reads as `with_lines` and the document still holds every table of `tables`, so a step that
+/// changed either one keeps the lines. ~keep
+#[derive(Debug, Clone)]
+pub(crate) struct WithoutTableLines {
+    /// The text of the element when the assembly decided.
+    pub(crate) with_lines: String,
+    /// The element without the lines, or `None` when no line is left.
+    pub(crate) rest: Option<TableLinesRest>,
+    /// The cells of each table of the page that the assembly asked.
+    pub(crate) tables: Vec<Vec<Vec<String>>>,
+}
+
+/// The parts of an element that differ without the lines of a table.
+#[derive(Debug, Clone)]
+pub(crate) struct TableLinesRest {
+    pub(crate) text: String,
+    pub(crate) annotations: Vec<TextAnnotation>,
+    pub(crate) bbox: Option<BoundingBox>,
+    pub(crate) ocr_source_spans: Vec<OcrSourceSpan>,
+}
+
+/// Two elements are equal with and without this note: it describes the element and is no part of it.
+impl PartialEq for WithoutTableLines {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// Which read an element's text, or a table's cells, came from.
 #[cfg_attr(alef, alef(skip))]
 #[cfg_attr(
@@ -856,6 +889,10 @@ pub struct InternalElement {
     #[serde(skip)]
     pub(crate) ocr_source_spans: Vec<OcrSourceSpan>,
 
+    /// What this element is without the lines that a table of its page prints. The lines stay in
+    /// `text` until the result is derived, so every step before that reads the page with them. ~keep
+    #[serde(skip)]
+    pub(crate) without_table_lines: Option<Box<WithoutTableLines>>,
     /// `None` where no step recorded the read, as in every non-PDF format and on PDF elements added
     /// after the reads are reconciled, such as tables, images and formulas.
     #[serde(skip)]
@@ -887,6 +924,7 @@ impl InternalElement {
             anchor: None,
             ocr_geometry: None,
             ocr_source_spans: Vec::new(),
+            without_table_lines: None,
             source: None,
             ocr_confidence: None,
             ocr_rotation: None,

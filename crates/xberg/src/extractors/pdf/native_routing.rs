@@ -111,6 +111,7 @@ pub(super) struct OcrRouteInputs<'a> {
     pub(super) path: Option<&'a std::path::Path>,
     pub(super) layout_pages: Option<&'a crate::core::layout_pages::LayoutPageSelection>,
     pub(super) pdf_metadata: &'a crate::pdf::metadata::PdfExtractionMetadata,
+    pub(super) tables: &'a [crate::types::Table],
     pub(super) boundaries: Option<&'a [crate::types::PageBoundary]>,
     pub(super) page_contents: Option<&'a [crate::types::PageContent]>,
     pub(super) has_pre_rendered_doc: bool,
@@ -178,6 +179,7 @@ pub(super) async fn route_native_pages(
             path,
             layout_pages,
             pdf_metadata: &native.metadata,
+            tables: &native.tables,
             boundaries: native.boundaries.as_deref(),
             page_contents: native.page_contents.as_deref(),
             has_pre_rendered_doc: native.document.is_some(),
@@ -492,17 +494,21 @@ async fn route_force_ocr_pages(
 ) -> Result<(String, ExtractionMethod)> {
     let (content, config, layout_pages, boundaries) =
         (route.content, route.config, route.layout_pages, route.boundaries);
+    routing.refused_layer_pages = route.outlined_ocr_pages.covered_layer.clone();
     Ok(if !ocr_pages.is_empty() {
         if let Some(bounds) = boundaries {
             if !bounds.is_empty() {
-                let mixed_run = ocr::extract_mixed_ocr_native_with_layout_pages(
+                let mixed_run = ocr::extract_mixed_ocr_native_with_band_pages(
                     &native_text,
                     bounds,
                     (ocr_pages, &[]),
                     content,
                     config,
                     layout_pages,
-                    (&[], &[]),
+                    ocr::NativeKeptPages {
+                        refused_layer: &route.outlined_ocr_pages.covered_layer,
+                        ..Default::default()
+                    },
                 )
                 .await?;
                 adopt_mixed_run(routing, mixed_run)

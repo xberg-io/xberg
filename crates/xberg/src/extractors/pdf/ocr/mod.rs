@@ -60,6 +60,8 @@ pub(super) use hidden_layer::{PageAdmission, VisibleRasterProof};
 mod layer_token_recovery;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 mod native_word_coverage;
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(in crate::extractors::pdf) use native_word_coverage::native_page_layer_covered;
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod number_recovery;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
