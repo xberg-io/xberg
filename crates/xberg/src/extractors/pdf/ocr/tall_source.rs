@@ -621,7 +621,7 @@ async fn recover(
                 &rows,
                 &ink_rows,
                 &result,
-                (backend, &config),
+                (backend, &config, attempt.plugins),
                 cancelled,
                 &attempt.read_error,
             )
