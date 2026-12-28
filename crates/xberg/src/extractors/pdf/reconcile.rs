@@ -445,7 +445,7 @@ fn strip_lost_glyphs_and_select_tables(
     )]
     config: &ExtractionConfig,
 ) {
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     if let Some(document) = state.native_document.as_mut() {
         table_read_repair::repair_tables_from_reads(&mut state.tables, &mut document.tables, &state.routing);
     } else {

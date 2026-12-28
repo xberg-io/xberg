@@ -212,6 +212,40 @@ fn an_automatic_read_prints_no_table_of_a_junk_text_layer() {
     assert_eq!(printed, Vec::<&str>::new());
 }
 
+#[test]
+fn an_ocr_read_of_a_number_table_prints_its_numbers_only_in_the_table() {
+    let check = |content: &str, mode: &str| {
+        let standalone = content
+            .lines()
+            .filter(|line| {
+                let line = line.trim();
+                !line.is_empty() && line.chars().all(|character| character.is_ascii_digit())
+            })
+            .count();
+        assert!(
+            standalone < 80,
+            "{mode}: {standalone} standalone number lines:\n{content}"
+        );
+        let count_3044 = content
+            .split(|character: char| !character.is_ascii_alphanumeric())
+            .filter(|word| *word == "3044")
+            .count();
+        assert_eq!(count_3044, 1, "{mode}: 3044 must print once:\n{content}");
+        for repeated in ["7226", "8032", "7149", "7982"] {
+            assert!(
+                !content.lines().any(|line| line.trim() == repeated),
+                "{mode}: {repeated} printed below the table:\n{content}"
+            );
+        }
+    };
+    for ocr_mode in [OcrMode::Auto, OcrMode::Force] {
+        let (content, ocr_used) = markdown(PAGE_25, ocr_mode.clone());
+        assert!(ocr_used, "{ocr_mode:?}: OCR reads the page");
+        check(&content, &format!("{ocr_mode:?} Markdown"));
+    }
+    check(&plain(PAGE_25, OcrMode::Force), "Force Plain");
+}
+
 /// One US letter page with two ruled tables and a correct text layer, none of whose words is a common
 /// small word, so automatic OCR reads the page.
 fn two_ruled_tables() -> Vec<u8> {

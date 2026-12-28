@@ -2829,11 +2829,18 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
             .chars()
             .next()
             .is_some_and(char::is_alphabetic);
+        let line_size = segments[lines[index].first].font_size;
+        let line_single_size = lines[index].members.iter().all(|&member| {
+            let segment = &segments[member];
+            segment.text.trim().is_empty()
+                || (segment.font_size - line_size).abs() <= loose_entries::SAME_SIZE_TOLERANCE_PT
+        });
         let apart_short_line = next_pitch > 0.0
             && advance >= next_pitch * super::paragraphs::short_entry::APART_PITCH_FACTOR
             && line_words >= 2
             && line_has_letter
             && next_opens_with_letter
+            && line_single_size
             && line_width > 0.0
             && next_width > 0.0
             && line_width < next_width * super::paragraphs::short_entry::APART_SHORT_LINE_WIDTH_FACTOR

@@ -608,8 +608,7 @@ pub struct TesseractConfig {
     /// full-page scan gets the same whole-image PSM as standalone image OCR of that raster
     /// (11, or 5 for a vertical language), so the scan needs no explicit `psm` (GH#1786). A
     /// page that is not a scan, such as forced OCR of a vector page, keeps the engine's
-    /// automatic-layout PSM (3), unless its text layer has no usable character map, when OCR
-    /// uses block mode (6).
+    /// automatic-layout PSM (3).
     ///
     /// Common explicit values:
     /// - 3: Fully automatic page segmentation (native engine default)

@@ -589,7 +589,7 @@ where
         .map_err(crate::core::runtime::join_error)?
 }
 
-#[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
+#[cfg(all(feature = "pdf", not(async_native)))]
 async fn spawn_pdf_blocking<F, T>(work: F) -> Result<T>
 where
     F: FnOnce() -> Result<T>,
@@ -685,8 +685,8 @@ where
     }
 }
 
-#[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
-#[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+#[cfg(all(feature = "pdf", not(async_native)))]
+#[cfg_attr(not(feature = "ocr-pipeline"), allow(dead_code))]
 pub(crate) async fn spawn_pdf_blocking_until_stopped<F, T>(
     token: Option<&crate::cancellation::CancellationToken>,
     work: F,
