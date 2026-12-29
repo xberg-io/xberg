@@ -120,6 +120,7 @@ struct DocumentAssets<'a> {
     #[cfg(feature = "tokio-runtime")]
     attachments: crate::pdf::embedded_files::AttachmentSources,
     final_pages: Option<Vec<crate::types::PageContent>>,
+    placed_text: crate::pdf::native::placed_additions::PlacedText,
     coordinate_frames: Vec<crate::types::PdfPageCoordinateFrame>,
     extraction_method: ExtractionMethod,
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -175,6 +176,7 @@ pub(super) async fn build_document(
         bookmark_uris,
         pdf_revisions,
         diagrams,
+        placed_text,
         ..
     } = native_output;
     let content = &source;
@@ -306,6 +308,7 @@ pub(super) async fn build_document(
             #[cfg(feature = "tokio-runtime")]
             attachments,
             final_pages,
+            placed_text,
             coordinate_frames,
             extraction_method: state.extraction_method,
             #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -928,10 +931,21 @@ async fn attach_assets(
     #[cfg(all(feature = "pdf", feature = "tokio-runtime"))]
     native_finalize::attach_embedded_files(doc, assets.attachments, config).await;
 
+    // The added placed text goes in last, so that no step before reads it. A page whose text is an
+    // OCR read takes none: the map and the list name every such page. A page whose blank OCR read gave way to the native text takes it. ~keep
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    let read_by_ocr = |page: u32| {
+        routing.results_map.as_ref().is_some_and(|map| map.contains_key(&page)) || assets.ocr_text_pages.contains(&page)
+    };
+    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    let read_by_ocr = |_: u32| false;
+    let mut final_pages = assets.final_pages;
+    crate::pdf::native::placed_additions::append(doc, final_pages.as_mut(), &assets.placed_text, read_by_ocr);
+
     native_finalize::attach_prebuilt_pages(
         doc,
         config,
-        assets.final_pages,
+        final_pages,
         assets.coordinate_frames,
         assets.extraction_method,
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
