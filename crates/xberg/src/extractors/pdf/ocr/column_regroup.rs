@@ -19,9 +19,38 @@ pub(super) struct Piece {
     pub(super) words: Vec<usize>,
 }
 
-/// Rewrites `primary`'s structured OCR document (and its flat text, when that text is the
-/// document's serialization) into the column order `retry` witnessed. Returns whether it did;
-/// `false` leaves `primary` untouched.
+/// Plan a regrouping only when the retry witnesses the same frame and backend settings.
+pub(super) fn plan(
+    plugins: &crate::plugins::set::PluginSet,
+    primary: &ExtractedDocument,
+    retry: &ExtractedDocument,
+    backend: &str,
+    frame: (u32, u32),
+) -> Option<Plan> {
+    if !comparable(plugins, primary, retry, backend, frame) {
+        return None;
+    }
+    plan_pieces(primary, retry, frame)
+}
+
+pub(super) struct Plan {
+    pieces: Vec<Piece>,
+    texts: Vec<String>,
+    bounds: Vec<[u32; 4]>,
+}
+
+impl Plan {
+    /// Apply to the same primary read used for planning.
+    pub(super) fn apply(self, primary: &mut ExtractedDocument) {
+        apply(primary, &self);
+        tracing::debug!(
+            pieces = self.pieces.len(),
+            "Regrouped sparse OCR words into witnessed column order"
+        );
+    }
+}
+
+#[cfg(test)]
 pub(super) fn regroup(
     plugins: &crate::plugins::set::PluginSet,
     primary: &mut ExtractedDocument,
@@ -29,24 +58,12 @@ pub(super) fn regroup(
     backend: &str,
     frame: (u32, u32),
 ) -> bool {
-    if !comparable(plugins, primary, retry, backend, frame) {
-        return false;
+    if let Some(plan) = plan(plugins, primary, retry, backend, frame) {
+        plan.apply(primary);
+        true
+    } else {
+        false
     }
-    let Some(plan) = plan(primary, retry, frame) else {
-        return false;
-    };
-    apply(primary, &plan);
-    tracing::debug!(
-        pieces = plan.pieces.len(),
-        "Regrouped sparse OCR words into witnessed column order"
-    );
-    true
-}
-
-struct Plan {
-    pieces: Vec<Piece>,
-    texts: Vec<String>,
-    bounds: Vec<[u32; 4]>,
 }
 
 fn comparable(
@@ -66,7 +83,7 @@ fn comparable(
             == serde_json::to_value(&retry.metadata.image_preprocessing).ok()
 }
 
-fn plan(primary: &ExtractedDocument, retry: &ExtractedDocument, frame: (u32, u32)) -> Option<Plan> {
+fn plan_pieces(primary: &ExtractedDocument, retry: &ExtractedDocument, frame: (u32, u32)) -> Option<Plan> {
     let doc = primary.ocr_internal_document.as_ref()?;
     if doc
         .elements

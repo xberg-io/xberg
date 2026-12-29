@@ -115,6 +115,7 @@ fn derive_tag(
 /// The result stays a single safe filename component: the tag is hex, and the
 /// separator is `-`, so `Path::file_stem` on `<tag>-<key>.msgpack` round-trips
 /// back to the versioned key.
+#[cfg(any(not(target_arch = "wasm32"), test))]
 pub(crate) fn versioned_cache_key(cache_key: &str) -> String {
     format!("{}-{}", cache_version_tag(), cache_key)
 }
