@@ -95,6 +95,7 @@ jobs:
           SWIFT_BACKTRACE: "enable=yes,sanitize=yes,cache=yes,interactive=no,symbolicate=full,threads=all,registers=all,images=all,demangle=yes"
         run: |
           log="$RUNNER_TEMP/swift-native-build.log"
+          events="$RUNNER_TEMP/swift-native-cargo-events.jsonl"
           start=$SECONDS
           status=0
           (
@@ -104,12 +105,72 @@ jobs:
             done
           ) &
           heartbeat=$!
-          trap 'kill "$heartbeat" 2>/dev/null || true' EXIT
-          env -u RUSTC_WRAPPER cargo build --locked --release -p xberg-swift >"$log" 2>&1 || status=$?
+          trap 'kill "$heartbeat" 2>/dev/null || true; rm -f "$log" "$events"' EXIT
+          env -u RUSTC_WRAPPER cargo build --locked --release -p xberg-swift --message-format=json >"$events" 2>"$log" || status=$?
           kill "$heartbeat" 2>/dev/null || true
           wait "$heartbeat" 2>/dev/null || true
-          trap - EXIT
           echo "Swift native bridge exit status: $status; elapsed seconds: $((SECONDS - start))"
+          python3 - "$events" <<'PYTHON' || echo "Native Cargo event classification unavailable"
+          import collections
+          import json
+          import re
+          import sys
+          from urllib.parse import unquote, urlsplit
+
+          allowed = {"xberg", "xberg-swift", "xberg-ffi", "xberg-tesseract", "swift-bridge", "swift-bridge-build"}
+          categories = {
+              "linker": r"linking with|linker command failed|undefined symbols?|symbol\(s\) not found",
+              "missing-library": r"library not found|framework not found|unable to find library",
+              "sdk-or-target": r"cannot find SDK|invalid active developer path|incompatible architecture|built for newer",
+              "compiler-panic": r"internal compiler error|compiler unexpectedly panicked|panicked at",
+              "resource-or-io": r"no space left|cannot allocate memory|permission denied|signal: [0-9]+",
+              "type-or-borrow": r"mismatched types|cannot borrow|cannot move|type annotations needed",
+              "unresolved-name": r"cannot find|unresolved import|not found in (?:this|the)",
+              "build-script": r"failed to run custom build command|failed to execute build script",
+          }
+          counts = collections.Counter()
+          errors = collections.Counter()
+          finished = collections.Counter()
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as events:
+              for line in events:
+                  try:
+                      event = json.loads(line)
+                  except (ValueError, TypeError):
+                      counts["non-json"] += 1
+                      continue
+                  if not isinstance(event, dict):
+                      counts["non-object"] += 1
+                      continue
+                  reason = event.get("reason")
+                  if reason in {"compiler-artifact", "build-script-executed", "compiler-message"}:
+                      counts[reason] += 1
+                  if reason == "build-finished":
+                      finished[str(event.get("success") is True).lower()] += 1
+                  if reason != "compiler-message":
+                      continue
+                  message = event.get("message") or {}
+                  if message.get("level") != "error":
+                      continue
+                  package_id = event.get("package_id", "")
+                  location, _, fragment = package_id.partition("#")
+                  package = fragment.split("@", 1)[0] if "@" in fragment else unquote(urlsplit(location).path).rstrip("/").rsplit("/", 1)[-1]
+                  if package not in allowed:
+                      package = "other-dependency"
+                  code = (message.get("code") or {}).get("code", "")
+                  if re.fullmatch(r"E[0-9]{4}", code):
+                      errors[(package, code)] += 1
+                  else:
+                      text = message.get("message", "")
+                      category = next((name for name, pattern in categories.items() if re.search(pattern, text, re.I)), "uncoded-other")
+                      errors[(package, category)] += 1
+          for stage in ("compiler-artifact", "build-script-executed", "compiler-message", "non-json", "non-object"):
+              print(f"Cargo stage {stage}: {counts[stage]}")
+          print(f"Cargo build-finished events: {sum(finished.values())}")
+          for success, count in sorted(finished.items()):
+              print(f"Cargo build-finished success={success}: {count}")
+          for (package, category), count in sorted(errors.items()):
+              print(f"Cargo compiler error {package}/{category}: {count}")
+          PYTHON
           if (( status != 0 )); then
             python3 - "$log" <<'PYTHON' || echo "Native failure classifier could not read the private log"
           import collections
@@ -159,7 +220,7 @@ jobs:
                   match = failed_crate.search(line)
                   if match:
                       name = match.group(1)
-                      crates[name if name.startswith("xberg-") or name == "xberg" else "other-dependency"] += 1
+                      crates[name if name in {"xberg", "xberg-swift", "xberg-ffi", "xberg-tesseract"} else "other-dependency"] += 1
           for code, count in sorted(codes.items()):
               print(f"Rust diagnostic {code}: {count}")
           for crate, count in sorted(crates.items()):
