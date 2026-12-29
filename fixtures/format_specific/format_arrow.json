@@ -5,7 +5,7 @@
   "docs": {
     "topic": "format_specific",
     "title": "Arrow IPC file extraction",
-    "description": "With the Rust arrow-ipc feature, extract ordered scalar batches from an uncompressed Arrow IPC File.",
+    "description": "With the Rust arrow-ipc feature, extract ordered scalar batches from an uncompressed Arrow IPC File. Run the example from `e2e/rust` in the Xberg checkout, or set `uri` to a local `.arrow` file.",
     "side_effects": "safe"
   },
   "tags": [
