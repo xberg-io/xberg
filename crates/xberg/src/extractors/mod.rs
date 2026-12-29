@@ -60,8 +60,9 @@ pub(crate) trait SyncExtractor {
 pub mod code;
 
 pub mod asciidoc;
+mod ass;
 #[cfg(feature = "avro")]
-pub mod avro;
+mod avro;
 pub mod csv;
 pub mod ical_vcard;
 pub mod srt;
@@ -103,6 +104,8 @@ pub mod transcription;
 #[cfg(feature = "email")]
 pub mod email;
 
+#[cfg(feature = "email")]
+mod mbox;
 #[cfg(feature = "email")]
 pub mod pst;
 
@@ -205,6 +208,12 @@ pub mod ppt;
 pub mod pptx;
 
 #[cfg(feature = "office")]
+mod vsdx;
+
+#[cfg(feature = "office")]
+pub(crate) mod xps;
+
+#[cfg(feature = "office")]
 pub mod rtf;
 
 #[cfg(feature = "xml")]
@@ -226,8 +235,6 @@ pub mod kmz;
 pub use code::CodeExtractor;
 
 pub use asciidoc::AsciiDocExtractor;
-#[cfg(feature = "avro")]
-pub use avro::AvroExtractor;
 pub use csv::CsvExtractor;
 pub use doctags::DocTagsExtractor;
 pub use ical_vcard::IcalVcardExtractor;
@@ -248,6 +255,8 @@ pub use archive::{GzipExtractor, SevenZExtractor, TarExtractor, ZipExtractor};
 
 #[cfg(feature = "email")]
 pub use email::EmailExtractor;
+#[cfg(all(feature = "email", feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) use mbox::MboxExtractor;
 
 #[cfg(feature = "email")]
 pub use pst::PstExtractor;
@@ -469,6 +478,7 @@ pub(crate) fn register_built_ins(registry: &mut crate::plugins::registry::Docume
     {
         registry.register_internal_if_absent(Arc::new(EmailExtractor::new()))?;
         registry.register_internal_if_absent(Arc::new(PstExtractor::new()))?;
+        registry.register_internal_if_absent(Arc::new(mbox::MboxExtractor))?;
     }
 
     #[cfg(feature = "html")]
@@ -497,11 +507,12 @@ pub(crate) fn register_built_ins(registry: &mut crate::plugins::registry::Docume
 /// Register the always-on extractors that ship regardless of feature flags.
 fn register_baseline_extractors(registry: &mut crate::plugins::registry::DocumentExtractorRegistry) -> Result<()> {
     #[cfg(feature = "avro")]
-    registry.register_internal_if_absent(Arc::new(AvroExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(avro::AvroExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(PlainTextExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(AsciiDocExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(WebVttExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(SrtExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(ass::AssExtractor))?;
     registry.register_internal_if_absent(Arc::new(IcalVcardExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(MarkdownExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(StructuredExtractor::new()))?;
@@ -526,6 +537,8 @@ fn register_office_extractors(registry: &mut crate::plugins::registry::DocumentE
     registry.register_internal_if_absent(Arc::new(DocxExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(PptExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(PptxExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(vsdx::VsdxExtractor))?;
+    registry.register_internal_if_absent(Arc::new(xps::XpsExtractor))?;
     registry.register_internal_if_absent(Arc::new(OdtExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(OdpExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(DbfExtractor::new()))?;
@@ -667,6 +680,7 @@ mod tests {
         {
             assert_present("email-extractor");
             assert_present("pst-extractor");
+            assert_present("mbox-extractor");
         }
 
         #[cfg(feature = "archives")]

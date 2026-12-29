@@ -481,4 +481,4 @@ console.log(listSupportedFormats());
 
 ## Supported Document Formats
 
-Xberg supports 134 formats across 165 file extensions: PDF, Office, eBooks, images, HTML/XML/SVG, email, archives, structured data, academic formats, and source code. See [supported-formats.md](supported-formats.md) for the complete list.
+Xberg supports 143 formats across 174 file extensions: PDF, Office, eBooks, images, HTML/XML/SVG, email, archives, structured data, academic formats, and source code. See [supported-formats.md](supported-formats.md) for the complete list.

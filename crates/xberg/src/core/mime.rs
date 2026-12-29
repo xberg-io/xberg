@@ -341,6 +341,9 @@ const STEP_SNIFF_BYTES: usize = 64 * 1024;
 const STEP_MAGIC: &[u8] = b"ISO-10303-21;";
 pub(crate) const SOURCE_CODE_MIME_TYPE: &str = "text/x-source-code";
 
+pub(crate) const VSDX_MIME_TYPE: &str = "application/vnd.ms-visio.drawing";
+pub(crate) const XPS_MIME_TYPE: &str = "application/vnd.ms-xpsdocument";
+pub(crate) const OXPS_MIME_TYPE: &str = "application/oxps";
 pub(crate) const EXCEL_MIME_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 pub(crate) const ODT_MIME_TYPE: &str = "application/vnd.oasis.opendocument.text";
 pub(crate) const ODP_MIME_TYPE: &str = "application/vnd.oasis.opendocument.presentation";
@@ -415,6 +418,11 @@ static FORMATS: &[FormatEntry] = &[
         extensions: &["srt"],
         mime_type: "application/x-subrip",
         aliases: &["text/srt", "text/x-subrip"],
+    },
+    FormatEntry {
+        extensions: &["ass"],
+        mime_type: "text/x-ass",
+        aliases: &["text/x-ssa"],
     },
     FormatEntry {
         extensions: &["ics"],
@@ -500,6 +508,21 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["xhtml", "xht"],
         mime_type: "application/xhtml+xml",
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["vsdx"],
+        mime_type: VSDX_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["xps"],
+        mime_type: XPS_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["oxps"],
+        mime_type: OXPS_MIME_TYPE,
         aliases: &[],
     },
     FormatEntry {
@@ -879,6 +902,11 @@ static FORMATS: &[FormatEntry] = &[
         aliases: &["application/x-mimearchive"],
     },
     FormatEntry {
+        extensions: &["mbox"],
+        mime_type: "application/mbox",
+        aliases: &["application/x-mbox"],
+    },
+    FormatEntry {
         extensions: &["msg"],
         mime_type: "application/vnd.ms-outlook",
         aliases: &[],
@@ -1029,6 +1057,11 @@ static FORMATS: &[FormatEntry] = &[
         aliases: &["audio/x-wav"],
     },
     FormatEntry {
+        extensions: &["flac"],
+        mime_type: "audio/flac",
+        aliases: &["audio/x-flac"],
+    },
+    FormatEntry {
         extensions: &["ogg", "oga", "opus"],
         mime_type: "audio/ogg",
         aliases: &["audio/opus", "application/ogg"],
@@ -1039,8 +1072,18 @@ static FORMATS: &[FormatEntry] = &[
         aliases: &["video/webm"],
     },
     FormatEntry {
+        extensions: &["mkv"],
+        mime_type: "video/x-matroska",
+        aliases: &[],
+    },
+    FormatEntry {
         extensions: &["mp4", "mpg4", "mp4v", "m4v"],
         mime_type: "video/mp4",
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["mov"],
+        mime_type: "video/quicktime",
         aliases: &[],
     },
     FormatEntry {
@@ -2056,7 +2099,7 @@ const EBML_DOC_TYPE_ID: u64 = 0x4282;
 const OGG_PAGE_HEADER_LEN: usize = 27;
 const OGG_BEGINNING_OF_STREAM: u8 = 0x02;
 
-/// The media types of the Ogg, WebM and MPEG program-stream containers, `Some(Err)` for a video
+/// The media types of Ogg, WebM, Matroska and MPEG program-stream containers, `Some(Err)` for a video
 /// stream that nothing here reads, and `None` for any other content.
 fn sniff_media_container(content: &[u8]) -> Option<Result<&'static str>> {
     let unsupported = |name: &str| Some(Err(XbergError::UnsupportedFormat(name.to_string())));
@@ -2065,7 +2108,11 @@ fn sniff_media_container(content: &[u8]) -> Option<Result<&'static str>> {
         [0x00, 0x00, 0x01, 0xB0..=0xBF, ..] => unsupported("MPEG video elementary stream"),
         [b'O', b'g', b'g', b'S', 0x00, ..] if ogg_has_theora_stream(content) => unsupported("Ogg Theora video"),
         [b'O', b'g', b'g', b'S', 0x00, ..] => Some(Ok("audio/ogg")),
-        _ if content.starts_with(EBML_MAGIC) && ebml_doc_type(content) == Some(b"webm") => Some(Ok("audio/webm")),
+        _ if content.starts_with(EBML_MAGIC) => match ebml_doc_type(content) {
+            Some(b"webm") => Some(Ok("audio/webm")),
+            Some(b"matroska") => Some(Ok("video/x-matroska")),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -2123,6 +2170,60 @@ fn ebml_doc_type(content: &[u8]) -> Option<&[u8]> {
     None
 }
 
+/// Recognize a conventional mbox envelope, including its time and year.
+/// A bare "From " line in prose is not sufficient.
+pub(crate) fn is_mbox_envelope(line: &[u8]) -> bool {
+    let line = line.trim_ascii_end();
+    if !line.starts_with(b"From ") {
+        return false;
+    }
+    let fields = line
+        .split(|byte| byte.is_ascii_whitespace())
+        .filter(|field| !field.is_empty());
+    let mut count = 0usize;
+    let mut has_time = false;
+    let mut last = &[][..];
+    for field in fields {
+        count += 1;
+        if count > 2
+            && field.len() == 8
+            && field[2] == b':'
+            && field[5] == b':'
+            && [0, 1, 3, 4, 6, 7].iter().all(|index| field[*index].is_ascii_digit())
+        {
+            has_time = true;
+        }
+        last = field;
+    }
+    count >= 7 && has_time && last.len() == 4 && last.iter().all(u8::is_ascii_digit)
+}
+
+/// Require a mail header after the envelope when sniffing unnamed input.
+fn looks_like_mbox(content: &[u8]) -> bool {
+    let mut lines = content.split(|byte| *byte == b'\n');
+    if !lines.next().is_some_and(is_mbox_envelope) {
+        return false;
+    }
+    lines
+        .take(32)
+        .take_while(|line| !line.trim_ascii().is_empty())
+        .any(|line| {
+            [
+                b"From:".as_slice(),
+                b"Subject:",
+                b"Date:",
+                b"Received:",
+                b"Return-Path:",
+                b"Message-ID:",
+            ]
+            .iter()
+            .any(|header| {
+                line.get(..header.len())
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(header))
+            })
+        })
+}
+
 fn detect_mime_type_from_bytes_with_inspection(
     content: &[u8],
     package_inspection: PackageInspection,
@@ -2130,6 +2231,9 @@ fn detect_mime_type_from_bytes_with_inspection(
 ) -> Result<String> {
     if content.starts_with(b"Obj\x01") {
         return Ok("application/avro".to_string());
+    }
+    if looks_like_mbox(content) {
+        return Ok("application/mbox".to_string());
     }
     if content.starts_with(b"SQLite format 3\0") {
         let application_id =
@@ -2153,7 +2257,7 @@ fn detect_mime_type_from_bytes_with_inspection(
     }
 
     // Before `infer`, which takes every Ogg file for audio and a video elementary stream for
-    // `video/mpeg`, and needs more than 256 bytes to recognise WebM.
+    // `video/mpeg`, and needs more than 256 bytes to recognise WebM or Matroska.
     if let Some(sniffed) = sniff_media_container(content) {
         return sniffed.map(str::to_string);
     }
@@ -2722,7 +2826,9 @@ fn detect_zip_package<R: Read + Seek>(mut reader: R, limits: &SecurityLimits) ->
 
     let declared = detect_zip_mimetype_entry(&mut archive);
     #[cfg(feature = "office")]
-    let declared = declared.or_else(|| detect_ooxml_content_type(&mut archive));
+    let declared = declared
+        .or_else(|| detect_ooxml_content_type(&mut archive))
+        .or_else(|| crate::extractors::xps::sniff_package(&mut archive));
     declared.or_else(|| detect_office_format_from_archive(&mut archive))
 }
 
@@ -2761,6 +2867,7 @@ fn detect_ooxml_content_type<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -
 #[cfg(feature = "office")]
 fn ooxml_package_mime(part_name: &str, content_type: &str) -> Option<&'static str> {
     match part_name {
+        "/visio/document.xml" if content_type == "application/vnd.ms-visio.drawing.main+xml" => Some(VSDX_MIME_TYPE),
         "/word/document.xml" => wordprocessing_package_mime(content_type),
         "/ppt/presentation.xml" => presentation_package_mime(content_type),
         "/xl/workbook.xml" | "/xl/workbook.bin" => spreadsheet_package_mime(content_type),
@@ -4353,6 +4460,7 @@ mod tests {
 
         let test_cases = vec![
             ("test.eml", "message/rfc822"),
+            ("test.mbox", "application/mbox"),
             ("test.msg", "application/vnd.ms-outlook"),
             ("test.pst", PST_MIME_TYPE),
         ];
@@ -4462,6 +4570,11 @@ mod tests {
     fn media_containers_are_detected_from_bytes() {
         assert_eq!(detect_mime_type_from_bytes(&ebml_file("webm")).unwrap(), "audio/webm");
         assert_eq!(
+            detect_mime_type_from_bytes(&ebml_file("matroska")).unwrap(),
+            "video/x-matroska"
+        );
+        assert_eq!(detect_mime_type("recording.mkv", false).unwrap(), "video/x-matroska");
+        assert_eq!(
             detect_mime_type_from_bytes(&ogg_first_page(b"OpusHead")).unwrap(),
             "audio/ogg"
         );
@@ -4473,6 +4586,15 @@ mod tests {
             detect_mime_type_from_bytes(&[0x00, 0x00, 0x01, 0xBA, 0x44, 0x00]).unwrap(),
             "video/mpeg"
         );
+    }
+
+    #[test]
+    fn detects_quicktime_without_claiming_mp4() {
+        let quicktime = b"\0\0\0\x14ftypqt  \0\0\0\0qt  ";
+        let mp4 = b"\0\0\0\x14ftypisom\0\0\0\0isom";
+        assert_eq!(detect_mime_type_from_bytes(quicktime).unwrap(), "video/quicktime");
+        assert_eq!(detect_mime_type_from_bytes(mp4).unwrap(), "video/mp4");
+        assert_eq!(detect_mime_type("recording.mov", false).unwrap(), "video/quicktime");
     }
 
     #[test]

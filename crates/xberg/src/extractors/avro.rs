@@ -18,7 +18,7 @@ const MAX_SCHEMA_BYTES: usize = 64 * 1024;
 const MAX_FIELDS: usize = 4096;
 const CHUNK: usize = 8192;
 
-pub struct AvroExtractor;
+pub(super) struct AvroExtractor;
 
 impl AvroExtractor {
     pub(crate) fn new() -> Self {
@@ -331,10 +331,14 @@ fn inflate(
     let mut chunk = [0u8; CHUNK];
     loop {
         budget.step()?;
-        let before_in = decoder.total_in();
+        let before_in = decoder.total_in() as usize;
         let before_out = decoder.total_out();
+        let end = before_in.saturating_add(CHUNK).min(data.len());
+        let input = data
+            .get(before_in..end)
+            .ok_or_else(|| invalid("invalid deflate input offset"))?;
         let status = decoder
-            .decompress(&data[before_in as usize..], &mut chunk, FlushDecompress::None)
+            .decompress(input, &mut chunk, FlushDecompress::None)
             .map_err(|e| invalid(format!("deflate: {e}")))?;
         let written = (decoder.total_out() - before_out) as usize;
         let size = output
@@ -368,7 +372,7 @@ fn inflate(
             }
             return Ok(output);
         }
-        if decoder.total_in() == before_in && written == 0 {
+        if decoder.total_in() as usize == before_in && written == 0 {
             return Err(invalid("truncated deflate block"));
         }
     }
@@ -431,9 +435,12 @@ fn read_scalar(
             let mut hex = String::new();
             hex.try_reserve(size)
                 .map_err(|_| invalid("cannot allocate hex value"))?;
-            for &byte in bytes {
-                hex.push(HEX[(byte >> 4) as usize] as char);
-                hex.push(HEX[(byte & 15) as usize] as char);
+            for fragment in bytes.chunks(CHUNK) {
+                budget.step()?;
+                for &byte in fragment {
+                    hex.push(HEX[(byte >> 4) as usize] as char);
+                    hex.push(HEX[(byte & 15) as usize] as char);
+                }
             }
             budget.check_entity(&hex)?;
             return Ok(hex);
@@ -629,6 +636,18 @@ mod tests {
         config.security_limits = None;
         config.runtime.set_cancel_token(token);
         assert!(matches!(extract(&file, &config), Err(XbergError::Cancelled)));
+    }
+
+    #[test]
+    fn deflate_handles_input_across_multiple_bounded_chunks() {
+        let plain = vec![b'x'; CHUNK * 3];
+        let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::none());
+        encoder.write_all(&plain).unwrap();
+        let compressed = encoder.finish().unwrap();
+        assert!(compressed.len() > CHUNK);
+        let limits = SecurityLimits::default();
+        let output = inflate(&compressed, 0, &limits, &mut SecurityBudget::from_limits(&limits), None).unwrap();
+        assert_eq!(output, plain);
     }
 
     #[test]

@@ -720,8 +720,11 @@ pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
     }
     #[cfg(feature = "email")]
     {
-        use crate::extractors::{EmailExtractor, PstExtractor};
-        if handles(EmailExtractor.supported_mime_types()) || handles(PstExtractor.supported_mime_types()) {
+        use crate::extractors::{EmailExtractor, MboxExtractor, PstExtractor};
+        if handles(EmailExtractor.supported_mime_types())
+            || handles(PstExtractor.supported_mime_types())
+            || handles(MboxExtractor.supported_mime_types())
+        {
             return true;
         }
     }
@@ -1331,6 +1334,8 @@ mod tests {
             ("application/x-7z-compressed", archives),
             ("application/vnd.shp+zip", archives && office),
             ("message/rfc822", email),
+            ("application/mbox", email),
+            ("application/x-mbox", email),
             ("application/vnd.ms-outlook", email),
             ("application/vnd.ms-outlook-pst", email),
             (docx, office),

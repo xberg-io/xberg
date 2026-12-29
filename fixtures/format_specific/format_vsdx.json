@@ -1,0 +1,42 @@
+{
+  "id": "format_vsdx",
+  "category": "format_specific",
+  "description": "Extract stored page-shape text from a synthetic Visio drawing",
+  "docs": {
+    "topic": "format_specific",
+    "title": "Visio drawing text extraction",
+    "description": "This example requires Xberg’s `office` feature. Read stored Visio shape text in page order, honoring each shape’s explicit HideText value.",
+    "side_effects": "safe"
+  },
+  "tags": [
+    "format_specific",
+    "vsdx",
+    "text_extraction"
+  ],
+  "call": "extract_native_office_probe",
+  "input": {
+    "kind": "uri",
+    "uri": "../../crates/xberg/tests/fixtures/office/ordered-shapes.vsdx"
+  },
+  "config": {},
+  "assertions": [
+    {
+      "type": "not_error"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "Orchard & garden"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "Nested label"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "Harbor inventory"
+    }
+  ]
+}

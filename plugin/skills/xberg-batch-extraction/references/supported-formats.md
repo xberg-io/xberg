@@ -1,13 +1,13 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:fc35417504edc082b4e4e10819e511199f7733445661b7c86e9ad944b6199073
-Source-Hash: blake3:5c5d9a4928feb3b07250b1b595ecfb4cba7c3c411fccc1d69ddddfdca4b35264
+Content-Hash: blake3:56f40c4b75f4b92930c5d34b9175ab181db816d335c9cbcf184691e965feb2a8
+Source-Hash: blake3:8ab5b74bf8df0b540ec9fdeda9e925be689f076191ee002e227506861cdf2483
 Schema-Version: v1
 -->
 
 # Supported Formats Reference
 
-Xberg supports 134 formats across 165 unique file extensions and accepts 66 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
+Xberg supports 143 formats across 174 unique file extensions and accepts 71 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
 
 ## Office Documents
 
@@ -164,12 +164,15 @@ Xberg supports 134 formats across 165 unique file extensions and accepts 66 comp
 
 ## Audio & Video
 
-| Category         | Extensions                                                        | Capabilities              |
-| ---------------- | ----------------------------------------------------------------- | ------------------------- |
-| Audio            | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription     |
-| MP4 audio track  | `.mp4`, `.mpg4`, `.mp4v`, `.m4v`                                  | Audio-track transcription |
-| MPEG audio track | `.mpeg`, `.mpg`, `.mpe`                                           | Audio-track transcription |
-| WebM audio track | `.webm`                                                           | Audio-track transcription |
+| Category              | Extensions                                                        | Capabilities                                 |
+| --------------------- | ----------------------------------------------------------------- | -------------------------------------------- |
+| Audio                 | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription                        |
+| MP4 audio track       | `.mp4`, `.mpg4`, `.mp4v`, `.m4v`                                  | Audio-track transcription                    |
+| MPEG audio track      | `.mpeg`, `.mpg`, `.mpe`                                           | Audio-track transcription                    |
+| FLAC                  | `.flac`                                                           | Speech-to-text transcript                    |
+| WebM audio track      | `.webm`                                                           | Audio-track transcription                    |
+| Matroska audio track  | `.mkv`                                                            | Audio-track transcription                    |
+| QuickTime audio track | `.mov`                                                            | Standard QuickTime audio-track transcription |
 
 ## Email & Archives
 

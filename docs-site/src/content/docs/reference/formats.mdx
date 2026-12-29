@@ -4,7 +4,7 @@ title: "Format Support"
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-Xberg supports 134 file formats across 165 unique file extensions and accepts 66 compatibility MIME aliases.
+Xberg supports 143 file formats across 174 unique file extensions and accepts 71 compatibility MIME aliases.
 
 ## Overview
 
@@ -25,8 +25,10 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | Format                   | Extensions                                                                  | MIME Type                                                                   | Extraction Method       | OCR Support               | Special Features                                            |
 | ------------------------ | --------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ----------------------- | ------------------------- | ----------------------------------------------------------- |
 | PDF                      | `.pdf`                                                                      | `application/pdf`                                                           | Native Rust (xberg-native-pdf) | Yes                       | Metadata extraction, image extraction, text layer detection |
+| XPS / OpenXPS | `.xps`, `.oxps` | `application/vnd.ms-xpsdocument`, `application/oxps` | Native Rust | No | Stored Unicode text in document and page order |
 | Excel                    | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.xlam`, `.xla`, `.xltm`, `.xltx`, `.xlt`, `.ods` | Various Excel MIME types                                                    | Native Rust (calamine)  | No                        | Multi-sheet support, formula preservation                   |
 | PowerPoint               | `.pptx`, `.pptm`, `.ppsx`                                                   | `application/vnd.openxmlformats-officedocument.presentationml.presentation` | Native Rust (roxmltree) | Yes (for embedded images) | Slide extraction, image OCR, table detection                |
+| Visio Drawing             | `.vsdx` | `application/vnd.ms-visio.drawing` | Native Rust | No | Stored page-shape text in drawing order |
 | PowerPoint Template      | `.potx`, `.potm`, `.pot`                                                    | Various PowerPoint template MIME types                                      | Native Rust (roxmltree) | Yes (for embedded images) | Template slide extraction                                   |
 | Word (Modern)            | `.docx`                                                                     | `application/vnd.openxmlformats-officedocument.wordprocessingml.document`   | Native Rust             | No                        | Preserves formatting, extracts metadata                     |
 | Word (Macro/Template)    | `.docm`, `.dotx`, `.dotm`, `.dot`                                           | Various Word MIME types                                                     | Native Rust             | No                        | Macro-enabled and template variants                         |
@@ -50,6 +52,22 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | Apple Numbers            | `.numbers`                                                                  | `application/x-iwork-numbers-sffnumbers`                                    | Native Rust             | No                        | Spreadsheet extraction                                      |
 | Apple Keynote            | `.key`                                                                      | `application/x-iwork-keynote-sffkey`                                        | Native Rust             | No                        | Slide and speaker notes extraction                          |
 | WordPerfect              | `.wpd`, `.wp`, `.wp5`, `.wp6`                                               | `application/vnd.wordperfect`                                               | Native libwpd binding   | No                        | WP 4.2–X-series document extraction                          |
+
+Visio extraction reads stored shape text and respects a shape's explicit `HideText` value.
+Layer visibility and inherited shape visibility are not evaluated. Master content, external
+pages, and rendered geometry are outside the stored-text extraction path.
+
+XPS and OpenXPS extraction reads stored `Glyphs` Unicode text in package and XML order.
+Visual positioning, layout, fonts, glyph-index decoding, images, and vector rendering are
+outside this extraction path.
+
+### Structured Data
+
+| Format | Extension | MIME Type | Extraction | Scope |
+| ------ | --------- | --------- | ---------- | ----- |
+| Avro Object Container File | `.avro` | `application/avro` | Native Rust | Flat scalar records with null and raw Deflate codecs |
+
+With the `avro` feature, Xberg returns records with at least one field as a table in schema order. Nullable scalar values use empty cells, and bytes are formatted as lowercase hexadecimal. Nested records, maps, arrays, enums, fixed values, logical types, and other codecs are outside this extraction path.
 
 ### Text & Markup
 
@@ -76,6 +94,7 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | Docling DocTags  | `.doctags`         | `text/vnd.docling.doctags`           | Native Rust                                                                      | No          | Explicit DocTags representation                                                   |
 | AsciiDoc         | `.adoc`, `.asciidoc` | `text/asciidoc`                    | Native (asciidoc parser)                                                         | No          | Titles, section levels, lists, tables, admonitions, source blocks, attribute substitution |
 | WebVTT           | `.vtt`             | `text/vtt`                           | Native (vtt parser)                                                              | No          | Cue text extraction, voice spans, timing metadata                               |
+| Advanced SubStation Alpha | `.ass` | `text/x-ass` | Native | No | Dialogue text, cue timing and speaker metadata |
 | SubRip           | `.srt`             | `application/x-subrip`               | Native (SubRip parser)                                                           | No          | Cue text extraction, timing metadata                                            |
 | iCalendar        | `.ics`             | `text/calendar`                      | Native (content-line parser)                                                     | No          | One section per component, one line per property                                |
 | vCard            | `.vcf`             | `text/vcard`                         | Native (content-line parser)                                                     | No          | One section per card; inline photos and other binary values omitted             |
@@ -101,6 +120,7 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | ------ | ---------- | ---------------------------- | ------------------------- | ----------- | ---------------------------------------------------------------- |
 | EML    | `.eml`     | `message/rfc822`             | Native Rust (mail-parser) | No          | Header extraction, attachment listing, body text, UTF-16 support |
 | MSG    | `.msg`     | `application/vnd.ms-outlook` | Native Rust (mail-parser) | No          | Outlook message support, metadata extraction                     |
+| MBOX   | `.mbox`    | `application/mbox`           | Native Rust (mail-parser) | No          | From_-delimited mail, mboxrd unescaping, attachment children          |
 | PST    | `.pst`     | `application/vnd.ms-outlook-pst` | Native Rust              | No          | Outlook message store metadata extraction                        |
 
 ### Images
@@ -131,11 +151,14 @@ Audio/video formats use Whisper ONNX transcription when the `transcription` Carg
 | MP3             | `.mp3`, `.mpga`   | `audio/mpeg` | Whisper ONNX            | No          | Speech-to-text transcript                |
 | M4A / AAC       | `.m4a`           | `audio/mp4`  | Whisper ONNX            | No          | Speech-to-text transcript                |
 | WAV             | `.wav`           | `audio/wav`  | Whisper ONNX            | No          | Speech-to-text transcript                |
+| FLAC | `.flac` | `audio/flac` | Whisper ONNX | No | Speech-to-text transcript |
 | Ogg (Vorbis, Opus) | `.ogg`, `.oga`, `.opus` | `audio/ogg` | Whisper ONNX        | No          | Speech-to-text transcript                |
 | WebM Audio      | `.webm`          | `audio/webm` | Whisper ONNX            | No          | Speech-to-text transcript                |
 | MP4 Video Audio | `.mp4`, `.mpg4`, `.mp4v`, `.m4v` | `video/mp4` | Whisper ONNX          | No          | Audio-track transcription only           |
 | MPEG Video Audio | `.mpeg`, `.mpg`, `.mpe` | `video/mpeg` | Whisper ONNX              | No          | MPEG audio track of a program stream     |
 | WebM Video Audio | `.webm`         | `video/webm` | Whisper ONNX            | No          | Audio-track transcription only           |
+| Matroska | `.mkv` | `video/x-matroska` | Whisper ONNX | No | Audio-track transcription only |
+| QuickTime | `.mov` | `video/quicktime` | Whisper ONNX | No | Standard QuickTime audio-track transcription |
 
 ### Archives
 
@@ -616,9 +639,9 @@ for result in output.results:
 
 ### Unsupported Formats
 
-- Video containers outside MP4, WebM and MPEG program-stream transcription support (AVI, MOV, MKV, MPEG transport streams, etc.)
+- Video containers outside MP4, WebM, Matroska, standard QuickTime and MPEG program-stream transcription support (AVI, MPEG transport streams, etc.)
 - Video-only MPEG streams (`.m1v`, `.m2v`), and AC-3, DTS or LPCM audio in MPEG program streams
-- Audio codecs/containers outside MP3, M4A/AAC-in-MP4, WAV, Ogg and WebM (FLAC, etc.)
+- Audio codecs/containers outside MP3, M4A/AAC-in-MP4, WAV, FLAC, Ogg and WebM
 - CAD formats other than DXF, IFC, STEP and IGES (DWG)
 - Database files (MDB, ACCDB, etc.)
 - Compressed Office formats without proper headers
