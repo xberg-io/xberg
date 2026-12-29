@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synchronize published format counts with the Rust MIME registry."""
+"""Synchronize published format counts and catalogue checks with the Rust MIME registry."""
 
 from __future__ import annotations
 
@@ -19,6 +19,11 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
 REGISTRY_PATH = Path("crates/xberg/src/core/mime.rs")
+CATALOGUE_TEST_PATH = Path("crates/xberg/tests/issue_289_advertised_formats_have_extractors.rs")
+CATALOGUE_COUNT = re.compile(
+    r"^const EXPECTED_(FORMAT|EXTENSION|ALIAS)_COUNT: usize = (?P<count>[0-9]+);$", re.MULTILINE
+)
+CATALOGUE_COUNT_KINDS = {"FORMAT": "formats", "EXTENSION": "file extensions", "ALIAS": "MIME aliases"}
 MINIMUM_PRODUCT_FORMAT_COUNT = 50
 MAXIMUM_PRODUCT_FORMAT_COUNT = 999
 MINIMUM_PRODUCT_EXTENSION_COUNT = 50
@@ -272,6 +277,23 @@ def _claim_clause(line: str, claim_start: int, claim_end: int) -> tuple[str, int
 
 
 def _claims(text_file: TextFile) -> list[Claim]:
+    if text_file.path == CATALOGUE_TEST_PATH:
+        matches = list(CATALOGUE_COUNT.finditer(text_file.content))
+        if (
+            len(matches) != len(CATALOGUE_COUNT_KINDS)
+            or {match[1] for match in matches} != CATALOGUE_COUNT_KINDS.keys()
+        ):
+            raise ValueError(f"{text_file.path}: expected one catalogue constant per supported count")
+        return [
+            Claim(
+                match.start("count"),
+                match.end("count"),
+                text_file.content.count("\n", 0, match.start()) + 1,
+                CATALOGUE_COUNT_KINDS[match[1]],
+                int(match["count"]),
+            )
+            for match in matches
+        ]
     claims: list[Claim] = []
     offset = 0
     lines = text_file.content.splitlines(keepends=True)
@@ -333,17 +355,15 @@ def _is_test_file(path: Path) -> bool:
     return name.startswith("test_") or name.endswith("_test.py") or ".test." in name or ".spec." in name
 
 
-def _is_publication_path(path: Path) -> bool:
+def _is_count_source(path: Path) -> bool:
+    if path == CATALOGUE_TEST_PATH:
+        return True
     lowered_parts = {part.lower() for part in path.parts}
     if lowered_parts & NON_PUBLICATION_PATH_PARTS:
         return False
     if _is_test_file(path):
         return False
     return path.name.lower() not in {"changelog.md", "changelog.mdx"}
-
-
-def _is_publication_surface(text_file: TextFile) -> bool:
-    return _is_publication_path(text_file.path)
 
 
 def _is_generated_output(text_file: TextFile) -> bool:
@@ -402,7 +422,7 @@ def verify_files(counts: Counts, files: Iterable[TextFile]) -> tuple[list[str], 
     errors: list[str] = []
     advertisements = 0
     for text_file in files:
-        if not _is_publication_surface(text_file):
+        if not _is_count_source(text_file.path):
             continue
         for claim in _claims(text_file):
             advertisements += 1
@@ -421,7 +441,7 @@ def synchronize_files(counts: Counts, files: Iterable[TextFile], root: Path) -> 
     changed: list[Path] = []
     advertisements = 0
     for text_file in files:
-        if not _is_publication_surface(text_file):
+        if not _is_count_source(text_file.path):
             continue
         content = text_file.content
         claims = _claims(text_file)
@@ -456,7 +476,7 @@ def tracked_text_files(root: Path) -> list[TextFile]:
             path = Path(raw_path.decode("utf-8"))
         except (UnicodeDecodeError, ValueError) as exception:
             raise ValueError("malformed path or index record from git ls-files") from exception
-        if not _is_publication_path(path):
+        if not _is_count_source(path):
             continue
         if mode == b"120000":
             raise ValueError(f"refusing to read tracked symlink on a publication path: {path}")
