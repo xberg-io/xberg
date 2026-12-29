@@ -6949,10 +6949,7 @@ pub(crate) async fn accepted_single_page_first_pass(
 
 /// Whether a first read clears the pipeline quality gate. The read is scored before symbol-noise
 /// pruning, so pruning cannot lift a noisy page over the gate and change the route (#2312).
-#[cfg(all(
-    feature = "ocr-pipeline",
-    any(paddle_ocr, all(test, feature = "ocr"))
-))]
+#[cfg(all(feature = "ocr-pipeline", any(paddle_ocr, all(test, feature = "ocr"))))]
 pub(super) fn first_pass_clears_quality_gate(
     text: &str,
     unpruned_text: Option<&str>,
@@ -7695,11 +7692,7 @@ fn type0_ocr_rejection() -> FailedOcrRun {
     .into()
 }
 
-#[cfg(all(
-    feature = "ocr-pipeline",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr-pipeline", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 struct PageRead<OrderedProof, CaptionProof> {
     page_idx: usize,
     correction_degrees: u32,
@@ -7723,11 +7716,7 @@ struct PageRead<OrderedProof, CaptionProof> {
     background: Option<super::symbol_noise_background::Evidence>,
 }
 
-#[cfg(all(
-    feature = "ocr-pipeline",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr-pipeline", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 impl<OrderedProof, CaptionProof> PageRead<OrderedProof, CaptionProof> {
     fn failed(page_idx: usize, correction_degrees: u32, dimensions: (u32, u32), error: crate::XbergError) -> Self {
         Self {
@@ -11181,7 +11170,11 @@ pub(super) fn inject_layout_config_to_backend(
         if matches!(
             canonical_builtin_name(&config.backend),
             Some(CANDLE_TROCR | CANDLE_PADDLEOCR_VL | CANDLE_DEEPSEEK_OCR)
-        ) && extraction_config.plugins().ocr().read().reaches_builtin(&config.backend)
+        ) && extraction_config
+            .plugins()
+            .ocr()
+            .read()
+            .reaches_builtin(&config.backend)
         {
             return config;
         }

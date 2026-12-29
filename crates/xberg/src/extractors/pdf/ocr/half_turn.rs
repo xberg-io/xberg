@@ -267,7 +267,11 @@ fn order_sideways_tables_in_frame(
         let Some((turn, page_box)) = frame(page) else {
             continue;
         };
-        let Some(table) = doc.tables.get(table_index as usize).filter(|table| table.page_number == page) else {
+        let Some(table) = doc
+            .tables
+            .get(table_index as usize)
+            .filter(|table| table.page_number == page)
+        else {
             continue;
         };
         let Some(bbox) = table.bounding_box else {
@@ -293,7 +297,10 @@ fn order_sideways_tables_in_frame(
         while let Some(text) = doc.elements.get(index) {
             if text.page != Some(page)
                 || text.depth != 0
-                || !matches!(text.kind, ElementKind::Title | ElementKind::Heading { .. } | ElementKind::Paragraph)
+                || !matches!(
+                    text.kind,
+                    ElementKind::Title | ElementKind::Heading { .. } | ElementKind::Paragraph
+                )
                 || doc.elements.get(index + 1).is_some_and(|next| next.depth > text.depth)
             {
                 break;
@@ -640,20 +647,28 @@ mod tests {
             Some((120.0, 120.0, 150.0, 340.0)),
         );
         let table = Table {
-            cells: vec![
-                vec!["Item".into(), "Units".into()],
-                vec!["Crate".into(), "17".into()],
-            ],
+            cells: vec![vec!["Item".into(), "Units".into()], vec!["Crate".into(), "17".into()]],
             page_number: 1,
-            bounding_box: Some(BoundingBox { x0: 240.0, y0: 160.0, x1: 490.0, y1: 540.0 }),
+            bounding_box: Some(BoundingBox {
+                x0: 240.0,
+                y0: 160.0,
+                x1: 490.0,
+                y1: 540.0,
+            }),
             ..Default::default()
         };
         let turn = QuarterTurn::new(90, (600, 800)).unwrap();
         let pages = vec![vec![title]];
         assert!(!text_runs_across(&pages[0]));
         let table_is_after_title = |doc: &InternalDocument| {
-            let title = doc.elements.iter().position(|element| &*element.text == "Warehouse Inventory");
-            let table = doc.elements.iter().position(|element| matches!(element.kind, ElementKind::Table { .. }));
+            let title = doc
+                .elements
+                .iter()
+                .position(|element| &*element.text == "Warehouse Inventory");
+            let table = doc
+                .elements
+                .iter()
+                .position(|element| matches!(element.kind, ElementKind::Table { .. }));
             title.zip(table).is_some_and(|(title, table)| title < table)
         };
 
@@ -664,50 +679,100 @@ mod tests {
         let mut upright_table = table.clone();
         let (x0, y0, x1, y1) = turn.map((240.0, 160.0, 490.0, 540.0));
         upright_table.bounding_box = Some(BoundingBox {
-            x0: x0.into(), y0: y0.into(), x1: x1.into(), y1: y1.into(),
+            x0: x0.into(),
+            y0: y0.into(),
+            x1: x1.into(),
+            y1: y1.into(),
         });
         let control = crate::pdf::structure::assemble_single_page_document(upright, &[upright_table], None);
-        assert!(table_is_after_title(&control), "upright control must retain both title and table in order");
+        assert!(
+            table_is_after_title(&control),
+            "upright control must retain both title and table in order"
+        );
 
         let tables = [table];
-        let mut assembled = restructured_sideways_upright(
-            &pages,
-            &[Some(turn)],
-            &tables,
-            &[800.0],
-            |pages, _, _| Some(crate::pdf::structure::assemble_single_page_document(pages[0].clone(), &tables, None)),
-        )
+        let mut assembled = restructured_sideways_upright(&pages, &[Some(turn)], &tables, &[800.0], |pages, _, _| {
+            Some(crate::pdf::structure::assemble_single_page_document(
+                pages[0].clone(),
+                &tables,
+                None,
+            ))
+        })
         .expect("sideways assembly");
         order_sideways_tables(&mut assembled, |_| None);
-        assert!(!table_is_after_title(&assembled), "unknown frames must retain baseline order");
+        assert!(
+            !table_is_after_title(&assembled),
+            "unknown frames must retain baseline order"
+        );
         use super::super::rendering::PageBoxPt;
-        let media_box = PageBoxPt { llx: 40.0, lly: -50.0, urx: 340.0, ury: 150.0 };
-        let media_table_box = BoundingBox { x0: 160.0, y0: -10.0, x1: 285.0, y1: 85.0 };
+        let media_box = PageBoxPt {
+            llx: 40.0,
+            lly: -50.0,
+            urx: 340.0,
+            ury: 150.0,
+        };
+        let media_table_box = BoundingBox {
+            x0: 160.0,
+            y0: -10.0,
+            x1: 285.0,
+            y1: 85.0,
+        };
         assembled.tables[0].bounding_box = Some(media_table_box);
-        let title_box = assembled.elements.iter().find(|element| element.text == "Warehouse Inventory").unwrap().bbox;
+        let title_box = assembled
+            .elements
+            .iter()
+            .find(|element| element.text == "Warehouse Inventory")
+            .unwrap()
+            .bbox;
         let mut with_child = assembled.clone();
-        let title_index = with_child.elements.iter().position(|element| element.text == "Warehouse Inventory").unwrap();
-        with_child.elements.insert(title_index + 1, InternalElement::text(ElementKind::Paragraph, "Child", 1));
+        let title_index = with_child
+            .elements
+            .iter()
+            .position(|element| element.text == "Warehouse Inventory")
+            .unwrap();
+        with_child.elements.insert(
+            title_index + 1,
+            InternalElement::text(ElementKind::Paragraph, "Child", 1),
+        );
         order_sideways_tables(&mut with_child, |_| Some((turn, media_box)));
-        assert!(!table_is_after_title(&with_child), "the correction must not split an element subtree");
+        assert!(
+            !table_is_after_title(&with_child),
+            "the correction must not split an element subtree"
+        );
         let mut with_relationship = assembled.clone();
-        with_relationship.relationships.push(crate::types::internal::Relationship {
-            source: title_index as u32,
-            target: crate::types::internal::RelationshipTarget::Index(0),
-            kind: crate::types::internal::RelationshipKind::Caption,
-        });
+        with_relationship
+            .relationships
+            .push(crate::types::internal::Relationship {
+                source: title_index as u32,
+                target: crate::types::internal::RelationshipTarget::Index(0),
+                kind: crate::types::internal::RelationshipKind::Caption,
+            });
         order_sideways_tables(&mut with_relationship, |_| Some((turn, media_box)));
-        assert!(!table_is_after_title(&with_relationship), "linked elements must retain their indices");
+        assert!(
+            !table_is_after_title(&with_relationship),
+            "linked elements must retain their indices"
+        );
         order_sideways_tables(&mut assembled, |_| Some((turn, media_box)));
         assert!(
             table_is_after_title(&assembled),
             "sideways title/table ordering must match the upright control"
         );
         assert_eq!(assembled.tables[0].bounding_box, Some(media_table_box));
-        assert_eq!(assembled.elements.iter().find(|element| element.text == "Warehouse Inventory").unwrap().bbox, title_box);
+        assert_eq!(
+            assembled
+                .elements
+                .iter()
+                .find(|element| element.text == "Warehouse Inventory")
+                .unwrap()
+                .bbox,
+            title_box
+        );
         let plain = crate::rendering::render_plain(&assembled);
         assert!(
-            plain.find("Warehouse Inventory").zip(plain.find("Crate")).is_some_and(|(title, table)| title < table),
+            plain
+                .find("Warehouse Inventory")
+                .zip(plain.find("Crate"))
+                .is_some_and(|(title, table)| title < table),
             "the plain renderer must follow the corrected element order"
         );
     }
