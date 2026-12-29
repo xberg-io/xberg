@@ -11,6 +11,8 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_BUILD_JOBS: "2"
   RUST_BACKTRACE: full
   RUST_MIN_STACK: 16777216
   ORT_VERSION: "1.32.0"
@@ -102,6 +104,20 @@ jobs:
           cmake --install "$RUNNER_TEMP/kcov-build"
           echo "$prefix/bin" >> "$GITHUB_PATH"
 
+      - name: Warm the mock server build
+        shell: bash
+        run: |
+          start=$SECONDS
+          bash scripts/e2e/build-mock-server.sh
+          echo "Mock-server build completed in $((SECONDS - start))s"
+
+      - name: Build ARM64 native FFI for the Zig tests
+        shell: bash
+        run: |
+          start=$SECONDS
+          cargo build --locked --release -p xberg-ffi
+          echo "Native FFI build completed in $((SECONDS - start))s"
+
       - name: Run e2e tests
         id: run-e2e
         shell: bash
@@ -113,6 +129,14 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/zig-binding-raw"
           start=$SECONDS
+          (
+            while sleep 60; do
+              available=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+              echo "Zig E2E running: elapsed=$((SECONDS - start))s available_kib=$available"
+            done
+          ) &
+          audit_monitor=$!
+          trap 'kill "$audit_monitor" 2>/dev/null || true' EXIT
           status=0
           XBERG_ZIG_BINDING_COVERAGE="$RUNNER_TEMP/zig-binding-raw" mise run zig:e2e \
             >"$RUNNER_TEMP/zig-e2e.log" 2>&1 || status=$?
