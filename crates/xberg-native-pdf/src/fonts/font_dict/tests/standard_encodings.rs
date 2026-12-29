@@ -691,6 +691,77 @@ fn test_char_to_unicode_zapfdingbats_font() {
     assert_eq!(font.char_to_unicode(0x48), Some("★".to_string()));
 }
 
+/// The charts describe the standard fonts. Another font with such a word in its name keeps what
+/// its embedded program says.
+#[test]
+fn only_the_standard_symbol_fonts_put_their_chart_before_the_embedded_program() {
+    let symbolic = |base_font: &str, overrides: &dyn Fn(&mut FontInfo)| {
+        make_font(|f| {
+            f.base_font = base_font.to_string();
+            f.flags = Some(0x04);
+            f.encoding = Encoding::Standard("SymbolicBuiltIn".to_string());
+            overrides(f);
+        })
+    };
+    // A TrueType font whose glyph 0xB8 is a diamond, by a Unicode cmap.
+    let unicode_cmap = |f: &mut FontInfo| {
+        f.subtype = "TrueType".to_string();
+        f.is_truetype_font = true;
+        f.embedded_font_data = Some(Arc::new(truetype_program_with_cmap(0x25C6, 0xB8)));
+    };
+    // The same font with a (3,0) cmap, which only says that code 0xB8 draws glyph 0xB8.
+    let symbol_cmap = |f: &mut FontInfo| {
+        unicode_cmap(f);
+        let mut program = truetype_program_with_cmap(0xF0B8, 0xB8);
+        program[35] = 0;
+        f.embedded_font_data = Some(Arc::new(program));
+    };
+    // A Type 1 font whose program names the glyphs of these codes.
+    let glyph_names = |f: &mut FontInfo| {
+        f.embedded_font_data = Some(Arc::new(vec![0; 64]));
+        f.encoding = Encoding::Custom(HashMap::from([(0xB8, '\u{25C6}'), (0xA1, 'A')]));
+    };
+
+    for (base_font, own) in [
+        ("Geosymbol", true),
+        ("ABCDEF+Geosymbol", true),
+        ("Symbol", false),
+        ("ABCDEF+Symbol", false),
+        ("ABCDEF+SymbolMT", false),
+        ("Symbol,Bold", false),
+    ] {
+        let expected = Some(if own { "\u{25C6}" } else { "÷" }.to_string());
+        assert_eq!(
+            symbolic(base_font, &unicode_cmap).char_to_unicode(0xB8),
+            expected,
+            "{base_font}"
+        );
+        assert_eq!(
+            symbolic(base_font, &glyph_names).char_to_unicode(0xB8),
+            expected,
+            "{base_font}"
+        );
+        assert_eq!(
+            symbolic(base_font, &symbol_cmap).char_to_unicode(0xB8).as_deref(),
+            Some("÷"),
+            "{base_font}"
+        );
+        // A code the program does not map.
+        assert_eq!(
+            symbolic(base_font, &unicode_cmap).char_to_unicode(0x61).as_deref(),
+            Some("α"),
+            "{base_font}"
+        );
+    }
+    for (base_font, expected) in [("ABCDEF+ZapfHumanist601BT-Roman", "A"), ("ABCDEF+ZapfDingbats", "❡")] {
+        assert_eq!(
+            symbolic(base_font, &glyph_names).char_to_unicode(0xA1).as_deref(),
+            Some(expected),
+            "{base_font}"
+        );
+    }
+}
+
 #[test]
 fn test_char_to_unicode_ligature_fallback_expansion() {
     let font = make_font(|f| {

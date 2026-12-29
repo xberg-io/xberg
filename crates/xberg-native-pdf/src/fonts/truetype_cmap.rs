@@ -51,6 +51,9 @@ struct Format4Segment {
 pub struct TrueTypeCMap {
     /// Mapping from Glyph ID to Unicode character
     gid_to_unicode: Arc<HashMap<u16, char>>,
+    /// Whether `gid_to_unicode` comes from a Unicode subtable. The characters of a `(3,0)` or
+    /// `(1,0)` subtable are only the codes of the glyphs.
+    is_unicode: bool,
     /// Content-byte → GID, from a `(3,0)`/`(1,0)` subtable. Empty unless the
     /// font is symbolic-style; lets decode do byte→GID before GID→Unicode.
     symbol_code_to_gid: Arc<HashMap<u32, u16>>,
@@ -141,6 +144,7 @@ impl TrueTypeCMap {
 
         Ok(TrueTypeCMap {
             gid_to_unicode: Arc::new(gid_to_unicode),
+            is_unicode: platform_id == 0 || (platform_id == 3 && matches!(encoding_id, 1 | 10)),
             // Symbolic fonts index glyphs by content byte, not GID — build
             // byte→GID from the (3,0)/(1,0) subtable so decode can do that hop. ~keep
             symbol_code_to_gid: Arc::new(Self::build_symbol_code_to_gid(data)),
@@ -205,6 +209,11 @@ impl TrueTypeCMap {
     /// Get Unicode character for a glyph ID
     pub fn get_unicode(&self, gid: u16) -> Option<char> {
         self.gid_to_unicode.get(&gid).copied()
+    }
+
+    /// Whether [`Self::get_unicode`] gives the characters of a Unicode subtable.
+    pub(crate) fn is_unicode(&self) -> bool {
+        self.is_unicode
     }
 
     /// Get the number of glyph mappings

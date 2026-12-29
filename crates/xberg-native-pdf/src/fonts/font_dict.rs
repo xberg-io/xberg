@@ -4758,6 +4758,31 @@ impl FontInfo {
         None
     }
 
+    /// Whether the font is the standard Symbol or ZapfDingbats font, by its name without a subset
+    /// tag and a style. `SymbolMT` is the name of Symbol on Windows.
+    fn is_standard_symbol_font(&self) -> bool {
+        let name = super::unicode_decode::strip_subset_prefix(&self.base_font);
+        let family = name.split([',', '-']).next().unwrap_or(name);
+        ["Symbol", "SymbolMT", "ZapfDingbats"]
+            .iter()
+            .any(|standard| family.eq_ignore_ascii_case(standard))
+    }
+
+    /// The character that the embedded font program itself gives a code, through the Unicode cmap
+    /// of a TrueType font or the glyph names of a Type 1 or CFF font. A symbol or Mac cmap only
+    /// says which glyph a code draws, so it gives none.
+    fn embedded_program_mapping(&self, char_code: u32) -> Option<String> {
+        if self.is_truetype_font {
+            self.truetype_cmap().filter(|cmap| cmap.is_unicode())?;
+            return self.truetype_fallback_mapping(char_code);
+        }
+        self.embedded_font_data.as_ref()?;
+        match &self.encoding {
+            Encoding::Custom(map) => self.custom_encoding_mapping(map, char_code),
+            _ => None,
+        }
+    }
+
     /// The built-in encoding of a symbolic Symbol or ZapfDingbats font.
     fn symbolic_font_mapping(&self, char_code: u32) -> Option<String> {
         // ==================================================================================
@@ -4776,10 +4801,21 @@ impl FontInfo {
         // outranks the predefined tables, which describe other fonts. ~keep
         if self.is_symbolic() && !self.differences_name_resolves(char_code) {
             let font_name_lower = self.base_font.to_lowercase();
+            let is_symbol = font_name_lower.contains("symbol");
+            let is_dingbats = font_name_lower.contains("zapf") || font_name_lower.contains("dingbat");
+
+            // Only the standard fonts are known to follow the tables. Another font with such a name,
+            // like Geosymbol, can have a layout of its own, so its embedded program comes first. ~keep
+            if (is_symbol || is_dingbats)
+                && !self.is_standard_symbol_font()
+                && let Some(own) = self.embedded_program_mapping(char_code)
+            {
+                return Some(own);
+            }
 
             // Symbol font: Maps character codes to Greek letters and mathematical symbols
             // Standard encoding defined in PDF spec Annex D.5 ~keep
-            if font_name_lower.contains("symbol") {
+            if is_symbol {
                 if let Some(unicode_char) = symbol_encoding_lookup(char_code as u8) {
                     tracing::trace!(
                         "Symbolic font '{}': code 0x{:02X} → '{}' (U+{:04X}) [using Symbol encoding]",
@@ -4793,9 +4829,7 @@ impl FontInfo {
             }
             // ZapfDingbats font: Maps character codes to decorative symbols
             // Standard encoding defined in PDF spec Annex D.6 ~keep
-            else if (font_name_lower.contains("zapf") || font_name_lower.contains("dingbat"))
-                && let Some(unicode_char) = zapf_dingbats_encoding_lookup(char_code as u8)
-            {
+            else if is_dingbats && let Some(unicode_char) = zapf_dingbats_encoding_lookup(char_code as u8) {
                 tracing::trace!(
                     "Symbolic font '{}': code 0x{:02X} → '{}' (U+{:04X}) [using ZapfDingbats encoding]",
                     self.base_font,
