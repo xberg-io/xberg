@@ -1,5 +1,5 @@
 ---
-description: Extract text, tables, metadata, and images from 140 document formats (PDF, Office, images, HTML, email, archives, academic) using Xberg. Use when writing code that calls Xberg APIs in Python, Node.js/TypeScript, Rust, or CLI. Covers installation, extraction (sync/async), configuration (OCR, chunking, output format), batch processing, error handling, and plugins.
+description: Extract text, tables, metadata, and images from 142 document formats (PDF, Office, images, HTML, email, archives, academic) using Xberg. Use when writing code that calls Xberg APIs in Python, Node.js/TypeScript, Rust, or CLI. Covers installation, extraction (sync/async), configuration (OCR, chunking, output format), batch processing, error handling, and plugins.
 license: MIT
 metadata:
     author: xberg-io
@@ -10,14 +10,14 @@ name: xberg
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:b2a3c2eb890212094f3ad87b95f2abfc906aca7d2bca2cee40689485c70588a1
-Source-Hash: blake3:efa631e15572ec931a47aa9109d334d023a538ca3724efffb30f791f59e53250
+Content-Hash: blake3:c27725e5cfd54095e00608182bd01ba34addc9134b0c4adac8505c96b5d5ef4f
+Source-Hash: blake3:b9b2f19a7eefcf225d4e367574a3c65779fe103abeb83491b27b35e764323d67
 Schema-Version: v1
 -->
 
 # Xberg Document Extraction
 
-Xberg is a document intelligence library with a Rust core and bindings for Python, TypeScript/Node.js, Ruby, PHP, Go, Java, C#, Elixir, WebAssembly, Dart, Kotlin Android, Swift, Zig, and C. It extracts text, tables, metadata, and images from 140 formats across 171 unique file extensions and accepts 69 compatibility MIME aliases, including PDF, Office documents, images, HTML, email, archives, and academic formats.
+Xberg is a document intelligence library with a Rust core and bindings for Python, TypeScript/Node.js, Ruby, PHP, Go, Java, C#, Elixir, WebAssembly, Dart, Kotlin Android, Swift, Zig, and C. It extracts text, tables, metadata, and images from 142 formats across 173 unique file extensions and accepts 69 compatibility MIME aliases, including PDF, Office documents, images, HTML, email, archives, and academic formats.
 
 Use this skill when writing code that:
 
