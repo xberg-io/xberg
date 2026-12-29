@@ -91,6 +91,11 @@ number = 17
 status = "accepted"
 blake3 = "602c2ff32ee47c9c0e15a65524576b4b09b3c0132acc935dfb3dff8b3e193963"
 
+[adrs."adrs/0018-reuse-verified-onnx-runtime-optimised-graphs-across-cold-starts.md"]
+number = 18
+status = "accepted"
+blake3 = "5c543cdc28495023fea0850084fedddb35cbd9fc9c383a769a8aceccc9d92206"
+
 [adrs."adrs/0019-open-libheif-on-first-heif-decode-in-the-unix-cli-release-builds.md"]
 number = 19
 status = "superseded by ADR-0024"
