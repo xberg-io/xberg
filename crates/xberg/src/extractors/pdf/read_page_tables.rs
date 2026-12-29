@@ -527,7 +527,12 @@ fn claim_lines(
     let mut claimed = vec![false; elements.len()];
     let mut claims: Vec<Option<Claim>> = missing
         .iter()
-        .map(|(_, table)| claim_lines_of(table, elements, &mut claimed, is_rejected(table.page_number)))
+        .map(|(_, table)| {
+            if is_rejected(table.page_number) && read_contradicts_table_numbers(table, elements) {
+                return None;
+            }
+            claim_lines_of(table, elements, &mut claimed, is_rejected(table.page_number))
+        })
         .collect();
     // The words that already back a left-out table of a page, so that they back no second one. ~keep
     let mut spent = ahash::AHashMap::<u32, ahash::AHashMap<String, usize>>::new();
@@ -582,6 +587,112 @@ fn claim_lines(
         }
     }
     (claimed, claims)
+}
+
+/// A rejected layer cannot supply a table when OCR contradicts numbers in two
+/// distinct rows. Two exact label words and the same number of values establish
+/// a row comparison. Missing or ambiguous reads supply no evidence.
+fn read_contradicts_table_numbers(table: &Table, elements: &[InternalElement]) -> bool {
+    let native: Vec<Vec<_>> = table
+        .cells
+        .iter()
+        .map(|row| row.iter().flat_map(|cell| signed_alignment_tokens(cell)).collect())
+        .collect();
+    if native.len() < 2 {
+        return false;
+    }
+
+    let Some(bounds) = table.bounding_box else {
+        return false;
+    };
+    // Never join labels or values across OCR lines or accept unplaced text as
+    // evidence about this table. Without per-line boxes, a multiline block must
+    // lie within the table; an overlapping block may contain unrelated rows.
+    let read: Vec<_> = elements
+        .iter()
+        .filter(|element| is_read_text(element, table.page_number))
+        .filter(|element| {
+            element.bbox.is_some_and(|block| {
+                let multiline = element
+                    .text
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .nth(1)
+                    .is_some();
+                if multiline {
+                    box_within_table(&block, &bounds)
+                } else {
+                    share_inside(&block, &bounds) >= 0.5
+                }
+            })
+        })
+        .flat_map(|element| element.text.lines().map(signed_alignment_tokens))
+        .collect();
+
+    let mut contradictions = 0;
+    for row in &native {
+        let Some(last_label) = row.iter().rposition(|(token, _)| !is_number(token)) else {
+            continue;
+        };
+        let values = &row[last_label + 1..];
+        if last_label == 0 || values.is_empty() {
+            continue;
+        }
+        let label = [&row[last_label - 1].0, &row[last_label].0];
+        if !label.iter().all(|token| token.chars().any(char::is_alphabetic)) {
+            continue;
+        }
+        let matches_label = |words: &[(String, Option<bool>)]| &words[0].0 == label[0] && &words[1].0 == label[1];
+        // A label followed by a placeholder is still ambiguous, even though
+        // that row cannot provide a numeric comparison itself.
+        if native
+            .iter()
+            .flat_map(|row| row.windows(2))
+            .filter(|words| matches_label(words))
+            .take(2)
+            .count()
+            != 1
+        {
+            continue;
+        }
+        let mut matches = read.iter().flat_map(|line| {
+            line.windows(2)
+                .enumerate()
+                .filter_map(move |(offset, words)| matches_label(words).then_some((line, offset)))
+        });
+        let Some((line, offset)) = matches.next() else {
+            continue;
+        };
+        if matches.next().is_some() {
+            continue;
+        }
+
+        let read_values = &line[offset + 2..];
+        let value_count = read_values.iter().take_while(|(value, _)| is_number(value)).count();
+        if value_count != values.len() {
+            continue;
+        }
+        // Grouping and decimal punctuation alone are inconclusive. An
+        // explicit minus changes the value, while an explicit plus is positive.
+        if values
+            .iter()
+            .zip(read_values)
+            .any(|((native, native_sign), (ocr, ocr_sign))| {
+                let digits_differ = !native
+                    .chars()
+                    .filter(|c| c.is_numeric())
+                    .eq(ocr.chars().filter(|c| c.is_numeric()));
+                let signs_differ = matches!((native_sign, ocr_sign), (Some(a), Some(b)) if a != b);
+                digits_differ || signs_differ
+            })
+        {
+            contradictions += 1;
+            if contradictions == 2 {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Whether the read of `page` holds enough of `words` to corroborate a native table of a rejected text
@@ -932,6 +1043,28 @@ fn alignment_tokens(text: &str) -> Vec<String> {
         .flat_map(|word| word.split(['-', '–', '—', '−']))
         .flat_map(super::normalized_pdf_tokens)
         .collect()
+}
+
+/// Alignment tokens with the sign of their original numeric word. A range or
+/// other compound word has no unambiguous single sign.
+fn signed_alignment_tokens(text: &str) -> Vec<(String, Option<bool>)> {
+    tokens_with_ranges(text)
+        .into_iter()
+        .map(|token| {
+            let sign = numeric_word_sign(&text[token.range.clone()]);
+            (token.token, sign)
+        })
+        .collect()
+}
+
+/// A standalone numeric endpoint has a sign; ranges and compound words do not.
+/// Use the same currency, percent and sign parsing as the table value budget.
+fn numeric_word_sign(word: &str) -> Option<bool> {
+    let word = word
+        .trim_start_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+' | '.' | ',' | '$' | '%'))
+        .trim_end_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+' | '$' | '%'));
+    let normalized = word.replace(['–', '—', '−'], "-");
+    numeric_endpoint(&normalized).map(|(_, amount)| amount.starts_with('-'))
 }
 
 /// Pairs of indices into `table` and `element` of the densest in-order token alignment.
@@ -1508,6 +1641,100 @@ mod tests {
         doc.push_element(InternalElement::text(ElementKind::Paragraph, "one", 0).with_page(1));
         doc.push_element(InternalElement::text(ElementKind::Paragraph, "two", 0).with_page(2));
         doc
+    }
+
+    #[test]
+    fn unrelated_or_unplaced_ocr_lines_cannot_contradict_table_rows() {
+        let table = Table {
+            cells: vec![
+                vec!["blue crane".into(), "12".into()],
+                vec!["red crane".into(), "13".into()],
+            ],
+            ..placed_table(400.0, 450.0, "")
+        };
+        let split = [
+            line("blue", 430.0, 445.0),
+            line("crane 90", 415.0, 430.0),
+            line("red", 430.0, 445.0),
+            line("crane 91", 415.0, 430.0),
+        ];
+        assert!(!super::read_contradicts_table_numbers(&table, &split));
+        let mut unplaced = [line("blue crane 90", 430.0, 445.0), line("red crane 91", 415.0, 430.0)];
+        unplaced[0].bbox = None;
+        unplaced[1].bbox = None;
+        assert!(!super::read_contradicts_table_numbers(&table, &unplaced));
+    }
+
+    #[test]
+    fn signed_percentages_and_en_dash_negatives_contradict_positive_ocr() {
+        for (first, second, ocr_first, ocr_second) in [("-12%", "-13%", "12%", "13%"), ("–12", "–13", "12", "13")] {
+            let mut doc = InternalDocument::new("pdf");
+            let first_read = format!("blue crane {ocr_first}");
+            let second_read = format!("red crane {ocr_second}");
+            doc.push_element(line(&first_read, 430.0, 445.0));
+            doc.push_element(line(&second_read, 415.0, 430.0));
+            doc.tables = vec![Table {
+                cells: vec![
+                    vec!["blue crane".into(), first.into()],
+                    vec!["red crane".into(), second.into()],
+                ],
+                ..placed_table(400.0, 450.0, "")
+            }];
+
+            assert!(super::read_contradicts_table_numbers(&doc.tables[0], &doc.elements));
+            let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+            assert!(withheld.contains(&0));
+            assert_eq!(printed(&doc), [first_read, second_read]);
+        }
+        assert_eq!(super::numeric_word_sign("(-12%),"), Some(true));
+        assert_eq!(super::numeric_word_sign("–12%"), Some(true));
+        assert_eq!(super::numeric_word_sign("+12%"), Some(false));
+        assert_eq!(super::numeric_word_sign("10–20%"), None);
+    }
+
+    #[test]
+    fn contradictory_numeric_signs_are_preserved_without_counting_punctuation() {
+        let table = Table {
+            cells: vec![
+                vec!["blue crane".into(), "−12".into()],
+                vec!["red crane".into(), "-13".into()],
+            ],
+            ..placed_table(400.0, 450.0, "")
+        };
+        let positive = [line("blue crane +12", 430.0, 445.0), line("red crane 13", 415.0, 430.0)];
+        let negative = [
+            line("blue crane -12", 430.0, 445.0),
+            line("red crane −13", 415.0, 430.0),
+        ];
+        assert!(super::read_contradicts_table_numbers(&table, &positive));
+        assert!(!super::read_contradicts_table_numbers(&table, &negative));
+        let unsigned = Table {
+            cells: vec![
+                vec!["blue crane".into(), "1,200".into()],
+                vec!["red crane".into(), "13.0".into()],
+            ],
+            ..placed_table(400.0, 450.0, "")
+        };
+        let formatted = [
+            line("blue crane +1200", 430.0, 445.0),
+            line("red crane +130", 415.0, 430.0),
+        ];
+        assert!(!super::read_contradicts_table_numbers(&unsigned, &formatted));
+        assert_eq!(super::numeric_word_sign("10-20"), None);
+    }
+
+    #[test]
+    fn a_label_followed_by_a_placeholder_still_makes_the_label_ambiguous() {
+        let table = Table {
+            cells: vec![
+                vec!["blue crane".into(), "12".into()],
+                vec!["blue crane".into(), "N/A".into()],
+                vec!["red crane".into(), "13".into()],
+            ],
+            ..placed_table(400.0, 450.0, "")
+        };
+        let read = [line("blue crane 90", 430.0, 445.0), line("red crane 91", 415.0, 430.0)];
+        assert!(!super::read_contradicts_table_numbers(&table, &read));
     }
 
     #[test]
