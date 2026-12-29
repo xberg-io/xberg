@@ -119,11 +119,25 @@ impl QuarterTurn {
         .then_some(turn)
     }
 
-    fn place(self, span: &TextSpan, glyph: &TextChar) -> QuarterTurnPlace {
-        let sign = match self {
+    fn sign(self) -> f32 {
+        match self {
             Self::Positive => 1.0,
             Self::Negative => -1.0,
-        };
+        }
+    }
+
+    fn anchor_piece(self, span: &TextSpan, bbox: Rect) -> Rect {
+        let advance = bbox.x - span.bbox.x;
+        Rect::new(
+            span.bbox.x,
+            span.bbox.y + self.sign() * advance,
+            bbox.width,
+            bbox.height,
+        )
+    }
+
+    fn place(self, span: &TextSpan, glyph: &TextChar) -> QuarterTurnPlace {
+        let sign = self.sign();
         // The span origin is in page space. to_chars places its advances on a
         // flattened x axis, so project the origin and add only that local offset.
         QuarterTurnPlace {
@@ -263,7 +277,7 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, held_spans: &[TextSpan], pa
         let glyphs = span.to_chars();
         let large_upright = large_upright_span(span);
         let quarter_turn = QuarterTurn::of(span);
-        let baseline = Baseline::of(span);
+        let baseline = span.text.is_ascii().then(|| Baseline::of(span)).flatten();
         // The glyph ranges of the words, and whether each is kept. ~keep
         let mut words: Vec<(usize, usize, bool)> = Vec::new();
         let mut start = None;
@@ -318,7 +332,11 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, held_spans: &[TextSpan], pa
             };
             let mut piece = span.clone();
             piece.text = glyphs[range.clone()].iter().map(|glyph| glyph.char).collect();
-            piece.bbox = baseline.as_ref().map_or(bbox, |baseline| baseline.anchor_piece(bbox));
+            piece.bbox = match (quarter_turn, &baseline) {
+                (Some(turn), _) => turn.anchor_piece(span, bbox),
+                (None, Some(baseline)) => baseline.anchor_piece(bbox),
+                (None, None) => bbox,
+            };
             if span.char_widths.len() == count {
                 piece.char_widths = span.char_widths[range.clone()].to_vec();
             } else {
@@ -338,6 +356,29 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, held_spans: &[TextSpan], pa
 #[cfg(test)]
 mod quarter_turn_tests {
     use super::*;
+
+    #[test]
+    fn retained_quarter_turn_suffix_uses_its_drawn_origin() {
+        let span = |text: &str, y, angle| TextSpan {
+            text: text.into(),
+            bbox: Rect::new(500.0, y, text.len() as f32 * 4.0, 10.0),
+            char_widths: vec![4.0; text.len()],
+            font_size: 10.0,
+            rotation_degrees: angle,
+            ..Default::default()
+        };
+        let page = Rect::new(0.0, 0.0, 700.0, 700.0);
+        for sign in [1.0, -1.0] {
+            let held_spans = [span("ALPHA", 300.0, sign * 90.0)];
+            let shown_origin = 300.0 + sign * 1.5;
+            let shown = [span("ALPHA BRAVO", shown_origin, sign * 90.0)];
+            let kept = spans_not_held(&shown, &Glyphs::of(&held_spans), &held_spans, &page);
+            assert_eq!(kept.len(), 1);
+            assert_eq!(kept[0].text, "BRAVO");
+            assert_eq!(kept[0].bbox.x, 500.0);
+            assert_eq!(kept[0].bbox.y, shown_origin + sign * 24.0);
+        }
+    }
 
     #[test]
     fn quarter_turn_glyph_lookup_keeps_across_and_direction_separate() {
