@@ -256,6 +256,42 @@ fn a_placed_shadow_or_false_bold_is_printed_once() {
     }
 }
 
+#[test]
+fn a_large_upright_placed_shadow_is_not_added() {
+    fn word(y: f32, size: u32, split: bool) -> String {
+        use std::fmt::Write;
+        if !split {
+            return format!("BT /F1 {size} Tf 60 {y} Td (HARBOUR) Tj ET\n");
+        }
+        let mut line = String::new();
+        let mut x = 60.0;
+        for (letter, width) in "HARBOUR".chars().zip([722, 667, 722, 667, 778, 722, 722]) {
+            writeln!(line, "BT /F1 {size} Tf {x:.3} {y} Td ({letter}) Tj ET").unwrap();
+            x += width as f32 * size as f32 / 1_000.0;
+        }
+        line
+    }
+
+    for (size, offset, split, additions) in [
+        (30, 2.0, false, 0),
+        (48, 2.4, true, 0),
+        (30, 1.0, false, 0),
+        (10, 1.0, false, 0),
+        (10, 2.0, false, 1),
+        (30, 5.5, false, 1),
+        (48, 7.2, true, 1),
+    ] {
+        let stream = format!(
+            "{}{}{}",
+            body(),
+            word(300.0, size, split),
+            placed(&word(300.0 + offset, size, split))
+        );
+        let pdf = build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", "");
+        assert_count(&added(pdf), "HARBOUR", additions);
+    }
+}
+
 /// A form loses the characters outside its `/BBox`. The characters after it keep their own clip. ~keep
 #[test]
 fn placed_text_after_a_clipped_form_is_printed() {
