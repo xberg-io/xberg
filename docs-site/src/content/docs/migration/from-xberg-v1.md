@@ -1511,6 +1511,10 @@ let ocr = OcrConfig { tessdata_bytes: Some(map.into()), ..Default::default() };
 
 ## Plugins and engine
 
+**Rust plugin imports** now use `xberg::plugins` directly. Drop the `ocr_backend`, `post_processor`,
+`embedding_backend`, `reranker_backend`, `tokenizer_backend` or `document_extractor` component from imports
+of traits, types and functions. For example, use `xberg::plugins::{OcrBackend, register_ocr_backend}`.
+
 **Registering under a used name** is now an error for OCR backends, renderers, document extractors, post-processors and
 validators, built-ins such as `tesseract` or `markdown` included. In Rust use the matching `replace_*` function; in
 other languages unregister the name first.
