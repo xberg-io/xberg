@@ -1428,6 +1428,7 @@ mod tests {
             internal_document: None,
             raw_ocr_source_frame: None,
             retained_hocr_read: None,
+            read_receipt: None,
         };
         let lookup = |context: &ModelContext| {
             cache
@@ -1495,6 +1496,7 @@ mod tests {
             internal_document: None,
             raw_ocr_source_frame: None,
             retained_hocr_read: None,
+            read_receipt: None,
         };
         cache
             .set_cached_result("page", "tesseract", &before.result_key(&config), None, &result)
@@ -1539,6 +1541,7 @@ mod tests {
             internal_document: None,
             raw_ocr_source_frame: None,
             retained_hocr_read: None,
+            read_receipt: None,
         };
         std::fs::write(&osd, b"revision two").unwrap();
         let published = before
