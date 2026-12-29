@@ -120,3 +120,43 @@ fn a_replayed_form_keeps_stretched_glyphs_in_one_run() {
     document.clear_completed_span_caches();
     assert_eq!(runs(&document), "4821");
 }
+
+#[test]
+fn a_replayed_form_rebases_stretch_after_a_caller_span() {
+    use super::super::ObjectRef;
+
+    const MEDIA_BOX: &str = "[0 0 600 800]";
+    let bytes = super::common::build_pages_pdf(
+        &[
+            (MEDIA_BOX, "/Form Do"),
+            (MEDIA_BOX, "BT /F1 10 Tf 72 650 Td (Legend) Tj ET\n/Form Do"),
+        ],
+        &[("Form", MEDIA_BOX, "BT /F2 10 Tf 4 0 0 1 72 500 Tm (4821) Tj ET")],
+        "",
+        "",
+    );
+    let document = PdfDocument::from_bytes(bytes).expect("open the shared form document");
+    let key = (
+        ObjectRef::new(6, 0),
+        crate::extractors::TextExtractor::quantize_ctm(crate::content::Matrix::identity()),
+        Some(480_000f32.to_bits()),
+    );
+    let cached_span_allocation = || {
+        let mut cache = document.xobject_spans_cache.lock().unwrap();
+        let cached = cache.get(&key).expect("cached shared form");
+        cached.spans.as_ref().expect("cached form spans").as_ptr()
+    };
+
+    let first = document.extract_spans(0).expect("read the first page");
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].text, "4821");
+    let cached = cached_span_allocation();
+
+    let second = document.extract_spans(1).expect("read the next page");
+    assert_eq!(second.len(), 2);
+    assert_eq!(second[0].text, "Legend");
+    assert_eq!(second[1].text, "4821");
+    assert_eq!(second[1].bbox, first[0].bbox);
+    assert!(second[1].sequence > first[0].sequence);
+    assert_eq!(cached_span_allocation(), cached, "the second page must replay the Form");
+}
