@@ -64,6 +64,7 @@ struct NativeWordInk {
     placed: LineBox,
     weight: usize,
     visible: bool,
+    kept_white: bool,
     line_index: usize,
 }
 
@@ -96,42 +97,58 @@ impl WordInkRasters {
     }
 }
 
+#[derive(Clone, Copy)]
+enum InkProof {
+    Weighted,
+    Margin { keep_white: bool },
+}
+
 /// The painted native words of a page with their glyph ink and final-render visibility. ~keep
 fn native_word_ink(
     pdf: &PdfDocument,
     page_index: usize,
     max_working_bytes: usize,
-    margin_proof: bool,
+    proof: InkProof,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<Vec<NativeWordInk>> {
     if super::VisibleRasterProof::paints_no_text(pdf, page_index) {
         return None;
     }
+    let margin_proof = matches!(proof, InkProof::Margin { .. });
+    let keep_white = matches!(proof, InkProof::Margin { keep_white: true });
     let media = upright_media_box(pdf, page_index)?;
     let painted = pdf.extract_painting_spans(page_index).ok()?;
-    let painted: Vec<xberg_native_pdf::geometry::Rect> = painted
+    let painted: Vec<_> = painted
         .iter()
         .filter(|span| !span.text.trim().is_empty() && (margin_proof || !span.color.is_white()))
-        .map(|span| span.bbox)
+        .map(|span| (span.bbox, keep_white && span.color.is_white()))
         .collect();
     if painted.is_empty() {
         return None;
     }
     let lines = pdf.extract_text_lines(page_index).ok()?;
-    let center_in = |rect: &xberg_native_pdf::geometry::Rect| {
+    let paint = |rect: &xberg_native_pdf::geometry::Rect| {
         let (cx, cy) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
-        painted
-            .iter()
-            .any(|span| span.x <= cx && cx <= span.x + span.width && span.y <= cy && cy <= span.y + span.height)
+        let mut matches = painted.iter().filter(|(span, _)| {
+            span.x <= cx && cx <= span.x + span.width && span.y <= cy && cy <= span.y + span.height
+        });
+        let matched = matches.next()?;
+        // Alternate ink elsewhere inside an overlapping word box does not prove this word.
+        Some(
+            matched.1
+                && matches.next().is_none()
+                && !painted
+                    .iter()
+                    .any(|span| !std::ptr::eq(span, matched) && span.0.intersects(rect)),
+        )
     };
-    let words: Vec<(usize, String, LineBox)> = lines
+    let words: Vec<_> = lines
         .iter()
         .enumerate()
         .flat_map(|(index, line)| line.words.iter().map(move |word| (index, word)))
         .filter(|(_, word)| !word.text.trim().is_empty())
-        .filter(|(_, word)| center_in(&word.bbox))
-        .map(|(index, word)| (index, word.text.clone(), native_box(word.bbox)))
-        .filter(|(_, text, _)| {
+        .filter_map(|(index, word)| Some((index, word.text.as_str(), native_box(word.bbox), paint(&word.bbox)?)))
+        .filter(|(_, text, _, _)| {
             margin_proof
                 || text.chars().any(char::is_alphanumeric)
                 || text.contains(super::super::unmapped_glyphs::is_lost_glyph)
@@ -176,29 +193,59 @@ fn native_word_ink(
     let scale = INK_PROOF_DPI as f32 / 72.0;
     let (width, height) = rasters.dimensions();
     if margin_proof
-        && words.iter().any(|(_, _, placed)| {
+        && words.iter().any(|(_, _, placed, _)| {
             let (columns, rows) = pixel_window(width, height, placed, media, scale);
             columns.is_empty() || rows.is_empty()
         })
     {
         return None;
     }
-    Some(
-        words
-            .into_iter()
-            .map(|(line_index, text, placed)| {
-                let weight = text.chars().filter(|c| c.is_alphanumeric()).count()
-                    + text.matches(super::super::unmapped_glyphs::is_lost_glyph).count();
-                let visible = rasters.visible(&placed, media, scale);
-                NativeWordInk {
-                    placed,
-                    weight,
-                    visible,
-                    line_index,
-                }
-            })
-            .collect(),
-    )
+    let mut needs_alternate = false;
+    let mut words: Vec<_> = words
+        .into_iter()
+        .map(|(line_index, text, placed, white)| {
+            let weight = text.chars().filter(|c| c.is_alphanumeric()).count()
+                + text.matches(super::super::unmapped_glyphs::is_lost_glyph).count();
+            let visible = rasters.visible(&placed, media, scale);
+            let white_candidate = white && !visible;
+            needs_alternate |= white_candidate;
+            NativeWordInk {
+                placed,
+                weight,
+                visible,
+                kept_white: white_candidate,
+                line_index,
+            }
+        })
+        .collect();
+    // The alternate pair gets the same workspace cap after dropping the ordinary masks.
+    drop(rasters);
+    if needs_alternate {
+        use xberg_native_pdf::rendering::render_margin_text_ink_rasters_on_background;
+        let alternate = render_margin_text_ink_rasters_on_background(
+            pdf,
+            page_index,
+            INK_PROOF_DPI,
+            max_working_bytes,
+            Some([0.0, 0.0, 0.0, 1.0]),
+            cancelled,
+        )
+        .ok()
+        .flatten()
+        .map(WordInkRasters::Margin);
+        if cancelled() {
+            return None;
+        }
+        let alternate = alternate.filter(|alternate| alternate.dimensions() == (width, height));
+        for word in &mut words {
+            word.kept_white = word.kept_white
+                && alternate
+                    .as_ref()
+                    .is_some_and(|alternate| alternate.visible(&word.placed, media, scale));
+            word.visible |= word.kept_white;
+        }
+    }
+    Some(words)
 }
 
 /// Whether most of the page's visible-style native text is hidden by later paint: the page has
@@ -213,7 +260,7 @@ pub(in crate::extractors::pdf) fn native_page_layer_covered(
     max_working_bytes: usize,
     cancelled: &dyn Fn() -> bool,
 ) -> bool {
-    let Some(words) = native_word_ink(pdf, page_index, max_working_bytes, false, cancelled) else {
+    let Some(words) = native_word_ink(pdf, page_index, max_working_bytes, InkProof::Weighted, cancelled) else {
         return false;
     };
     let (hidden, visible) = words.iter().fold((0usize, 0usize), |(hidden, visible), word| {
@@ -231,11 +278,18 @@ pub(in crate::extractors::pdf) fn native_margin_layer_covered(
     pdf: &PdfDocument,
     page_index: usize,
     max_working_bytes: usize,
+    keep_white: bool,
     cancelled: &dyn Fn() -> bool,
 ) -> bool {
     // White glyphs can be visible on a dark margin.
-    native_word_ink(pdf, page_index, max_working_bytes, true, cancelled)
-        .is_some_and(|words| !words.is_empty() && words.iter().all(|word| !word.visible))
+    native_word_ink(
+        pdf,
+        page_index,
+        max_working_bytes,
+        InkProof::Margin { keep_white },
+        cancelled,
+    )
+    .is_some_and(|words| !words.is_empty() && words.iter().all(|word| !word.visible))
 }
 
 /// Classify complete native rows only when every word has a painting span and all words in
@@ -244,9 +298,16 @@ pub(in crate::extractors::pdf) fn native_margin_row_visibility(
     pdf: &PdfDocument,
     page_index: usize,
     max_working_bytes: usize,
+    keep_white: bool,
     cancelled: &dyn Fn() -> bool,
-) -> Option<Vec<(String, bool)>> {
-    let words = native_word_ink(pdf, page_index, max_working_bytes, true, cancelled)?;
+) -> Option<(Vec<(String, bool)>, bool)> {
+    let words = native_word_ink(
+        pdf,
+        page_index,
+        max_working_bytes,
+        InkProof::Margin { keep_white },
+        cancelled,
+    )?;
     let lines = pdf.extract_text_lines(page_index).ok()?;
     let mut rows = Vec::new();
     for (index, line) in lines.iter().enumerate() {
@@ -268,7 +329,7 @@ pub(in crate::extractors::pdf) fn native_margin_row_visibility(
         }
         rows.push((line.text.clone(), visible));
     }
-    (!rows.is_empty()).then_some(rows)
+    (!rows.is_empty()).then(|| (rows, words.iter().any(|word| word.kept_white)))
 }
 
 /// Whether most painted native words whose centre lies in each region are hidden by later paint. ~keep
@@ -279,7 +340,7 @@ pub(in crate::extractors::pdf) fn native_regions_covered(
     cancelled: &dyn Fn() -> bool,
     regions: &[xberg_native_pdf::geometry::Rect],
 ) -> Vec<bool> {
-    let Some(words) = native_word_ink(pdf, page_index, max_working_bytes, false, cancelled) else {
+    let Some(words) = native_word_ink(pdf, page_index, max_working_bytes, InkProof::Weighted, cancelled) else {
         return vec![false; regions.len()];
     };
     regions
