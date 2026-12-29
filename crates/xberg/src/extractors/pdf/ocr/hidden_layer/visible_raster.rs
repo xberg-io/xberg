@@ -116,14 +116,16 @@ impl VisibleRasterProof {
         if !others_in_margin {
             return None;
         }
-        // Text beside the picture covers none of its ink, whatever rows it shares with it. ~keep
         let mut boxes = painted_boxes(doc.extract_painting_spans(index))?;
-        boxes.retain(|b| b.intersects(&paint));
-        // Painted text under an opaque full-page picture is not visible over its ink: the picture
-        // hides it and OCR reads the visible picture. Only text painted after the picture must
-        // stay disjoint from the picture's prose bands. ~keep
         if covering_text && crate::pdf::scan_detect::text_under_full_page_picture(doc, index) {
+            // Paint order does not cover a visible span outside the image's bounds.
+            if !boxes.iter().all(|bbox| span_is_under_picture(bbox, &frame, &paint)) {
+                return None;
+            }
             boxes.clear();
+        } else {
+            // Text beside the picture covers none of its ink.
+            boxes.retain(|bbox| bbox.intersects(&paint));
         }
         let samples = if icc {
             super::decode_exact_flate(&source.data, pixels)?
@@ -259,6 +261,12 @@ fn valid_gray_curve(data: &[u8]) -> Option<bool> {
 
 fn icc_u32(bytes: &[u8]) -> Option<usize> {
     usize::try_from(u32::from_be_bytes(bytes.try_into().ok()?)).ok()
+}
+
+/// Only the part of a span on the visible page can remain beside the picture.
+fn span_is_under_picture(span: &Rect, frame: &Rect, picture: &Rect) -> bool {
+    span.intersection(frame)
+        .is_none_or(|visible| picture.contains_rect(&visible))
 }
 
 /// The boxes of the text that paints, which is the text a reader sees over the picture. Text in render
@@ -815,6 +823,27 @@ mod tests {
     }
 
     #[test]
+    fn picture_containment_uses_only_the_visible_part_of_a_span() {
+        let frame = Rect::new(0.0, 0.0, 612.0, 792.0);
+        let picture = Rect::new(0.0, 400.0, 612.0, 392.0);
+        assert!(span_is_under_picture(
+            &Rect::new(72.0, 790.0, 30.0, 12.0),
+            &frame,
+            &picture
+        ));
+        assert!(!span_is_under_picture(
+            &Rect::new(72.0, 395.0, 30.0, 12.0),
+            &frame,
+            &picture
+        ));
+        assert!(span_is_under_picture(
+            &Rect::new(72.0, 800.0, 30.0, 12.0),
+            &frame,
+            &picture
+        ));
+    }
+
+    #[test]
     fn spans_that_cannot_be_read_give_no_boxes_and_a_page_without_spans_gives_an_empty_list() {
         assert!(painted_boxes(Err::<Vec<TextSpan>, ()>(())).is_none());
         assert_eq!(painted_boxes(Ok::<_, ()>(Vec::new())), Some(Vec::new()));
@@ -1137,6 +1166,21 @@ mod tests {
             covering_proof(&doc),
             "a prose picture after text hides the text under it"
         );
+    }
+
+    #[test]
+    fn a_large_covering_picture_leaves_the_header_above_it_visible() {
+        let doc = prose_after(
+            |content| {
+                let draw = "q 612 0 0 792 0 0 cm /Panel Do Q";
+                let rest = content.replacen(draw, "", 1);
+                assert_ne!(rest, content);
+                format!("{rest}\nBT /F1 12 Tf 72 750 Td (Visible header) Tj ET\nq 612 0 0 650 0 0 cm /Panel Do Q")
+            },
+            None,
+        );
+        assert!(crate::pdf::scan_detect::text_under_full_page_picture(&doc, 0));
+        assert!(!covering_proof(&doc));
     }
 
     #[test]

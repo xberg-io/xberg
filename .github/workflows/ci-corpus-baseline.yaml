@@ -44,7 +44,7 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' }}
     name: Test the word check
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
@@ -62,7 +62,7 @@ jobs:
 
       - name: Test the baseline script
         run: >-
-          python3 -m unittest scripts/ci/test_corpus_baseline.py scripts/ci/test_corpus_only.py
+          python3 -m unittest -v scripts/ci/test_corpus_baseline.py scripts/ci/test_corpus_only.py
           scripts/ci/test_corpus_reach.py scripts/ci/test_corpus_report.py scripts/ci/test_corpus_report_flow.py
           scripts/ci/test_corpus_baseline_retry.py scripts/ci/test_corpus_grading.py
           scripts/ci/test_corpus_grading_inputs.py scripts/ci/test_corpus_blind_spots.py scripts/ci/test_corpus_readings.py

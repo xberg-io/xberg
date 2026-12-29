@@ -3,7 +3,7 @@ use super::*;
 /// OCR places no glyph geometry, so a ligature emitted as its own word is rejoined.
 ///
 /// Neutralisation that must break this test: ignore `ocr_text` in `fused_text_repairs`.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn ocr_segments_rejoin_a_ligature_emitted_as_its_own_word() {
     let mut paragraph = para_with_font_size(12.0);

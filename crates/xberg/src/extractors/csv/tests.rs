@@ -222,6 +222,31 @@ fn detect_delimiter_keeps_comma_for_title_above_a_list_with_spaced_separators() 
 }
 
 #[test]
+fn detect_delimiter_ignores_a_quoted_title_separator_for_prose_detection() {
+    let text = "\"Authors;2026\"\nLee K; Wu P\nWu P; Lee K\n";
+    assert_eq!(detect_delimiter(text), ',');
+}
+
+#[test]
+fn detect_delimiter_keeps_comma_for_short_records_under_a_wider_header() {
+    let text = "Export\nname,genres,rating\nAlice,Drama|Comedy\nBob,Action|Drama\n";
+    assert_eq!(detect_delimiter(text), ',');
+}
+
+#[test]
+fn detect_delimiter_respects_quoted_field_boundaries_below_a_title() {
+    let text = "Export\n\"id\",\"a;b;c\"\n\"1\",\"d;e;f\"\n\"2\",\"g;h;i\"\n";
+    assert_eq!(detect_delimiter(text), ',');
+    assert_eq!(parse_csv(text, detect_delimiter(text))[2], ["1", "d;e;f"]);
+}
+
+#[test]
+fn detect_delimiter_keeps_literal_quotes_in_unquoted_fields_below_a_title() {
+    let text = "Export\nid;note\n1;Called \"A\"\n2;Called \"B\"\n";
+    assert_eq!(detect_delimiter(text), ';');
+}
+
+#[test]
 fn detect_delimiter_keeps_comma_when_scattered_lines_hold_a_semicolon() {
     assert_eq!(detect_delimiter("Name\nTotal ; Total\nGas\nOslo ; Ann\n"), ',');
 }
@@ -636,7 +661,7 @@ fn should_accept_the_exact_rectangular_csv_budget_gh2296() {
 #[test]
 fn should_stop_csv_parsing_at_the_first_rejected_row_gh2296() {
     let mut visited = Vec::new();
-    let error = parse_csv_rows("a\nb\nc\n", ',', |rows| {
+    let error = parse_csv_rows("a\nb\nc\n", ',', |rows, _| {
         visited.push(rows.last_row_cells().next().unwrap().to_string());
         if rows.row_count() == 2 {
             return Err(crate::XbergError::validation("stop before the third row".to_string()));
@@ -724,7 +749,7 @@ async fn quoted_csv_output_is_pinned() {
     assert_eq!(crate::rendering::render_plain(&result), PINNED_QUOTED_PLAIN);
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[tokio::test]
 async fn csv_from_a_path_matches_the_in_memory_extraction() {
     let directory = tempfile::tempdir().unwrap();
@@ -809,7 +834,7 @@ fn test_non_utf8_bom_is_stripped_once() {
     assert!(!decoded.starts_with('\u{FEFF}'), "{decoded:?}");
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[tokio::test]
 async fn test_extract_shared_matches_extract_content() {
     let mut csv = String::from("id,name\n");

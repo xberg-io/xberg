@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde::{Deserialize, Deserializer};
 
 /// The duration to enforce for a configured limit, or `None` when the limit is `0`.
-#[cfg_attr(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))), allow(dead_code))]
+#[cfg_attr(not(async_native), allow(dead_code))]
 pub(crate) fn timeout_from_secs(secs: u64) -> Option<Duration> {
     (secs > 0).then(|| Duration::from_secs(secs))
 }

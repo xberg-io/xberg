@@ -424,7 +424,7 @@ fn regions_are_placed_in_the_user_space_of_the_media_box() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[tokio::test]
 #[serial_test::serial]
 async fn a_formula_element_of_an_ocr_read_keeps_the_frame_of_its_page_image() {

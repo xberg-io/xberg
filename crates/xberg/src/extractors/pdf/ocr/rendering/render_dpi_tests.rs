@@ -298,7 +298,7 @@ fn assert_failed_ocr_render_keeps_only_prior_warning(
     assert_eq!(warnings[0].message, "earlier page warning");
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[test]
 fn failed_ocr_render_does_not_leak_dpi_warning_from_rayon_worker() {
     let worker = rayon::ThreadPoolBuilder::new()

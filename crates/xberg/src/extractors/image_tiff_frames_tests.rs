@@ -371,7 +371,7 @@ fn a_later_frames_page_hint_is_not_caller_tuning() {
         !ocr.has_tuning_backend_options(),
         "the recorded page number must not look like caller backend tuning"
     );
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     assert!(
         super::super::image_photo_title::eligible(&frame_two, ocr, "image/png"),
         "frame two must keep the stock photo-title profile"

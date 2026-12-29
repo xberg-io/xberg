@@ -103,22 +103,22 @@ fn push_truncation_warning(
 mod cancellation {
     /// Carries the request's OCR cancellation context onto the blocking thread, so a decode loop
     /// can observe a cancelled or timed-out extraction. Without the `ocr` feature nothing sets one.
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     pub(crate) fn inherit_ocr_context<T>(operation: impl FnOnce() -> T) -> impl FnOnce() -> T {
         crate::core::extractor::cacheability::blocking(operation)
     }
 
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     pub(crate) fn inherit_ocr_context<T>(operation: impl FnOnce() -> T) -> impl FnOnce() -> T {
         operation
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     pub(crate) fn ocr_stop_requested() -> bool {
         crate::core::extractor::cacheability::ocr_stop_requested()
     }
 
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     pub(crate) fn ocr_stop_requested() -> bool {
         false
     }

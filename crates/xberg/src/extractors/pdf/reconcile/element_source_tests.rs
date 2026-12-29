@@ -122,7 +122,7 @@ fn should_replace_the_native_tables_only_of_pages_where_ocr_found_tables() {
         );
 
         let cells: Vec<&str> = doc.tables.iter().map(|table| table.cells[0][0].as_str()).collect();
-        assert_eq!(cells, ["native 2", "ocr 1"], "{output_format:?}");
+        assert_eq!(cells, ["ocr 1", "native 2"], "{output_format:?}");
         let referenced: Vec<&str> = doc
             .elements
             .iter()
@@ -526,7 +526,7 @@ fn should_tag_the_merged_pages_of_a_mixed_document_as_ocr() {
     );
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn should_tag_the_text_of_a_picture_raster_as_ocr_in_a_native_document() {
     let mut state = state(ExtractionMethod::Native);

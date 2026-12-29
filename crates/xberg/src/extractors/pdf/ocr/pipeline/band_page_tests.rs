@@ -126,7 +126,7 @@ async fn selected_page_with(
         native,
         &boundaries,
         MixedOcrPageSelection {
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
             ocr: &[1],
             single_block: &[],
@@ -136,7 +136,7 @@ async fn selected_page_with(
             refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: None,
             raster_dpis: None,
         },
@@ -151,7 +151,7 @@ async fn selected_page_with(
     run.pages.text
 }
 
-async fn whole_document_page(band_kept: &[u32]) -> String {
+async fn whole_document_page(band_kept: &[u32], visible_margins: Vec<u32>) -> String {
     let plugins = PluginSet::with_ocr_backends([Arc::new(BandBackend(TWIN))]);
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
@@ -162,7 +162,7 @@ async fn whole_document_page(band_kept: &[u32]) -> String {
         "",
         &boundaries,
         MixedOcrPageSelection {
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
             ocr: &[1],
             single_block: &[],
@@ -170,9 +170,12 @@ async fn whole_document_page(band_kept: &[u32]) -> String {
             native_script: &[],
             band_kept,
             refused_layer: &[],
-            native_layers: Some(Arc::new(ahash::AHashMap::from([(1, HEADER.to_owned())]))),
+            native_layers: Some(NativeLayerSelection {
+                text: Arc::new(ahash::AHashMap::from([(1, HEADER.to_owned())])),
+                visible_margins,
+            }),
             hidden_layer_backend: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: None,
             raster_dpis: None,
         },
@@ -204,15 +207,17 @@ async fn a_page_that_is_not_listed_is_replaced_by_the_ocr_read_on_the_selected_p
 
 #[tokio::test]
 async fn a_listed_page_keeps_its_native_band_line_once_on_the_whole_document_route() {
-    let text = whole_document_page(&[1]).await;
-    assert!(text.contains(HEADER), "the native band line is kept: {text:?}");
-    assert_eq!(words_of(&text, "quarterly"), 1, "the OCR twin left: {text:?}");
-    assert!(text.contains("committee met"), "{text:?}");
+    for visible_margins in [vec![], vec![1]] {
+        let text = whole_document_page(&[1], visible_margins).await;
+        assert!(text.contains(HEADER), "the native band line is kept: {text:?}");
+        assert_eq!(words_of(&text, "quarterly"), 1, "the OCR twin left: {text:?}");
+        assert!(text.contains("committee met"), "{text:?}");
+    }
 }
 
 #[tokio::test]
 async fn a_page_that_is_not_listed_is_replaced_by_the_ocr_read_on_the_whole_document_route() {
-    let text = whole_document_page(&[]).await;
+    let text = whole_document_page(&[], Vec::new()).await;
     assert!(!text.contains(HEADER), "{text:?}");
 }
 
