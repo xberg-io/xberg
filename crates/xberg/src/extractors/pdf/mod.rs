@@ -61,6 +61,7 @@ pub(crate) use crate::pdf::reading_order;
 mod reconcile;
 #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
 mod region_vlm;
+#[cfg(feature = "layout-detection")]
 pub(crate) use crate::pdf::rotation;
 mod unmapped_glyphs;
 
