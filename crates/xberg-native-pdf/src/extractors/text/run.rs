@@ -9,6 +9,49 @@ use super::operators::{Walked, walk_operator};
 use super::*;
 use crate::content::walk::ContentWalk;
 
+// Only operators with no text, marked-content emission or XObject invocation
+// qualify. In particular a fill followed by text must keep the original dedup
+// behavior, or a later fill would erase the first text without redrawing it.
+fn is_form_paint_operator(op: &Operator) -> bool {
+    matches!(
+        op,
+        Operator::SaveState
+            | Operator::RestoreState
+            | Operator::Cm { .. }
+            | Operator::SetFillRgb { .. }
+            | Operator::SetStrokeRgb { .. }
+            | Operator::SetFillGray { .. }
+            | Operator::SetStrokeGray { .. }
+            | Operator::SetFillCmyk { .. }
+            | Operator::SetStrokeCmyk { .. }
+            | Operator::MoveTo { .. }
+            | Operator::LineTo { .. }
+            | Operator::CurveTo { .. }
+            | Operator::CurveToV { .. }
+            | Operator::CurveToY { .. }
+            | Operator::ClosePath
+            | Operator::Rectangle { .. }
+            | Operator::Stroke
+            | Operator::CloseStroke
+            | Operator::Fill
+            | Operator::FillEvenOdd
+            | Operator::CloseFillStroke
+            | Operator::FillStroke
+            | Operator::FillStrokeEvenOdd
+            | Operator::CloseFillStrokeEvenOdd
+            | Operator::EndPath
+            | Operator::ClipNonZero
+            | Operator::ClipEvenOdd
+            | Operator::SetLineWidth { .. }
+            | Operator::SetDash { .. }
+            | Operator::SetLineCap { .. }
+            | Operator::SetLineJoin { .. }
+            | Operator::SetMiterLimit { .. }
+            | Operator::SetExtGState { .. }
+            | Operator::InlineImage { .. }
+    )
+}
+
 impl<'doc> TextExtractor<'doc> {
     /// Extract text from a content stream.
     ///
@@ -297,6 +340,14 @@ impl<'doc> TextExtractor<'doc> {
     /// a 90°-rotated chart axis: char mode returned 2322 glyphs, all at
     /// rotation 0, where span mode saw 2590 glyphs, 122 at 90°.
     pub(super) fn run_content_stream(&mut self, content_stream: &[u8]) -> Result<()> {
+        self.walk_content_stream(content_stream, false).map(|_| ())
+    }
+
+    pub(super) fn walk_form_content_stream(&mut self, content_stream: &[u8]) -> Result<bool> {
+        self.walk_content_stream(content_stream, self.placed_paint.track)
+    }
+
+    fn walk_content_stream(&mut self, content_stream: &[u8], classify_paint: bool) -> Result<bool> {
         let interrupt = self.interrupt();
         check_interrupt_at(interrupt, 0)?;
         let mut executed = 0_usize;
@@ -314,20 +365,25 @@ impl<'doc> TextExtractor<'doc> {
                 executed += 1;
                 check_interrupt_at(interrupt, executed)?;
                 walk_operator(&mut walk, op, None)
-            })
+            })?;
+            Ok(false)
         } else {
             // Ink filtering needs the color operators (cs, rg, g, k) and layer
             // filtering needs BDC/EMC. The text-only parser does not guarantee
             // either — its >256KB prescan route parses only text regions — so
             // use the full parser. ~keep
-            let operators = parse_operators(content_stream, self.max_operators(), interrupt)?;
+            let max_operators = self.max_operators();
+            let operators = parse_operators(content_stream, max_operators, interrupt)?;
+            let mut paint_only =
+                classify_paint && !operators.is_empty() && operators.len() < crate::limits::operator_cap(max_operators);
             let mut walk = ContentWalk::new(Walked(self));
             for op in operators {
                 executed += 1;
                 check_interrupt_at(interrupt, executed)?;
+                paint_only = paint_only && is_form_paint_operator(&op);
                 walk_operator(&mut walk, op, None)?;
             }
-            Ok(())
+            Ok(paint_only)
         }
     }
 

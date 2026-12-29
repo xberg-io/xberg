@@ -179,6 +179,47 @@ fn placed_text_under_a_picture_that_is_drawn_twice_is_not_added() {
     }
 }
 
+const FORM_FILL: &str = "1 g 0 80 500 40 re f\n";
+
+#[test]
+fn repeated_form_fill_uses_the_current_paint_order_and_opacity() {
+    let resources = "/ExtGState << /Half << /ca 0.5 >> >>";
+    for (after_label, expected) in [("", 1), ("/Fm Do\n", 0), ("q /Half gs /Fm Do Q\n", 1)] {
+        let stream = format!("/Fm Do\n{}{after_label}", placed(&target_at(100)));
+        let pdf = build_pages_pdf(
+            &[("[0 0 600 800]", &stream)],
+            &[("Fm", "[0 0 600 800]", FORM_FILL)],
+            "",
+            resources,
+        );
+        assert_count(&text_of(pdf), HIDDEN, expected);
+    }
+}
+
+#[test]
+fn repeated_form_with_text_keeps_its_label_once() {
+    let form = format!("{FORM_FILL}0 g\n{}", target_at(100));
+    let stream = placed("/Fm Do\n/Fm Do\n");
+    let pdf = build_forms_pdf(&stream, &[("Fm", "[0 0 600 800]", &form)]);
+    assert_count(&text_of(pdf), HIDDEN, 1);
+}
+
+#[test]
+fn repeated_form_fill_is_charged_as_another_walk() {
+    let stream = format!("/Fm Do\n{}/Fm Do\n", placed(&target_at(100)));
+    let pdf = build_forms_pdf(&stream, &[("Fm", "[0 0 600 800]", FORM_FILL)]);
+    for (limit, expected) in [(4096, 1), (8192, 0)] {
+        let limits = ResourceLimits::default().with_max_form_content_bytes(limit);
+        let doc = PdfDocument::from_bytes_with_limits(pdf.clone(), limits).unwrap();
+        doc.placed_text_by_visibility.store(true, Ordering::Relaxed);
+        assert_count(&doc.extract_text(0).unwrap(), HIDDEN, expected);
+        assert_eq!(
+            doc.structured_warnings().iter().any(|warning| warning.message.contains("Form XObject content limit")),
+            limit == 4096,
+        );
+    }
+}
+
 /// A paint whose box does not hold a glyph centre leaves the glyph, and so does a paint before it.
 #[test]
 fn placed_text_that_no_later_paint_reaches_is_added() {
