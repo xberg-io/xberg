@@ -2,7 +2,7 @@
 
 use super::indexed::IndexedSource;
 use super::ordered::{BoxPx, SourceColumn, right_column};
-use super::{Attempt, MAX_TILE_SIDE, STRIP_OCR, wait_for_cancel};
+use super::{Attempt, MAX_TILE_SIDE, STRIP_OCR, StripReader, wait_for_cancel};
 use crate::core::config::{ExtractionConfig, OcrConfig};
 use crate::ocr_receipt::OcrReadReceipt;
 use crate::plugins::OcrBackend;
@@ -387,6 +387,7 @@ async fn read_tiles(
     cancel: impl Fn() -> bool,
 ) -> Option<crate::Result<(Range<u32>, Vec<String>)>> {
     let mut config = tile_config(plugins, config, source.dpi);
+    let reader = StripReader::new(backend, plugins);
     let mut reads = Vec::new();
     let mut text_bytes = 0usize;
     for (rows, column) in source_tiles(proof, source, attempts, &cancel)? {
@@ -398,12 +399,13 @@ async fn read_tiles(
         if !config.admit_optional_read() {
             return None;
         }
-        let result = match backend.process_image_owned(bytes::Bytes::from(png), &config).await {
-            Ok(result) => result,
+        let read = match reader.read(png, &config).await {
+            Ok(read) => read,
             Err(error) => return Some(Err(error)),
         };
+        let result = read.document;
         let frame = (source.width, rows.end - rows.start);
-        if !accepted_raw_read(&result) || processed_frame(&result)? != frame || !result.tables.is_empty() {
+        if !accepted_raw_read(&result) || read.processed_size != Some(frame) || !result.tables.is_empty() {
             return None;
         }
         let elements = Some(result.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;

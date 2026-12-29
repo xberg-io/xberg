@@ -1845,7 +1845,7 @@ fn should_hold_a_per_input_override_to_the_configured_redaction() {
 }
 
 #[test]
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn should_hold_a_vlm_ocr_stage_to_the_operators_page_and_image_selection() {
     let operator: super::super::ExtractionConfig = serde_json::from_value(serde_json::json!({
         "ocr": {"backend": "vlm", "vlm_config": {"model": "openai/gpt-4o-mini"}},
@@ -1887,7 +1887,7 @@ fn should_hold_a_vlm_ocr_stage_to_the_operators_page_and_image_selection() {
 }
 
 #[test]
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn should_hold_a_vlm_ocr_stage_to_the_operators_images_per_page_and_quality_gate() {
     let vlm = serde_json::json!({"backend": "vlm", "vlm_config": {"model": "openai/gpt-4o-mini"}});
     let scanned = serde_json::json!({"mode": "scanned_pages", "min_confidence": 0.5});

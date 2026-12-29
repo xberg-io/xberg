@@ -9,6 +9,7 @@
 //! - Image metadata extraction
 //! - Whitespace normalization
 
+mod embedded;
 mod encoding;
 mod formatting;
 mod images;
@@ -18,11 +19,13 @@ mod tables;
 
 pub use formatting::normalize_whitespace;
 pub(crate) use metadata::extract_rtf_metadata;
+pub(crate) use parser::AnnotationIndex;
 #[cfg(test)]
 pub(crate) use parser::RANGE_VISITS;
 #[cfg(test)]
+pub(crate) use parser::extract_document_parts_from_rtf;
+#[cfg(test)]
 pub(crate) use parser::extract_text_from_rtf;
-pub(crate) use parser::{AnnotationIndex, extract_document_parts_from_rtf};
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
@@ -407,7 +410,12 @@ impl Plugin for RtfExtractor {
     }
 }
 
-fn extract_rtf_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+fn extract_rtf_sync(
+    content: &[u8],
+    mime_type: &str,
+    config: &ExtractionConfig,
+    child_config: &ExtractionConfig,
+) -> Result<(InternalDocument, Vec<embedded::Object>)> {
     tracing::debug!(format = "rtf", size_bytes = content.len(), "extraction starting");
     let mut budget = SecurityBudget::from_config(config);
     budget.account_text(content.len())?;
@@ -418,12 +426,17 @@ fn extract_rtf_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
     let plain = true;
 
     let filter = config.content_filter.as_ref();
-    let parts = extract_document_parts_from_rtf(
+    let (parts, observer) = parser::extract_document_parts_with_objects(
         &rtf_content,
         plain,
         filter.is_none_or(|filter| filter.include_hidden_text),
         filter.is_none_or(|filter| filter.include_comments),
+        embedded::Observer::new(config, child_config),
     );
+    let (objects, warnings) = observer
+        .map(embedded::Observer::finish)
+        .transpose()?
+        .unwrap_or_default();
     let mut metadata_map = extract_rtf_metadata(&rtf_content, &parts.0);
 
     let title = metadata_map
@@ -453,6 +466,7 @@ fn extract_rtf_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
 
     let limits = config.security_limits.clone().unwrap_or_default();
     let mut doc = RtfExtractor::build_internal_document_from_parts(parts, &limits);
+    doc.processing_warnings.extend(warnings);
 
     // `from_utf8_lossy` above already replaced every undecodable byte with U+FFFD.
     // RTF producers routinely emit raw 8-bit bytes instead of `\'hh` escapes, so this
@@ -491,7 +505,29 @@ fn extract_rtf_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
         format = "rtf",
         "extraction complete"
     );
-    Ok(doc)
+    Ok((doc, objects))
+}
+
+async fn extract_rtf(
+    content: &[u8],
+    shared: Option<Bytes>,
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Result<InternalDocument> {
+    let child_config = config.child_for_container();
+    let (doc, objects) = crate::core::runtime::offload_cpu(
+        content.len(),
+        || {
+            let bytes = crate::core::io::owned_or_copy(shared, content);
+            let mime_type = mime_type.to_owned();
+            let config = config.clone();
+            let child_config = child_config.clone();
+            move || extract_rtf_sync(&bytes, &mime_type, &config, &child_config)
+        },
+        || extract_rtf_sync(content, mime_type, config, &child_config),
+    )
+    .await?;
+    embedded::finish(doc, objects, &child_config).await
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -510,7 +546,7 @@ impl InternalDocumentExtractor for RtfExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_rtf_sync).await
+        extract_rtf(content, None, mime_type, config).await
     }
 
     async fn extract_shared(
@@ -519,7 +555,7 @@ impl InternalDocumentExtractor for RtfExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        crate::core::io::extract_shared_offloaded(content, mime_type, config, extract_rtf_sync).await
+        extract_rtf(&content, Some(content.clone()), mime_type, config).await
     }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -529,7 +565,20 @@ impl InternalDocumentExtractor for RtfExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        crate::core::io::extract_path_blocking(path, mime_type, config, extract_rtf_sync).await
+        let child_config = config.child_for_container();
+        let parse_child_config = child_config.clone();
+        let config = config.clone();
+        let mime_type = mime_type.to_owned();
+        let path = path.to_owned();
+        let span = tracing::Span::current();
+        let (doc, objects) = tokio::task::spawn_blocking(move || {
+            let _guard = span.entered();
+            let bytes = crate::core::io::open_file_bytes(&path)?;
+            extract_rtf_sync(&bytes, &mime_type, &config, &parse_child_config)
+        })
+        .await
+        .map_err(crate::core::runtime::join_error)??;
+        embedded::finish(doc, objects, &child_config).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {

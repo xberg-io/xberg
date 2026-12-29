@@ -19,6 +19,13 @@ use std::sync::{Mutex, Weak};
 
 pub(crate) use crate::cache::MutexExt;
 
+/// A snapshot of the second reader and the parent state it was built for.
+#[derive(Default)]
+struct ShownReaderState {
+    generation: u64,
+    reader: Option<Arc<PdfDocument>>,
+}
+
 /// Reading order mode for span extraction.
 ///
 /// Controls how text spans are sorted after extraction from a PDF page.
@@ -183,6 +190,14 @@ pub(crate) use crate::cache::BoundedEntryCache;
 
 pub(crate) type ExtractorFonts = HashMap<String, Arc<crate::fonts::FontInfo>>;
 
+/// The resource-independent result of a placed-tag scan of one Form.
+#[derive(Clone)]
+pub(crate) struct PlacedTagSearch {
+    pub(crate) holds_tag: bool,
+    pub(crate) drawn_names: Arc<[Arc<str>]>,
+    pub(crate) decoded_len: usize,
+}
+
 /// Key prefix for a form-local font, so spans of two forms that reuse one
 /// resource name keep their own font after the form scope closes. ~keep
 pub(crate) const FORM_FONT_KEY_PREFIX: &str = "\u{1}form:";
@@ -195,6 +210,11 @@ pub(crate) struct CachedFormSpans {
     pub(crate) spans: Option<Vec<crate::layout::TextSpan>>,
     /// The spans among `spans` that start at the pen of the previous `TJ` array (GH#2664).
     pen_continuations: Vec<crate::extractors::text::SpanKey>,
+    /// Horizontal stretch factors keyed by sequence relative to the Form's first span.
+    stretched: Vec<(usize, f32)>,
+    /// Nonpainting Form spans, relative to the Form's first sequence.
+    nonpainting: Vec<usize>,
+    caller_render_mode: u8,
     /// Sequence and bounds of each white span among `spans` ([`crate::extractors::text`]'s
     /// `paints_invisible_text`), relative to the Form's first sequence, so a hit drops the same
     /// unpainted white text as the walk that stored it.
@@ -219,6 +239,7 @@ impl CachedFormSpans {
         required_depth: u32,
         mut spans: Option<Vec<crate::layout::TextSpan>>,
         sequence: std::ops::Range<usize>,
+        caller_render_mode: u8,
         descendants: FormDescendantPlacements,
         inherited: &ExtractorFonts,
         active: &ExtractorFonts,
@@ -245,6 +266,9 @@ impl CachedFormSpans {
             required_depth,
             spans,
             pen_continuations: Vec::new(),
+            stretched: Vec::new(),
+            nonpainting: Vec::new(),
+            caller_render_mode,
             invisible: Vec::new(),
             sequence_len: sequence.len(),
             descendants,
@@ -280,6 +304,36 @@ impl CachedFormSpans {
                 .iter()
                 .map(|key| key.shift_sequence(0, sequence_start)),
         );
+    }
+
+    pub(crate) fn with_stretched(mut self, spans: impl Iterator<Item = (usize, f32)>, sequence_start: usize) -> Self {
+        self.stretched = spans
+            .map(|(sequence, stretch)| (sequence - sequence_start, stretch))
+            .collect();
+        self
+    }
+
+    pub(crate) fn replay_stretched(&self, destination: &mut HashMap<usize, f32>, sequence_start: usize) {
+        destination.extend(
+            self.stretched
+                .iter()
+                .map(|&(sequence, stretch)| (sequence + sequence_start, stretch)),
+        );
+    }
+
+    pub(crate) fn matches_render_mode(&self, render_mode: u8) -> bool {
+        self.caller_render_mode == render_mode
+    }
+
+    pub(crate) fn with_nonpainting(mut self, sequences: impl Iterator<Item = usize>, sequence_start: usize) -> Self {
+        self.nonpainting = sequences
+            .filter_map(|sequence| sequence.checked_sub(sequence_start))
+            .collect();
+        self
+    }
+
+    pub(crate) fn replay_nonpainting(&self, destination: &mut ahash::AHashSet<usize>, sequence_start: usize) {
+        destination.extend(self.nonpainting.iter().map(|sequence| sequence + sequence_start));
     }
 
     pub(crate) fn with_invisible(
@@ -1059,6 +1113,12 @@ pub struct PdfDocument {
     /// shared graphics-only XObjects (watermarks, logos, chart elements) are
     /// decompressed and scanned at most once across the entire document.
     pub(crate) xobject_text_free_cache: Mutex<HashSet<ObjectRef>>,
+    /// What the search for a `/PlacedPDF` tag found in each XObject that it read, so that a page
+    /// does not read again what an earlier page did. ~keep
+    pub(crate) placed_tag_forms: Mutex<HashMap<ObjectRef, PlacedTagSearch>>,
+    /// The XObjects that the search read, for the test of the line above. ~keep
+    #[cfg(test)]
+    pub(crate) placed_tag_searches: AtomicUsize,
     /// Cache of decompressed Form XObject streams. Bounded at 50MB total.
     /// Avoids repeated FlateDecode decompression of shared Form XObjects.
     pub(crate) xobject_stream_cache: Mutex<HashMap<ObjectRef, std::sync::Arc<Vec<u8>>>>,
@@ -1120,6 +1180,12 @@ pub struct PdfDocument {
     /// White text spans dropped over unpainted page area, by page index: the most any one read of
     /// the page dropped (`PdfDocument::dropped_white_text_spans`).
     dropped_white_text: Mutex<HashMap<usize, usize>>,
+    /// Judge `/PlacedPDF` text by what the page shows, as the reader of the added text does.
+    pub(crate) placed_text_by_visibility: AtomicBool,
+    /// Set by a read that met a `/PlacedPDF` tag.
+    pub(crate) saw_placed_text: AtomicBool,
+    /// The second reader of these bytes, invalidated when its copied state changes.
+    shown_reader_state: Mutex<ShownReaderState>,
     /// Small-text density evidence for a single-page document.
     small_painted_text: std::sync::OnceLock<bool>,
     /// Per-page character cache for the unfiltered (`extract_chars`) result.
@@ -2193,6 +2259,7 @@ mod image_placements;
 mod images;
 mod invisible_text;
 mod key_value_rows;
+mod lost_content;
 mod objects;
 pub(crate) use objects::ResolvedObject;
 mod open;
@@ -2203,6 +2270,7 @@ mod pagination_separators;
 pub(crate) mod painted;
 mod paths;
 mod picture_text;
+mod placed_added;
 mod reading_order;
 mod rect_api;
 mod redaction;

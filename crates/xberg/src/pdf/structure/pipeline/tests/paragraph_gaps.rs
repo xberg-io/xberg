@@ -1571,3 +1571,30 @@ fn compute_paragraph_gap_ys_keeps_a_wrapped_line_at_ordinary_pitch() {
     ];
     assert!(compute_paragraph_gap_ys(&segments).is_empty());
 }
+
+/// A short formula fragment set at two font sizes above a wider paragraph is not a standalone
+/// title line: the mixed sizes keep the gap from splitting it off (#5335).
+#[test]
+fn compute_paragraph_gap_ys_keeps_a_mixed_size_formula_line_before_a_wider_line_together() {
+    let mut formula = seg_at("Q(h)", 432.0, 342.0, 16.0, false);
+    formula.width = 42.0;
+    let mut script = seg_at("1", 474.0, 343.0, 11.0, false);
+    script.width = 6.0;
+    let segments = vec![
+        formula,
+        script,
+        seg_at("factorized uniform density over the signal", 315.0, 325.0, 16.0, false),
+        seg_at(
+            "dimensions and mapping the signal dimensions",
+            315.0,
+            313.0,
+            16.0,
+            false,
+        ),
+    ];
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert!(
+        gaps.is_empty(),
+        "a mixed-size formula line stays with the wider paragraph below: {gaps:?}"
+    );
+}

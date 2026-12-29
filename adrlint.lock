@@ -91,6 +91,11 @@ number = 17
 status = "accepted"
 blake3 = "602c2ff32ee47c9c0e15a65524576b4b09b3c0132acc935dfb3dff8b3e193963"
 
+[adrs."adrs/0018-reuse-verified-onnx-runtime-optimised-graphs-across-cold-starts.md"]
+number = 18
+status = "accepted"
+blake3 = "5c543cdc28495023fea0850084fedddb35cbd9fc9c383a769a8aceccc9d92206"
+
 [adrs."adrs/0019-open-libheif-on-first-heif-decode-in-the-unix-cli-release-builds.md"]
 number = 19
 status = "superseded by ADR-0024"
@@ -205,6 +210,16 @@ blake3 = "fef439ade61f6ee58e98a5e4d0b88d52c42d579e71accf9a059d6b53d1d356b7"
 number = 42
 status = "accepted"
 blake3 = "f87a6cf348b7deb4591bd29276df9e1257f8731879706459d92d625770b7de82"
+
+[adrs."adrs/0043-build-native-tesseract-with-c-exceptions-and-catch-them-at-the-c-abi.md"]
+number = 43
+status = "accepted"
+blake3 = "efbcb6ce2f0fb37cac48782568cfae1cfb0112263666784864d388bcd2ed86ee"
+
+[adrs."adrs/0044-revert-two-tesseract-5-5-6-layout-analysis-commits-in-every-source-build.md"]
+number = 44
+status = "accepted"
+blake3 = "8820528bd03f515cf78d507c41ac9121f5d44b2ab7dbbcbb40efde95f5cfa4d9"
 
 [adrs."adrs/0045-treat-the-helper-crates-as-implementation-detail-of-xberg.md"]
 number = 45
@@ -555,3 +570,23 @@ blake3 = "8f746ba417423585f0ee48e37ddce7d69c26633d4a9b2208206c4b78e7aa8859"
 number = 132
 status = "accepted"
 blake3 = "d95d3529b3b2882c46d537a325cd456639d7a5eb047057d951a47192ad7e0774"
+
+[adrs."adrs/0133-build-one-onnx-runtime-environment-in-xberg-and-let-sceptre-adopt-it.md"]
+number = 133
+status = "accepted"
+blake3 = "01fd3ebca12b149e175a231e55900c04ea7b8856c80b05192f93da75071721ce"
+
+[adrs."adrs/0134-dispatch-json-and-doctags-through-the-built-in-renderer-registry.md"]
+number = 134
+status = "accepted"
+blake3 = "5ddc8b908f4fdf96d5022c4d90a507f2c950b4eeaf059c420a71f869370fec18"
+
+[adrs."adrs/0135-retain-domain-rectangle-types-and-share-iou-arithmetic-where-appropriate.md"]
+number = 135
+status = "accepted"
+blake3 = "38bbc90b9695d7727cf644af3654d6648d6015ec7fdcd1a2792bc3060dc26474"
+
+[adrs."adrs/0136-use-configured-limits-for-epub-and-iwork-zip-metadata.md"]
+number = 136
+status = "accepted"
+blake3 = "7831cd48febedb6d6350c6ac748d4c67b47e432516437c8d9e42fd4bcf0cb776"

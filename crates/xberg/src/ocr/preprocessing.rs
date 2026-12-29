@@ -3,6 +3,9 @@ use crate::ocr::shaded_rows::normalize_shaded_rows;
 use crate::types::ImagePreprocessingConfig;
 use xberg_tesseract::Pix;
 
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) mod faint_strokes;
+
 pub(crate) const ADAPTIVE_TILE_SIZE: i32 = 32;
 const CONTRAST_GAMMA: f32 = 0.5;
 const CONTRAST_INPUT_MIN: i32 = 40;
@@ -17,6 +20,9 @@ const SAUVOLA_MAX_TILE_DIMENSION: i32 = 512;
 const SAUVOLA_WINDOW_HALF_SIZE: i32 = 15;
 const UNSHARP_FRACTION: f32 = 0.5;
 const UNSHARP_HALF_WIDTH: i32 = 3;
+/// Smaller skews are left unrotated: bilinear or shear resampling costs more glyph detail than
+/// the tiny angle returns. Matches the pure-Rust deskew floor in `crate::image::deskew`. ~keep
+const MIN_DESKEW_DEGREES: f32 = 0.5;
 
 pub(crate) fn should_invert_for_polarity(mean_gray: f64, light_fraction: f64, force_invert: bool) -> bool {
     force_invert
@@ -68,7 +74,7 @@ pub(crate) fn preprocess_pix(pix: Pix, config: &ImagePreprocessingConfig) -> Res
 /// [`preprocess_pix`] of `Pix::from_raw_rgb(rgb, width, height)`. A policy that never re-reads the
 /// colour source starts from [`Pix::gray_from_raw_rgb`], the same gray raster without the 32 bpp
 /// page Pix, so the result is pixel-identical.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 pub(crate) fn preprocess_rgb(
     rgb: &[u8],
     width: u32,
@@ -82,6 +88,43 @@ pub(crate) fn preprocess_rgb(
     }
     let gray = Pix::gray_from_raw_rgb(rgb, width, height).map_err(preprocessing_error("convert to grayscale"))?;
     preprocess_from_gray(gray, None, config, binarization_enabled)
+}
+
+/// Apply optional pale ink before deskew, retaining the ordinary Otsu raster
+/// when the evidence is insufficient or optional work fails. The boolean
+/// records a transient failure so the caller can suppress cache publication.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn preprocess_rgb_with_faint_strokes(
+    rgb: &[u8],
+    width: u32,
+    height: u32,
+    config: &ImagePreprocessingConfig,
+    dpi: u32,
+) -> Result<(Pix, bool), OcrError> {
+    let binarization_enabled = validated_binarization(config)?;
+    let gray = Pix::gray_from_raw_rgb(rgb, width, height).map_err(preprocessing_error("convert to grayscale"))?;
+    let mask = match gray.grayscale_stats(LIGHT_PIXEL_VALUE_THRESHOLD, POLARITY_SAMPLE_STRIDE) {
+        Ok((mean, light_fraction)) if !should_invert_for_polarity(mean, light_fraction, config.invert_colors) => {
+            faint_strokes::mask(&gray, dpi)
+        }
+        Ok(_) => Ok(None),
+        Err(_) => Err(()),
+    };
+    let (mask, mut failed) = match mask {
+        Ok(mask) => (mask, false),
+        Err(()) => (None, true),
+    };
+    let Some(mask) = mask else {
+        return preprocess_from_gray(gray, None, config, binarization_enabled).map(|pix| (pix, failed));
+    };
+    let mut before_deskew = config.clone();
+    before_deskew.deskew = false;
+    let mut binary = preprocess_from_gray(gray, None, &before_deskew, binarization_enabled)?;
+    if binary.add_binary_ink_mask(&mask).is_err() {
+        failed = true;
+    }
+    drop(mask);
+    Ok((deskew_if_enabled(binary, config.deskew), failed))
 }
 
 fn preprocess_from_gray(
@@ -146,7 +189,7 @@ fn preprocess_from_gray(
     Ok(deskew_if_enabled(processed, config.deskew))
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 /// Whether every pixel of packed RGB has equal channels, i.e. the raster carries only gray.
 pub(crate) fn rgb_is_gray(rgb: &[u8]) -> bool {
     rgb.as_chunks::<3>()
@@ -155,7 +198,7 @@ pub(crate) fn rgb_is_gray(rgb: &[u8]) -> bool {
         .all(|pixel| pixel[0] == pixel[1] && pixel[1] == pixel[2])
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 /// Give the three channels of every pixel of packed RGB its luminance, with the weights Leptonica uses.
 pub(crate) fn rgb_to_gray_in_place(rgb: &mut [u8]) {
     for pixel in rgb.as_chunks_mut::<3>().0 {
@@ -164,7 +207,7 @@ pub(crate) fn rgb_to_gray_in_place(rgb: &mut [u8]) {
     }
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 /// [`preprocess_pix`] for the non-binarized contrast policy on a gray `rgb` raster, without a 32-bit Pix:
 /// the plane becomes an 8-bit Pix and `rgb` is freed before background normalization and sharpening.
 /// For equal channels the colour path's per-channel normalization and sharpening are the same operation on
@@ -185,7 +228,7 @@ pub(crate) fn preprocess_gray_contrast(
     Ok(enhance_gray_contrast(gray, config.invert_colors))
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn enhance_gray_contrast(gray: Pix, invert_colors: bool) -> Pix {
     let should_invert = match gray.grayscale_stats(LIGHT_PIXEL_VALUE_THRESHOLD, POLARITY_SAMPLE_STRIDE) {
         Ok((mean, light_fraction)) => should_invert_for_polarity(mean, light_fraction, invert_colors),
@@ -196,7 +239,7 @@ fn enhance_gray_contrast(gray: Pix, invert_colors: bool) -> Pix {
     })
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn enhance_gray_steps(
     gray: Pix,
     invert: bool,
@@ -214,6 +257,14 @@ fn enhance_gray_steps(
 
 fn deskew_if_enabled(pix: Pix, enabled: bool) -> Pix {
     if !enabled || pix.depth() != 1 {
+        return pix;
+    }
+    if pix
+        .find_skew()
+        .is_ok_and(|(angle, _confidence)| angle.abs() < MIN_DESKEW_DEGREES)
+    {
+        #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        geometry_evidence::record(true);
         return pix;
     }
     apply_optional(pix, "deskew", |source| {

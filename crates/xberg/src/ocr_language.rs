@@ -396,7 +396,7 @@ pub(crate) fn all() -> &'static [OcrLanguage] {
 }
 
 /// Whether a configured language list is exactly the default, English, in any of its spellings.
-#[cfg(any(feature = "ocr", all(feature = "ocr-pipeline", feature = "pdf")))]
+#[cfg(any(feature = "ocr", pdf_ocr))]
 pub(crate) fn is_default_language(languages: &[String]) -> bool {
     matches!(languages, [only] if tesseract_name(only) == crate::core::config::ocr::DEFAULT_OCR_LANGUAGE)
 }

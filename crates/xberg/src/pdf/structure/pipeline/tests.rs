@@ -32,12 +32,12 @@ const LOADS_FAIL_AFTER_PREFLIGHT: TableModelLoaders = TableModelLoaders {
     ..NO_TABLE_MODELS
 };
 
-#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[cfg(feature = "layout-detection")]
 static AUTO_CLASSIFIER_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[cfg(feature = "layout-detection")]
 static AUTO_WIRELESS_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[cfg(feature = "layout-detection")]
 fn load_wired_slanet(
     variant: &str,
     _acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
@@ -46,7 +46,7 @@ fn load_wired_slanet(
     (variant == "slanet_wired").then(crate::layout::test_slanet_lease)
 }
 
-#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[cfg(feature = "layout-detection")]
 fn load_loaded_slanet(
     variant: &str,
     _acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
@@ -58,7 +58,7 @@ fn load_loaded_slanet(
     (variant == "slanet_wired" || variant == "slanet_wireless").then(crate::layout::test_slanet_lease)
 }
 
-#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[cfg(feature = "layout-detection")]
 fn load_classifier(
     _acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
     _thread_budget: usize,
@@ -66,7 +66,7 @@ fn load_classifier(
     Some(crate::layout::test_table_classifier_lease())
 }
 
-#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[cfg(feature = "layout-detection")]
 fn load_counted_classifier(
     _acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
     _thread_budget: usize,
@@ -76,7 +76,7 @@ fn load_counted_classifier(
 }
 
 /// The wired model loads, but the classifier does not.
-#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[cfg(feature = "layout-detection")]
 const AUTO_MISSING_CLASSIFIER: TableModelLoaders = TableModelLoaders {
     available: |_, _, _| true,
     tatr: |_, _| None,
@@ -85,7 +85,7 @@ const AUTO_MISSING_CLASSIFIER: TableModelLoaders = TableModelLoaders {
 };
 
 /// The wired model and classifier load, but the wireless model does not.
-#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[cfg(feature = "layout-detection")]
 const AUTO_MISSING_WIRELESS: TableModelLoaders = TableModelLoaders {
     available: |_, _, _| true,
     tatr: |_, _| None,
@@ -94,7 +94,7 @@ const AUTO_MISSING_WIRELESS: TableModelLoaders = TableModelLoaders {
 };
 
 /// Both the classifier and the wireless model load.
-#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[cfg(feature = "layout-detection")]
 const AUTO_LOADED: TableModelLoaders = TableModelLoaders {
     available: |_, _, _| true,
     tatr: |_, _| None,
@@ -346,7 +346,7 @@ fn table_warnings(document: &crate::types::internal::InternalDocument) -> Vec<&s
 
 /// Tables read without the model are not cached, whether the preflight or a later load missed it.
 /// The pass runs on the native PDF worker, so the context is carried there as that route does.
-#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "pdf")))]
+#[cfg(feature = "layout-detection")]
 #[tokio::test]
 async fn tables_read_without_their_model_are_not_cached() {
     use crate::core::config::layout::TableModel;
@@ -372,7 +372,7 @@ async fn tables_read_without_their_model_are_not_cached() {
 
 /// Runs the auto SLANeXT table pass and reports its `pdf_tables` warnings, table count and
 /// whether the outer result may be cached.
-#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[cfg(feature = "layout-detection")]
 async fn auto_table_run(loaders: TableModelLoaders) -> (Vec<String>, usize, bool) {
     use crate::core::config::layout::TableModel;
     use crate::core::extractor::cacheability;
@@ -390,7 +390,7 @@ async fn auto_table_run(loaders: TableModelLoaders) -> (Vec<String>, usize, bool
     .await
 }
 
-#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[cfg(feature = "layout-detection")]
 #[tokio::test]
 async fn auto_table_missing_classifier_warns_once_and_is_not_cached() {
     let (warnings, tables, cacheable) = auto_table_run(AUTO_MISSING_CLASSIFIER).await;
@@ -404,7 +404,7 @@ async fn auto_table_missing_classifier_warns_once_and_is_not_cached() {
     );
 }
 
-#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[cfg(feature = "layout-detection")]
 #[tokio::test]
 async fn auto_table_missing_wireless_model_warns_once_and_is_not_cached() {
     let (warnings, tables, cacheable) = auto_table_run(AUTO_MISSING_WIRELESS).await;
@@ -418,7 +418,7 @@ async fn auto_table_missing_wireless_model_warns_once_and_is_not_cached() {
     );
 }
 
-#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[cfg(feature = "layout-detection")]
 #[tokio::test]
 async fn auto_table_with_both_models_loaded_warns_nothing_and_is_cached() {
     use std::sync::atomic::Ordering;
@@ -2144,6 +2144,7 @@ mod layout_hints_and_table_stitching;
 mod loose_entry_rule;
 mod markers_and_scripts;
 mod paragraph_gaps;
+mod repeated_values;
 mod script_stacks;
 mod table_dedup;
 mod table_dominant_cleanup;

@@ -264,7 +264,7 @@ async fn native_pdf_cut_short_skips_chunk_embeddings() {
 /// fallback is not off. The layer of the cut-short document holds text, so only a search that does not
 /// wait for an empty layer lists it. The run resolves its backends from a set of its own, so a test
 /// that changes the default set cannot take the automatic backend away.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[tokio::test]
 #[serial_test::serial(held_page_loop)]
 async fn native_pdf_cut_short_reports_the_skipped_outline_search_on_a_text_layer() {

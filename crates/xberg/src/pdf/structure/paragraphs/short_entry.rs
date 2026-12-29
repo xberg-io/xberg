@@ -190,10 +190,22 @@ pub(super) fn line_stands_apart(current: &PdfParagraph, next: &PdfParagraph) -> 
         .iter()
         .any(|segment| segment.text.chars().any(char::is_alphabetic));
     let next_opens_with_letter = word.chars().next().is_some_and(char::is_alphabetic);
+    let line_size = line
+        .segments
+        .iter()
+        .find(|segment| !segment.text.trim().is_empty())
+        .map(|segment| segment.font_size);
+    let line_single_size = line_size.is_some_and(|size| {
+        line.segments
+            .iter()
+            .filter(|segment| !segment.text.trim().is_empty())
+            .all(|segment| (segment.font_size - size).abs() <= SAME_SIZE_TOLERANCE_PT)
+    });
     pitch > 0.0
         && baseline - first_baseline >= pitch * APART_PITCH_FACTOR
         && line_words >= 2
         && line_has_letter
         && next_opens_with_letter
+        && line_single_size
         && (left - next_left >= size * APART_INDENT_FONT_FACTOR || right + word_width <= first_right.max(second_right))
 }

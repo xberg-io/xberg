@@ -85,7 +85,7 @@ pub struct DocOrientationDetector {
     acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 tokio::task_local! {
     /// The acceleration of the OCR read in progress: the Tesseract processor, which turns pages,
     /// receives no `OcrConfig`.
@@ -93,28 +93,28 @@ tokio::task_local! {
 }
 
 /// The acceleration set for the OCR read in progress, or `None` outside one.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 pub(crate) fn scoped_orientation_acceleration() -> Option<crate::core::config::acceleration::AccelerationConfig> {
     ORIENTATION_ACCELERATION.try_with(Clone::clone).ok().flatten()
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 type DetectorKey = (crate::core::config::acceleration::ExecutionProviderType, u32);
 
 /// Detectors kept resident. The key holds a `device_id` from the extraction config, so an unbounded
 /// cache would grow with every value a caller sends.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 const RESIDENT_DETECTORS: usize = 2;
 
 /// Least recently used first.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 static TESSERACT_DETECTORS: parking_lot::Mutex<Vec<(DetectorKey, std::sync::Arc<DocOrientationDetector>)>> =
     parking_lot::Mutex::new(Vec::new());
 
 /// Process-global document-orientation classifier (ONNX PP-LCNet) for `accel`, shared by every
 /// tesseract-backend auto-rotate call with that acceleration. Session initialization is lazy and
 /// internally synchronized; `detect` is thread-safe.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 pub(crate) fn tesseract_detector(
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
 ) -> std::sync::Arc<DocOrientationDetector> {
@@ -138,7 +138,7 @@ pub(crate) fn tesseract_detector(
 
 /// The detector of `key`, built with `build` when it is not resident, dropping the least recently
 /// used one at the bound.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn resident_detector(
     detectors: &mut Vec<(DetectorKey, std::sync::Arc<DocOrientationDetector>)>,
     key: DetectorKey,
@@ -213,7 +213,7 @@ fn install_stub_tesseract_detector(
 }
 
 /// Drop the shared tesseract detectors, so the next use builds its session anew.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 pub(crate) fn clear_tesseract_detectors() {
     TESSERACT_DETECTORS.lock().clear();
 }
@@ -284,7 +284,7 @@ impl DocOrientationDetector {
     ) -> std::result::Result<OrientationResult, OrientationDetectionError> {
         validate_orientation_peak(image, security_limits).map_err(OrientationDetectionError::Budget)?;
         let session = self.get_or_init_session().map_err(OrientationDetectionError::Backend)?;
-        let [center, start, end] = preprocess_crops(image).map_err(OrientationDetectionError::Backend)?;
+        let [center, start, end] = preprocess_crops(image, security_limits)?;
         let mut best_result = infer_orientation(session, &center).map_err(OrientationDetectionError::Backend)?;
         if best_result.confidence >= MIN_CONFIDENCE {
             return Ok(best_result);
@@ -395,6 +395,14 @@ fn validate_orientation_peak(
     security_limits: &crate::extractors::security::SecurityLimits,
 ) -> Result<()> {
     let (width, height) = image.dimensions();
+    validate_orientation_peak_dimensions(width, height, security_limits)
+}
+
+fn validate_orientation_peak_dimensions(
+    width: u32,
+    height: u32,
+    security_limits: &crate::extractors::security::SecurityLimits,
+) -> Result<()> {
     let (resized_width, resized_height) = orientation_resize_dimensions(width, height)?;
     let current = crate::extraction::image_decode::decoded_byte_count(width, height, RGB_BYTES_PER_PIXEL)?;
     let resized =
@@ -410,13 +418,42 @@ fn validate_orientation_peak(
     let inference = crops
         .checked_add(tensor)
         .ok_or_else(|| crate::extraction::image_decode::image_dimension_error(width, height, u64::MAX, u64::MAX))?;
+    // fast_image_resize's U8x3 convolution keeps a vertical-pass pixel buffer
+    // alongside the source and destination. Its width is at most the source
+    // width and it reserves one extra pixel for alignment. The buffer is gone
+    // before crops are allocated. Coefficient tables are not pixel buffers.
+    let vertical = crate::extraction::image_decode::decoded_byte_count(width, resized_height, RGB_BYTES_PER_PIXEL)?
+        .checked_add(RGB_BYTES_PER_PIXEL)
+        .ok_or_else(|| crate::extraction::image_decode::image_dimension_error(width, height, u64::MAX, u64::MAX))?;
+    let resize = resized
+        .checked_add(vertical)
+        .ok_or_else(|| crate::extraction::image_decode::image_dimension_error(width, height, u64::MAX, u64::MAX))?;
     crate::extraction::image_decode::validate_image_live_bytes(
         width,
         height,
         current,
-        preprocessing.max(inference),
+        resize.max(preprocessing).max(inference),
         security_limits,
     )
+}
+
+fn validate_orientation_reference_resize(
+    width: u32,
+    height: u32,
+    resized_width: u32,
+    resized_height: u32,
+    security_limits: &crate::extractors::security::SecurityLimits,
+) -> Result<()> {
+    // image's triangle fallback first allocates a width × resized_height
+    // Rgba32F image, then the RGB destination while that image remains live.
+    let current = crate::extraction::image_decode::decoded_byte_count(width, height, RGB_BYTES_PER_PIXEL)?;
+    let intermediate = crate::extraction::image_decode::decoded_byte_count(width, resized_height, 4 * F32_BYTES)?;
+    let destination =
+        crate::extraction::image_decode::decoded_byte_count(resized_width, resized_height, RGB_BYTES_PER_PIXEL)?;
+    let additional = intermediate
+        .checked_add(destination)
+        .ok_or_else(|| crate::extraction::image_decode::image_dimension_error(width, height, u64::MAX, u64::MAX))?;
+    crate::extraction::image_decode::validate_image_live_bytes(width, height, current, additional, security_limits)
 }
 
 fn orientation_resize_dimensions(width: u32, height: u32) -> Result<(u32, u32)> {
@@ -496,10 +533,22 @@ pub(crate) fn model_cached(cache_dir: &std::path::Path) -> Result<bool> {
 ///
 /// The center crop is the model's official preprocessing path. Edge crops are low-confidence
 /// fallbacks for sparse pages whose text lies outside the center crop. ~keep
-fn preprocess_crops(image: &RgbImage) -> Result<[RgbImage; 3]> {
+fn preprocess_crops(
+    image: &RgbImage,
+    security_limits: &crate::extractors::security::SecurityLimits,
+) -> std::result::Result<[RgbImage; 3], OrientationDetectionError> {
     let (width, height) = image.dimensions();
-    let (resized_width, resized_height) = orientation_resize_dimensions(width, height)?;
-    let resized = crate::image::resize::resize_rgb_triangle(image, resized_width, resized_height);
+    let (resized_width, resized_height) =
+        orientation_resize_dimensions(width, height).map_err(OrientationDetectionError::Backend)?;
+    let resized = match crate::image::resize::try_resize_rgb_triangle(image, resized_width, resized_height) {
+        Some(resized) => resized,
+        None => {
+            // The failed fast attempt has released its destination and scratch.
+            validate_orientation_reference_resize(width, height, resized_width, resized_height, security_limits)
+                .map_err(OrientationDetectionError::Budget)?;
+            crate::image::resize::reference_triangle_resize(image, resized_width, resized_height)
+        }
+    };
 
     if resized_width >= resized_height {
         let cross_axis_offset = (resized_height - INPUT_SIZE) / 2;
@@ -723,7 +772,7 @@ mod tests {
             }
         }
 
-        let [center, start, end] = preprocess_crops(&image).expect("valid crop dimensions");
+        let [center, start, end] = preprocess_crops(&image, &Default::default()).expect("valid crop dimensions");
 
         assert_eq!(center.dimensions(), (INPUT_SIZE, INPUT_SIZE));
         assert_eq!(
@@ -742,6 +791,31 @@ mod tests {
             .expect_err("resize-short expansion must be bounded before allocation");
 
         assert!(matches!(error, XbergError::Validation { .. }));
+    }
+
+    #[test]
+    fn orientation_budget_counts_live_resize_pixels() {
+        // 6400² RGB source, 256² RGB destination, and the vertical-pass
+        // RGB buffer with its one-pixel alignment gap coexist during resize.
+        let limits = crate::extractors::security::SecurityLimits {
+            max_content_size: 124_000_000,
+            ..Default::default()
+        };
+        assert!(matches!(
+            validate_orientation_peak_dimensions(6400, 6400, &limits),
+            Err(XbergError::Validation { .. })
+        ));
+        let limits = crate::extractors::security::SecurityLimits {
+            max_content_size: 127_991_811,
+            ..Default::default()
+        };
+        assert!(validate_orientation_peak_dimensions(6400, 6400, &limits).is_ok());
+        // The reference path uses an RGBA f32 intermediate and must be
+        // checked separately, only when the fast resize has failed.
+        assert!(matches!(
+            validate_orientation_reference_resize(6400, 6400, 256, 256, &limits),
+            Err(XbergError::Validation { .. })
+        ));
     }
 
     #[test]
@@ -834,7 +908,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     #[test]
     #[serial_test::serial]
     fn shared_detectors_are_kept_per_acceleration() {
@@ -863,7 +937,7 @@ mod tests {
         assert!(!Arc::ptr_eq(&first, &tesseract_detector(Some(&cpu))));
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     #[test]
     fn resident_detectors_are_bounded_and_drop_the_least_recently_used() {
         use crate::core::config::acceleration::ExecutionProviderType;

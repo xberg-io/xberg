@@ -580,7 +580,7 @@ fn decrypt_stream_data<'a>(
 /// The Filter entry can be either:
 /// - A single Name (e.g., /FlateDecode)
 /// - An Array of Names (e.g., [/ASCII85Decode /FlateDecode])
-fn extract_filter_names(filter_obj: &Object) -> Vec<String> {
+pub(crate) fn extract_filter_names(filter_obj: &Object) -> Vec<String> {
     match filter_obj {
         Object::Name(name) => vec![name.clone()],
         Object::Array(arr) => arr
