@@ -1,0 +1,6 @@
+<Project>
+  <!-- Enable coverage for the existing generated E2E run only when requested. -->
+  <PropertyGroup Condition="'$(XBERG_CSHARP_COVERAGE)' == '1'">
+    <RunSettingsFilePath>$(MSBuildThisFileDirectory)binding-coverage.runsettings</RunSettingsFilePath>
+  </PropertyGroup>
+</Project>
