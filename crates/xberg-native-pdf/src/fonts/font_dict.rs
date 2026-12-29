@@ -4778,7 +4778,7 @@ impl FontInfo {
             let font_name_lower = self.base_font.to_lowercase();
 
             // Symbol font: Maps character codes to Greek letters and mathematical symbols
-            // Standard encoding defined in PDF spec Annex D.4 ~keep
+            // Standard encoding defined in PDF spec Annex D.5 ~keep
             if font_name_lower.contains("symbol") {
                 if let Some(unicode_char) = symbol_encoding_lookup(char_code as u8) {
                     tracing::trace!(
@@ -4792,7 +4792,7 @@ impl FontInfo {
                 }
             }
             // ZapfDingbats font: Maps character codes to decorative symbols
-            // Standard encoding defined in PDF spec Annex D.5 ~keep
+            // Standard encoding defined in PDF spec Annex D.6 ~keep
             else if (font_name_lower.contains("zapf") || font_name_lower.contains("dingbat"))
                 && let Some(unicode_char) = zapf_dingbats_encoding_lookup(char_code as u8)
             {
