@@ -129,6 +129,8 @@ pub(crate) mod office_art;
 pub(crate) mod ole;
 
 #[cfg(feature = "office")]
+pub(crate) mod odf;
+#[cfg(feature = "office")]
 pub mod office_metadata;
 
 #[cfg(any(
