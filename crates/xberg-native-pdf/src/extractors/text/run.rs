@@ -347,6 +347,35 @@ impl<'doc> TextExtractor<'doc> {
         self.walk_content_stream(content_stream, self.placed_paint.track.then_some(form))
     }
 
+    /// Re-evaluate the paints of an already certified text-free Form. Recovery
+    /// of an incomplete stream must not publish the prefix of a replay.
+    pub(super) fn replay_form_covers(
+        &mut self,
+        content_stream: &[u8],
+        limits: &crate::limits::ResourceLimits,
+    ) -> Result<bool> {
+        self.placed_paint.begin_cover_replay();
+        let mut execution = Ok(());
+        let completed = {
+            let mut walk = ContentWalk::new(Walked(self));
+            crate::content::parser::visit_complete_content_stream_with_limit(
+                content_stream,
+                limits.operator_cap(),
+                limits,
+                |op| {
+                    if !is_form_paint_operator(&op) {
+                        return false;
+                    }
+                    execution = walk_operator(&mut walk, op, None);
+                    execution.is_ok()
+                },
+            )
+        };
+        self.placed_paint.finish_cover_replay(matches!(&completed, Ok(true)) && execution.is_ok());
+        execution?;
+        completed
+    }
+
     fn walk_content_stream(&mut self, content_stream: &[u8], form: Option<ObjectRef>) -> Result<bool> {
         let interrupt = self.interrupt();
         check_interrupt_at(interrupt, 0)?;

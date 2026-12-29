@@ -623,7 +623,9 @@ impl<'doc> TextExtractor<'doc> {
                     .marked_content_stack
                     .get(enclosing_hold_scope..)
                     .is_some_and(|stack| stack.iter().any(|context| context.is_placed_pdf));
-                if inherits_unheld_placed_scope || (has_placed_tag && (enclosing_hold == 0 || !inside_held_scope)) {
+                if !repeated
+                    && (inherits_unheld_placed_scope || (has_placed_tag && (enclosing_hold == 0 || !inside_held_scope)))
+                {
                     self.placed_hold_groups += 1;
                     self.placed_hold = self.placed_hold_groups;
                     self.placed_hold_scope_start = self.marked_content_stack.len();
@@ -631,7 +633,11 @@ impl<'doc> TextExtractor<'doc> {
 
                 let parent_subtree_depth = self.xobject_subtree_depth.replace(0);
                 self.xobject_depth += 1;
-                let parse_result = self.walk_form_content_stream(&stream_data, xobject_ref);
+                let parse_result = if repeated {
+                    self.replay_form_covers(&stream_data, doc.limits())
+                } else {
+                    self.walk_form_content_stream(&stream_data, xobject_ref)
+                };
                 self.xobject_depth -= 1;
                 // A run the form left open belongs to the form's state and scope. ~keep
                 self.flush_tj_span_buffer()?;
@@ -651,21 +657,26 @@ impl<'doc> TextExtractor<'doc> {
                 // success so the parent stream's scope is correctly
                 // restored even on errors. ~keep
                 self.mcid_scope_stack.pop();
+                let cancelled = matches!(&parse_result, Err(Error::Cancelled));
                 match parse_result {
                     Ok(true) => {
                         self.paint_only_forms.insert(xobject_ref);
                     }
                     Ok(false) => {}
+                    Err(Error::Cancelled) if !repeated => return Err(Error::Cancelled),
+                    Err(Error::Cancelled) => {}
                     Err(error) => {
-                        if matches!(error, Error::Cancelled) {
-                            return Err(error);
-                        }
+                        let message = if repeated {
+                            "discarding incomplete Form cover replay"
+                        } else {
+                            "returning partial form text after parse failure"
+                        };
                         crate::diagnostics::diag_warn!(
                             target: crate::LOG_TARGET_ROOT,
                             operation = "parse_form_content",
                             error_code = error.telemetry_code(),
                             error_offset = ?error.telemetry_offset(),
-                            "returning partial form text after parse failure"
+                            "{message}"
                         );
                     }
                 }
@@ -798,6 +809,10 @@ impl<'doc> TextExtractor<'doc> {
                 if !self.excluded_inks.is_empty() {
                     let cs = self.state_stack.current().fill_color_space.clone();
                     self.inside_excluded_ink = self.is_excluded_ink_color_space(&cs);
+                }
+
+                if cancelled {
+                    return Err(Error::Cancelled);
                 }
 
                 // Keep xobject_ref in processed_xobjects permanently.
