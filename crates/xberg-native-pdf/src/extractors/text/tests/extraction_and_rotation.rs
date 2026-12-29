@@ -150,7 +150,7 @@ fn test_snap_run_rotation() {
     assert!((got - 45.0).abs() < 0.5, "45° should pass through, got {got}");
 }
 
-pub(super) fn create_test_font() -> FontInfo {
+pub(in crate::extractors::text) fn create_test_font() -> FontInfo {
     FontInfo {
         base_font: "Times-Roman".to_string(),
         subtype: "Type1".to_string(),

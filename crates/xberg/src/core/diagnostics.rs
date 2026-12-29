@@ -244,7 +244,7 @@ mod convention_tests {
     }
 }
 
-#[cfg(all(test, feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
 mod tests {
     use super::*;
     use std::borrow::Cow;

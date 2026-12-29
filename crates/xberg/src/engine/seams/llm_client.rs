@@ -533,6 +533,48 @@ mod tests {
         assert!(body.get("response_format").is_none());
     }
 
+    #[tokio::test]
+    async fn a_provider_prefix_keeps_the_explicit_gateway_and_key() {
+        let server = MockServer::start().await;
+        reply_with(
+            &server,
+            "/proxy/chat/completions",
+            ResponseTemplate::new(200).set_body_json(json!({
+                "id": "chatcmpl-1", "object": "chat.completion", "created": 0, "model": "model",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]
+            })),
+        )
+        .await;
+        let mut config = config(&server, "modal/model");
+        config.base_url = Some(format!("{}/proxy", server.uri()));
+        let request = ChatRequest::new(vec![ChatPart::Text("hi".to_owned())], "test");
+
+        LiterLlmClient
+            .chat(&config, request)
+            .await
+            .expect("explicit gateway handles the request");
+
+        let requests = server.received_requests().await.expect("wire requests available");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].headers["authorization"], "Bearer test-key");
+        let body: Value = requests[0].body_json().expect("JSON request");
+        assert_eq!(body["model"], "model");
+    }
+
+    #[test]
+    fn a_retired_provider_requires_an_explicit_endpoint() {
+        let config = LlmConfig {
+            model: "github/model".to_owned(),
+            api_key: Some("test-key".to_owned()),
+            load_env: Some(false),
+            ..Default::default()
+        };
+        let Err(error) = crate::llm::client::create_client(&config) else {
+            panic!("a retired provider must fail before building a client");
+        };
+        assert!(error.to_string().contains("has no built-in route"), "{error}");
+    }
+
     #[test]
     fn only_a_vlm_ocr_call_without_a_timeout_gets_the_longer_one() {
         let unset = LlmConfig::default();

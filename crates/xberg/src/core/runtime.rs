@@ -49,17 +49,17 @@ pub(crate) async fn contain_panic<F: std::future::Future>(stage: &str, future: F
 /// survives), so every task spawned on it would wait forever. The pid recorded here lets the child
 /// notice and build its own. A runtime is intentionally never dropped: dropping the inherited one
 /// would join threads that do not exist, so it is leaked.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 type RuntimeSlot = std::sync::RwLock<Option<(u32, &'static tokio::runtime::Runtime)>>;
 
 /// The shared runtime. Built on first use in each process and never dropped, so it can never
 /// trigger the "drop a runtime in a blocking context" panic.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 static GLOBAL_RUNTIME: RuntimeSlot = std::sync::RwLock::new(None);
 
 /// The slot's runtime when it was built by process `pid`, otherwise the result of `build`, which
 /// replaces the slot (a forked child, or first use).
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn runtime_for_pid(
     slot: &RuntimeSlot,
     pid: u32,
@@ -89,7 +89,7 @@ fn runtime_for_pid(
 /// instead of raising a catchable panic. `crates/xberg-node/src/lib.rs:62-64` raised its
 /// pool to 16 MB for exactly this reason; this runtime had never been given the same
 /// budget.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 const GLOBAL_RUNTIME_STACK_SIZE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Worker-thread count for the global runtime.
@@ -99,7 +99,7 @@ const GLOBAL_RUNTIME_STACK_SIZE_BYTES: usize = 16 * 1024 * 1024;
 /// runs. Otherwise the count is the process thread budget (`max_threads`, cgroup quota, or the default
 /// cap) bounded by the host CPU count, and at least one. One worker suffices to avoid deadlock with
 /// `block_in_place`, which hands the worker's core to a fresh thread before blocking.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn resolve_worker_threads(tokio_env: Option<&str>, thread_budget: usize, host_cpus: usize) -> usize {
     tokio_env
         .and_then(|v| v.trim().parse::<usize>().ok())
@@ -113,19 +113,19 @@ fn resolve_worker_threads(tokio_env: Option<&str>, thread_budget: usize, host_cp
 /// pools, so the allowance is a multiple of the budget rather than the budget itself: a task that
 /// waits on another blocking task needs a free thread, and a pool sized exactly to the budget could
 /// deadlock behind it.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 const BLOCKING_THREADS_PER_BUDGET_THREAD: usize = 8;
 
 /// Smallest blocking pool, so a one-thread budget keeps enough threads for nested blocking waits.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 const MIN_BLOCKING_THREADS: usize = 64;
 
 /// Tokio's own blocking-pool default, the ceiling so a large budget never raises the pool above it.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 const MAX_BLOCKING_THREADS: usize = 512;
 
 /// Blocking-pool size for a thread budget: `8 * budget`, within `64..=512`.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn blocking_threads_for_budget(thread_budget: usize) -> usize {
     thread_budget
         .saturating_mul(BLOCKING_THREADS_PER_BUDGET_THREAD)
@@ -146,7 +146,7 @@ pub fn blocking_thread_limit() -> usize {
 
 /// Build a multi-thread runtime with exactly `workers` workers, `blocking` blocking threads at most
 /// and the large worker stack.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn build_runtime(workers: usize, blocking: usize) -> crate::Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(workers)
@@ -176,7 +176,7 @@ fn build_runtime(workers: usize, blocking: usize) -> crate::Result<tokio::runtim
 ///
 /// Returns an error if the runtime cannot be created (e.g. system resource
 /// exhaustion).
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) fn global_runtime() -> crate::Result<&'static tokio::runtime::Runtime> {
     runtime_for_pid(&GLOBAL_RUNTIME, std::process::id(), || {
         let thread_budget = crate::core::config::concurrency::active_thread_budget_for(None);
@@ -213,7 +213,7 @@ pub fn block_on_shared_runtime<F: std::future::Future>(future: F) -> crate::Resu
 }
 
 /// Keep direct calls on foreign runtimes inline: they may already hold the only blocking worker.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[allow(dead_code, reason = "Native builds may omit the blocking format extractors")]
 pub(crate) fn current_global_runtime() -> Option<tokio::runtime::Handle> {
     let handle = tokio::runtime::Handle::try_current().ok()?;
@@ -225,7 +225,7 @@ pub(crate) fn current_global_runtime() -> Option<tokio::runtime::Handle> {
 ///
 /// Dropping the future aborts queued work. Work that has already started must cooperate
 /// through the token or finish before releasing its resources.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[allow(dead_code, reason = "Native builds may omit the blocking format extractors")]
 pub(crate) async fn run_blocking<T, F>(
     runtime: &tokio::runtime::Handle,
@@ -277,7 +277,7 @@ pub(crate) fn join_error(error: tokio::task::JoinError) -> crate::XbergError {
     }
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn await_task<T>(task: tokio::task::JoinHandle<T>) -> crate::Result<T> {
     struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
 
@@ -296,7 +296,7 @@ async fn await_task<T>(task: tokio::task::JoinHandle<T>) -> crate::Result<T> {
 
 /// Text at or above this size runs CPU-bound post-processing on the blocking pool; smaller text is
 /// cheaper inline than the copy plus a thread hop.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) const OFFLOAD_MIN_TEXT_BYTES: usize = 64 * 1024;
 
 /// Run CPU-bound post-processing for `text_len` bytes of text off the async worker.
@@ -305,7 +305,7 @@ pub(crate) const OFFLOAD_MIN_TEXT_BYTES: usize = 64 * 1024;
 /// offloaded, so small inputs pay no copy. `inline` runs on the caller's thread: for small text,
 /// outside the shared runtime, on wasm32 and without `tokio-runtime`. Both closures must compute the
 /// same result.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[allow(dead_code, reason = "Builds without a CPU-bound post-processor do not call it")]
 pub(crate) async fn offload_cpu<T, F>(
     text_len: usize,
@@ -350,7 +350,7 @@ where
 /// [`XbergError::Other`](crate::XbergError::Other). If the shared runtime cannot be created (thread
 /// exhaustion), the future runs on the caller's stack instead, with a warning, so the call degrades rather
 /// than fails.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) async fn run_on_large_stack<T, F>(future: F) -> crate::Result<T>
 where
     T: Send + 'static,

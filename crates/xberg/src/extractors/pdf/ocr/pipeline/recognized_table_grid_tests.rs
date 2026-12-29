@@ -16,7 +16,7 @@ fn recognized(
     let fixture = recognized_fixture(header_rows, span);
     let mut tables = Vec::new();
     let mut grids = Vec::new();
-    append_recognized_tables(&fixture.outcome, 4, frame, &mut tables, &mut grids);
+    append_recognized_tables(&fixture.outcome, 4, frame, None, &mut tables, &mut grids);
     assert_eq!((tables.len(), grids.len()), (1, 1));
     (tables, grids)
 }
@@ -147,4 +147,35 @@ fn existing_authoritative_header_grid_and_labels_survive_an_ocr_candidate() {
         Some(existing)
     );
     assert_eq!(document.tables[0].columns, expected_columns);
+}
+
+#[test]
+fn exact_mixed_origin_twin_is_skipped_without_claiming_page_text() {
+    let mut outcome = recognized_fixture(0, None).outcome;
+    outcome.grids.clear();
+    outcome.unrecognized_table_text = vec!["Adjacent body line".to_owned()];
+    let frame = || RecognizedTableFrame::PdfPage {
+        raster: (140, 100),
+        page_box: crate::extractors::pdf::ocr::rendering::PageBoxPt::from_size((280.0, 300.0)),
+    };
+    let mut tables = Vec::new();
+    let mut grids = Vec::new();
+    append_recognized_tables(&outcome, 4, frame(), None, &mut tables, &mut grids);
+    assert_eq!(tables.len(), 1);
+    let engine = tables[0].clone();
+    append_recognized_tables(&outcome, 4, frame(), Some(0), &mut tables, &mut grids);
+    assert_eq!(tables, [engine.clone()]);
+    let mut paragraphs = Vec::new();
+    append_unrecognized_table_fallback_paragraphs(&mut paragraphs, &outcome.unrecognized_table_text);
+    assert_eq!(paragraphs.len(), 1);
+    assert_eq!(paragraphs[0].text, "Adjacent body line");
+
+    tables[0].cells[1][0].push_str(" unique value");
+    append_recognized_tables(&outcome, 4, frame(), Some(0), &mut tables, &mut grids);
+    assert_eq!(tables.len(), 2);
+    assert_ne!(tables[0].cells, tables[1].cells);
+
+    let mut tables = vec![engine];
+    append_recognized_tables(&outcome, 4, frame(), None, &mut tables, &mut grids);
+    assert_eq!(tables.len(), 2, "same-origin tables are kept");
 }

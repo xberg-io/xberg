@@ -320,7 +320,7 @@ pub(crate) struct RetainedHocrOccurrence {
     pub(crate) bounds: [u32; 4],
 }
 
-#[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", pdf_ocr))]
 impl RetainedHocrRead {
     pub(crate) fn matches(
         &self,
@@ -392,6 +392,10 @@ pub struct OcrExtractionResult {
     #[cfg_attr(alef, alef(skip))]
     #[cfg_attr(not(feature = "ocr"), allow(dead_code))]
     pub(crate) retained_hocr_read: Option<RetainedHocrRead>,
+    #[serde(skip)]
+    #[cfg_attr(alef, alef(skip))]
+    #[cfg_attr(not(feature = "ocr"), allow(dead_code))]
+    pub(crate) read_receipt: Option<crate::ocr_receipt::OcrReadReceipt>,
 }
 
 impl OcrExtractionResult {
@@ -413,6 +417,7 @@ impl OcrExtractionResult {
             internal_document: None,
             raw_ocr_source_frame: None,
             retained_hocr_read: None,
+            read_receipt: None,
         }
     }
 }

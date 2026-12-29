@@ -14,30 +14,18 @@ pub(super) mod tests {
     use crate::core::config::OcrQualityThresholds;
     use std::borrow::Cow;
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     mod retry_timeout_stop_tests;
 
-    #[cfg(all(
-        feature = "pdf",
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     mod mixed_cell_only_tables;
 
-    #[cfg(all(
-        feature = "pdf",
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     mod mixed_table_page_number;
 
-    #[cfg(feature = "pdf")]
     mod layout_page_frame;
 
     #[cfg(all(
-        feature = "pdf",
         feature = "ocr",
         feature = "liter-llm",
         feature = "tokio-runtime",
@@ -85,12 +73,10 @@ pub(super) mod tests {
         }
     }
 
-    #[cfg(feature = "pdf")]
     fn disabled_page_margins() -> crate::pdf::native::text::PageMarginFractions {
         crate::pdf::native::text::PageMarginFractions { top: 0.0, bottom: 0.0 }
     }
 
-    #[cfg(feature = "pdf")]
     fn pdf_config_with_disabled_page_margins() -> crate::core::config::PdfConfig {
         crate::core::config::PdfConfig {
             top_margin_fraction: Some(0.0),
@@ -133,18 +119,18 @@ pub(super) mod tests {
     /// A minimal N-page PDF (no content stream, just a MediaBox per page), built the
     /// same way `crate::pdf::render::build_minimal_pdf_with_mediabox` builds a one-page
     /// version: a hand-written Catalog/Pages/Page object graph with its own xref table.
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     fn build_minimal_multi_page_pdf(page_count: usize) -> Vec<u8> {
         // 200pt squares: small, fast, and enough for the render-dispatch guard below.
         build_minimal_multi_page_pdf_with_media_box(page_count, 200, 200)
     }
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     fn build_minimal_multi_page_pdf_with_media_box(page_count: usize, width_pt: u32, height_pt: u32) -> Vec<u8> {
         build_minimal_pdf_with_media_boxes(&vec![(width_pt, height_pt); page_count])
     }
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     fn build_minimal_pdf_with_media_boxes(media_boxes: &[(u32, u32)]) -> Vec<u8> {
         let page_count = media_boxes.len();
         let mut buf = Vec::<u8>::new();
@@ -216,7 +202,7 @@ pub(super) mod tests {
     /// genuinely parallel pass records a single thread. `pool.broadcast` blocks until
     /// every worker has run it, warming the pool before the measured dispatch -- the same
     /// two fixes `pdf::native::images::parallel_tests` applies for #1732. ~keep
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     const RENDER_POOL_PREFIX: &str = "xberg-render-guard";
 
     /// Pins the free-memory figure the OCR route sizes its batch from, and restores the real
@@ -225,10 +211,10 @@ pub(super) mod tests {
     ///
     /// The override is process-wide, so every test that takes one is `#[serial]`. Dropping it
     /// restores the reading even if the test panics.
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     struct PinnedAvailableMemory;
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     impl PinnedAvailableMemory {
         fn set(bytes: usize) -> Self {
             assert_ne!(bytes, 0, "zero means 'not pinned', so it cannot be pinned");
@@ -237,17 +223,17 @@ pub(super) mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     impl Drop for PinnedAvailableMemory {
         fn drop(&mut self) {
             TEST_AVAILABLE_MEMORY.store(0, std::sync::atomic::Ordering::SeqCst);
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     struct PinnedRecognitionSessions;
 
-    #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     impl PinnedRecognitionSessions {
         fn set(sessions: usize) -> Self {
             assert_ne!(sessions, 0, "zero means 'not pinned', so it cannot be pinned");
@@ -256,7 +242,7 @@ pub(super) mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     impl Drop for PinnedRecognitionSessions {
         fn drop(&mut self) {
             TEST_RECOGNITION_SESSIONS.store(0, std::sync::atomic::Ordering::SeqCst);
@@ -265,7 +251,7 @@ pub(super) mod tests {
 
     /// Reads every page it is handed at once and answers with the width of the raster it read,
     /// so a test can tell which page's raster each read came from.
-    #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     struct RasterWidthProbeBackend {
         name: &'static str,
         in_flight: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -275,7 +261,7 @@ pub(super) mod tests {
         hold_until: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     impl crate::plugins::Plugin for RasterWidthProbeBackend {
         fn name(&self) -> &str {
             self.name
@@ -294,7 +280,7 @@ pub(super) mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     #[async_trait::async_trait]
     impl crate::plugins::OcrBackend for RasterWidthProbeBackend {
         async fn process_image(
@@ -346,7 +332,7 @@ pub(super) mod tests {
     /// Root of the shared `test_documents` fixture corpus, resolved relative to this
     /// crate's manifest dir (mirrors the identically named helper in
     /// `crate::pdf::native::images` test module).
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     fn test_documents_dir() -> std::path::PathBuf {
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
@@ -360,12 +346,12 @@ pub(super) mod tests {
     /// tests that need `extract_mixed_ocr_native` to target a specific *later* page.
     /// Mirrors `crate::pdf::render::build_minimal_pdf_with_mediabox`, which already
     /// renders successfully with no content stream.
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     fn build_minimal_two_page_pdf(w: f32, h: f32) -> Vec<u8> {
         build_minimal_two_page_pdf_with_sizes((w, h), (w, h))
     }
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     pub(crate) fn build_minimal_two_page_pdf_with_sizes(first: (f32, f32), second: (f32, f32)) -> Vec<u8> {
         let mut buf = Vec::<u8>::new();
         buf.extend_from_slice(b"%PDF-1.4\n");
@@ -605,7 +591,6 @@ Name: ___
     /// top-left pixel rect that `push_table_element` copies onto its element.
     ///
     /// Raster is 1700x2200px; the paragraph sits 200-260px below the raster's top edge.
-    #[cfg(feature = "pdf")]
     fn assembled_pipeline_page_document() -> crate::types::internal::InternalDocument {
         use crate::types::extraction::BoundingBox;
         use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
@@ -640,7 +625,6 @@ Name: ___
     ///
     /// Mirrors the fixture builder in `layout_runner`'s tests, which is where the
     /// rotation convention exercised below is established.
-    #[cfg(feature = "pdf")]
     fn rotated_landscape_pdf(rotation: i64) -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
 
@@ -681,7 +665,6 @@ Name: ___
 
     /// A two-page PDF whose second page is too wide to render within a small `max_content_size` even at the
     /// lowest DPI, so rendering it fails after the first page rendered (and may have recorded a warning).
-    #[cfg(feature = "pdf")]
     fn two_page_pdf_second_page_oversized() -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
 
@@ -715,7 +698,6 @@ Name: ___
     /// rotation applied is page 2's own value, not page 0's/page 1's -- `rotated_landscape_pdf`
     /// above only builds a single page, which cannot distinguish "the correct page's rotation"
     /// from "whatever happens to be at index 0".
-    #[cfg(feature = "pdf")]
     fn two_page_pdf_second_page_rotated(rotation: i64) -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
 
@@ -767,7 +749,7 @@ Name: ___
 
     /// Build a single-line OCR "block" element carrying an hOCR `x_fsize` (points)
     /// attribute, mirroring what `ocr::hocr_parser` attaches for tesseract output.
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     fn ocr_font_block(text: &str, font_size_pt: &str, y0: f64, y1: f64) -> crate::types::internal::InternalElement {
         use crate::types::extraction::BoundingBox;
         use crate::types::internal::{ElementKind, InternalElement};
@@ -798,7 +780,7 @@ Name: ___
     /// ordered-list-marker blocks, and enough body prose (all at the same font size)
     /// to clear `MIN_BLOCKS_FOR_FONT_HEADING` and establish a reliable body-font
     /// baseline for the k-means heading heuristic.
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     fn heading_and_list_ocr_pages() -> Vec<Vec<crate::pdf::structure::types::PdfParagraph>> {
         let mut page1 = crate::types::internal::InternalDocument::new("test");
         page1.push_element(ocr_font_block("ANNUAL REPORT OVERVIEW", "28", 10.0, 50.0));
@@ -857,7 +839,7 @@ Name: ___
 
     /// Four OCR pages, each a large-font title and two body paragraphs; pages 2 to 4 end in a
     /// "Page N of 4" folio in the bottom margin, so no running footer spans every page.
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     fn folio_footed_ocr_pages() -> Vec<Vec<crate::pdf::structure::types::PdfParagraph>> {
         const PAGES: [(&str, &str, &str); 4] = [
             (
@@ -901,7 +883,7 @@ Name: ___
             .collect()
     }
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     fn segment_structure_text(pages: &[Vec<crate::pdf::structure::types::PdfParagraph>], ocr_text: bool) -> String {
         let doc = crate::pdf::structure::extract_document_structure_from_segments(
             crate::pdf::structure::adapters::segments_from_ocr_pages(pages),
@@ -943,10 +925,10 @@ Name: ___
     }
 
     /// Text an OCR backend returns when handed the recovered image XObject bytes.
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     const XOBJECT_RECOVERED_TEXT: &str = "RECOVERED FROM EMBEDDED IMAGE XOBJECT";
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     fn xobject_test_payload(content: &str) -> crate::types::ExtractedDocument {
         use crate::types::{Formula, ImagePreprocessingMetadata, LlmUsage, Metadata, Table};
 
@@ -992,20 +974,20 @@ Name: ___
         }
     }
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     fn fallback_test_images(count: usize) -> Vec<crate::pdf::native::images::PageFallbackImage> {
         (0..count)
             .map(crate::pdf::native::images::PageFallbackImage::placeholder_jpeg)
             .collect()
     }
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     struct XObjectPayloadBackend {
         result: crate::types::ExtractedDocument,
         calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     }
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     impl crate::plugins::Plugin for XObjectPayloadBackend {
         fn name(&self) -> &str {
             "xobject-payload-test-backend"
@@ -1024,7 +1006,7 @@ Name: ___
         }
     }
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     #[async_trait::async_trait]
     impl crate::plugins::OcrBackend for XObjectPayloadBackend {
         fn backend_type(&self) -> crate::plugins::OcrBackendType {
@@ -1045,7 +1027,7 @@ Name: ___
         }
     }
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     async fn assert_xobject_result_exceeds_content_budget(result: crate::types::ExtractedDocument) {
         let backend: std::sync::Arc<dyn crate::plugins::OcrBackend> = std::sync::Arc::new(XObjectPayloadBackend {
             result,
@@ -1072,13 +1054,13 @@ Name: ___
     }
 
     /// The reporter's error in #1444, verbatim.
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     const VLM_NO_CONTENT_ERROR: &str = "VLM OCR returned no content";
 
     /// Single page carrying exactly one embedded DCT/JPEG image XObject; already relied on
     /// by `test_page_ocr_fallback_image_bytes_recovers_real_image` in
     /// `crate::pdf::native::images`.
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     fn single_xobject_fixture_bytes() -> Vec<u8> {
         let pdf_path = test_documents_dir().join("pdf/embedded_images_tables.pdf");
         assert!(pdf_path.exists(), "missing fixture: {}", pdf_path.display());
@@ -1088,7 +1070,7 @@ Name: ___
     /// One 72x72 page painted edge to edge by a single stored JPEG and nothing else: the only
     /// page shape whose original JPEG stands for the whole page, so the pipeline-level
     /// recovery may substitute it for the page.
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     fn full_page_jpeg_fixture_bytes() -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
 
@@ -1126,7 +1108,7 @@ Name: ___
 
     /// Whether these bytes are the recovered image XObject (an embedded JPEG) rather than
     /// the whole-page raster, which this module always encodes as PNG.
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     fn is_embedded_jpeg(data: &[u8]) -> bool {
         data.starts_with(&[0xFF, 0xD8])
     }
@@ -1136,7 +1118,7 @@ Name: ___
     /// page with no image XObjects. Built by renumbering both source documents' objects
     /// into one, the same technique lopdf's own merge example uses, so each page keeps its
     /// own valid object graph (content stream, resources, XObjects) under one Pages tree.
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     fn two_page_pdf_one_page_has_embedded_image() -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
         use std::collections::BTreeMap;
@@ -1268,7 +1250,6 @@ Name: ___
 
     /// GH#1645 fixtures: an `ExtractedDocument` with one OCR-backend word element, ready to
     /// hand to `build_mixed_ocr_page_document`.
-    #[cfg(feature = "pdf")]
     fn backend_result_with_one_element(page_number: u32) -> crate::types::ExtractedDocument {
         crate::types::ExtractedDocument {
             content: "scanned prose".to_string(),
@@ -1281,7 +1262,6 @@ Name: ___
         }
     }
 
-    #[cfg(feature = "pdf")]
     fn ocr_config_including_elements() -> crate::core::config::OcrConfig {
         crate::core::config::OcrConfig {
             element_config: Some(crate::types::OcrElementConfig {

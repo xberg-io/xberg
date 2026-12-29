@@ -297,81 +297,80 @@ impl std::fmt::Display for FormatMetadata {
 }
 
 #[cfg(feature = "api")]
+const FORMAT_METADATA_BRANCHES: &[(&str, &[&str])] = &[
+    ("PdfMetadata", &["pdf"]),
+    ("DocxMetadata", &["docx"]),
+    ("ExcelMetadata", &["excel"]),
+    ("EmailMetadata", &["email"]),
+    ("PptxMetadata", &["pptx"]),
+    ("ArchiveMetadata", &["archive"]),
+    ("ImageMetadata", &["image"]),
+    ("XmlMetadata", &["xml"]),
+    ("TextMetadata", &["text"]),
+    ("HtmlMetadata", &["html"]),
+    ("OcrMetadata", &["ocr"]),
+    ("CsvMetadata", &["csv"]),
+    ("BibtexMetadata", &["bibtex"]),
+    ("CitationMetadata", &["citation"]),
+    ("FictionBookMetadata", &["fiction_book"]),
+    ("DbfMetadata", &["dbf"]),
+    ("JatsMetadata", &["jats"]),
+    ("EpubMetadata", &["epub"]),
+    ("PstMetadata", &["pst"]),
+    ("AudioMetadata", &["audio"]),
+    ("CodeMetadata", &["code"]),
+    ("GeoJsonMetadata", &["geojson"]),
+    ("DxfMetadata", &["dxf"]),
+    ("IfcMetadata", &["ifc", "step"]),
+    ("IgesMetadata", &["iges"]),
+    ("ShapefileMetadata", &["shapefile"]),
+    ("GpxMetadata", &["gpx"]),
+    ("GmlMetadata", &["gml"]),
+];
+
+#[cfg(feature = "api")]
+fn tagged_metadata_name(schema: &str) -> String {
+    format!("Tagged{schema}")
+}
+
+#[cfg(feature = "api")]
+fn tagged_metadata_schema(schema: &str, tags: &[&str]) -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+    use utoipa::openapi::Ref;
+    use utoipa::openapi::schema::{AllOfBuilder, ObjectBuilder, Type};
+
+    let tag = ObjectBuilder::new()
+        .schema_type(Type::String)
+        .enum_values(Some(tags.iter().copied()));
+    let tagged = ObjectBuilder::new()
+        .property("format_type", tag)
+        .required("format_type");
+    AllOfBuilder::new()
+        .item(Ref::from_schema_name(schema))
+        .item(tagged)
+        .into()
+}
+
+#[cfg(feature = "api")]
 impl utoipa::PartialSchema for FormatMetadata {
     fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
         use utoipa::openapi::Ref;
         use utoipa::openapi::schema::{Discriminator, OneOfBuilder};
 
-        let builder = OneOfBuilder::new()
+        let mapping = FORMAT_METADATA_BRANCHES.iter().flat_map(|(schema, tags)| {
+            tags.iter()
+                .map(move |&tag| (tag, format!("#/components/schemas/{}", tagged_metadata_name(schema))))
+        });
+        let mut builder = OneOfBuilder::new()
             .description(Some(
                 "Format-specific metadata (discriminated union). \
                  Only one format type can exist per extraction result.",
             ))
-            .discriminator(Some(Discriminator::with_mapping(
-                "format_type",
-                [
-                    ("pdf", "#/components/schemas/PdfMetadata"),
-                    ("docx", "#/components/schemas/DocxMetadata"),
-                    ("excel", "#/components/schemas/ExcelMetadata"),
-                    ("email", "#/components/schemas/EmailMetadata"),
-                    ("pptx", "#/components/schemas/PptxMetadata"),
-                    ("archive", "#/components/schemas/ArchiveMetadata"),
-                    ("image", "#/components/schemas/ImageMetadata"),
-                    ("xml", "#/components/schemas/XmlMetadata"),
-                    ("text", "#/components/schemas/TextMetadata"),
-                    ("html", "#/components/schemas/HtmlMetadata"),
-                    ("ocr", "#/components/schemas/OcrMetadata"),
-                    ("csv", "#/components/schemas/CsvMetadata"),
-                    ("bibtex", "#/components/schemas/BibtexMetadata"),
-                    ("citation", "#/components/schemas/CitationMetadata"),
-                    ("fiction_book", "#/components/schemas/FictionBookMetadata"),
-                    ("dbf", "#/components/schemas/DbfMetadata"),
-                    ("jats", "#/components/schemas/JatsMetadata"),
-                    ("epub", "#/components/schemas/EpubMetadata"),
-                    ("pst", "#/components/schemas/PstMetadata"),
-                    ("audio", "#/components/schemas/AudioMetadata"),
-                    ("code", "#/components/schemas/CodeMetadata"),
-                    ("geojson", "#/components/schemas/GeoJsonMetadata"),
-                    ("dxf", "#/components/schemas/DxfMetadata"),
-                    ("gpx", "#/components/schemas/GpxMetadata"),
-                    ("gml", "#/components/schemas/GmlMetadata"),
-                    ("ifc", "#/components/schemas/IfcMetadata"),
-                    ("step", "#/components/schemas/IfcMetadata"),
-                    ("iges", "#/components/schemas/IgesMetadata"),
-                    ("shapefile", "#/components/schemas/ShapefileMetadata"),
-                ],
-            )));
+            .discriminator(Some(Discriminator::with_mapping("format_type", mapping)));
 
-        let builder = builder
-            .item(Ref::from_schema_name("PdfMetadata"))
-            .item(Ref::from_schema_name("DocxMetadata"))
-            .item(Ref::from_schema_name("ExcelMetadata"))
-            .item(Ref::from_schema_name("EmailMetadata"))
-            .item(Ref::from_schema_name("PptxMetadata"))
-            .item(Ref::from_schema_name("ArchiveMetadata"))
-            .item(Ref::from_schema_name("ImageMetadata"))
-            .item(Ref::from_schema_name("XmlMetadata"))
-            .item(Ref::from_schema_name("TextMetadata"))
-            .item(Ref::from_schema_name("HtmlMetadata"))
-            .item(Ref::from_schema_name("OcrMetadata"))
-            .item(Ref::from_schema_name("CsvMetadata"))
-            .item(Ref::from_schema_name("BibtexMetadata"))
-            .item(Ref::from_schema_name("CitationMetadata"))
-            .item(Ref::from_schema_name("FictionBookMetadata"))
-            .item(Ref::from_schema_name("DbfMetadata"))
-            .item(Ref::from_schema_name("EpubMetadata"))
-            .item(Ref::from_schema_name("JatsMetadata"))
-            .item(Ref::from_schema_name("PstMetadata"))
-            .item(Ref::from_schema_name("AudioMetadata"))
-            .item(Ref::from_schema_name("CodeMetadata"))
-            .item(Ref::from_schema_name("GeoJsonMetadata"))
-            .item(Ref::from_schema_name("DxfMetadata"))
-            .item(Ref::from_schema_name("IfcMetadata"))
-            .item(Ref::from_schema_name("IgesMetadata"))
-            .item(Ref::from_schema_name("ShapefileMetadata"))
-            .item(Ref::from_schema_name("GpxMetadata"))
-            .item(Ref::from_schema_name("GmlMetadata"));
-
+        // Named wrappers make the discriminator targets direct oneOf members.
+        for &(schema, _) in FORMAT_METADATA_BRANCHES {
+            builder = builder.item(Ref::from_schema_name(tagged_metadata_name(schema)));
+        }
         builder.into()
     }
 }
@@ -416,6 +415,10 @@ impl utoipa::ToSchema for FormatMetadata {
         push_schema!(ShapefileMetadata);
         push_schema!(GpxMetadata);
         push_schema!(GmlMetadata);
+
+        for &(schema, tags) in FORMAT_METADATA_BRANCHES {
+            schemas.push((tagged_metadata_name(schema), tagged_metadata_schema(schema, tags)));
+        }
     }
 }
 
@@ -1973,6 +1976,77 @@ mod code_metadata_serde_tests {
         };
         assert_eq!(chunks.len(), 1);
         assert_eq!(chunks[0].node_types, vec!["function_item".to_string()]);
+    }
+}
+
+#[cfg(all(test, feature = "api"))]
+mod format_metadata_schema_tests {
+    use super::FormatMetadata;
+    use serde_json::Value;
+    use utoipa::{PartialSchema, ToSchema};
+
+    #[test]
+    fn format_metadata_branches_require_distinct_wire_tags() {
+        let schema = serde_json::to_value(FormatMetadata::schema()).expect("schema must serialize");
+        let text = serde_json::to_value(FormatMetadata::default()).expect("text metadata must serialize");
+        let branches = schema["oneOf"].as_array().expect("oneOf branches");
+        let mapping = schema["discriminator"]["mapping"]
+            .as_object()
+            .expect("discriminator mapping");
+        assert_eq!(schema["discriminator"]["propertyName"], "format_type");
+        assert_eq!(text["format_type"], "text");
+
+        let mut schemas = Vec::new();
+        FormatMetadata::schemas(&mut schemas);
+        let components: std::collections::BTreeMap<_, _> = schemas
+            .into_iter()
+            .map(|(name, schema)| (name, serde_json::to_value(schema).expect("component must serialize")))
+            .collect();
+
+        let mut tags = std::collections::BTreeSet::new();
+        let mut references = std::collections::BTreeSet::new();
+        let mut text_matches = Vec::new();
+        for branch in branches {
+            let reference = branch["$ref"].as_str().expect("named union member");
+            assert!(references.insert(reference), "duplicate union member {reference}");
+            let name = reference
+                .strip_prefix("#/components/schemas/")
+                .expect("component reference");
+            let wrapper = components.get(name).expect("registered tagged component");
+            let parts = wrapper["allOf"].as_array().expect("tagged branch");
+            let original = parts[0]["$ref"].as_str().expect("metadata component reference");
+            let original_name = original
+                .strip_prefix("#/components/schemas/")
+                .expect("original reference");
+            assert!(
+                components.contains_key(original_name),
+                "original component must remain registered"
+            );
+            let constraint = &parts[1];
+            assert!(
+                constraint["required"]
+                    .as_array()
+                    .expect("required fields")
+                    .contains(&Value::from("format_type"))
+            );
+            let allowed = constraint["properties"]["format_type"]["enum"]
+                .as_array()
+                .expect("allowed tags");
+            for tag in allowed {
+                let tag = tag.as_str().expect("string tag");
+                assert!(tags.insert(tag.to_string()), "duplicate tag {tag}");
+                assert_eq!(mapping.get(tag).and_then(Value::as_str), Some(reference));
+            }
+            // Even if text fields satisfy another component's schema, the tag
+            // constraint prevents that component from matching.
+            if allowed.contains(&text["format_type"]) {
+                text_matches.push(original);
+            }
+        }
+        assert_eq!(tags.len(), mapping.len(), "every discriminator tag has a branch");
+        assert_eq!(text_matches, ["#/components/schemas/TextMetadata"]);
+        assert_eq!(mapping["ifc"], mapping["step"]);
+        assert!(tags.contains("ifc") && tags.contains("step"));
     }
 }
 

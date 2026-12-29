@@ -105,7 +105,8 @@ fn clear_unrequested_paths(paths: &mut Vec<VectorPath>, keep_paths: bool) {
 /// `paths` come from [`PageGeometry`] and `spans` from the native text pass, both
 /// in page coordinates. Returns an empty vector when the page has no segments or
 /// more segments than `config.max_segments`.
-pub(crate) fn close_regions(
+#[cfg(test)]
+fn close_regions(
     paths: &[VectorPath],
     spans: &[xberg_native_pdf::layout::TextSpan],
     config: &PlanRegionConfig,

@@ -99,6 +99,8 @@ impl<'doc> TextExtractor<'doc> {
             self.stretched_spans.insert(self.span_sequence_counter, stretch);
         }
 
+        let offset = buffer.offset_after_last_glyph();
+        let (offset_in_box, offset_in_widths) = (offset * buffer.user_h_scale, offset * buffer.advance_scale());
         let advance_scale = buffer.advance_scale();
         let mut char_widths = std::mem::take(&mut buffer.char_widths);
         let mut glyph_widths = std::mem::take(&mut buffer.glyph_widths);
@@ -149,7 +151,8 @@ impl<'doc> TextExtractor<'doc> {
         self.capture_cmsy_witness(&span, &buffer, resource.as_deref());
         self.span_sequence_counter += 1;
 
-        self.push_span(span, buffer.render_mode, buffer.invisible);
+        self.trim_offset_after_last_glyph(&mut span, offset_in_box, offset_in_widths);
+        self.push_span(span, buffer.render_mode, buffer.invisible, &buffer.rendering, None);
         Ok(())
     }
 
